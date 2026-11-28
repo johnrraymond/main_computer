@@ -145,7 +145,7 @@ module.exports=mcel.defineApp({id:"code-editor",title:"Code Editor"},dsl=>{
   const save=dsl.intent.capabilityRequest("save-source",writer,{operation:{binding:"save",kind:"save",target:"file"},arguments:{path:selected,text:draft}});
   const surface=dsl.surface.bindHtml("application",{bindings:{
     navigation:[dsl.surface.action("list-files",{intent:listing}),dsl.surface.form("browse-directory",{fields:{path:text},defaults:{path:""},intent:directory}),dsl.surface.collection("files",{key:"path",fields:["name","kind"],state:files,select:choose})],
-    document:[dsl.surface.action("open-source",{intent:read}),dsl.surface.documentEditor("source-editor",{value:source,path:selected,draft,loadIntent:read,saveIntent:save})],
+    document:[dsl.surface.action("open-source",{intent:read}),dsl.surface.documentEditor("source-editor",{value:source,path:selected,draft,loadIntent:read,saveIntent:save}),dsl.surface.terminalSurface("terminal",{label:"Terminal",collapsed:true})],
     aider:[dsl.surface.form("aider-preview-form",{fields:{instruction:text},intent:previewAider}),
       dsl.surface.text("aider-preview-result",{value:aiderPreview}),
       dsl.surface.form("aider-run-form",{fields:{instruction:text,files:text},defaults:{files:""},intent:runAider}),

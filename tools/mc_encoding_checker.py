@@ -362,12 +362,17 @@ def artifact_role(path,kind):
     if Path(path).suffix.lower() in {'.json','.yaml','.yml','.toml'}: return 'configuration'
     return 'implementation'
 
+def checker_evidence_excluded(path):
+    name=Path(path).name.lower()
+    return name.startswith(('mc_encoding_', 'test_mc_encoding_'))
+
+
 class CandidateIndex:
     MAX_POSTINGS=256
     MAX_TERMS=24
     MAX_HINTS=12
     def __init__(self,s,on_progress=None):
-        self.paths=sorted(p for p in s.texts if Path(p).name not in {'mc_encoding_prompt_replay_v1.json','mc_encoding_prompt_smoke_v1.json','mc_encoding_semantic_rejection_v1.json'}); self.postings={}; self.common=set()
+        self.paths=sorted(p for p in s.texts if not checker_evidence_excluded(p)); self.postings={}; self.common=set()
         self.by_kind={'code':[], 'doc':[]}; self.doc_paths=set()
         self.roles={}; self.basename=defaultdict(list); self.normalized=defaultdict(list)
         self.path_terms={}; self.forward={}; self.reverse=defaultdict(set)

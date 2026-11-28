@@ -93,3 +93,10 @@ def test_internal_add_do_accepts_no_force_git_override(tmp_path: Path) -> None:
     assert proc.returncode == 2
     assert payload["ok"] is False
     assert payload["error"]["code"] != "HUB_CONTROL_ERROR"
+
+
+def test_rectification_cli_requires_both_mutation_flags(tmp_path):
+    for flag in ('--execute-mutations', '--yes-i-know-this-mutates-hub'):
+        proc = _run(tmp_path, 'rectify-dependencies', 'mainnet', flag)
+        assert proc.returncode == 2
+        assert json.loads(proc.stdout)['error']['code'] == 'HUB_RECTIFY_MUTATION_NOT_AUTHORIZED'

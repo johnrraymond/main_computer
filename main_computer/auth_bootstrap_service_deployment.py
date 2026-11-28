@@ -17,13 +17,14 @@ import threading
 from main_computer import onlyoffice_deployment as deployment
 from main_computer.auth_hostnames import APP_PORTS, HOSTS
 from main_computer import auth_bootstrap_service as bootstrap
-from main_computer.auth_bootstrap import BootstrapAuthority, BootstrapHandler, BootstrapServer
+from main_computer.auth_bootstrap import (BACKEND_RETRY_CSP, BACKEND_RETRY_SECONDS,
+    BootstrapAuthority, BootstrapHandler, BootstrapServer)
 
 
 class RegisteredHandler(BootstrapHandler):
     def _proxy(self, method):
-        # Only successful HTML returned by the authenticated application
-        # proxy may be framed. Login, errors, APIs, and docs remain denied.
+        # Only successful application HTML and the gateway's own authenticated
+        # recovery document may be framed. Other errors, login and APIs stay denied.
         from urllib.parse import urlsplit
         path = urlsplit(self.path).path
         self._application_proxy_get = (method == 'GET' and self._host_ok()
@@ -34,13 +35,18 @@ class RegisteredHandler(BootstrapHandler):
             self._application_proxy_get = False
 
     def _send(self, code, payload=b'', *, kind='application/json; charset=utf-8',
-              cookie=None, csp=None):
+              cookie=None, csp=None, retry_after=None):
+        recovery = (code == 503 and retry_after == BACKEND_RETRY_SECONDS
+                    and csp == BACKEND_RETRY_CSP)
         self._same_origin_frame = bool(getattr(self, '_application_proxy_get', False)
-            and code == 200 and kind.split(';', 1)[0].strip().lower() == 'text/html'
-            and cookie is None and csp is None)
+            and kind.split(';', 1)[0].strip().lower() == 'text/html' and cookie is None
+            and ((code == 200 and csp is None) or recovery))
+        if self._same_origin_frame:
+            csp = (BACKEND_RETRY_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+                   if recovery else "frame-ancestors 'self'")
         try:
             return super()._send(code, payload, kind=kind, cookie=cookie,
-                csp="frame-ancestors 'self'" if self._same_origin_frame else csp)
+                                 csp=csp, retry_after=retry_after)
         finally:
             self._same_origin_frame = False
 

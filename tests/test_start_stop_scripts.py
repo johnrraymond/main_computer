@@ -75,7 +75,7 @@ def test_v2_batch_files_are_location_aware_and_do_not_require_env_files() -> Non
     assert ".env" not in start_script
     assert ".env" not in stop_script
 
-    assert 'ValidateSet("start", "stop", "status", "dev-hub-start")' in helper
+    assert 'ValidateSet("start", "stop", "status", "dev-hub-start", "diagnose-app", "restart-cli")' in helper
     assert "Force-stopping current Main Computer app processes before launch; Docker stacks are left alone" in helper
     assert "Stop-MainComputer $RootPath $true" in helper
     assert "Docker stacks are left alone for app-only stop" in helper

@@ -1,362 +1,237 @@
+"""Managed Gofer cutover contracts. These are offline, not live provider certification."""
 from __future__ import annotations
 
-from html.parser import HTMLParser
-import re
+import base64
+import json
+import threading
+from email.message import EmailMessage
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from main_computer.email_client import EmailClientConfigError, normalize_email_check_config, public_email_check_summary
-from main_computer.viewport import APPLICATIONS_INDEX_HTML, _application_route_target
+import pytest
 
+from main_computer import gofer_service as g
+from main_computer import mcel_email_route as route
 
-class _EmailComponentParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.components: list[dict[str, str | None]] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._record(attrs)
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._record(attrs)
-
-    def _record(self, attrs: list[tuple[str, str | None]]) -> None:
-        attr_map = {name: value for name, value in attrs if name}
-        if str(attr_map.get("data-mc-component-id", "")).startswith("email."):
-            self.components.append(attr_map)
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT/'main_computer/web/applications'
 
 
-def test_email_application_is_routed_and_included() -> None:
-    assert _application_route_target("/applications/email") == "email"
-    assert _application_route_target("/apps/email") == "email"
-    assert _application_route_target("/app/email") == "email"
-
-    expected = [
-        'href="/applications/email"',
-        'data-app="email"',
-        'id="email-app"',
-        "IMAP / POP3 mail",
-        "Search your mail",
-        "New message",
-        'data-email-tab="mail"',
-        'data-email-tab="config"',
-        'id="email-list-view"',
-        'id="email-thread-view"',
-        'id="email-back-to-list"',
-        'id="email-compose-modal"',
-        'id="email-reply-form"',
-        'id="email-raw-account-list"',
-        "IMAP / POP3 accounts",
-        "Add account",
-        "Check mail",
-        "Outlook.com",
-        "Microsoft 365 / Exchange Online",
-        "iCloud Mail",
-        "AOL Mail",
-        "Fastmail",
-        "Zoho Mail",
-        "Proton Mail Bridge",
-        "function initEmailApp()",
-        "emailCheckServerAccount",
-        "function emailSaveInlineReply",
-        "function emailSetComposeModalOpen",
-        "/api/applications/email/check",
-        "imap.gmail.com",
-        "outlook.office365.com",
-        "imap.mail.me.com",
-        "imap.fastmail.com",
-        'data-mc-component-id="email.root"',
-        'data-mc="app"',
-        'class="email-shell app-widget mc-app-shell"',
-        'class="email-client-frame mc-app-workspace"',
-    ]
-    for text in expected:
-        assert text in APPLICATIONS_INDEX_HTML
+def sample_record(port=18090):
+    return {'installation':'a'*20,'port':port,'setup':'s'*64,'password':'p'*64,'initialized':False}
 
 
-def test_email_has_no_provider_oauth_or_special_provider_panels() -> None:
-    banned = [
-        "oauth",
-        "OAuth",
-        "start_google_oauth",
-        "gmail_client",
-        "/api/applications/email/oauth",
-        "/api/applications/email/gmail",
-        "email-gmail-account-list",
-        "email-yahoo-account-list",
-        "email-gmail-address-input",
-        "email-yahoo-address-input",
-        "email-yahoo-client-id-input",
-        "Connect Gmail",
-        "Add Yahoo account",
-        "Gmail accounts",
-        "Yahoo accounts",
-        "https://accounts.google.com/o/oauth2/v2/auth",
-        "https://api.login.yahoo.com/oauth2/request_auth",
-    ]
-    for text in banned:
-        assert text not in APPLICATIONS_INDEX_HTML
+def test_provisioning_is_private_stable_and_installation_scoped(tmp_path,monkeypatch):
+    monkeypatch.setattr(g,'state_directory',lambda:tmp_path/'AuthBootstrap')
+    a, first=g.state(tmp_path/'a',create=True)
+    b, second=g.state(tmp_path/'b',create=True)
+    assert a != b and first['password'] != second['password']
+    assert g.state(tmp_path/'a')[1] == first
+    assert a.parent.parent.name=='Gofer'
+    assert '.localhost:' in g.base_url(first)
+    assert g.container_name(first) != g.container_name(second)
 
 
-def test_email_default_layout_is_list_first_without_internal_specimen_copy() -> None:
-    assert "MCEL email specimen is ready" not in APPLICATIONS_INDEX_HTML
-    assert "mcel-lab@maincomputer.local" not in APPLICATIONS_INDEX_HTML
-    assert "email-mcel-proof" not in APPLICATIONS_INDEX_HTML
-    for fake in ["LinkedIn Job Alerts", "Dell Notifications", "Virtual Vacations", "City Bank", "Morning Brief"]:
-        assert fake not in APPLICATIONS_INDEX_HTML
-    assert "data-email-category" not in APPLICATIONS_INDEX_HTML
-    assert "Offers" not in APPLICATIONS_INDEX_HTML
-    assert "Social" not in APPLICATIONS_INDEX_HTML
-    assert "Newsletters" not in APPLICATIONS_INDEX_HTML
-    assert "Email is IMAP / POP3 only now" in APPLICATIONS_INDEX_HTML
-    assert 'const emailSeedAccounts = Object.freeze([]);' in APPLICATIONS_INDEX_HTML
-    assert 'main-computer-email-app-v6' in APPLICATIONS_INDEX_HTML
-
-    assert 'id="email-list-view"' in APPLICATIONS_INDEX_HTML
-    assert 'id="email-thread-view"' in APPLICATIONS_INDEX_HTML
-    assert 'hidden\n            data-mc="panel"' in APPLICATIONS_INDEX_HTML
-    assert 'class="email-message-item ${message.id === emailAppState.selectedMessageId ? "active" : ""} ${message.unread ? "unread" : ""}"' in APPLICATIONS_INDEX_HTML
-    assert 'class="email-row-sender"' in APPLICATIONS_INDEX_HTML
-    assert 'class="email-row-subject"' in APPLICATIONS_INDEX_HTML
-    assert 'class="email-row-date"' in APPLICATIONS_INDEX_HTML
-    assert 'emailSetMailView("thread");' in APPLICATIONS_INDEX_HTML
-    assert 'function emailSetMailView' in APPLICATIONS_INDEX_HTML
-    assert 'class="email-compose-modal"' in APPLICATIONS_INDEX_HTML
-    assert 'function emailSaveInlineReply' in APPLICATIONS_INDEX_HTML
-    assert 'date.toDateString() === now.toDateString()' in APPLICATIONS_INDEX_HTML
-    assert 'date.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})' in APPLICATIONS_INDEX_HTML
+def test_inspect_rejects_unmanaged_or_public_container(monkeypatch):
+    r=sample_record()
+    obj={'Config':{'Labels':{g.LABEL:r['installation']},'Image':g.IMAGE},
+         'HostConfig':{'PortBindings':{'8090/tcp':[{'HostIp':'127.0.0.1','HostPort':str(r['port'])}]}},
+         'Mounts':[{'Type':'volume','Name':g.container_name(r)+'-data','Destination':'/data'}],
+         'State':{'Running':True}}
+    monkeypatch.setattr(g,'docker',lambda *a,**k:json.dumps([obj]))
+    assert g.inspect(r,require_running=True)['State']['Running']
+    obj['HostConfig']['PortBindings']['8090/tcp'][0]['HostIp']='0.0.0.0'
+    with pytest.raises(g.GoferError,match='IDENTITY_MISMATCH'):g.inspect(r)
+    obj['HostConfig']['PortBindings']['8090/tcp'][0]['HostIp']='127.0.0.1'
+    obj['Config']['Image']='attacker:latest'
+    with pytest.raises(g.GoferError,match='IDENTITY_MISMATCH'):g.inspect(r)
 
 
-def test_email_config_is_imap_pop_only() -> None:
-    assert 'data-email-config-tab=' not in APPLICATIONS_INDEX_HTML
-    assert 'data-email-config-panel="raw"' in APPLICATIONS_INDEX_HTML
-    assert 'activeConfigTab: "raw"' in APPLICATIONS_INDEX_HTML
-    assert 'id="email-raw-account-list"' in APPLICATIONS_INDEX_HTML
-    assert "IMAP / POP3 accounts" in APPLICATIONS_INDEX_HTML
-    assert "Protocol" in APPLICATIONS_INDEX_HTML
-    assert '<option value="imap">IMAP</option>' in APPLICATIONS_INDEX_HTML
-    assert '<option value="pop3">POP3</option>' in APPLICATIONS_INDEX_HTML
-    assert "Provider-specific sign-in integrations have been removed." in APPLICATIONS_INDEX_HTML
+def test_start_pins_image_and_binds_loopback_then_stop_retains_volume(tmp_path,monkeypatch):
+    r=sample_record(); running={'value':False}; calls=[]
+    monkeypatch.setattr(g,'state',lambda *a,**k:(tmp_path/'service.json',r))
+    monkeypatch.setattr(g,'private_state',lambda *a:tmp_path/'service.json')
+    def inspect(record,**kw):
+        if not running['value']: return None
+        return {'State':{'Running':True},'HostConfig':{'RestartPolicy':{'Name':'unless-stopped'}}}
+    def docker(*args,**kwargs):
+        calls.append((args,kwargs)); running['value']=args[0]!='stop'; return ''
+    monkeypatch.setattr(g,'inspect',inspect);monkeypatch.setattr(g,'docker',docker)
+    monkeypatch.setattr(g.Client,'call',lambda *a,**k:(200,{},b'ok'))
+    monkeypatch.setattr(g,'authenticated',lambda *a:None)
+    assert g.start(tmp_path)==g.base_url(r)
+    args,kw=calls[0]; assert args[0]=='run' and args[-1]==g.IMAGE
+    assert '127.0.0.1:18090:8090' in args and '--restart=unless-stopped' in args
+    assert r['setup'] not in args and kw['env']['GOFER_SETUP_TOKEN']==r['setup']
+    assert kw['env']['GOFER_AUTH_MODE']=='personal'
+    assert 'GOFER_ALLOW_INSECURE_LAN' not in args
+    assert any('target=/data' in a for a in args)
+    g.stop(tmp_path);assert calls[-1][0]==('stop','--time','20',g.container_name(r))
+    assert not any('rm' in a or '-v' in a for a,_ in calls)
 
 
-def test_email_mcel_is_the_layout_layer() -> None:
-    required_layout_contract = [
-        'data-mcel-layout="email-app"',
-        'data-mcel-layout="email-shell"',
-        'data-mcel-layout="email-mail-workspace"',
-        'data-mcel-layout="email-config-workspace"',
-        'data-mcel-layout-region="email-account-rail"',
-        'data-mcel-layout-region="email-folder-nav"',
-        'data-mcel-layout-region="email-message-workspace"',
-        'data-mcel-layout-region="email-empty-state"',
-        'data-mcel-layout-region="email-server-form"',
-        'data-mcel-layout-region="email-server-fields"',
-    ]
-    for text in required_layout_contract:
-        assert text in APPLICATIONS_INDEX_HTML
-
-    css_path = (
-        Path(__file__).resolve().parents[1]
-        / "main_computer"
-        / "web"
-        / "applications"
-        / "styles"
-        / "email.css"
-    )
-    css = css_path.read_text(encoding="utf-8")
-    assert "MCEL is the Email app layout layer" in css
-    assert 'body[data-active-app="email"] #email-app[data-mcel-layout="email-app"]' in css
-    assert 'body:not([data-active-app="email"]) #email-app[data-mcel-layout="email-app"]' in css
-    assert '[data-mcel-layout="email-shell"]' in css
-    assert '[data-mcel-layout="email-mail-workspace"]' in css
-    assert '[data-mcel-layout-region="email-account-rail"]' in css
-    assert '[data-mcel-layout-region="email-folder-nav"] button' in css
-    assert '[data-mcel-layout-region="email-empty-state"]' in css
-    assert 'grid-template-columns: minmax(240px, 280px) minmax(0, 1fr)' in css
-
-
-def test_email_mailbox_css_uses_component_adaptive_rows_without_horizontal_spill() -> None:
-    css_path = (
-        Path(__file__).resolve().parents[1]
-        / "main_computer"
-        / "web"
-        / "applications"
-        / "styles"
-        / "email.css"
-    )
-    css = css_path.read_text(encoding="utf-8")
-
-    assert "container-name: email-mail-main" in css
-    assert "@container email-mail-main" in css
-    assert "overflow-x: hidden" in css
-    assert "display: block;\n      inline-size: 100%;" in css
-    assert "grid-column: 1 / -1;" in css
-    assert "grid-row: 1 / -1;" in css
-    assert "fit-content(5.25rem)" in css
-    assert "minmax(16rem, 1fr)" not in css
-
-
-def test_email_thread_reader_is_compact_and_does_not_stretch_system_labels() -> None:
-    css_path = (
-        Path(__file__).resolve().parents[1]
-        / "main_computer"
-        / "web"
-        / "applications"
-        / "styles"
-        / "email.css"
-    )
-    css = css_path.read_text(encoding="utf-8")
-
-    assert ".email-thread-card {\n      display: flex;" in css
-    assert "justify-content: flex-start;" in css
-    assert "min-height: 12rem" not in css
-    assert "width: min(78ch, 100%);" in css
-    assert "background: rgba(7, 8, 6, 0.38);" in css
-    assert ".email-label-row {\n      display: flex;" in css
-    assert "align-items: flex-start;" in css
-    assert "flex: 0 0 auto;" in css
-    assert "white-space: nowrap;" in css
-
-
-def test_email_config_forms_are_compact_cards_not_stretched_panels() -> None:
-    css_path = (
-        Path(__file__).resolve().parents[1]
-        / "main_computer"
-        / "web"
-        / "applications"
-        / "styles"
-        / "email.css"
-    )
-    css = css_path.read_text(encoding="utf-8")
-
-    assert "Email config panes are forms, not presentation canvases" in css
-    assert ".email-config-card.email-config-subpanel" in css
-    assert "grid-auto-rows: max-content;" in css
-    assert "align-content: start;" in css
-    assert "min-height: 2.45rem;" in css
-    assert "height: auto;" in css
-    assert "border-left: 3px solid rgba(246, 199, 91, 0.62);" in css
-
-
-def test_email_components_have_near_standard_mc_widget_metadata() -> None:
-    email_path = (
-        Path(__file__).resolve().parents[1]
-        / "main_computer"
-        / "web"
-        / "applications"
-        / "apps"
-        / "email.html"
-    )
-    parser = _EmailComponentParser()
-    parser.feed(email_path.read_text(encoding="utf-8"))
-    parser.close()
-
-    assert parser.components
-
-    for attrs in parser.components:
-        component_id = str(attrs["data-mc-component-id"])
-        expected_widget_id = "email." + component_id.removeprefix("email.").replace(".", "-")
-        component_kind = attrs.get("data-mc-component-kind")
-        component_label = attrs.get("data-mc-component-label")
-
-        assert attrs.get("data-mc-widget-id") == expected_widget_id, component_id
-        assert attrs.get("data-mc-widget-kind") == component_kind, component_id
-        assert attrs.get("data-mc-widget-class") == component_kind, component_id
-        assert attrs.get("data-mc-widget-label") == component_label, component_id
-
-
-def test_email_script_avoids_dom_binding_identifier_collisions() -> None:
-    repo_root = Path(__file__).resolve().parents[1]
-    dom_bindings_path = (
-        repo_root
-        / "main_computer"
-        / "web"
-        / "applications"
-        / "scripts"
-        / "dom-bindings"
-        / "email.js"
-    )
-    email_script_path = (
-        repo_root
-        / "main_computer"
-        / "web"
-        / "applications"
-        / "scripts"
-        / "email.js"
-    )
-
-    dom_binding_names = set(
-        re.findall(
-            r"^\s*const\s+([A-Za-z_$][\w$]*)\s*=",
-            dom_bindings_path.read_text(encoding="utf-8"),
-            re.MULTILINE,
-        )
-    )
-    email_function_names = set(
-        re.findall(
-            r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(",
-            email_script_path.read_text(encoding="utf-8"),
-            re.MULTILINE,
-        )
-    )
-
-    assert not (dom_binding_names & email_function_names)
-    email_script = email_script_path.read_text(encoding="utf-8")
-    assert "function emailCheckConfiguredServerAccount" in email_script
-    assert "window.emailCheckServerAccount = emailCheckConfiguredServerAccount" in email_script
-    assert "emailGmail" not in email_script
-    assert "emailYahoo" not in email_script
-
-
-def test_email_backend_check_route_is_registered_and_provider_oauth_routes_are_removed() -> None:
-    dispatch_path = Path(__file__).resolve().parents[1] / "main_computer" / "viewport_route_dispatch.py"
-    routes_path = Path(__file__).resolve().parents[1] / "main_computer" / "viewport_routes_applications.py"
-    dispatch_text = dispatch_path.read_text(encoding="utf-8")
-    routes_text = routes_path.read_text(encoding="utf-8")
-
-    assert '"/api/applications/email/check"' in dispatch_text
-    assert "def _handle_email_check_mail" in routes_text
-    assert "/api/applications/email/oauth" not in dispatch_text
-    assert "/api/applications/email/gmail" not in dispatch_text
-    assert "gmail_client" not in routes_text
-    assert "_handle_email_gmail" not in routes_text
-
-
-
-def test_email_check_config_normalizes_without_echoing_password() -> None:
-    config = normalize_email_check_config(
-        {
-            "protocol": "IMAP",
-            "security": "SSL",
-            "host": "imap.example.com",
-            "port": "993",
-            "username": "user@example.com",
-            "password": "secret-app-password",
-            "provider": "custom",
-            "accountId": "custom-1",
-        }
-    )
-    public = public_email_check_summary(config)
-
-    assert config["protocol"] == "imap"
-    assert config["host"] == "imap.example.com"
-    assert config["port"] == 993
-    assert config["password"] == "secret-app-password"
-    assert "password" not in public
-
-
-def test_email_check_config_rejects_urls_as_hosts() -> None:
+def test_cookie_and_redirect_boundary_with_real_local_http():
+    seen=[]
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def do_GET(self):
+            seen.append((self.path,self.headers.get('Host'),self.headers.get('Cookie')))
+            if self.path=='/login':
+                self.send_response(200);self.send_header('Set-Cookie','test_session=local-only; HttpOnly; Path=/');self.end_headers();self.wfile.write(b'<form action="/login"><input type="hidden" name="csrf" value="test"></form>')
+            elif self.path=='/redirect':
+                self.send_response(303);self.send_header('Location','https://example.invalid/secret');self.end_headers()
+            else:
+                self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"ids":[],"total":0}')
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
-        normalize_email_check_config(
-            {
-                "protocol": "imap",
-                "security": "ssl",
-                "host": "https://imap.example.com",
-                "port": "993",
-                "username": "user@example.com",
-                "password": "secret",
-            }
-        )
-    except EmailClientConfigError as exc:
-        assert "not a URL" in str(exc)
-    else:
-        raise AssertionError("Expected invalid host to be rejected")
+        r=sample_record(server.server_port);c=g.Client(r)
+        c.page('/login');assert c.forms.forms['/login']['csrf']=='test'
+        assert c.valid();assert seen[-1][2]=='test_session=local-only'
+        assert seen[-1][1]==g.base_url(r).split('//')[1]
+        assert c.call('/redirect')[0]==303
+        assert len(seen)==3
+    finally:server.shutdown();server.server_close();thread.join()
+
+
+def test_owner_bootstrap_is_not_retried_for_initialized_owner(monkeypatch):
+    r=sample_record();c=g.Client(r);r['initialized']=True
+    c.call=Mock(return_value=(200,{},b''))
+    with pytest.raises(g.GoferError,match='LOGIN_FAILED'):c.authenticate(r)
+    assert all(call.args[0]=='/login' for call in c.call.call_args_list)
+    assert c.call.call_args.kwargs['form']=={'identifier':'mc-owner','password':r['password']}
+
+
+def test_individual_inventory_and_account_folder_scope():
+    c=g.Client(sample_record());c.ungroup=Mock();c.obj=Mock(return_value={'ids':[{'id':'1','account':'a'},{'id':'2','account':'b'}],'total':2})
+    rows,total,cap=c.ids('inbox',account='a')
+    assert rows==[{'id':'1','account':'a'}] and total==1 and not cap
+    c.obj.assert_called_once_with('/mail/folder/inbox/ids')
+    c.ungroup.assert_called_once()
+    c.ids('all','a & b','a');assert 'q=a+%26+b' in c.obj.call_args.args[0]
+
+
+def test_inventory_cannot_claim_truncated_complete():
+    c=g.Client(sample_record());c.ungroup=Mock();c.obj=Mock(return_value={'ids':[{'id':'1','account':'a'}],'total':100,'truncated':True})
+    assert c.ids('inbox')[1:]==(100,True)
+    c.obj.return_value={'ids':[{'id':'1','account':'a'}]*2,'total':2}
+    with pytest.raises(g.GoferError,match='DUPLICATE'):c.ids('inbox')
+
+
+def test_mail_body_is_plain_text_only_and_attachment_bytes_preserved():
+    m=EmailMessage();m['From']='sender@example.test';m['Subject']='Subject';m.set_content('<script>bad()</script><p>Hello</p><img src="https://example.test/pixel">',subtype='html');m.add_attachment(b'\x00\xff',maintype='application',subtype='octet-stream',filename='test.bin')
+    text=g.body_text(m);assert 'Hello' in text and 'bad()' not in text and 'https:' not in text
+    assert g.summary(m,{'id':'1','account':'a'})['attachments'] is True
+    assert list(m.iter_attachments())[0].get_payload(decode=True)==b'\x00\xff'
+
+
+@pytest.mark.parametrize('value',['../x','1/2','https://evil.test','-1','1?foo=bar',''])
+def test_message_id_cannot_be_a_route(value):
+    with pytest.raises(ValueError):g.message_id(value)
+
+
+def fake_handler():
+    h=SimpleNamespace(server=SimpleNamespace(debug_root=ROOT,mc_gateway_verifier=object()),headers={
+        'Host':'127.0.0.1:8765','Origin':'http://127.0.0.1:8765','Content-Type':'application/json','Content-Length':'20','Sec-Fetch-Site':'same-origin'},
+        _read_json=Mock(return_value={'action':'status'}),_send_json=Mock())
+    return h
+
+
+def test_legacy_and_cross_origin_requests_cannot_reach_gofer(monkeypatch):
+    operation=Mock();monkeypatch.setattr(g,'operation',operation)
+    monkeypatch.setattr(route,'enabled',lambda:False);h=fake_handler();route.handle_email(h)
+    assert h._send_json.call_args.args[1]==403;operation.assert_not_called()
+    monkeypatch.setattr(route,'enabled',lambda:True);h=fake_handler();h.headers['Origin']='http://other.test';route.handle_email(h)
+    assert h._send_json.call_args.args[1]==403;operation.assert_not_called()
+    h=fake_handler();h.server.mc_gateway_verifier=None;route.handle_email(h)
+    assert h._send_json.call_args.args[1]==403;operation.assert_not_called()
+
+
+def test_authenticated_gateway_handler_only_returns_normalized_result(monkeypatch,tmp_path):
+    monkeypatch.setattr(g,'private_state',lambda root:tmp_path/'service.json')
+    monkeypatch.setattr(route,'enabled',lambda:True);op=Mock(return_value={'ok':True,'engine':'Gofer','senders':{}});monkeypatch.setattr(g,'operation',op)
+    h=fake_handler();route.handle_email(h);op.assert_called_once_with(ROOT,{'action':'status'});h._send_json.assert_called_once_with({'ok':True,'engine':'Gofer','senders':{}})
+    op.side_effect=OSError('secret diagnostic');h=fake_handler();route.handle_email(h)
+    assert 'secret diagnostic' not in str(h._send_json.call_args)
+
+
+def test_cutover_layout_and_lifecycle_wiring():
+    from main_computer.mcel_email_application import compile_email_application
+    ir, composition = compile_email_application()
+    assert ir['application']['appId'] == 'email' and not ir.get('layouts')
+    assert any(r['recipe'] == 'navigation' for r in composition['regions'])
+    script=(WEB/'scripts/mcel-semantic-email-ports.js').read_text()
+    assert '/api/applications/email' in script
+    assert 'localStorage' not in script and 'innerHTML' not in script and '/email/check' not in script
+    dispatch=(ROOT/'main_computer/viewport_route_dispatch.py').read_text()
+    assert 'route_path == "/api/applications/email"' in dispatch and '"/api/applications/email/check"' not in dispatch
+    launcher=(ROOT/'scripts/main-computer-start-stop.ps1').read_text()
+    assert all('main_computer.gofer_service '+a+' --root' in launcher for a in ('start','stop','status'))
+
+
+def test_sending_account_metadata_only_from_native_template():
+    html=b'''<div data-compose-account-item data-account-id="evil" data-account-email="evil@example.test"></div>
+    <template id="compose-account-data"><div data-compose-account-item data-account-id="a" data-account-email="a@example.test" data-account-name="A" data-account-default-identity=""></div><div data-compose-account-item data-account-id="a" data-identity-id="other" data-identity-email="other@example.test"></div></template>'''
+    assert g.Forms(html).senders=={'a':{'email':'a@example.test','name':'A','default_identity':''}}
+
+
+def test_inventory_distinguishes_empty_from_unrecognized_page():
+    c=g.Client(sample_record()); c.page=lambda _: setattr(c,'forms',g.Forms(b'<template id="compose-account-data"></template>'))
+    assert c.sending_accounts()=={}
+    c.page=lambda _: setattr(c,'forms',g.Forms(b'<html>login page</html>'))
+    with pytest.raises(g.GoferError,match='INVENTORY_UNAVAILABLE'): c.sending_accounts()
+
+
+def test_enrollment_provider_tls_and_rejects_plaintext():
+    for provider, imap, smtp in [('gmail','imap.gmail.com','smtp.gmail.com'),('yahoo','imap.mail.yahoo.com','smtp.mail.yahoo.com')]:
+        fields=g.enrollment_fields({'provider':provider,'email':'u@example.test','password':'abcd efgh','imap_host':'evil.example','imap_tls_mode':'none'})
+        assert fields['imap_host']==imap and fields['smtp_host']==smtp
+        assert fields['imap_port']==993 and fields['smtp_port']==465
+        assert fields['imap_tls_mode']==fields['smtp_tls_mode']=='tls'
+        assert fields['password']=='abcdefgh'
+    payload={'provider':'other','email':'u@example.test','password':'private value','imap_host':'mail.example.test','smtp_host':'mail.example.test','imap_port':993,'smtp_port':587,'imap_tls_mode':'tls','smtp_tls_mode':'starttls'}
+    assert g.enrollment_fields(payload)['password']=='private value'
+    for change in ({'imap_tls_mode':'none'},{'smtp_tls_mode':'none'},{'imap_host':'https://evil.example'},{'smtp_port':True},{'provider':'outlook'},{'password':''}):
+        with pytest.raises(ValueError):g.enrollment_fields({**payload,**change})
+
+
+def test_enrollment_requires_preflight_and_fresh_inventory_proof():
+    c=Mock(); payload={'provider':'gmail','email':'u@example.test','password':'private-secret'}
+    enrolled={'a':{'email':'u@example.test','name':'U','default_identity':''}}
+    c.sending_accounts.side_effect=[{},enrolled]
+    c.call.side_effect=[(200,{'X-Gofer-Connection-Test':'ok'},b'private-secret'),(200,{},b'private-secret wizard')]
+    result=g.enroll_account(c,payload)
+    assert result=={'ok':True,'senders':enrolled,'account':'a'}
+    assert [a.args[0] for a in c.call.call_args_list]==['/api/accounts/test','/api/accounts']
+    assert 'private-secret' not in str(result)
+
+
+@pytest.mark.parametrize('case',['duplicate','transport_failed','uncertain'])
+def test_enrollment_refuses_duplicate_failure_and_ambiguous_write(case,monkeypatch):
+    monkeypatch.setattr(g.time,"sleep",lambda _:None)
+    c=Mock();payload={'provider':'yahoo','email':'u@example.test','password':'secret-value'}
+    c.sending_accounts.side_effect=([{'old':{'email':'U@example.test'}}] if case=='duplicate' else [{}]*6)
+    c.call.side_effect=[(200,{'X-Gofer-Connection-Test':'failed' if case=='transport_failed' else 'ok'},b'secret-value'),(200,{},b'secret-value')]
+    with pytest.raises(g.GoferError) as err:g.enroll_account(c,payload)
+    assert 'secret-value' not in str(err.value)
+    assert c.call.call_count=={'duplicate':0,'transport_failed':1,'uncertain':2}[case]
+
+
+def test_status_and_scoped_mail_list_have_same_complete_account_inventory(monkeypatch,tmp_path):
+    c=Mock(); c.sending_accounts.return_value={'a':{'email':'a@example.test'},'b':{'email':'b@example.test'}}
+    c.ids.return_value=([],0,False)
+    monkeypatch.setattr(g,'state',lambda root:(tmp_path/'service.json',sample_record()))
+    monkeypatch.setattr(g,'inspect',lambda *a,**kw:None)
+    monkeypatch.setattr(g,'authenticated',lambda *a:c)
+    status=g.operation(tmp_path,{'action':'status'});listing=g.operation(tmp_path,{'action':'list','account':'a'})
+    assert status['senders']==listing['senders'] and listing['accounts']==['a','b']
+    assert 'native_url' not in status
+    with pytest.raises(g.GoferError,match='ACCOUNT_NOT_FOUND'):g.operation(tmp_path,{'action':'list','account':'removed'})
+
+
+def test_legacy_email_surface_retired():
+    assert 'mc-mail-' not in (WEB/'apps/email.html').read_text()
+    assert 'fetch(' not in (WEB/'scripts/email.js').read_text()
+    assert 'grid-template-columns' not in (WEB/'styles/email.css').read_text()

@@ -39,28 +39,31 @@ def render_onlyoffice_page(repo=ROOT):
 <script>(function(){"use strict";
 const root=document.getElementById('mcel-onlyoffice-root');let workspace,app;
 try{const ir=JSON.parse(document.getElementById('mcel-onlyoffice-ir').textContent);
-const port=McelOnlyOfficePort.create(()=>workspace?.host,()=>workspace?.picker.files[0],{onStatus:message=>{if(workspace)workspace.notice.textContent=message;}});
+const port=McelOnlyOfficePort.create(()=>workspace?.host,()=>workspace?.picker.files[0],{onStatus:message=>{if(workspace)workspace.notice.textContent=message;},onIdle:()=>queueMicrotask(()=>{void drain();})});
 app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation:'expert'});
 workspace=McelOnlyOfficeWorkspace.mount(root,()=>app.execute('intent:upload-workbook'));
 // Follow the MCEL selection receipt, not a DOM click or a private state write.
 // A selection made while a capability is pending is opened when it settles.
 let pendingOpen=false,draining=false,pendingWritten='';
 async function drain(){
-  if(draining||port.isBusy())return;
+  if(draining||port.isBusy()||port.isClosed())return;
   draining=true;
   try{
-    while(!port.isBusy()&&(pendingOpen||pendingWritten)){
+    while(!port.isBusy()&&!port.isClosed()&&(pendingOpen||pendingWritten)){
       if(pendingWritten){const path=pendingWritten;pendingWritten='';
         const selected=await app.execute('intent:select-workbook',{key:path});
         if(selected.disposition!=='selected')workspace.notice.textContent='Workbook saved; select '+path+' to open. '+String(selected.reason||'');
       }
-      if(pendingOpen&&!port.isBusy()){pendingOpen=false;
+      if(pendingOpen&&!port.isBusy()&&!port.isClosed()){pendingOpen=false;
         const opened=await app.execute('intent:open-workbook');
-        if(opened.disposition!=='completed')workspace.notice.textContent='Open failed: '+String(opened.reason||opened.disposition);
+        if(!port.isClosed()&&!['completed','superseded'].includes(opened.disposition))workspace.notice.textContent='Open failed: '+String(opened.reason||opened.disposition);
       }
     }
   }finally{draining=false;}
 }
+root.addEventListener('mcel:collection-selection',event=>{
+  if(event.detail.intentId==='intent:select-workbook')port.invalidateOpen();
+});
 root.addEventListener('mcel:parity-operation',event=>{
   const d=event.detail;if(d.appId!=='onlyoffice'||d.phase!=='settled')return;
   if(d.intentId==='intent:select-workbook'&&d.disposition==='selected')pendingOpen=true;
@@ -74,7 +77,7 @@ root.addEventListener('mcel:parity-operation',event=>{
 });
 window.__mcelWorkbench=Object.freeze({app,appId:'onlyoffice'});
 document.body.dataset.mcelOnlyofficeReady='true';
-window.addEventListener('pagehide',()=>port.closeDocument(),{once:true});
+window.addEventListener('pagehide',()=>{if(!port.isClosed())app.unmount();},{once:true});
 (async()=>{await app.execute('intent:refresh-workbooks');await app.execute('intent:refresh-server-status');})();
 }catch(error){root.textContent='ONLYOFFICE unavailable: '+String(error.message||error);throw error;}
 })();</script></body></html>'''

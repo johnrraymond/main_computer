@@ -157,3 +157,42 @@ def test_event_identity_prevents_seconding_another_proposal(monkeypatch):
     with pytest.raises(siphon.SiphonRefused,match='reserve_proposal_event_mismatch'):
         siphon._verify_proposal_receipt(receipt, reserve='0x'+'1'*40,
                                         proposal=92, captain=CAPTAIN, amount=78*U//1000)
+
+
+def test_dry_run_requires_explicit_wallet_signing_authority(tmp_path, monkeypatch):
+    monkeypatch.setattr(siphon, '_runtime', lambda root: pytest.fail('unauthorized runtime access'))
+    with pytest.raises(siphon.SiphonRefused, match='captain_wallet_signing_not_authorized'):
+        siphon.run(root=tmp_path, required_wei=U//20)
+
+
+@pytest.mark.parametrize('reserve_native', [U, 0])
+def test_dry_run_authenticates_ledger_and_checks_real_reserve(tmp_path, monkeypatch, reserve_native):
+    wallet = CaptainWallet('captain', 'O0', 'Captain', CAPTAIN, 'offline-test-only')
+    runtime = SimpleNamespace(config=SimpleNamespace(hub_url=siphon.TESTNET_HUB),
+                              wallet=wallet, rpc_url='testnet://mock', xlag_address='0x'+'1'*40)
+    monkeypatch.setattr(siphon, '_runtime', lambda root: runtime)
+    def read(url, *, wallet_address, timeout_s, wallet):
+        assert url == siphon.TESTNET_HUB and wallet is runtime.wallet and wallet_address == CAPTAIN
+        return balance(1476*U//100000, 3073*U//1000)
+    monkeypatch.setattr(siphon, '_fetch_hub_credit_balance', read)
+    monkeypatch.setattr(siphon, '_read_office', lambda *args: CAPTAIN)
+    monkeypatch.setattr(siphon, '_read_uint', lambda *args: U)
+    class Rpc:
+        def __init__(self, *args, **kwargs): pass
+        def chain_id(self): return siphon.CHAIN
+        def rpc(self, method, params):
+            assert method == 'eth_getBalance' and params == [runtime.xlag_address, 'latest']
+            return hex(reserve_native)
+    monkeypatch.setattr(siphon, 'JsonRpcClient', Rpc)
+    monkeypatch.setattr(siphon, 'send_captain_contract_transaction', lambda *a, **k: pytest.fail('dry run attempted payout'))
+    monkeypatch.setattr(siphon, 'send_captain_bridge_deposit', lambda *a, **k: pytest.fail('dry run attempted deposit'))
+    if not reserve_native:
+        with pytest.raises(siphon.SiphonRefused, match='reserve_balance_unavailable'):
+            siphon.run(root=tmp_path, required_wei=U//20, authorize_captain_wallet_signing=True)
+    else:
+        result = siphon.run(root=tmp_path, required_wei=U//20, authorize_captain_wallet_signing=True)
+        assert result['status'] == 'dry_run'
+        assert result['topUpCreditWei'] == '60240000000000000'
+        assert result['reservePayoutWei'] == '65240000000000000'
+        assert result['reserveNativeBalanceWei'] == str(U)
+    assert not (tmp_path/siphon.STATE_DIR).exists()

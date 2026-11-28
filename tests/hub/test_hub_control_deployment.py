@@ -1427,3 +1427,55 @@ def test_signing_policy_covers_testnet_and_mainnet() -> None:
     assert _bridge_signer_required({"network": "mainnet"})
     assert not _bridge_signer_required({"network": "dev"})
     assert not _bridge_signer_required({"network": "test"})
+
+
+@pytest.mark.parametrize("case,expected_reason", [
+    ("current", None), ("missing-peer", "hub-membership-topology-stale"),
+    ("wrong-peer-url", "hub-membership-topology-stale"),
+    ("extra-peer", "hub-membership-topology-stale"),
+    ("duplicate", "stable-runtime-verification-timeout"),
+    ("malformed", "stable-runtime-verification-timeout"),
+    ("invalid-attestation", "stable-runtime-verification-timeout"),
+])
+@pytest.mark.parametrize("source", ["accepted", "deployment"])
+def test_stable_runtime_verifies_expected_membership(monkeypatch, case, expected_reason, source):
+    from urllib.parse import parse_qs, urlsplit
+    from main_computer.stable_hub_topology import RUNTIME_ATTESTATION_SCHEMA, stable_hub_runtime_attestation
+    target = {**_observer_target(), "hub_runtime": "stable", "bridge_signer_required": False}
+    own = {"hub_id": target["hub_id"], "public_url": target["public_url"]}
+    peer = {"hub_id": "mainnetc-hub1", "public_url": "https://c.example.invalid"}
+    expected = [own, peer]
+    target.update({"expected_hub_members": expected} if source == "accepted" else {"topology": {"hubs": expected}})
+    actual = [dict(own), dict(peer)]
+    if case in {"missing-peer", "invalid-attestation"}:
+        actual = [own]
+    elif case == "wrong-peer-url":
+        actual[1]["public_url"] = "https://wrong.example.invalid"
+    elif case == "extra-peer":
+        actual.append({"hub_id": "extra", "public_url": "https://extra.example.invalid"})
+    elif case == "duplicate":
+        actual.append(peer)
+    elif case == "malformed":
+        actual = None
+    secret = "12" * 32
+    monkeypatch.setattr(deployment, "_read_runtime_attestation_key", lambda _: secret)
+    def get(url, *, timeout_s):
+        if url.endswith("/health"):
+            return {"ok": True, "service": "main_computer.stable_hub"}
+        if url.endswith("/hub-identity"):
+            return {"service": "main_computer.stable_hub", "hub_id": target["hub_id"], "network": {"chain_id": "42424240"}}
+        if url.endswith("/topology"):
+            return {"service": "main_computer.stable_hub", "hub_id": target["hub_id"], "topology": {"hubs": actual}}
+        nonce = parse_qs(urlsplit(url).query)["nonce"][0]
+        return {"ok": True, "schema": RUNTIME_ATTESTATION_SCHEMA, "hub_id": target["hub_id"], "nonce": nonce,
+                "hmac_sha256": stable_hub_runtime_attestation(
+                    key_hex=secret, nonce=nonce, hub_id=target["hub_id"],
+                    network={"chain_id": 42424240, "chain_rpc_url": target["chain_contract"]["rpc_url"]},
+                    storage={"backend": "foundationdb", "cluster_file": target["cluster_file_path"],
+                             "namespace": "wrong" if case == "invalid-attestation" else target["fdb_contract"]["namespace"]})}
+    monkeypatch.setattr(deployment, "_get_json", get)
+    result = deployment.observe_hub(target, wait_timeout_s=0)
+    assert result["verified"] is (expected_reason is None)
+    if expected_reason:
+        assert result["reason"] == expected_reason
+    assert result["checks"]["hub_membership"] is (case == "current")

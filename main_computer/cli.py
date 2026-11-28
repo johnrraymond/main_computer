@@ -1453,6 +1453,8 @@ def cmd_providers(args: argparse.Namespace) -> int:
 def cmd_viewport(args: argparse.Namespace) -> int:
     require_local_viewport_bind(args.host, container_internal=True)
     config = _config_from_args(args)
+    from main_computer.terminal_server import ensure
+    ensure(Path.cwd(), restart=args.restart_terminal_server)
     serve(config, host=args.host, port=args.port, verbose=bool(args.verbose or config.fallback))
     return 0
 
@@ -1866,6 +1868,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Suppress server signal output.",
     )
+    viewport.add_argument("-restart-terminal-server", "--restart-terminal-server", action="store_true")
     viewport.set_defaults(func=cmd_viewport)
 
     openclaw_bridge = sub.add_parser(

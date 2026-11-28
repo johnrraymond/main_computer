@@ -164,28 +164,43 @@ def _runtime(root: Path):
 
 
 def run(*, root: Path, required_wei: int, execute: bool = False,
-        timeout_s: float = 180) -> dict:
+        timeout_s: float = 180, authorize_captain_wallet_signing: bool = False) -> dict:
+    if not (execute or authorize_captain_wallet_signing):
+        raise SiphonRefused('captain_wallet_signing_not_authorized')
     runtime = _runtime(root)
-    balance = _fetch_hub_credit_balance(runtime.config.hub_url,
-                                        wallet_address=runtime.wallet.address, timeout_s=15)
+    def read_balance() -> dict:
+        # Stable Hub requires wallet-signed MSK authorization for this read.
+        return _fetch_hub_credit_balance(runtime.config.hub_url,
+                                         wallet_address=runtime.wallet.address, timeout_s=15,
+                                         wallet=runtime.wallet)
+    balance = read_balance()
     plan = plan_siphon(balance, wallet=runtime.wallet.address, required_wei=required_wei)
     if not plan['needed']:
         return {'ok': True, 'status': 'already_funded', 'topUpCreditWei': '0'}
+    # A dry run must establish actual reserve capacity, not merely plan a deficit.
+    rpc = JsonRpcClient(runtime.rpc_url, timeout_s=15)
+    if rpc.chain_id() != CHAIN:
+        raise SiphonRefused('testnet_rpc_chain_mismatch')
+    if _read_office(rpc, runtime.xlag_address, 0) != normalize_address(runtime.wallet.address):
+        raise SiphonRefused('reserve_captain_office_mismatch')
+    payout_limit = _read_uint(rpc, runtime.xlag_address, SELECTORS['max'])
+    reserve_balance = int(rpc.rpc('eth_getBalance', [runtime.xlag_address, 'latest']), 16)
+    if payout_limit < plan['payout_wei']:
+        raise SiphonRefused('reserve_contract_payout_limit')
+    if reserve_balance < plan['payout_wei']:
+        raise SiphonRefused('reserve_balance_unavailable')
     if not execute:
         return {'ok': True, 'status': 'dry_run',
                 'topUpCreditWei': str(plan['top_up_wei']),
-                'reservePayoutWei': str(plan['payout_wei'])}
+                'reservePayoutWei': str(plan['payout_wei']),
+                'reserveNativeBalanceWei': str(reserve_balance),
+                'reservePayoutLimitWei': str(payout_limit)}
 
     # Verify all authority *before* we make the first irreversible write.
     beta = resolve_captain_wallet('o2', deployment=runtime.deployment,
                                   deployment_path=runtime.deployment_path, network='testnet')
     if not runtime.wallet.private_key or not beta.private_key or normalize_address(beta.address) == normalize_address(runtime.wallet.address):
         raise SiphonRefused('reserve_signing_authority_missing')
-    rpc = JsonRpcClient(runtime.rpc_url, timeout_s=15)
-    if rpc.chain_id() != CHAIN:
-        raise SiphonRefused('testnet_rpc_chain_mismatch')
-    if _read_office(rpc, runtime.xlag_address, 0) != normalize_address(runtime.wallet.address):
-        raise SiphonRefused('reserve_captain_office_mismatch')
     if _read_office(rpc, runtime.xlag_address, 2) != normalize_address(beta.address):
         raise SiphonRefused('reserve_beta_office_mismatch')
     if _read_uint(rpc, runtime.xlag_address, SELECTORS['max']) < plan['payout_wei']:
@@ -219,8 +234,7 @@ def run(*, root: Path, required_wei: int, execute: bool = False,
                               'top_up_wei': str(plan['top_up_wei'])})
         # Re-fetch the Hub ledger at the point of no return. Fail closed if a
         # competing request has changed the deficit; lock remains if uncertain.
-        live = _fetch_hub_credit_balance(runtime.config.hub_url,
-                                         wallet_address=runtime.wallet.address, timeout_s=15)
+        live = read_balance()
         if plan_siphon(live, wallet=runtime.wallet.address, required_wei=required_wei) != plan:
             raise SiphonRefused('balance_changed_before_reserve_payout')
         delay = _read_uint(rpc, runtime.xlag_address, SELECTORS['delay'])
@@ -277,8 +291,7 @@ def run(*, root: Path, required_wei: int, execute: bool = False,
         completion = _complete_captain_bridge_deposit(runtime, deposit, timeout_s=30)
         if completion.get('ok') is not True:
             raise SiphonRefused('hub_bridge_completion_not_confirmed')
-        final = _fetch_hub_credit_balance(runtime.config.hub_url,
-                                          wallet_address=runtime.wallet.address, timeout_s=15)
+        final = read_balance()
         final_plan = plan_siphon(final, wallet=runtime.wallet.address, required_wei=required_wei)
         if final_plan['needed']:
             raise SiphonRefused('hub_still_underfunded_after_completion')
@@ -299,10 +312,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description='Bounded, testnet-only reserve-funded Captain credit replenishment')
     ap.add_argument('--required-credit-wei', type=int, required=True)
     ap.add_argument('--execute', action='store_true', help='Authorize one capped governance payout and escrow deposit')
+    ap.add_argument('--authorize-captain-wallet-signing', action='store_true',
+                    help='Authorize Captain MSK signing for a non-spending dry run')
     args = ap.parse_args()
     try:
         result = run(root=Path(__file__).resolve().parents[1],
-                     required_wei=args.required_credit_wei, execute=args.execute)
+                     required_wei=args.required_credit_wei, execute=args.execute,
+                     authorize_captain_wallet_signing=args.authorize_captain_wallet_signing)
     except (SiphonRefused, CaptainCliError, FundingEvidenceError) as exc:
         # Error codes only: never expose Mother private-state paths or keys.
         reason = str(exc) if isinstance(exc, SiphonRefused) else 'reserve_funding_unavailable'

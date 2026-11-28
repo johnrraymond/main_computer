@@ -1,0 +1,92 @@
+# Proof-carrying translation (initial strict subset)
+
+Run from the Main Computer repository root:
+
+```powershell
+python -m tools.python3_to_bend2 proof smoke --wsl
+python -m tools.python3_to_bend2 proof seh-guards --wsl
+python -m tools.python3_to_bend2 proof check --source tools/python3_to_bend2/proof_examples/relay_invariants.py --wsl
+```
+
+Omit `--wsl` for a native Linux Bend installation. Bend 2.0.40 and its working
+BendTT `--verdict` backend are required; a plain `--check-only` is insufficient.
+The tool never installs packages or silently falls back to a weaker check.
+Native execution additionally requires the compiler's ordinary native C build
+prerequisites. `--timeout` is per compiler/execution invocation.
+
+## Source language and trust boundary
+
+The source is normal executable Python using `Nat` (an alias of `int`, with an
+explicit nonnegative-integer domain) and `bool` annotations, pure functions,
+`@theorem`, `assume`, and `prove`. No arbitrary signed integer, mutation,
+imports, I/O, loops, mutable state, concurrency, external effects or unrestricted
+recursion are accepted. A single outer `if` may match the first Boolean
+parameter or a sole natural-number parameter against zero. Self-recursion must
+use `n - 1` only in the positive branch. Calls to other definitions must point
+backward. The subset supports addition, multiplication, comparisons, Boolean
+operations and direct equality. Recursion and natural-number native execution
+are subject to runtime stack/representation limits; mathematical Nat laws are
+not a proof about those limits.
+
+For a theorem with all Boolean parameters, all assignments are enumerated in
+Python and the generated Bend proof splits on the same finite domain. For Nat
+parameters Python checks samples only. The emitted Bend law quantifies over
+all annotated parameters. Reflexivity is attempted for arbitrary remaining
+Nat variables. `@theorem(induction="n")` specifies the initial supported
+induction schema `f(n) == n`: a zero case, inductive hypothesis at the
+predecessor, explicit congruence rewrite, and reflexivity. The kernel rejects
+invalid hypotheses or goals. Unsupported source syntax is refused; an
+unproved but syntactically supported theorem fails the verification gate.
+Theorem assumptions are translated into implication; the gate also requires
+an observed nonvacuous domain. This is conservative, not a general proof search
+engine or a proof of satisfiability for arbitrary Nat assumptions.
+
+The actual Python function, its typed semantic IR, emitted Bend function and
+proof law share a deterministic source pipeline. A separate native test main
+appends calls to that same checked book; it prints results, never embedded
+Python answers. The I/O test harness is not part of the pure proof claim.
+Python execution and the IR evaluator are differential checks, not a general
+proof of semantic preservation. BendTT checks the mathematical laws; compiler,
+Base library, native runtime and translator correctness remain trust obligations.
+
+The `seh-guards` mode extracts the exact locked refusal predicate from the
+unchanged `SEHRelay._handle_client` method. The input abstraction maps five
+source expressions to Boolean observations. Its six laws prove the refusal
+logic under that abstraction; they do not establish that the observations are
+correctly computed, locks are atomic, the native ledger implements the same
+transition, or the full SEH is formally verified. A changed source guard is
+rejected for review. The primary-tunnel proof examples are demonstrations,
+not evidence that the production service implements them.
+
+## Reports and replay
+
+All artifacts are generated under `runtime/reports/python3_to_bend2_proof/`:
+source, typed IR, proof book, executable test source, exact SHA-256 manifest,
+checker diagnostics, native execution result and executable hash (temporary
+probe binary is not retained). No existing SEH files or deployment configuration
+are changed. No deployment or promotion is possible from this command.
+
+Recheck a generated case directory:
+
+```powershell
+python -m tools.python3_to_bend2 proof verify --bundle runtime/reports/python3_to_bend2_proof/<run>/positive --wsl
+```
+
+Replay reconstructs all generated files from the saved Python source, checks
+hashes and exact bytes, revalidates source-linked SEH provenance if applicable,
+then reruns BendTT and native execution. A report is not an authenticated or
+signed certificate; an independent reviewer must pin the source, translator,
+compiler and checker externally. The recorded hash binds only the exact native
+probe executable that ran, not a production SEH binary.
+
+## Acceptance
+
+`PY_BEND_PROOF_GATE VERIFIED_SUBSET` requires the real kernel verdict and native
+differential pass for every positive case, and real proof rejection of all
+false-law/altered-implementation controls; unsupported syntax controls must be
+refused. Missing tools, checker mismatch, a timeout, false proof acceptance,
+changed generated bytes, or native mismatch cannot produce a verified gate.
+`SEH_FORMAL_PROOF_GATE NOT_VERIFIED` remains explicit until the actual whole
+module translation and composition, foreign/native contracts, state, resource,
+concurrency and deployment proof obligations are established. This patch is
+one proof pipeline, not a claim that those research problems are already solved.

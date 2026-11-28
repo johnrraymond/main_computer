@@ -12,6 +12,14 @@ from .feature_cases import PROBES
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == 'install':
+        from .toolchain_install import main as install_main
+        return install_main(args[1:])
+
+    if args and args[0] == 'proof':
+        from .proof_gate import main as proof_main
+        return proof_main(args[1:])
+
     if args and args[0] == 'coolify':
         from .coolify import main as coolify_main
         return coolify_main(args[1:])
@@ -38,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog='python -m tools.python3_to_bend2',
-        description='Translate Python 3 to Bend 2. Commands: translate, coverage, smoke, probe, coolify.')
+        description='Translate Python 3 to Bend 2. Commands: translate, coverage, smoke, probe, coolify, proof, install.')
     parser.add_argument('command', choices=['translate'])
     parser.add_argument('file', type=Path, help='Python source file')
     parser.add_argument('-o', '--output', type=Path, help='Bend output file; defaults to stdout')

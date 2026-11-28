@@ -366,6 +366,23 @@
       return files;
     };
     const observedProcesses=new Map(), observedSchedules=new Map();
+    // The two process views share admission evidence even though their result
+    // states differ. Keep ownership independent of schedule and AI evidence.
+    const taskEvidenceRuns=new Map();
+    function claimTaskEvidence(domain,settlement){
+      const previous=taskEvidenceRuns.get(domain);
+      const token={sequence:settlement?.sequence};
+      if(!(Number.isSafeInteger(token.sequence) && Number.isSafeInteger(previous?.sequence) && token.sequence<previous.sequence))
+        taskEvidenceRuns.set(domain,token);
+      return commit=>{
+        const publish=()=>{if(taskEvidenceRuns.get(domain)===token)commit();};
+        if(settlement)settlement.stageCommit(publish);
+        else publish(); // Standalone port consumers own their read settlement.
+      };
+    }
+    function invalidateTaskEvidence(domain){
+      taskEvidenceRuns.set(domain,{sequence:taskEvidenceRuns.get(domain)?.sequence});
+    }
     const taskReceipt=(outcome,message,requestId="")=>["semantic-task-manager","semantic-task-manager-generated-p3"].includes(appId)
       ? {outcome,message:String(message),requestId:String(requestId)} : String(message);
 
@@ -559,7 +576,7 @@
     }
     const row=(v,k)=>{if(!plain(v) || k.some(x=>typeof v[x]!=="string"))err("invalid-row");return v;};
     const unique=(rows,key)=>{const seen=new Set();for(const item of rows){const id=item[key];if(seen.has(id))err("duplicate-identity");seen.add(id);}return rows;};
-    async function invoke(req){
+    async function invoke(req,settlement){
       if(!authorized(req))err("request-denied");
       const a=req.arguments;
       switch(req.intentId){
@@ -641,23 +658,31 @@
           const needConnections=req.intentId==="intent:refresh-connections";
           // P3 operator controls are semantic inputs, not layout or implied authority.
           // P1/P2 and other installed ports retain their original request contract.
+          const processRead=req.intentId==="intent:refresh" || req.intentId==="intent:refresh-all";
+          const publishProcesses=processRead?claimTaskEvidence("processes",settlement):null;
+          const publishMonitor=claimTaskEvidence("monitor-options",settlement);
           let limit=100,includeConnections=needConnections;
           if(["semantic-task-manager","semantic-task-manager-generated-p3"].includes(appId)){
             if(!/^(?:[5-9]|[1-9][0-9]|100)$/.test(a.limit) ||
                 !["true","false"].includes(a.includeConnections))err("monitor-options-invalid");
             limit=Number(a.limit);includeConnections=a.includeConnections==="true";
-            monitoredLimit=limit;monitorConnections=includeConnections;
           }
           const payload=await post("/api/applications/task/overview",{query:a.query,limit,include_all:all||needConnections,include_connections:includeConnections});
-          if(a.query.trim() || req.intentId==="intent:refresh" || req.intentId==="intent:refresh-all")monitorQuery=a.query;
+          const commitMonitor=()=>publishMonitor(()=>{
+            if(["semantic-task-manager","semantic-task-manager-generated-p3"].includes(appId)){
+              monitoredLimit=limit;monitorConnections=includeConnections;
+            }
+            if(a.query.trim() || processRead)monitorQuery=a.query;
+          });
           if(needConnections){
             if(!Array.isArray(payload.connections))err("connections-missing");
-            return unique(payload.connections.map((v,index)=>{
+            const values=unique(payload.connections.map((v,index)=>{
               if(!plain(v))err("invalid-connection");
               return {key:String(v.pid??"")+":"+String(v.local||"")+":"+String(v.remote||"")+":"+index,
                 pid:String(v.pid??""),name:String(v.process_name||""),status:String(v.status||""),
                 local:String(v.local||""),remote:String(v.remote||"")};
             }),"key");
+            commitMonitor();return values;
           }
           if(req.intentId==="intent:refresh-hardware"){
             if(!plain(payload.hardware) || typeof payload.hardware.summary!=="string")err("hardware-missing");
@@ -665,7 +690,7 @@
             const validNum=v=>typeof v==="number"&&Number.isFinite(v);
             const cpuCores=Array.isArray(cpu.per_core)?cpu.per_core:[];
             const devices=Array.isArray(gpu.devices)?gpu.devices:[];
-            return {summary:hw.summary,updatedAt:String(hw.updated_at||""),
+            const value={summary:hw.summary,updatedAt:String(hw.updated_at||""),
               cpuAvailable:cpu.available===true,cpuPercent:validNum(cpu.overall_percent)?cpu.overall_percent:0,
               cpuPercentAvailable:validNum(cpu.overall_percent),
               cpuCores:cpuCores.map((v,i)=>({id:String(v.index??i),index:v.index??i,
@@ -678,6 +703,7 @@
                 memoryTotal:validNum(v.memory_total_mb)?v.memory_total_mb:0,memoryTotalAvailable:validNum(v.memory_total_mb),
                 temperature:validNum(v.temperature_c)?v.temperature_c:0,temperatureAvailable:validNum(v.temperature_c)})),
               gpuRaw:JSON.stringify(gpu)};
+            commitMonitor();return value;
           }
           if(!Array.isArray(payload.processes))err("processes-missing");
           const values=unique(payload.processes.map(v=>{
@@ -695,10 +721,10 @@
           // identity, but only after a real generation-bearing observation.
           // Stale identities are discarded on each observation, never inferred
           // from a PID alone. The server still verifies the process birth time.
-          if(req.intentId==="intent:refresh" || req.intentId==="intent:refresh-all"){
+          if(publishProcesses)publishProcesses(()=>{
             observedProcesses.clear();for(const v of values)if(v.createdAt)observedProcesses.set(v.processKey,v);
-          }
-          return values;
+          });
+          commitMonitor();return values;
         }
         case "intent:server-status":{
           const payload=await post("/api/applications/task/overview",{limit:16,query:"",include_all:false,include_connections:false});
@@ -706,6 +732,7 @@
           return JSON.stringify(payload.server);
         }
         case "intent:list-schedules":{
+          const publishSchedules=claimTaskEvidence("schedules",settlement);
           const payload=await post("/api/applications/task/schedules",{});
           if(!Array.isArray(payload.schedules))err("schedules-missing");
           const values=unique(payload.schedules.map(v=>{
@@ -713,7 +740,9 @@
               typeof v.revision!=="string")err("invalid-schedule");
             return {id:v.id,action:v.action,runAt:String(v.run_at||""),note:String(v.note||""),revision:String(v.revision||"")};
           }),"id");
-          observedSchedules.clear();for(const value of values)observedSchedules.set(value.id,value);
+          publishSchedules(()=>{
+            observedSchedules.clear();for(const value of values)observedSchedules.set(value.id,value);
+          });
           return values;
         }
         case "intent:task-ai":{
@@ -734,6 +763,7 @@
           });
           if(payload.ok!==true || payload.planned===true || payload.action!==action ||
             payload.pid!==observed.pid || payload.verified_created_at!==observed.createdAt)err("process-receipt-invalid");
+          invalidateTaskEvidence("processes");
           observedProcesses.delete(a.selected);
           return taskReceipt(payload.deferred?"accepted-deferred":"command-returned",
             "Process "+action+" PID "+observed.pid+" ("+observed.createdAt+"): "+String(payload.message||""));
@@ -753,6 +783,7 @@
             action:a.action,run_at:a.runAt,note:a.note,payload:{}});
           if(payload.ok!==true || payload.schedule?.action!==a.action ||
             typeof payload.schedule?.id!=="string")err("schedule-create-receipt-invalid");
+          invalidateTaskEvidence("schedules");
           observedSchedules.set(payload.schedule.id,{id:payload.schedule.id,action:a.action,
             runAt:String(payload.schedule.run_at||""),note:a.note,revision:String(payload.schedule.revision||"")});
           return taskReceipt("recorded","Schedule created: "+payload.schedule.id+" / "+a.action);
@@ -763,6 +794,7 @@
             expected_revision:observedSchedules.get(a.scheduleId)?.revision||""});
           if(payload.ok!==true || !Array.isArray(payload.schedules) ||
             payload.schedules.some(v=>v.id===a.scheduleId))err("schedule-delete-receipt-invalid");
+          invalidateTaskEvidence("schedules");
           observedSchedules.delete(a.scheduleId);
           return taskReceipt("recorded","Schedule deleted: "+a.scheduleId);
         }

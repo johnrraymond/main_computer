@@ -1,0 +1,15 @@
+{
+  "schema": "mcel.package-acceptance-bindings.v1",
+  "appId": "email",
+  "bindings": [
+    {
+      "id": "email.binding.package",
+      "acceptanceContractId": "email.acceptance.package",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_acceptance.py::test_email_package_acceptance_candidate",
+        "tests/test_acceptance.py::test_email_native_source_acceptance"
+      ]
+    }
+  ]
+}

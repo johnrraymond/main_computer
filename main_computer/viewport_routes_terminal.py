@@ -9,6 +9,18 @@ class ViewportTerminalRoutesMixin:
     def _handle_terminal_run(self) -> None:
         try:
             body = self._read_json()
+            if body.get("action") in ("list", "create", "delete", "health", "pty-read", "pty-input", "pty-resize"):
+                from main_computer.terminal_server import ensure, rpc
+                action = body["action"]
+                request = {"action": action}
+                if action == "create":
+                    request.update(cwd=str(self._terminal_cwd(str(body.get("cwd") or "."))), label=body.get("label"), mode=body.get("mode", "command"), owner=body.get("owner", "shared"))
+                if action == "delete" or action.startswith("pty-"): request["session_id"] = str(body.get("session_id", ""))
+                if action.startswith("pty-"):
+                    for key in ("cursor", "data", "cols", "rows"):
+                        if key in body: request[key] = body[key]
+                self._send_json(rpc(ensure(self.server.debug_root), request))
+                return
             command = str(body.get("command", "")).strip()
             if not command:
                 self.server.signal("api-terminal-rejected", reason="empty-command")
@@ -42,6 +54,11 @@ class ViewportTerminalRoutesMixin:
                 target_id=target_profile.target_id,
                 target_shell=target_profile.shell,
             )
+            if body.get("session_id"):
+                from main_computer.terminal_server import ensure, rpc
+                result = rpc(ensure(self.server.debug_root), {"action":"run", "session_id":str(body["session_id"]), "command":command, "cwd":str(cwd), "timeout_s":timeout_s})
+                self._send_json(enrich_terminal_result_with_clobs(self.server.debug_root, result))
+                return
             wrapped_command = self._terminal_wrapped_command(command)
             try:
                 completed = subprocess.run(

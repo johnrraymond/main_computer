@@ -184,11 +184,24 @@ try{{
   // Identity inventory observation is independent of Hub observation and
   // must recover from startup races. Never silently turn a failed read into
   // an empty/verified identity directory.
+  let identityLeaving=false;
+  const identityActive=()=>!identityLeaving &&
+    document.getElementById("mcel-workbench")?.hasAttribute("data-mcel-semantic-operational");
+  // Superseded observations are not service failures. Reconcile once before
+  // returning a neutral outcome to the bounded recovery scheduler.
+  const readIdentity=async intent=>{{
+    let receipt=await app.execute(intent);
+    if(receipt?.disposition==="superseded" && identityActive())
+      receipt=await app.execute(intent);
+    return receipt;
+  }};
   const refreshIdentities=async()=>{{
-    const statusRead=await app.execute("intent:refresh-identity-status");
+    const statusRead=await readIdentity("intent:refresh-identity-status");
+    if(!identityActive() || statusRead?.disposition==="superseded")return null;
     if(statusRead?.disposition!=="completed")
       throw Error("identity-status-"+String(statusRead?.reason||statusRead?.disposition||"unverified"));
-    const inventory=await app.execute("intent:refresh-identities");
+    const inventory=await readIdentity("intent:refresh-identities");
+    if(!identityActive() || inventory?.disposition==="superseded")return null;
     if(inventory?.disposition!=="completed")
       throw Error("identity-inventory-"+String(inventory?.reason||inventory?.disposition||"unverified"));
     const observed=port.lastIdentityObservation();
@@ -211,7 +224,7 @@ try{{
     return true;
   }};
   const identityRetryDelays=[250,750,1500,3000,6000,12000];
-  let identityRetryCount=0;
+  let identityRetryCount=0,identityContentionCount=0;
   let identityRetryTimer=null;
   let identityReadInFlight=false;
   let identityReady=false;
@@ -223,16 +236,26 @@ try{{
     status.textContent="Worker identity inventory unavailable ("+category+"); retrying. No authentication assumed.";
   }};
   const attemptIdentityRefresh=async()=>{{
-    if(identityReadInFlight)return;
+    if(!identityActive() || identityReadInFlight)return;
     identityReadInFlight=true;
     if(identityRetryTimer!==null){{clearTimeout(identityRetryTimer);identityRetryTimer=null;}}
     try{{
-      await refreshIdentities();
+      const result=await refreshIdentities();
+      if(!identityActive())return;
+      if(result===null){{
+        if(identityContentionCount<identityRetryDelays.length){{
+          const delay=identityRetryDelays[identityContentionCount++];
+          identityRetryTimer=setTimeout(()=>{{identityRetryTimer=null;void attemptIdentityRefresh();}},delay);
+        }}
+        return;
+      }}
+      identityContentionCount=0;
       identityReady=true;
       identityRetryCount=0;
       status.dataset.error="false";
       status.textContent="Worker identities observed. SLH/SEH access is not authenticated.";
     }}catch(error){{
+      if(!identityActive())return;
       identityReady=false;
       identityDiagnostic(error);
       if(identityRetryCount<identityRetryDelays.length){{
@@ -244,8 +267,8 @@ try{{
     }}finally{{identityReadInFlight=false;}}
   }};
   const resumeIdentityRefresh=()=>{{
-    if(!identityReady && !identityReadInFlight && identityRetryTimer===null){{
-      identityRetryCount=0;
+    if(identityActive() && !identityReady && !identityReadInFlight && identityRetryTimer===null){{
+      identityRetryCount=0;identityContentionCount=0;
       void attemptIdentityRefresh();
     }}
   }};
@@ -389,7 +412,11 @@ try{{
       .catch(()=>{{}}).finally(()=>{{marketplaceReadBusy=false;}});
   }};
   const marketplaceMonitor=setInterval(monitorMarketplace,5000);
-  window.addEventListener("pagehide",()=>clearInterval(marketplaceMonitor),{{once:true}});
+  window.addEventListener("pagehide",()=>{{
+    clearInterval(marketplaceMonitor);identityLeaving=true;
+    if(identityRetryTimer!==null)clearTimeout(identityRetryTimer);
+    identityRetryTimer=null;
+  }},{{once:true}});
   // Run after the semantic mount has committed its DOM and state bindings.
   // Do not chain the Hub observation behind identity initialization: either
   // reader can fail independently and both retain their own recovery path.

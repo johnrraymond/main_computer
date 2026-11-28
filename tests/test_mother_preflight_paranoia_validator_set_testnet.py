@@ -74,12 +74,26 @@ def test_cli_supports_both_networks_without_changing_default():
     assert parser.parse_args(["--network", "testnet"]).network == "testnet"
 
 
-def test_no_testnet_route_is_not_mainnet_route():
-    assert mod._network_rpc_route_url({"chain_id": 42424241}, "testnet") is None
-    assert mod._network_rpc_route_url({"rpc_route": {}}, "testnet") is None
-    assert mod._network_rpc_route_url({"rpc_route": {"hostname": "testnet-rpc.example.net"}}, "testnet") == "https://testnet-rpc.example.net"
-    with pytest.raises(mod.ValidatorSetParanoiaError, match="valid host"):
-        mod._network_rpc_route_url({"rpc_route": {"hostname": "mainnet-rpc.example.net/path"}}, "testnet")
+@pytest.mark.parametrize("route", [None, {}])
+def test_implicit_testnet_route_matches_mother_writer(route):
+    from tools.mother.common.deployment_validator_rpc_canary_funding import route_contract_from_document
+    document = {"chain_id": 42424241, "rpc_route": route}
+    expected = route_contract_from_document({"networks": {"testnet": document}}, "testnet")
+    assert mod._network_rpc_route_url(document, "testnet") == f"https://{expected['host']}"
+    assert expected["host"] == "testnet-rpc.greatlibrary.io"
+
+
+@pytest.mark.parametrize("route", [{"published": False}, {"mode": "unpublished"}])
+def test_explicit_unpublished_testnet_route_is_not_implicit(route):
+    assert mod._network_rpc_route_url({"chain_id": 42424241, "rpc_route": route}, "testnet") is None
+
+
+def test_explicit_testnet_route_is_not_mainnet_route():
+    assert mod._network_rpc_route_url({"chain_id": 42424241, "rpc_route": {"hostname": "testnet-rpc.example.net"}}, "testnet") == "https://testnet-rpc.example.net"
+    with pytest.raises(mod.ValidatorSetParanoiaError, match="safe hostname"):
+        mod._network_rpc_route_url({"chain_id": 42424241, "rpc_route": {"hostname": "mainnet-rpc.example.net/path"}}, "testnet")
+    with pytest.raises(mod.ValidatorSetParanoiaError, match="chain identity"):
+        mod._network_rpc_route_url({"chain_id": 42424240}, "testnet")
 
 
 def test_mainnet_shared_route_fallback_is_unchanged():
@@ -89,7 +103,7 @@ def test_mainnet_shared_route_fallback_is_unchanged():
 def test_unpublished_testnet_rpc_never_queries_mainnet(monkeypatch):
     monkeypatch.setattr(mod, "_rpc", lambda *a, **kw: pytest.fail("RPC must not be queried"))
     with pytest.raises(mod.ValidatorSetParanoiaError, match="no published RPC route"):
-        mod._observe_live_chain(object(), network="testnet", network_doc={"chain_id": 42424241},
+        mod._observe_live_chain(object(), network="testnet", network_doc={"chain_id": 42424241, "rpc_route": {"published": False}},
                                 explicit_rpc_url=None, timeout=1, max_response_bytes=1000)
 
 
@@ -104,7 +118,7 @@ def test_testnet_direct_override_has_no_mainnet_fallback(monkeypatch):
                                      explicit_rpc_url="http://127.0.0.1:8545", timeout=1,
                                      max_response_bytes=1000)
     assert result["authority_source"] == "explicit"
-    assert result["public_rpc_url"] is None
+    assert result["public_rpc_url"] == "https://testnet-rpc.greatlibrary.io"
     assert all(url == "http://127.0.0.1:8545" for url, _ in methods)
 
 
@@ -160,7 +174,7 @@ def test_run_testnet_sole_node_does_not_invoke_shared_mainnet_rpc(monkeypatch, t
     ))
     monkeypatch.setattr(mod, "read_private_state", lambda *args, **kwargs: private_state)
     monkeypatch.setattr(mod, "network_document", lambda *args: {
-        "chain_id": 42424241,
+        "chain_id": 42424241, "rpc_route": {"published": False},
     })
     monkeypatch.setattr(mod, "_validator_node_map", lambda *a, **kw: {VALIDATOR: NODE})
     monkeypatch.setattr(mod, "_live_primary_nodes", lambda *a, **kw: [NODE])
@@ -176,3 +190,31 @@ def test_run_testnet_sole_node_does_not_invoke_shared_mainnet_rpc(monkeypatch, t
     assert output["status"] == "pass"
     assert output["rpc_observation_performed"] is False
     assert output["single_node_decommission"] is True
+
+
+def test_run_implicit_testnet_route_checks_live_chain_without_resealing(monkeypatch, tmp_path):
+    receipt = _receipt()
+    receipt['mother_binding']['generation'] = 22  # old receipt, not an unpublished-decommission proof
+    path = tmp_path / 'live-topology.json'
+    path.write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(mod, '_resolve_topology_arguments', lambda args: (path, 'a'*64, False))
+    monkeypatch.setattr(mod, '_load_topology', lambda *a, **kw: (path, 'a'*64, receipt, [NODE], [VALIDATOR]))
+    monkeypatch.setattr(mod, 'read_private_state', lambda *a, **kw: _state())
+    monkeypatch.setattr(mod, 'network_document', lambda *a: {'chain_id': 42424241})
+    monkeypatch.setattr(mod, '_validator_node_map', lambda *a, **kw: {VALIDATOR: NODE})
+    monkeypatch.setattr(mod, '_live_primary_nodes', lambda *a, **kw: [NODE])
+    monkeypatch.setattr(mod, 'list_coolify_controllers', lambda *_: [])
+    monkeypatch.setattr(mod, '_sole_unpublished_node_preflight', lambda **kw: pytest.fail('not unpublished'))
+    methods = []
+    def rpc(url, method, *args, **kwargs):
+        assert url == 'https://testnet-rpc.greatlibrary.io'
+        methods.append(method)
+        return {'eth_chainId': '0x28757b1', 'qbft_getValidatorsByBlockNumber': [VALIDATOR],
+                'eth_blockNumber': '0x10'}[method]
+    monkeypatch.setattr(mod, '_rpc', rpc)
+    output = mod.run(mod.build_parser().parse_args(['--network', 'testnet', '--runtime-state-root', str(tmp_path)]))
+    assert output['status'] == 'pass'
+    assert output['public_rpc_url'] == 'https://testnet-rpc.greatlibrary.io'
+    assert output['summary']['evidence_mutation_performed'] is False
+    assert output['validator_set_matches'] is True
+    assert set(methods) == {'eth_chainId', 'qbft_getValidatorsByBlockNumber', 'eth_blockNumber'}

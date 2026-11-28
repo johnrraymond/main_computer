@@ -1,0 +1,39 @@
+{
+  "schema": "mcel.application-blueprint.v1",
+  "appId": "email",
+  "label": "Email",
+  "route": "/applications/email",
+  "rootSelector": "#mcel-workbench",
+  "dominantObject": "Connected email accounts and their mailboxes",
+  "purpose": "Enroll accounts and read, search, synchronize and compose mail through the authenticated Gofer backend",
+  "aspects": [
+    "overview",
+    "form",
+    "objects",
+    "workflows",
+    "layout",
+    "actions",
+    "evidence",
+    "source",
+    "tests"
+  ],
+  "layoutZones": [
+    "generated-from-semantic-ir"
+  ],
+  "sourceHints": [
+    "application.js",
+    "main_computer/mcel_email_application.py"
+  ],
+  "testHints": [
+    "tests/test_acceptance.py",
+    "tests/test_package.py",
+    "tests/test_operations.py",
+    "tests/test_surface.py",
+    "tests/test_browser.py",
+    "tests/test_truth.py"
+  ],
+  "presentationAuthority": {
+    "kind": "existing-host-html",
+    "runtimeFacade": "McelSemanticOperationalRuntime"
+  }
+}

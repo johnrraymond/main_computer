@@ -1,0 +1,36 @@
+{
+  "provenance": "Captured diagnostic-plugin checkpoint execution-zmd4vyvp and review execution-7gnoa1e5. Only captured source excerpts, not full current files.",
+  "blocks": {
+    "A": {
+      "path": "docs/mcel_diagnostic_plugins.md",
+      "role": "documentation",
+      "start": 3,
+      "end": 3,
+      "total_lines": 23,
+      "text": "The Applications host includes `mcel-diagnostic-plugins.js` early, before routing and application activation. It registers **seven independent adapters** but enables none by default. No remote scripts or reporting are enabled by this patch."
+    },
+    "E2": {
+      "path": "main_computer/web/applications/scripts/mcel-diagnostic-plugins.js",
+      "role": "implementation",
+      "start": 1,
+      "end": 22,
+      "total_lines": 696,
+      "text": "/* Optional, independent diagnostic integrations for the Applications host.\n * No remote scripts or telemetry are loaded automatically.\n * APIs: window.MCELDiagnosticPlugins.list/enable/disable/run/findings/configure\n */\n(() => {\n  \"use strict\";\n  if (window.MCELDiagnosticPlugins) return;\n  const definitions = new Map();\n  const running = new Map();\n  const configs = new Map();\n  const findings = [];\n  const MAX_FINDINGS = 300;\n  const startup = {armedAt: new Date().toISOString(), states: {}, ready: null};\n  const normalizeError = (error) => String(error && (error.stack || error.message) || error).slice(0, 1200);\n  function emit(id, code, severity, detail, extra = {}) {\n    const item = {pluginId:id, code, severity, detail:String(detail).slice(0, 2000), timestamp:new Date().toISOString(), ...extra};\n    findings.push(item);\n    if (findings.length > MAX_FINDINGS) findings.splice(0, findings.length - MAX_FINDINGS);\n    window.dispatchEvent(new CustomEvent(\"mcel-diagnostic-plugin-finding\", {detail:item}));\n    return item;\n  }\n  function register(spec) {"
+    },
+    "E3": {
+      "path": "main_computer/mcel_applications_shell_host.py",
+      "role": "implementation",
+      "start": 24,
+      "end": 45,
+      "total_lines": 345,
+      "text": "LEGACY_NAVIGATION = Path(\"main_computer/web/applications/scripts/dom-bindings/navigation.js\")\nLEGACY_GLYPHS = Path(\"main_computer/web/applications/scripts/desktop-icons.js\")\nSCRIPTS = (\n    Path(\"main_computer/web/applications/scripts/mcel-semantic-layout-inference.js\"),\n    # Reuse the same in-browser diagnostic registry as the legacy desktop.\n    Path(\"main_computer/web/applications/scripts/mcel-diagnostic-plugins.js\"),\n    Path(\"main_computer/web/applications/scripts/mcel-applications-shell-launcher-diagnostic.js\"),\n    Path(\"main_computer/web/applications/scripts/mcel-applications-shell.js\"),\n)\nROUTE = \"/applications/mcel-semantic-shell\"\nAPP_ID = \"semantic-applications-shell\"\nREGION_CLASSES = {\n    \"application\": \"mcel-applications-shell\",\n    \"shell\": \"mcel-shell-content\",\n    \"launcher\": \"mcel-shell-launcher\",\n    \"workspace\": \"mcel-shell-workspace\",\n    \"application-mount\": \"mcel-shell-application-mount\",\n    \"status\": \"mcel-shell-status\",\n}\nPARENTS = {\n    \"application\": None,\n    \"shell\": \"application\","
+    }
+  },
+  "original_plan": {
+    "uncovered": [
+      "The passage is a single prose sentence containing multiple distinct documentary assertions (inclusion timing, adapter count, default state, and safety restrictions). The provided schema requires units to be independently falsifiable and separate, but the input only provides a single line number (3) for all clauses. Without granular line offsets within line 3, it is impossible to assign distinct absolute start/end lines to each separate assertion (e.g., 'inclusion timing' vs 'adapter count') as required by the instruction 'Return each as one unit with absolute start/end lines contained in the passage'. Merging them would violate 'Do not combine separate obligations'. Therefore, no valid units can be generated that satisfy both the granularity of separation and the line-numbering constraint."
+    ],
+    "units": []
+  },
+  "original_error": "ValueError: UNVERIFIED requires next evidence needed"
+}

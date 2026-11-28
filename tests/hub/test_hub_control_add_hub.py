@@ -56,11 +56,13 @@ networks:
       controllers:
         coolify-a:
           url: http://coolify-a.invalid
+          vpn_ip: 10.116.0.3
           api_token: token-a
           project_uuid: project-a
           server_uuid: server-a
         coolify-c:
           url: http://coolify-c.invalid
+          vpn_ip: 10.116.0.4
           api_token: token-c
           project_uuid: project-c
           server_uuid: server-c

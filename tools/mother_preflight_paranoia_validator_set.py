@@ -39,7 +39,10 @@ from tools.mother.common.models import OperationIdentity
 from tools.mother.common.paths import MotherPaths
 from tools.mother.common.private_state import read_private_state
 from tools.mother.common.coolify_state import list_coolify_controllers
-from tools.mother.common.deployment_validator_rpc_canary_funding import _shared_rpc_route_url
+from tools.mother.common.deployment_validator_rpc_canary_funding import (
+    _shared_rpc_route_url, route_contract_from_document,
+    MotherDeploymentValidatorRpcCanaryFundingError,
+)
 from tools.mother_build_reseal_input import network_document, validator_for_node
 from tools.mother.common.deployment_node_remove_prep import (
     MotherDeploymentNodeRemovePrepError,
@@ -209,15 +212,14 @@ def _network_rpc_route_url(network_doc: Mapping[str, Any], network: str) -> str 
     if network == "mainnet":
         # Preserve mainnet's established implicit shared route verbatim.
         return _shared_rpc_route_url(network_doc)
-    route = network_doc.get("rpc_route")
-    if route is None or route == {}:
-        return None
-    if not isinstance(route, Mapping):
-        raise ValidatorSetParanoiaError("network rpc_route must be a mapping")
-    host = next((route.get(key) for key in ("host", "hostname", "public_host") if route.get(key)), None)
-    if not isinstance(host, str) or re.fullmatch(r"[a-z0-9.-]+", host) is None:
-        raise ValidatorSetParanoiaError("published network rpc_route has no valid host")
-    return f"https://{host}"
+    # Match the route writer: absent/empty means the implicit network route,
+    # not explicit decommissioning. Keep the sole-node safety gate for a
+    # deliberately unpublished route; never infer publication from a live URL.
+    try:
+        route = route_contract_from_document({"networks": {network: network_doc}}, network)
+    except MotherDeploymentValidatorRpcCanaryFundingError as exc:
+        raise ValidatorSetParanoiaError(str(exc)) from exc
+    return f"https://{route['host']}" if route is not None else None
 
 
 def _sole_unpublished_node_preflight(

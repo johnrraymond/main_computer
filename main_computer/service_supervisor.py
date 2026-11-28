@@ -501,6 +501,9 @@ class ServiceSupervisor:
         env[ENV_MAIN_LOG_URL] = self.main_log_url
         env["MAIN_COMPUTER_MAIN_LOG_HOOKS"] = "0" if spec.is_logging else "1"
         env.setdefault("PYTHONUNBUFFERED", "1")
+        if spec.name == "app":
+            env["PYTHONFAULTHANDLER"] = "1"
+            env["PYTHONUNBUFFERED"] = "1"
         return env
 
     def _wait_for_main_log_ready(self) -> dict[str, Any]:
@@ -649,6 +652,9 @@ class ServiceSupervisor:
                 "source": source,
             }
 
+        if action == "startup-app-diagnostic" and target == "app":
+            return self._startup_app_diagnostic(parameters)
+
         if action != "restart":
             return {
                 "ok": False,
@@ -670,6 +676,9 @@ class ServiceSupervisor:
             }
 
         if target in {"app", "viewport", "main-app", "main_app", "ui"}:
+            if parameters.get("attach_cli"):
+                if parameters.get("supervisor_pid") != os.getpid() or float(parameters.get("expires_at", 0)) < time.time():
+                    return {"ok": False, "state": "stale", "message": "CLI restart request expired or belongs to another supervisor."}
             return self._restart_child("app", source=source, parameters=parameters)
 
         if target in {"executor", "executor_service", "executor-service"}:
@@ -722,6 +731,32 @@ class ServiceSupervisor:
             ],
         }
 
+    def _startup_app_diagnostic(self, parameters: dict[str, Any]) -> dict[str, Any]:
+        # A stale request must not affect a subsequent startup generation.
+        if parameters.get("supervisor_pid") != os.getpid() or float(parameters.get("expires_at", 0)) < time.time():
+            return {"ok": False, "state": "stale", "message": "Startup diagnostic request expired or belongs to another supervisor."}
+        child = self._children.get("app")
+        exit_code = child.process.poll() if child is not None else None
+        if child is not None and exit_code is None:
+            control_root = Path(os.environ.get("MAIN_COMPUTER_CONTROL_ROOT") or self.root)
+            try:
+                ready_pid = int((control_root / ".main_computer_viewport.pid").read_text().strip())
+            except (OSError, ValueError):
+                ready_pid = None
+            from main_computer.startup_app_diagnostic import is_same_or_descendant
+            if is_same_or_descendant(ready_pid, child.process.pid) or child.last_exit_code is None:
+                return {"ok": True, "state": "app-alive", "pid": child.process.pid}
+            # The normal restart loop already launched a replacement after a
+            # crash. Attach to that attempt rather than kill a recovering app.
+        else:
+            spec = next(spec for spec in CHILD_SPECS if spec.name == "app")
+            count = child.restart_count + 1 if child is not None else 0
+            if child is not None:
+                child.close_logs()
+            child = self._start_child(spec, restart_count=count, last_exit_code=exit_code)
+        return {"ok": True, "state": "diagnostic-retry", "pid": child.process.pid,
+                "stdout": str(child.stdout_path), "stderr": str(child.stderr_path)}
+
     def _restart_child(self, name: str, *, source: str = "", parameters: dict[str, Any] | None = None) -> dict[str, Any]:
         if name == "auth" and not self.supervise_auth:
             return {"ok": False, "state": "disabled-by-startup-policy",
@@ -762,6 +797,8 @@ class ServiceSupervisor:
             "child": name,
             "previous_pid": previous_pid,
             "pid": int(started.process.pid),
+            "stdout": str(started.stdout_path),
+            "stderr": str(started.stderr_path),
             "restart_count": restart_count,
             "source": source,
             "parameters": dict(parameters or {}),
@@ -1013,7 +1050,7 @@ class ServiceSupervisor:
         return max(0.0, (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds())
 
     def _start_child(self, spec: ChildSpec, *, restart_count: int = 0, last_exit_code: int | None = None) -> ChildRuntime:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         stdout_path = self.runtime_dir / f"{spec.name}-{stamp}.stdout.log"
         stderr_path = self.runtime_dir / f"{spec.name}-{stamp}.stderr.log"
         command = spec.command(python_command=self.python_command, root=self.root)

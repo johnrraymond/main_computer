@@ -491,7 +491,7 @@
         }),
 
         def("element.compute.terminal", "Terminal", "compute", "terminal-session", "First-class semantic shell object that owns cwd, prompt/input, scrollback, output feeds, and the command execution boundary instead of treating the terminal as loose text nodes.", {
-          htmlTag: "mcel-terminal",
+          renderer: {htmlTag:"section",cssObject:"mcel-terminal-surface-element",mountable:true},
           allowedChildren: ["element.compute.terminal-session-model", "element.compute.terminal-controller", "element.compute.terminal-view", "element.core.status-feed"],
           riskPolicy: noCommand,
           proofPolicy: "no-command-execution",

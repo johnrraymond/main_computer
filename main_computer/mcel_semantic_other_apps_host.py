@@ -11,6 +11,7 @@ from pathlib import Path
 
 from main_computer.mcel_applications_registry import attach_inert_presentation, CONTROLLER_JS
 from main_computer.mcel_signal_scheduler_rollout import start_certified
+from main_computer.mcel_terminal_application import TERMINAL_SCRIPTS, TERMINAL_CSS
 from main_computer.mcel_dsl_compiler import compile_dsl_application
 from main_computer.mcel_knowledge.semantic_template_pipeline import plan_semantic_workspace, verify_semantic_workspace_plan
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
@@ -128,6 +129,8 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     style = (repo / CSS).read_text(encoding="utf-8")
     if "</style" in style.lower():
         raise CandidateHostError("Unsafe style asset")
+    if name == "code-editor":
+        style += "\n" + (repo / TERMINAL_CSS).read_text(encoding="utf-8")
     title = {"file-manager":"File Manager", "task-manager":"Task Manager", "code-editor":"Code Editor"}[name]
     # Only the old canonical Task Manager notebook has deep-link tabs.
     # Translate a bookmarked tab to its semantic renderer-local view state.
@@ -146,6 +149,8 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     assets = (*DIAGNOSTIC_ASSETS, *((WORKSPACE_LAYOUT_ASSET,) if workspace_enabled else ()),
               *((DOCUMENT_WORKBENCH_ASSET,) if plan and plan.get("documentWorkbench") else ()), *ASSETS, *(("main_computer/web/applications/scripts/mcel-scm.js", "main_computer/web/applications/scripts/code-editor-scm-manifest.js", "main_computer/web/applications/scripts/mcel-sandboxed-viewport.js") if name == "code-editor" else ()))
     assets = list(assets)
+    if name == "code-editor":
+        assets.extend(TERMINAL_SCRIPTS)
     if promoted and (repo / CONTROLLER_JS).is_file():
         assets.insert(assets.index("main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js"), str(CONTROLLER_JS))
     scripts = "\n".join(script(x) for x in assets)
@@ -162,6 +167,7 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
  const port=McelSemanticReadPorts.create({{appId:ir.application.appId}});
  const workspacePlan=document.getElementById("mcel-workbench-plan") ? JSON.parse(document.getElementById("mcel-workbench-plan").textContent) : undefined;
  const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,presentation:"expert",workspacePlan:workspacePlan||undefined,
+    terminalPort:window.McelTerminalPort?.create(),
     navigationContextLabel:"{context_label}",navigationRoutes:{navigation_routes_payload},
     signalSchedulerIntegration:{str(name == "task-manager" or (name == "code-editor" and promoted)).lower()},
     signalSchedulerStartEnabled:{str(promoted and ((name == "task-manager" and start_certified("semantic-task-manager")) or (name == "code-editor" and start_certified("code-editor")))).lower()}}});

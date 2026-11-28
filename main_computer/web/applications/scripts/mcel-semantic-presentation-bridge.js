@@ -246,7 +246,10 @@ var McelSemanticPresentationBridge = (() => {
       return index;
     };
     const renderedNodes = byAttribute("data-mcel-node");
-    const renderedRegions = byAttribute(nodes.length ? "data-mcel-region" : "data-mcel-region-id");
+    // An operational surface can consist entirely of reusable elements
+    // with native controls and no intent-backed control/form nodes.
+    const regionAttribute = surface.nodes.length ? "data-mcel-region" : "data-mcel-region-id";
+    const renderedRegions = byAttribute(regionAttribute);
     const intents = new Map(records(ir.intents).map(intent => [intent.id, intent]));
     const targets = [], diagnostics = [];
     for (const region of regions) {
@@ -280,10 +283,10 @@ var McelSemanticPresentationBridge = (() => {
       const regionOwners = new Set(targets.filter(item=>item.kind==="region").map(item=>item.element));
       const selector='button,input,select,textarea,[role="button"],[role="tab"],[role="switch"],[role="textbox"],[role="combobox"]';
       for (const element of root.querySelectorAll(selector)) {
-        const parent = element.closest('[data-mcel-region-id]');
+        const parent = element.closest(`[${regionAttribute}]`);
         if (!parent || !regionOwners.has(parent)) continue;
         targets.push({kind:"control",nodeKind:"native-control",id:"native:"+targets.length,
-          element,operationKind:"native",risk:"unspecified",sourceRegion:parent.getAttribute('data-mcel-region-id')});
+          element,operationKind:"native",risk:"unspecified",sourceRegion:parent.getAttribute(regionAttribute)});
       }
     }
     return {status: diagnostics.length ? "unresolved" : "source-bound",

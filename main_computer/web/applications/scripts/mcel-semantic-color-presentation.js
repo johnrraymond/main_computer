@@ -229,8 +229,8 @@
     // Generated operational workspaces replace transient controls as their
     // canonical state changes. Rebind by the SAME source identity and native
     // semantics, never by app name, label, or old DOM position.
-    function rebindDetachedTargets() {
-      if(bindings.every(binding=>binding.element.isConnected && root.contains(binding.element)))return true;
+    function rebindDetachedTargets(structureChanged=false) {
+      if(!structureChanged && bindings.every(binding=>binding.element.isConnected && root.contains(binding.element)))return true;
       const replacements=[];
       for(const entry of plan.declarations) {
         const element=findTarget(root,entry);
@@ -240,6 +240,19 @@
       const refreshed=generatedBindings(root,plan,law);
       if(refreshed.unresolved.length)return false;
       replacements.push(...refreshed.bindings);
+      // The membership can change without any old target detaching (e.g.
+      // adding a session). Even an identical state signature must stamp new
+      // elements. Retire removed targets so repeated deletes do not leak DOM.
+      const live=new Set(replacements.map(binding=>binding.element));
+      for(let i=attributes.length-1;i>=0;i--){
+        const a=attributes[i];if(live.has(a.element))continue;
+        if(a.priorId===null)a.element.removeAttribute('data-mcel-color-state');
+        else a.element.setAttribute('data-mcel-color-state',a.priorId);
+        if(a.priorRole===null)a.element.removeAttribute('data-mcel-color-role');
+        else a.element.setAttribute('data-mcel-color-role',a.priorRole);
+        attributes.splice(i,1);
+      }
+      if(replacements.length!==bindings.length || replacements.some((b,i)=>b.element!==bindings[i]?.element))lastSignature='';
       bindings.splice(0,bindings.length,...replacements);
       generated=refreshed;
       return true;
@@ -258,9 +271,9 @@
       attributes.push({element,priorId:element.getAttribute('data-mcel-color-state'),
         priorRole:element.getAttribute('data-mcel-color-role')});
     };
-    function refresh(){
+    function refresh({structureChanged=false}={}){
       if(disposed)return failed('presentation-unmounted');
-      if(!rebindDetachedTargets())return failed('semantic-target-detached');
+      if(!rebindDetachedTargets(structureChanged))return failed('semantic-target-detached');
       const colors=getPalette();
       if(bindings.length && !colors){lastReport=failed('computed-theme-palette-required');return lastReport;}
       const groups=new Map(),signature=[];

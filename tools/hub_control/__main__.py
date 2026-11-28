@@ -37,6 +37,11 @@ def _parser() -> argparse.ArgumentParser:
     inspect.add_argument("--membership-only", action="store_true",
                          help="read-only Coolify and Hub membership verification for removal")
 
+    rectify = sub.add_parser("rectify-dependencies", help="refresh existing accepted Hub configurations")
+    rectify.add_argument("network", choices=("mainnet", "testnet"))
+    rectify.add_argument("--execute-mutations", action="store_true")
+    rectify.add_argument("--yes-i-know-this-mutates-hub", action="store_true")
+
     for kind in ("add-hub", "remove-hub"):
         op = sub.add_parser(kind)
         stages = op.add_subparsers(dest="stage", required=True)
@@ -78,6 +83,13 @@ def main(argv: list[str] | None = None) -> int:
                     raise HubControlError("HUB_OPERATION_KIND_MISMATCH", f"unsupported Hub operation kind: {operation.get('kind')!r}")
             else:
                 result = inspect_network(ctx, args.network, membership_only=bool(args.membership_only))
+        elif args.command == "rectify-dependencies":
+            if args.execute_mutations != args.yes_i_know_this_mutates_hub:
+                raise HubControlError("HUB_RECTIFY_MUTATION_NOT_AUTHORIZED",
+                                      "requires both mutation authorization flags")
+            from .rectify_dependencies import rectify_network
+            result = rectify_network(ctx, args.network, execute=args.execute_mutations,
+                                     confirmed=args.yes_i_know_this_mutates_hub)
         elif args.command == "add-hub":
             if args.stage == "prep":
                 result = add_prep(ctx, args.network, args.hub)

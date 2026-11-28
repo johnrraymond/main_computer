@@ -243,8 +243,8 @@
     return true;
   }
 
-  function refreshOperationalColor(root) {
-    return operationalColors.get(root)?.refresh?.() || null;
+  function refreshOperationalColor(root, changes) {
+    return operationalColors.get(root)?.refresh?.(changes) || null;
   }
   function operationalColorReport(root) {
     return operationalColors.get(root)?.report?.() || null;

@@ -1714,6 +1714,27 @@ def _stable_attestation_matches(
             and hmac.compare_digest(observed, expected))
 
 
+def _hub_membership(rows: object) -> dict[str, str] | None:
+    """Normalize a concrete topology; malformed or duplicate rows are not drift proof."""
+    if not isinstance(rows, list) or not rows:
+        return None
+    members: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, Mapping):
+            return None
+        hub_id = row.get("hub_id")
+        url = row.get("public_url") or row.get("hub_url")
+        if not isinstance(hub_id, str) or not hub_id or not isinstance(url, str) or not url:
+            return None
+        url = url.rstrip("/")
+        if hub_id in members or url in members.values():
+            return None
+        if row.get("hub_url") and str(row["hub_url"]).rstrip("/") != url:
+            return None
+        members[hub_id] = url
+    return members
+
+
 def _observe_stable_hub(target: Mapping[str, Any], *, wait_timeout_s: float, request_timeout_s: float) -> dict[str, Any]:
     """Verify Stable Hub topology and, when required, its funding-signing readiness.
 
@@ -1788,6 +1809,23 @@ def _observe_stable_hub(target: Mapping[str, Any], *, wait_timeout_s: float, req
                 "bridge_controller": bool(expected_controller) and str(deployment.get("bridge_controller_address") or "").lower() == expected_controller,
                 "bridge_private_manifest": str(deployment.get("deployment_manifest_path") or "") == _bridge_signer_remote_path(target),
             })
+        # Deployment targets contain the rendered topology; read-only accepted
+        # inspection supplies the same expected members independently. Discovery
+        # (which may be inspecting extra/unaccepted Hubs) supplies neither.
+        expected_topology = target.get("topology")
+        expected_rows = target.get("expected_hub_members")
+        if expected_rows is None and isinstance(expected_topology, Mapping):
+            expected_rows = expected_topology.get("hubs")
+        membership_mismatch = False
+        if expected_rows is not None:
+            expected_members = _hub_membership(expected_rows)
+            public_topology = topo.get("topology")
+            actual_members = _hub_membership(public_topology.get("hubs")) if isinstance(public_topology, Mapping) else None
+            # Only complete, well-formed observations can justify rectification.
+            comparable = (expected_members is not None and actual_members is not None
+                          and target["hub_id"] in expected_members and target["hub_id"] in actual_members)
+            membership_mismatch = comparable and expected_members != actual_members
+            checks["hub_membership"] = comparable and expected_members == actual_members
         last_checks = checks
         if proof_key_error:
             errors["attestation_key"] = proof_key_error
@@ -1817,6 +1855,8 @@ def _observe_stable_hub(target: Mapping[str, Any], *, wait_timeout_s: float, req
             return {
                 "verified": False,
                 "reason": ("stable-runtime-attestation-key-unavailable" if proof_key_error
+                           else "hub-membership-topology-stale" if membership_mismatch
+                           and all(v for k, v in checks.items() if k != "hub_membership")
                            else "stable-runtime-verification-timeout"),
                 "hub_running": bool(checks["healthy"]),
                 "fdb_adoption_verified": all(checks[k] for k in ("stable_identity", "fdb_backend", "fdb_cluster_file", "fdb_namespace")),

@@ -1499,6 +1499,19 @@ function createDsl(metadata, source) {
         sourceName: name, state: ref(options.state), x: options.x, y: options.y,
         ...authoredColor(options,`surface.plot:${name}`)});
     },
+    terminalSurface(name, options = {}) {
+      knownOptions(options,["id","label","collapsed"],`surface.terminalSurface:${name}`);
+      assert(options.label===undefined || (typeof options.label==="string" && options.label.trim() && options.label.length<=120),"MCEL_DSL_TERMINAL_LABEL_INVALID","Terminal label must be semantic text.");
+      assert(options.collapsed===undefined || typeof options.collapsed==="boolean","MCEL_DSL_TERMINAL_COLLAPSED_INVALID","Collapsed must be boolean.");
+      return surfaceNode(name,{id:nodeId(name,options),kind:"surface-node",nodeKind:"terminal-surface",sourceName:name,elementId:"element.compute.terminal",...(options.label?{label:options.label}:{}),...(options.collapsed?{collapsed:true}:{})});
+    },
+    terminalNavigation(name, options = {}) {
+      knownOptions(options,["id","terminal"],`surface.terminalNavigation:${name}`);
+      const terminal=options.terminal;
+      assert(terminal instanceof SurfaceNodeHandle && issuedSurfaceNodes.includes(terminal) && terminal.record.nodeKind==="terminal-surface" && !terminal.record.collapsed,
+        "MCEL_DSL_TERMINAL_NAVIGATION_TARGET_INVALID","Session navigation requires a non-collapsed terminal surface.");
+      return surfaceNode(name,{id:nodeId(name,options),kind:"surface-node",nodeKind:"terminal-navigation",sourceName:name,terminal:{ref:terminal.id}});
+    },
     documentSurface(name, options = {}) {
       knownOptions(options, ["id", "value", "mode", "label", "when", "toolbar"], `surface.documentSurface:${name}`);
       const value=options.value, mode=options.mode;

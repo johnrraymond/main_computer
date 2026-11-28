@@ -52,6 +52,7 @@ def test_live_inspect_passes_frozen_uuid_coolify_and_admin_to_stable_attestation
     def proof(target, *, wait_timeout_s):
         seen.append(target)
         assert target['hub_runtime']=='stable'
+        assert target['expected_hub_members'] == _accepted()['hubs']
         assert target['application_uuid']=='uuid-existing-a'
         assert target['coolify']['api_token']=='SECRET-not-to-leak'
         assert target['hub_admin_address']=='0x'+'ab'*20

@@ -269,6 +269,7 @@ def observe_topology(
                 if not membership_only:
                     target = {"network": network, "hub_id": hub_id, "public_url": url,
                               "hub_runtime": hub_runtime,
+                              "application_uuid": uuid, "coolify": coords,
                               "runtime_dir": rt_dir, "cluster_file_path": f"{rt_dir}/fdb.cluster",
                               "fdb_contract": fdb.payload, "chain_contract": chain.payload,
                               "bridge_signer_required": profile.kind == "mainnet",

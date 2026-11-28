@@ -102,7 +102,7 @@
       "title": "Terminal",
       "description": "Local command runner",
       "route": "/applications/terminal",
-      "mount": "legacy"
+      "mount": "semantic"
     },
     {
       "id": "ai-control",
@@ -116,7 +116,7 @@
       "title": "Email",
       "description": "Mail accounts and drafts",
       "route": "/applications/email",
-      "mount": "legacy"
+      "mount": "semantic"
     },
     {
       "id": "git-tools",

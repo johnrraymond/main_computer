@@ -390,10 +390,14 @@ def test_topology_check_identifies_stable_c_and_missing_a_as_drift(
     def observer(target, **kwargs):
         seen.append((target["hub_id"], target.get("hub_runtime")))
         assert target["hub_runtime"] == ("experimental" if target["hub_id"] == A else "stable")
+        assert target["application_uuid"] == ("exp-a-uuid" if target["hub_id"] == A else "stable-c-uuid")
+        assert target["coolify"]["url"] == ("coolify-a" if target["hub_id"] == A else "coolify-c")
+        assert target["coolify"]["api_token"] == "token"
         return {"verified": True, "hub_running": True}
 
     report = check.observe_topology(ctx, "mainnet", client_factory=HubApps, hub_observer=observer)
     assert report["status"] == expected, report
+    assert "api_token" not in json.dumps(report)
     if expected == "UNKNOWN":
         assert any(e["code"] == "HUB_COOLIFY_RUNTIME_UNVERIFIED" for e in report["errors"])
         assert "seal_command" not in report

@@ -48,6 +48,47 @@ SESSION_NAME = 'sessions.json'
 PROOF_LINK_NAME = 'proof-link.json'
 PROOF_LOCK_NAME = '.proof-link.lock'
 
+# The recovery document belongs to the gateway, not to the unavailable MC
+# backend. A relative refresh (no URL) retries the exact current navigation.
+BACKEND_RETRY_SECONDS = 3
+BACKEND_RETRY_CSP = ("default-src 'none'; style-src 'unsafe-inline'; "
+                     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'")
+BACKEND_RETRY_HTML = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="{BACKEND_RETRY_SECONDS}">
+<title>Main Computer - Please Wait</title>
+<style>
+:root {{ color-scheme: dark; font-family: system-ui, "Segoe UI", sans-serif; }}
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; min-height: 100vh; display: grid; place-items: center;
+  padding: 24px; background: radial-gradient(ellipse at center, #14271e, #090f0c 75%);
+  color: #eee9da; }}
+main {{ width: min(100%, 480px); padding: 32px; border: 1px solid #a28a53;
+  border-radius: 12px; background: #111b15; box-shadow: 0 16px 48px #0007; }}
+.eyebrow {{ color: #d5b56e; font-size: .8rem; letter-spacing: .14em; font-weight: 650; }}
+h1 {{ margin: .6em 0; font-size: 1.65rem; color: #e8d39c; }}
+p {{ line-height: 1.55; color: #d0d8cc; }}
+.status {{ display: flex; align-items: center; gap: 12px; margin-top: 24px;
+  padding-top: 18px; border-top: 1px solid #3b493b; font-size: .9rem; }}
+.spinner {{ width: 20px; height: 20px; flex: 0 0 20px; border: 2px solid #495747;
+  border-top-color: #d5b56e; border-radius: 50%; animation: spin 1s linear infinite; }}
+@keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+@media (prefers-reduced-motion: reduce) {{ .spinner {{ animation: none; }} }}
+</style>
+</head>
+<body><main>
+<div class="eyebrow">MAIN COMPUTER</div>
+<h1>Waiting for Main Computer</h1>
+<p>Main Computer is temporarily unavailable. It may be starting or restarting.</p>
+<p>It should only be a few more seconds. This page will open your application automatically as soon as Main Computer responds.</p>
+<div class="status" role="status"><span class="spinner" aria-hidden="true"></span>
+<span>Retrying every {BACKEND_RETRY_SECONDS} seconds...</span></div>
+</main></body></html>
+""".encode('utf-8')
+
 
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode('ascii').rstrip('=')
@@ -765,7 +806,8 @@ class BootstrapHandler(BaseHTTPRequestHandler):
         return
 
     def _send(self, code: int, payload: bytes = b'', *, kind: str = 'application/json; charset=utf-8',
-              cookie: str | None = None, csp: str | None = None) -> None:
+              cookie: str | None = None, csp: str | None = None,
+              retry_after: int | None = None) -> None:
         self.send_response(code)
         self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(len(payload)))
@@ -780,6 +822,8 @@ class BootstrapHandler(BaseHTTPRequestHandler):
         self.send_header('X-Frame-Options', 'DENY')
         if csp:
             self.send_header('Content-Security-Policy', csp)
+        if retry_after is not None:
+            self.send_header('Retry-After', str(retry_after))
         if cookie is not None:
             self.send_header('Set-Cookie', cookie)
         self.end_headers()
@@ -886,6 +930,23 @@ class BootstrapHandler(BaseHTTPRequestHandler):
         return (self.headers.get('Sec-Fetch-Mode') == 'navigate'
                 or self.headers.get('Sec-Fetch-Dest') == 'document'
                 or 'text/html' in self.headers.get('Accept', ''))
+
+    def _backend_unavailable(self, method: str) -> None:
+        # A refresh is safe only for a document GET, never an API, resource,
+        # fetch, or write. Prefer actual browser navigation metadata when present.
+        route = urlsplit(self.path).path
+        mode = self.headers.get('Sec-Fetch-Mode', '')
+        dest = self.headers.get('Sec-Fetch-Dest', '')
+        document = (method == 'GET' and self._page_navigation()
+                    and route not in ('/api', '/v1', '/ws', '/sse')
+                    and mode in ('', 'navigate')
+                    and dest in ('', 'document', 'iframe', 'frame'))
+        if document:
+            self._send(HTTPStatus.SERVICE_UNAVAILABLE, BACKEND_RETRY_HTML,
+                       kind='text/html; charset=utf-8', csp=BACKEND_RETRY_CSP,
+                       retry_after=BACKEND_RETRY_SECONDS)
+        else:
+            self._json(HTTPStatus.BAD_GATEWAY, {'ok': False, 'error': 'MC_BACKEND_UNAVAILABLE'})
 
     def _proxy(self, method: str) -> None:
         """Bootstrap-only same-host dashboard bridge; not a production ingress gate."""
@@ -1004,7 +1065,7 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                                   f'gateway;dur={(received_at-started)*1000:.2f}')
             self._send(response.status, data, kind=kind)
         except (OSError, TimeoutError, http.client.HTTPException):
-            self._json(HTTPStatus.BAD_GATEWAY, {'ok': False, 'error': 'MC_BACKEND_UNAVAILABLE'})
+            self._backend_unavailable(method)
         finally:
             self._proxy_timing = None
             conn.close()

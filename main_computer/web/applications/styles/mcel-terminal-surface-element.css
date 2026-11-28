@@ -1,0 +1,46 @@
+.mcel-terminal-surface-element{display:grid;grid-template-rows:auto auto minmax(120px,1fr) auto auto auto;gap:8px;min-width:0;min-height:0;height:100%;color:inherit;background:transparent}
+.mcel-terminal-controls,.mcel-terminal-ai{display:flex;flex-wrap:wrap;gap:8px;align-items:end;min-width:0}
+.mcel-terminal-field{display:grid;gap:4px;flex:1;min-width:0;font-size:.8rem}.mcel-terminal-controls .mcel-terminal-field:last-child{flex:0 1 9rem}
+.mcel-terminal-field input{width:100%;min-width:0;font:inherit}.mcel-terminal-ai-status{flex-basis:100%;font-size:.8rem;overflow-wrap:anywhere}
+.mcel-terminal-viewport{min-width:0;min-height:120px;overflow:hidden;padding:6px;background:#010201;border:1px solid var(--edge,#355062);border-radius:6px}.mcel-terminal-viewport .xterm{height:100%}
+.mcel-terminal-status,.mcel-terminal-hint{font-size:.78rem;overflow-wrap:anywhere}.mcel-terminal-analysis{min-height:0;max-height:22vh;overflow:auto}.mcel-terminal-analysis pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font:inherit}
+[data-mcel-terminal-host]{height:clamp(320px,68vh,1000px);min-width:0;min-height:0}[data-mcel-terminal-dock]{min-width:0}[data-mcel-terminal-dock] > summary{cursor:pointer;padding:6px 0}[data-mcel-terminal-dock] [data-mcel-terminal-host]{height:clamp(320px,44vh,650px)}
+.mcel-terminal-surface-element [hidden]{display:none!important}
+
+.mcel-terminal-analysis-output p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.mcel-terminal-analysis-output code{font-family:monospace}
+/* Session navigation is ordinary semantic navigation, not a second app shell. */
+[data-mcel-terminal-navigation]{display:grid;gap:8px;min-width:0}
+[data-mcel-terminal-list]{display:grid;gap:5px;min-width:0}
+[data-mcel-terminal-row]{display:flex;gap:4px;min-width:0;align-items:stretch}
+[data-mcel-terminal-row] [data-mcel-terminal-select]{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+[data-mcel-terminal-row] [data-mcel-terminal-select][aria-pressed="true"]{border-color:var(--mcel-workbench-control-selected-edge,#d2b67b)}
+[data-mcel-terminal-row] [data-mcel-terminal-delete]{flex:0 0 auto;min-width:32px;padding:4px 8px}
+[data-mcel-terminal-row] [data-mcel-terminal-delete]:disabled{opacity:.4;cursor:not-allowed}
+[data-mcel-terminal-session]{height:100%;min-width:0;min-height:0}
+[data-mcel-terminal-host] [hidden]{display:none!important}
+
+[data-mcel-terminal-dock-workspace]{min-height:0;height:100%;overflow:hidden}
+
+.mcel-terminal-surface-element[data-mcel-terminal-interactive="true"]{grid-template-rows:minmax(120px,1fr) auto auto}
+
+[data-mcel-embedded-nav-rail] [data-mcel-terminal-list]{align-content:start;gap:4px;min-height:0;flex:0 0 auto}
+[data-mcel-embedded-nav-content] .mcel-terminal-surface-element{height:100%;min-height:0;gap:4px}
+[data-mcel-embedded-nav-content] .mcel-terminal-viewport{min-height:0}
+[data-mcel-embedded-nav-content] .mcel-terminal-controls,[data-mcel-embedded-nav-content] .mcel-terminal-ai{gap:4px}
+
+/* Shared terminal composition: session roster above an unclipped AI footer. */
+.mcel-terminal-surface-element[data-compact-terminal]{display:flex!important;flex-direction:column!important;gap:2px!important;height:100%!important;min-height:0!important}
+.mcel-terminal-surface-element[data-compact-terminal] .mcel-terminal-viewport{flex:1 1 0!important;min-height:0!important;height:auto!important;box-sizing:border-box!important}
+.mcel-terminal-surface-element[data-compact-terminal] .mcel-terminal-status{flex:0 0 auto!important;font-size:10px!important;padding:0!important;margin:0!important}
+.mcel-terminal-surface-element[data-compact-terminal] .mcel-terminal-analysis{flex:0 0 auto!important}
+[data-mcel-terminal-navigation][data-compact-terminal-nav], [data-mcel-embedded-navigation]>[data-mcel-embedded-nav-rail][data-compact-terminal-nav]{display:flex!important;flex-direction:column!important;justify-content:flex-start!important;align-items:stretch!important;min-height:0!important;height:100%!important;overflow:visible!important;gap:5px!important;box-sizing:border-box}
+[data-compact-terminal-nav]>button{flex:0 0 auto!important}
+[data-compact-terminal-nav]>[data-mcel-terminal-list]{flex:0 1 auto!important;overflow-y:auto!important;min-height:0!important;align-content:start!important}
+[data-terminal-ai-footer]{margin-top:auto!important;flex:0 0 auto!important;min-width:0!important;padding:8px 4px 5px!important;border-top:none!important;overflow:visible!important}
+[data-terminal-ai-footer] .mcel-terminal-ai{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:6px!important;padding:0!important;margin:0!important;min-width:0!important;overflow:visible!important}
+[data-terminal-ai-footer] .mcel-terminal-ai[data-inactive], [data-terminal-ai-footer] .mcel-terminal-ai[hidden], [data-terminal-ai-footer][hidden]{display:none!important}
+[data-terminal-ai-footer] .mcel-terminal-field{display:block!important;font-size:0!important;margin:0!important;padding:0!important;overflow:visible!important;position:relative!important;z-index:2!important}
+[data-terminal-ai-footer] input{box-sizing:border-box!important;width:100%!important;min-width:0!important;font-size:12px!important;min-height:32px!important;padding:5px 7px!important}
+[data-terminal-ai-footer] button{width:100%!important;min-height:28px!important;padding:4px 6px!important;font-size:12px!important}
+[data-terminal-ai-footer] .mcel-terminal-ai-status{font-size:10px!important;line-height:1.3!important;overflow-wrap:anywhere!important}
+[data-terminal-ai-footer] .mcel-terminal-ai-status:empty{display:none!important}

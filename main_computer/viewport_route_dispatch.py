@@ -1909,7 +1909,9 @@ _SEMANTIC_CANONICAL_APPLICATIONS = {
     "chat-console": "chat-console",
     "wallet": "wallet",
     "document": "document",
+    "terminal": "terminal",
     "onlyoffice": "onlyoffice",
+    "email": "email",
 }
 _SEMANTIC_TASK_TABS = {
     "server-processes": "server-processes",
@@ -2147,9 +2149,15 @@ def dispatch_get(self) -> None:
         elif name == "wallet":
             from main_computer.mcel_wallet_application import render_wallet_page
             page = render_wallet_page()
+        elif name == "terminal":
+            from main_computer.mcel_terminal_application import render_terminal_page
+            page = render_terminal_page()
         elif name == "document":
             from main_computer.mcel_document_candidate_host import render_document_candidate
             page = render_document_candidate()
+        elif name == "email":
+            from main_computer.mcel_email_application import render_email_page
+            page = render_email_page()
         elif name == "onlyoffice":
             from main_computer.mcel_onlyoffice_application import render_onlyoffice_page
             page = render_onlyoffice_page()
@@ -2722,8 +2730,9 @@ def dispatch_post(self) -> None:
         self.server.signal("api-applications-ai-control-profile-action", action=body.get("action"))
         self._send_json(result, status)
         return
-    if route_path == "/api/applications/email/check":
-        self._handle_email_check_mail()
+    if route_path == "/api/applications/email":
+        from main_computer.mcel_email_route import handle_email
+        handle_email(self)
         return
     if route_path == "/api/applications/deployment/controller/save":
         self._handle_deployment_controller_save()

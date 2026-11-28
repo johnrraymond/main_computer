@@ -185,3 +185,19 @@ def test_reserve_exhaustion_fails_before_any_private_mutation():
         rectify._preview_claims(private, 'mainnet', members)
     assert error.value.code == 'HUB_ADMIN_RESERVE_EXHAUSTED'
     assert private == before
+
+
+def test_membership_drift_refreshes_only_stale_existing_application(tmp_path, monkeypatch):
+    ctx, accepted = make_ctx(tmp_path)
+    accepted['hubs'][1]['chain_contract'] = dict(accepted['chain_contract'])
+    _atomic_write(ctx.hub_state_root / 'mainnet' / 'accepted.json', canonical_bytes(accepted) + b'\n')
+    runs, inspect, deploy, _, authorize = install_fakes(monkeypatch)
+    def observe(target, *, wait_timeout_s):
+        stale = target['hub_id'] == 'mainneta-hub1' and target['hub_id'] not in runs['deployed']
+        return {'verified': not stale, 'reason': 'hub-membership-topology-stale' if stale else 'verified'}
+    result = run(ctx, (runs, inspect, deploy, observe, authorize), execute=True, confirmed=True)
+    assert result['status'] == 'rectified'  # live configuration changed, membership authority did not
+    assert runs['deployed'] == ['mainneta-hub1']
+    assert read_accepted(ctx, 'mainnet') == accepted
+    assert run(ctx, (runs, inspect, deploy, observe, authorize), execute=True, confirmed=True)['status'] == 'already-current'
+    assert runs['deployed'] == ['mainneta-hub1']

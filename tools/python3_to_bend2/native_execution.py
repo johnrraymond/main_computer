@@ -17,6 +17,8 @@ shift
 if [ "$compiler" = bend ] && ! command -v bend >/dev/null 2>&1; then
     if [ -x "$HOME/.bend/bin/bend" ]; then
         compiler="$HOME/.bend/bin/bend"
+    elif [ -x "$HOME/.bend/py3-bend2/2.0.40/bin/bend" ]; then
+        compiler="$HOME/.bend/py3-bend2/2.0.40/bin/bend"
     fi
 fi
 if ! command -v "$compiler" >/dev/null 2>&1; then

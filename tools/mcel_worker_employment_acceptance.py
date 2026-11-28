@@ -1,0 +1,692 @@
+"""R03 live employment diagnostics. No production changes, funding or settlement.
+
+Default: read-only preflight (plus revocable local admin/browser sessions).
+Explicit offer/paid flags use a fresh protected ORG and the deployed SEH's
+isolated channel, not the resident ORG's marketplace or wallet. The real
+ManagedSLHWorkerClient runs actual Ollama inference. MCEL UI evidence is separate:
+this does not claim that the browser Worker executed the paid job.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from http.client import HTTPConnection
+import json
+import os
+import re
+from pathlib import Path
+import secrets
+import threading
+import time
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parents[1]
+UNIT = 10**18
+PRICE = '0.05'
+AMOUNT = UNIT // 20
+MEMBERS = {'mainnet': ('mainneta-hub1', 'mainnetc-hub1'), 'testnet': ('testnetb-hub1',)}
+GATES = ('canonical_mcel_surface', 'resident_org_preflight', 'public_hub_identity',
+         'deployed_seh_preflight', 'local_model_available', 'org_wallet_and_msk',
+         'worker_enrollment', 'seh_worker_connection', 'public_marketplace_registration',
+         'requester_funding', 'paid_request_accepted', 'execution_owner',
+         'actual_model_result', 'requester_charge_and_hold', 'idempotent_replay',
+         'org_earning_claim', 'cross_hub_execution', 'worker_withdrawal',
+         'disposable_worker_revocation', 'disposable_msk_revocation', 'primary_seh_preserved',
+         'canonical_mcel_paid_execution', 'resident_org_paid_execution')
+
+
+class GateError(RuntimeError):
+    def __init__(self, reason, status='FAIL'):
+        super().__init__(reason)
+        self.status = status
+
+
+def require(condition, reason, status='FAIL'):
+    if not condition:
+        raise GateError(reason, status)
+
+
+def save_report(report):
+    # Checkpoint before any paid POST. If the process is interrupted, the
+    # request ID and attempted-submission flag survive for reconciliation.
+    if report.get('schema') != 'mcel.worker.employment.acceptance.v1':
+        return None
+    path = ROOT/'runtime'/'reports'/'mcel_worker_employment_acceptance'/report['run_id']/'report.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.partial')
+    tmp.write_text(json.dumps(report, indent=2, sort_keys=True)+'\n', encoding='utf-8')
+    for attempt in range(8):
+        try:
+            tmp.replace(path)
+            break
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.1 * (attempt + 1))
+    return path
+
+
+def gate(report, name, fn):
+    report['stage'] = name
+    save_report(report)
+    print('R03', name, 'BEGIN', flush=True)
+    try:
+        evidence = fn()
+    except GateError as exc:
+        report['checks'][name] = {'status': exc.status, 'reason': str(exc)}
+    except Exception as exc:
+        # Exception strings can include credentials, remote responses or paths.
+        code = getattr(exc, 'code', None)
+        detail = {'status': 'FAIL', 'error_class': type(exc).__name__}
+        if isinstance(code, str) and code.isascii() and code.replace('_', '').isalnum() and code.isupper() and len(code) < 100:
+            detail['reason'] = code
+        report['checks'][name] = detail
+    else:
+        report['checks'][name] = {'status': 'PASS', **(evidence or {})}
+    row = report['checks'][name]
+    save_report(report)
+    print('R03', name, row['status'], row.get('reason', row.get('error_class', '')), flush=True)
+    return row['status'] == 'PASS'
+
+
+def needed(report, name, fn):
+    if not gate(report, name, fn):
+        raise GateError(name, report['checks'][name]['status'])
+
+
+def reader(url):
+    from main_computer.slh.organization_wallet import HubCreditReader
+    require(url.startswith('https://'), 'PUBLIC_HTTPS_REQUIRED')
+    return HubCreditReader(url)
+
+
+def identity(client, profile, expected_id=None):
+    row = client.request('GET', '/api/hub/v1/hub-identity')
+    net = row.get('network') or {}
+    key = profile.network_key
+    require(row.get('ok') is True and row.get('service') == 'main_computer.stable_hub'
+            and row.get('cluster_id') == f'main-computer-{key}-hubs'
+            and net.get('network_key') == net.get('network_kind') == key
+            and str(net.get('chain_id')) == str(profile.chain_id)
+            and row.get('hub_id') in MEMBERS[key]
+            and (expected_id is None or row.get('hub_id') == expected_id), 'HUB_IDENTITY_MISMATCH')
+    return row
+
+
+def hub_url(hub_id, network):
+    require(hub_id in MEMBERS[network], 'UNEXPECTED_EXECUTION_HUB')
+    return f'https://{hub_id}.greatlibrary.io'
+
+
+def balance(client, wallet, key):
+    from main_computer.hub_credit_indexer import wallet_account_id
+    account = wallet_account_id(wallet)
+    row = client.request('GET', '/api/hub/v1/credits/balance?wallet_address=' + quote(wallet, safe=''), bearer_token=key)
+    body = row.get('account') or {}
+    require(row.get('ok') is True and row.get('unit') == 'compute_credit'
+            and row.get('account_id') == body.get('account_id') == account
+            and row.get('wallet_address') == body.get('wallet_address') == wallet, 'BALANCE_IDENTITY_MISMATCH')
+    out = {}
+    for k in ('available_credit_wei', 'held_credit_wei', 'spent_credit_wei'):
+        v = body.get(k)
+        require(type(v) in (int, str) and str(v).isascii() and str(v).isdigit(), 'INVALID_BALANCE')
+        out[k] = int(v)
+    return out
+
+
+def verify_charge(before, after):
+    require(before['available_credit_wei'] - after['available_credit_wei'] == AMOUNT
+            and after['spent_credit_wei'] - before['spent_credit_wei'] == AMOUNT
+            and before['held_credit_wei'] == after['held_credit_wei'], 'REQUESTER_ACCOUNTING_MISMATCH')
+    return {'charged_credit_wei': str(AMOUNT), 'before': before, 'after': after}
+
+
+def earning_id(org_account, requester_account, request_id):
+    from main_computer.hub_credit_models import stable_id
+    return stable_id('earn', {'worker_account_id': org_account, 'requester_account_id': requester_account,
+                               'request_id': request_id, 'earned_credit_wei': str(AMOUNT)})
+
+
+def validate_claim(claim, account, eid):
+    require(claim.get('worker_id') == account and claim.get('earning_ids') == [eid]
+            and str(claim.get('claimed_credit_wei')) == str(AMOUNT)
+            and claim.get('status') == 'claimed' and bool(claim.get('claim_id')), 'ORG_EARNING_NOT_PROVEN')
+    return {'claim_id': claim['claim_id'], 'earning_id': eid, 'claimed_credit_wei': str(AMOUNT),
+            'settlement_status': 'NOT_SETTLED'}
+
+
+def revoke(client, wallet, secret, key, hub):
+    from main_computer.multisession_key_signing import build_personal_sign_blob
+    now = datetime.now(timezone.utc)
+    chain = str(hub['network']['chain_id'])
+    msg = {'purpose': 'request_multi_session_key', 'action': 'revoke_multisession_key',
+           'key_id': key, 'wallet_address': wallet, 'cluster_id': hub['cluster_id'], 'chain_id': chain,
+           'request_id': 'r03-revoke-' + secrets.token_hex(16), 'issued_at': now.isoformat(),
+           'expires_at': (now + timedelta(minutes=5)).isoformat()}
+    signed = build_personal_sign_blob(message=msg, private_key=secret, wallet_address=wallet, chain_id=chain)
+    result = client.request('POST', '/api/hub/v1/credits/multisession-keys/revoke', {'signed_request': signed})
+    require(result.get('revoked') is True, 'MSK_REVOCATION_FAILED')
+    result = client.request('POST', '/api/hub/v1/credits/multisession-keys/validate',
+                            {'multisession_authorization': {'kind': 'multisession_key', 'multisession_key_id': key}})
+    require(result.get('valid') is False, 'MSK_REVOCATION_UNVERIFIED')
+
+
+def continuation(accepted, network, owner, rid):
+    sid = accepted.get('session_id')
+    from main_computer.stable_hub_worker_sessions import normalize_session_id
+    require(isinstance(sid, str) and normalize_session_id(sid) == sid, 'SESSION_ID_INVALID')
+    url = hub_url(owner, network)
+    path = f'/api/hub/v1/work/sessions/{sid}/stream'
+    require(accepted.get('ok') is True and accepted.get('accepted') is True
+            and accepted.get('request_id') == rid and accepted.get('execution_hub') == {'hub_id': owner, 'hub_url': url}
+            and accepted.get('continuation_url') == url + path
+            and isinstance(accepted.get('continuation_token'), str) and bool(accepted['continuation_token']),
+            'CONTINUATION_AUTHORITY_MISMATCH')
+    return sid, path
+
+
+def model_preflight(model):
+    from main_computer.model_execution_contract import model_id
+    model_id(model)
+    conn = HTTPConnection('127.0.0.1', 11434, timeout=8)
+    try:
+        conn.request('GET', '/api/tags')
+        response = conn.getresponse()
+        require(response.status == 200, 'OLLAMA_INVENTORY_UNAVAILABLE', 'BLOCKED')
+        raw = response.read(2**20 + 1)
+        require(len(raw) <= 2**20, 'OLLAMA_INVENTORY_OVERSIZED', 'BLOCKED')
+        data = json.loads(raw)
+        require(any(row.get('name') == model or row.get('model') == model for row in data.get('models', [])),
+                'REQUESTED_MODEL_NOT_INSTALLED', 'BLOCKED')
+    except (OSError, ValueError) as exc:
+        raise GateError('OLLAMA_INVENTORY_UNAVAILABLE', 'BLOCKED') from exc
+    finally:
+        conn.close()
+    return {'model': model}
+
+
+class RunExecutor:
+    """One correlated inference only. Other marketplace offers are refused."""
+    def __init__(self, rid, model, capability, prompt, expected, provider):
+        self.rid, self.model, self.capability = rid, model, capability
+        self.prompt, self.expected, self.provider = prompt, expected, provider
+        self.lock = threading.Lock()
+        self.armed = False
+        self.calls = 0
+        self.observed = None
+        self.stage = "awaiting_offer"
+        self.failure = None
+
+    def __call__(self, offer):
+        from main_computer.hub_cli_live_session import _chat_result
+        from main_computer.model_execution_contract import request_contract
+        work = offer.get('work') or {}
+        # Do not let unrelated or replayed offers overwrite the evidence for
+        # our single authorized execution.
+        with self.lock:
+            require(self.armed and self.calls == 0 and offer.get('request_id') == self.rid,
+                    'UNRELATED_OR_DUPLICATE_WORK_REFUSED')
+            self.calls += 1
+            self.stage = 'validate_offer'
+        try:
+            model, op, caps = request_contract(work)
+            require(model == self.model and op == 'chat.completions' and self.capability in caps
+                    and work.get('messages') == [{'role': 'user', 'content': self.prompt}], 'UNEXPECTED_WORK_PAYLOAD')
+            self.stage = 'inference'
+            result = _chat_result(self.provider.chat, offer, configured_model=self.model)
+            self.stage = 'validate_answer'
+            content = result['response']['content']
+            require(isinstance(content, str) and content.strip() == self.expected, 'MODEL_ANSWER_INCORRECT')
+            self.observed = {'request_id': self.rid, 'session_id': offer.get('session_id'),
+                             'model': result['response']['model'], 'content': content.strip()}
+            self.stage = 'result_ready'
+            return result
+        except Exception as exc:
+            self.failure = {'stage': self.stage, 'error_class': type(exc).__name__}
+            if isinstance(exc, GateError):
+                self.failure['reason'] = str(exc)
+            elif isinstance(exc, TimeoutError):
+                self.failure['reason'] = 'INFERENCE_TIMEOUT'
+            raise
+
+    def diagnostics(self):
+        return {'stage': self.stage, 'inference_offer_count': self.calls,
+                'failure': self.failure, 'result_ready': self.observed is not None}
+
+
+def terminal_diagnostics(terminal, executor):
+    reason = (terminal.get('worker_failure') or {}).get('reason_code')
+    payout = terminal.get('payout') or {}
+    return {'status': terminal.get('status'),
+            'hub_failure_code': reason if isinstance(reason, str) and re.fullmatch(r'[a-z0-9_]{1,64}', reason) else None,
+            'executor': executor.diagnostics(),
+            'payout': {key: payout[key] for key in ('payment_status', 'hold_status', 'settlement_status',
+                        'charged_credits', 'released_credits') if key in payout}}
+
+
+def model_probe(args):
+    from main_computer.providers.ollama import OllamaProvider
+    report = {'schema': 'mcel.worker.employment.acceptance.v1', 'run_id': secrets.token_hex(12),
+              'scope': 'local-inference-only', 'checks': {}, 'paid_submission_attempted': False,
+              'r03_complete': False}
+    def probe():
+        model_preflight(args.model)
+        rid = 'r03-local-' + report['run_id']
+        n = 11 + secrets.randbelow(80)
+        prompt = f'Calculate {n} + 17. Reply with only the decimal integer, no punctuation.'
+        cap = 'r03.acceptance.' + report['run_id']
+        executor = RunExecutor(rid, args.model, cap, prompt, str(n + 17),
+                               OllamaProvider(model=args.model, base_url='http://127.0.0.1:11434',
+                                              timeout_s=args.model_timeout, think=False, fallback=False))
+        executor.armed = True
+        started = time.monotonic()
+        try:
+            executor({'request_id': rid, 'session_id': 'local-probe',
+                      'work': {'model': args.model, 'capabilities': ['chat.completions', cap],
+                               'messages': [{'role': 'user', 'content': prompt}]}})
+        finally:
+            report['local_execution'] = {**executor.diagnostics(), 'elapsed_seconds': round(time.monotonic()-started, 2)}
+        return {'model': args.model, 'result_verified': True}
+    passed = gate(report, 'local_model_inference', probe)
+    report['status'] = 'PASS_LOCAL_INFERENCE_ONLY' if passed else report['checks']['local_model_inference']['status']
+    save_report(report)
+    return report
+
+
+def live_lane(args, report, profile, hub, relay):
+    from main_computer.slh.authority import SLHAuthority
+    from main_computer.slh.api import SLHAPI
+    from main_computer.slh.authenticator import generate_identity, sign_object
+    from main_computer.slh.authenticator_store import save_identity, load_identity
+    from main_computer.slh.storage import secure_machine_state_dir
+    from main_computer.slh.managed_gateway import SLHManagedGateway, SLHMarketplaceProxy
+    from main_computer.slh.managed_client import ManagedSLHWorkerClient
+    from main_computer.slh.seh_transport import SLHSEHConnector, SEHLocalClientAdapter
+    from main_computer.slh.scheduler_policy import SchedulerPolicyStore
+    from main_computer.slh.marketplace_auto import AutomaticMarketplace, load_authorization, read_settings
+    from main_computer.slh.organization_wallet import OrganizationWallet
+    from main_computer.slh.organization_signer import resolve_organization_signer, SIGNER_ENV
+    from main_computer.hub_cli_live_session import issue_cli_multisession_authorization
+    from main_computer.hub_credit_indexer import wallet_account_id
+    from main_computer.providers.ollama import OllamaProvider
+    from tools.slh_seh_lab.run_lab import _wait
+    from tools.slh_seh_lab.dual_employment import relay_observation
+    from tools.slh_seh_connector import service_identity
+    from main_computer.captain_cli import resolve_captain_wallet
+
+    # Never import a resident legacy signer into the disposable ORG.
+    require(not os.environ.get(SIGNER_ENV), 'LEGACY_SIGNER_OVERRIDE_PRESENT', 'BLOCKED')
+    uri, relay_key = relay
+    client = reader(profile.hub_url)
+    rid = 'r03-' + report['run_id']
+    report['request_id'] = rid
+    cap = 'r03.acceptance.' + report['run_id']
+    n = 11 + secrets.randbelow(80)
+    prompt = f'Calculate {n} + 17. Reply with only the decimal integer, no punctuation.'
+    executor = RunExecutor(rid, args.model, cap, prompt, str(n + 17),
+                           OllamaProvider(model=args.model, base_url='http://127.0.0.1:11434',
+                                          timeout_s=args.model_timeout, think=False, fallback=False))
+    # Separate from public evidence; keep signer for any real earnings and future payout.
+    root = ROOT / 'runtime' / 'state' / 'r03-employment' / report['run_id']
+    root.mkdir(parents=True, exist_ok=False, mode=0o700)
+    secure_machine_state_dir(root)
+    report['protected_state'] = str(root.relative_to(ROOT))
+    state = secure_machine_state_dir(root / 'org')
+    keys = secure_machine_state_dir(root / 'worker')
+    device = 'r03-worker-' + report['run_id']
+    report['worker_device_id'] = device
+    signer = auth = requester = requester_auth = None
+    proxy = worker = authority = admin = controller = adapter = gateway = None
+    enrollment_approved = False
+    entry_client = client
+    report['paid_outcome'] = 'NOT_ATTEMPTED'
+    try:
+        with ExitStack() as stack:
+            service_identity(state, create=True)
+            authority = SLHAuthority(state)
+            owner_key, public = generate_identity()
+            statement = {'version': 1, 'action': 'slh.admin.bootstrap', 'admin_id': 'r03-owner',
+                         'device_id': 'r03-admin', 'public_key': public}
+            authority.bootstrap({**statement, 'proof': sign_object(owner_key, statement), 'admin_name': 'R03 Disposable Owner',
+                                 'bootstrap_secret': (state / 'bootstrap.secret').read_text().strip()}, loopback=True)
+            api = SLHAPI(authority)
+            def call(method, path, body=None, token='', expected=200):
+                status, result = api.call(method, path, body, token=token, loopback=True)
+                require(status == expected, f'ORG_HTTP_{status}')
+                return result
+            c = call('POST', '/v1/auth/challenge', {'device_id': 'r03-admin'})
+            admin = call('POST', '/v1/auth/verify', {'device_id': 'r03-admin', 'challenge_id': c['challenge_id'],
+                         'signature': sign_object(owner_key, c)})['access_token']
+            stack.callback(authority.logout, admin)
+            gateway = SLHManagedGateway(authority, host='127.0.0.1', port=0, allow_seh=False)
+            stack.callback(gateway.stop)
+            gateway.start_background()
+            require(_wait(lambda: gateway._server is not None, seconds=10), 'ORG_LISTENER_NOT_READY')
+            proxy = SLHMarketplaceProxy(gateway)
+            stack.callback(proxy.close)
+            wallet = OrganizationWallet(state)
+            controller = AutomaticMarketplace(proxy, state, wallet_service=wallet, financial_startup=True, provision_wallet=True)
+            stack.callback(controller.stop)
+            # No background renewal/advertisement while the one-shot test runs.
+            controller.configure({'hub_url': profile.hub_url, 'enabled': False}, expected_revision=0)
+            def org_ready():
+                nonlocal signer, auth
+                signer = resolve_organization_signer(wallet, provision=True)
+                controller.reconcile()
+                auth = load_authorization(state)
+                status = controller.status()
+                binding = status['organization_wallet'].get('binding') or {}
+                require(status['financial_readiness'].get('state') == 'READY' and auth is not None
+                        and binding.get('wallet_address') == signer[0]
+                        and binding.get('chain_id') == str(profile.chain_id)
+                        and binding.get('cluster_id') == hub['cluster_id']
+                        and binding.get('hub_url') == profile.hub_url, 'ORG_FINANCIAL_READINESS_FAILED')
+                return {'wallet_address': signer[0], 'hub_id': binding['hub_id']}
+            needed(report, 'org_wallet_and_msk', org_ready)
+            org_account = wallet_account_id(signer[0])
+            def enroll():
+                nonlocal enrollment_approved
+                save_identity(keys, device)
+                key, public = load_identity(keys, device)
+                req = {'selected_admin':'r03-owner','device_id':device,'public_key':public,'kind':'worker',
+                       'device_name':device,'claimed_user':'R03 Disposable Owner','requested_role':'worker',
+                       'client_nonce':secrets.token_urlsafe(24)}
+                proof = sign_object(key, {**req,'version':1,'action':'slh.device.enrollment.request',
+                                         'audience':'slh://'+authority.service_fingerprint()})
+                pending = call('POST','/v1/enrollment/requests',{**req,'proof':proof},expected=201)
+                require(pending.get('status') == 'PENDING_ADMIN' and
+                        api.call('POST','/v1/auth/challenge',{'device_id':device})[0] == 403, 'ENROLLMENT_NOT_FAIL_CLOSED')
+                approved = call('POST','/v1/enrollment/approvals',{'request_id':pending['request_id']},token=admin,expected=201)
+                enrollment_approved = approved.get('device_id') == device and approved.get('status') == 'APPROVED'
+                require(enrollment_approved, 'WORKER_APPROVAL_FAILED')
+                return {'pending_denied': True}
+            needed(report, 'worker_enrollment', enroll)
+            lab_id = secrets.token_hex(16)
+            def connect():
+                nonlocal adapter, worker
+                tunnel = SLHSEHConnector(seh_url=uri, identity_private_key=relay_key, gateway_port=gateway.port, lab_id=lab_id).connect()
+                gateway.seh_connection = tunnel
+                require(tunnel._running.is_set(), 'SEH_TUNNEL_NOT_RUNNING')
+                adapter = SEHLocalClientAdapter(uri, lab_id=lab_id)
+                stack.callback(adapter.stop)
+                market = {'rings':['ring-2'], 'capabilities':['chat.completions',cap], 'models':[args.model],
+                          'price':{'amount':PRICE,'unit':'compute_credit'}, 'max_concurrency':1}
+                worker = ManagedSLHWorkerClient(device_id=device, identity_dir=keys, tls_fingerprint=gateway.fingerprint,
+                    hub_url=f'https://127.0.0.1:{adapter.server_address[1]}', worker_id=device,
+                    auth_message={'type':'worker.auth','device_id':device,'market':market}, work_executor=executor)
+                stack.callback(worker.close, reason='r03-cleanup')
+                worker.start()
+                require(_wait(lambda: any(row['device_id']==device for row in gateway.scheduler.snapshot()), seconds=15)
+                        and adapter.bytes_forwarded > 0, 'SEH_WORKER_NOT_REGISTERED')
+                return {'transport': 'deployed-SEH-isolated-channel'}
+            needed(report, 'seh_worker_connection', connect)
+            SchedulerPolicyStore(authority).update({'max_public_percent':100, 'min_organization_percent':0,
+                 'min_private_idle_percent':0}, expected_revision=0, actor='r03-owner')
+            # Arm only after funding proof; public jobs other than the test are refused.
+            # Use the same controller and scheduler admission as the resident
+            # organization, without a background loop that can reopen a slot.
+            def advertise():
+                controller.configure({'enabled':True}, read_settings(state)['revision'])
+                controller.reconcile()
+                slot = proxy.sessions[device]
+                accepted = slot.accepted
+                owner = accepted.get('hub_id')
+                require(slot.is_alive and accepted.get('account_id') == org_account and bool(accepted.get('connection_id'))
+                        and accepted.get('cluster_id') == hub['cluster_id'] and owner in MEMBERS[args.network]
+                        and cap in (accepted.get('market') or {}).get('capabilities', []), 'PUBLIC_SLOT_MISMATCH')
+                return {'owner_hub': owner, 'connection_id': accepted['connection_id']}
+            # Register cleanup before opening an upstream slot. Never infer
+            # durable retirement merely from the disappearance of a socket.
+            def withdraw():
+                controller.configure({'enabled':False}, read_settings(state)['revision'])
+                require(device in proxy.sessions, 'UPSTREAM_SLOT_CLEANUP_UNVERIFIED', 'BLOCKED')
+                require(_wait(lambda: not proxy.sessions[device].has_active_work, seconds=15), 'WORK_STILL_ACTIVE', 'BLOCKED')
+                require(proxy.disconnect_device(device, timeout=15) and not proxy.sessions, 'HUB_CLOSE_UNCONFIRMED')
+            stack.callback(lambda: gate(report, 'worker_withdrawal', withdraw))
+            needed(report, 'public_marketplace_registration', advertise)
+            slot = proxy.sessions[device]
+            owner = slot.accepted['hub_id']
+            if not args.authorize_paid_work:
+                return
+            other = next((member for member in MEMBERS[args.network] if member != owner), owner)
+            entry_client = reader(hub_url(other, args.network))
+            identity(entry_client, profile, other)
+            before = None
+            def funding():
+                nonlocal requester, requester_auth, before
+                requester = resolve_captain_wallet(args.requester_officer, deployment={},
+                    deployment_path=ROOT/'runtime'/'deployments'/args.network/'latest.json', network=args.network)
+                require(requester.address.lower() != signer[0], 'REQUESTER_EMPLOYER_WALLET_COLLISION')
+                requester_auth = issue_cli_multisession_authorization(profile.hub_url, wallet=requester, stable_identity=hub,
+                    post_json=lambda path, body: client.request('POST', path, body), origin='r03-functional-acceptance')
+                before = balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
+                require(before['available_credit_wei'] >= AMOUNT, 'INSUFFICIENT_EXISTING_CREDITS_NO_BRIDGE', 'BLOCKED')
+                require(before['held_credit_wei'] == 0, 'REQUESTER_HAS_EXISTING_HOLDS', 'BLOCKED')
+                return {'wallet_address': requester_auth['wallet_address'], 'available_credit_wei': str(before['available_credit_wei'])}
+            needed(report, 'requester_funding', funding)
+            payload = {'request_id':rid, 'multisession_authorization':{'kind':'multisession_key',
+                        'multisession_key_id':requester_auth['multisession_key_id']},
+                       'work':{'model':args.model,'ring':'ring-2','capabilities':['chat.completions',cap],
+                               'messages':[{'role':'user','content':prompt}], 'max_price':{'amount':PRICE,'unit':'compute_credit'}}}
+            accepted = None
+            started_bytes = adapter.bytes_forwarded
+            def submit():
+                nonlocal accepted
+                executor.armed = True
+                report['paid_submission_attempted'] = True
+                report['paid_outcome'] = 'SUBMISSION_UNCERTAIN'
+                save_report(report)
+                # Exactly one initial POST. Never retry an ambiguous transport failure.
+                accepted = entry_client.request('POST','/api/hub/v1/work/requests',payload)
+                sid, _ = continuation(accepted, args.network, owner, rid)
+                report['session_id'] = sid
+                report['paid_outcome'] = 'ACCEPTED'
+                require(accepted.get('cluster_id') == hub['cluster_id'], 'REQUEST_CLUSTER_MISMATCH')
+                return {'session_id':sid, 'entry_hub':other}
+            needed(report, 'paid_request_accepted', submit)
+            sid, path = continuation(accepted, args.network, owner, rid)
+            owner_client = reader(hub_url(owner,args.network))
+            needed(report, 'execution_owner', lambda: {'hub_id':identity(owner_client,profile,owner)['hub_id']})
+            terminal = None
+            def result_check():
+                nonlocal terminal
+                deadline = time.monotonic()+args.timeout
+                while time.monotonic() < deadline:
+                    row = owner_client.request('GET',path,bearer_token=accepted['continuation_token'])
+                    require(row.get('session_id') == sid and row.get('request_id') == rid and row.get('hub_id') == owner,
+                            'TERMINAL_IDENTITY_MISMATCH')
+                    if row.get('status') in ('succeeded','failed','cancelled'):
+                        terminal = row['accepted_session']; break
+                    time.sleep(1)
+                report['execution_diagnostics'] = {'executor': executor.diagnostics(),
+                    'transport': worker.transport_diagnostics()}
+                require(terminal is not None, 'PAID_TERMINAL_TIMEOUT', 'BLOCKED')
+                report['paid_outcome'] = 'TERMINAL_' + terminal['status'].upper()
+                report['execution_diagnostics'].update(terminal_diagnostics(terminal, executor))
+                if terminal.get('status') != 'succeeded':
+                    # Inspect the account while the original requester MSK is still valid.
+                    try:
+                        failed_after = balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
+                        payout = terminal.get('payout') or {}
+                        released = (failed_after == before and payout.get('hold_status') == 'released'
+                                    and payout.get('payment_status') == 'released'
+                                    and payout.get('settlement_status') == 'not_earned'
+                                    and Decimal(str(payout.get('charged_credits'))) == 0
+                                    and Decimal(str(payout.get('released_credits'))) * UNIT == AMOUNT)
+                        report['failed_job_accounting'] = {'status': 'PASS' if released else 'UNVERIFIED',
+                                                           'before': before, 'after': failed_after}
+                    except Exception as exc:
+                        report['failed_job_accounting'] = {'status': 'UNVERIFIED', 'error_class': type(exc).__name__}
+                    raise GateError('PAID_EXECUTION_FAILED')
+                response = ((terminal.get('worker_result') or {}).get('result') or {}).get('response') or {}
+                require(executor.calls == 1 and executor.observed == {'request_id':rid,'session_id':sid,'model':args.model,'content':executor.expected}
+                        and response.get('model') == args.model and str(response.get('content','')).strip() == executor.expected
+                        and adapter.bytes_forwarded > started_bytes, 'WORKER_RESULT_CORRELATION_FAILED')
+                return {'model':args.model,'inference_calls':1,'result_verified':True}
+            needed(report, 'actual_model_result', result_check)
+            after = None
+            def accounting():
+                nonlocal after
+                payout = terminal.get('payout') or {}
+                require(payout.get('payment_status') == 'charged' and payout.get('settlement_status') == 'earned'
+                        and payout.get('hold_status') == 'charged' and bool(payout.get('charge_id'))
+                        and Decimal(str(payout.get('charged_credits'))) * UNIT == AMOUNT, 'TERMINAL_PAYOUT_MISMATCH')
+                after = balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
+                evidence = verify_charge(before, after)
+                report['paid_outcome'] = 'ACCOUNTED'
+                return evidence
+            needed(report, 'requester_charge_and_hold', accounting)
+            def replay():
+                duplicate = entry_client.request('POST','/api/hub/v1/work/requests',payload)
+                require(continuation(duplicate,args.network,owner,rid)[0] == sid and duplicate.get('idempotent') is True,
+                        'REPLAY_CREATED_NEW_SESSION')
+                require(balance(entry_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']) == after
+                        and executor.calls == 1, 'REPLAY_CHANGED_ACCOUNTING')
+            needed(report, 'idempotent_replay', replay)
+            def claim():
+                eid = earning_id(org_account, wallet_account_id(requester_auth['wallet_address']), rid)
+                result = client.request('POST',f'/api/hub/v1/workers/{org_account}/payout/claim',
+                    {'multisession_authorization':auth,'earning_ids':[eid],'idempotency_key':rid+'-claim'})
+                require(result.get('ok') is True, 'ORG_CLAIM_REFUSED')
+                evidence = validate_claim(result.get('claim') or {}, org_account, eid)
+                report['paid_outcome'] = 'CLAIMED'
+                return evidence
+            needed(report, 'org_earning_claim', claim)
+            if args.network == 'mainnet':
+                def cross_hub():
+                    require(other != owner, 'CROSS_HUB_NOT_OBSERVED')
+                    return {'entry_hub':other,'execution_hub':owner}
+                needed(report, 'cross_hub_execution', cross_hub)
+    finally:
+        if enrollment_approved and authority is not None:
+            def revoke_device():
+                authority.revoke_device(device, 'r03-owner')
+                require(any(row['id']==device and row['status']=='revoked' for row in authority.devices()), 'WORKER_REVOCATION_UNVERIFIED')
+            gate(report, 'disposable_worker_revocation', revoke_device)
+        def revoke_all():
+            # Attempt both independently even if one fails. If the issuing
+            # response was lost before persistence, do not certify cleanup.
+            known = auth or load_authorization(state)
+            results = {}
+            if requester_auth:
+                try:
+                    revoke(client,requester_auth['wallet_address'],requester.private_key,requester_auth['multisession_key_id'],hub)
+                    results['requester'] = 'PASS'
+                except Exception:
+                    results['requester'] = 'FAIL'
+            elif args.authorize_paid_work and report['checks']['requester_funding']['status'] != 'NOT_RUN':
+                results['requester'] = 'UNVERIFIED'
+            if known and signer:
+                try:
+                    revoke(client,signer[0],signer[1],known['multisession_key_id'],hub)
+                    results['org'] = 'PASS'
+                except Exception:
+                    results['org'] = 'FAIL'
+            else:
+                results['org'] = 'UNVERIFIED'
+            report['msk_cleanup'] = results
+            require(all(v=='PASS' for v in results.values()), 'MSK_CLEANUP_UNVERIFIED', 'BLOCKED')
+        gate(report, 'disposable_msk_revocation', revoke_all)
+        gate(report, 'primary_seh_preserved', lambda: require(relay_observation(uri,'/readyz').get('slh_connected') is True,'PRIMARY_SEH_NOT_READY'))
+
+
+def run(args):
+    from main_computer.hub_networks import load_hub_network_registry
+    from tools.slh_seh_lab.dual_employment import canonical_relay, Refused
+    from tools.slh_seh_lab.org_msk_passthrough import resident
+    from tools.mcel_worker_identity_live_acceptance import run as ui_run
+    report = {'schema':'mcel.worker.employment.acceptance.v1','run_id':secrets.token_hex(12),
+              'network':args.network,'status':'BLOCKED','scope':'deployed-hub-and-SEH-disposable-ORG-managed-worker',
+              'checks':{k:{'status':'NOT_RUN'} for k in GATES}, 'paid_submission_attempted':False,
+              'limitations':['Paid execution uses the production managed Worker transport, not the MCEL browser runtime.',
+                  'Disposable ORG wallet receives earnings; resident ORG paid employment is not exercised.',
+                  'Claim proves wallet-owned earnings; bridge payout and spendable settlement are R05.',
+                  'Existing funded requester only; no automatic bridge, top-up or settlement.']}
+    profile = load_hub_network_registry().get(args.network)
+    save_report(report)
+    hub = relay = None
+    def ui():
+        value = ui_run()
+        report['mcel_surface_observation'] = {k:value[k] for k in ('status','stage','errorClass','errorReason') if k in value}
+        require(value.get('status') == 'PASS','MCEL_SURFACE_UNVERIFIED','BLOCKED')
+        return {'scope':'canonical identity surface only'}
+    def resident_check():
+        value = resident()
+        report['resident_preflight_observation'] = {k:value[k] for k in ('status','stage','error_code','missing','blockers') if k in value}
+        require(value.get('status') == 'PASS_PREFLIGHT_ONLY','RESIDENT_ORG_UNVERIFIED','BLOCKED')
+        return {'scope':'resident Mainnet read-only readiness'}
+    def hub_check():
+        nonlocal hub
+        require(profile.hub_url == f'https://{args.network}-hub.greatlibrary.io', 'CANONICAL_PUBLIC_ROUTE_MISMATCH')
+        hub = identity(reader(profile.hub_url),profile)
+        for member in MEMBERS[args.network]:
+            identity(reader(hub_url(member,args.network)),profile,member)
+        return {'chain_id':profile.chain_id,'members':list(MEMBERS[args.network])}
+    def seh():
+        nonlocal relay
+        observation = {}
+        try:
+            relay = canonical_relay(observation)
+        except Refused as exc:
+            raise GateError('DEPLOYED_SEH_PREREQUISITE_UNVERIFIED', 'BLOCKED') from exc
+        finally:
+            report['relay_preflight'] = observation.get('relay_preflight', {})
+        return {'scope':'canonical relay and isolated channel capability'}
+    outcomes = [gate(report,'canonical_mcel_surface',ui),gate(report,'resident_org_preflight',resident_check),
+                gate(report,'public_hub_identity',hub_check),gate(report,'deployed_seh_preflight',seh),
+                gate(report,'local_model_available',lambda:model_preflight(args.model))]
+    if all(outcomes) and (args.authorize_worker_offer or args.authorize_paid_work):
+        try:
+            live_lane(args,report,profile,hub,relay)
+        except GateError as exc:
+            report['lane_error'] = {'status':exc.status,'reason':str(exc)}
+        except Exception as exc:
+            report['lane_error'] = {'status':'FAIL','error_class':type(exc).__name__}
+    statuses = {row['status'] for row in report['checks'].values()}
+    lane_error = (report.get('lane_error') or {}).get('status')
+    if 'FAIL' in statuses or lane_error == 'FAIL': report['status'] = 'FAIL'
+    elif 'BLOCKED' in statuses or lane_error == 'BLOCKED': report['status'] = 'BLOCKED'
+    elif args.authorize_paid_work and report['checks']['org_earning_claim']['status']=='PASS': report['status'] = 'PASS_MANAGED_LANE_ONLY'
+    elif args.authorize_worker_offer: report['status'] = 'PASS_OFFER_ONLY'
+    else: report['status'] = 'PASS_PREFLIGHT_ONLY'
+    report['checks']['canonical_mcel_paid_execution']['reason'] = 'MANAGED_CLIENT_LANE_NOT_BROWSER_EXECUTION'
+    report['checks']['resident_org_paid_execution']['reason'] = 'DISPOSABLE_ORG_ONLY'
+    if args.network == 'testnet':
+        report['checks']['cross_hub_execution']['reason'] = 'SINGLE_DEPLOYED_HUB'
+    report['r03_complete'] = False
+    save_report(report)
+    return report
+
+
+def parse(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--network',required=True,choices=tuple(MEMBERS))
+    p.add_argument('--model',default='gemma4:26b-a4b-it-q4_K_M')
+    p.add_argument('--authorize-worker-offer',action='store_true',help='Authorize disposable ORG MSK/enrollment and temporary public offer; no spending')
+    p.add_argument('--authorize-paid-work',action='store_true',help='Authorize one 0.05-credit job and its wallet-owned earnings claim (no settlement)')
+    p.add_argument('--requester-officer',help='Explicit existing Mother officer wallet with at least 0.05 spendable Hub credits; use exclusively during test')
+    p.add_argument('--timeout',type=int,default=120)
+    p.add_argument('--model-timeout',type=int,default=90,help='Ollama HTTP timeout in seconds')
+    p.add_argument('--model-probe-only',action='store_true',help='Local real inference only; no Hub, enrollment or paid work')
+    args = p.parse_args(argv)
+    if args.model_probe_only and (args.authorize_paid_work or args.authorize_worker_offer):
+        p.error('--model-probe-only cannot authorize employment')
+    if not 1 <= args.model_timeout <= 300: p.error('--model-timeout must be 1..300 seconds')
+    if args.authorize_paid_work and not args.requester_officer:
+        p.error('--authorize-paid-work requires --requester-officer')
+    if not 1 <= args.timeout <= 300: p.error('--timeout must be 1..300 seconds')
+    return args
+
+
+def main(argv=None):
+    args = parse(argv)
+    report = model_probe(args) if args.model_probe_only else run(args)
+    path = save_report(report)
+    print('R03',report['status'],'report='+str(path),flush=True)
+    return 0 if report['status'].startswith('PASS_') else 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

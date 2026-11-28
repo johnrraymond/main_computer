@@ -201,7 +201,8 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
         elif kind == "form": recipe = "queries"
         elif kind == "control": recipe = "controls"
         elif kind == "operation-evidence": recipe = "evidence"
-        elif kind == "document-editor": recipe = "document"
+        elif kind in {"document-editor", "terminal-surface"}: recipe = "document"
+        elif kind == "terminal-navigation": recipe = "navigation"
         elif kind == "state-value":
             state_ref = _ref((n.get("value") or {}).get("state"))
             recipe = "selection-echo" if state_ref in collection_targets else "results"

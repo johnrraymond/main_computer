@@ -23,6 +23,10 @@ from .library_exports import EXPORTS, Fixture, programs
 from .seh_listener_docker import run_listener
 from .seh_bound_docker import run_bound
 from .seh_relay_docker import run_relay
+from .seh_production_docker import run_production
+from .seh_profile_docker import run_profile
+from .seh_bakeoff_docker import run_bakeoff
+from .seh_replacement_docker import run_replacement, finalize_replacement
 
 ROOT = Path(__file__).resolve().parents[2]
 ENCODER = 'seh_frame_json'
@@ -325,12 +329,15 @@ def codec_run(root, work, docker, name, reference):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage', choices=('audit', 'reference', 'listener', 'bound', 'relay', 'run'), nargs='?', default='run')
+    parser.add_argument('stage', choices=('audit', 'reference', 'listener', 'bound', 'relay', 'production', 'profile', 'bakeoff', 'baseline', 'replacement', 'run'), nargs='?', default='run')
     parser.add_argument('--repo', type=Path, default=ROOT)
     parser.add_argument('--docker', default='docker')
     parser.add_argument('--toolchain-image', help='Optional existing local image with Bend and clang; version checked')
     parser.add_argument('--bend-version', default='2.0.40')
     parser.add_argument('--timeout', type=int, default=180, help='Per native fixture timeout, seconds')
+    parser.add_argument('--profile-repeats', type=int, choices=range(1,6), default=2)
+    parser.add_argument('--bakeoff-repeats', type=int, choices=range(1,6), default=2)
+    parser.add_argument('--no-native-profilers', action='store_true', help='Measure without optional strace/perf runs')
     args = parser.parse_args(argv)
     if args.timeout < 1 or not re.fullmatch(r'\d+\.\d+\.\d+', args.bend_version):
         parser.error('positive timeout and x.y.z Bend version required')
@@ -341,12 +348,12 @@ def main(argv=None):
     docker = Docker(args.docker, token, args.timeout)
     report = {'schema': 'py3-bend2.seh.docker.v1', 'run': token, 'stage': args.stage,
               'service_gate': 'BLOCKED_NOT_LINKED', 'reference_gate': 'NOT_RUN',
-              'codec_gate': 'NOT_RUN', 'listener_gate': 'NOT_RUN', 'bound_gate': 'NOT_RUN', 'bound_relay_gate': 'NOT_RUN', 'dependency_gate': 'NOT_RUN', 'source_integrity': 'NOT_CHECKED'}
+              'codec_gate': 'NOT_RUN', 'listener_gate': 'NOT_RUN', 'bound_gate': 'NOT_RUN', 'bound_relay_gate': 'NOT_RUN', 'production_gate': 'NOT_RUN', 'dependency_gate': 'NOT_RUN', 'source_integrity': 'NOT_CHECKED'}
     before = None
     try:
         service = next(s for s in discover(root) if s.name == 'seh')
         protected = set(service.required) | set(service.modules) | {'tools/seh_control/git_deployment.py'}
-        protected |= {p.relative_to(root).as_posix() for p in (root / 'tools/python3_to_bend2').iterdir() if p.is_file() and p.suffix in ('.py', '.bend', '.c')}
+        protected |= {p.relative_to(root).as_posix() for p in (root / 'tools/python3_to_bend2').iterdir() if p.is_file() and p.suffix in ('.py', '.bend', '.c', '.h')}
         before = hashes(root, protected)
         report['source_sha256'] = before
         _, report['audit'] = audit(root, service)
@@ -362,7 +369,7 @@ def main(argv=None):
                 report['reference_wire_count'] = len(reference['frames'])
                 report['reference_gate'] = 'PASS'
                 print(f"SEH_REFERENCE_DOCKER PASS cases={len(reference['cases'])} frames={len(reference['frames'])}", flush=True)
-                if args.stage in ('run', 'listener', 'bound', 'relay'):
+                if args.stage in ('run', 'listener', 'bound', 'relay', 'production', 'profile', 'bakeoff', 'baseline', 'replacement'):
                     native, report['bend_version'] = toolchain_run(
                         docker, work, args.toolchain_image, args.bend_version, root=root, report=report)
                 if args.stage == 'run':
@@ -378,6 +385,14 @@ def main(argv=None):
                     run_bound(docker, root, work, native, report)
                 if args.stage in ('run', 'relay'):
                     run_relay(docker, root, work, native, report)
+                if args.stage == 'production':
+                    run_production(docker, root, work, native, report)
+                if args.stage == 'profile':
+                    run_profile(docker, root, work, native, report, repeats=args.profile_repeats, profile=not args.no_native_profilers)
+                if args.stage == 'replacement':
+                    run_replacement(docker, root, work, native, report, repeats=args.bakeoff_repeats)
+                if args.stage in ('bakeoff', 'baseline'):
+                    run_bakeoff(docker, root, work, native, report, repeats=args.bakeoff_repeats, baseline_only=args.stage=='baseline')
     except Exception as exc:
         report['error'] = f'{type(exc).__name__}: {exc}'
         print(f"SEH_LAB_ERROR {report['error']}", flush=True)
@@ -389,6 +404,12 @@ def main(argv=None):
             except Exception as exc:
                 report['source_integrity'] = 'FAIL'
                 report['integrity_error'] = str(exc)
+        if args.stage == 'replacement':
+            finalize_replacement(report)
+            print(f"SEH_REPLACEMENT_FUNCTIONAL_GATE {report['replacement_functional_gate']} {report['replacement_functional_verified']}/18")
+            print(f"SEH_REPLACEMENT_IMAGE_GATE {report['replacement_image_verified']}/6")
+            print(f"SEH_REPLACEMENT_MILESTONE_GATE {report['replacement_milestone_gate']}")
+            print(f"SEH_REPLACEMENT_GATE {report['replacement_gate']}")
         output = root / 'runtime' / 'reports' / 'python3_to_bend2_seh_docker' / token / 'report.json'
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')
@@ -397,6 +418,18 @@ def main(argv=None):
         print(f"SEH_LISTENER_GATE {report['listener_gate']} (unbound laboratory slice only)")
         print(f"SEH_BOUND_GATE {report['bound_gate']} (primary authentication laboratory only)")
         print(f"SEH_RELAY_GATE {report['bound_relay_gate']}")
+        if args.stage == 'production':
+            print(f"SEH_PRODUCTION_GATE {report['production_gate']}")
+        if args.stage == 'profile':
+            print(f"SEH_PROFILE_GATE {report.get('profile_gate', 'NOT_RUN')}")
+            print(f"SEH_NATIVE_PROFILE_GATE {report.get('native_profile_gate', 'NOT_RUN')}")
+        if args.stage == 'baseline':
+            print(f"SEH_BASELINE_CORRECTNESS_GATE {report.get('baseline_correctness_gate', 'NOT_RUN')}")
+            print(f"SEH_BASELINE_GATE {report.get('baseline_gate', 'NOT_RUN')}")
+            print(f"SEH_BAKEOFF_TARGET_GATE {report.get('bakeoff_target_gate', 'NOT_RUN')}")
+        if args.stage == 'bakeoff':
+            print(f"SEH_BAKEOFF_GATE {report.get('bakeoff_gate', 'NOT_RUN')}")
+            print(f"SEH_BAKEOFF_TARGET_GATE {report.get('bakeoff_target_gate', 'NOT_RUN')}")
         print(f"SEH_SOURCE_INTEGRITY {report['source_integrity']}")
         print(f"SEH_SERVICE_GATE {report['service_gate']} (not a native SEH server)")
         print(f'SEH_LAB_REPORT {output}')
@@ -411,6 +444,16 @@ def main(argv=None):
         ok &= report['bound_gate'] == 'PASS'
     if args.stage in ('run', 'relay'):
         ok &= report['bound_relay_gate'] == 'PASS'
+    if args.stage == 'production':
+        ok &= report['production_gate'] == 'EXPERIMENTS_PASS'
+    if args.stage == 'profile':
+        ok &= report.get('profile_gate') == 'MEASURED'
+    if args.stage == 'baseline':
+        ok &= report.get('baseline_gate') == 'VERIFIED'
+    if args.stage == 'replacement':
+        ok &= report.get('replacement_gate') == 'VERIFIED'
+    if args.stage == 'bakeoff':
+        ok &= report.get('bakeoff_gate') == 'MEASURED'
     return 0 if ok else 2
 
 

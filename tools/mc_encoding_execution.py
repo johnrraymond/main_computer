@@ -27,7 +27,7 @@ MAX_ACTIONS = 8
 
 
 def self_evidence(path):
-    return Path(path).name in {'mc_encoding_prompt_replay_v1.json', 'mc_encoding_prompt_smoke_v1.json', 'mc_encoding_semantic_rejection_v1.json'}
+    return ck.checker_evidence_excluded(path)
 
 
 def dump(value):
@@ -654,7 +654,7 @@ def run(a):
     summary={'status':'RUNNING','model':provider.model,'judge_model':judge.model,'same_model':provider.model==judge.model,
              'semantic_certification':'NOT_PERFORMED','production_edits':'NOT_AUTHORIZED_OR_PERFORMED','cases':entries,'report':str(run_dir/'summary.json'),'review':str(run_dir/'review.txt')}
     if resume: summary['resumed_from']=resume[0].name
-    if atomic: summary.update(investigation_mode='atomic-v1',selected_examples=sorted(selected),atomic_unit_limit=a.atomic_unit_limit,atomic_deadline=a.atomic_deadline)
+    if atomic: summary.update(investigation_mode='atomic-v2',selected_examples=sorted(selected),atomic_unit_limit=a.atomic_unit_limit,atomic_deadline=a.atomic_deadline)
     def publish():
         ck.atomic_write(run_dir/'summary.json',json.dumps(summary,indent=2,ensure_ascii=False)+'\n')
         sections=['# MC encoding execution smoke review',dump(summary)]

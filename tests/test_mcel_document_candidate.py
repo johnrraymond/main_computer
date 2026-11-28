@@ -244,3 +244,47 @@ def test_new_storage_identity_and_metadata(tmp_path):
     assert h.run({'path':path})[1]['metadata']=={'name':'Renamed'}
     assert h.run({**data,'metadata':{'id':'malicious'}},True)[0]==409
     assert h.run({**data,'expected_token':updated['token'],'metadata':{'id':'malicious'}},True)[0]==400
+
+
+@pytest.mark.parametrize('viewport', [{'width': 1440, 'height': 1000}, {'width': 465, 'height': 478}])
+def test_new_document_dialog_geometry(page, viewport):
+    """The real workspace dialog must not inherit oversized MCEL form tracks."""
+    page.set_viewport_size(viewport)
+    page.get_by_role('button', name='New Document', exact=True).click()
+    dialog = page.locator('dialog[data-document-new-dialog]')
+    assert dialog.is_visible()
+    measured = dialog.evaluate('''d => {
+        const rect = el => {const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};};
+        const field = name => d.querySelector(`[name="${name}"]`);
+        const f=d.querySelector('form'), r=rect(d);
+        return {dialog:r, form:rect(f), display:getComputedStyle(f).display,
+          columns:getComputedStyle(f).gridTemplateColumns.split(' ').length,
+          gap:getComputedStyle(f).rowGap,
+          name:rect(field('name')), date:rect(field('date')), type:rect(field('type')),
+          author:rect(field('author')), prompt:rect(field('prompt')),
+          description:rect(field('description')), checkbox:rect(field('includeCanvas')),
+          heading:rect(f.querySelector('h2')),
+          horizontalOverflow:d.scrollWidth-d.clientWidth,
+          emptyOutput:getComputedStyle(f.querySelector('output')).display};
+    }''')
+    r = measured['dialog']
+    assert r['w'] <= min(580, viewport['width'] - 32) + 1, measured
+    assert r['h'] <= viewport['height'] - 31, measured
+    assert r['x'] >= 15 and r['y'] >= 15, measured
+    assert abs(r['x'] + r['w']/2 - viewport['width']/2) <= 2, measured
+    assert measured['display'] == 'grid' and measured['columns'] == 2, measured
+    assert measured['gap'] == '10px' and measured['emptyOutput'] == 'none', measured
+    assert measured['horizontalOverflow'] <= 1, measured
+    for key in ('name', 'date', 'type', 'author'):
+        assert abs(measured[key]['h'] - 32) <= 1, measured
+    for key, height in (('description', 58), ('prompt', 82), ('checkbox', 16)):
+        assert abs(measured[key]['h'] - height) <= 1, measured
+    for key in ('name', 'description', 'prompt'):
+        assert abs(measured[key]['w'] - measured['form']['w']) <= 1, measured
+    assert abs(measured['name']['x'] - measured['heading']['x']) <= 1, measured
+    assert abs(measured['type']['y'] - measured['author']['y']) <= 1, measured
+    dialog.get_by_role('button', name='OK', exact=True).scroll_into_view_if_needed()
+    from playwright.sync_api import expect
+    expect(dialog.get_by_role('button', name='OK', exact=True)).to_be_in_viewport()
+    dialog.get_by_role('button', name='Cancel', exact=True).click()
+    assert not dialog.is_visible()

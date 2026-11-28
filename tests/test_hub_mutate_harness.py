@@ -1950,3 +1950,40 @@ def test_fresh_add_hub_with_current_dependencies_completes_without_rectifier(
     assert harness.state["target_generation"] == 1
     assert harness.state["dependency_rectification_required"] == []
     assert "HUB_MUTATE_HARNESS_COMPLETE" in capsys.readouterr().out
+
+
+def test_add_hub_resumes_verified_membership_drift_and_refreshes(tmp_path, monkeypatch):
+    from tools.hub_control import rectify_dependencies
+    old, args = _legacy_drift_run(tmp_path)
+    harness = Harness(args)
+    assert harness.run_dir == old.run_dir
+    calls = []
+    def inspect(phase):
+        evidence = _reconciliation_result(hub=harness.hub, network=harness.network, current=True, generation=1)
+        if phase == 'before':
+            evidence['topology_verification']['verified'] = False
+            evidence['hubs'][0]['verification'] = {
+                'verified': False, 'reason': 'hub-membership-topology-stale',
+                'checks': {'healthy': True, 'stable_identity': True, 'stable_topology': True, 'hub_membership': False,
+                           'chain_rpc': True, 'chain_id': True, 'fdb_backend': True,
+                           'fdb_cluster_file': True, 'fdb_namespace': True},
+            }
+        return evidence
+    monkeypatch.setattr(harness, '_reconciliation_inspect', inspect)
+    monkeypatch.setattr(harness, '_run_step', lambda *_: pytest.fail('membership must not be replayed'))
+    def rectify(_ctx, network, **kwargs):
+        calls.append((network, kwargs['execute'], kwargs['confirmed']))
+        return {'status': 'already-current', 'network': network, 'accepted_generation': 1}
+    monkeypatch.setattr(rectify_dependencies, 'rectify_network', rectify)
+    assert harness.run() == 0
+    assert calls == [('testnet', True, True)]
+    assert harness.state['dependency_rectification_required'] == []
+    assert harness.state['target_generation'] == 1
+
+
+def test_membership_drift_does_not_authorize_repair_if_attestation_failed(tmp_path):
+    harness = Harness(_args(tmp_path, 'add-hub', hub='testnetb-hub1', execute=True))
+    result = _reconciliation_result(hub=harness.hub, network=harness.network, current=True, generation=1)
+    result['hubs'][0]['verification'] = {'verified': False, 'reason': 'hub-membership-topology-stale',
+        'checks': {'stable_identity': True, 'stable_topology': True, 'hub_membership': False, 'chain_rpc': False}}
+    assert harness._dependency_drift_only(result) == []

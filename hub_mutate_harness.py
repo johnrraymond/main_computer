@@ -719,7 +719,7 @@ class Harness:
         else:
             drift = self._dependency_drift_only(current)
             if not drift:
-                raise HarnessError("Hub is not fully verified and the failure is not dependency-only drift")
+                raise HarnessError("Hub is not fully verified and the failure is not dependency-only drift or verified topology drift")
             # Do not use a past add-hub receipt to authorize rectification
             # after some other operation has advanced Hub membership authority.
             if current.get("accepted_generation") != int(self._required_state("target_generation")):
@@ -1343,7 +1343,7 @@ class Harness:
                 )
 
     def _dependency_drift_only(self, result: dict[str, Any]) -> list[dict[str, Any]]:
-        """Return dependency drift evidence iff every final-inspect failure is stale-contract drift.
+        """Return repairable drift evidence iff every failure is known dependency or topology drift.
 
         Hub membership operations freeze dependency contracts at prep. If FDB or Chain
         authority advances after that freeze, the accepted Hub may immediately become
@@ -1368,9 +1368,21 @@ class Harness:
             if verification.get("verified") is True:
                 continue
             saw_unverified = True
+            hub_id = str(item.get("hub_id") or "")
+            if verification.get("reason") == "hub-membership-topology-stale":
+                checks = verification.get("checks")
+                if (not hub_id or not isinstance(checks, dict)
+                        or checks.get("hub_membership") is not False
+                        or not all(checks.get(key) is True for key in (
+                            "healthy", "stable_identity", "stable_topology", "fdb_backend",
+                            "fdb_cluster_file", "fdb_namespace", "chain_id", "chain_rpc",
+                        ))
+                        or not all(value is True for key, value in checks.items() if key != "hub_membership")):
+                    return []
+                drift.append({"hub_id": hub_id, "dependency": "topology"})
+                continue
             if verification.get("reason") != "hub-dependency-contract-stale":
                 return []
-            hub_id = str(item.get("hub_id") or "")
             item_drift = False
             for dependency, adoption_key in (
                 ("fdb", "fdb_adoption_verified"),
@@ -1484,18 +1496,16 @@ class Harness:
             print("membership authority: usable; dependency drift only")
             for item in self.state["preexisting_dependency_drift"]:
                 dependency = str(item.get("dependency") or "dependency").upper()
-                print(
-                    f"pre-existing drift:   {item.get('hub_id')} {dependency} "
-                    f"generation {item.get('adopted_generation')} -> {item.get('current_generation')}"
-                )
+                detail = ("membership differs from accepted topology" if dependency == "TOPOLOGY"
+                          else f"generation {item.get('adopted_generation')} -> {item.get('current_generation')}")
+                print(f"pre-existing drift:   {item.get('hub_id')} {dependency} {detail}")
         if step == "final-inspect" and self.state.get("dependency_rectification_required"):
             print("membership result:    verified against frozen mutation target")
             for item in self.state["dependency_rectification_required"]:
                 dependency = str(item.get("dependency") or "dependency").upper()
-                print(
-                    f"rectification:        {item.get('hub_id')} {dependency} "
-                    f"generation {item.get('adopted_generation')} -> {item.get('current_generation')} required"
-                )
+                detail = ("membership refresh" if dependency == "TOPOLOGY"
+                          else f"generation {item.get('adopted_generation')} -> {item.get('current_generation')}")
+                print(f"rectification:        {item.get('hub_id')} {dependency} {detail} required")
 
     def _print_inspection(self, result: dict[str, Any]) -> None:
         print("=== Hub inspection ===")

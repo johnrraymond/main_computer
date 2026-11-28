@@ -418,7 +418,7 @@ const requestVisibleIdentityRecords=(reactivation=false)=>{{
   if(!ready)return;
   const context=selectedTarget+":"+(selectedTarget==="local"?selected:"connected");
   if(identityNotebookRequestedContext===context &&
-     !(reactivation && identityNotebookAttemptState==="retryable-failure"))return;
+     !(reactivation && ["retryable-failure","superseded"].includes(identityNotebookAttemptState)))return;
   if(identityNotebookRequestedContext!==context)resetIdentityNotebookRetry();
   else cancelIdentityNotebookRetry();
   identityNotebookRequestedContext=context;
@@ -432,6 +432,7 @@ const requestVisibleIdentityRecords=(reactivation=false)=>{{
          attempt!==identityNotebookAttemptSequence)return;
       const failure=results.find(result=>result?.disposition!=="completed");
       identityNotebookAttemptState=!failure?"loaded":
+        failure.disposition==="superseded"?"superseded":
         retryableIdentityRead(failure.reason)?"retryable-failure":"refused";
       if(failure)recordDiagnostic("identity-notebook-load",identityNotebookAttemptState,{{
         disposition:String(failure.disposition||"unknown").slice(0,64)}});
@@ -539,7 +540,8 @@ const observedRead=async intent=>{{
     const receipt=await app.execute(intent);
     const outcome=receipt?.disposition==="completed"?"completed":
       receipt?.disposition==="refused-before-attempt"?"refused":
-      receipt?.disposition==="failed"?"failed":"incomplete";
+      receipt?.disposition==="failed"?"failed":
+      receipt?.disposition==="superseded"?"superseded":"incomplete";
     recordDiagnostic("observation-settled",outcome,{{intent,
       disposition:String(receipt?.disposition||"unknown").slice(0,80)}});
     return receipt;
@@ -657,16 +659,37 @@ if(selectedTarget!=="remote-seh"){{
 window.__mcelSlh=Object.freeze({{app,appId:data.ir.application.appId,
   composition:data.composition,managementOverlay,
   diagnostics:observeSlhDiagnostics}});
-const refreshIdentities=async()=>{{
+// Reconcile discarded reads without classifying them as authorization or
+// service failures. The existing bounded recovery lanes handle contention.
+const observationActive=()=>!leaving &&
+  workbench.hasAttribute("data-mcel-semantic-operational");
+const readCurrentObservation=async intent=>{{
+  let receipt=await observedRead(intent);
+  if(receipt?.disposition==="superseded" && observationActive())
+    receipt=await observedRead(intent);
+  return receipt;
+}};
+let identityFlight=null;
+const refreshIdentityFlight=async()=>{{
   // Identity discovery and Coolify management both use the resident LMS.
   // Complete the identity observation first; an empty UNAVAILABLE response
   // must never be misrepresented as a verified empty identity directory.
   diagnosticState.identityRefresh="pending";
-  const identities=await observedRead("intent:refresh-identities");
+  const identities=await readCurrentObservation("intent:refresh-identities");
+  if(!observationActive())return null;
+  if(identities?.disposition==="superseded"){{
+    diagnosticState.identityRefresh="superseded";
+    return null;
+  }}
   diagnosticState.identityRefresh=identities?.disposition==="completed"?"completed":
     identities?.disposition==="refused-before-attempt"?"refused":"failed";
   diagnosticState.identityStatus="pending";
-  const status=await observedRead("intent:refresh-identity-status");
+  const status=await readCurrentObservation("intent:refresh-identity-status");
+  if(!observationActive())return null;
+  if(status?.disposition==="superseded"){{
+    diagnosticState.identityStatus="superseded";
+    return null;
+  }}
   diagnosticState.identityStatus=status?.disposition==="completed"?"completed":
     status?.disposition==="refused-before-attempt"?"refused":"failed";
   const summary=app.readState("state:local-identity-status");
@@ -689,7 +712,7 @@ const refreshIdentities=async()=>{{
   const available=app.readState("state:local-identities")||[];
   if(available.some(row=>row.deviceId===selected)){{
     if(selectedTarget==="local")message.textContent=message.textContent.replace(
-      " · Local identity directory unavailable","");
+      " · Local identity directory unavailable","").replace(" · Local identity observation pending","");
     diagnosticState.restoration="already-selected";
     recordDiagnostic("identity-restoration","already-selected");
     return true;
@@ -714,8 +737,13 @@ const refreshIdentities=async()=>{{
   if(chosen)await app.execute("intent:choose-identity",{{key:chosen}});
   else identitySelected("");
   if(selectedTarget==="local")message.textContent=message.textContent.replace(
-    " · Local identity directory unavailable","");
+    " · Local identity directory unavailable","").replace(" · Local identity observation pending","");
   return true;
+}};
+const refreshIdentities=()=>{{
+  if(!observationActive())return Promise.resolve(null);
+  if(!identityFlight)identityFlight=refreshIdentityFlight().finally(()=>{{identityFlight=null;}});
+  return identityFlight;
 }};
 // Page exit is not an operator deselection. Failed discovery must not erase
 // the previously remembered signer or create a no-selection preference.
@@ -787,13 +815,19 @@ const displayServiceHealth=()=>{{
   return true;
 }};
 const refreshLifecycle=async()=>{{
+  if(!observationActive())return null;
   ++diagnosticState.lifecycleAttempts;
   diagnosticState.lifecycleRefresh="pending";
   let receipt;
-  try{{receipt=await observedRead("intent:refresh-lifecycle");}}
+  try{{receipt=await readCurrentObservation("intent:refresh-lifecycle");}}
   catch(error){{diagnosticState.lifecycleRefresh="failed";
     recordDiagnostic("lifecycle-hydration","failed",{{errorClass:String(error?.name||"Error").slice(0,80)}});
     throw error;
+  }}
+  if(!observationActive())return null;
+  if(receipt?.disposition==="superseded"){{
+    diagnosticState.lifecycleRefresh="superseded";
+    return null;
   }}
   diagnosticState.lifecycleRefresh=receipt?.disposition==="completed"?"completed":
     receipt?.disposition==="refused-before-attempt"?"refused":"failed";
@@ -810,7 +844,10 @@ const refreshLifecycle=async()=>{{
     observedBindAddress:observedConfiguration()?observedLifecycle?.bindAddress:null,
     observedPort:observedConfiguration()?observedLifecycle?.port:null}});
   if(selectedTarget!=="local")return false;
-  const identityCaveat=diagnosticState.identityDirectory!=="AVAILABLE" ||
+  const identityPending=[diagnosticState.identityRefresh,diagnosticState.identityStatus]
+    .some(value=>["pending","superseded","not-attempted"].includes(value));
+  const identityCaveat=identityPending?" · Local identity observation pending":
+    diagnosticState.identityDirectory!=="AVAILABLE" ||
     diagnosticState.identityRefresh!=="completed" ||
     diagnosticState.identityStatus!=="completed"?
     " · Local identity directory unavailable":"";
@@ -838,9 +875,10 @@ const recoverIdentities=async(firstAttempt=false)=>{{
   const run=++identityRecoveryRun;
   for(let attempt=0;attempt<=retryDelays.length;attempt++){{
     if(attempt>0 || !firstAttempt)await sleep(retryDelays[Math.min(attempt===0?0:attempt-1,retryDelays.length-1)]);
-    if(leaving || run!==identityRecoveryRun)return false;
+    if(!observationActive() || run!==identityRecoveryRun)return false;
     ++diagnosticState.identityAttempts;
-    try{{if(await refreshIdentities())return true;}}
+    try{{const result=await refreshIdentities();if(result===true)return true;
+      if(result===null){{recordDiagnostic("identity-recovery","superseded",{{attempt:attempt+1}});continue;}}}}
     catch(error){{recordDiagnostic("identity-recovery","failed",{{
       attempt:attempt+1,errorClass:String(error?.name||"Error").slice(0,80)}});}}
     recordDiagnostic("identity-recovery","retry-scheduled",{{attempt:attempt+1}});
@@ -851,8 +889,9 @@ const recoverLifecycle=async()=>{{
   const run=++lifecycleRecoveryRun;
   for(let attempt=0;attempt<=retryDelays.length;attempt++){{
     if(attempt)await sleep(retryDelays[attempt-1]);
-    if(leaving || run!==lifecycleRecoveryRun)return false;
-    try{{if(await refreshLifecycle())return true;}}
+    if(!observationActive() || run!==lifecycleRecoveryRun)return false;
+    try{{const result=await refreshLifecycle();if(result===true)return true;
+      if(result===null){{recordDiagnostic("lifecycle-recovery","superseded",{{attempt:attempt+1}});continue;}}}}
     catch(error){{recordDiagnostic("lifecycle-recovery","failed",{{
       attempt:attempt+1,errorClass:String(error?.name||"Error").slice(0,80)}});}}
     recordDiagnostic("lifecycle-recovery","retry-scheduled",{{attempt:attempt+1}});
@@ -877,6 +916,10 @@ const refreshSehObservations=async()=>{{
     if(sehConnectionAuthenticated)intents.push("intent:read-seh-connection");
     const results=await Promise.allSettled(intents.map(intent=>app.execute(intent)));
     results.forEach((result,index)=>{{
+      if(result.status==="fulfilled" && result.value?.disposition==="superseded"){{
+        recordDiagnostic("seh-observation","superseded",{{intent:intents[index]}});
+        return;
+      }}
       if(result.status==="rejected" || result.value?.disposition!=="completed")
         recordDiagnostic("seh-observation","unavailable",{{intent:intents[index],
           errorClass:result.status==="rejected"?
@@ -912,6 +955,7 @@ window.addEventListener("pagehide",()=>{{if(healthPoll!==null)window.clearInterv
 // Initial identity observation first, without delaying lifecycle hydration
 // behind its *retries*. SEH inspection remains independent of signer status.
 void refreshIdentities().then(identitiesAvailable=>{{
+  if(!observationActive())return;
   diagnosticState.identityAttempts=1;
   if(!identitiesAvailable)void recoverIdentities();
   if(selectedTarget==="local")void recoverLifecycle();
@@ -924,7 +968,7 @@ void refreshIdentities().then(identitiesAvailable=>{{
   void recoverIdentities();
   if(selectedTarget==="local")void recoverLifecycle();
 }})
-.then(()=>app.execute("intent:select-target",{{choice:selectedTarget}}))
+.then(()=>observationActive()?app.execute("intent:select-target",{{choice:selectedTarget}}):null)
 .then(receipt=>{{
   if(receipt?.disposition==="completed"){{
     identityNotebookTargetRestored=true;

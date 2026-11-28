@@ -1,0 +1,207 @@
+[
+  {
+    "id": "diagnostic-line-3",
+    "origin": "captured historical checkpoint",
+    "start": 3,
+    "text": "The Applications host includes `mcel-diagnostic-plugins.js` early, before routing and application activation. It registers **seven independent adapters** but enables none by default. No remote scripts or reporting are enabled by this patch.",
+    "gold": [
+      {
+        "id": "inclusion",
+        "anchor": "The Applications host includes",
+        "require": [
+          "\\bhost\\b",
+          "\\b(?:includ\\w*|load\\w*|integrat\\w*)\\b",
+          "(?:mcel-diagnostic-plugins|diagnostic script)"
+        ],
+        "forbid": [
+          "\\b(?:no|not|never)\\b"
+        ],
+        "reference": "The Applications host includes the diagnostic-plugin script."
+      },
+      {
+        "id": "ordering",
+        "anchor": "before routing and application activation",
+        "require": [
+          "\\b(?:before|prior to|preced\\w*)\\b",
+          "\\brout\\w*\\b",
+          "\\bactivat\\w*\\b"
+        ],
+        "forbid": [
+          "\\b(?:after|not|never)\\b"
+        ],
+        "subsumes": "inclusion",
+        "reference": "The script is included before routing and application activation."
+      },
+      {
+        "id": "count",
+        "anchor": "seven independent adapters",
+        "require": [
+          "\\b(?:seven|7)\\b",
+          "\\b(?:adapter\\w*|plugin\\w*)\\b",
+          "\\b(?:register\\w*|independent)\\b"
+        ],
+        "forbid": [
+          "\\b(?:not|no|never|at least|at most|eight|six)\\b"
+        ],
+        "reference": "Exactly seven independent adapters are registered."
+      },
+      {
+        "id": "default",
+        "anchor": "enables none by default",
+        "require": [
+          "\\b(?:default\\w*|initial\\w*|startup)\\b",
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "forbid": [
+          "\\b(?:all|every|each)\\b.*\\benabl\\w*\\b.*\\bdefault\\b",
+          "\\bnone\\b.*\\bdisabl\\w*\\b",
+          "\\bnot\\s+disabl\\w*\\b"
+        ],
+        "reference": "No adapters are enabled by default."
+      },
+      {
+        "id": "remote_scripts",
+        "anchor": "No remote scripts or reporting",
+        "require": [
+          "\\bremote\\s+scripts?\\b",
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "forbid": [
+          "\\b(?:not|never)\\s+disabl\\w*\\b",
+          "\\b(?:allowed|permitted)\\b"
+        ],
+        "reference": "The patch enables no remote scripts."
+      },
+      {
+        "id": "reporting",
+        "anchor": "No remote scripts or reporting",
+        "require": [
+          "\\b(?:report\\w*|telemetry)\\b",
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "forbid": [
+          "\\b(?:not|never)\\s+disabl\\w*\\b",
+          "\\b(?:allowed|permitted)\\b"
+        ],
+        "reference": "The patch enables no reporting."
+      }
+    ]
+  },
+  {
+    "id": "gateway-order",
+    "origin": "synthetic held-out order and shared subject",
+    "start": 17,
+    "text": "The gateway validates the session before forwarding requests. It records failures but never logs access keys.",
+    "gold": [
+      {
+        "id": "session-validation",
+        "anchor": "validates the session",
+        "require": [
+          "\\bgateway\\b",
+          "\\bvalidat\\w*\\b",
+          "\\bsession\\b"
+        ],
+        "forbid": [
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "reference": "The gateway validates the session."
+      },
+      {
+        "id": "validation-order",
+        "anchor": "before forwarding requests",
+        "require": [
+          "\\bvalidat\\w*\\b",
+          "\\bsession\\b",
+          "\\bbefore\\b",
+          "\\bforward\\w*\\b",
+          "\\brequest\\w*\\b"
+        ],
+        "forbid": [
+          "\\b(?:after|not|never)\\b"
+        ],
+        "subsumes": "session-validation",
+        "reference": "Session validation precedes request forwarding."
+      },
+      {
+        "id": "record-failures",
+        "anchor": "records failures",
+        "require": [
+          "\\b(?:record\\w*|log\\w*)\\b",
+          "\\bfailure\\w*\\b"
+        ],
+        "forbid": [
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "reference": "The gateway records failures."
+      },
+      {
+        "id": "no-key-logging",
+        "anchor": "never logs access keys",
+        "require": [
+          "\\blog\\w*\\b",
+          "\\baccess keys?\\b",
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "forbid": [],
+        "reference": "The gateway never logs access keys."
+      }
+    ]
+  },
+  {
+    "id": "conditional-security",
+    "origin": "synthetic held-out conditions and coordinated negation",
+    "start": 31,
+    "text": "Unless maintenance mode is active, the gateway refuses anonymous requests; authenticated requests are forwarded. No passwords or tokens are written to logs.",
+    "gold": [
+      {
+        "id": "conditional-refusal",
+        "anchor": "Unless maintenance mode is active",
+        "require": [
+          "\\b(?:unless|except|outside|not|inactive|disabled|off)\\b",
+          "\\bmaintenance\\b",
+          "\\b(?:refus\\w*|reject\\w*|den\\w*)\\b",
+          "\\banonymous\\b"
+        ],
+        "forbid": [
+          "\\balways\\b"
+        ],
+        "reference": "Unless maintenance mode is active, the gateway refuses anonymous requests."
+      },
+      {
+        "id": "authenticated-forwarding",
+        "anchor": "authenticated requests are forwarded",
+        "require": [
+          "\\bauthenticated\\b",
+          "\\bforward\\w*\\b",
+          "\\brequest\\w*\\b"
+        ],
+        "forbid": [
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "reference": "Authenticated requests are forwarded."
+      },
+      {
+        "id": "no-password-logging",
+        "anchor": "No passwords or tokens",
+        "require": [
+          "\\bpassword\\w*\\b",
+          "\\blog\\w*\\b",
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "forbid": [],
+        "reference": "No passwords are written to logs."
+      },
+      {
+        "id": "no-token-logging",
+        "anchor": "No passwords or tokens",
+        "require": [
+          "\\btoken\\w*\\b",
+          "\\blog\\w*\\b",
+          "\\b(?:no|not|never|without|none|disabl\\w*|prohibit\\w*)\\b"
+        ],
+        "forbid": [],
+        "reference": "No tokens are written to logs."
+      }
+    ]
+  }
+]

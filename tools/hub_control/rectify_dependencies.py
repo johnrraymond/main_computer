@@ -133,7 +133,8 @@ def rectify_network(
         })
     if not execute:
         return {"status": "preview", "network": network, "accepted_generation": accepted["generation"],
-                "members": planned, "note": "no private-state, contract, Coolify, or accepted-state mutation"}
+                "members": planned, "runtime_topology_checked": False,
+                "note": "preview checks dependency metadata only; live topology may require refresh; no private-state, contract, Coolify, or accepted-state mutation"}
     if not confirmed:
         raise HubControlError("HUB_RECTIFY_MUTATION_NOT_AUTHORIZED",
                               "requires --execute-mutations AND --yes-i-know-this-mutates-hub")
@@ -225,8 +226,10 @@ def rectify_network(
     updated["chain_contract"] = chain.reference()
     # Even an already-current member is proven live. A no-op doesn't advance.
     if updated["hubs"] == accepted["hubs"] and updated["fdb_contract"] == accepted.get("fdb_contract") and updated["chain_contract"] == accepted.get("chain_contract"):
-        return {"status": "already-current", "network": network,
-                "accepted_generation": accepted["generation"], "members": actions}
+        # A topology-only refresh changes deployed configuration, not the
+        # accepted membership/contract receipt. Report that work accurately.
+        return {"status": "rectified" if any(a["action"] == "redeployed" for a in actions) else "already-current",
+                "network": network, "accepted_generation": accepted["generation"], "members": actions}
     _progress(f"generation rectification: advance accepted generation={updated['generation']}")
     advance_accepted(ctx, accepted, updated)
     return {"status": "rectified", "network": network,

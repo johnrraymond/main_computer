@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet("start", "stop", "status", "dev-hub-start")]
+  [ValidateSet("start", "stop", "status", "dev-hub-start", "diagnose-app", "restart-cli")]
   [string]$Action,
 
   [string]$Root = (Get-Location).Path,
@@ -9,6 +9,8 @@ param(
   [string]$StartedBy = "",
 
   [switch]$NoDocker,
+
+  [switch]$RestartTerminalServer,
 
   [switch]$NoDevHub,
 
@@ -3424,6 +3426,15 @@ function Start-MainComputer([string]$RootPath, [string]$StartedByName, [bool]$No
   Ensure-MainComputerDockerDesktopStarted $RootPath $launchContext $pythonCommand
   Assert-MainComputerExplicitContainerRuntimeAvailable $RootPath $launchContext $pythonCommand
   if ($hardened) { Invoke-MainComputerOnlyOfficeControl $RootPath $launchContext "start" }
+  # Gofer is installation-scoped, not shared across dev/prod lanes. Do not
+  # start it under unauthenticated legacy ingress. A mail service failure
+  # must not prevent unrelated Main Computer applications from starting.
+  if ($hardened) {
+    Write-Host "Starting managed Gofer email engine..."
+    & $pythonCommand -m main_computer.gofer_service start --root $RootPath
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Gofer startup blocked; Email will report unavailable." }
+  }
+
 
   if ((-not $secondary) -and (Test-MainComputerNanoJevManaged $launchContext)) {
     Start-MainComputerNanoJevImageBootstrap $RootPath $launchContext $pythonCommand
@@ -3707,8 +3718,70 @@ function Show-MainComputerStatus([string]$RootPath) {
     }
   }
   Invoke-MainComputerOnlyOfficeControl $RootPath $launchContext "status"
+  if (Test-MainComputerHardenedContext $launchContext) {
+    & $pythonCommand -m main_computer.gofer_service status --root $RootPath
+  }
+
   Show-MainComputerNanoJevStatus $launchContext
   return $statusExitCode
+}
+
+function Invoke-MainComputerStartupAppDiagnostic([string]$RootPath, [switch]$RestartCli) {
+  $session = Read-JsonFile (Get-StartSessionPath $RootPath)
+  $validSession = ($null -ne $session -and $null -ne $session.launcher -and [int]$session.launcher.pid -gt 0 -and [string]$session.root -eq $RootPath)
+  if (-not $validSession -and -not $RestartCli) {
+    Write-Warning "No startup session was recorded; refusing an unverified diagnostic launch."
+    return 1
+  }
+  $callerContainerRuntimeOverride = Get-MainComputerCallerContainerRuntimeOverride
+  $launchContext = Resolve-MainComputerLaunchContext $RootPath
+  # Reuse the environment recorded by this start, including the selected lane
+  # and managed-service options, rather than reverting to source defaults.
+  if ($validSession -and $null -ne $session.environment) {
+    # A recorded startup session cannot override the current secure deployment
+    # policy. Refuse a stale or pre-cutover session rather than start legacy HTTP.
+    if (Test-MainComputerHardenedContext $launchContext) {
+      $recordedContext = [pscustomobject]@{ environment = $session.environment }
+      foreach ($name in @("MAIN_COMPUTER_DEPLOYMENT_MANAGED", "MAIN_COMPUTER_HARDENED_CANDIDATE", "MAIN_COMPUTER_PRIMARY_OWNER", "MAIN_COMPUTER_INSTALLATION_MODE", "MAIN_COMPUTER_AUTH_BOOTSTRAP_ENABLED", "MAIN_COMPUTER_AUTH_BOOTSTRAP_PORT", "MAIN_COMPUTER_CONTROL_PORT", "MAIN_COMPUTER_HEARTBEAT_PORT", "MAIN_COMPUTER_ONLYOFFICE_JWT_ENABLED")) {
+        $selected = Get-LaunchEnvironmentValue $launchContext $name ""
+        $recorded = Get-LaunchEnvironmentValue $recordedContext $name ""
+        if ($selected -ne $recorded) {
+          Write-Warning ("Recorded startup session differs from current hardened deployment: " + $name + ". Run normal start; refusing CLI-only downgrade or lane change.")
+          return 1
+        }
+      }
+      # Keep the freshly resolved security and routing policy authoritative,
+      # including empty secret overrides. Restore other recorded launch options.
+      foreach ($property in $session.environment.PSObject.Properties) {
+        if ($property.Name -notmatch '^MAIN_COMPUTER_(DEPLOYMENT_MANAGED|HARDENED_CANDIDATE|PRIMARY_OWNER|INSTALLATION_MODE|AUTH_BOOTSTRAP_.*|CONTROL_PORT|HEARTBEAT_PORT|MAIN_LOG_.*|ONLYOFFICE_.*)$') {
+          $launchContext.environment[$property.Name] = [string]$property.Value
+        }
+      }
+    } else {
+      $launchContext.environment = $session.environment
+    }
+  }
+  Set-MainComputerLaunchEnvironment $launchContext
+  Restore-MainComputerCallerContainerRuntimeOverride $launchContext $callerContainerRuntimeOverride
+  $port = Get-LaunchEnvironmentValue $launchContext "MAIN_COMPUTER_CONTROL_PORT" "8765"
+  if ([string]::IsNullOrWhiteSpace($port)) { $port = "8765" }
+  $pythonCommand = if ($validSession) { [string]$session.launcher.file } else { [string]$launchContext.python }
+  $launcherPid = if ($validSession) { [string]$session.launcher.pid } else { "0" }
+  # CLI-only startup must recover the installation-scoped mail engine too.
+  # Keep the same hardened policy as the normal startup; do not start Gofer
+  # for legacy ingress or for a read-only diagnostic. Start is idempotent.
+  if ($RestartCli -and (Test-MainComputerHardenedContext $launchContext)) {
+    Write-Host "Ensuring managed Gofer email engine..."
+    & $pythonCommand -m main_computer.gofer_service start --root $RootPath
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Gofer startup blocked; Email will report unavailable." }
+  }
+  $diagnosticArgs = @("-u", "-m", "main_computer.startup_app_diagnostic", "--root", $RootPath, "--port", $port, "--launcher-pid", $launcherPid)
+  if ($RestartCli) { $diagnosticArgs += "--restart-cli" }
+  # Inherit the actual console handles. Capturing native output in an exit
+  # expression or PowerShell pipeline would hide the diagnostic traceback.
+  $diagnostic = Start-Process -FilePath $pythonCommand -ArgumentList (Join-CommandLine $diagnosticArgs) -WorkingDirectory $RootPath -NoNewWindow -PassThru
+  $diagnostic.WaitForExit()
+  return $diagnostic.ExitCode
 }
 
 function Get-PidFromPayload([object]$Payload) {
@@ -4807,6 +4880,11 @@ function Stop-MainComputer([string]$RootPath, [bool]$SkipDocker = $false, [bool]
   Restore-MainComputerCallerContainerRuntimeOverride $launchContext $callerContainerRuntimeOverride
   $controlRoot = Get-ControlRoot $RootPath $launchContext
 
+  # Gofer follows app lifecycle even for the normal app-only stop. Its
+  # named data volume and container are retained (never down -v).
+  & ([string]$launchContext.python) -m main_computer.gofer_service stop --root $RootPath
+  if ($LASTEXITCODE -ne 0) { Write-Warning "Gofer did not report a clean stop; inspect managed service status." }
+
   $stopOnlyOfficeOnStop = Get-LaunchEnvironmentValue $launchContext "MAIN_COMPUTER_ONLYOFFICE_STOP_ON_STOP" "0"
   if ($stopOnlyOfficeOnStop -eq "1" -or $stopOnlyOfficeOnStop -eq "true" -or $stopOnlyOfficeOnStop -eq "yes") {
     Invoke-MainComputerOnlyOfficeControl $RootPath $launchContext "stop"
@@ -5022,6 +5100,17 @@ function Stop-MainComputer([string]$RootPath, [bool]$SkipDocker = $false, [bool]
 
 $resolvedRoot = Resolve-MainComputerRoot $Root
 
+if ($RestartTerminalServer) {
+  if ($Action -notin @("start", "restart-cli")) { throw "Terminal restart requires start or restart-cli" }
+  $terminalContext = Resolve-MainComputerLaunchContext $resolvedRoot
+  $terminalPython = [string]$terminalContext.python
+  Push-Location $resolvedRoot
+  try {
+    & $terminalPython -m main_computer.terminal_server restart --root $resolvedRoot
+    if ($LASTEXITCODE -ne 0) { throw "Terminal Server restart failed" }
+  } finally { Pop-Location }
+}
+
 switch ($Action) {
   "start" {
     Start-MainComputer $resolvedRoot $StartedBy ([bool]$NoDevHub) ([bool]$NoSLHHub) ([bool]$NanoJevManaged) $NanoJevIdleSeconds
@@ -5031,6 +5120,12 @@ switch ($Action) {
   }
   "status" {
     exit (Show-MainComputerStatus $resolvedRoot)
+  }
+  "diagnose-app" {
+    exit (Invoke-MainComputerStartupAppDiagnostic $resolvedRoot)
+  }
+  "restart-cli" {
+    exit (Invoke-MainComputerStartupAppDiagnostic $resolvedRoot -RestartCli)
   }
   "stop" {
     Stop-MainComputer $resolvedRoot ([bool]$NoDocker) $true | Out-Null

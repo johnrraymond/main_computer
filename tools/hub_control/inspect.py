@@ -176,6 +176,7 @@ def inspect_network(ctx: HubContext, network: str, *, observer=observe_hub,
             "runtime_dir": runtime_dir,
             "cluster_file_path": f"{runtime_dir}/fdb.cluster",
             "topology_path": f"{runtime_dir}/hub-topology.json",
+            "expected_hub_members": hubs,
             "fdb_contract": fdb.payload,
             "chain_contract": chain.payload,
         }

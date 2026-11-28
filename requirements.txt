@@ -24,3 +24,8 @@ cryptography>=42,<49
 
 # SLH managed LAN worker websocket gateway
 websockets>=13,<17
+
+pywinpty>=3,<4; sys_platform == "win32"
+
+# MailPal agent mailbox provisioning (live-tested SDK contract)
+oneid==4.0.0

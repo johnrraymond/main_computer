@@ -125,4 +125,8 @@ def admit(handler, method: str) -> bool:
     host = handler.headers.get('Host', '')
     if not verifier.verify(assertion, method=method, path=handler.path, body=body, host=host):
         return _reject(handler, HTTPStatus.UNAUTHORIZED, 'GATEWAY_AUTH_REQUIRED')
+    # Bind ephemeral mail jobs to the verified browser session, never a client-supplied ID.
+    if path == '/api/applications/email':
+        fields = json.loads(base64.urlsafe_b64decode(assertion.split('.')[0] + '==='))
+        handler.mc_email_owner = hashlib.sha256(fields['s'].encode()).hexdigest()
     return True

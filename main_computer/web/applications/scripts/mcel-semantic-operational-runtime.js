@@ -203,7 +203,7 @@
     const rootId = generated ? composition.rootId : surface.interfaceIntent.hierarchy.rootId;
     if (generated) {
       const expected={form:"queries",collection:"collection","record-notebook":"collection","operation-notebook":"collection",control:"controls",
-        "operation-evidence":"evidence","document-editor":"document"};
+        "operation-evidence":"evidence","document-editor":"document","terminal-surface":"document","terminal-navigation":"navigation"};
       const navigationMembers=new Set();
       for(const authored of surface.interfaceIntent?.regions || []) {
         if(["navigation","mode-selector"].includes(authored.role))
@@ -317,7 +317,7 @@
           checkSchema(n.fields[field],value,n.id + ".defaults." + field);
         }
       }
-      assert(["form","control","state-value","collection","record-notebook","operation-notebook","plot","operation-evidence","document-editor","document-surface","embedded-chat"].includes(n.nodeKind), "unsupported-surface-node:" + n.nodeKind);
+      assert(["form","control","state-value","collection","record-notebook","operation-notebook","plot","operation-evidence","document-editor","document-surface","terminal-surface","terminal-navigation","embedded-chat"].includes(n.nodeKind), "unsupported-surface-node:" + n.nodeKind);
       if(n.nodeKind==="operation-evidence" && own(n,"activityEntries")){
         assert(Array.isArray(n.activityEntries),"invalid-activity-entries:"+n.id);
         const keys=new Set();
@@ -450,6 +450,14 @@
         }
       }
       if (n.nodeKind === "state-value") assert(states.has(ref(n.value?.state)), "unbound-display:" + n.id);
+      if(n.nodeKind==="terminal-surface"){
+        assert(n.elementId==="element.compute.terminal" && (n.label===undefined || (typeof n.label==="string" && n.label.trim() && n.label.length<=120)) && (n.collapsed===undefined || typeof n.collapsed==="boolean"),"terminal-surface-invalid:"+n.id);
+      }
+      if(n.nodeKind==="terminal-navigation"){
+        const target=nodes.get(ref(n.terminal));
+        assert(target?.nodeKind==="terminal-surface" && !target.collapsed && [...nodes.values()].filter(other=>other.nodeKind==="terminal-navigation" && ref(other.terminal)===target.id).length===1,"terminal-navigation-target-invalid:"+n.id);
+        assert([...regions.values()].some(r=>r.purpose==="navigation" && (r.members||[]).some(m=>ref(m)===n.id)),"terminal-navigation-region-invalid:"+n.id);
+      }
       if (n.nodeKind === "document-surface") {
         const value=states.get(ref(n.contentState)), mode=states.get(ref(n.modeState));
         assert(n.elementId==="element.authoring.document-surface" && value?.authority==="renderer-local" &&
@@ -869,12 +877,32 @@
       beginNotify,observe,endNotify,report,release});
   }
 
+  // Shared composition rule for navigatable elements. The enclosing navigation
+  // context defaults to left; each nested composition reverses that context.
+  // Callers may explicitly select a side without changing element identity.
+  function composeEmbeddedNavigation(host, navigation, workspace, preferredSide) {
+    assert(navigation.parentElement===host && workspace.parentElement===host,
+      "embedded-navigation-requires-direct-children");
+    const parent=host.parentElement?.closest("[data-mcel-embedded-navigation], [data-mcel-navigation-context]");
+    const inherited=parent?.getAttribute("data-mcel-embedded-navigation") ||
+      parent?.getAttribute("data-mcel-navigation-context") || "left";
+    const side=(preferredSide==="left" || preferredSide==="right") ? preferredSide :
+      inherited==="right" ? "left" : "right";
+    host.setAttribute("data-mcel-embedded-navigation",side);
+    navigation.setAttribute("data-mcel-embedded-nav-rail", "");
+    workspace.setAttribute("data-mcel-embedded-nav-content", "");
+    return side;
+  }
   function mount(root, ir, options = {}) {
     assert(root && root.nodeType === 1, "missing-root");
     assert(!root.hasAttribute("data-mcel-semantic-operational"), "already-mounted");
     const c = contract(ir, options.composition); // Refuse before modifying DOM.
     if([...c.nodes.values()].some(n=>n.nodeKind==="document-surface"))
       assert(global.McelElementRegistry?.hasRenderer?.("element.authoring.document-surface"),"document-surface-renderer-missing");
+    if([...c.nodes.values()].some(n=>n.nodeKind==="terminal-surface"))
+      assert(global.McelElementRegistry?.hasRenderer?.("element.compute.terminal"),"terminal-surface-renderer-missing");
+    if([...c.nodes.values()].some(n=>n.nodeKind==="terminal-navigation"))
+      assert(typeof global.McelTerminalSessions?.mount==="function","terminal-navigation-controller-missing");
     // The inference engine uses one canonical IR contract across all apps.
     // The Lab enables preview on its iframe route; deployed routes only
     // activate when the shared application-registry rollout permits it.
@@ -944,7 +972,7 @@
     let inferredLayout=null, generatedResizeObserver=null, generatedResizeListener=null;
     let naturalInspector=null, naturalWorkspace=null, naturalTree=null;
     let plannedLayout=null,colorPresentation=null;
-    const colorOperations=new Set(),colorOutcomes=new Map();
+    const colorOperations=new Map(),colorOutcomes=new Map();
     // Diagnostic-only DOM producer bracket. A diagnostic error must never
     // re-run the incumbent mutation or prevent the existing UI from updating.
     const shadowDOMSource=(name,fn,revision=null,scheduled=null)=>{
@@ -957,13 +985,13 @@
     };
     // All promoted registry apps dispatch Color Law updates through the one
     // controller. Isolated experimental runtimes retain the legacy adapter.
-    const refreshColor = () => shadowDOMSource('presentation-refresh',()=>usingController
-      ? colorLaw.refreshOperationalColor(root) : colorPresentation?.refresh());
+    const refreshColor = (changes) => shadowDOMSource('presentation-refresh',()=>usingController
+      ? colorLaw.refreshOperationalColor(root,changes) : colorPresentation?.refresh(changes));
     let scheduleGeneratedLayout=()=>{};
     const rememberedInputs = new Map();
     const chatControllers=[];
     const pendingChatMounts=[];
-    const pendingDocumentSurfaceMounts=[], richDocumentHosts=new Map();
+    const pendingDocumentSurfaceMounts=[], richDocumentHosts=new Map(), pendingTerminalMounts=[], terminalHosts=new Map(), terminalNavigationHosts=new Map();
     // Source-declared form/output links, not application-name selectors.
     const resultReceivers = new Map();
     for (const s of c.states.values()) {
@@ -1100,7 +1128,7 @@
         }
       },el);
       for (const [n, el] of conditionedNodes) shadowObserve('condition',n.id,()=>{
-        const hidden=!applicable(n);if(el.hidden!==hidden)el.hidden=hidden;
+        const hidden=!applicable(n);if(el.hidden!==hidden){el.hidden=hidden;if(hidden)for(const secret of el.querySelectorAll('input[type="password"]'))secret.value="";}
       },el);
       if(c.generated)for(const [r,el] of regionHosts)if(r.recipe!=="root" && r.members?.length)
         shadowObserve('generated-visibility',r.id,()=>{
@@ -1388,9 +1416,10 @@
       let attempted = false;
       let notebookReadToken=null;
       let ownsConsequential=false;
-      let ownsColorOperation=false;
+      let colorOperationToken=null;
       let recordScopedRead=false;
       let requestRecordAuthorizationEpoch=recordAuthorizationEpoch;
+      let obsoleteRead=()=>false;
       try {
         // The same declarative applicability gate governs the generated
         // control and programmatic execute(). This is NOT backend authority.
@@ -1559,46 +1588,57 @@
           notebookReadRuns.get(id)?.token!==notebookReadToken;
         const revokedRecordRead=()=>recordScopedRead &&
           requestRecordAuthorizationEpoch!==recordAuthorizationEpoch;
+        // A read claims its result targets before asynchronous authorization.
+        // Otherwise an older authorization completing late can steal ownership
+        // from a newer request. Writes retain their existing admission lifecycle.
+        let run=null;
+        const claimRun=()=>{
+          run=++serial;current.set(id,run);
+          for(const binding of intent.resultBindings||[])targetRuns.set(ref(binding.target),run);
+        };
+        const contextObsolete=()=>requestContextEpoch!==identityContextEpoch ||
+          obsoleteNotebookRead() || revokedRecordRead();
+        const rootScoped=(intent.requestArguments||[]).some(item=>
+          [...folderTrees.values()].some(tree=>ref(item.state)===tree.rootState));
+        const scopeObsolete=()=>((rootScoped || intent.risk==="external-read") &&
+          (intent.requestArguments||[]).some(item=>
+            JSON.stringify(read(ref(item.state)))!==JSON.stringify(args[item.name]))) ||
+          [...documentHosts.keys()].some(node=>ref(node.loadIntent)===id && read(ref(node.path))!==args.path);
+        const runObsolete=()=>disposed || current.get(id)!==run ||
+          (intent.resultBindings||[]).some(binding=>targetRuns.get(ref(binding.target))!==run);
+        const responseObsolete=()=>contextObsolete() || scopeObsolete() ||
+          (intent.risk!=="consequential" && runObsolete());
+        if(intent.risk==="external-read"){
+          claimRun();
+          obsoleteRead=responseObsolete;
+        }
         // This is operational state already owned by the runtime, not a
         // browser pointer event. The Color Law may project it as pending.
-        colorOperations.add(id);ownsColorOperation=true;
+        colorOperationToken={};colorOperations.set(id,colorOperationToken);
         colorOutcomes.delete(id);refreshColor();
         shadowPhase('authorizing');
         const granted = await port.authorize(request);
-        if(requestContextEpoch!==identityContextEpoch || obsoleteNotebookRead() ||
-           revokedRecordRead())return {disposition:"superseded"};
+        if(contextObsolete() || obsoleteRead())return {disposition:"superseded"};
         assert(granted === true,"authority-denied");
-        const run = ++serial; current.set(id,run);
-        for (const binding of intent.resultBindings || []) targetRuns.set(ref(binding.target),run);
+        if(run===null)claimRun();
         attempted = true;
         shadowPhase('invoking');
-        const value = await port.invoke(request);
+        // Ports may stage synchronous read-evidence changes. Publication is
+        // allowed only after freshness arbitration and result validation.
+        const readCommits=[];
+        const settlement=intent.risk==="external-read"?Object.freeze({
+          sequence:run,
+          stageCommit:commit=>{
+            assert(typeof commit==="function","invalid-read-commit");
+            readCommits.push(commit);
+          }
+        }):undefined;
+        const value = await port.invoke(request,settlement);
         shadowPhase('response-received');
-        if(requestContextEpoch!==identityContextEpoch || obsoleteNotebookRead() ||
-           revokedRecordRead())return {disposition:"superseded"};
-        // A root-scoped read belongs to the exact selected root that issued it.
-        // A late response from a previous root must never repopulate a new
-        // root's collection, inspection, or navigation authority.
-        const rootScoped=(intent.requestArguments||[]).some(item=>
-          [...folderTrees.values()].some(tree=>ref(item.state)===tree.rootState));
-        if(rootScoped && (intent.requestArguments||[]).some(item=>
-          JSON.stringify(read(ref(item.state)))!==JSON.stringify(args[item.name])))
-          return {disposition:"superseded"};
-        // For external reads, a response scoped to selected local state must
-        // not overwrite the visible result after that selection changes. This
-        // generalizes the same freshness rule used for root and editor reads,
-        // without changing any consequential action/receipt lifecycle.
-        if(intent.risk==="external-read" && (intent.requestArguments||[]).some(item=>
-          JSON.stringify(read(ref(item.state)))!==JSON.stringify(args[item.name])))
-          return {disposition:"superseded"};
-        // A source request can finish after a different file was selected.
-        // Never allow an old response to replace the current Monaco document.
-        if ([...documentHosts.keys()].some(node=>ref(node.loadIntent)===id && read(ref(node.path))!==args.path))
-          return {disposition:"superseded"};
-        if (intent.risk !== "consequential" && (disposed || current.get(id) !== run ||
-            (intent.resultBindings || []).some(binding=>targetRuns.get(ref(binding.target)) !== run)))
-          return {disposition:"superseded"};
+        if(responseObsolete())return {disposition:"superseded"};
         if (op.resultSchema) checkSchema(op.resultSchema,value,"capability-response");
+        // No asynchronous boundary between arbitration and publication.
+        for(const commit of readCommits)commit();
         // Read response settlement is an external invalidation source; only
         // diagnostic epochs are advanced, not the production scheduler.
         try {global.MCELReactivityShadowOracle?.invalidate?.(root,'async-commit',shadowRevision);}catch (_) {}
@@ -1785,13 +1825,11 @@
         }
         return completed;
       } catch (ex) {
-        // An obsolete protected read must not publish a late failure after a
-        // newer read or a changed identity has already taken ownership.
-        if(notebookReadToken!==null &&
-            (notebookReadRuns.get(id)?.token!==notebookReadToken ||
-             notebookReadRuns.get(id)?.context!==identityContextEpoch ||
-             requestRecordAuthorizationEpoch!==recordAuthorizationEpoch))
-          return {disposition:"superseded"};
+        // The same arbitration governs success and failure. In particular,
+        // a late exception cannot publish a receipt or roll back selection
+        // after a newer read, authority change or application unmount.
+        // Never suppress a write's outcome using the read-only rule.
+        if(obsoleteRead())return {disposition:"superseded"};
         for(const [node,session] of documentHosts){
           if(!node.externalJob || ref(node.externalJob.launchIntent)!==id)continue;
           for(const [path,tab] of session.tabs){
@@ -1817,8 +1855,8 @@
         // A rejected duplicate never acquired either resource: it must not
         // unlock the original invocation or erase its pending color state.
         if(ownsConsequential)pendingConsequential.delete(id);
-        if(ownsColorOperation)colorOperations.delete(id);
-        shadowDOMSource('operation-finalize',refreshColor,shadowRevision);
+        if(colorOperationToken!==null && colorOperations.get(id)===colorOperationToken)colorOperations.delete(id);
+        if(!disposed)shadowDOMSource('operation-finalize',refreshColor,shadowRevision);
         try {global.MCELReactivityShadowOracle?.finishOperation?.(root,shadowRevision);}catch (_) {}
       }
     }
@@ -1830,7 +1868,8 @@
         for (const choice of schema.enum) input.append(elt("option",{value:choice},fmt(choice)));
       } else if (schema.kind === "boolean") input=elt("input",{name,type:"checkbox"});
       else if (schema.kind === "integer" || schema.kind === "number") input=elt("input",{name,type:"number",step:schema.kind === "integer" ? "1" : "any"});
-      else if(["script","code"].includes(name))input=elt("textarea",{name,rows:"8",spellcheck:"false"});
+      else if(name==="password")input=elt("input",{name,type:"password",autocomplete:"new-password"});
+      else if(["script","code","body"].includes(name))input=elt("textarea",{name,rows:"8",spellcheck:"false"});
       else input=elt("input",{name,type:"text"});
       wrap.append(input);return {wrap,input};
     }
@@ -2593,6 +2632,12 @@
               rootState:rootArg?ref(rootArg.state):null,intent:directoryIntent,pathParameter,
               rootListingIntent:rootListing?.id||null});
         }
+      } else if(n.nodeKind==="terminal-navigation"){
+        const host=elt("div",{"data-mcel-terminal-navigation":n.id});holder.append(host);terminalNavigationHosts.set(ref(n.terminal),host);
+      } else if(n.nodeKind==="terminal-surface"){
+        const host=elt("div",{"data-mcel-terminal-host":n.id});
+        if(n.collapsed){const dock=elt("details",{"data-mcel-terminal-dock":n.id});dock.append(elt("summary",{},n.label||"Terminal"),host);holder.append(dock);pendingTerminalMounts.push({node:n,host,dock});}
+        else {holder.append(host);pendingTerminalMounts.push({node:n,host});}
       } else if (n.nodeKind === "document-surface") {
         const host=elt("div",{"data-mcel-rich-document-host":n.id});
         holder.append(host);pendingDocumentSurfaceMounts.push({node:n,host});
@@ -2682,7 +2727,7 @@
       } else if (n.nodeKind === "form") {
         const intent=n.intent ? c.intents.get(ref(n.intent)) : null;
         const form=elt("form",intent ? {"data-intent":intent.id} : {"data-mcel-draft-only":""});
-        const controls={};
+        const controls={}, formReceivers=[];
         // An edited compute input makes the previous derived answer obsolete.
         // Supersede an in-flight result as well, so a late response cannot
         // present a calculation for an expression the user has since changed.
@@ -2719,7 +2764,15 @@
             }
             supersedeComputeRequest();
             form.requestSubmit();
-          }else supersedeComputeRequest(true);
+          }else {
+            supersedeComputeRequest(true);
+            // Native reset discards the draft; read hydration must no longer
+            // treat the reset form as an unsaved edit. Default reset runs
+            // after the event, so establish the new baseline in a microtask.
+            queueMicrotask(()=>{if(!event.defaultPrevented)for(const receiver of formReceivers){
+              receiver.lastAccepted=formResultValue(receiver.input);receiver.dirty=false;
+            }});
+          }
         });
         const formFieldNames=Object.keys(n.fields || {});
         // Typed configuration forms with exactly two choices and two boolean
@@ -2790,7 +2843,7 @@
           const key=ref(item.state),receiver=formResultReceiver(controls[item.field],{
             invoke:ref(item.invoke),pick:item.pick,whenIntent:ref(item.whenIntent)});
           if(!resultReceivers.has(key))resultReceivers.set(key,[]);
-          resultReceivers.get(key).push(receiver);
+          resultReceivers.get(key).push(receiver);formReceivers.push(receiver);
         }
         if (intent) {
           const button=elt("button",{type:"submit"},n.submitLabel || fmt(intent.sourceName || intent.id));
@@ -2880,14 +2933,15 @@
              (intent.risk==="consequential" || intent.risk==="source-write") &&
              (typeof global.confirm!=="function" || !global.confirm(
                "Confirm "+fmt(intent.sourceName || intent.id)+"?\n"+
-               Object.entries(input).map(([key,value])=>fmt(key)+": "+String(value)).join("\n")+
+               Object.entries(input).map(([key,value])=>fmt(key)+": "+(controls[key]?.type==="password"?"[hidden]":String(value))).join("\n")+
                "\nThis action may stop a process or server. Continue?")))return;
           if((intent.resultBindings||[]).some(b=>[...c.regions.values()].some(r=>
             r.tasks?.includes("monitor") && (r.members||[]).some(m=>{
               const node=c.nodes.get(ref(m));
               return ref(node?.state)===ref(b.target) || ref(node?.value?.state)===ref(b.target);
-            }))))rememberedInputs.set(intent.id,input);
+            }))))if(!Object.values(controls).some(control=>control.type==="password"))rememberedInputs.set(intent.id,input);
           if(operationStatus)operationStatus.textContent="Applying…";
+          for(const control of Object.values(controls))if(control.type==="password")control.value="";
           void execute(intent.id,input).then(receipt=>{
             if(!operationStatus)return;
             const result=(intent.resultBindings||[]).length
@@ -3058,6 +3112,9 @@
       const path=read(ref(n.path));
       const selectedMismatch=path && session.activePath && path!==session.activePath;
       session.label.textContent=session.activePath || "No document opened";
+      if(session.label.closest("[data-mcel-compact-source]")){
+        for(const action of [session.save,session.discard,session.close])action.hidden=!session.activePath;
+      }
       session.close.disabled=!session.activePath || session.savePending;
       const aiderStatus=session.activePath && port.documentWriteStatus?.(session.activePath);
       const jobPolicy=n.externalJob;
@@ -3482,7 +3539,7 @@
     function updateGeneratedCollection(n,holder,list) {
       if(!Array.isArray(list)) {
         keyedCollectionRows.delete(holder);
-        const message="No observation loaded. Use the query above to retrieve records.";
+        const message=options.collectionMessages?.[n.id]?.pending ?? "No observation loaded. Use the query above to retrieve records.";
         if(holder.textContent!==message || holder.querySelector('[data-record-key]'))
           holder.replaceChildren(elt("p",{"role":"status"},message));
         return;
@@ -3645,7 +3702,7 @@
         holder.insertBefore(ordered[i],holder.children[i]||null);
       for(const [key,row] of existing)if(!next.has(key))row.remove();
       if(!ordered.length) {
-        const message="No records match the current observation.";
+        const message=options.collectionMessages?.[n.id]?.empty ?? "No records match the current observation.";
         if(holder.textContent!==message || holder.querySelector('[data-record-key]'))
           holder.replaceChildren(elt("p",{"role":"status"},message));
       }else{
@@ -3769,7 +3826,10 @@
             a.role==="navigation" && (a.members || []).some(m=>r.members.some(b=>ref(b)===ref(m))));
           if(source)titles.navigation=fmt(source.id);
         }
-        el.append(elt(isRedundantFormObservation?"summary":"h2",{},titles[r.recipe]));
+        // Optional host terminology changes captions only, not semantic composition.
+        const heading=options.regionTitles?.[r.recipe] ?? titles[r.recipe];
+        if(heading || isRedundantFormObservation)
+          el.append(elt(isRedundantFormObservation?"summary":"h2",{},heading || titles[r.recipe]));
       }
       for (const annotation of r.staticContent || []) {
         if (!["h1","h2","h3","h4","h5","h6","p","span","strong","em","small","label"].includes(annotation.tag))continue;
@@ -3864,6 +3924,28 @@
           const rendered=renderNode(node);
           if(inspectorLabel)rendered.prepend(inspectorLabel);
           (grouped ? groupTargets.get(node.id) : el).append(rendered);
+        }
+      }
+      // A primary document workspace can present its own open action in the
+      // editor toolbar. Match the declared load intent, not a button caption
+      // or application ID; preserve the original control and its guards.
+      if(r.priority==="primary" && !grouped){
+        const members=(r.members||[]).map(m=>c.nodes.get(ref(m)));
+        const editors=members.filter(node=>node?.nodeKind==="document-editor");
+        if(editors.length===1){
+          const editor=editors[0];
+          const opens=members.filter(node=>node?.nodeKind==="control" && ref(node.intent)===ref(editor.loadIntent));
+          const session=documentHosts.get(editor);
+          if(opens.length===1 && session){
+            const holder=[...el.children].find(child=>child.getAttribute("data-mcel-node")===opens[0].id);
+            const bar=session.label.parentElement;
+            if(holder && bar && holder.querySelector("button")){
+              el.setAttribute("data-mcel-compact-source", "");
+              holder.setAttribute("data-mcel-document-open-action", "");
+              bar.prepend(holder);
+              for(const action of [session.save,session.discard,session.close])action.hidden=!session.activePath;
+            }
+          }
         }
       }
       for (const child of c.children.get(id)) el.append(renderRegion(child.id));
@@ -4098,7 +4180,14 @@
             return element.setLayout(layout);
           }});
       }
+      for(const {host,node,dock} of pendingTerminalMounts){
+        const nav=terminalNavigationHosts.get(node.id);
+        if(nav){terminalHosts.set(node,global.McelTerminalSessions.mount(nav,host,{port:options.terminalPort,onPresentationChange:refreshColor}));continue;}
+        const mountTerminal=()=>{if(disposed||terminalHosts.has(node))return;if(options.terminalPort?.list && options.terminalPort?.create){const localNav=elt("div",{"data-mcel-terminal-navigation":node.id});const workspace=elt("div",{"data-mcel-terminal-dock-workspace":""});host.append(localNav,workspace);if(dock)composeEmbeddedNavigation(host,localNav,workspace);terminalHosts.set(node,global.McelTerminalSessions.mount(localNav,workspace,{port:options.terminalPort,onPresentationChange:refreshColor}));return;}const element=global.McelElementRegistry.mountElement(node.elementId,host,{label:node.label||"Terminal",port:options.terminalPort,historyKey:ir.application.appId+"-"+node.sourceName});terminalHosts.set(node,{getActive:()=>element,destroy:element.destroy});};
+        if(dock){dock.addEventListener("toggle",()=>{if(dock.open){mountTerminal();terminalHosts.get(node)?.getActive()?.fit();}});if(dock.open)mountTerminal();}else mountTerminal();
+      }
     }catch(error){
+      for(const controller of terminalHosts.values())controller.destroy();terminalHosts.clear();
       for(const session of richDocumentHosts.values()){session.unsubscribe?.();session.element.destroy();}
       richDocumentHosts.clear();root.replaceChildren(...priorChildren);throw error;
     }
@@ -4211,6 +4300,8 @@
     // source-declared navigation chain; all requests pass the same port gates.
     if(navigationRoots.length===1)void execute(navigationRoots[0].loader.id);
     return Object.freeze({execute,
+      getTerminalSurface:nodeId=>{const element=disposed?null:terminalHosts.get(c.nodes.get(nodeId))?.getActive();return element?Object.freeze({getState:element.getState,stageCommand:element.stageCommand,focus:element.focus,subscribe:element.subscribe}):null;},
+      getTerminalSessions:nodeId=>disposed?null:terminalHosts.get(c.nodes.get(nodeId))?.getSessions?.()||null,
       getDocumentSurface:nodeId=>disposed?null:richDocumentHosts.get(c.nodes.get(nodeId))?.api||null,
       setNotebookAuthorization:changeNotebookAuthorization,activateNotebooks,readState:id=>clone(read(id)),receipts:()=>receipts.map(x=>({...x})),
       getState:()=>Object.fromEntries([...state.entries()].map(([k,v])=>[k,clone(v)])),
@@ -4243,8 +4334,9 @@
         for(const controller of chatControllers)controller.destroy?.();
         for(const session of richDocumentHosts.values()){session.unsubscribe?.();session.element.destroy();}
         richDocumentHosts.clear();
+        for(const controller of terminalHosts.values())controller.destroy();terminalHosts.clear();
         if(documentHosts.size) global.MainComputerMonacoAdapter?.dispose?.("semantic-unmount");
         root.replaceChildren();root.removeAttribute("data-mcel-semantic-operational");}});
   }
-  global.McelSemanticOperationalRuntime = Object.freeze({mount,checkSchema,contract,createSignalCandidate});
+  global.McelSemanticOperationalRuntime = Object.freeze({mount,checkSchema,contract,createSignalCandidate,composeEmbeddedNavigation});
 })(typeof globalThis !== "undefined" ? globalThis : this);
