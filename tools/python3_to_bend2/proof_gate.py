@@ -111,7 +111,14 @@ def outcome(result):
 
 def bundle_content(source):
     from .proof_records import prepare, finite_truth_book
-    lowered, products = prepare(source)
+    from .proof_operations import is_marker, Lowerer
+    from .proof_linked import is_linked, LinkedLowerer
+    linked = is_linked(source)
+    operations = LinkedLowerer(source) if linked else Lowerer(source) if is_marker(source) else None
+    if operations is not None:
+        lowered, products = operations.lower(), None
+    else:
+        lowered, products = prepare(source)
     book = parse(lowered)
     samples,laws = python_evidence(lowered,book)
     body = emit(book)
@@ -122,6 +129,14 @@ def bundle_content(source):
         body+=oracle
         files.update({'projected.py':lowered,'product_mapping.json':canonical(metadata)+'\n',
                       'finite_correspondence.json':canonical(finite)+'\n'})
+    if operations is not None:
+        metadata=operations.check_original(book,samples,laws)
+        oracle,finite=finite_truth_book(book,samples)
+        body+=oracle
+        files.update({'projected.py':lowered,'operational_mapping.json':canonical(metadata)+'\n',
+                      'finite_correspondence.json':canonical(finite)+'\n'})
+        if linked:
+            files['linked_modules.json']=canonical(operations.linker.modules)+'\n'
     files.update({'PROOF.bend':body,'execution.bend':native_runner(body,samples)})
     return book,samples,laws,files
 
@@ -146,12 +161,14 @@ def verify_bundle(folder, manifest):
     return book,samples,laws
 
 
-def run_case(name, source, folder, *, bend, wsl, timeout, ready, expected='valid'):
+def run_case(name, source, folder, *, bend, wsl, timeout, ready, expected='valid', retain_native=False):
     entry = {'name':name,'expectation':expected,'status':'BLOCKED','kernel':'NOT_RUN',
              'native_execution':'NOT_RUN','translation_semantic_proof':'NOT_ESTABLISHED'}
     try:
         book,samples,laws,manifest = make_bundle(source,folder)
         entry.update(files=manifest,python_samples=len(samples),laws=laws)
+        if 'operational_mapping.json' in manifest:
+            entry['operational_semantics']=json.loads((folder/'operational_mapping.json').read_text(encoding='utf-8'))
         if 'finite_correspondence.json' in manifest:
             finite=json.loads((folder/'finite_correspondence.json').read_text(encoding='utf-8'))
             entry['finite_correspondence']={'laws':len(finite),'vectors':sum(x['vectors'] for x in finite),'status':'NOT_RUN','scope':'PROJECTED_FUNCTIONS_WITH_ALL_BOOL_INPUTS'}
@@ -181,7 +198,11 @@ def run_case(name, source, folder, *, bend, wsl, timeout, ready, expected='valid
             entry['status']='PROOF_NOT_VERIFIED'; return entry
         if any(l['counterexamples'] or not l['nonvacuity_observed'] for l in laws):
             entry['status']='PYTHON_CONTRACT_FAILED_OR_VACUOUS'; return entry
-        result,binary_hash = _run_native(folder/'execution.bend',bend,wsl,timeout)
+        if retain_native:
+            from .proof_artifact import run_retained
+            result,binary_hash = run_retained(folder/'execution.bend',bend,wsl,timeout)
+        else:
+            result,binary_hash = _run_native(folder/'execution.bend',bend,wsl,timeout)
         entry['native_result']=outcome(result)
         entry['native_executable_sha256']=binary_hash
         entry['native_executable_retained']=False
@@ -194,6 +215,10 @@ def run_case(name, source, folder, *, bend, wsl, timeout, ready, expected='valid
             entry['native_execution']='VERIFIED'; entry['status']='VERIFIED_SUBSET'
             if 'finite_correspondence' in entry:
                 entry['finite_correspondence']['status']='KERNEL_VERIFIED' if entry['finite_correspondence']['laws'] else 'NO_FINITE_FUNCTIONS'
+            if retain_native:
+                from .proof_artifact import bind
+                entry['artifact']=bind(folder,entry,VERSION)
+                entry['native_executable_retained']=True
         else:
             entry['native_execution']='FAILED'; entry['status']='NATIVE_DIFFERENTIAL_FAILED'
     except (OSError,subprocess.SubprocessError,ProofError) as exc:
@@ -255,15 +280,21 @@ def coverage_result(work, provenance, cases, ready):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description='Translate executable Python and its laws, then demand a real BendTT kernel verdict.')
-    p.add_argument('mode',nargs='?',choices=('smoke','check','verify','seh-guards','stateful','seh-stateful','seh','seh-coverage','seh-systematic','complete'),default='smoke')
+    p.add_argument('mode',nargs='?',choices=('smoke','check','verify','seh-guards','stateful','seh-stateful','seh','seh-coverage','seh-systematic','complete','operations','foundations','linked','transitions','services'),default='smoke')
     p.add_argument('--source',type=Path)
+    p.add_argument('--transition-spec',type=Path,help='Declarative Boolean transition specification (JSON)')
+    p.add_argument('--entry',type=Path,help='Entry source for static linked proof')
+    p.add_argument('--root',type=Path,default=Path.cwd(),help='Repository or source root')
+    p.add_argument('--require-services',action='store_true',help='Fail foundations unless production services are verified')
     p.add_argument('--bundle',type=Path,help='Existing case directory for verify; regenerates and rechecks the saved program')
     p.add_argument('--wsl',action='store_true')
     p.add_argument('--bend',default='bend')
     p.add_argument('--timeout',type=int,default=180)
     opt=p.parse_args(argv)
-    if opt.timeout<=0 or (opt.mode=='check' and opt.source is None) or (opt.mode=='verify' and opt.bundle is None) or (opt.mode!='check' and opt.source is not None):
-        p.error('check requires --source; verify requires --bundle; smoke uses the fixed inventory; timeout must be positive')
+    if opt.timeout<=0 or (opt.mode in ('check','transitions') and opt.source is None) or (opt.mode=='verify' and opt.bundle is None) or (opt.mode not in ('check','transitions') and opt.source is not None) or (opt.mode=='transitions')!=(opt.transition_spec is not None):
+        p.error('check requires --source; transitions requires --source and --transition-spec; verify requires --bundle; timeout must be positive')
+    if (opt.mode=='linked')!=(opt.entry is not None) or opt.require_services and opt.mode!='foundations':
+        p.error('linked requires --entry; --require-services applies only to foundations')
     # The app-owned file contains only laws. Checking it directly must invoke
     # the source linker, rather than accidentally checking detached declarations.
     if opt.mode=='check':
@@ -288,6 +319,34 @@ def main(argv=None):
     try:
         if opt.mode=='smoke':
             work=controls(EXAMPLE.read_bytes().decode('utf-8'))
+        elif opt.mode=='foundations':
+            from .proof_foundations import inventory
+            from .proof_services import service_readiness
+            work, provenance=inventory()
+            report['foundations_provenance']=provenance
+            report['proof_scope']=provenance['scope']
+            report['service_readiness']=service_readiness(opt.root)
+        elif opt.mode=='linked':
+            from .proof_linked import snapshot
+            source=snapshot(opt.root,opt.entry)
+            report['linked_source']={'root':str(opt.root.resolve()),'entry':str(opt.entry)}
+            report['proof_scope']='STATIC_DECLARATIVE_MODULES_LOCAL_OBJECT_HEAP_AND_CANONICAL_INDUCTIVE_FOLD'
+            work=[('linked_source',source,'valid')]
+        elif opt.mode=='transitions':
+            from .proof_transitions import load_spec, generate
+            source,meta=generate(opt.source.read_bytes().decode('utf-8'),load_spec(opt.transition_spec))
+            report['transition_source']={'source':str(opt.source.resolve()),'spec':str(opt.transition_spec.resolve()),'model':meta}
+            report['proof_scope']=meta['scope']
+            work=[('transition_source',source,'valid')]
+        elif opt.mode=='services':
+            from .proof_services import service_readiness
+            report['service_readiness']=service_readiness(opt.root)
+            report['proof_scope']='PRODUCTION_SERVICE_READINESS_AUDIT_ONLY'
+            work=[]
+        elif opt.mode=='operations':
+            from .proof_operations import inventory
+            work=inventory()
+            report['proof_scope']='FINITE_LOCAL_HEAP_AND_EXPLICIT_CONTROL_ONLY'
         elif opt.mode in ('stateful','seh-stateful','seh','seh-coverage','seh-systematic','complete'):
             from .proof_stateful import inventory
             work, provenance=inventory(opt.mode)
@@ -309,6 +368,28 @@ def main(argv=None):
             if len(matches)!=1 or old.get('schema')!=SCHEMA:
                 raise ProofError('case manifest not found')
             verify_bundle(opt.bundle,matches[0]['files'])
+            if matches[0].get('native_executable_retained'):
+                from .proof_artifact import verify as verify_artifact
+                verify_artifact(opt.bundle,matches[0]['artifact'],matches[0])
+            if 'transition_source' in old:
+                from .proof_transitions import load_spec, generate
+                live=old['transition_source']
+                source,meta=generate(Path(live['source']).read_bytes().decode('utf-8'),load_spec(live['spec']))
+                if source.encode('utf-8')!=(opt.bundle/'source.py').read_bytes() or meta!=live['model']:
+                    raise ProofError('live transition source or specification changed')
+                report['transition_source']=live
+            if 'linked_source' in old:
+                from .proof_linked import snapshot
+                live=old['linked_source']
+                if snapshot(live['root'],live['entry']).encode('utf-8')!=(opt.bundle/'source.py').read_bytes():
+                    raise ProofError('live linked source closure changed')
+                report['linked_source']=live
+            if 'foundations_provenance' in old:
+                from .proof_foundations import inventory
+                current,provenance=inventory()
+                if provenance!=old['foundations_provenance'] or not any(n==opt.bundle.name and text.encode('utf-8')==(opt.bundle/'source.py').read_bytes() for n,text,_ in current):
+                    raise ProofError('foundation fixture or transition specification changed')
+                report['foundations_provenance']=provenance
             if 'stateful_provenance' in old:
                 from .proof_stateful import inventory
                 mode=old['stateful_provenance']['mode']
@@ -323,10 +404,19 @@ def main(argv=None):
                 if provenance!=old['source_provenance'] or regenerated.encode('utf-8')!=(opt.bundle/'source.py').read_bytes():
                     raise ProofError('source-linked obligation changed')
                 report['source_provenance']=provenance
-            work=[(opt.bundle.name if 'stateful_provenance' in old else 'recheck',(opt.bundle/'source.py').read_bytes().decode('utf-8'),matches[0]['expectation'])]
-        for name,source,expected in work:
+            report['replay_retains_native']=bool(matches[0].get('native_executable_retained'))
+            work=[(opt.bundle.name if 'stateful_provenance' in old or 'foundations_provenance' in old else 'recheck',(opt.bundle/'source.py').read_bytes().decode('utf-8'),matches[0]['expectation'])]
+        from .proof_operations import is_marker
+        from .proof_linked import is_linked
+        if opt.mode in ('check','verify') and any(is_linked(source) for _,source,_ in work):
+            report['proof_scope']='STATIC_DECLARATIVE_MODULES_LOCAL_OBJECT_HEAP_AND_CANONICAL_INDUCTIVE_FOLD'
+        elif opt.mode in ('check','verify') and any(is_marker(source) for _,source,_ in work):
+            report['proof_scope']='FINITE_LOCAL_HEAP_AND_EXPLICIT_CONTROL_ONLY'
+        for index,(name,source,expected) in enumerate(work,1):
+            if opt.mode=='operations': print(f'PY_BEND_OPERATIONS_PROGRESS {index}/{len(work)}',flush=True)
+            if opt.mode=='foundations': print(f'PY_BEND_FOUNDATIONS_PROGRESS {index}/{len(work)}',flush=True)
             print('PY_BEND_PROOF',name,'BEGIN',flush=True)
-            case=run_case(name,source,report_dir/name,bend=opt.bend,wsl=opt.wsl,timeout=opt.timeout,ready=ready,expected=expected)
+            case=run_case(name,source,report_dir/name,bend=opt.bend,wsl=opt.wsl,timeout=opt.timeout,ready=ready,expected=expected,**({'retain_native':True} if opt.mode in ('foundations','linked','transitions') or report.get('replay_retains_native') else {}))
             report['cases'].append(case)
             print('PY_BEND_PROOF',name,case['status'],case['kernel'],case['native_execution'],flush=True)
         ok=bool(report['cases']) and ready and all(x['status']==('VERIFIED_SUBSET' if x['expectation']=='valid' else 'VERIFIED_REJECTION') for x in report['cases'])
@@ -365,7 +455,43 @@ def main(argv=None):
             cases={c['name']:c for c in report['cases'] if c['name'].startswith('seh_sys_')}
             report['seh_systematic']=systematic_result(current_work,current,cases,ready)
             ok=ok and report['seh_systematic']['gate']=='VERIFIED_PROJECTED_SUBSET'
+        if opt.mode=='transitions':
+            from .proof_transitions import load_spec, generate
+            source,meta=generate(opt.source.read_bytes().decode('utf-8'),load_spec(opt.transition_spec))
+            if source!=work[0][1] or meta!=report['transition_source']['model']:
+                raise ProofError('live transition source or specification changed during verification')
+            report['transition_gate']='VERIFIED_EXPLICIT_MODEL' if ok else 'NOT_VERIFIED'
+        if opt.mode=='linked':
+            from .proof_linked import snapshot
+            if snapshot(opt.root,opt.entry)!=work[0][1]:
+                raise ProofError('live linked source closure changed during verification')
+        if opt.mode=='foundations':
+            from .proof_foundations import inventory, mathematical_rejection
+            current,provenance=inventory()
+            if current!=work or provenance!=report['foundations_provenance']:
+                raise ProofError('foundation source or specification changed during verification')
+            from .proof_services import service_readiness
+            if service_readiness(opt.root)!=report['service_readiness']:
+                raise ProofError('production readiness source changed during verification')
+            report['foundations_gate']='VERIFIED_COMPILER_FOUNDATION_SUBSET' if ok else 'NOT_VERIFIED'
+            report['foundations_laws']=sum(len(c.get('laws',[])) for c in report['cases'] if c['status']=='VERIFIED_SUBSET')
+            report['foundations_correspondence']=sum(c.get('finite_correspondence',{}).get('laws',0) for c in report['cases'] if c['status']=='VERIFIED_SUBSET')
+            report['foundations_mutations']=sum(mathematical_rejection(c) for c in report['cases'])
+            report['foundations_unresolved_mutations']=[c['name'] for c in report['cases'] if c['expectation']=='false' and not mathematical_rejection(c)]
+            report['foundations_refusals']=sum(c['expectation']=='unsupported' and c['status']=='VERIFIED_REJECTION' for c in report['cases'])
+            report['foundations_retained_artifacts']=sum(c['status']=='VERIFIED_SUBSET' and c.get('native_executable_retained',False) for c in report['cases'])
+            verified={l['name'] for c in report['cases'] if c['status']=='VERIFIED_SUBSET' for l in c.get('laws',[]) if not l['counterexamples']}
+            report['transition_invariant_results']=[{'name':t['name'],'base':t['base_law'],'closure':t['closure_law'],'status':'VERIFIED_EXPLICIT_MODEL' if {t['base_law'],t['closure_law']}<=verified else 'NOT_VERIFIED'} for t in provenance['transition_systems']]
+            ok=ok and report['foundations_retained_artifacts']==2 and not report['foundations_unresolved_mutations']
+            if not ok: report['foundations_gate']='NOT_VERIFIED'
+            if opt.require_services: ok=ok and report['service_readiness']['gate']=='VERIFIED'
         report['gate']='VERIFIED_SUBSET' if ok else 'NOT_VERIFIED'
+        if opt.mode=='operations':
+            report['operational_gate']='VERIFIED_LOCAL_OPERATION_SUBSET' if ok else 'NOT_VERIFIED'
+            report['operational_verified_laws']=sum(len(c.get('laws',[])) for c in report['cases'] if c['status']=='VERIFIED_SUBSET')
+            report['operational_verified_correspondence_laws']=sum(c.get('finite_correspondence',{}).get('laws',0) for c in report['cases'] if c['status']=='VERIFIED_SUBSET')
+            report['operational_verified_mutations']=sum(c['expectation']=='false' and c['status']=='VERIFIED_REJECTION' for c in report['cases'])
+            report['operational_verified_refusals']=sum(c['expectation']=='unsupported' and c['status']=='VERIFIED_REJECTION' for c in report['cases'])
         if 'stateful_provenance' in report:
             report['stateful_verified_laws']=sum(len(c.get('laws',[])) for c in report['cases'] if c['status']=='VERIFIED_SUBSET')
             report['negative_controls_verified']=sum(c['status']=='VERIFIED_REJECTION' for c in report['cases'])
@@ -401,7 +527,28 @@ def main(argv=None):
         print('SEH_SYSTEMATIC_UNSUPPORTED',c.get('unsupported',0))
         print('SEH_SYSTEMATIC_SURVIVORS',c.get('no_counterexample',0))
         print('SEH_SYSTEMATIC_CONCURRENCY NOT_PROVED')
+    if opt.mode=='operations':
+        print('PY_BEND_OPERATIONS_GATE',report.get('operational_gate','NOT_VERIFIED'))
+        print('PY_BEND_OPERATIONS_LAWS',report.get('operational_verified_laws',0))
+        print('PY_BEND_OPERATIONS_CORRESPONDENCE_LAWS',report.get('operational_verified_correspondence_laws',0))
+        print('PY_BEND_OPERATIONS_MUTATIONS',report.get('operational_verified_mutations',0))
+        print('PY_BEND_OPERATIONS_REFUSALS',report.get('operational_verified_refusals',0))
+    if opt.mode=='transitions': print('PY_BEND_TRANSITION_GATE',report.get('transition_gate','NOT_VERIFIED'))
+    if opt.mode=='foundations':
+        print('PY_BEND_FOUNDATIONS_GATE',report.get('foundations_gate','NOT_VERIFIED'))
+        print('PY_BEND_FOUNDATIONS_LAWS',report.get('foundations_laws',0))
+        print('PY_BEND_FOUNDATIONS_CORRESPONDENCE',report.get('foundations_correspondence',0))
+        print('PY_BEND_FOUNDATIONS_MUTATIONS',report.get('foundations_mutations',0))
+        print('PY_BEND_FOUNDATIONS_REFUSALS',report.get('foundations_refusals',0))
+        print('PY_BEND_FOUNDATIONS_ARTIFACTS',report.get('foundations_retained_artifacts',0))
+        for item in report.get('transition_invariant_results',[]):
+            print('PY_BEND_TRANSITION_MODEL',item['name'],item['status'])
+    if opt.mode in ('services','foundations'):
+        for name,item in report.get('service_readiness',{}).get('services',{}).items():
+            print('PY_BEND_PRODUCTION_SERVICE',name,item['status'],item['module_count'],item['proof_link_attempt']['status'])
+        print('PY_BEND_PRODUCTION_SERVICES_GATE',report.get('service_readiness',{}).get('gate','NOT_VERIFIED'))
     print('SEH_FORMAL_PROOF_GATE NOT_VERIFIED')
+    if opt.mode in ('services','foundations'): print('STABLE_HUB_FORMAL_PROOF_GATE NOT_VERIFIED')
     print('REPORT',report_dir/'report.json')
     return 0 if ok else 2
 

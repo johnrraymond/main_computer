@@ -213,7 +213,6 @@ APPLICATION_ROUTE_NAMES = {
     "astrometric",
     "calculator",
     "document",
-    "spreadsheet",
     "onlyoffice",
     "task-manager",
     "conductor",

@@ -164,10 +164,13 @@ def _runtime(root: Path):
 
 
 def run(*, root: Path, required_wei: int, execute: bool = False,
-        timeout_s: float = 180, authorize_captain_wallet_signing: bool = False) -> dict:
+        timeout_s: float = 180, authorize_captain_wallet_signing: bool = False,
+        expected_wallet_address: str | None = None) -> dict:
     if not (execute or authorize_captain_wallet_signing):
         raise SiphonRefused('captain_wallet_signing_not_authorized')
     runtime = _runtime(root)
+    if expected_wallet_address is not None and normalize_address(runtime.wallet.address) != normalize_address(expected_wallet_address):
+        raise SiphonRefused('reserve_requester_wallet_mismatch')
     def read_balance() -> dict:
         # Stable Hub requires wallet-signed MSK authorization for this read.
         return _fetch_hub_credit_balance(runtime.config.hub_url,

@@ -362,6 +362,7 @@ class WorkerRuntimeSupervisor:
         if callable(signal):
             signal("worker-runtime-supervisor-start", interval_s=self.interval_s)
         next_reason = "startup"
+        last_reported = None
         while not self._stop_event.is_set():
             self._kick_event.clear()
             with self._status_lock:
@@ -369,7 +370,8 @@ class WorkerRuntimeSupervisor:
             try:
                 status = self.reconcile_now(reason=next_reason, send_heartbeat=True)
                 runtime = status.get("runtime") if isinstance(status.get("runtime"), dict) else {}
-                if callable(signal):
+                observed = (runtime.get("state"), runtime.get("phase"))
+                if callable(signal) and (next_reason != "periodic" or observed != last_reported):
                     signal(
                         "worker-runtime-supervisor-reconcile",
                         reason=next_reason,
@@ -377,7 +379,9 @@ class WorkerRuntimeSupervisor:
                         phase=runtime.get("phase"),
                         loop_count=self._loop_count,
                     )
+                last_reported = observed
             except Exception as exc:
+                last_reported = None  # Report recovery even if state is unchanged.
                 error_iso = _now_iso()
                 with self._status_lock:
                     self._last_error = str(exc)

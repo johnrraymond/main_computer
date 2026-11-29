@@ -1,6 +1,6 @@
 // Live testnet work-cycle evidence. Never log subprocess stdout, authorizations,
 // results or local worker settings: the only durable fields are correlation IDs.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { safeMskApiRejection } from './worker_msk_outcome.mjs'
 
@@ -146,6 +146,114 @@ export function captainFundingPreflightEvidence({status=null,signal=null,error=n
     bridgeFundingRequired:typeof payload?.bridgeFundingRequired==='boolean'
       ?payload.bridgeFundingRequired:null,
   }
+}
+
+// Reuse the governed Testnet reserve, rather than asking the operator to
+// refill the Captain. Only an authenticated, exact-price shortfall warrants
+// a payout. A timeout/uncertain payout is never retried in this invocation.
+export function ensureCaptainWorkCycleFunding({python='python', cwd, price,
+  authorizeSigning=false, authorizeSpend=false, run=spawnSync, onEvidence=()=>{}}={}) {
+  if (!authorizeSigning || !authorizeSpend) throw Error('CAPTAIN_FUNDING_AUTH_REQUIRED')
+  const required=String(price?.requiredCreditWei ?? '')
+  const ceiling=price?.priceCeilingCredits
+  if (!/^[1-9][0-9]{0,18}$/.test(required) || ![1,2].includes(ceiling) ||
+      BigInt(required)>BigInt(ceiling)*10n**18n) throw Error('INVALID_WORK_CYCLE_PRICE')
+  const invoke=(module, args, timeout)=>run(python,['-m',module,...args],
+    {cwd,encoding:'utf8',timeout,maxBuffer:65536,windowsHide:true,shell:false})
+  const read=(limit=ceiling)=>{
+    const result=invoke('tools.worker_captain_funding_preflight',[
+      '--required-credit-wei',required,'--ceiling-credits',String(limit),
+      '--authorize-captain-wallet-signing'],60000)
+    let evidence=captainFundingPreflightEvidence({...result,expectedRequiredWei:required})
+    if (evidence.verified) {
+      const {availableCreditWei:a,possibleTopUpCreditWei:t,bridgeCompletedCreditWei:c}=evidence
+      const amounts=a!==null && t!==null && c!==null
+      const consistent=amounts && (evidence.bridgeFundingRequired===false
+        ? evidence.verdict==='existing_credits_sufficient' && BigInt(a)>=BigInt(required)
+        : limit===2 && evidence.verdict==='bounded_top_up_possible' &&
+          BigInt(a)<BigInt(required) && BigInt(a)+BigInt(t)>=BigInt(required) &&
+          BigInt(c)+BigInt(t)<=2n*10n**18n)
+      if (!consistent) evidence={...evidence,verified:false,reason:'invalid-probe-contract'}
+    }
+    return {raw:result,evidence}
+  }
+  const initial=read()
+  let funding=initial.evidence
+  let replenishment={status:'not-needed'}
+  let priceCeilingCredits=ceiling
+  const emit=()=>onEvidence({funding,replenishment,priceCeilingCredits})
+  emit()
+  if (funding.verified) return {funding,replenishment,priceCeilingCredits}
+  // The Python probe exits 2 for a genuine shortfall. Distinguish it from
+  // authentication, invalid ledger, malformed JSON and process failures.
+  const verifiedShortfall=({raw,evidence:f})=>{
+    let payload
+    try {payload=JSON.parse(raw.stdout)} catch {}
+    return !raw.error && !raw.signal && raw.status===2 &&
+      payload?.ok===true && payload.fundable===false && payload.bridgeFundingRequired===false &&
+      f.reason==='insufficient_credit_under_cumulative_cap' &&
+      f.verdict==='insufficient_credit_under_cumulative_cap' &&
+      f.requiredCreditWei===required && f.availableCreditWei!==null &&
+      f.bridgeCompletedCreditWei!==null && f.possibleTopUpCreditWei!==null &&
+      BigInt(f.availableCreditWei)<BigInt(required)
+  }
+  if (!verifiedShortfall(initial)) {
+    replenishment={status:'not-attempted'}; emit()
+    return {funding,replenishment,priceCeilingCredits}
+  }
+  // Recheck ordinary bounded bridge capacity at the existing authorized
+  // two-credit ceiling before invoking the reserve for a one-credit offer.
+  // This preserves the reserve tool's ordinary-bridge-first policy.
+  if (ceiling===1 && BigInt(funding.bridgeCompletedCreditWei)<2n*10n**18n) {
+    const ordinary=read(2)
+    funding=ordinary.evidence
+    if (funding.verified) {
+      priceCeilingCredits=2; emit()
+      return {funding,replenishment,priceCeilingCredits}
+    }
+    if (!verifiedShortfall(ordinary)) {
+      replenishment={status:'not-attempted'}; emit()
+      return {funding,replenishment,priceCeilingCredits}
+    }
+  }
+  const initialAvailable=funding.availableCreditWei
+  replenishment={status:'attempted',initialCreditWei:initialAvailable,requiredCreditWei:required}
+  emit()
+  const result=invoke('tools.worker_captain_reserve_siphon',[
+    '--required-credit-wei',required,'--authorize-captain-wallet-signing','--execute'],240000)
+  let receipt
+  try {receipt=JSON.parse(result.stdout)} catch {}
+  const amount=v=>typeof v==='string' && /^(?:0|[1-9][0-9]{0,39})$/.test(v)
+  const validFunded=receipt?.status==='funded' && amount(receipt.topUpCreditWei) &&
+    amount(receipt.reservePayoutWei) && BigInt(receipt.topUpCreditWei)>0n &&
+    BigInt(receipt.topUpCreditWei)<=200000000000000000n &&
+    BigInt(receipt.reservePayoutWei)===BigInt(receipt.topUpCreditWei)+5000000000000000n &&
+    Number.isSafeInteger(receipt.proposalId) && receipt.proposalId>=0 &&
+    typeof receipt.depositId==='string' && /^0x[0-9a-fA-F]{64}$/.test(receipt.depositId)
+  const already=receipt?.status==='already_funded' && receipt.topUpCreditWei==='0'
+  if (result.error || result.signal || result.status!==0 || receipt?.ok!==true || !(validFunded||already)) {
+    const known=new Set(['ordinary_bridge_capacity_remains','deficit_exceeds_small_siphon_limit',
+      'reserve_funding_unavailable','reserve_funding_execution_uncertain_check_state',
+      'reserve_contract_payout_limit','reserve_balance_unavailable','testnet_identity_mismatch',
+      'testnet_rpc_chain_mismatch','reserve_captain_office_mismatch'])
+    replenishment={...replenishment,status:'unverified',reason:result.error?.code==='ETIMEDOUT'
+      ?'subprocess-timeout':known.has(receipt?.reason)?receipt.reason:'reserve-receipt-unverified'}
+    emit()
+    return {funding,replenishment,priceCeilingCredits}
+  }
+  replenishment={...replenishment,status:receipt.status,topUpCreditWei:receipt.topUpCreditWei,
+    ...(validFunded?{reservePayoutWei:receipt.reservePayoutWei,proposalId:receipt.proposalId,depositId:receipt.depositId}:{})}
+  emit()
+  // A payout receipt alone does not establish spendable Hub credits. Require
+  // a fresh signed ledger read and disallow any implicit second bridge.
+  funding=read().evidence
+  if (!(funding.verified && funding.verdict==='existing_credits_sufficient' &&
+      funding.bridgeFundingRequired===false && funding.availableCreditWei!==null &&
+      BigInt(funding.availableCreditWei)>=BigInt(required))) {
+    funding={...funding,verified:false,reason:'reserve-postfunding-unverified'}
+  }
+  emit()
+  return {funding,replenishment,priceCeilingCredits}
 }
 
 export function captainProof(result) {

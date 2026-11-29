@@ -26,7 +26,7 @@ EXPECTED = {"theme": "theme-machine", "form": "form-current", "chrome": "chrome-
 @pytest.mark.parametrize("app", ["calculator", "file-explorer", "task-manager", "code-editor", "chat-console", "slh"])
 def test_system_selection_inherits_for_all_semantic_mounts(app):
     registry = read_registry(ROOT)
-    assert len(registry["apps"]) == 22  # SLH is a first-class launcher app
+    assert len(registry["apps"]) == 21  # SLH is a first-class launcher app
     selection = resolve_presentation(registry, app)
     assert selection["profiles"] == EXPECTED
     assert selection["eligible"] and selection["rolloutEnabled"]

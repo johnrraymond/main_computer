@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import json
 import shutil
 import subprocess
 from unittest.mock import patch
@@ -28,9 +29,10 @@ def test_install_cli_dispatch():
     (result(0,stdout='ALL PROOFS CHECK\n',stderr='unrecognized warning'),2),
 ])
 def test_install_demands_real_kernel_verdict(check,expected):
-    with patch.object(install.sys,'platform','win32'), patch.object(native,'_wsl',side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),check]) as wsl:
+    with patch.object(install.sys,'platform','win32'), patch.object(install,'install_cbmc',return_value=True) as cbmc, patch.object(native,'_wsl',side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),check]) as wsl:
         assert install.main(['--wsl']) == expected
         assert wsl.call_count == 2
+        assert cbmc.call_count == (1 if expected == 0 else 0)
         assert wsl.call_args.args[0].startswith('unset BENDTT\n')
         assert wsl.call_args.args[-1] == '--verdict'
         assert wsl.call_args.kwargs['source'] == install._PROBE
@@ -94,3 +96,48 @@ def test_managed_install_discoverable_by_normal_runner(tmp_path):
     executable(bend,'echo "bend 2.0.40"')
     done=subprocess.run(['sh','-c',native._VERSION,'setup','bend'],env={**os.environ,'HOME':str(tmp_path),'PATH':'/usr/bin:/bin'},capture_output=True,text=True)
     assert done.returncode==0 and done.stdout.strip()=='bend 2.0.40'
+
+
+def cbmc_result(status='SUCCESS', code=0, verdict='success', description='setup_probe'):
+    return result(code, json.dumps([{'result':[{'description':description,'status':status}]}, {'cProverStatus':verdict}]))
+
+
+@pytest.mark.parametrize('checked,negative,expected', [
+    (cbmc_result(), False, True),
+    (cbmc_result('FAILURE',10,'failure'), True, True),
+    (cbmc_result('FAILURE',10,'failure'), False, False),
+    (cbmc_result(), True, False),
+    (cbmc_result(description='unrelated'), False, False),
+    (result(stdout='VERIFICATION SUCCESSFUL'), False, False),
+    (result(stdout='[]'), False, False),
+    (cbmc_result('UNKNOWN'), False, False),
+])
+def test_cbmc_verdict(checked, negative, expected):
+    assert install._cbmc_verdict(checked, negative=negative) == expected
+
+
+def test_cbmc_install_checks_both_controls_before_saving_pin():
+    pin = {'image_id':'sha256:'+'1'*64,'registry_digest':install.cbmc_container.REPOSITORY+'@sha256:'+'2'*64}
+    with patch.object(install.cbmc_container,'prepare',return_value=pin), patch.object(install.cbmc_container,'run',side_effect=[result(stdout='6.11.0 (cbmc)'),cbmc_result(),cbmc_result('FAILURE',10,'failure')]) as run, patch.object(install.cbmc_container,'save_pin') as save:
+        assert install.install_cbmc(42)
+        assert run.call_args_list[1].args[-1]==install._CBMC_POSITIVE
+        assert run.call_args_list[2].args[-1]==install._CBMC_NEGATIVE
+        save.assert_called_once_with(pin)
+
+
+def test_cbmc_failure_prevents_install_success():
+    with patch.object(install.sys,'platform','win32'), patch.object(install,'install_cbmc',return_value=False), patch.object(native,'_wsl',side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),result(stdout='ALL PROOFS CHECK\n')]):
+        assert install.main(['--wsl'])==2
+
+
+def test_failed_cbmc_pull_never_runs_probe():
+    with patch.object(install.cbmc_container,'prepare',side_effect=install.cbmc_container.ContainerError('pull failed')), patch.object(install.cbmc_container,'run') as run:
+        assert not install.install_cbmc(42)
+        run.assert_not_called()
+
+
+@pytest.mark.parametrize('version,negative',[('6.11.0 (cbmc)',cbmc_result()),('6.12.0 (cbmc)',cbmc_result('FAILURE',10,'failure'))])
+def test_wrong_version_or_negative_control_prevents_pin(version,negative):
+    with patch.object(install.cbmc_container,'prepare',return_value={}), patch.object(install.cbmc_container,'run',side_effect=[result(stdout=version),cbmc_result(),negative]), patch.object(install.cbmc_container,'save_pin') as save:
+        assert not install.install_cbmc(42)
+        save.assert_not_called()

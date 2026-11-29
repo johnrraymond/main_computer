@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from main_computer.slh.authenticator import sign_object
 from main_computer.seh.relay import MAX_FRAME, LAB_ID, MAX_AGGREGATE_PENDING_BYTES, MAX_WS_BUFFERED_MESSAGES
 from main_computer.seh.stream_writer import StreamWriter, SharedWriteBudget
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 
 def _endpoint(uri: str, *, allow_lab: bool):
@@ -304,6 +304,13 @@ class _LocalAdapterHandler(socketserver.BaseRequestHandler):
                 row['exception_class'] = type(exc).__name__
                 if isinstance(getattr(exc, 'errno', None), int):
                     row['errno'] = exc.errno
+                if isinstance(exc, ConnectionClosed):
+                    received = getattr(exc, 'rcvd', None)
+                    close_code = getattr(received, 'code', None) or close_code
+                if isinstance(exc, InvalidHandshake):
+                    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+                    if isinstance(status, int) and 100 <= status <= 599:
+                        row['http_status'] = status
             if isinstance(close_code, int) and 1000 <= close_code <= 4999:
                 row['websocket_close_code'] = close_code
             with adapter.stats_lock:
@@ -379,7 +386,7 @@ class _LocalAdapterHandler(socketserver.BaseRequestHandler):
                     try:self.request.shutdown(socket.SHUT_RDWR)
                     except (OSError,ConnectionClosed):pass
                     reader.join(timeout=2)
-        except (OSError,ConnectionError,ConnectionClosed) as exc:
+        except (OSError,ConnectionError,ConnectionClosed,InvalidHandshake) as exc:
             observe('adapter_websocket_connect_exception', exc=exc)
             first_close('adapter_websocket_connect_error_first')
         finally:

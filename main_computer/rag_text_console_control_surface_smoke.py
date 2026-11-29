@@ -252,7 +252,7 @@ APP_CAPABILITY_REGISTRY: dict[str, Any] = {
         },
         {
             "app_phrase": "spreadsheet",
-            "canonical_app_id": "spreadsheet",
+            "canonical_app_id": "onlyoffice",
             "mount_depth": 1,
             "implemented_commands": [
                 {
@@ -536,6 +536,7 @@ def canonicalize_app_tokens(tokens: list[str]) -> tuple[str | None, int]:
         (("file-explorer",), "file manager", 1),
         (("terminal",), "terminal", 1),
         (("term",), "terminal", 1),
+        (("onlyoffice",), "spreadsheet", 1),
         (("spreadsheet",), "spreadsheet", 1),
         (("sheet",), "spreadsheet", 1),
     ]
@@ -747,7 +748,7 @@ def parse_spreadsheet_command(text: str, tokens: list[str], app_len: int) -> Par
         prefix="/act",
         canonical_command="/act spreadsheet mount",
         app_phrase="spreadsheet",
-        app_id="spreadsheet",
+        app_id="onlyoffice",
         action_phrase="mount",
         action="mount",
         args={},
@@ -2279,7 +2280,7 @@ def mint_broker_action(parsed: ParsedSlashCommand) -> BrokerAction:
     app_label = {
         "file_explorer": "File Manager",
         "terminal": "Terminal",
-        "spreadsheet": "Spreadsheet",
+        "onlyoffice": "ONLYOFFICE",
     }.get(parsed.app_id, parsed.app_phrase.title())
     return BrokerAction(
         action_id=f"act_{digest}",
@@ -2664,7 +2665,7 @@ def callouts_for_block(kind: str, language: str, text: str) -> list[dict[str, An
             {
                 "kind": "app_mount",
                 "label": "Open as Spreadsheet",
-                "appId": "spreadsheet",
+                "appId": "onlyoffice",
                 "surface": TEXT_CONSOLE_SURFACE,
                 "options": {"importFormat": "markdown_table"},
             }

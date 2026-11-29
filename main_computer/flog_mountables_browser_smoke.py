@@ -350,7 +350,6 @@ async ({app, rootSelector, chromeName}) => {
       "#astrometric-app",
       "#calculator-app",
       "#document-app",
-      "#spreadsheet-app",
       "#onlyoffice-app",
       "#task-manager-app",
       "#conductor-app",

@@ -4,6 +4,10 @@ from main_computer.viewport_state import *  # noqa: F401,F403
 
 class ViewportHttpMixin:
     def log_message(self, format: str, *args: Any) -> None:
+        # Flag is set only by the authenticated Email route after a successful
+        # read-poll. Never suppress an error response.
+        if getattr(self, "_email_quiet_poll", False) and len(args)>=2 and str(args[1])=="200":
+            return
         self.server.signal(
             "http-log",
             client=self.client_address[0],

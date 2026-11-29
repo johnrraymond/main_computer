@@ -30,7 +30,6 @@ from main_computer.viewport_routes_git import ViewportGitRoutesMixin
 from main_computer.viewport_routes_mcel import ViewportMcelRoutesMixin
 from main_computer.viewport_routes_onlyoffice import ViewportOnlyOfficeRoutesMixin
 from main_computer.viewport_routes_rag_assisted_thinking import ViewportRagAssistedThinkingRoutesMixin
-from main_computer.viewport_routes_spreadsheet import ViewportSpreadsheetRoutesMixin
 from main_computer.viewport_routes_task import ViewportTaskRoutesMixin
 from main_computer.viewport_routes_terminal import ViewportTerminalRoutesMixin
 from main_computer.activity import ActivityBus
@@ -201,7 +200,6 @@ class ViewportHandler(
     ViewportMcelRoutesMixin,
     ViewportOnlyOfficeRoutesMixin,
     ViewportRagAssistedThinkingRoutesMixin,
-    ViewportSpreadsheetRoutesMixin,
     ViewportTaskRoutesMixin,
     ViewportTerminalRoutesMixin,
     BaseHTTPRequestHandler,

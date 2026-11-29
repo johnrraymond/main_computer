@@ -1,0 +1,14 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {renew}=require('../tools/mcel_email_gofer_auth_probe.js');
+const slot='a'.repeat(64),expected='private@atomicmail.ai';
+const jwt=()=> 'e30.'+Buffer.from(JSON.stringify({exp:Date.now()/1000+300})).toString('base64url')+'.sig';
+async function fixture(fn){const base=fs.mkdtempSync(path.join(os.tmpdir(),'auth-test-'));try{const root=path.join(base,'root');const dir=path.join(root,slot);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'credentials.json'),JSON.stringify({apiKey:'secret-key',inboxId:'private'}));await fn({base,root,dir});}finally{fs.rmSync(base,{recursive:true,force:true});}}
+test('renews existing account with isolated credentials and never updates live files',()=>fixture(async({base,root,dir})=>{
+ const t=jwt();const r=await renew({slot,expected},{base,root,run:(cmd,args,opt)=>{
+ assert.equal(cmd,'/usr/local/bin/atomicmail');assert.equal(args[0],'jmap_request');assert.notEqual(opt.cwd,dir);assert.equal(opt.timeout,120000);assert.equal(JSON.parse(fs.readFileSync(path.join(opt.cwd,'credentials.json'))).apiKey,'secret-key');assert(!args.join(' ').includes('secret-key'));fs.writeFileSync(path.join(opt.cwd,'session.jwt'),t);fs.writeFileSync(path.join(opt.cwd,'capability.jwt'),t);return {status:0};}});
+ assert.equal(r.token,t);assert.equal(r.sdk.result,'OK');assert.equal(r.session_valid,true);assert.deepEqual(fs.readdirSync(dir),['credentials.json']);assert.deepEqual(fs.readdirSync(base),['root']);
+}));
+test('reports SDK timeout with no secret output',()=>fixture(async({base,root})=>{const r=await renew({slot,expected},{base,root,run:()=>({error:{code:'ETIMEDOUT'},stderr:'secret-key'})});assert.equal(r.sdk.result,'TIMEOUT');assert.equal(r.error,'SESSION_RENEWAL_NOT_VERIFIED');assert(!JSON.stringify(r).includes('secret-key'));}));
+test('refuses wrong account before SDK execution',()=>fixture(async({base,root})=>{const r=await renew({slot,expected:'wrong@atomicmail.ai'},{base,root,run:()=>{throw Error('must not run');}});assert.equal(r.error,'CREDENTIAL_IDENTITY_MISMATCH');}));
+test('valid renewed session survives failed JMAP read',()=>fixture(async({base,root})=>{const t=jwt();const r=await renew({slot,expected},{base,root,run:(cmd,args,opt)=>{fs.writeFileSync(path.join(opt.cwd,'session.jwt'),t);return {status:1,stderr:'network error'};},fetcher:async(url,opt)=>{assert.equal(url,'https://auth.atomicmail.ai/api/v1/capability');assert.equal(opt.headers.Authorization,'Bearer '+t);assert.equal(opt.redirect,'manual');return new Response(null,{headers:{Authorization:'Bearer '+t}});}});assert.equal(r.sdk.result,'TRANSPORT');assert.equal(r.token,t);assert.equal(r.mint.http,200);}));

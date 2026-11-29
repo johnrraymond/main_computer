@@ -1,4 +1,4 @@
-"""Explicit, user-local WSL setup of the pinned compiler and proof kernel.
+"""Explicit WSL setup of the pinned compiler, proof kernel and C model checker.
 
 Installation is separate from proof checking: normal verification never downloads
 an installer or silently changes the compiler. The upstream kernel builds itself
@@ -7,11 +7,15 @@ from the installed Bend distribution on its first real --verdict invocation.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
+import re
+
+from . import cbmc_container
 
 from . import native_execution as native
-from .proof_gate import verdict
+from .proof_gate import verdict, without_launcher_warning
 
 # Published SHA-256 values from the v2.0.40 GitHub release assets.
 _INSTALL = r'''set -eu
@@ -88,15 +92,78 @@ printf 'BEND_INSTALL lean %s\n' "$lean_version"
 echo BEND_INSTALL DEPENDENCIES_READY
 '''
 
+_CBMC_PROBE_SCRIPT = r'''set -eu
+checker=$1
+command -v "$checker" >/dev/null 2>&1
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cat > "$work/probe.c"
+cd "$work"
+"$checker" probe.c --json-ui --bounds-check --pointer-check --signed-overflow-check --unsigned-overflow-check --div-by-zero-check --unwind 4 --unwinding-assertions
+'''
+_CBMC_POSITIVE = b'''unsigned nondet_uint(void);
+int main(void) {
+    unsigned x = nondet_uint();
+    __CPROVER_assume(x <= 10);
+    __CPROVER_assert(x + 1 <= 11, "setup_probe");
+    return 0;
+}
+'''
+_CBMC_NEGATIVE = _CBMC_POSITIVE.replace(b'x + 1 <= 11', b'x + 1 <= 10')
+
+
+def _cbmc_verdict(result, *, negative=False):
+    """Require the named assertion to be checked, not only an exit code."""
+    try:
+        events = json.loads(without_launcher_warning(result.stdout, wsl=True))
+        statuses = [event['cProverStatus'] for event in events if 'cProverStatus' in event]
+        props = [prop for event in events for prop in event.get('result', [])]
+        named = [prop for prop in props if prop.get('description') == 'setup_probe']
+        if len(named) != 1:
+            return False
+        if negative:
+            return (result.returncode == 10 and statuses == ['failure'] and
+                    named[0].get('status') == 'FAILURE')
+        return (result.returncode == 0 and statuses == ['success'] and
+                all(prop.get('status') == 'SUCCESS' for prop in props))
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def install_cbmc(timeout, docker='docker'):
+    try:
+        pin = cbmc_container.prepare(docker, timeout)
+        version = cbmc_container.run(docker, pin, 'exec cbmc --version', timeout)
+        if version.returncode != 0 or not re.match(r'^6\.11\.0(?:\s|$)', version.stdout.strip()):
+            print('BEND_INSTALL_CBMC FAILED VERSION_CHECK', version.stdout, version.stderr, flush=True)
+            return False
+        print('BEND_INSTALL cbmc', version.stdout.strip(), flush=True)
+        for negative, source in ((False, _CBMC_POSITIVE), (True, _CBMC_NEGATIVE)):
+            result = cbmc_container.run(docker, pin, _CBMC_PROBE_SCRIPT, timeout, source)
+            if not _cbmc_verdict(result, negative=negative):
+                print(result.stdout.rstrip(), flush=True)
+                print(result.stderr.rstrip(), file=sys.stderr, flush=True)
+                print('BEND_INSTALL_CBMC FAILED', 'negative-control' if negative else 'positive-control', flush=True)
+                return False
+        cbmc_container.save_pin(pin)
+        print('BEND_INSTALL_CBMC_IMAGE', pin['registry_digest'], pin['image_id'], flush=True)
+        print('BEND_INSTALL_CBMC VERIFIED', flush=True)
+        return True
+    except (cbmc_container.ContainerError, OSError, subprocess.SubprocessError) as error:
+        print('BEND_INSTALL_CBMC FAILED', error, flush=True)
+        return False
+
+
 # Deliberately simple, closed proof to isolate kernel availability from our
 # translation logic. The full proof smoke remains an independent next stage.
 _PROBE = b'''import Base\n\nlaw setup_reflexivity:\n  for +x: Bool\n  {x == x : Bool}\ndef setup_reflexivity(x):\n  {==}\n'''
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Install or repair the pinned Bend/Lean proof toolchain in WSL (no sudo).')
+    parser = argparse.ArgumentParser(description='Install Bend/Lean in WSL and CBMC in Docker.')
     parser.add_argument('--wsl', action='store_true', required=True)
     parser.add_argument('--bend', default='bend')
+    parser.add_argument('--docker', default='docker')
     parser.add_argument('--timeout', type=int, default=1800)
     opts = parser.parse_args(argv)
     if opts.timeout <= 0:
@@ -105,7 +172,7 @@ def main(argv=None):
         print('BEND_INSTALL_GATE FAILED WSL_ONLY_AVAILABLE_ON_WINDOWS', file=sys.stderr)
         return 2
     try:
-        print('BEND_INSTALL BEGIN (user-local WSL installation; network access may be required)', flush=True)
+        print('BEND_INSTALL BEGIN (WSL Bend/Lean and isolated Docker CBMC; network access may be required)', flush=True)
         result = native._wsl(_INSTALL, opts.bend, timeout=opts.timeout)
         if result.stdout:
             print(result.stdout.rstrip(), flush=True)
@@ -123,6 +190,9 @@ def main(argv=None):
         if status != 'KERNEL_VERIFIED':
             print(checked.stdout.rstrip())
             print(checked.stderr.rstrip(), file=sys.stderr)
+            print('BEND_INSTALL_GATE FAILED')
+            return 2
+        if not install_cbmc(opts.timeout, opts.docker):
             print('BEND_INSTALL_GATE FAILED')
             return 2
         print('BEND_INSTALL_GATE VERIFIED')

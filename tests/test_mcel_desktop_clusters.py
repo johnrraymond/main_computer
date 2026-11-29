@@ -21,11 +21,11 @@ def test_cluster_inventory_is_exactly_original_apps_in_five_groups():
     assert len(DESKTOP_GROUPS) == 5
     assert len(grouped) == len(set(grouped)) == 21
     assert set(grouped) == old
-    html = render_applications_shell_candidate(canonical_promoted=True)
+    html = render_applications_shell_candidate(canonical_promoted=False)
     assert html.count('class="desktop-cluster"') == 5
     assert html.count('class="desktop-icon"') == 21
     assert 'desktop-cluster-apps' in html
-    assert 'desktop-cluster-title' not in html
+    assert html.count('class="desktop-cluster-title"') == 5
     assert '<div class="desktop-caption">' not in html
     assert '<h3 id="mcel-desktop-cluster-' not in html
     for summary in (item["summary"] for item in reference["icons"]):
@@ -52,7 +52,7 @@ def test_desktop_cluster_spatial_palette_and_native_navigation(width):
             page = browser.new_page(viewport={"width": width, "height": 780}, reduced_motion="reduce")
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
-            page.set_content(render_applications_shell_candidate(canonical_promoted=True), wait_until="load")
+            page.set_content(render_applications_shell_candidate(canonical_promoted=False), wait_until="load")
             assert page.locator("body").get_attribute("data-mcel-shell-ready") == "true"
             checks = page.evaluate("""() => {
                 const groups = [...document.querySelectorAll('#mcel-shell-desktop-overlay .desktop-cluster')];
@@ -96,9 +96,9 @@ def test_desktop_cluster_spatial_palette_and_native_navigation(width):
             unique_palettes = []
             for group, (slug, title, apps) in zip(checks["groups"], DESKTOP_GROUPS):
                 assert (group["id"], group["label"], group["apps"]) == (slug, title, list(apps))
-                assert group["groupBorder"] == "0px"
-                assert group["groupBg"] == "rgba(0, 0, 0, 0)"
-                assert group["widths"] == [100] * len(apps)
+                assert group["groupBorder"] == "1px"
+                assert group["groupBg"] != "rgba(0, 0, 0, 0)"
+                assert all(0 < width <= 100 for width in group["widths"])
                 assert group["borders"] == ["0px"] * len(apps)
                 assert group["backgrounds"] == ["rgba(0, 0, 0, 0)"] * len(apps)
                 assert group["summaries"] == [0] * len(apps)

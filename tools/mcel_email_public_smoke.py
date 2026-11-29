@@ -25,9 +25,13 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
-from main_computer import gofer_service as g
+from main_computer import gofer_service as g, mcel_email_profile as prof
 from main_computer.auth_bootstrap import _private_folder, _protect, _replace_private, _load_json
 from tools import mcel_email_provider_bakein as b
+
+_protect = prof.timed('security.acl')(_protect)
+_private_folder = prof.timed('security.private_folder')(_private_folder)
+_replace_private = prof.timed('security.private_write')(_replace_private)
 
 TARGETS = ('mailpal', 'atomicmail')
 MODEL = 'gemma4:26b-a4b-it-q4_K_M'
@@ -176,6 +180,7 @@ class Atomic:
         self.command=command
         self.address_basis=None
 
+    @prof.timed('atomic.cli_resolution')
     def cli_command(self):
         # On Windows prefer the Node entrypoint of npx, not shell interpolation.
         if self.command is None:
@@ -195,12 +200,15 @@ class Atomic:
         proc=self.run_cli('help')
         require(proc.returncode==0,'ATOMIC_CLI_PREFLIGHT_FAILED')
 
+    @prof.timed('atomic.cli_total')
     def run_cli(self,*args):
         command=self.cli_command()
         env={k:v for k,v in os.environ.items() if not k.startswith('ATOMIC_MAIL_')}
         env.update(ATOMIC_MAIL_CREDENTIALS_DIR=str(self.directory),ATOMIC_MAIL_AUTH_URL='https://auth.atomicmail.ai',ATOMIC_MAIL_API_URL='https://api.atomicmail.ai')
-        return subprocess.run([*command,*args],cwd=self.directory,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=300)
+        with prof.span("atomic.cli_subprocess"):
+            return subprocess.run([*command,*args],cwd=self.directory,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=300)
 
+    @prof.timed('atomic.cli_and_validation')
     def cli(self,*args):
         proc=self.run_cli(*args)
         require(proc.returncode==0,'ATOMIC_CLI_'+args[0].upper()+'_FAILED')
@@ -244,6 +252,7 @@ class Atomic:
         require(existing,'ATOMIC_REGISTRATION_CREDENTIALS_MISSING')
         return existing
 
+    @prof.timed('atomic.jmap')
     def jmap(self, calls, submission=False):
         payload={'using':[CORE,MAIL]+([SUBMISSION] if submission else []),'methodCalls':calls}
         path=self.directory/'smoke-ops.json'

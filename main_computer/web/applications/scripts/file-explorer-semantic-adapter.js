@@ -464,8 +464,8 @@
       if (kind === "directory" && /(^|\/)(game_projects|assets|scripts|data|builds)(\/|$)/.test(path)) {
         return {category: "game", suggestedApp: "game-editor", source: "adapter-path-classifier"};
       }
-      if ([".csv", ".tsv", ".xlsx", ".xls"].includes(suffix)) {
-        return {category: "spreadsheet", suggestedApp: "spreadsheet", source: "adapter-extension-classifier"};
+      if (kind !== "directory" && [".csv", ".tsv", ".xlsx", ".xls"].includes(suffix)) {
+        return {category: "spreadsheet", suggestedApp: "onlyoffice", source: "adapter-extension-classifier"};
       }
       if ([".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp3", ".wav", ".ogg", ".glb", ".gltf", ".obj"].includes(suffix)) {
         return {category: "asset", suggestedApp: "game-editor", source: "adapter-extension-classifier"};

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {captainCommand, captainProof, captainFailureEvidence, captainStdioEvidence, captainPrepareOnlyCommand, probeCaptainPreparation, executeCaptain, workerSessionProof, verifyDeliveredWork, waitForDeliveredWork, waitForLiveWorker, prepareWorkerForWorkNow, postWorkNowDuration, readWorkNowRejection, boundedSmokeOfferTokens, boundedSmokeOfferRate, setWorkerOfferTargetTokens, captainFundingPreflightEvidence} from './worker_work_cycle.mjs'
+import {captainCommand, captainProof, captainFailureEvidence, captainStdioEvidence, captainPrepareOnlyCommand, probeCaptainPreparation, executeCaptain, workerSessionProof, verifyDeliveredWork, waitForDeliveredWork, waitForLiveWorker, prepareWorkerForWorkNow, postWorkNowDuration, readWorkNowRejection, boundedSmokeOfferTokens, boundedSmokeOfferRate, setWorkerOfferTargetTokens, captainFundingPreflightEvidence, ensureCaptainWorkCycleFunding} from './worker_work_cycle.mjs'
 import {EventEmitter} from 'node:events'
 import {PassThrough} from 'node:stream'
 const workerId = 'worker-browser-123'
@@ -858,4 +858,63 @@ test('work-cycle pricing does not raise already-cheaper offers or accept zero',(
   assert.throws(()=>boundedSmokeOfferRate('0'))
   assert.throws(()=>boundedSmokeOfferRate('1e-5'))
   assert.throws(()=>boundedSmokeOfferRate('0.0000000000000000001'))
+})
+
+test('canonical work cycle automatically replenishes one bounded reserve payout and verifies ledger before spending',()=>{
+ const requiredCreditWei='5120000000000000', price={requiredCreditWei,priceCeilingCredits:1}
+ const probe=(available,extra={})=>({status:2,stdout:JSON.stringify({ok:true,fundable:false,
+  reason:'insufficient_credit_under_cumulative_cap',verdict:'insufficient_credit_under_cumulative_cap',
+  bridgeFundingRequired:false,requiredCreditWei,availableCreditWei:available,
+  bridgeCompletedCreditWei:'3133240000000000000',possibleTopUpCreditWei:'0',...extra})})
+ const funded={status:0,stdout:JSON.stringify({ok:true,status:'funded',topUpCreditWei:'28120000000000000',
+  reservePayoutWei:'33120000000000000',proposalId:4,depositId:'0x'+'1'.repeat(64)})}
+ const sufficient={status:0,stdout:JSON.stringify({...JSON.parse(probe('30120000000000000').stdout),
+  fundable:true,reason:'none',verdict:'existing_credits_sufficient'})}
+ const calls=[], evidence=[]
+ const results=[probe('2000000000000000'),funded,sufficient]
+ const result=ensureCaptainWorkCycleFunding({price,authorizeSigning:true,authorizeSpend:true,
+  run:(_exe,args)=>{calls.push(args);return results.shift()},onEvidence:row=>evidence.push(row)})
+ assert.equal(result.funding.verified,true)
+ assert.equal(result.funding.bridgeFundingRequired,false)
+ assert.equal(result.replenishment.status,'funded')
+ assert.equal(result.replenishment.proposalId,4)
+ assert.deepEqual(calls.map(a=>a[1]),['tools.worker_captain_funding_preflight',
+  'tools.worker_captain_reserve_siphon','tools.worker_captain_funding_preflight'])
+ assert.ok(calls[1].includes('--execute'))
+ assert.equal(evidence[1].replenishment.status,'attempted')
+ assert.equal(result.priceCeilingCredits,1)
+ assert.ok(captainCommand({model:'gemma4:26b',priceCeilingCredits:result.priceCeilingCredits,
+  bridgeFundingRequired:result.funding.bridgeFundingRequired}).args.includes('--no-bridge'))
+ for(const [sequence,expectedCalls] of [
+  [[sufficient],1],
+  [[probe('2000000000000000',{ok:false})],1],
+  [[probe('2000000000000000',{requiredCreditWei:'1'})],1],
+  [[{...probe('2000000000000000'),error:{code:'ETIMEDOUT'}}],1],
+  [[probe('2000000000000000'),{status:2,stdout:'{"ok":false,"reason":"reserve_funding_unavailable"}'}],2],
+  [[probe('2000000000000000'),{...funded,error:{code:'ETIMEDOUT'}}],2],
+  [[probe('2000000000000000'),funded,probe('2000000000000000')],3],
+ ]){
+  let n=0;const result=ensureCaptainWorkCycleFunding({price,authorizeSigning:true,authorizeSpend:true,
+   run:()=>sequence[n++]})
+  assert.equal(n,expectedCalls)
+  assert.equal(result.funding.verified,sequence[0]===sufficient)
+ }
+ assert.throws(()=>ensureCaptainWorkCycleFunding({price,authorizeSigning:true,run:()=>assert.fail('unauthorized subprocess')}))
+})
+
+test('ordinary bridge capacity is used first and uncertain secondary probe never triggers reserve',()=>{
+ const price={requiredCreditWei:'5120000000000000',priceCeilingCredits:1}
+ const base={ok:true,fundable:false,reason:'insufficient_credit_under_cumulative_cap',
+  verdict:'insufficient_credit_under_cumulative_cap',bridgeFundingRequired:false,
+  requiredCreditWei:price.requiredCreditWei,availableCreditWei:'0',bridgeCompletedCreditWei:'0',possibleTopUpCreditWei:'0'}
+ const initial={status:2,stdout:JSON.stringify(base)}
+ const ordinary={status:0,stdout:JSON.stringify({...base,fundable:true,reason:'none',
+  verdict:'bounded_top_up_possible',bridgeFundingRequired:true,possibleTopUpCreditWei:'2000000000000000000'})}
+ for(const next of [ordinary,{...initial,error:{code:'ETIMEDOUT'}}]){
+  let n=0;const result=ensureCaptainWorkCycleFunding({price,authorizeSigning:true,authorizeSpend:true,
+   run:()=>[initial,next][n++]})
+  assert.equal(n,2)
+  assert.equal(result.funding.verified,next===ordinary)
+  assert.equal(result.priceCeilingCredits,next===ordinary?2:1)
+ }
 })

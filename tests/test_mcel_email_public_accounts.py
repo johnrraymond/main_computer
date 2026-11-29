@@ -153,3 +153,40 @@ def test_mailpal_creation_disabled_but_existing_accounts_preserved(root, monkeyp
         p.operation(root,{'action':'create-account','provider':'mailpal','agent_mailbox_consent':True})
     monkeypatch.setattr(g,'operation',lambda *a: {'ok':True,'senders':{'old':{'email':'existing@mailpal.com'}}})
     assert p.operation(root,{'action':'status'})['senders']['old']['email']=='existing@mailpal.com'
+
+
+def test_selected_atomic_read_checks_only_its_own_account(root,monkeypatch):
+    selected=p.slot(root,'atomicmail','testagent')/'job.json'
+    p.save(selected,{'state':'ready','email':'testagent@atomicmail.ai'})
+    unrelated=p.slot(root,'atomicmail','otheragent')/'job.json'
+    p.save(unrelated,{'state':'ready','email':'otheragent@atomicmail.ai'})
+    original=p.read; checked=[]
+    def checked_read(path):
+        checked.append(path)
+        assert path!=unrelated
+        return original(path)
+    monkeypatch.setattr(p,'read',checked_read)
+    monkeypatch.setattr(p,'atomic_inventory',lambda *a:pytest.fail('Selected read scanned entire inventory'))
+    monkeypatch.setattr(p,'_atomic_operation',lambda *a:{'ok':True})
+    assert p.atomic_operation(root,'atomic:testagent',{'action':'list'})=={'ok':True}
+    assert checked==[selected]
+    p.save(selected,{'state':'blocked','email':'testagent@atomicmail.ai'})
+    with pytest.raises(g.GoferError,match='EMAIL_ATOMIC_ACCOUNT_NOT_FOUND'):
+        p.atomic_operation(root,'atomic:testagent',{'action':'list'})
+
+
+def test_mailbox_role_cache_is_account_scoped_and_expires(root,monkeypatch):
+    now=[100.0]; calls=[]
+    monkeypatch.setattr(p,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    def roles(at):
+        calls.append(at.username);return {'inbox':'id-'+at.username}
+    monkeypatch.setattr(p,'mailbox_roles',roles)
+    a=SimpleNamespace(directory=root/'a',username='testagent')
+    b=SimpleNamespace(directory=root/'b',username='otheragent')
+    assert p._list_mailbox_roles(a)=={'inbox':'id-testagent'}
+    assert p._list_mailbox_roles(a)=={'inbox':'id-testagent'}
+    assert p._list_mailbox_roles(b)=={'inbox':'id-otheragent'}
+    assert calls==['testagent','otheragent']
+    now[0]+=61
+    assert p._list_mailbox_roles(a)=={'inbox':'id-testagent'}
+    assert calls==['testagent','otheragent','testagent']

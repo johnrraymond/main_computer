@@ -59,7 +59,10 @@ FILES = (
     'main_computer/mcel_applications_registry.py',
     'tools/fixtures/mcel_semantic_applications_shell/registry.json',
     'deploy/onlyoffice-hardened-nginx.conf', 'deploy/onlyoffice-editor-host.html',
-    'deploy/onlyoffice-editor-host.js', 'docker-compose.onlyoffice.hardened.yml',
+    'deploy/onlyoffice-editor-host.js', 'deploy/onlyoffice-workbook-capabilities.js',
+    'deploy/onlyoffice-workbook-plugin/config.json', 'deploy/onlyoffice-workbook-plugin/index.html',
+    'deploy/onlyoffice-workbook-plugin/probe.js',
+    'docker-compose.onlyoffice.hardened.yml',
     'tools/mcel_onlyoffice_cutover.py', 'tools/mcel_onlyoffice_real_editor_lab.py',
 )
 
@@ -320,6 +323,8 @@ def live(work, report, tag):
     mounts = [(ROOT/'deploy/onlyoffice-hardened-nginx.conf','/etc/nginx/conf.d/default.conf'),
               (ROOT/'deploy/onlyoffice-editor-host.html','/etc/nginx/mc-editor/host.html'),
               (ROOT/'deploy/onlyoffice-editor-host.js','/etc/nginx/mc-editor/host.js'),
+              (ROOT/'deploy/onlyoffice-workbook-capabilities.js','/etc/nginx/mc-editor/workbook-capabilities.js'),
+              (ROOT/'deploy/onlyoffice-workbook-plugin','/etc/nginx/mc-editor/workbook-plugin'),
               (cert,'/etc/nginx/tls/cert.pem'),(key,'/etc/nginx/tls/key.pem')]
     manifest = {'services':{
       'onlyoffice':{'image':'onlyoffice/documentserver:'+tag,'restart':'no','shm_size':'512m',

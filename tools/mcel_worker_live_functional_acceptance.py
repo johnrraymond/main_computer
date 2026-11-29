@@ -69,6 +69,8 @@ def fingerprint() -> str:
                 'tools/worker_browser_acceptance/create_wallet.mjs',
                 'tools/worker_browser_acceptance/native_acceptance.mjs',
                 'tools/worker_browser_acceptance/worker_work_cycle.mjs',
+                'tools/worker_captain_funding_preflight.py',
+                'tools/worker_captain_reserve_siphon.py',
                 'tools/worker_browser_acceptance/worker_wallet_approvals.mjs',
                 'main_computer/web/applications/scripts/wallet.js',
                 'main_computer/web/applications/scripts/worker.js',
@@ -500,7 +502,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--fresh-disposable-wallet', action='store_true',
                         help='Compatibility option: live wallet/MSK gates already use isolated wallets by default')
     parser.add_argument('--authorize-worker-offer', action='store_true')
-    parser.add_argument('--authorize-captain-spend', action='store_true')
+    parser.add_argument('--authorize-captain-spend', action='store_true',
+                        help='Authorize one Testnet work cycle and bounded reserve replenishment if needed')
     parser.add_argument('--authorize-settings-change', action='store_true')
     parser.add_argument('--max-testnet-credits', type=int, default=2)
     parser.add_argument('--report', type=Path, default=DEFAULT_REPORT)
@@ -967,7 +970,7 @@ def main(argv: list[str] | None = None) -> int:
                 'captain_wallet_signing_not_authorized','testnet_hub_identity_unavailable',
                 'testnet_hub_identity_mismatch','captain_msk_authorization_unavailable',
                 'captain_configuration_unavailable','subprocess-timeout',
-                'subprocess-error','subprocess-terminated','invalid-json',
+                'subprocess-error','subprocess-terminated','invalid-json','reserve-postfunding-unverified',
                 'invalid-probe-contract','nonzero-exit','not-fundable')
             allowed_verdicts = ('existing_credits_sufficient','bounded_top_up_possible',
                 'insufficient_credit_under_cumulative_cap','unknown')
@@ -991,6 +994,13 @@ def main(argv: list[str] | None = None) -> int:
                   flush=True)
         elif safe_stage(evidence)=='CAPTAIN_FUNDING_PREFLIGHT':
             print('WORKER_LIVE_CAPTAIN_FUNDING status=missing-or-outdated-evidence',flush=True)
+        reserve = evidence.get('captainReserveReplenishment')
+        if isinstance(reserve, dict):
+            status_value = reserve.get('status')
+            print('WORKER_LIVE_CAPTAIN_RESERVE',
+                  'status=' + (status_value if status_value in ('not-needed','not-attempted','attempted',
+                      'funded','already_funded','unverified') else 'unknown'),
+                  flush=True)
     if args.gate in ('offer-registration','work-cycle') and status != 'PASS':
         moments = evidence.get('offerMoments') if isinstance(evidence,dict) else None
         if isinstance(moments,list):

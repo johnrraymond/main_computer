@@ -1420,6 +1420,8 @@
       let recordScopedRead=false;
       let requestRecordAuthorizationEpoch=recordAuthorizationEpoch;
       let obsoleteRead=()=>false;
+      const readDiscards=[];
+      let readSettled=false;
       try {
         // The same declarative applicability gate governs the generated
         // control and programmatic execute(). This is NOT backend authority.
@@ -1628,9 +1630,14 @@
         const readCommits=[];
         const settlement=intent.risk==="external-read"?Object.freeze({
           sequence:run,
+          isCurrent:()=>!readSettled && !responseObsolete(),
           stageCommit:commit=>{
-            assert(typeof commit==="function","invalid-read-commit");
+            assert(!readSettled && typeof commit==="function","invalid-read-commit");
             readCommits.push(commit);
+          },
+          stageDiscard:discard=>{
+            assert(!readSettled && typeof discard==="function","invalid-read-discard");
+            readDiscards.push(discard);
           }
         }):undefined;
         const value = await port.invoke(request,settlement);
@@ -1639,6 +1646,8 @@
         if (op.resultSchema) checkSchema(op.resultSchema,value,"capability-response");
         // No asynchronous boundary between arbitration and publication.
         for(const commit of readCommits)commit();
+        readSettled=true;
+        readDiscards.length=0;
         // Read response settlement is an external invalidation source; only
         // diagnostic epochs are advanced, not the production scheduler.
         try {global.MCELReactivityShadowOracle?.invalidate?.(root,'async-commit',shadowRevision);}catch (_) {}
@@ -1850,6 +1859,12 @@
         const reason = String(ex?.message || ex).replace(/^MCEL_OPERATIONAL_REFUSED:/,"");
         return receipt(intent, attempted ? "failed" : "refused-before-attempt", reason);
       } finally {
+        // Unaccepted read candidates must release resources even on supersession,
+        // schema rejection, or unmount. Accepted commits own their resources.
+        readSettled=true;
+        for(const discard of readDiscards.splice(0)){
+          try {discard();}catch (_) { /* cleanup must not replace the operation outcome */ }
+        }
         if(notebookReadToken!==null && notebookReadRuns.get(id)?.token===notebookReadToken)
           notebookReadRuns.delete(id);
         // A rejected duplicate never acquired either resource: it must not

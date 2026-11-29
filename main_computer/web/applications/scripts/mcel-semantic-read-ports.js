@@ -133,10 +133,11 @@
     let knownRoots=new Set(), lastListing=null, knownDirectories=new Set([""]), knownEditorFiles=new Set(), knownEditorDirs=new Set([""]);
     let activeRoot=null, rootEpoch=0, readSequence=0, editorListingSequence=0;
     const directoryEvidence=new Map(), currentEntries=new Map(), editorDirectoryEvidence=new Map();
-    const routeableApps=new Set(["code-editor","document","spreadsheet","game-editor"]);
+    const routeableApps=new Set(["code-editor","document","onlyoffice","game-editor"]);
     const navigate=options.navigate || (route=>{
       if(typeof global.location?.assign!=="function")err("navigation-host-unavailable");
-      global.location.assign(route);return true;
+      if(route.startsWith("/applications/onlyoffice?") && global.top && global.top!==global) global.top.location.assign(route);
+      else global.location.assign(route);return true;
     });
     const openedEditors=new Map(), reviewedChanges=new Map(), editorReadEpochs=new Map();
     const busyEditors=new Set(), observedAiderArchives=new Map();
@@ -645,7 +646,7 @@
         case "intent:open-with":{
           const entry=currentEntries.get(a.relativePath);
           if(!entry || !routeableApps.has(entry.suggestedApp))err("suggested-application-not-authorized");
-          const route="/applications/"+entry.suggestedApp;
+          const route="/applications/"+entry.suggestedApp+(entry.suggestedApp==="onlyoffice"?"?"+new URLSearchParams({file_root:a.rootId,file_path:a.relativePath}):"");
           const accepted=navigate(route,{rootId:a.rootId,relativePath:a.relativePath,appId:entry.suggestedApp});
           if(accepted!==true)err("navigation-not-accepted");
           return "Navigation requested: "+route;

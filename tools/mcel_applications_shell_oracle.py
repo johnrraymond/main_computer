@@ -27,10 +27,10 @@ SIZES = [390, 500, 1040, 1440]
 OUTPUT = Path("runtime/reports/mcel-applications-shell-oracle")
 # Accepted original desktop plus SLH promotion. Reject later silent baseline changes.
 PINNED_SOURCE_SHA256 = {
-    'main_computer/web/applications/styles/base.css': '7759475e569721d2a1d996301a0851de515b87b8147f3b6c51a06747ed4236b6',
-    'main_computer/web/applications/scripts/dom-bindings/navigation.js': '5092d3cfb95268c37ab144905af72c66023b456c81c5e4fc85592d864fa55086',
-    'main_computer/web/applications/scripts/desktop-icons.js': '2a8756a85f3f611fd28375e305c93f433598089e6e1ad5714f2436a95dd89643',
-    'main_computer/web/applications.html': 'dc0e457b1a4410f01724d641fe91b566262789883653c6ffca46500c0b28904a',
+    'main_computer/web/applications/styles/base.css': '10937a7777bf17f407127f97db0227c66c098e6afbc28caf20225041c395a22c',
+    'main_computer/web/applications/scripts/dom-bindings/navigation.js': 'ae6bb3dc0bc5a5b0812dcf891aab94f9d0082ca5104ac170c604bae1e1a06c00',
+    'main_computer/web/applications/scripts/desktop-icons.js': 'c4028cdc3101080c7a0d79a0a11c22b7afeba5b37cff9f4aa3e712830332da77',
+    'main_computer/web/applications.html': '29aae0e4678a2f315a41a45b2efe9770d0b4120a36e1885bd910fd22f2b57dcd',
 }
 
 
@@ -438,7 +438,7 @@ def run(*, mode: str = "causal", host_url: str = ORIGIN, screenshot: bool = Fals
                     live_legacy.goto(host_url.rstrip('/') + '/applications?mcel-shell-child=1', wait_until='domcontentloaded', timeout=30000)
                     live_legacy.locator('#desktop-overlay .desktop-icon').first.wait_for(timeout=25000)
                     legacy = capture(live_legacy)
-                    if 'error' in legacy or len(legacy.get('icons', [])) != 21:
+                    if 'error' in legacy or len(legacy.get('icons', [])) != 20:
                         failures.append('hosted-legacy-icon-inventory-invalid')
                     else:
                         # Compare exact identity / SVG / colors, not bounding boxes:

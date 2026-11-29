@@ -66,7 +66,6 @@ class ViewportApplicationsStaticCoreTests(unittest.TestCase):
             "astrometric",
             "calculator",
             "document",
-            "spreadsheet",
             "onlyoffice",
             "task-manager",
             "conductor",
@@ -119,7 +118,7 @@ class ViewportApplicationsStaticCoreTests(unittest.TestCase):
         self.assertIn('class="app-card ready" href="/applications/calculator" data-app="calculator"', APPLICATIONS_INDEX_HTML)
         self.assertNotIn('class="app-card active" href="/applications" data-app="calculator"', APPLICATIONS_INDEX_HTML)
         self.assertIn("Document Editor", APPLICATIONS_INDEX_HTML)
-        self.assertIn("Spreadsheet", APPLICATIONS_INDEX_HTML)
+        self.assertIn("ONLYOFFICE", APPLICATIONS_INDEX_HTML)
         self.assertIn("File Explorer", APPLICATIONS_INDEX_HTML)
         self.assertIn('data-app="file-explorer"', APPLICATIONS_INDEX_HTML)
         self.assertIn('id="file-explorer-app"', APPLICATIONS_INDEX_HTML)
@@ -135,7 +134,7 @@ class ViewportApplicationsStaticCoreTests(unittest.TestCase):
         self.assertIn("/api/applications/file-explorer/search", APPLICATIONS_INDEX_HTML)
         self.assertLess(
             APPLICATIONS_INDEX_HTML.index('data-app="document"'),
-            APPLICATIONS_INDEX_HTML.index('data-app="spreadsheet"'),
+            APPLICATIONS_INDEX_HTML.index('data-app="onlyoffice"'),
         )
         self.assertIn("Task Manager", APPLICATIONS_INDEX_HTML)
         self.assertIn('data-widget-label="Task Overview"', APPLICATIONS_INDEX_HTML)
@@ -312,7 +311,6 @@ class ViewportApplicationsStaticCoreTests(unittest.TestCase):
             "webgl": "/applications/webgl",
             "calculator": "/applications",
             "document": "/applications/document",
-            "spreadsheet": "/applications/spreadsheet",
             "onlyoffice": "/applications/onlyoffice",
             "task-manager": "/applications/task-manager",
             "terminal": "/applications/terminal",
@@ -374,71 +372,9 @@ class ViewportApplicationsStaticCoreTests(unittest.TestCase):
                 self.assertEqual(component_label, attrs.get("data-mc-widget-label"))
 
 
-    def test_spreadsheet_tools_have_canonical_component_hierarchy(self) -> None:
-        expected = [
-            'data-mc-component-id="spreadsheet.root"',
-            'data-mc-component-id="spreadsheet.shell"',
-            'data-mc-component-id="spreadsheet.library.panel"',
-            'data-mc-component-id="spreadsheet.file.toolbar"',
-            'data-mc-component-id="spreadsheet.file.import-xlsx"',
-            'data-mc-component-id="spreadsheet.persist.export-csv"',
-            'data-mc-component-id="spreadsheet.selection.plot"',
-            'data-mc-component-id="spreadsheet.plot.canvas"',
-            'data-mc-component-id="spreadsheet.grid.host"',
-            'data-mc-component-id="spreadsheet.inspector.panel"',
-            'data-mc-component-id="spreadsheet.inspector.run-cell"',
-            'data-mc-component-id="spreadsheet.ai.generate"',
-            'data-mc-component-id="spreadsheet.chat.panel"',
-            'data-chat-console-embed="spreadsheet"',
-            'data-chat-console-title="Chat Console"',
-            'data-mc-feature-id="spreadsheet.feature.files"',
-            'data-mc-feature-id="spreadsheet.feature.xlsx-import"',
-            'data-mc-feature-id="spreadsheet.feature.charting"',
-            'data-mc-feature-id="spreadsheet.feature.code-cells"',
-            'data-mc-feature-id="spreadsheet.feature.ai-range"',
-            'data-mc-feature-id="spreadsheet.feature.chat"',
-            'data-mc-widget-id="spreadsheet.inspector-run-cell"',
-            'data-mc-widget-id="spreadsheet.ai-generate"',
-            'data-mc-source="main_computer/web/applications/apps/spreadsheet.html; main_computer/web/applications/styles/spreadsheet.css"',
-        ]
-        for text in expected:
-            with self.subTest(text=text):
-                self.assertIn(text, APPLICATIONS_INDEX_HTML)
-
-    def test_spreadsheet_filebar_layout_is_compact(self) -> None:
-        expected = [
-            'class="spreadsheet-library spreadsheet-filebar mc-app-pane mc-app-tools"',
-            'aria-label="Spreadsheet file bar"',
-            'data-mc-widget-label="Spreadsheet File Bar"',
-            'class="spreadsheet-filebar-identity"',
-            'class="spreadsheet-filebar-nav"',
-            'aria-label="Spreadsheet command menus"',
-            '<summary role="menuitem">File</summary>',
-            '<summary role="menuitem">Workbooks</summary>',
-            '<summary role="menuitem">Selection</summary>',
-            'class="spreadsheet-file-list spreadsheet-filebar-menu-panel"',
-            "grid-template-columns: minmax(260px, 1fr) auto;",
-            "overflow: visible;",
-            "position: absolute;",
-            "max-height: 260px;",
-            "box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);",
-        ]
-        for text in expected:
-            with self.subTest(text=text):
-                self.assertIn(text, APPLICATIONS_INDEX_HTML)
 
 
-    def test_spreadsheet_embedded_chat_gets_roomier_column(self) -> None:
-        expected = [
-            'class="spreadsheet-chat-thread spreadsheet-embedded-chat-console mc-app-pane mc-app-notebook"',
-            "grid-template-columns: minmax(0, 1fr) clamp(440px, 32vw, 560px);",
-            "grid-template-columns: minmax(128px, 0.28fr) minmax(0, 1fr);",
-            "grid-template-columns: 1fr;",
-            "grid-template-rows: auto minmax(0, 1fr);",
-        ]
-        for text in expected:
-            with self.subTest(text=text):
-                self.assertIn(text, APPLICATIONS_INDEX_HTML)
+
 
 
     def test_chat_console_embeds_use_shared_plugin_renderer(self) -> None:
@@ -460,37 +396,6 @@ class ViewportApplicationsStaticCoreTests(unittest.TestCase):
         self.assertNotIn('data-chat-console-new="javascript"', APPLICATIONS_INDEX_HTML)
 
 
-    def test_spreadsheet_components_have_widget_metadata_layer(self) -> None:
-        spreadsheet_path = (
-            Path(__file__).resolve().parents[1]
-            / "main_computer"
-            / "web"
-            / "applications"
-            / "apps"
-            / "spreadsheet.html"
-        )
-        parser = _ComponentMetadataParser()
-        parser.feed(spreadsheet_path.read_text(encoding="utf-8"))
-        parser.close()
-
-        components = [
-            attrs
-            for attrs in parser.components
-            if str(attrs.get("data-mc-component-id", "")).startswith("spreadsheet.")
-        ]
-        self.assertTrue(components)
-
-        for attrs in components:
-            component_id = str(attrs["data-mc-component-id"])
-            expected_widget_id = "spreadsheet." + component_id.removeprefix("spreadsheet.").replace(".", "-")
-            component_kind = attrs.get("data-mc-component-kind")
-            component_label = attrs.get("data-mc-component-label")
-
-            with self.subTest(component_id=component_id):
-                self.assertEqual(expected_widget_id, attrs.get("data-mc-widget-id"))
-                self.assertEqual(component_kind, attrs.get("data-mc-widget-kind"))
-                self.assertEqual(component_kind, attrs.get("data-mc-widget-class"))
-                self.assertEqual(component_label, attrs.get("data-mc-widget-label"))
 
 
 if __name__ == "__main__":

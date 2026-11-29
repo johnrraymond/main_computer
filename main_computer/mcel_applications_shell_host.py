@@ -29,6 +29,7 @@ SCRIPTS = (
     Path("main_computer/web/applications/scripts/mcel-diagnostic-plugins.js"),
     Path("main_computer/web/applications/scripts/mcel-applications-shell-launcher-diagnostic.js"),
     Path("main_computer/web/applications/scripts/mcel-applications-shell.js"),
+    Path("main_computer/web/applications/scripts/mcel-desktop-activity.js"),
 )
 ROUTE = "/applications/mcel-semantic-shell"
 APP_ID = "semantic-applications-shell"
@@ -52,7 +53,7 @@ PARENTS = {
 # Desktop-only spatial groups. Legacy launcher sources supply labels and an
 # independent visual oracle; MCEL Icon supplies the live SVG geometry.
 DESKTOP_GROUPS = (
-    ("productivity", "Productivity & Communication", ("document", "spreadsheet", "onlyoffice", "email", "calculator")),
+    ("productivity", "Productivity & Communication", ("document", "onlyoffice", "email", "calculator")),
     ("development", "Development", ("code-editor", "terminal", "git-tools", "website-builder", "mcel-lab")),
     ("compute", "AI & Compute", ("chat-console", "ai-control", "worker", "conductor", "wallet")),
     ("creative", "Creative & Games", ("game-editor", "webgl", "astrometric")),
@@ -166,7 +167,7 @@ def legacy_desktop_reference(repo: Path = ROOT) -> dict:
                     r'<a class="app-card[^"]*" href="([^"]+)" data-app="([^"]+)"[^>]*>\s*<strong>(.*?)</strong>\s*<span>(.*?)</span>\s*</a>',html,re.S)]
     if not launcher or len({x["id"] for x in launcher}) != len(launcher):
         raise CandidateHostError("Original application launcher oracle empty or contains duplicate IDs")
-    if len(items) != 21 or len({x["app"] for x in items}) != 21 or len(path_map) != 21:
+    if len(items) != 20 or len({x["app"] for x in items}) != 20 or len(path_map) != 20:
         raise CandidateHostError("Legacy desktop icon oracle incomplete")
     if set(path_map) != {x["app"] for x in items}:
         raise CandidateHostError("Legacy desktop source inventory and SVGs disagree")
@@ -218,12 +219,11 @@ def legacy_desktop_icon_markup(reference: dict, *, launch: bool, grouped: bool =
         raise CandidateHostError("Desktop groups must partition the canonical desktop icon inventory")
     clusters = []
     for slug, title, apps in DESKTOP_GROUPS:
-        # Keep each related run together for wrapping, but no visible group
-        # label or container chrome. The palette and proximity do the work.
+        # Keep canonical icon ordering while allocating spatial territories.
         clusters.append(
             f'<div class="desktop-cluster" data-desktop-group="{slug}"'
             f' role="group" aria-label="{escape(title, quote=True)}">'
-            f'<div class="desktop-cluster-apps">'
+            f'<h2 class="desktop-cluster-title">{escape(title)}</h2><div class="desktop-cluster-apps">'
             + "\n".join(cards_by_id[app] for app in apps)
             + '</div></div>'
         )
@@ -254,10 +254,9 @@ def _runtime_desktop_markup(extensions: list[dict]) -> str:
             f' data-shell-launch="{escape(identifier, quote=True)}"'
             f' data-mcel-destination-id="applications.{escape(identifier, quote=True)}" href="{route}">'
             f'<span class="desktop-glyph" aria-hidden="true">{glyph}</span>'
-            f'<strong>{escape(app["title"])}</strong>'
-            f'<span>{escape(app["description"])}</span></a>'
+            f'<strong>{escape(app["title"])}</strong></a>'
         )
-    return '<div class="desktop-cluster" data-desktop-group="runtime" role="group" aria-label="Additional applications"><div class="desktop-cluster-apps">' + "".join(icons) + '</div></div>'
+    return '<div class="desktop-cluster" data-desktop-group="runtime" role="group" aria-label="Additional applications"><h2 class="desktop-cluster-title">Additional applications</h2><div class="desktop-cluster-apps">' + "".join(icons) + '</div></div>'
 
 
 def _markup(ir: dict, reference: dict, *, extensions: list[dict] | None = None) -> str:
@@ -292,7 +291,18 @@ def _markup(ir: dict, reference: dict, *, extensions: list[dict] | None = None) 
              <div id="mcel-shell-desktop-overlay" class="desktop-overlay desktop-home" aria-label="Desktop application launcher">
              '''
              + legacy_desktop_icon_markup(reference, launch=True, grouped=True).rsplit("</div>", 1)[0]
-             + _runtime_desktop_markup(extensions or []) + "</div>" + "</div></div>"
+             + _runtime_desktop_markup(extensions or []) + """<section class="desktop-activity" id="mcel-desktop-activity" aria-labelledby="desktop-activity-title">
+               <header><h2 id="desktop-activity-title">Activity Center</h2><p id="desktop-activity-summary" aria-live="polite">Checking available activities…</p></header>
+               <div class="desktop-activity-deck"><article class="desktop-activity-card" aria-live="polite" aria-atomic="true">
+                 <p class="desktop-activity-kind" id="desktop-activity-kind"></p><div class="desktop-activity-icon" id="desktop-activity-icon" aria-hidden="true"></div>
+                 <h3 id="desktop-activity-card-title">Welcome to Main Computer</h3><p id="desktop-activity-description">Discover what you can do with your computer.</p>
+                 <a id="desktop-activity-action" class="desktop-activity-action" hidden></a>
+                 <button type="button" id="desktop-activity-confirm" hidden>Keep None</button>
+                 <button type="button" id="desktop-activity-dismiss" hidden>Remind me later</button>
+               </article></div>
+               <nav class="desktop-activity-controls" aria-label="Browse activity cards"><button type="button" id="desktop-activity-prev" aria-label="Previous card">&#8249;</button><span id="desktop-activity-position" aria-live="polite"></span><button type="button" id="desktop-activity-next" aria-label="Next card">&#8250;</button></nav>
+               <button type="button" id="desktop-activity-refresh">Refresh activities</button>
+             </section>""" + "</div>" + "</div></div>"
              + '''<iframe id="mcel-shell-frame" class="mcel-shell-frame" title="MCEL application" referrerpolicy="same-origin"></iframe>''')
         elif name == "status":
             body = "Compiling semantic shell..."
@@ -319,7 +329,7 @@ def render_applications_shell_candidate(
     ir, registry = compile_applications_shell(repo)
     reference = legacy_desktop_reference(repo)
     # Only canonical production opts into runtime launcher additions. The
-    # original 21-icon candidate/oracle remains an independent visual proof.
+    # original 20-icon candidate/oracle remains an independent visual proof.
     extensions = ([entry for entry in _read_registry(repo).get("runtimeApps", [])
                    if entry.get("launcher") is True] if canonical_promoted else [])
     if extensions:

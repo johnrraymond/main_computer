@@ -16,12 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 STUB = '''<script>
 for(const name of ['localStorage','sessionStorage']){const values=new Map();Object.defineProperty(window,name,{value:{getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k),clear:()=>values.clear(),key:i=>[...values.keys()][i]??null,get length(){return values.size;}}});}
-window.aiRequests=[];window.comments=[];
+window.aiRequests=[];window.comments=[];window.programs={};
 window.fetch=async(url,opts={})=>{
   const p=String(url).split('?')[0],a=JSON.parse(opts.body||'{}');let d={ok:true};
   if(p.endsWith('/onlyoffice/files'))d.files=[{path:'Probe.xlsx',bytes:128}];
   else if(p.endsWith('/onlyoffice/status'))Object.assign(d,{server_probe:{ok:true},public_url:'https://onlyoffice.main-computer.localhost:18086'});
   else if(p.endsWith('/onlyoffice/config'))Object.assign(d,{hardened_editor_origin:true,public_url:'https://onlyoffice.main-computer.localhost:18086',config:{document:{key:'probe',title:a.path}}});
+  else if(p.endsWith('/onlyoffice/program')){let current=programs[a.path]||{revision:'',thread:'',cells:{}};if(a.document){if(a.revision!==current.revision)return {ok:false,status:400,json:async()=>({ok:false,error:'PROGRAM_REVISION_CONFLICT'})};current=programs[a.path]={...a.document,revision:String(Date.now())};}d.document=current;}
   else if(p.endsWith('/ai/capacity'))Object.assign(d,{available_now:true,busy:false,active_run_count:0,max_local_concurrency:1});
   else if(p.endsWith('/cell/evaluate')){aiRequests.push(a);d.output_cell={id:'mock-model-output-'+aiRequests.length,type:'output',source_cell_id:a.cell.id,status:'ok',parts:[{kind:'markdown',content:'`=SUM(A1:A10)`'}]};}
   else if(p.endsWith('/activity/snapshot'))d.events=[];

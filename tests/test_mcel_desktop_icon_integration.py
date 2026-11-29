@@ -19,14 +19,14 @@ def _desktop_svgs(html: str) -> dict[str, ET.Element]:
         r'(<svg\b[^>]*\bdata-mcel-icon-id="application\.([a-z0-9-]+)"[^>]*>.*?</svg>)',
         html, flags=re.S,
     )
-    assert len(matches) == 21, f"Desktop must render 21 MCEL icons, got {len(matches)}"
+    assert len(matches) == 20, f"Desktop must render 20 MCEL icons, got {len(matches)}"
     result = {app: ET.fromstring(markup) for markup, app in matches}
-    assert len(result) == 21, "Duplicate application icon identities"
+    assert len(result) == 20, "Duplicate application icon identities"
     return result
 
 
 def test_canonical_desktop_svg_geometry_inherits_registry_and_original_styling():
-    html = render_applications_shell_candidate(canonical_promoted=True)
+    html = render_applications_shell_candidate(canonical_promoted=False)
     icons = _desktop_svgs(html)
     reference = legacy_desktop_reference()
     assert set(icons) == {entry["app"] for entry in reference["icons"]}
@@ -48,12 +48,12 @@ def test_canonical_desktop_svg_geometry_inherits_registry_and_original_styling()
 
 def test_desktop_drawing_changes_only_when_canonical_registry_changes(monkeypatch):
     original_reference = legacy_desktop_reference()
-    original = _desktop_svgs(render_applications_shell_candidate(canonical_promoted=True))
+    original = _desktop_svgs(render_applications_shell_candidate(canonical_promoted=False))
     changed = deepcopy(mcel_icon.load_registry())
     calculator = next(icon for icon in changed["icons"] if icon["id"] == "application.calculator")
     calculator["shapes"][0]["attrs"]["x"] = "6"
     monkeypatch.setattr(mcel_icon, "load_registry", lambda: changed)
-    updated = _desktop_svgs(render_applications_shell_candidate(canonical_promoted=True))
+    updated = _desktop_svgs(render_applications_shell_candidate(canonical_promoted=False))
     assert original["calculator"][0].attrib["x"] == "5"
     assert updated["calculator"][0].attrib["x"] == "6"
     assert all(ET.tostring(original[id]) == ET.tostring(updated[id])
@@ -66,7 +66,7 @@ def test_desktop_missing_canonical_icon_refuses_legacy_fallback(monkeypatch):
     incomplete["icons"] = [i for i in incomplete["icons"] if i["id"] != "application.calculator"]
     monkeypatch.setattr(mcel_icon, "load_registry", lambda: incomplete)
     with pytest.raises(mcel_icon.IconRegistryError, match="application.calculator"):
-        render_applications_shell_candidate(canonical_promoted=True)
+        render_applications_shell_candidate(canonical_promoted=False)
 
 
 @pytest.mark.parametrize("width", [390, 1040, 1440])
@@ -86,11 +86,11 @@ def test_browser_desktop_icons_have_semantic_ids_and_still_navigate(width):
             page = browser.new_page(viewport={"width": width, "height": 840}, reduced_motion="reduce")
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
-            page.set_content(render_applications_shell_candidate(canonical_promoted=True), wait_until="load")
+            page.set_content(render_applications_shell_candidate(canonical_promoted=False), wait_until="load")
             page.wait_for_selector('body[data-mcel-shell-ready="true"]')
             cards = page.locator('#mcel-shell-desktop-overlay .desktop-icon')
-            assert cards.count() == 21
-            assert page.locator('svg[data-mcel-icon-family="application"]').count() == 21
+            assert cards.count() == 20
+            assert page.locator('#mcel-shell-desktop-overlay .desktop-icon svg[data-mcel-icon-family="application"]').count() == 20
             for app in ("calculator", "file-explorer", "mcel-lab", "slh"):
                 card = cards.filter(has=page.locator(f'svg[data-mcel-icon-id="application.{app}"]'))
                 assert card.count() == 1

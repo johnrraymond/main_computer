@@ -133,7 +133,7 @@ def test_message_id_cannot_be_a_route(value):
 
 
 def fake_handler():
-    h=SimpleNamespace(server=SimpleNamespace(debug_root=ROOT,mc_gateway_verifier=object()),headers={
+    h=SimpleNamespace(server=SimpleNamespace(debug_root=ROOT,mc_gateway_verifier=object(),signal=Mock()),headers={
         'Host':'127.0.0.1:8765','Origin':'http://127.0.0.1:8765','Content-Type':'application/json','Content-Length':'20','Sec-Fetch-Site':'same-origin'},
         _read_json=Mock(return_value={'action':'status'}),_send_json=Mock())
     return h
@@ -235,3 +235,25 @@ def test_legacy_email_surface_retired():
     assert 'mc-mail-' not in (WEB/'apps/email.html').read_text()
     assert 'fetch(' not in (WEB/'scripts/email.js').read_text()
     assert 'grid-template-columns' not in (WEB/'styles/email.css').read_text()
+
+
+def test_only_successful_authenticated_poll_is_quiet(monkeypatch):
+    monkeypatch.setattr(route,'enabled',lambda:True)
+    h=fake_handler();h.mc_email_owner='owner';h._read_json.return_value={'action':'read-poll','job':'j'}
+    op=Mock(return_value={'ok':True,'done':False,'errors':{}})
+    monkeypatch.setattr(route.mcel_email_read_jobs,'operation',op)
+    route.handle_email(h)
+    assert h._email_quiet_poll is True
+    h.server.signal.assert_not_called()
+    op.return_value={'ok':True,'done':True,'errors':{'provider':'EMAIL_READ_TIMEOUT'}}
+    route.handle_email(h)
+    assert h._email_quiet_poll is False
+    op.side_effect=g.GoferError('EMAIL_READ_JOB_EXPIRED')
+    route.handle_email(h)
+    assert h._email_quiet_poll is False
+    assert h._send_json.call_args.args[1]==503
+    op.side_effect=None;op.return_value={'ok':True,'done':False,'errors':{}}
+    h._read_json.return_value={'action':'read-start','request':{'action':'status'}}
+    route.handle_email(h)
+    assert h._email_quiet_poll is False
+    h.server.signal.assert_called_once_with('http-request',method='POST',path='/api/applications/email',email_classified=True)

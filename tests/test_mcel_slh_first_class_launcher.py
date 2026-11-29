@@ -35,7 +35,7 @@ def test_slh_is_one_canonical_launcher_app_and_inherits_system_presentation():
     assert policy['profiles'] == registry['presentation']['system']
     assert set(policy['profiles']) == {'theme', 'form', 'chrome'}
     _, compiled = compile_applications_shell(ROOT)
-    assert len(compiled['apps']) == len(registry['apps']) == 22
+    assert len(compiled['apps']) == len(registry['apps']) == 21
     assert [a['id'] for a in compiled['apps']].count('slh') == 1
     original = legacy_desktop_reference(ROOT)
     assert [app['app'] for app in original['icons']].count('slh') == 1

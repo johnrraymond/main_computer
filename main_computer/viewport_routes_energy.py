@@ -878,6 +878,7 @@ class ViewportEnergyRoutesMixin:
                               if text(settings.get("mcelHubChoice"), selected_network).lower() in
                               {"none", "mainnet", "testnet", "test", "dev", "slh"}
                               else selected_network),
+            "mcelHubChoiceConfigured": boolish(settings.get("mcelHubChoiceConfigured"), False),
             "managedSLHUrl": text(settings.get("managedSLHUrl"), ""),
             "managedSLHDeviceId": text(settings.get("managedSLHDeviceId"), ""),
             "managedSLHFingerprint": text(settings.get("managedSLHFingerprint"), ""),
@@ -993,6 +994,10 @@ class ViewportEnergyRoutesMixin:
                 cleaned = self._sanitize_worker_settings(cleaned)
             else:
                 cleaned = incoming
+            if "mcelHubChoice" in allowed_changes:
+                cleaned["mcelHubChoiceConfigured"] = True
+            elif not allowed_changes:
+                cleaned["mcelHubChoiceConfigured"] = bool(self._load_worker_settings().get("mcelHubChoiceConfigured"))
             path = self._worker_settings_path()
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
@@ -1042,6 +1047,7 @@ class ViewportEnergyRoutesMixin:
                 "schema": "mcel.worker.observation.v1",
                 "destinations": choices,
                 "hubChoice": str(settings.get("mcelHubChoice") or selected),
+                "hubChoiceConfigured": bool(settings.get("mcelHubChoiceConfigured")),
                 "destination": {
                     "selectedNetwork": selected,
                     "connectionStatus": str(session.get("connection_status") or "unverified"),

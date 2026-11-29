@@ -27,7 +27,7 @@ REGISTRY = ROOT / "main_computer/web/applications/icons/mcel-icons.v1.json"
 def test_registry_is_complete_and_semantic():
     icons = load_registry()["icons"]
     assert len(icons) == 108
-    assert len(icon_ids(family="application")) == 22
+    assert len(icon_ids(family="application")) == 21
     assert len(icon_ids(family="frober")) == 14
     assert set(icon["family"] for icon in icons) == ICON_FAMILIES
     assert len({i["id"] for i in icons}) == len(icons)

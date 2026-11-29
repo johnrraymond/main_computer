@@ -23,31 +23,13 @@
           decodeHints: ["document", "page", "library", "editor", "pagination", "export", "save", "ai"]
         },
         {
-          app: "spreadsheet",
-          id: "spreadsheet-domain",
-          label: "Spreadsheet",
-          rootId: "spreadsheet-app",
-          rootSelector: "#spreadsheet-app",
-          riskLevel: "medium",
-          expectedRegions: ["workbook-shell", "grid", "formula-bar", "chart-panel", "import-export"],
-          expectedFeeds: ["formula-result", "validation", "status"],
-          expectedFields: ["cell", "formula", "sheet-name", "range"],
-          safeActions: ["select", "sort", "filter", "format", "recalculate", "chart"],
-          riskyActions: [
-            {family: "spreadsheet.import-file", role: "import-file", risk: "remote-mutation", policy: "no-submit", terms: ["import", "xlsx", "csv", "upload"]},
-            {family: "spreadsheet.export-file", role: "export-file", risk: "remote-mutation", policy: "no-submit", terms: ["export", "download"]},
-            {family: "spreadsheet.formula-runtime", role: "formula-runtime", risk: "command-execution", policy: "no-command-execution", terms: ["runtime", "script", "macro", "execute", "custom function"]}
-          ],
-          decodeHints: ["spreadsheet", "workbook", "sheet", "cell", "formula", "chart", "csv", "xlsx"]
-        },
-        {
           app: "onlyoffice",
           id: "onlyoffice-domain",
           label: "ONLYOFFICE",
-          rootId: "onlyoffice-app",
-          rootSelector: "#onlyoffice-app",
+          rootId: "mcel-onlyoffice-root",
+          rootSelector: "#mcel-onlyoffice-root",
           riskLevel: "medium",
-          expectedRegions: ["document-server-frame", "open-panel", "status", "connector"],
+          expectedRegions: ["header", "library", "editor", "advanced", "activity"],
           expectedFeeds: ["server-status", "document-status", "load-report"],
           expectedFields: ["document-url", "title", "mode"],
           safeActions: ["open", "preview", "refresh-status"],

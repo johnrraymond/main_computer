@@ -247,7 +247,7 @@ class ViewportFileExplorerTests(unittest.TestCase):
         self.assertEqual(markdown["category"], "text")
         self.assertEqual(markdown["suggested_app"], "document")
         self.assertEqual(csv_entry["category"], "spreadsheet")
-        self.assertEqual(csv_entry["suggested_app"], "spreadsheet")
+        self.assertEqual(csv_entry["suggested_app"], "onlyoffice")
         self.assertEqual(game_dir["category"], "game")
         self.assertEqual(game_dir["suggested_app"], "game-editor")
 

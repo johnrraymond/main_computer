@@ -28,3 +28,8 @@ body.mcel-onlyoffice-page{overflow:hidden}
 .mcel-onlyoffice-layout output[data-state]{max-height:60px;overflow:auto;padding:4px 6px}
 .mcel-onlyoffice-layout h2{font-size:1rem;margin:0 0 6px}
 #mcel-onlyoffice-root .mcel-onlyoffice-layout #onlyoffice-status{display:block;overflow-wrap:anywhere}
+.mcel-oo-programs{flex:0 1 auto;min-height:0;max-height:60%;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:4px}
+.mcel-oo-programs h3,.mcel-oo-programs p{margin:0;font-size:.85rem}
+.mcel-oo-programs textarea,.mcel-oo-programs select{width:100%;box-sizing:border-box;min-width:0}
+.mcel-oo-programs [data-oo-buttons]{display:flex;flex-wrap:wrap;gap:4px}
+.mcel-oo-programs pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;margin:0}

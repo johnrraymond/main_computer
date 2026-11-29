@@ -1,0 +1,18 @@
+{
+  "name": "Main Computer Workbook Capability",
+  "guid": "asc.{B1E4D5A2-58AB-4ABF-9DAA-34C827E8C711}",
+  "version": "1.0.0",
+  "baseUrl": "",
+  "variations": [{
+    "description": "Main Computer native workbook capability transport",
+    "url": "index.html",
+    "isViewer": true,
+    "EditorsSupport": ["cell"],
+    "isSystem": true,
+    "isVisual": false,
+    "type": "system",
+    "initDataType": "none",
+    "initData": "",
+    "buttons": []
+  }]
+}

@@ -44,11 +44,11 @@
   if (catalog?.schema !== "mcel.applications-shell.registry.v1" || !Array.isArray(catalog.apps))
     return refuse("registry-contract-invalid");
   const allowed = new Map();
-  function childHref(app) {
+  function childHref(app, task = null, useLocation = true) {
     const target = new URL(app.route, location.origin === "null" ? "http://127.0.0.1" : location.origin);
     // Deep links (task-manager tabs, website-builder sites) stay in the native
     // child when the parent is initially opened at that exact canonical path.
-    if (routeFaithful && !routePreview &&
+    if (useLocation && routeFaithful && !routePreview &&
         (location.pathname === app.route || location.pathname.startsWith(app.route + "/"))) {
       target.pathname = location.pathname;
       if (app.id === "browser") {
@@ -63,6 +63,7 @@
         }
       }
     }
+    if (task) target.searchParams.set("mcel-task", task);
     target.searchParams.set(childOnlyKey, "1");
     return target.pathname + target.search;
   }
@@ -98,15 +99,17 @@
       ...extra,
     }}));
   }
-  function candidateHref(id) {
+  function candidateHref(id, task = null) {
     if (routeFaithful) {
       const target = new URL(allowed.get(id).route, location.origin === "null" ? "http://127.0.0.1" : location.origin);
       if (routePreview) target.searchParams.set("mcel-shell-preview", "1");
+      if (task) target.searchParams.set("mcel-task", task);
       return target.pathname + target.search;
     }
     const target = new URL(location.href);
     target.search = "";
     if (id !== "desktop") target.searchParams.set("app", id);
+    if (task) target.searchParams.set("mcel-task", task);
     return target.pathname + target.search;
   }
   // Read the live desktop's canonical order. Its five icon clusters are
@@ -160,10 +163,17 @@
     });
     entries.append(a); buttons.set(app.id, a);
   }
-  function select(id, push) {
+  const taskAllowed = (id, task) => (id === "email" && task === "add-account") ||
+    (id === "worker" && task === "hub-choice");
+  function select(id, push, task = null) {
     const app = allowed.get(id);
-    if (!app) return false;
-    if (active !== id) {
+    if (!app || (task !== null && !taskAllowed(id, task))) return false;
+    if (!push) {
+      const requested = new URLSearchParams(location.search).get("mcel-task");
+      task = taskAllowed(id, requested) ? requested : null;
+    }
+    const changed = active !== id;
+    if (changed) {
       active = id;
       for (const [slug, link] of buttons) {
         if (slug === id) link.setAttribute("aria-current", "page");
@@ -173,7 +183,7 @@
       mount.dataset.mode = app.mount;
       if (app.mount !== "overview") {
         frame.title = app.title + " (canonical application)";
-        frame.src = childHref(app); // Explicit native child, never shell recursion
+        frame.src = childHref(app, task, !push); // Explicit native child, never shell recursion
       } else {
         frame.removeAttribute("src");
       }
@@ -185,14 +195,15 @@
       traceLauncher("application-selected", {mount:app.mount});
     }
     // Browser Back/Forward can change a deep link within the same app.
-    if (!push && active === id && app.mount !== "overview") {
-      const desired = childHref(app);
+    if ((!push || task) && app.mount !== "overview") {
+      const desired = childHref(app, task, !push);
       if (frame.getAttribute("src") !== desired) {
         frame.src = desired;
       }
     }
-    if (push && location.pathname + location.search !== candidateHref(id))
-      history.pushState({mcelShellApp: id}, "", candidateHref(id));
+    if (push && location.pathname + location.search !== candidateHref(id, task))
+      history.pushState({mcelShellApp: id}, "", candidateHref(id, task));
+    if (changed) root.dispatchEvent(new CustomEvent("mcel-shell-selection", {detail:{appId:id}}));
     if (push) closeLauncher(false);
     else panel.dataset.open = "false";
     return true;

@@ -4,7 +4,6 @@
 import {chromium, expect} from '@playwright/test'
 import {existsSync, readFileSync, mkdirSync, writeFileSync} from 'node:fs'
 import {dirname,join} from 'node:path'
-import {spawnSync} from 'node:child_process'
 import {ensureDisposableMetaMaskUnlocked} from './metamask_cached_unlock.mjs'
 import {inspectMetaMaskActiveUrl, requireVerifiedMetaMaskUrl, waitForVerifiedMetaMaskPreconnect} from './metamask_active_url.mjs'
 import {clickMcelConfirmed} from './mcel_live_confirmations.mjs'
@@ -26,7 +25,7 @@ import {waitForFreshOfferRequest,waitForFreshOfferResponse,createOfferSyncTracke
 import {sellerPolicyReceipt,readSellerPolicyReceipt,writeSellerPolicyReceipt,clearSellerPolicyReceipt,
   sellerPolicyMatches,enforceSellerPolicy} from './worker_offer_policy_recovery.mjs'
 import {priceOfWorkerOffer, waitForLiveWorker, waitForDeliveredWork,
-  readWorkerLiveStatus, executeCaptainWithPriceRetry, captainFundingPreflightEvidence,
+  readWorkerLiveStatus, executeCaptainWithPriceRetry, ensureCaptainWorkCycleFunding,
   boundedSmokeOfferRate} from './worker_work_cycle.mjs'
 import {classifyRequesterPolicyRead} from './requester_policy_read.mjs'
 import {ORIGIN,authenticateContext,revokeContext} from './secure_functional_auth.mjs'
@@ -879,16 +878,15 @@ async function testMarketplace(page,context,extensionId){
     // ledger preflight must not leave an unnecessary runtime work override.
     proof.stage='CAPTAIN_FUNDING_PREFLIGHT'
     if(!auth('WALLET') || !auth('SPEND'))throw Error('CAPTAIN_WALLET_SIGNING_AUTH_REQUIRED')
-    const preflight=spawnSync(process.env.MC_WORKER_TEST_PYTHON||'python',[
-      '-m','tools.worker_captain_funding_preflight','--required-credit-wei',price.requiredCreditWei,
-      '--ceiling-credits',String(price.priceCeilingCredits),
-      '--authorize-captain-wallet-signing'],
-      {cwd:process.env.MC_WORKER_TEST_ROOT,encoding:'utf8',timeout:30000,maxBuffer:65536})
-    const funding=captainFundingPreflightEvidence({
-      status:preflight.status,signal:preflight.signal,error:preflight.error,
-      stdout:preflight.stdout,stderr:preflight.stderr,
-      expectedRequiredWei:price.requiredCreditWei})
+    const {funding,replenishment,priceCeilingCredits}=ensureCaptainWorkCycleFunding({
+      python:process.env.MC_WORKER_TEST_PYTHON||'python',cwd:process.env.MC_WORKER_TEST_ROOT,
+      price,authorizeSigning:auth('WALLET'),authorizeSpend:auth('SPEND'),
+      onEvidence:({funding,replenishment})=>{
+        proof.captainFundingPreflight=funding
+        proof.captainReserveReplenishment=replenishment
+      }})
     proof.captainFundingPreflight=funding
+    proof.captainReserveReplenishment=replenishment
     if(!funding.verified)throw Error('CAPTAIN_FUNDING_PREFLIGHT_NOT_VERIFIED')
     // Mark cleanup necessary before sending the effect: a server may apply
     // the override before the browser sees its confirmation.
@@ -908,7 +906,7 @@ async function testMarketplace(page,context,extensionId){
     const receipt=await executeCaptainWithPriceRetry({
       python:process.env.MC_WORKER_TEST_PYTHON||'python',cwd:process.env.MC_WORKER_TEST_ROOT,
       model:String(saved.models||'').split(',')[0].trim(),
-      priceCeilingCredits:price.priceCeilingCredits,
+      priceCeilingCredits,
       bridgeFundingRequired:funding.bridgeFundingRequired,
     })
     if(receipt.state!=='completed')throw Error('Testnet Captain request did not complete')

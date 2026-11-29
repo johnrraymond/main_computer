@@ -124,9 +124,8 @@ class ViewportApplicationsStaticChatTests(unittest.TestCase):
             self.assertNotIn("chat-console-open-vars-spreadsheet", chat_console_html)
             self.assertIn("/api/applications/chat-console/shared-variables/export", APPLICATIONS_INDEX_HTML)
             self.assertIn("exportChatConsoleVariablesToSpreadsheet", APPLICATIONS_INDEX_HTML)
-            self.assertIn("chat_vars", APPLICATIONS_INDEX_HTML)
-            self.assertIn("/api/applications/spreadsheet/import-chat-variables", APPLICATIONS_INDEX_HTML)
-            self.assertIn("spreadsheetMaybeImportChatVariablesFromUrl", APPLICATIONS_INDEX_HTML)
+            from main_computer.mcel_onlyoffice_application import render_onlyoffice_page
+            self.assertIn("import-chat-variables", render_onlyoffice_page())
             self.assertIn("chat-console-cell-input", APPLICATIONS_INDEX_HTML)
             self.assertIn("chat-console-cell-output chat-console-output-indent", APPLICATIONS_INDEX_HTML)
             self.assertIn(".chat-console-cell-output.chat-console-output-indent", APPLICATIONS_INDEX_HTML)
@@ -257,34 +256,12 @@ class ViewportApplicationsStaticChatTests(unittest.TestCase):
         self.assertIn("chatConsoleLegacyCalculatorNotebook", APPLICATIONS_INDEX_HTML)
 
 
-    def test_spreadsheet_imports_embedded_chat_console_hooks(self) -> None:
-        self.assertIn('data-app="spreadsheet"', APPLICATIONS_INDEX_HTML)
-        self.assertIn('id="spreadsheet-chat-thread-panel"', APPLICATIONS_INDEX_HTML)
-        self.assertIn('id="spreadsheet-embedded-chat-notebook"', APPLICATIONS_INDEX_HTML)
-        self.assertIn('data-chat-thread-list', APPLICATIONS_INDEX_HTML)
-        self.assertNotIn('data-chat-console-new="javascript"', APPLICATIONS_INDEX_HTML)
-        self.assertIn("spreadsheetInitChatThreadIntegration", APPLICATIONS_INDEX_HTML)
-        self.assertIn("spreadsheetMountChatThreadController", APPLICATIONS_INDEX_HTML)
-        self.assertIn("window.chatConsoleMountSpreadsheetEmbedded(panel", APPLICATIONS_INDEX_HTML)
-        self.assertIn("getLinkedThreadId: spreadsheetGetWorkbookChatThreadId", APPLICATIONS_INDEX_HTML)
-        self.assertIn("setLinkedThreadId(threadId, threadValue, context = {})", APPLICATIONS_INDEX_HTML)
-        self.assertIn("chatConsoleMountEmbedded", APPLICATIONS_INDEX_HTML)
-        self.assertIn("chatConsoleMountSpreadsheetEmbedded", APPLICATIONS_INDEX_HTML)
-        self.assertIn("window.MainComputerChatConsole", APPLICATIONS_INDEX_HTML)
-        self.assertIn('host.dataset.chatConsoleActiveApp = config.activeApp;', APPLICATIONS_INDEX_HTML)
-        self.assertIn("spreadsheetImportChatCodeSnippetFromChatConsole", APPLICATIONS_INDEX_HTML)
-        self.assertIn("Import to selected cell", APPLICATIONS_INDEX_HTML)
-        self.assertIn("spreadsheetRenderChatImportHistory", APPLICATIONS_INDEX_HTML)
-        self.assertIn("restored original chat import", APPLICATIONS_INDEX_HTML.lower())
 
 
     def test_chat_console_embedded_mount_contract_is_additive(self) -> None:
         self.assertIn("window.chatConsoleMountEmbedded = chatConsoleMountEmbedded;", APPLICATIONS_INDEX_HTML)
-        self.assertIn("window.chatConsoleMountSpreadsheetEmbedded = chatConsoleMountSpreadsheetEmbedded;", APPLICATIONS_INDEX_HTML)
         self.assertIn("mountEmbedded: chatConsoleMountEmbedded", APPLICATIONS_INDEX_HTML)
-        self.assertIn("mountSpreadsheetEmbedded: chatConsoleMountSpreadsheetEmbedded", APPLICATIONS_INDEX_HTML)
         self.assertIn("function chatConsoleMountEmbedded(root, options = {})", APPLICATIONS_INDEX_HTML)
-        self.assertIn("function chatConsoleMountSpreadsheetEmbedded(root, options = {})", APPLICATIONS_INDEX_HTML)
         self.assertIn("targetKind = String(options.targetKind", APPLICATIONS_INDEX_HTML)
         self.assertIn("targetId = String(options.targetId", APPLICATIONS_INDEX_HTML)
         self.assertIn("showThreadRail", APPLICATIONS_INDEX_HTML)

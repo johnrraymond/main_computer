@@ -18,10 +18,56 @@ from main_computer.viewport_state import *  # noqa: F401,F403
 class ViewportOnlyOfficeRoutesMixin:
     """Storage-service routes for the standalone ONLYOFFICE application.
 
-    The existing Spreadsheet app keeps its JSON/RevoGrid workflow.  These routes
-    are deliberately .xlsx-native because ONLYOFFICE owns workbook visuals and
-    saves edited XLSX bytes back through the callback URL.
+    ONLYOFFICE owns native XLSX editing and durable persistence.
     """
+
+    def _onlyoffice_program_path(self, workbook: Path) -> Path:
+        from main_computer.onlyoffice_programs import program_path
+        return program_path(self._onlyoffice_root(), workbook)
+
+    def _handle_onlyoffice_program(self) -> None:
+        try:
+            from main_computer.onlyoffice_programs import LOCK, read_program, update_program
+            body = self._read_json()
+            workbook = self._onlyoffice_safe_path(body['path'])
+            path = self._onlyoffice_program_path(workbook)
+            with LOCK:
+                current = (update_program(path, body.get('revision'), body['document'], self._onlyoffice_atomic_write)
+                           if 'document' in body else read_program(path))
+            self._send_json({'ok': True, 'document': current})
+        except Exception as exc:
+            self._send_json({'ok': False, 'error': str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+    def _handle_onlyoffice_import_chat_variables(self) -> None:
+        try:
+            from main_computer.onlyoffice_programs import LOCK, variables_xlsx, validate_program
+            body = self._read_json()
+            blob_id = str(body.get('blob_id') or '')
+            blob = json.loads(self._chat_console_shared_variables_path(blob_id).read_text(encoding='utf-8'))
+            if blob.get('kind') != 'chat-console-shared-variables':
+                raise ValueError('Invalid shared variable blob')
+            variables = self._chat_console_clean_shared_variables(blob.get('variables'))
+            source = blob.get('source') or {}
+            thread = str(source.get('thread_id') or source.get('active_thread_id') or '')
+            data = variables_xlsx(variables)
+            # Each invocation creates a fresh native workbook; no overwrite.
+            import uuid
+            name = 'Chat variables-' + uuid.uuid4().hex[:16] + '.xlsx'
+            with LOCK:
+                path = self._onlyoffice_safe_path(name, must_exist=False)
+                if path.exists():
+                    raise ValueError('Workbook already exists')
+                value = validate_program({'thread': thread, 'cells': {}})
+                meta = self._onlyoffice_program_path(path)
+                self._onlyoffice_atomic_write(path, data)
+                try:
+                    self._onlyoffice_atomic_write(meta, json.dumps(value).encode('utf-8'))
+                except Exception:
+                    path.unlink(missing_ok=True)
+                    raise
+            self._send_json({'ok': True, **self._onlyoffice_file_payload(path)})
+        except Exception as exc:
+            self._send_json({'ok': False, 'error': str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     def _handle_onlyoffice_files(self) -> None:
         try:
@@ -51,11 +97,44 @@ class ViewportOnlyOfficeRoutesMixin:
             self.server.signal("api-onlyoffice-error", route="status", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
+    def _handle_onlyoffice_import_file(self) -> None:
+        """Explicit File Manager handoff. Outside files are imported as copies."""
+        try:
+            from main_computer.onlyoffice_interop import native_import, FORMATS, MAX_XLSX
+            from main_computer.onlyoffice_programs import LOCK
+            import uuid
+            body = self._read_json()
+            if set(body) != {'root_id', 'relative_path'} or not all(isinstance(v, str) for v in body.values()):
+                raise ValueError('INVALID_FILE_HANDOFF')
+            source = self._file_explorer_resolve(body['root_id'], body['relative_path'], must_exist=True)
+            suffix = source.suffix.lower()
+            if not source.is_file() or suffix not in FORMATS:
+                raise ValueError('UNSUPPORTED_SPREADSHEET_FILE')
+            if suffix == '.xlsx' and source.is_relative_to(self._onlyoffice_root()):
+                path = self._onlyoffice_safe_path(self._onlyoffice_relative_path(source))
+                disposition = 'managed'
+            else:
+                with source.open('rb') as handle:
+                    data = handle.read(MAX_XLSX + 1)
+                data = native_import(self, data, suffix)
+                stem = re.sub(r'[^A-Za-z0-9._ -]+', '-', source.stem).strip(' .-_')[:70] or 'Workbook'
+                with LOCK:
+                    path = self._onlyoffice_safe_path(stem + '-import-' + uuid.uuid4().hex[:16] + '.xlsx', must_exist=False)
+                    if path.exists(): raise ValueError('IMPORT_NAME_COLLISION')
+                    self._onlyoffice_atomic_write(path, data)
+                disposition = 'copy'
+            self._send_json({'ok': True, 'disposition': disposition, **self._onlyoffice_file_payload(path)})
+        except Exception as exc:
+            self._send_json({'ok': False, 'error': str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
     def _handle_onlyoffice_upload(self) -> None:
         try:
             body = self._read_json()
             raw_name = str(body.get("path") or body.get("name") or "").strip()
-            path = self._onlyoffice_safe_path(raw_name, must_exist=False)
+            from main_computer.onlyoffice_interop import FORMATS, native_import
+            suffix = Path(raw_name).suffix.lower()
+            if suffix not in FORMATS: raise ValueError('UNSUPPORTED_SPREADSHEET_FILE')
+            path = self._onlyoffice_safe_path(str(Path(raw_name).with_suffix('.xlsx')).replace('\\', '/'), must_exist=False)
             from main_computer.hardened_ingress import enabled as hardened_candidate
             if hardened_candidate() and path.exists():
                 raise ValueError('OVERWRITE_REQUIRES_EXPLICIT_SESSION_RECOVERY')
@@ -70,9 +149,12 @@ class ViewportOnlyOfficeRoutesMixin:
                 data = base64.b64decode(encoded, validate=True)
             except binascii.Error as exc:
                 raise ValueError("content_base64 is not valid base64.") from exc
-            if not self._onlyoffice_looks_like_xlsx(data):
-                raise ValueError("ONLYOFFICE uploads must be valid .xlsx zip packages.")
-            self._onlyoffice_atomic_write(path, data)
+            data = native_import(self, data, suffix)
+            from main_computer.onlyoffice_programs import LOCK
+            with LOCK:
+                if hardened_candidate() and path.exists():
+                    raise ValueError('OVERWRITE_REQUIRES_EXPLICIT_SESSION_RECOVERY')
+                self._onlyoffice_atomic_write(path, data)
             self.server.signal("api-onlyoffice-upload", path=path.name, bytes=len(data))
             self._send_json({"ok": True, **self._onlyoffice_file_payload(path)})
         except Exception as exc:
@@ -85,12 +167,14 @@ class ViewportOnlyOfficeRoutesMixin:
             raw_path = str(body.get("path") or "Book.xlsx")
             path = self._onlyoffice_safe_path(raw_path, must_exist=False)
             from main_computer.hardened_ingress import enabled as hardened_candidate
-            if hardened_candidate() and path.exists():
-                raise ValueError('OVERWRITE_REQUIRES_EXPLICIT_SESSION_RECOVERY')
-            if path.exists() and not self._coerce_bool(body.get("overwrite"), default=False):
-                raise ValueError("ONLYOFFICE workbook already exists.")
-            data = self._onlyoffice_blank_xlsx()
-            self._onlyoffice_atomic_write(path, data)
+            from main_computer.onlyoffice_programs import LOCK
+            with LOCK:
+                if hardened_candidate() and path.exists():
+                    raise ValueError('OVERWRITE_REQUIRES_EXPLICIT_SESSION_RECOVERY')
+                if path.exists() and not self._coerce_bool(body.get("overwrite"), default=False):
+                    raise ValueError("ONLYOFFICE workbook already exists.")
+                data = self._onlyoffice_blank_xlsx()
+                self._onlyoffice_atomic_write(path, data)
             self.server.signal("api-onlyoffice-create", path=path.name, bytes=len(data))
             self._send_json({"ok": True, **self._onlyoffice_file_payload(path)})
         except Exception as exc:
@@ -204,6 +288,12 @@ class ViewportOnlyOfficeRoutesMixin:
                     },
                 },
             }
+            if hardened_candidate():
+                # OO01A: fixed first-party plugin; include its registration in the signed payload.
+                config["editorConfig"]["plugins"] = {
+                    "autostart": ["asc.{B1E4D5A2-58AB-4ABF-9DAA-34C827E8C711}"],
+                    "pluginsData": [f"{public_url}/sdkjs-plugins/mc-workbook-probe/config.json"],
+                }
             self._onlyoffice_attach_token(config)
             status = self._onlyoffice_status_payload(probe=False)
             browser_public_url_candidates = status.get("browser_public_url_candidates", self._onlyoffice_browser_public_url_candidates())
@@ -231,7 +321,20 @@ class ViewportOnlyOfficeRoutesMixin:
 
     def _handle_onlyoffice_file_get(self) -> None:
         try:
-            query = parse_qs(urlsplit(self.path).query)
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            if 'conversion' in query:
+                from main_computer.onlyoffice_interop import read_conversion_source
+                data = read_conversion_source(self, query['conversion'][0]) if set(query) == {'conversion'} and len(query['conversion']) == 1 else None
+                if data is None:
+                    self._send_json({'ok': False, 'error': 'DOCUMENT_ACCESS_DENIED'}, status=HTTPStatus.FORBIDDEN)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header('Content-Type', 'application/vnd.ms-excel')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             raw_path = str(query.get("path", [""])[0] or "")
             path = self._onlyoffice_safe_path(raw_path)
             from main_computer.hardened_ingress import enabled as hardened_candidate
@@ -627,19 +730,8 @@ class ViewportOnlyOfficeRoutesMixin:
         return "[Content_Types].xml" in names and "xl/workbook.xml" in names
 
     def _onlyoffice_blank_xlsx(self) -> bytes:
-        workbook = {
-            "version": 1,
-            "active_sheet": "Sheet1",
-            "sheets": {
-                "Sheet1": {
-                    "rows": 50,
-                    "cols": 26,
-                    "cells": {},
-                }
-            },
-            "metadata": {},
-        }
-        return self._spreadsheet_xlsx_export_workbook(workbook)
+        from main_computer.onlyoffice_interop import literal_xlsx
+        return literal_xlsx([])
 
     def _onlyoffice_jwt_enabled(self) -> bool:
         return bool(getattr(self.server.config, "onlyoffice_jwt_enabled", True))

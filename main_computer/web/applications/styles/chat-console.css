@@ -1314,7 +1314,7 @@ body.mcel-chat-page #chat-console-app > .chat-console-shell {
 }
 body.mcel-chat-page .chat-console-thread-layout {
   min-width:0;min-height:0;height:100%;overflow:hidden;
-  grid-template-columns:clamp(180px,23%,300px) minmax(0,1fr);
+  grid-template-columns:224px minmax(0,1fr);
   grid-template-rows:minmax(0,1fr);align-items:stretch;
 }
 body.mcel-chat-page .chat-thread-rail,

@@ -114,7 +114,7 @@ def incumbent_html(repo:Path)->str:
     script=script.replace(needle,needle+' return Promise.reject(new Error("isolated offline fallback"));',1)
     parts=(bindings,state,script)
     if any('</script' in p.lower() for p in parts):raise RuntimeError('Inline script terminator in incumbent asset')
-    header='''<script>var routeableApps=new Set(["code-editor","document","spreadsheet","game-editor"]);
+    header='''<script>var routeableApps=new Set(["code-editor","document","onlyoffice","game-editor"]);
     function setActiveApp(app){window.__fmNavigated=app;}
     function escapeHtml(v){return String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}</script>'''
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body>'+markup+header+

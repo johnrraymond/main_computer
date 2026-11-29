@@ -51,7 +51,7 @@ def test_native_child_chrome_is_not_a_two_row_grid():
     assert "grid-template-rows:minmax(0,1fr)!important" in child_style.group(1)
 
 
-@pytest.mark.parametrize("app", ["worker", "terminal", "wallet", "spreadsheet"])
+@pytest.mark.parametrize("app", ["worker", "terminal", "wallet"])
 @pytest.mark.parametrize("width,height", [(1272, 800), (680, 740), (390, 800)])
 def test_native_child_main_stage_has_viewport_height_in_chromium(app, width, height):
     from playwright.sync_api import sync_playwright

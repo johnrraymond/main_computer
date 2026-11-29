@@ -9,6 +9,8 @@ from main_computer.mcel_applications_shell_host import (
     DESKTOP_GROUPS,
     compile_applications_shell,
     render_applications_shell_candidate,
+    _read_registry,
+    ROOT,
 )
 
 
@@ -50,11 +52,11 @@ def test_compact_launcher_follows_desktop_dom_and_preserves_navigation(width, pr
                     overflows:document.documentElement.scrollWidth > window.innerWidth + 1,
                 };
             }""")
-            assert result["desktop"] == _desktop_order()
+            assert result["desktop"] == _desktop_order() + ([a["id"] for a in _read_registry(ROOT).get("runtimeApps", []) if a.get("launcher") is True] if promoted else [])
             assert result["rail"] == ["desktop", *result["desktop"]]
-            assert len(result["rail"]) == 22
+            assert len(result["rail"]) == len(result["desktop"]) + 1
             assert result["hrefs"] == ["/applications" if app == "desktop" else f"/applications/{app}" for app in result["rail"]]
-            assert result["icons"] == [1] * 22
+            assert result["icons"] == [1] * len(result["rail"])
             assert max(result["heights"]) <= 42
             assert not result["overflows"]
             # Verify that reordering did not decouple selection and its canonical destination.

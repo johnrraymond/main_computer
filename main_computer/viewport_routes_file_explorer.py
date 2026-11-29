@@ -241,12 +241,12 @@ class ViewportFileExplorerRoutesMixin:
     def _file_explorer_category(self, path: Path, relative_path: str, kind: str) -> tuple[str, str | None]:
         normalized = relative_path.replace("\\", "/").lower()
         suffix = path.suffix.lower()
+        if kind == "file" and suffix in {".csv", ".tsv", ".xlsx", ".xls"}:
+            return "spreadsheet", "onlyoffice"
         if kind == "directory" and any(part in normalized.split("/") for part in {"game_projects", "assets", "scripts", "data", "builds"}):
             return "game", "game-editor"
         if path.name == "project.json" or any(marker in f"/{normalized}/" for marker in {"/game_projects/", "/assets/", "/scripts/", "/data/", "/builds/"}):
             return "game", "game-editor"
-        if suffix in {".csv", ".tsv", ".xlsx", ".xls"}:
-            return "spreadsheet", "spreadsheet"
         if suffix in {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp3", ".wav", ".ogg", ".glb", ".gltf", ".obj"}:
             return "asset", "game-editor"
         if suffix in {".txt", ".md", ".rst", ".log"}:

@@ -163,7 +163,7 @@ def finalize_replacement(report):
     report['production_promotion']=False
 
 
-def run_replacement(docker,root,work,native,report,*,repeats=1):
+def run_replacement(docker,root,work,native,report,*,repeats=1,builder=None,measure=True):
     report.update(replacement_gate='INCOMPLETE',replacement_cases=[],replacement_measurement_gate='NOT_RUN',
                   replacement_unverified=dict(UNVERIFIED_REQUIREMENTS),service_builds=[],service_regressions=[],service_cases=[],service_idle=[],production_promotion=False)
     if report.get('bend_version')!='bend 2.0.40':raise RuntimeError('pinned native effect ABI requires Bend 2.0.40')
@@ -174,17 +174,24 @@ def run_replacement(docker,root,work,native,report,*,repeats=1):
     report['replacement_resource_policy']={'server':list(RESOURCE_ARGS),'default_pids_limit':256,'stream_capacity_pids_limit':768,'network':'none; probe shares only disposable server network namespace'}
     base=docker.call('inspect','--format','{{.Config.Image}}',native).stdout.strip()
     if not base:raise RuntimeError('missing toolchain image')
-    candidate=build_replacement(docker,work,base,sources,report)
+    candidate=(builder or build_replacement)(docker,work,base,sources,report)
     report['replacement_candidate_scope']='SOURCE_PINNED_PARITY_CANDIDATE_NOT_DEPLOYABLE'
+    if not candidate:
+        report['replacement_build_gate']='BUILD_FAILED'
+        report['replacement_measurement_gate']='NOT_RUN_BUILD_FAILED'
+        detail=next((r.get('detail') for r in reversed(report['service_builds']) if r.get('detail')), 'native candidate unavailable')
+        report['error']='Native candidate build failed: '+detail
+        print('SEH_REPLACEMENT BUILD_FAILED; functional probes skipped',flush=True)
+        return
+    report['replacement_build_gate']='PASS'
     reference=f'py3-bend2-seh-reference:{docker.token}'
     source='\n'.join((DIRECTORY/p).read_text(encoding='utf-8') for p in (*PROBE_FILES,'seh_replacement_probe.py'))
-    if candidate:
-        try:report['replacement_image_contract']=image_contract(docker,candidate)
-        except Exception as exc:report['replacement_image_contract']={'status':'FAIL','detail':str(exc)}
+    try:report['replacement_image_contract']=image_contract(docker,candidate)
+    except Exception as exc:report['replacement_image_contract']={'status':'FAIL','detail':str(exc)}
     for case,limit in cases:
         row={'name':case,'limit':limit};report['replacement_cases'].append(row)
         row['reference']=case_run(docker,reference,reference,source,case,limit,'reference')
-        row['candidate']=case_run(docker,reference,candidate,source,case,limit,'candidate') if candidate else {'status':'FAIL','detail':'native build failed'}
+        row['candidate']=case_run(docker,reference,candidate,source,case,limit,'candidate')
         row['status']=classify(row)
         print(f"SEH_REPLACEMENT {case} {row['status']}",flush=True)
     reg=next(r for r in report['replacement_cases'] if r['name']=='regression')
@@ -192,7 +199,9 @@ def run_replacement(docker,root,work,native,report,*,repeats=1):
         report['service_regressions'].append({'variant':name,'status':'VERIFIED' if (reg['reference']['status']=='PASS' if mode=='reference' else reg['status']=='VERIFIED') else 'FAIL'})
     # Do not let a failed functional probe suppress the remaining functional
     # tests. Performance measurements require core regression correctness.
-    if candidate and reg['status']=='VERIFIED':
+    if not measure:
+        report['replacement_measurement_gate']='NOT_RUN_BY_DESIGN'
+    if measure and candidate and reg['status']=='VERIFIED':
         run_matrix(docker,reference,{'python':reference,NAME:candidate},source,report,repeats)
         summary=summarize(report,repeats);report['service_summary']=summary
         report['performance_targets']=assess(summary,POLICY)

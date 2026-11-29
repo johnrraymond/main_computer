@@ -63,13 +63,6 @@ class HarnessComputer:
     def chat(self, prompt: str) -> ChatResponse:
         time.sleep(0.25)
         content = f"HARNESS RESPONSE: {prompt}"
-        if "spreadsheet import snippet" in prompt.lower():
-            content = (
-                "HARNESS RESPONSE: spreadsheet import snippet\n\n"
-                "```javascript\n"
-                "return 42;\n"
-                "```"
-            )
         return ChatResponse(
             content=content,
             provider=self.provider.name,
@@ -158,7 +151,6 @@ class WidgetHarness:
                 self._check_energy_page(page, expect, base_url)
                 self._check_revision_page(page, expect, base_url)
                 self._check_applications_document_library(page, expect, base_url)
-                self._check_applications_spreadsheet_chat_console(page, expect, base_url)
                 self._check_applications_game_editor(page, expect, base_url)
             except PlaywrightError as exc:
                 self._record("playwright-runtime", False, str(exc))
@@ -351,50 +343,6 @@ class WidgetHarness:
         page.screenshot(path=str(self.output_dir / "applications_document_library.png"), full_page=False)
         page.screenshot(path=str(self.output_dir / "applications_document_draft_safety.png"), full_page=False)
 
-    def _check_applications_spreadsheet_chat_console(self, page: Any, expect: Any, base_url: str) -> None:
-        page.goto(f"{base_url}/applications/spreadsheet", wait_until="domcontentloaded")
-        page.evaluate("() => localStorage.clear()")
-        page.reload(wait_until="domcontentloaded")
-
-        expect(page.locator("#spreadsheet-app")).to_be_visible()
-        expect(page.locator("#spreadsheet-chat-thread-panel")).to_be_visible()
-        expect(page.locator("#spreadsheet-embedded-chat-notebook")).to_be_visible()
-        expect(page.locator("#spreadsheet-chat-thread-active-title")).to_contain_text("Spreadsheet Chat")
-        expect(page.locator("#spreadsheet-embedded-chat-notebook textarea").nth(0)).to_be_visible()
-        self._record("applications-spreadsheet-embedded-chat-loads", True)
-        self._record("applications-spreadsheet-embedded-chat-links-thread", True)
-
-        page.locator("#spreadsheet-embedded-chat-notebook [data-chat-console-insert='ai']").first.click()
-        page.locator("#spreadsheet-embedded-chat-notebook .chat-cell").last().locator("[data-chat-cell-tab='javascript']").click()
-        expect(page.locator("#spreadsheet-embedded-chat-notebook .chat-cell-javascript textarea").nth(0)).to_be_visible()
-        self._record("applications-spreadsheet-embedded-chat-adds-tabbed-js-cell", True)
-
-        ai_cell = page.locator("#spreadsheet-embedded-chat-notebook .chat-cell-ai").nth(0)
-        ai_cell.locator("textarea").fill("spreadsheet import snippet")
-        ai_cell.get_by_role("button", name="Run").click()
-        expect(page.locator("#spreadsheet-embedded-chat-notebook")).to_contain_text("return 42;")
-        expect(page.locator("#spreadsheet-embedded-chat-notebook")).to_contain_text("Import to selected cell")
-        self._record("applications-spreadsheet-embedded-chat-renders-importable-snippet", True)
-
-        page.evaluate(
-            """() => {
-                if (typeof setSpreadsheetSelection !== "function") {
-                    throw new Error("spreadsheet selection API is not available");
-                }
-                setSpreadsheetSelection("B2");
-            }"""
-        )
-        expect(page.locator("#spreadsheet-selection-status")).to_contain_text("selection: B2")
-        page.get_by_role("button", name="Import to selected cell").click()
-        expect(page.locator("#spreadsheet-selected-cell")).to_contain_text("B2")
-        expect(page.locator("#spreadsheet-cell-type")).to_have_value("javascript")
-        expect(page.locator("#spreadsheet-cell-source")).to_have_value("return 42;")
-        expect(page.locator("#spreadsheet-import-history")).to_contain_text("Import History")
-        expect(page.locator("#spreadsheet-save-state")).to_contain_text("dirty - disk save needed")
-        self._record("applications-spreadsheet-chat-imports-snippet-to-selected-cell", True)
-        self._record("applications-spreadsheet-chat-import-records-history", True)
-
-        page.screenshot(path=str(self.output_dir / "applications_spreadsheet_chat_console.png"), full_page=False)
 
     def _check_applications_game_editor(self, page: Any, expect: Any, base_url: str) -> None:
         project_path = Path.cwd() / "game_projects" / "webgl-demo" / "project.json"

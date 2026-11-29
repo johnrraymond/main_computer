@@ -1,6 +1,4 @@
-/* Canonical desktop only. Keep the five semantic color groups, but let
- * their icons form compact, unboxed runs without labels or filler columns.
- * Legacy desktop source, navigation and SVG artwork remain unchanged. */
+/* Canonical desktop: semantic application territories around an activity deck. */
 #mcel-shell-desktop-overlay.desktop-overlay.desktop-home {
   display: block;
   padding: 18px 20px 22px;
@@ -10,14 +8,13 @@
 }
 #mcel-shell-desktop-overlay .desktop-caption { display: none; }
 #mcel-shell-desktop-overlay .desktop-clusters {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 22px 26px;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(270px,1.1fr) minmax(0,1fr);
+  grid-template-areas: "productivity activity development" "compute activity creative" "compute activity system";
+  grid-template-rows: minmax(min-content,1fr) minmax(min-content,.65fr) minmax(min-content,.65fr);
+  gap: 14px;
   width: 100%;
-  max-width: 1700px;
+  min-height: 100%;
   margin: 0;
 }
 #mcel-shell-desktop-overlay .desktop-cluster {
@@ -25,13 +22,11 @@
   --cluster-bright: #aaf3c6;
   --cluster-ink: #06170e;
   --cluster-rgb: 70, 212, 142;
-  flex: 0 1 auto;
-  width: max-content;
-  max-width: 100%;
   min-width: 0;
-  padding: 0;
-  border: none;
-  background: none;
+  padding: 14px;
+  border: 1px solid rgba(var(--cluster-rgb), .22);
+  border-radius: 10px;
+  background: rgba(var(--cluster-rgb), .035);
   box-shadow: none;
 }
 #mcel-shell-desktop-overlay .desktop-cluster[data-desktop-group="productivity"] {
@@ -65,13 +60,12 @@
   --cluster-rgb: 105, 186, 255;
 }
 #mcel-shell-desktop-overlay .desktop-cluster-apps {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  align-items: flex-start;
-  gap: 10px;
-  width: max-content;
-  max-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,76px),1fr));
+  justify-items: center;
+  align-items: start;
+  gap: 8px;
+  width: 100%;
 }
 /* Fixed footprint: the icons never expand into leftover row space. */
 #mcel-shell-desktop-overlay .desktop-cluster .desktop-icon {
@@ -91,7 +85,7 @@
   left: auto;
   top: auto;
   box-sizing: border-box;
-  width: 100px;
+  width: 100%;
   min-width: 0;
   max-width: 100px;
   min-height: 88px;
@@ -132,9 +126,52 @@
   outline-offset: 1px;
   box-shadow: none;
 }
-@media (max-width: 480px) {
-  #mcel-shell-desktop-overlay.desktop-overlay.desktop-home {
-    padding: 12px 10px 18px;
-  }
-  #mcel-shell-desktop-overlay .desktop-clusters { gap: 18px 16px; }
+
+#mcel-shell-desktop-overlay .desktop-cluster-title {
+  margin: 0 0 12px; color: var(--cluster-accent);
+  font: 700 11px/1.4 Arial,sans-serif; text-transform: uppercase; letter-spacing: .11em;
+}
+#mcel-shell-desktop-overlay [data-desktop-group="productivity"] {grid-area: productivity}
+#mcel-shell-desktop-overlay [data-desktop-group="development"] {grid-area: development}
+#mcel-shell-desktop-overlay [data-desktop-group="compute"] {grid-area: compute}
+#mcel-shell-desktop-overlay [data-desktop-group="creative"] {grid-area: creative}
+#mcel-shell-desktop-overlay [data-desktop-group="system"] {grid-area: system}
+#mcel-shell-desktop-overlay .desktop-clusters:has([data-desktop-group="runtime"]) {
+  grid-template-areas: "productivity activity development" "compute activity creative" "compute activity system" "runtime activity system";
+  grid-template-rows: minmax(min-content,1fr) minmax(min-content,.65fr) minmax(min-content,.65fr) auto;
+}
+#mcel-shell-desktop-overlay [data-desktop-group="runtime"] {grid-area: runtime; --cluster-accent:#83bcf0; --cluster-bright:#b6e0ff; --cluster-ink:#071a2d; --cluster-rgb:105,186,255;}
+.desktop-activity {
+  grid-area: activity; min-width: 0; display:flex; flex-direction:column; align-items:center;
+  justify-content:center; gap: 16px; padding: clamp(12px,2vw,26px); border:1px solid #655638;
+  border-radius:12px; background:radial-gradient(ellipse at 50% 35%,#18231a,#090d0a 75%);
+  text-align:center; color:var(--mcel-ink);
+}
+.desktop-activity header h2 { margin:0; color:var(--mcel-gold); font-size:13px; text-transform:uppercase; letter-spacing:.15em; }
+.desktop-activity header p {margin:6px 0 0; color:var(--mcel-muted); font-size:12px;}
+.desktop-activity-deck {position:relative; isolation:isolate; width:100%; max-width:390px; padding:10px 0 0;}
+.desktop-activity-deck::before,.desktop-activity-deck::after {content:"";position:absolute;z-index:-1;border:1px solid #75613a;border-radius:12px;background:#141b15;inset:0 14px 12px;}
+.desktop-activity-deck::after {inset:5px 7px 6px;background:#182019;}
+.desktop-activity-card {min-height:320px;display:flex;flex-direction:column;align-items:center;gap:12px;justify-content:center;padding:20px 14px;border:1px solid #b59a59;border-radius:12px;background:#101a13;box-shadow:0 12px 30px #0008;overflow-wrap:anywhere;}
+.desktop-activity-card h3 {margin:0;font-size:clamp(18px,1.8vw,25px);line-height:1.2;}
+.desktop-activity-card p {margin:0;color:#bdc9bd;max-width:32ch;}
+.desktop-activity-card .desktop-activity-kind {text-transform:uppercase;letter-spacing:.12em;font-size:10px;color:var(--mcel-gold);}
+.desktop-activity-icon {width:56px;height:56px;display:grid;place-items:center;border:1px solid #75613a;border-radius:50%;color:var(--mcel-gold);background:#c7a45b12;}
+.desktop-activity-icon svg {width:32px;height:32px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+.desktop-activity .desktop-activity-action {width:100%;padding:10px;background:#d7b96d;color:#181b11;font-weight:700;border-radius:6px;}
+.desktop-activity button {color:var(--mcel-muted);background:transparent;border:1px solid transparent;border-radius:6px;padding:5px 9px;}
+.desktop-activity button:hover:not(:disabled),.desktop-activity button:focus-visible,.desktop-activity a:focus-visible {outline:1px solid var(--mcel-gold);color:var(--mcel-gold);}
+.desktop-activity a.desktop-activity-action:focus-visible {color:#181b11;outline-offset:3px;}
+.desktop-activity-controls {width:100%;max-width:390px;display:flex;align-items:center;justify-content:space-between;color:var(--mcel-muted);font-size:12px;}
+.desktop-activity-controls button {width:38px;height:34px;border-color:#655638;color:var(--mcel-gold);font-size:24px;line-height:1;}
+.desktop-activity button:disabled {opacity:.35;cursor:default;}
+.desktop-activity [hidden] {display:none!important;}
+@media(max-width:950px) {
+  #mcel-shell-desktop-overlay .desktop-clusters {grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"activity activity" "productivity development" "compute creative" "compute system";grid-template-rows:auto auto auto 1fr;}
+  #mcel-shell-desktop-overlay .desktop-clusters:has([data-desktop-group="runtime"]) {grid-template-areas:"activity activity" "productivity development" "compute creative" "compute system" "runtime runtime";grid-template-rows:auto;}
+}
+@media(max-width:540px) {
+  #mcel-shell-desktop-overlay.desktop-overlay.desktop-home {padding:10px;}
+  #mcel-shell-desktop-overlay .desktop-clusters,#mcel-shell-desktop-overlay .desktop-clusters:has([data-desktop-group="runtime"]) {display:flex;flex-direction:column;gap:12px;}
+  #mcel-shell-desktop-overlay .desktop-activity {order:-1;}
 }

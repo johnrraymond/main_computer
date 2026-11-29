@@ -38,12 +38,13 @@ def browser():
 
 STUB='''<script>
 for(const name of ['localStorage','sessionStorage']){const values=new Map();Object.defineProperty(window,name,{value:{getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k),clear:()=>values.clear(),key:i=>[...values.keys()][i]??null,get length(){return values.size;}}});}
-window.calls=[];window.books=[{path:'Probe.xlsx',bytes:12},{path:'Book.xlsx',bytes:12},{path:'Book2.xlsx',bytes:12}];window.badConfig=false;window.saveError=0;
+window.programs={};window.calls=[];window.books=[{path:'Probe.xlsx',bytes:12},{path:'Book.xlsx',bytes:12},{path:'Book2.xlsx',bytes:12}];window.badConfig=false;window.saveError=0;
 window.fetch=async(url,opts)=>{const a=JSON.parse(opts.body||'{}');calls.push([url,a]);let d={ok:true};
 if(url.endsWith('/files'))d.files=books;
 else if(url.endsWith('/status'))Object.assign(d,{server_probe:{ok:true},public_url:'https://onlyoffice.main-computer.localhost:18086'});
 else if(url.endsWith('/config'))Object.assign(d,{hardened_editor_origin:!badConfig,public_url:'https://onlyoffice.main-computer.localhost:18086',config:{document:{key:'shared'}}});
 else if(url.endsWith('/create')||url.endsWith('/upload')){if(books.some(b=>b.path.toLowerCase()===a.path.toLowerCase()))return {ok:false,status:400,json:async()=>({ok:false,error:'OVERWRITE_REQUIRES_EXPLICIT_SESSION_RECOVERY'})};books.push({path:a.path,bytes:15});d.path=a.path;}
+else if(url.endsWith('/program')){let current=programs[a.path]||{revision:'',thread:'',cells:{}};if(a.document){if(a.revision!==current.revision)return {ok:false,status:400,json:async()=>({ok:false,error:'PROGRAM_REVISION_CONFLICT'})};current=programs[a.path]={...a.document,revision:String(Date.now())};}d.document=current;}
 else if(url.endsWith('/force-save'))d.command_response={error:saveError};
 else throw Error('Unexpected endpoint '+url);
 return {ok:true,json:async()=>d};};
@@ -179,4 +180,32 @@ def test_bridge_rejects_nonisolated_origins(browser):
           {hardened_editor_origin:true,public_url:'https://onlyoffice.main-computer.localhost:18086/path'},
           {hardened_editor_origin:true,public_url:'https://user@onlyoffice.main-computer.localhost:18086'}
         ].every(data=>{try{McelOnlyOfficePort.mountEditor(host,data);return false;}catch(e){return host.children.length===0;}})}""")
+    finally:page.close()
+
+
+def test_native_program_workflow_with_fixture_editor(browser):
+    """Real MCEL UI, actual isolated JS worker; only DocsAPI and storage mocked."""
+    page=browser.new_page(viewport={'width':1400,'height':900})
+    try:
+        html=render_onlyoffice_page(ROOT).replace('</head>',STUB+'</head>')
+        html=html.replace('McelOnlyOfficePort.create(()=>workspace?.host,()=>workspace?.picker.files[0],{onStatus:', '''McelOnlyOfficePort.create(()=>workspace?.host,()=>workspace?.picker.files[0],{mount:(host,data)=>{const f=document.createElement('iframe');f.srcdoc='<p>Fixture editor</p>';host.append(f);const cells={A1:{cell:'A1',value:5,formula:''},B1:{cell:'B1',value:'',formula:''},B2:{cell:'B2',value:'',formula:''}};window.fixtureCells=cells;const value=(ref)=>cells[ref]||{cell:ref,value:'',formula:''};return {ready:Promise.resolve(),destroy:()=>f.remove(),workbook:async(op,a)=>{if(op==='getSelection')return {sheet:'Sheet1',range:'B1'};if(op==='getWorkbookSnapshot')return {sheets:[{sheet:'Sheet1',range:'A1:B2',cells:Object.values(cells)}]};if(op==='getCell'||op==='getRange')return {sheet:a.sheet,range:a.range,cells:[value(a.range)]};if(op==='applyWrites'){for(const w of [...(a.guards||[]),...a.writes]){const old=value(w.cell);if(old.value!==w.expected.value||old.formula!==w.expected.formula)throw Error('STALE_CELL');}for(const w of a.writes)cells[w.cell]={cell:w.cell,value:w.value,formula:''};return {applied:a.writes.length};}throw Error('Unexpected workbook command '+op);}};},onStatus:''')
+        page.set_content(html,wait_until='domcontentloaded')
+        page.wait_for_function("window.__mcelWorkbench?.app.readState('state:server-status')?.startsWith('Document Server reachable')")
+        page.get_by_role('button',name='Probe.xlsx',exact=True).click()
+        page.wait_for_function("window.__mcelWorkbench.app.readState('state:active-workbook')==='Probe.xlsx'")
+        page.get_by_role('button',name='Advanced',exact=True).click()
+        page.wait_for_function("programs['Probe.xlsx']?.thread && document.querySelector('.mcel-oo-programs').dataset.ooBusy==='false'")
+        def click(action):
+            page.locator(f'[data-oo-action="{action}"]').click();page.wait_for_function("document.querySelector('.mcel-oo-programs').dataset.ooBusy==='false'")
+        click('load');assert 'Sheet1!B1' in page.locator('[data-oo-target]').inner_text()
+        page.locator('[data-oo-source]').fill('sheet.write("B2",sheet.getNumber("A1")*2); return 12;')
+        click('save');assert page.evaluate("programs['Probe.xlsx'].cells['[\"Sheet1\",\"B1\"]'].source").endswith('return 12;')
+        click('run');assert page.evaluate('fixtureCells.B2.value')==''
+        assert '"value": 10' in page.locator('[data-oo-preview]').inner_text(), page.locator('[data-oo-output]').inner_text()
+        click('approve');assert page.evaluate('fixtureCells.B2.value')==10 and page.evaluate('fixtureCells.B1.value')==12
+        click('ai');assert page.evaluate("chatConsoleState.cells.some(c=>c.type==='ai'&&c.source.includes('Selection:')&&c.source.includes('B1'))")
+        page.evaluate('''()=>{const el=renderChatConsoleSnippet({id:'out'},{id:'part'},{id:'snippet',language:'javascript',content:'return 9;',suggested_target_cell_types:['javascript']});el.id='fixture-snippet';document.querySelector('#onlyoffice-advanced-chat-panel').append(el);}''')
+        page.locator('#fixture-snippet').get_by_role('button',name='Import to selected cell').click()
+        page.wait_for_function("programs['Probe.xlsx'].cells['[\"Sheet1\",\"B1\"]'].source==='return 9;' && document.querySelector('.mcel-oo-programs').dataset.ooBusy==='false'")
+        assert page.evaluate("programs['Probe.xlsx'].cells['[\"Sheet1\",\"B1\"]'].history[0].snippet")=='snippet'
     finally:page.close()

@@ -25,7 +25,12 @@ from urllib.parse import urlencode
 from urllib.request import (Request, build_opener, HTTPRedirectHandler,
                             HTTPCookieProcessor, ProxyHandler)
 
+from contextvars import copy_context
+from main_computer import mcel_email_profile as prof
 from main_computer.auth_bootstrap import _private_folder, _protect, _replace_private, _load_json, state_directory, _write_new_private, _acquire_windows_proof_lock
+
+_protect = prof.timed('security.acl')(_protect)
+_private_folder = prof.timed('security.private_folder')(_private_folder)
 
 # Exact image digest recorded by the successful Gofer laboratory runs.
 IMAGE = 'ghcr.io/cristianadrielbraun/gofer@sha256:f41e11775c427d4740073d6c9bc7ad9f91ebdb3c01bec18fee915ebb72462d3f'
@@ -37,6 +42,61 @@ FOLDERS = {'inbox', 'sent', 'drafts', 'trash', 'spam', 'starred', 'all'}
 
 class GoferError(RuntimeError):
     pass
+
+
+class GoferDockerError(GoferError):
+    """Safe diagnostics; never retain Docker stdout, stderr, argv or env."""
+    def __init__(self, code, operation, reason, returncode=None):
+        super().__init__(code)
+        self.operation = operation
+        self.reason = reason
+        self.returncode = returncode
+
+    def diagnostic(self):
+        return {'operation': self.operation, 'reason': self.reason,
+                'returncode': self.returncode}
+
+
+def _docker_operation(args):
+    # Do not report arbitrary arguments: exec and run may contain secrets.
+    if len(args) >= 2 and (args[0], args[1]) in {
+        ('image', 'inspect'), ('container', 'inspect'), ('volume', 'inspect'),
+        ('volume', 'create'), ('image', 'ls'), ('container', 'ls'),
+    }:
+        return args[0] + ' ' + args[1]
+    return args[0] if args and args[0] in {
+        'version', 'info', 'pull', 'run', 'exec', 'update', 'rename',
+        'start', 'stop', 'restart', 'logs', 'build',
+    } else 'other'
+
+
+def _docker_failure(stderr):
+    value = (stderr or '').lower()
+    # Windows named-pipe and Linux socket failures are not missing images.
+    if any(x in value for x in ('cannot connect to the docker daemon',
+            'error during connect', 'error during connection', 'docker daemon is not running',
+            'failed to connect to the docker daemon', 'dockerdesktoplinuxengine',
+            'docker_engine', 'connection refused', 'docker daemon is not responding')):
+        return 'ENGINE_CONNECTION_FAILED'
+    if any(x in value for x in ('permission denied', 'access is denied', 'unauthorized', 'authentication required', 'denied:')):
+        return 'ACCESS_DENIED'
+    if any(x in value for x in ('no such object', 'no such container', 'no such volume', 'no such image')):
+        return 'OBJECT_NOT_FOUND'
+    if any(x in value for x in ('port is already allocated', 'address already in use', 'ports are not available')):
+        return 'PORT_CONFLICT'
+    if any(x in value for x in ('already in use', 'already exists', 'conflict:')):
+        return 'RESOURCE_CONFLICT'
+    if 'no space left on device' in value or 'disk full' in value:
+        return 'STORAGE_FULL'
+    if 'container is not running' in value or 'is not running' in value:
+        return 'CONTAINER_NOT_RUNNING'
+    if any(x in value for x in ('manifest unknown', 'manifest not found', 'pull access denied')):
+        return 'IMAGE_PULL_FAILED'
+    if any(x in value for x in ('no matching manifest', 'image operating system', 'operating system is not supported')):
+        return 'PLATFORM_MISMATCH'
+    if any(x in value for x in ('internal server error', '500 internal server error', '503 service unavailable')):
+        return 'ENGINE_SERVER_ERROR'
+    return 'UNCLASSIFIED'
 
 
 class GoferRateLimited(GoferError):
@@ -66,6 +126,7 @@ def private_state(root):
     return _private_folder(state_directory().parent / 'Gofer' / installation(root)) / 'service.json'
 
 
+@prof.timed('gofer.state')
 def state(root, create=False):
     path = private_state(root)
     if not path.exists():
@@ -87,6 +148,32 @@ def state(root, create=False):
     return path, record
 
 
+def configured_image(record):
+    image = record.get('image', IMAGE)
+    if image != IMAGE and (not isinstance(image, str) or not re.fullmatch(r'sha256:[a-f0-9]{64}', image)):
+        raise GoferError('GOFER_IMAGE_ID_INVALID')
+    return image
+
+
+def local_store_mode(root):
+    # Installation-scoped activation gate. No provider checks on the read path.
+    # The directory is ACL-protected at creation; a malformed marker fails closed.
+    try: base = state_directory()
+    except RuntimeError: return False
+    path = base.parent / 'Gofer' / installation(root) / 'atomic-cutover.json'
+    if not path.exists():
+        if (path.parent / 'atomic-migration-pending.json').exists():
+            raise GoferError('GOFER_ATOMIC_MIGRATION_PENDING')
+        return False
+    try:
+        data = _load_json(path)
+        if data.get('schema') != 1 or data.get('installation') != installation(root) or data.get('verified') is not True:
+            raise ValueError()
+    except (OSError, ValueError, AttributeError):
+        raise GoferError('GOFER_ATOMIC_CUTOVER_INVALID') from None
+    return True
+
+
 def container_name(record):
     return 'mc-gofer-' + record['installation']
 
@@ -97,19 +184,28 @@ def base_url(record):
     return 'http://gofer-' + record['installation'] + '.localhost:' + str(record['port'])
 
 
+@prof.timed('gofer.docker_process')
 def docker(*args, env=None, timeout=30, allow_missing=False):
+    operation = _docker_operation(args)
     try:
         proc = subprocess.run(['docker', *args], env=env, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=timeout, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise GoferError('GOFER_DOCKER_UNAVAILABLE') from exc
+                              capture_output=True, text=True, errors='replace', timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        raise GoferDockerError('GOFER_DOCKER_UNAVAILABLE', operation, 'COMMAND_TIMEOUT') from None
+    except FileNotFoundError:
+        raise GoferDockerError('GOFER_DOCKER_UNAVAILABLE', operation, 'CLI_NOT_FOUND') from None
+    except OSError:
+        raise GoferDockerError('GOFER_DOCKER_UNAVAILABLE', operation, 'CLI_START_FAILED') from None
     if proc.returncode:
-        if allow_missing and ('No such object' in proc.stderr or 'No such container' in proc.stderr):
+        reason = _docker_failure(proc.stderr)
+        if allow_missing and reason == 'OBJECT_NOT_FOUND' and operation in {
+                'image inspect', 'container inspect', 'volume inspect'}:
             return None
-        raise GoferError('GOFER_DOCKER_COMMAND_FAILED')
+        raise GoferDockerError('GOFER_DOCKER_COMMAND_FAILED', operation, reason, proc.returncode)
     return proc.stdout
 
 
+@prof.timed('gofer.container_inspect')
 def inspect(record, *, require_running=False):
     raw = docker('container', 'inspect', container_name(record), allow_missing=True)
     if raw is None:
@@ -121,7 +217,7 @@ def inspect(record, *, require_running=False):
     expected = [{'HostIp': '127.0.0.1', 'HostPort': str(record['port'])}]
     mounts = obj.get('Mounts', [])
     if (obj['Config'].get('Labels', {}).get(LABEL) != record['installation']
-            or obj['Config'].get('Image') != IMAGE
+            or obj['Config'].get('Image') != configured_image(record)
             or bindings != {'8090/tcp': expected}
             or not any(m.get('Type') == 'volume' and m.get('Name') == container_name(record)+'-data'
                        and m.get('Destination') == '/data' for m in mounts)):
@@ -260,6 +356,7 @@ class Client:
         self.opener = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(self.jar))
         self.forms = Forms(b'')
 
+    @prof.timed('gofer.http')
     def call(self, path, method='GET', form=None, json_data=None, page=None, timeout=12):
         if not path.startswith('/') or path.startswith('//') or '\\' in path:
             raise GoferError('GOFER_PATH_INVALID')
@@ -308,6 +405,7 @@ class Client:
             raise GoferError('GOFER_NATIVE_JSON_UNAVAILABLE')
         return json.loads(raw)
 
+    @prof.timed('gofer.session_probe')
     def session_status(self):
         code, headers, raw = self.call('/mail/search/ids?scope=all&q=mc-session-probe-97f1a6b843')
         check_rate(code, headers)
@@ -329,6 +427,7 @@ class Client:
         except (GoferError, ValueError, OSError):
             return False
 
+    @prof.timed('gofer.login')
     def authenticate(self, record):
         # Live verified: direct password POST uses identifier, not username.
         code, h, raw = self.call('/login')
@@ -367,6 +466,7 @@ class Client:
         if code not in (302,303) or '/settings/security' not in h.get('Location','') or not self.session_status():
             raise GoferError('GOFER_OWNER_SETUP_UNVERIFIED')
 
+    @prof.timed('gofer.inventory')
     def sending_accounts(self):
         self.page('/')
         home = self.forms
@@ -394,6 +494,7 @@ class Client:
                 self.forms = home
         return rows
 
+    @prof.timed('gofer.grouping_check')
     def ungroup(self):
         if self.obj('/api/settings/ui').get('group_conversations') != 'false':
             self.page('/')
@@ -401,6 +502,7 @@ class Client:
             if code != 200 or json.loads(raw).get('ok') is not True or self.obj('/api/settings/ui').get('group_conversations') != 'false':
                 raise GoferError('GOFER_INDIVIDUAL_ENUMERATION_UNVERIFIED')
 
+    @prof.timed('gofer.ids')
     def ids(self, folder='all', query='', account=''):
         self.ungroup()
         if folder not in FOLDERS:
@@ -441,9 +543,13 @@ class Client:
             total = max(total, data['total'])
         return rows, total, truncated
 
-    def message(self, mid):
+    @prof.timed('gofer.message_hydration')
+    def message(self, mid, *, local_only=False):
         mid = message_id(mid)
-        code, headers, raw = self.call('/api/messages/'+mid+'/source?download=1')
+        code, headers, raw = self.call('/api/messages/'+mid+'/source?download='+('0' if local_only else '1'))
+        if local_only and headers.get('X-MC-Gofer-Local-Source')!='2':
+            # Never accept a legacy source endpoint that can silently download.
+            raise GoferError('GOFER_LOCAL_SOURCE_CONTRACT_UNVERIFIED')
         if code != 200 or 'message/rfc822' not in headers.get('Content-Type','').lower():
             raise GoferError('GOFER_MESSAGE_UNAVAILABLE')
         return BytesParser(policy=email.policy.default).parsebytes(raw)
@@ -509,7 +615,8 @@ def _auth_lock(path):
     with lock.open('r+b') as f:
         if os.name == 'nt':
             import msvcrt
-            _acquire_windows_proof_lock(f.fileno(), lock_module=msvcrt)
+            with prof.span("security.file_lock_wait"):
+                _acquire_windows_proof_lock(f.fileno(), lock_module=msvcrt)
             try:
                 yield
             finally:
@@ -517,7 +624,8 @@ def _auth_lock(path):
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX)
+            with prof.span("security.file_lock_wait"):
+                fcntl.flock(f, fcntl.LOCK_EX)
             try:
                 yield
             finally:
@@ -535,6 +643,7 @@ def _save_auth(path, value):
     _replace_private(path, json.dumps(value).encode())
 
 
+@prof.timed('gofer.cookie_load')
 def _load_cookies(client, path):
     if not path.exists():
         return
@@ -545,6 +654,7 @@ def _load_cookies(client, path):
         client.jar.set_cookie(cookie)
 
 
+@prof.timed('gofer.cookie_save')
 def _save_cookies(client, path):
     jar = http.cookiejar.LWPCookieJar()
     for cookie in client.jar:
@@ -552,10 +662,11 @@ def _save_cookies(client, path):
     _replace_private(path, ('#LWP-Cookies-2.0\n' + jar.as_lwp_str(ignore_discard=True)).encode())
 
 
+@prof.timed('gofer.authenticate_total')
 def authenticated(root, record, path):
     cooldown = path.with_name('owner-auth.json')
     cookies = path.with_name('owner-session.cookies')
-    with _LOCK, _auth_lock(path):
+    with prof.measured_lock(_LOCK, "gofer.auth_process_lock"), _auth_lock(path):
         # CLI startup and the resident viewport share one protected session.
         record = _load_json(path)
         prior = _auth_state(cooldown)
@@ -625,7 +736,10 @@ def _start(root):
                 '--restart=unless-stopped','--publish',f"127.0.0.1:{record['port']}:8090",
                 '--mount',f'type=volume,source={container_name(record)}-data,target=/data']
         for key in keys: args.extend(['--env',key])
-        docker(*args,IMAGE,env=env,timeout=600)
+        if configured_image(record) != IMAGE:
+            env['GOFER_JMAP_EXPERIMENT'] = 'true'
+            args.extend(['--env','GOFER_JMAP_EXPERIMENT'])
+        docker(*args,configured_image(record),env=env,timeout=600)
     else:
         # Migrate the existing installation in place; never replace its volume.
         if (obj.get('HostConfig', {}).get('RestartPolicy') or {}).get('Name') != 'unless-stopped':
@@ -715,7 +829,9 @@ def enrollment_fields(payload):
 
 
 def enroll_account(client, payload):
-    fields = enrollment_fields(payload)
+    return enroll_fields(client, enrollment_fields(payload))
+
+def enroll_fields(client, fields, *, before_write=None):
     address = fields['email_address'].casefold()
     before = client.sending_accounts()
     if any(a['email'].casefold() == address for a in before.values()):
@@ -727,6 +843,7 @@ def enroll_account(client, payload):
     # Upstream returns optional calendar/contact wizard HTML after saving.
     # Never forward that HTML or retry an ambiguous write; verify via account metadata.
     client.page('/settings/accounts')
+    if before_write is not None: before_write()
     try:
         code, headers, _ = client.call('/api/accounts', 'POST', form=fields, timeout=35)
     except (OSError, GoferError, ValueError):
@@ -748,7 +865,7 @@ def enroll_account(client, payload):
             time.sleep(1)
     raise GoferError('GOFER_ENROLLMENT_UNCERTAIN_REFRESH')
 
-def operation(root, payload, *, mailbox_only=False):
+def operation(root, payload, *, mailbox_only=False, local_only=False):
     action = payload.get('action')
     if action not in {'status','list','detail','attachment','sync','flag','send','enroll'}:
         raise ValueError('INVALID_EMAIL_ACTION')
@@ -773,11 +890,15 @@ def operation(root, payload, *, mailbox_only=False):
             rows,total,truncated = c.ids(folder,query,account)
             selected = rows[offset:offset+PAGE_SIZE]
             def hydrate(row):
-                try: return summary(c.message(row['id']),row)
+                try: return summary(c.message(row['id'],local_only=True) if local_only else c.message(row['id']),row)
                 except (GoferError,OSError,ValueError):
                     return {'id':str(row['id']),'account':str(row['account']),'unavailable':True}
-            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                messages=list(pool.map(hydrate,selected))
+            with prof.span("gofer.hydrate_page"), concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                if prof.active():
+                    futures=[pool.submit(copy_context().run,hydrate,row) for row in selected]
+                    messages=[future.result() for future in futures]
+                else:
+                    messages=list(pool.map(hydrate,selected))
             if mailbox_only:
                 return {'ok':True,'messages':messages,'total':total,'available':len(rows),
                         'offset':offset,'page_size':PAGE_SIZE,'truncated':truncated}
@@ -795,7 +916,7 @@ def operation(root, payload, *, mailbox_only=False):
             if not 200<=code<300: raise GoferError('GOFER_SYNC_REFUSED')
             return {'ok':True,'state':'requested'}
         if action in ('detail','attachment'):
-            msg = c.message(payload.get('id',''))
+            msg = c.message(payload.get('id',''),local_only=True) if local_only else c.message(payload.get('id',''))
             parts=list(msg.iter_attachments())
             if action=='attachment':
                 index=payload.get('index')

@@ -5,7 +5,7 @@ from main_computer.mcel_email_application import render_email_page
 
 def setup_clock(page):
     page.evaluate('''()=>{const original=window.setInterval;window.emailPoll=null;
-      window.setInterval=(fn,ms,...args)=>{if(ms===10000){window.emailPoll=fn;return 123456;}return original(fn,ms,...args);};
+      window.setInterval=(fn,ms,...args)=>{if(ms===60000){window.emailPoll=fn;return 123456;}return original(fn,ms,...args);};
       const fetch=window.fetch;
       window.fetch=async(url,options)=>{const envelope=JSON.parse(options.body),q=envelope.request||envelope;
         if(q.action==='status'&&window.deferInventory){window.deferInventory=false;await new Promise(resolve=>window.releaseInventory=resolve);}

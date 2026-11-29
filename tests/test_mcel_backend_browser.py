@@ -87,7 +87,7 @@ def test_unverified_session_and_key_rejected_before_playwright():
 
 def test_browser_addition_preserves_original_desktop_oracle():
     reference=legacy_desktop_reference()
-    assert len(reference["icons"]) == 21
+    assert len(reference["icons"]) == 20
     _, compiled = compile_applications_shell()
     assert len(compiled["apps"]) == len(reference["launcher"])
     original=render_applications_shell_candidate()

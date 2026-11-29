@@ -1739,7 +1739,6 @@ def test_mcel_lab_adds_purpose_aware_specimen_planner() -> None:
     assert "inspectMountedDocument" in planner
     assert "task-manager-domain" in planner
     assert "git-tools-domain" in planner
-    assert "spreadsheet-domain" in planner
     assert "terminal-domain" in planner
     assert 'adapter: "TerminalMcel"' in planner
     assert 'mcelElementId: "element.compute.terminal"' in planner
@@ -1766,8 +1765,7 @@ def test_mcel_lab_turns_on_planner_specimens_in_dropdown() -> None:
         "git-tools": "#git-tools-app",
         "calculator": "#calculator-app",
         "document": "#document-app",
-        "spreadsheet": "#spreadsheet-app",
-        "onlyoffice": "#onlyoffice-app",
+        "onlyoffice": "#mcel-onlyoffice-root",
         "terminal": "#terminal-app",
         "chat-console": "#chat-console-app",
         "email": "#email-app",
@@ -1847,7 +1845,6 @@ def test_mcel_lab_remaining_planner_specimens_have_supercut_domain_packs() -> No
 
     expected_domains = [
         "document-domain",
-        "spreadsheet-domain",
         "onlyoffice-domain",
         "terminal-domain",
         "chat-console-domain",

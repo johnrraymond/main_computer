@@ -1979,7 +1979,7 @@ def dispatch_get(self) -> None:
         handle_browser_get(self)
         return
     if route_path != "/api/activity/snapshot":
-        self.server.signal("http-request", method="GET", path=self.path)
+        self.server.signal("http-request", method="GET", path=route_path if route_path == "/api/applications/onlyoffice/file" else self.path)
     if route_path.startswith("/api/local/authenticator/"):
         _handle_main_computer_authenticator(self, "GET", route_path)
         return
@@ -2231,9 +2231,6 @@ def dispatch_get(self) -> None:
             return
         from main_computer.mcel_phase2c_candidate_host import render_candidate_page
         self._send_text(render_candidate_page(), "text/html; charset=utf-8")
-        return
-    if route_path == "/applications/spreadsheet/smoke":
-        self._handle_spreadsheet_smoke_page()
         return
     if (
         route_path.startswith("/applications/mcel-packages/")
@@ -3106,11 +3103,20 @@ def dispatch_post(self) -> None:
     if route_path == "/api/applications/onlyoffice/files":
         self._handle_onlyoffice_files()
         return
+    if route_path == "/api/applications/onlyoffice/import-file":
+        self._handle_onlyoffice_import_file()
+        return
     if route_path == "/api/applications/onlyoffice/upload":
         self._handle_onlyoffice_upload()
         return
     if route_path == "/api/applications/onlyoffice/create":
         self._handle_onlyoffice_create()
+        return
+    if route_path == "/api/applications/onlyoffice/program":
+        self._handle_onlyoffice_program()
+        return
+    if route_path == "/api/applications/onlyoffice/import-chat-variables":
+        self._handle_onlyoffice_import_chat_variables()
         return
     if route_path == "/api/applications/onlyoffice/config":
         self._handle_onlyoffice_config()
@@ -3120,30 +3126,6 @@ def dispatch_post(self) -> None:
         return
     if route_path == "/api/applications/onlyoffice/force-save":
         self._handle_onlyoffice_force_save()
-        return
-    if self.path == "/api/applications/spreadsheet/files":
-        self._handle_spreadsheet_files()
-        return
-    if self.path == "/api/applications/spreadsheet/read":
-        self._handle_spreadsheet_read()
-        return
-    if self.path == "/api/applications/spreadsheet/write":
-        self._handle_spreadsheet_write()
-        return
-    if self.path == "/api/applications/spreadsheet/create":
-        self._handle_spreadsheet_create()
-        return
-    if self.path == "/api/applications/spreadsheet/export-csv":
-        self._handle_spreadsheet_export_csv()
-        return
-    if self.path == "/api/applications/spreadsheet/export-xlsx":
-        self._handle_spreadsheet_export_xlsx()
-        return
-    if self.path == "/api/applications/spreadsheet/import-xlsx":
-        self._handle_spreadsheet_import_xlsx()
-        return
-    if self.path == "/api/applications/spreadsheet/import-chat-variables":
-        self._handle_spreadsheet_import_chat_variables()
         return
     if self.path.startswith("/api/applications/game/tactical-ai/"):
         self._handle_tactical_ai_post()

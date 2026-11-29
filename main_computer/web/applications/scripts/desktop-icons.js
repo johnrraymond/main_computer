@@ -28,13 +28,6 @@
         <path d="M9.5 14h6" />
         <path d="M9.5 17h4.5" />
       `,
-      spreadsheet: `
-        <rect x="4.5" y="5" width="15" height="14" rx="2" />
-        <path d="M4.5 9.5h15" />
-        <path d="M9.5 5v14" />
-        <path d="M14.5 5v14" />
-        <path d="M4.5 14h15" />
-      `,
       onlyoffice: `
         <rect x="4.5" y="4.5" width="15" height="15" rx="3" />
         <path d="M8 8h3v3H8z" />

@@ -16,15 +16,22 @@ from email.utils import getaddresses, parsedate_to_datetime
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
-from main_computer import gofer_service as g
+from main_computer import gofer_service as g, mcel_email_profile as prof
 from main_computer.auth_bootstrap import _private_folder, _protect, _replace_private, _load_json
 # Share the already live-proven provider protocol implementation, not its smoke
 # journal, synthetic messages, or gateway harness.
 from tools.mcel_email_public_smoke import Atomic, MailPal, MODEL, USER, error_code
 
+_protect = prof.timed('security.acl')(_protect)
+_private_folder = prof.timed('security.private_folder')(_private_folder)
+
 PREFIX = 'atomic:'
 MAX_UNIFIED = 200
 _PROCESS_LOCK = threading.RLock()
+_ROLE_LOCK = threading.Lock()
+_ROLE_CACHE = {}
+_ROLE_TTL = 60
+_ROLE_MAX = 64
 PUBLIC_PROVIDERS = ('mailpal', 'atomicmail')
 
 
@@ -32,10 +39,12 @@ def refuse(code):
     raise g.GoferError(code)
 
 
+@prof.timed('atomic.directory')
 def directory(root):
     return _private_folder(g.private_state(root).parent / 'public-mail-accounts')
 
 
+@prof.timed('atomic.job_record')
 def read(path):
     if not path.exists(): return {}
     _protect(path, directory=False)
@@ -146,19 +155,25 @@ def worker(root, provider, username):
                     p.preflight(); row['registration']='ATTEMPTED'; persist()
                     email=p.provision()
                 if email != username+'@atomicmail.ai': refuse('EMAIL_ATOMIC_ADDRESS_UNVERIFIED')
-                row['registration']='PASS'
+                row['registration']='PASS'; persist()
+                if g.local_store_mode(root):
+                    from main_computer.mcel_email_gofer_atomic import enroll_owned
+                    enroll_owned(root, username, require_existing_messages=False)
+                    row['enrollment']='PASS'
             row.update(state='ready',email=email,error='')
         except Exception as exc:
             row.update(state='blocked',error=provisioning_error(exc))
         persist()
 
 
+@prof.timed('atomic.inventory')
 def atomic_inventory(root):
     result={}
     for folder in directory(root).glob('atomic-*'):
         username=folder.name[7:]
         if not USER.fullmatch(username): continue
-        row=read(slot(root,'atomicmail',username)/'job.json')
+        # The directory is already verified by directory(); protect the actual child.
+        row=read(_private_folder(folder)/'job.json')
         if row.get('state')=='ready' and row.get('email')==username+'@atomicmail.ai':
             result[PREFIX+username]={'email':row['email'],'default_identity':'','provider':'atomicmail'}
     return result
@@ -190,6 +205,7 @@ def jmap_read(at,method,args,submission=False):
     return at.response(rows,'r',method)
 
 
+@prof.timed('atomic.role_discovery')
 def mailbox_roles(at):
     boxes=jmap_read(at,'Mailbox/get',{'properties':['id','role']})['list']
     result={}
@@ -201,19 +217,54 @@ def mailbox_roles(at):
     return result
 
 
+@prof.timed('atomic.operation')
 def atomic_operation(root,account,payload):
-    if account not in atomic_inventory(root): refuse('EMAIL_ATOMIC_ACCOUNT_NOT_FOUND')
-    username=account[len(PREFIX):]; folder=slot(root,'atomicmail',username)
+    if not isinstance(account,str) or not account.startswith(PREFIX) or not USER.fullmatch(account[len(PREFIX):]):
+        refuse('EMAIL_ATOMIC_ACCOUNT_NOT_FOUND')
+    username=account[len(PREFIX):]
+    base=directory(root)/('atomic-'+username)
+    if not base.is_dir(): refuse('EMAIL_ATOMIC_ACCOUNT_NOT_FOUND')
+    folder=_private_folder(base)
+    row=read(folder/'job.json')
+    if row.get('state')!='ready' or row.get('email')!=username+'@atomicmail.ai':
+        refuse('EMAIL_ATOMIC_ACCOUNT_NOT_FOUND')
     at=Atomic(folder/'credentials',username,'on-demand')
     # CLI writes one operation file and refreshes tokens in its private directory.
     with g._auth_lock(_private_folder(folder/'mail-lock')/'lock'):
         try: return _atomic_operation(at,account,payload)
-        except (ValueError,g.GoferError): raise
+        except (ValueError,g.GoferError):
+            with _ROLE_LOCK: _ROLE_CACHE.pop((str(at.directory), username), None)
+            raise
         except Exception as exc:
+            with _ROLE_LOCK: _ROLE_CACHE.pop((str(at.directory), username), None)
             code=error_code(exc)
             refuse('EMAIL_ATOMIC_'+code if re.fullmatch(r'[A-Z0-9_]{1,100}',code) else 'EMAIL_ATOMIC_OPERATION_FAILED')
 
 
+@prof.timed('atomic.role_lookup')
+def _list_mailbox_roles(at, *, reload=False):
+    # Role IDs are server metadata, not authorization. Cache per private
+    # credential directory, never across accounts or installations. Direct
+    # test adapters without a directory retain the uncached behavior.
+    directory = getattr(at, 'directory', None)
+    if directory is None:
+        return mailbox_roles(at)
+    key = (str(directory), at.username)
+    now = time.monotonic()
+    with _ROLE_LOCK:
+        cached = _ROLE_CACHE.get(key)
+        if not reload and cached and now-cached[0] < _ROLE_TTL:
+            return cached[1]
+    roles = mailbox_roles(at)
+    with _ROLE_LOCK:
+        _ROLE_CACHE.pop(key, None)
+        _ROLE_CACHE[key] = (time.monotonic(), roles)
+        if len(_ROLE_CACHE)>_ROLE_MAX:
+            del _ROLE_CACHE[next(iter(_ROLE_CACHE))]
+    return roles
+
+
+@prof.timed('atomic.mail_operation')
 def _atomic_operation(at,account,p):
     action=p['action']; email=at.username+'@atomicmail.ai'
     if action=='list':
@@ -223,7 +274,8 @@ def _atomic_operation(at,account,p):
         if folder=='starred': filt['hasKeyword']='$flagged'
         elif folder!='all':
             role='junk' if folder=='spam' else folder
-            boxes=mailbox_roles(at)
+            boxes=_list_mailbox_roles(at)
+            if role not in boxes: boxes=_list_mailbox_roles(at,reload=True)
             if role not in boxes: refuse('EMAIL_ATOMIC_MAILBOX_UNAVAILABLE')
             filt['inMailbox']=boxes[role]
         if query: filt['text']=query
@@ -306,6 +358,10 @@ def operation(root,payload):
     if action in ('create-account','provision-status'):
         if action=='create-account' and payload.get('agent_mailbox_consent') is not True: raise ValueError('EMAIL_AGENT_MAILBOX_CONSENT_REQUIRED')
         return public_job(root,payload.get('provider'),payload.get('username',''),start=action=='create-account')
+    if g.local_store_mode(root):
+        if any(str(payload.get(k,'')).startswith(PREFIX) for k in ('account','account_id','id')):
+            refuse('EMAIL_ATOMIC_MIGRATED_REFRESH')
+        return g.operation(root,payload,local_only=True)
     atomic=atomic_inventory(root)
     if action=='status':
         result=g.operation(root,payload); result['senders']={**result['senders'],**atomic}; return result

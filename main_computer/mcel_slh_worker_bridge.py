@@ -39,7 +39,8 @@ def validate_admin_bearer(value: object) -> str:
 class OrganizationWorkerClient:
     """A fixed set of requests to the separately authenticated Org process."""
 
-    def __init__(self, *, state_dir: Path | None = None):
+    def __init__(self, *, state_dir: Path | None = None, timeout: float = 3):
+        self.timeout = timeout
         self.state_dir = Path(state_dir) if state_dir is not None else slh_state_dir()
 
     def request(self, method: str, path: str, token: str, body: dict | None = None) -> dict:
@@ -135,6 +136,11 @@ class OrganizationWorkerClient:
                  set(body)=={'name'} and isinstance(body['name'],str))
             )
             if not allowed_body:raise WorkerBridgeError('OPERATION_NOT_ADMITTED',403)
+        return self._pinned_request(method, path, token, body, authentication=authentication)
+
+    def _pinned_request(self, method, path, token, body=None, *, authentication=False):
+        # Internal transport for trusted local functional drivers. The public
+        # request() allowlist and body validation above remain unchanged.
         try:
             cfg = read_config(self.state_dir)
             if not cfg["enabled"] or not cfg["configured"]:
@@ -150,7 +156,7 @@ class OrganizationWorkerClient:
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
             hostname = "127.0.0.1" if cfg["host"] == "0.0.0.0" else cfg["host"]
-            conn = http.client.HTTPSConnection(hostname, cfg["api_port"], timeout=3, context=ctx)
+            conn = http.client.HTTPSConnection(hostname, cfg["api_port"], timeout=self.timeout, context=ctx)
             try:
                 conn.connect()
                 if hashlib.sha256(conn.sock.getpeercert(binary_form=True)).digest() != expected:

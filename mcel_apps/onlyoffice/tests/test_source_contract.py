@@ -10,4 +10,4 @@ def test_onlyoffice_paired_package_valid():
     assert result.ok, result.errors
     ir = compile_onlyoffice(ROOT)
     assert ir['application']['appId'] == 'onlyoffice'
-    assert {x['id'] for x in ir['intents']} == {'intent:'+x for x in ('refresh-workbooks','refresh-server-status','select-workbook','open-workbook','reload-editor','create-workbook','upload-workbook','save-now','attach-code')}
+    assert {x['id'] for x in ir['intents']} == {'intent:'+x for x in ('refresh-workbooks','refresh-server-status','select-workbook','open-workbook','reload-editor','create-workbook','upload-workbook','save-now','attach-code','read-workbook','apply-workbook-writes','read-program','save-program','import-chat-variables')}

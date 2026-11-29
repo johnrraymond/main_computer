@@ -83,7 +83,7 @@ class ViewportChatConsoleRoutesMixin:
             path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             source = payload.get("source") if isinstance(payload.get("source"), dict) else {}
             thread_id = str(source.get("thread_id") or source.get("active_thread_id") or "").strip()
-            spreadsheet_url = f"/applications/spreadsheet?chat_vars={blob_id}"
+            spreadsheet_url = f"/applications/onlyoffice?chat_vars={blob_id}"
             if thread_id:
                 spreadsheet_url = f"{spreadsheet_url}&thread={quote(thread_id)}"
             self.server.signal("api-chat-console-shared-variables-export", id=blob_id, count=len(variables))

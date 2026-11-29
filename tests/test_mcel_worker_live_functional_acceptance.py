@@ -826,7 +826,8 @@ def test_captain_preflight_is_reported_without_subprocess_secrets():
     # Funding check must run before the temporary Work Now override.
     assert script.index("proof.stage='CAPTAIN_FUNDING_PREFLIGHT'") < script.index("proof.stage='WORK_NOW_START'")
     assert 'proof.proofs.hubOfferAccepted===true' in script
-    assert 'captainFundingPreflightEvidence' in script
+    assert 'ensureCaptainWorkCycleFunding' in script
+    assert 'proof.captainReserveReplenishment=replenishment' in script
     assert 'proof.captainFundingPreflight=funding' in script
     assert 'if(!funding.verified)' in script
     report=(live.ROOT/'tools/mcel_worker_live_functional_acceptance.py').read_text(encoding='utf-8')

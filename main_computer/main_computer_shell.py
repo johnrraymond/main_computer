@@ -50,7 +50,7 @@ class ShellApp:
 
 
 APPS = [
-    ShellApp("spreadsheet", "Spreadsheet", "/applications/spreadsheet", "S", "#60a5fa"),
+    ShellApp("onlyoffice", "ONLYOFFICE", "/applications/onlyoffice", "O", "#f472b6"),
     ShellApp("chat", "Chat Console", "/applications/chat-console", "C", "#34d399"),
     ShellApp("code", "Code Editor", "/applications/code-editor", "E", "#f59e0b"),
     ShellApp("terminal", "Terminal", "/applications/terminal", "T", "#a78bfa"),
@@ -605,7 +605,7 @@ def main() -> int:
     parser.add_argument(
         "--no-default-app",
         action="store_true",
-        help="Start only the left-edge dock without opening Spreadsheet automatically.",
+        help="Start only the left-edge dock without opening ONLYOFFICE automatically.",
     )
     parser.add_argument(
         "--app-window",

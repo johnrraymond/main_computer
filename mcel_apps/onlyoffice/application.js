@@ -20,6 +20,25 @@ module.exports=mcel.defineApp({id:'onlyoffice',title:'ONLYOFFICE'},dsl=>{
   const comment=dsl.capability.external('workbook-comment',{risk:'consequential',description:'Attach code as a comment, never execute it in Main Computer'});
   const language=text.oneOf(['javascript','python','basic']);
   comment.operation('attach','attachComment',{inputs:{language,code:text},result:text});
+  const liveResult=dsl.state.derived('workbook-capability-result',text,{initial:''});
+  const liveRead=dsl.capability.external('workbook-live-reader',{risk:'external-read',description:'Bounded live workbook selection, range and snapshot reads'});
+  const readOperation=text.oneOf(['getSelection','getWorksheets','getCell','getRange','getWorkbookSnapshot']);
+  liveRead.operation('read','readWorkbook',{inputs:{operation:readOperation,query:text},result:text});
+  const liveWrite=dsl.capability.external('workbook-live-writer',{risk:'consequential',description:'Explicit approved and conflict-checked writes to admitted live workbook'});
+  liveWrite.operation('apply','applyWorkbookWrites',{inputs:{request:text},result:text});
+  const liveReadIntent=dsl.intent.capabilityRequest('read-workbook',liveRead,{operation:'read',inputs:{operation:readOperation,query:text},resultTo:liveResult});
+  const liveWriteIntent=dsl.intent.capabilityRequest('apply-workbook-writes',liveWrite,{operation:'apply',inputs:{request:text},resultTo:liveResult});
+  const programResult=dsl.state.derived('program-result',text,{initial:''});
+  const programRead=dsl.capability.external('program-reader',{risk:'external-read',description:'Read native code definitions for the admitted workbook'});
+  programRead.operation('read','readProgram',{result:text});
+  const programWrite=dsl.capability.external('program-writer',{risk:'source-write',description:'Save code definitions and linked thread with optimistic revision checks'});
+  programWrite.operation('save','saveProgram',{inputs:{request:text},result:text});
+  write.operation('import-file','importFile',{inputs:{root:text,path:text},result:rows});
+  const importFile=dsl.intent.capabilityRequest('import-file',write,{operation:'import-file',inputs:{root:text,path:text},resultTo:files,confirmationRequired:false});
+  write.operation('import-chat','importChatVariables',{inputs:{blob:text},result:rows});
+  const readProgram=dsl.intent.capabilityRequest('read-program',programRead,{operation:'read',resultTo:programResult});
+  const saveProgram=dsl.intent.capabilityRequest('save-program',programWrite,{operation:'save',inputs:{request:text},resultTo:programResult,confirmationRequired:false});
+  const importChat=dsl.intent.capabilityRequest('import-chat-variables',write,{operation:'import-chat',inputs:{blob:text},resultTo:files,confirmationRequired:false});
   const refresh=dsl.intent.capabilityRequest('refresh-workbooks',read,{operation:'list',resultTo:files});
   const probe=dsl.intent.capabilityRequest('refresh-server-status',read,{operation:'status',resultTo:status});
   const choose=dsl.intent.selectFromCollection('select-workbook',files,selected);
@@ -36,5 +55,5 @@ module.exports=mcel.defineApp({id:'onlyoffice',title:'ONLYOFFICE'},dsl=>{
     advanced:[dsl.surface.form('selected-cell-code',{fields:{language,code:text},defaults:{language:'javascript',code:''},intent:attach,submitLabel:'Attach code to selected cells'})],
     activity:[dsl.surface.text('active-workbook',{value:active}),dsl.surface.text('operation-result',{value:result}),dsl.surface.receipt('receipts')]
   }});
-  return {states:[files,selected,active,status,result],capabilities:[read,write,comment],intents:[refresh,probe,choose,open,reload,create,upload,save,attach],surfaces:[surface]};
+  return {states:[files,selected,active,status,result,liveResult,programResult],capabilities:[read,write,comment,liveRead,liveWrite,programRead,programWrite],intents:[importFile,readProgram,saveProgram,importChat,refresh,probe,choose,open,reload,create,upload,save,attach,liveReadIntent,liveWriteIntent],surfaces:[surface]};
 });

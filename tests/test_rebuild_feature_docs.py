@@ -169,7 +169,6 @@ class RebuildFeatureDocsTests(unittest.TestCase):
         expected_widgets = {
             "document-library-refresh": "main_computer/web/applications/apps/document.html",
             "file-explorer-search-run": "main_computer/web/applications/apps/file-explorer.html",
-            "spreadsheet-refresh": "main_computer/web/applications/apps/spreadsheet.html",
             "task-refresh": "main_computer/web/applications/apps/task-manager.html",
             "terminal-ai-suggest": "main_computer/web/applications/apps/terminal.html",
         }

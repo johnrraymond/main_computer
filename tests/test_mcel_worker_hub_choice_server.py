@@ -35,6 +35,7 @@ def test_hub_choice_write_does_not_modify_worker_session_or_wake_supervisor(tmp_
     assert handler.response['ok'] is True
     saved=handler._load_worker_settings()
     assert saved['mcelHubChoice']=='slh'
+    assert saved['mcelHubChoiceConfigured'] is True
     for field in ('selectedNetwork','workerAutoConnectNetwork','workerRequestedRing',
                   'signedWorkerConnection','sellerEnabled'):
         assert saved[field]==original[field],field
@@ -75,5 +76,6 @@ def test_legacy_session_refresh_cannot_restore_obsolete_hub_choice(tmp_path, mon
     assert handler.response['ok'] is True
     saved = handler._load_worker_settings()
     assert saved['mcelHubChoice'] == 'mainnet'
+    assert saved['mcelHubChoiceConfigured'] is True
     assert saved['selectedNetwork'] == 'testnet'
     assert saved['workerConnectionStatus'] == 'stale'

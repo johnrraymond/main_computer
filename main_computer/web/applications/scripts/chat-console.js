@@ -1,5 +1,4 @@
     let chatConsoleThreadController = null;
-    let chatConsoleSpreadsheetThreadController = null;
     const chatConsoleEmbeddedThreadControllers = new WeakMap();
     const chatConsoleEmbeddedSessions = new WeakMap();
     const chatConsoleActiveAiRequests = new Map();
@@ -74,15 +73,11 @@
 
     function chatConsoleEmbeddedStatusNodes() {
       const nodes = [
-        ...document.querySelectorAll("[data-chat-console-embedded-status]"),
-        document.querySelector("#spreadsheet-chat-thread-status")
+        ...document.querySelectorAll("[data-chat-console-embedded-status]")
       ].filter(Boolean);
       return [...new Set(nodes)];
     }
 
-    function chatConsoleEmbeddedSpreadsheetStatus() {
-      return document.querySelector("#spreadsheet-chat-thread-status");
-    }
 
     function chatConsoleSetStatus(message) {
       if (chatConsoleSaveStatus) chatConsoleSaveStatus.textContent = message;
@@ -3374,9 +3369,6 @@
       return [...document.querySelectorAll("[data-chat-console-embedded-notebook]")];
     }
 
-    function chatConsoleSpreadsheetEmbeddedNotebook() {
-      return document.querySelector("#spreadsheet-embedded-chat-notebook") || document.querySelector('[data-chat-console-embed="spreadsheet"] [data-chat-console-embedded-notebook]');
-    }
 
     function chatConsoleLegacyCalculatorNotebook() {
       if (typeof calculatorChatNotebook === "undefined" || !calculatorChatNotebook) return null;
@@ -3938,26 +3930,10 @@
         }
       });
       chatConsoleEmbeddedThreadControllers.set(host, controller);
-      if (config.embedId === "spreadsheet") chatConsoleSpreadsheetThreadController = controller;
       renderChatConsoleNotebook();
       return controller;
     }
 
-    function chatConsoleMountSpreadsheetEmbedded(root, options = {}) {
-      const host = root || document.querySelector("#spreadsheet-chat-thread-panel");
-      return chatConsoleMountEmbedded(host, {
-        embedId: "spreadsheet",
-        activeApp: "spreadsheet",
-        idPrefix: "spreadsheet-chat",
-        classPrefix: "spreadsheet",
-        title: "Chat Console",
-        subtitle: "Embedded in this workbook. Same chat threads, skinnier workspace.",
-        notebookId: "spreadsheet-embedded-chat-notebook",
-        statusId: "spreadsheet-chat-thread-status",
-        threadTitle: "Spreadsheet Chat",
-        ...options
-      });
-    }
 
     function chatConsoleRenderThreadController() {
       if (chatConsoleThreadController) chatConsoleThreadController.render();
@@ -4108,15 +4084,11 @@
     function activeChatConsoleNotebook() {
       const activeEmbeddedNotebook = chatConsoleActiveEmbeddedNotebook();
       if (activeEmbeddedNotebook) return activeEmbeddedNotebook;
-      const spreadsheetNotebook = chatConsoleSpreadsheetEmbeddedNotebook();
-      if (document.body.dataset.activeApp === "spreadsheet" && spreadsheetNotebook) {
-        return spreadsheetNotebook;
-      }
       const calculatorNotebook = chatConsoleLegacyCalculatorNotebook();
       if (document.body.dataset.activeApp === "calculator" && calculatorChatPanel && !calculatorChatPanel.hidden && calculatorNotebook) {
         return calculatorNotebook;
       }
-      return chatConsoleNotebook || calculatorNotebook || spreadsheetNotebook || chatConsoleEmbeddedNotebooks()[0] || null;
+      return chatConsoleNotebook || calculatorNotebook || chatConsoleEmbeddedNotebooks()[0] || null;
     }
     async function exportChatConsoleVariablesToSpreadsheet() {
       const variables = typeof chatConsoleVariableSnapshot === "function" ? chatConsoleVariableSnapshot() : {};
@@ -5432,9 +5404,10 @@
         const label = `+ ${chatConsoleCellTypeLabel(targetType)}`;
         buttons.append(chatConsoleButton(label, () => promoteChatConsoleSnippet(outputCell, part, snippet, targetType)));
       });
-      if (typeof window.spreadsheetImportChatCodeSnippetFromChatConsole === "function") {
+      const workbookImport = window.MainComputerWorkbookImportSnippet;
+      if (typeof workbookImport === "function") {
         buttons.append(chatConsoleButton("Import to selected cell", () => {
-          window.spreadsheetImportChatCodeSnippetFromChatConsole(outputCell, part, snippet, chatConsoleState);
+          workbookImport(outputCell, part, snippet, chatConsoleState);
         }));
       }
       block.append(pre, buttons);
@@ -5651,11 +5624,9 @@
 
 
     window.chatConsoleMountEmbedded = chatConsoleMountEmbedded;
-    window.chatConsoleMountSpreadsheetEmbedded = chatConsoleMountSpreadsheetEmbedded;
     window.MainComputerChatConsole = {
       ...(window.MainComputerChatConsole || {}),
       mountEmbedded: chatConsoleMountEmbedded,
-      mountSpreadsheetEmbedded: chatConsoleMountSpreadsheetEmbedded,
       getActiveEmbeddedContext() {
         return chatConsoleReadEmbeddedContext(chatConsoleActiveEmbeddedSessionForPayload());
       },

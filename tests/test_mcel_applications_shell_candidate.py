@@ -131,7 +131,7 @@ def test_browser_semantic_shell_overlay_and_history(inert_host, width):
                 raise
             assert page.locator("body").get_attribute("data-mcel-shell-ready") == "true"
             assert page.locator("#mcel-applications-shell").get_attribute("data-mcel-canonical-layout-authority") == "mcel-layout-tree.v1"
-            assert page.locator(".mcel-shell-app-card").count() == 22
+            assert page.locator(".mcel-shell-app-card").count() == 21
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             page.get_by_role("button", name="Apps", exact=True).click()
             assert page.locator("#mcel-shell-launcher-panel").get_attribute("data-open") == "true"
@@ -183,7 +183,7 @@ def test_static_browser_semantic_mount_and_overlay_without_network(width):
             page.set_content(render_applications_shell_candidate(), wait_until="load")
             assert page.locator("body").get_attribute("data-mcel-shell-ready") == "true"
             assert page.locator("#mcel-applications-shell").get_attribute("data-mcel-canonical-layout-authority") == "mcel-layout-tree.v1"
-            assert page.locator(".mcel-shell-app-card").count() == 22
+            assert page.locator(".mcel-shell-app-card").count() == 21
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             page.get_by_role("button", name="Apps", exact=True).click()
             assert page.locator("#mcel-shell-launcher-panel").get_attribute("data-open") == "true"

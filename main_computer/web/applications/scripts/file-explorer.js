@@ -483,7 +483,8 @@ ${extra ? escapeHtml(extra) : ""}${openWith}
       systemFileExplorerDecoratePreviewPanel(entry);
       systemFileExplorerPreview.querySelector("[data-open-with]")?.addEventListener("click", (event) => {
         const app = event.currentTarget.dataset.openWith;
-        if (app && routeableApps.has(app)) setActiveApp(app);
+        if (app === "onlyoffice") window.top.location.assign("/applications/onlyoffice?"+new URLSearchParams({file_root:systemFileExplorerRootId,file_path:entry.relative_path}));
+        else if (app && routeableApps.has(app)) setActiveApp(app);
       });
     }
     async function readSystemFileExplorerEntry(entry) {

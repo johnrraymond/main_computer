@@ -48,7 +48,10 @@ def test_paired_semantic_html_compiles_one_canonical_tree_without_operations():
     }
     assert nodes["notebook-cells"]["role"] == "repeat"
     assert nodes["notebook-cells"]["keyAttribute"] == "data-cell-id"
-    assert nodes["notebook-cells"]["maxColumns"] == 2
+    assert nodes["notebook-cells"]["maxColumns"] == 1
+    assert nodes["thread-layout"]["variants"][0]["tracks"] == ["224px", "minmax(0, 1fr)"]
+    assert nodes["thread-layout"]["gap"] == 8
+    assert nodes["notebook"]["gap"] == 12
     assert len(nodes["thread-layout"]["variants"]) == 3
     assert len(nodes) < 64
     assert len(compile_chat_console()["surfaces"][0]["interfaceIntent"]["regions"]) == 8
@@ -65,10 +68,10 @@ def _compile_mutation(tmp_path, mutated_js):
 
 def test_authored_tree_perturbation_changes_compiled_semantic_fingerprint(tmp_path):
     original = SOURCE.read_text(encoding="utf-8")
-    assert "maxColumns: 2, gap: 12" in original
+    assert "maxColumns: 2, gap: 8" in original
     baseline = compile_dsl_application(SOURCE)
     assert baseline.valid, baseline.diagnostics
-    changed = _compile_mutation(tmp_path, original.replace("maxColumns: 2, gap: 12", "maxColumns: 2, gap: 24"))
+    changed = _compile_mutation(tmp_path, original.replace("maxColumns: 2, gap: 8", "maxColumns: 2, gap: 24"))
     assert changed.valid, changed.diagnostics
     assert changed.normalized_ir["layouts"][0]["layoutTree"]["root"]["children"][1]["gap"] == 24
     assert changed.semantic_fingerprint != baseline.semantic_fingerprint

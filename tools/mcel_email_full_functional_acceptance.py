@@ -134,14 +134,16 @@ class UI:
     def form(self,intent): return self.frame.locator('form[data-intent="intent:'+intent+'"]')
     def nav(self,key): return self.frame.locator('[data-mcel-navigation-list] button[data-select-key='+json.dumps(key)+']')
     def choose(self,key):
-        if self.state('mail-location')==key and self.state('mail-view') in ('mail','add'): return
-        before=self.sequence(); self.act('choose-mailbox',self.nav(key).click)
-        self.wait_state('mail-location',key)
+        is_folder=key.startswith('folder:')
+        state='selected-folder' if is_folder else 'selected-account'
+        if self.state(state)==key and self.state('mail-view') in ('mail','add'): return
+        before=self.sequence(); self.act('choose-folder' if is_folder else 'choose-account',self.nav(key).click)
+        self.wait_state(state,key)
         if key!='add': self.receipt('load-mailbox',before)
         self.wait_state('mail-view','add' if key=='add' else 'mail')
     def folder(self,account,folder):
         key='folder:'+json.dumps([account,folder],separators=(',',':'))
-        if self.state('mail-location')==key and self.state('mail-view')=='mail': return
+        if self.state('selected-account')=='account:'+account and self.state('selected-folder')==key and self.state('mail-view')=='mail': return
         self.choose('account:'+account)
         self.nav(key).wait_for(state='visible',timeout=60000); self.choose(key)
     def account_id(self,email):

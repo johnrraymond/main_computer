@@ -17,11 +17,11 @@ const CHAT_CONSOLE_LAYOUT_TREE = {
       {id: "chat-header", selector: ".chat-console-header", role: "region",
         verifyControls: false},
       {id: "thread-layout", selector: ".chat-console-thread-layout", role: "group",
-        maxColumns: 2, gap: 12,
+        maxColumns: 2, gap: 8,
         // The host's measured space and visibility determine which authored
         // alternative is feasible. Hidden embedded thread rails are optional.
         variants: [
-          {tracks: ["minmax(0, 0.30fr)", "minmax(0, 0.70fr)"],
+          {tracks: ["224px", "minmax(0, 1fr)"],
             areas: ["thread-rail thread-workspace"]},
           {tracks: ["minmax(0, 1fr)"],
             areas: ["thread-rail", "thread-workspace"]},
@@ -42,13 +42,13 @@ const CHAT_CONSOLE_LAYOUT_TREE = {
               {id: "active-thread", selector: ".chat-thread-current-bar", role: "region",
                 requireVisible: false, verifyControls: false},
               {id: "notebook", selector: ".chat-console-notebook", role: "group",
-                maxColumns: 1, gap: 8,
+                maxColumns: 1, gap: 12,
                 children: [
                   // P2 repeats one template over runtime cells; it does not
                   // consume a declaration node per cell. Input/output types
                   // share stable cell IDs but may have different inner widgets.
                   {id: "notebook-cells", selector: ".chat-cell", role: "repeat",
-                    keyAttribute: "data-cell-id", maxColumns: 2,
+                    keyAttribute: "data-cell-id", maxColumns: 1,
                     minTargetWidth: 220, gap: 8, verifyControls: false}
                 ]}
             ]}

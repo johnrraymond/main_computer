@@ -1908,15 +1908,6 @@ class ViewportApplicationRoutesMixin:
             self.server.signal("api-blog-layer-install-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
-    def _handle_spreadsheet_smoke_page(self) -> None:
-        try:
-            path = Path(__file__).resolve().parent / "web" / "applications" / "apps" / "spreadsheet-smoke.html"
-            data = path.read_text(encoding="utf-8")
-            self.server.signal("route-spreadsheet-smoke", bytes=len(data))
-            self._send_text(data, "text/html; charset=utf-8")
-        except Exception as exc:
-            self.server.signal("route-spreadsheet-smoke-error", error=exc)
-            self.send_error(HTTPStatus.NOT_FOUND)
 
     def _handle_mcel_generated_asset(self) -> None:
         try:

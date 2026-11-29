@@ -1,1 +1,48 @@
-/* Email presentation is owned by the shared native MCEL runtime. */
+/* Native Email geometry only. All selection, forms, and actions remain MCEL-owned. */
+/* Distinct native navigation groups; no custom selection styling. */
+.mcel-email-page [data-collection="surface-node:email.selected-folders"]:has([data-record-key]){
+  margin-top:8px;padding-top:8px;border-top:1px solid var(--edge);
+}
+.mcel-email-page [data-collection="surface-node:email.selected-folders"] button[data-select-key]{
+  padding-inline-start:14px;
+}
+.mcel-email-page [data-mcel-node="surface-node:email.selected-folders"]:not(:has([data-record-key])){display:none;}
+/* Keep mailbox tools on screen and let the records, not the entire workspace,
+   scroll. Leave reader, compose, enrollment and very short viewports alone. */
+@media (min-width:680px) and (min-height:440px){
+ .mcel-email-page #mcel-workbench [data-mcel-natural-layout]:has([data-mcel-node="surface-node:email.message-list"]:not([hidden])) > [data-mcel-natural-scroller="navigation"]{
+   align-self:stretch;height:100%;
+ }
+ .mcel-email-page #mcel-workbench [data-mcel-natural-scroller="workspace"]:has(> [data-mcel-region]:not([hidden]) > [data-mcel-node="surface-node:email.message-list"]:not([hidden])){
+   gap:5px;overflow-y:hidden;scrollbar-gutter:auto;align-self:stretch;height:100%;
+ }
+ .mcel-email-page #mcel-workbench [data-mcel-natural-scroller="workspace"]:has(> [data-mcel-region]:not([hidden]) > [data-mcel-node="surface-node:email.message-list"]:not([hidden])) > [data-mcel-region]{
+   padding:5px 8px; margin:0; flex:0 0 auto;
+ }
+ .mcel-email-page #mcel-workbench [data-mcel-natural-scroller="workspace"] > [data-mcel-region]:has(> [data-mcel-node="surface-node:email.message-list"]:not([hidden])){
+   order:2;flex:1 1 0!important;display:flex;flex-direction:column;min-height:0;overflow:hidden!important;
+ }
+ .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.message-list"]{
+   flex:1 1 0;display:flex;flex-direction:column;min-height:0;overflow:hidden;
+ }
+ .mcel-email-page #mcel-workbench [data-collection="surface-node:email.message-list"]{
+   flex:1 1 0;height:auto;min-height:0;max-height:none;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+ }
+ .mcel-email-page #mcel-workbench [data-mcel-natural-scroller="workspace"] > [data-mcel-region]:has([data-mcel-node="surface-node:email.search-mail"]:not([hidden])){order:0;}
+ .mcel-email-page #mcel-workbench [data-mcel-natural-scroller="workspace"] > [data-mcel-region]:has([data-mcel-node="surface-node:email.compose"]:not([hidden])){order:1;}
+ .mcel-email-page #mcel-workbench [data-mcel-natural-scroller="workspace"] > [data-mcel-region]:has([data-mcel-node="surface-node:email.page"]:not([hidden])){order:3;}
+ .mcel-email-page #mcel-workbench [data-mcel-natural-scroller="workspace"] > [data-mcel-region]:has([data-mcel-node="surface-node:email.sync"]:not([hidden])){order:4;}
+ .mcel-email-page #mcel-workbench [data-mcel-region]:has([data-mcel-node="surface-node:email.compose"]:not([hidden])){
+   display:flex;flex-wrap:wrap;align-items:center;gap:5px;
+ }
+ .mcel-email-page #mcel-workbench [data-mcel-region]:has([data-mcel-node="surface-node:email.compose"]:not([hidden])) > [data-mcel-action-flow]:not(:has(> [data-mcel-node]:not([hidden]))){display:none;}
+ .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.page"] output,
+ .mcel-email-page #mcel-workbench [data-mcel-region]:has([data-mcel-node="surface-node:email.page"]:not([hidden])) [data-mcel-node="surface-node:email.status"] output{
+   min-height:0;padding:2px 4px;border:0;background:transparent;font-size:12px;line-height:1.3;
+ }
+ .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.status"]:has(output:empty){display:none;}
+ .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.sync"] button{min-height:28px;padding:4px 8px;font-size:.75rem;}
+ .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.search-mail"] form{gap:6px;flex-wrap:nowrap;}
+ .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.search-mail"] form label{gap:2px;flex:1 1 0;}
+ .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.search-mail"] form :is(input,button){min-height:28px;padding:4px 8px;}
+}

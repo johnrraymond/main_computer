@@ -1,10 +1,12 @@
-"""R03 live employment diagnostics. No production changes, funding or settlement.
+"""R03 live employment diagnostics, with no earnings settlement.
 
 Default: read-only preflight (plus revocable local admin/browser sessions).
-Explicit offer/paid flags use a fresh protected ORG and the deployed SEH's
-isolated channel, not the resident ORG's marketplace or wallet. The real
-ManagedSLHWorkerClient runs actual Ollama inference. MCEL UI evidence is separate:
-this does not claim that the browser Worker executed the paid job.
+Explicit offer/paid flags normally use a fresh protected ORG and an isolated
+SEH channel; authorized Testnet paid runs may replenish the Captain through
+the bounded reserve policy. --resident-org instead uses the existing Mainnet
+ORG and primary SEH with one disposable Known Device and existing requester
+credits. It does not reconfigure or revoke resident authority. Both paid lanes
+run actual Ollama inference; canonical browser employment is a separate gate.
 """
 from __future__ import annotations
 
@@ -19,8 +21,14 @@ import re
 from pathlib import Path
 import secrets
 import threading
+import sys
 import time
 from urllib.parse import quote
+
+# The resident lane imports these shared helpers. Keep a single module identity
+# when invoked with python -m so GateError and report roots remain identical.
+if __name__ == '__main__':
+    sys.modules['tools.mcel_worker_employment_acceptance'] = sys.modules[__name__]
 
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = 10**18
@@ -68,9 +76,10 @@ def save_report(report):
     return path
 
 
-def gate(report, name, fn):
+def gate(report, name, fn, *, checkpoint_before=True):
     report['stage'] = name
-    save_report(report)
+    if checkpoint_before:
+        save_report(report)
     print('R03', name, 'BEGIN', flush=True)
     try:
         evidence = fn()
@@ -80,6 +89,8 @@ def gate(report, name, fn):
         # Exception strings can include credentials, remote responses or paths.
         code = getattr(exc, 'code', None)
         detail = {'status': 'FAIL', 'error_class': type(exc).__name__}
+        if exc.__cause__ is not None:
+            detail['cause_class'] = type(exc.__cause__).__name__
         if isinstance(code, str) and code.isascii() and code.replace('_', '').isalnum() and code.isupper() and len(code) < 100:
             detail['reason'] = code
         report['checks'][name] = detail
@@ -134,6 +145,43 @@ def balance(client, wallet, key):
         require(type(v) in (int, str) and str(v).isascii() and str(v).isdigit(), 'INVALID_BALANCE')
         out[k] = int(v)
     return out
+
+
+def ensure_requester_funded(args, report, wallet, read_balance):
+    """Authorize at most one bounded Testnet Captain replenishment per paid run."""
+    before = read_balance()
+    require(before['held_credit_wei'] == 0, 'REQUESTER_HAS_EXISTING_HOLDS', 'BLOCKED')
+    if before['available_credit_wei'] >= AMOUNT:
+        report['requester_replenishment'] = {'status': 'NOT_NEEDED'}
+        return before
+    require(args.authorize_paid_work and args.network == 'testnet'
+            and args.requester_officer.lower() in ('o0', 'captain'),
+            'INSUFFICIENT_EXISTING_CREDITS_NO_AUTHORIZED_RESERVE', 'BLOCKED')
+    from tools import worker_captain_reserve_siphon as reserve
+    from main_computer.captain_cli import CaptainCliError
+    from tools.worker_captain_funding_preflight import FundingEvidenceError
+    report['requester_replenishment'] = {'status': 'ATTEMPTING',
+        'required_credit_wei': str(AMOUNT), 'initial_credit_wei': str(before['available_credit_wei'])}
+    save_report(report)
+    try:
+        result = reserve.run(root=ROOT, required_wei=AMOUNT, execute=True,
+                             expected_wallet_address=wallet)
+    except (reserve.SiphonRefused, CaptainCliError, FundingEvidenceError) as exc:
+        reason = str(exc) if isinstance(exc, reserve.SiphonRefused) else 'reserve_funding_unavailable'
+        report['requester_replenishment'].update(status='BLOCKED', reason=reason)
+        raise GateError(reason, 'BLOCKED') from exc
+    except Exception as exc:
+        report['requester_replenishment'].update(status='UNVERIFIED', error_class=type(exc).__name__)
+        raise GateError('RESERVE_OUTCOME_UNVERIFIED_NO_RETRY', 'BLOCKED') from exc
+    require(result.get('ok') is True and result.get('status') in ('funded', 'already_funded'),
+            'RESERVE_FUNDING_NOT_CONFIRMED', 'BLOCKED')
+    report['requester_replenishment'].update({k: result[k] for k in
+        ('status', 'topUpCreditWei', 'reservePayoutWei', 'proposalId', 'depositId') if k in result})
+    save_report(report)
+    after = read_balance()
+    require(after['held_credit_wei'] == 0, 'REQUESTER_HAS_EXISTING_HOLDS', 'BLOCKED')
+    require(after['available_credit_wei'] >= AMOUNT, 'REQUESTER_STILL_UNDERFUNDED', 'BLOCKED')
+    return after
 
 
 def verify_charge(before, after):
@@ -386,6 +434,18 @@ def live_lane(args, report, profile, hub, relay):
                 return {'wallet_address': signer[0], 'hub_id': binding['hub_id']}
             needed(report, 'org_wallet_and_msk', org_ready)
             org_account = wallet_account_id(signer[0])
+            if args.authorize_paid_work:
+                def funding():
+                    nonlocal requester, requester_auth
+                    requester = resolve_captain_wallet(args.requester_officer, deployment={},
+                        deployment_path=ROOT/'runtime'/'deployments'/args.network/'latest.json', network=args.network)
+                    require(requester.address.lower() != signer[0], 'REQUESTER_EMPLOYER_WALLET_COLLISION')
+                    requester_auth = issue_cli_multisession_authorization(profile.hub_url, wallet=requester, stable_identity=hub,
+                        post_json=lambda path, body: client.request('POST', path, body), origin='r03-functional-acceptance')
+                    funded = ensure_requester_funded(args, report, requester_auth['wallet_address'],
+                        lambda: balance(client, requester_auth['wallet_address'], requester_auth['multisession_key_id']))
+                    return {'wallet_address': requester_auth['wallet_address'], 'available_credit_wei': str(funded['available_credit_wei'])}
+                needed(report, 'requester_funding', funding)
             def enroll():
                 nonlocal enrollment_approved
                 save_identity(keys, device)
@@ -453,19 +513,11 @@ def live_lane(args, report, profile, hub, relay):
             other = next((member for member in MEMBERS[args.network] if member != owner), owner)
             entry_client = reader(hub_url(other, args.network))
             identity(entry_client, profile, other)
-            before = None
-            def funding():
-                nonlocal requester, requester_auth, before
-                requester = resolve_captain_wallet(args.requester_officer, deployment={},
-                    deployment_path=ROOT/'runtime'/'deployments'/args.network/'latest.json', network=args.network)
-                require(requester.address.lower() != signer[0], 'REQUESTER_EMPLOYER_WALLET_COLLISION')
-                requester_auth = issue_cli_multisession_authorization(profile.hub_url, wallet=requester, stable_identity=hub,
-                    post_json=lambda path, body: client.request('POST', path, body), origin='r03-functional-acceptance')
-                before = balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
-                require(before['available_credit_wei'] >= AMOUNT, 'INSUFFICIENT_EXISTING_CREDITS_NO_BRIDGE', 'BLOCKED')
-                require(before['held_credit_wei'] == 0, 'REQUESTER_HAS_EXISTING_HOLDS', 'BLOCKED')
-                return {'wallet_address': requester_auth['wallet_address'], 'available_credit_wei': str(before['available_credit_wei'])}
-            needed(report, 'requester_funding', funding)
+            # Re-read the actual entry Hub after marketplace ownership is known.
+            # No second replenishment: a changed balance or hold fails closed.
+            before = balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
+            require(before['held_credit_wei'] == 0, 'REQUESTER_HAS_EXISTING_HOLDS', 'BLOCKED')
+            require(before['available_credit_wei'] >= AMOUNT, 'REQUESTER_BALANCE_CHANGED_BEFORE_SUBMIT', 'BLOCKED')
             payload = {'request_id':rid, 'multisession_authorization':{'kind':'multisession_key',
                         'multisession_key_id':requester_auth['multisession_key_id']},
                        'work':{'model':args.model,'ring':'ring-2','capabilities':['chat.completions',cap],
@@ -603,7 +655,16 @@ def run(args):
               'limitations':['Paid execution uses the production managed Worker transport, not the MCEL browser runtime.',
                   'Disposable ORG wallet receives earnings; resident ORG paid employment is not exercised.',
                   'Claim proves wallet-owned earnings; bridge payout and spendable settlement are R05.',
-                  'Existing funded requester only; no automatic bridge, top-up or settlement.']}
+                  'Authorized Testnet Captain runs may replenish from the bounded reserve; no Mainnet reserve payout or earnings settlement.']}
+    resident_lane = getattr(args, 'resident_org', False)
+    if resident_lane:
+        report['checks'].update({name:{'status':'NOT_RUN'} for name in ('resident_marketplace_activation','resident_marketplace_restoration')})
+        report['scope'] = 'deployed-resident-ORG-SLH-primary-SEH-managed-worker'
+        report['limitations'] = [
+            'Resident Mainnet binding is preserved; only existing requester credits are used.',
+            'One disposable Known Device; temporary marketplace enablement if disabled, restored by revision-checked writes. No wallet, MSK, requester policy, scheduler or tunnel changes.',
+            'Temporary enablement is organization-wide; requires no other connected Workers. Run without concurrent Worker joins or policy edits. Hard interruption can prevent restoration.',
+            'Earnings claim is not settlement; cross-Hub certification is separate.']
     profile = load_hub_network_registry().get(args.network)
     save_report(report)
     hub = relay = None
@@ -639,7 +700,11 @@ def run(args):
                 gate(report,'local_model_available',lambda:model_preflight(args.model))]
     if all(outcomes) and (args.authorize_worker_offer or args.authorize_paid_work):
         try:
-            live_lane(args,report,profile,hub,relay)
+            if resident_lane:
+                from tools.slh_seh_lab.resident_paid_service import exercise
+                exercise(args, report, profile, hub, relay[0])
+            else:
+                live_lane(args,report,profile,hub,relay)
         except GateError as exc:
             report['lane_error'] = {'status':exc.status,'reason':str(exc)}
         except Exception as exc:
@@ -648,11 +713,20 @@ def run(args):
     lane_error = (report.get('lane_error') or {}).get('status')
     if 'FAIL' in statuses or lane_error == 'FAIL': report['status'] = 'FAIL'
     elif 'BLOCKED' in statuses or lane_error == 'BLOCKED': report['status'] = 'BLOCKED'
+    elif resident_lane:
+        report['status'] = ('PASS_RESIDENT_ORG_LANE_ONLY' if
+            report['checks']['resident_org_paid_execution']['status']=='PASS' and
+            all(report['checks'][name]['status']=='PASS' for name in
+                ('worker_withdrawal','disposable_worker_revocation','disposable_msk_revocation','primary_seh_preserved','resident_test_session_revoked','resident_marketplace_activation','resident_marketplace_restoration'))
+            else 'BLOCKED')
     elif args.authorize_paid_work and report['checks']['org_earning_claim']['status']=='PASS': report['status'] = 'PASS_MANAGED_LANE_ONLY'
     elif args.authorize_worker_offer: report['status'] = 'PASS_OFFER_ONLY'
     else: report['status'] = 'PASS_PREFLIGHT_ONLY'
     report['checks']['canonical_mcel_paid_execution']['reason'] = 'MANAGED_CLIENT_LANE_NOT_BROWSER_EXECUTION'
-    report['checks']['resident_org_paid_execution']['reason'] = 'DISPOSABLE_ORG_ONLY'
+    if not resident_lane:
+        report['checks']['resident_org_paid_execution']['reason'] = 'DISPOSABLE_ORG_ONLY'
+    else:
+        report['checks']['cross_hub_execution']['reason'] = 'SEPARATE_R04_CERTIFICATION'
     if args.network == 'testnet':
         report['checks']['cross_hub_execution']['reason'] = 'SINGLE_DEPLOYED_HUB'
     report['r03_complete'] = False
@@ -665,24 +739,43 @@ def parse(argv=None):
     p.add_argument('--network',required=True,choices=tuple(MEMBERS))
     p.add_argument('--model',default='gemma4:26b-a4b-it-q4_K_M')
     p.add_argument('--authorize-worker-offer',action='store_true',help='Authorize disposable ORG MSK/enrollment and temporary public offer; no spending')
-    p.add_argument('--authorize-paid-work',action='store_true',help='Authorize one 0.05-credit job and its wallet-owned earnings claim (no settlement)')
-    p.add_argument('--requester-officer',help='Explicit existing Mother officer wallet with at least 0.05 spendable Hub credits; use exclusively during test')
+    p.add_argument('--authorize-paid-work',action='store_true',help='Authorize one 0.05-credit job and claim; Testnet Captain runs also authorize one bounded reserve replenishment if needed (no earnings settlement)')
+    p.add_argument('--requester-officer',help='Mother officer wallet; paid Testnet defaults to O0 (Captain); use exclusively during test')
     p.add_argument('--timeout',type=int,default=120)
     p.add_argument('--model-timeout',type=int,default=90,help='Ollama HTTP timeout in seconds')
+    p.add_argument('--resident-org',action='store_true',help='Exercise resident Mainnet ORG via primary SEH, with one disposable Known Device and existing funded requester; with --authorize-paid-work permits temporary marketplace enablement and restoration if disabled')
+    p.add_argument('--restore-resident-marketplace', metavar='RUN_ID', help='Recover an exact failed resident marketplace transition; no paid work or funding')
+    p.add_argument('--resident-transport-probe-only',action='store_true',help='Compare pinned local and primary SEH Worker TLS; no enrollment or spending')
     p.add_argument('--model-probe-only',action='store_true',help='Local real inference only; no Hub, enrollment or paid work')
     args = p.parse_args(argv)
+    if args.resident_transport_probe_only and (args.network != 'mainnet' or args.resident_org or args.authorize_paid_work or args.authorize_worker_offer or args.model_probe_only or args.restore_resident_marketplace):
+        p.error('--resident-transport-probe-only requires --network mainnet without employment or other probe flags')
+    if args.restore_resident_marketplace and (args.network != 'mainnet' or args.resident_org or args.authorize_paid_work or args.authorize_worker_offer or args.model_probe_only):
+        p.error('--restore-resident-marketplace requires --network mainnet without employment flags')
+    if args.resident_org and (args.network != 'mainnet' or not args.authorize_paid_work or args.model_probe_only or args.authorize_worker_offer):
+        p.error('--resident-org requires --network mainnet --authorize-paid-work only')
     if args.model_probe_only and (args.authorize_paid_work or args.authorize_worker_offer):
         p.error('--model-probe-only cannot authorize employment')
     if not 1 <= args.model_timeout <= 300: p.error('--model-timeout must be 1..300 seconds')
     if args.authorize_paid_work and not args.requester_officer:
-        p.error('--authorize-paid-work requires --requester-officer')
+        if args.network == 'testnet' or args.resident_org:
+            args.requester_officer = 'o0'
+        else:
+            p.error('Mainnet --authorize-paid-work requires --requester-officer')
     if not 1 <= args.timeout <= 300: p.error('--timeout must be 1..300 seconds')
     return args
 
 
 def main(argv=None):
     args = parse(argv)
-    report = model_probe(args) if args.model_probe_only else run(args)
+    if args.resident_transport_probe_only:
+        from tools.slh_seh_lab.resident_transport_probe import run as transport_probe
+        report = transport_probe()
+    elif args.restore_resident_marketplace:
+        from tools.slh_seh_lab.resident_paid_service import recover_run
+        report = recover_run(args.restore_resident_marketplace)
+    else:
+        report = model_probe(args) if args.model_probe_only else run(args)
     path = save_report(report)
     print('R03',report['status'],'report='+str(path),flush=True)
     return 0 if report['status'].startswith('PASS_') else 2

@@ -88,7 +88,7 @@ def test_empty_enrollment_and_first_account(page):
     form.locator('button[type=submit]').click()
     wait_view(page,'mail')
     assert secret.input_value()==''
-    assert nav(page)[0]=='alpha@example.test' and nav(page)[-1]=='Add Account'
+    assert nav(page)[:2]==['alpha@example.test','Add Account']
     assert 'Unified Inbox' not in nav(page)
     assert 'test-app-password' not in page.evaluate('JSON.stringify(window.__mcelEmail.app.getState())')
 
@@ -100,7 +100,7 @@ def test_multiple_accounts_message_and_reply(page):
     page.locator('[data-select-key="account:alpha"]').click()
     page.wait_for_function('()=>document.querySelector("[data-mcel-navigation-list] button[data-select-key^=folder]")!==null')
     wait_view(page,'mail')
-    assert 'Inbox · alpha@example.test' in nav(page)
+    assert 'Inbox' in nav(page)
     page.locator('[data-select-key="1"]').click();wait_view(page,'reader')
     assert 'Fixture body <script>not executable</script>' in page.locator('body').inner_text()
     page.locator('[data-mcel-node="surface-node:reply"] button').count() # node id is runtime-defined; select intent via semantic label

@@ -1,11 +1,15 @@
 """MCEL mail operations are admitted exclusively through hardened MC ingress."""
 from http import HTTPStatus
+import time
+from main_computer.mcel_email_profile import ms
 
 from main_computer import gofer_service, mcel_email_public_accounts, mcel_email_read_jobs
 from main_computer.hardened_ingress import enabled
 
 
 def handle_email(handler):
+    entered = time.monotonic()
+    handler._email_quiet_poll = False
     # ViewportHandler.do_POST has already verified the gateway's body-bound
     # assertion when hardened ingress is enabled. Legacy loopback is NOT auth.
     if not enabled() or getattr(handler.server,'mc_gateway_verifier',None) is None:
@@ -22,7 +26,11 @@ def handle_email(handler):
             raise ValueError('INVALID_REQUEST_SIZE')
         payload=handler._read_json()
         if not isinstance(payload,dict): raise ValueError('INVALID_EMAIL_REQUEST')
-        if payload.get('action') in ('read-start','read-poll'):
+        action=payload.get('action')
+        parsed = time.monotonic() if payload.get('profile') is True else None
+        if action!='read-poll':
+            handler.server.signal('http-request',method='POST',path='/api/applications/email',email_classified=True)
+        if action in ('read-start','read-poll'):
             owner=getattr(handler,'mc_email_owner',None)
             if not owner:
                 handler._send_json({'ok':False,'error':'EMAIL_REQUIRES_AUTHENTICATED_HTTPS_GATEWAY'},HTTPStatus.FORBIDDEN)
@@ -30,6 +38,10 @@ def handle_email(handler):
             result=mcel_email_read_jobs.operation(handler.server.debug_root,payload,owner=owner)
         else:
             result=mcel_email_public_accounts.operation(handler.server.debug_root,payload)
+        # Only routine, successful polls with no provider failure are quiet.
+        handler._email_quiet_poll = action=='read-poll' and result.get('ok') is True and not result.get('errors')
+        if parsed is not None and action in ('read-start','read-poll') and 'profile' in result:
+            result['profile'].update(route_parse_ms=ms(parsed-entered), route_operation_ms=ms(time.monotonic()-parsed))
         handler._send_json(result)
     except ValueError:
         handler._send_json({'ok':False,'error':'INVALID_EMAIL_REQUEST'},HTTPStatus.BAD_REQUEST)

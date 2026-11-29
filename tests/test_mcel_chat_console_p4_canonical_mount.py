@@ -95,3 +95,42 @@ def test_engine_ablation_visibly_refuses(browser,monkeypatch,context):
             assert 'canonical-layout-engine-unavailable' in host.locator('[data-chat-console-layout-refusal]').inner_text()
             assert host.locator('.chat-console-shell').get_attribute('inert') is not None
     finally:page.close()
+
+
+def test_approved_notebook_geometry_survives_new_cells_and_resize(browser):
+    page = page_with_storage(browser, render_chat_console_page(promoted=True), 1040)
+    try:
+        host = page.locator('#chat-console-app')
+        assert host.get_attribute('data-mcel-chat-layout-status') == 'pass'
+        page.locator('.chat-cell textarea').first.fill('draft remains intact')
+        page.evaluate("MainComputerChatConsole.addCell('javascript','console.log(42)')")
+        assert page.locator('.chat-cell').count() == 2
+        for width in (1040, 1440, 390, 1040):
+            page.set_viewport_size({'width': width, 'height': 900})
+            page.wait_for_timeout(150)
+            assert host.get_attribute('data-mcel-chat-layout-status') == 'pass'
+            geometry = page.evaluate('''() => {
+              const rect = el => el.getBoundingClientRect();
+              const rail = document.querySelector('.chat-thread-rail');
+              const cells = [...document.querySelectorAll('.chat-console-cell-input')];
+              return {rail:rect(rail).width, cells:cells.map(cell=>{
+                const tabs=rect(cell.querySelector('.chat-cell-tabs'));
+                const body=rect(cell.querySelector('.chat-cell-content'));
+                const input=rect(cell.querySelector('textarea'));
+                return {top:rect(cell).top,bottom:rect(cell).bottom,
+                  tabsBottom:tabs.bottom,bodyTop:body.top,
+                  editorWidth:input.width,bodyWidth:body.width,
+                  overflow:cell.scrollWidth>cell.clientWidth+2};
+              })};
+            }''')
+            if width >= 1040:
+                assert abs(geometry['rail'] - 224) <= 2, geometry
+            cells = geometry['cells']
+            assert cells[1]['top'] >= cells[0]['bottom'] - 2, geometry
+            for cell in cells:
+                assert cell['tabsBottom'] <= cell['bodyTop'] + 2, geometry
+                assert cell['editorWidth'] >= cell['bodyWidth'] - 2, geometry
+                assert not cell['overflow'], geometry
+        assert page.locator('.chat-cell textarea').first.input_value() == 'draft remains intact'
+    finally:
+        page.close()

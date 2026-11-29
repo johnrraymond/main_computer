@@ -152,7 +152,6 @@
       const isAstrometric = normalizedApp === "astrometric";
       const isCalculator = normalizedApp === "calculator";
       const isDocument = normalizedApp === "document";
-      const isSpreadsheet = normalizedApp === "spreadsheet";
       const isTaskManager = normalizedApp === "task-manager";
       const isConductor = normalizedApp === "conductor";
       const isTerminal = normalizedApp === "terminal";
@@ -185,7 +184,6 @@
       if (astrometricApp) astrometricApp.style.display = isAstrometric ? "grid" : "none";
       calculatorApp.style.display = isCalculator ? "grid" : "none";
       documentApp.style.display = isDocument ? "grid" : "none";
-      spreadsheetApp.style.display = isSpreadsheet ? "grid" : "none";
       taskManagerApp.style.display = isTaskManager ? "grid" : "none";
       if (conductorApp) conductorApp.style.display = isConductor ? "grid" : "none";
       terminalApp.style.display = isTerminal ? "grid" : "none";
@@ -200,7 +198,7 @@
       if (mcelLabApp) mcelLabApp.style.display = isMcelLab ? "grid" : "none";
       if (workerApp) workerApp.style.display = isWorker ? "grid" : "none";
       if (walletApp) walletApp.style.display = isWallet ? "grid" : "none";
-      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isCalculator || isDocument || isSpreadsheet || isOnlyOffice || isTaskManager || isConductor || isTerminal || isChatConsole || isAiControl || isEmail || isGitTools || isCodeEditor || isFileExplorer || isGameEditor || isWebsiteBuilder || isMcelLab || isWorker || isWallet ? "none" : "grid";
+      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isCalculator || isDocument || isOnlyOffice || isTaskManager || isConductor || isTerminal || isChatConsole || isAiControl || isEmail || isGitTools || isCodeEditor || isFileExplorer || isGameEditor || isWebsiteBuilder || isMcelLab || isWorker || isWallet ? "none" : "grid";
       demoControls.style.display = isWebgl ? "grid" : "none";
       layoutDesktopIcons(normalizedApp);
       if (isDesktop) {
@@ -233,10 +231,6 @@
         glStatus.textContent = "document ready";
         initDocumentApp();
         documentEditor.focus();
-      } else if (isSpreadsheet) {
-        running = false;
-        glStatus.textContent = "spreadsheet ready";
-        initSpreadsheetApp();
       } else if (isTaskManager) {
         running = false;
         glStatus.textContent = "task manager ready";

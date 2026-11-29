@@ -635,7 +635,6 @@ def build_report(repo_root: Path) -> dict[str, Any]:
     physical_partials = {
         path.stem: path
         for path in sorted(apps_dir.glob("*.html"))
-        if path.name != "spreadsheet-smoke.html"
     }
 
     alias_partials: dict[str, str] = {}

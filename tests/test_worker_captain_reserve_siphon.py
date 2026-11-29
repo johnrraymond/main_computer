@@ -196,3 +196,10 @@ def test_dry_run_authenticates_ledger_and_checks_real_reserve(tmp_path, monkeypa
         assert result['reservePayoutWei'] == '65240000000000000'
         assert result['reserveNativeBalanceWei'] == str(U)
     assert not (tmp_path/siphon.STATE_DIR).exists()
+
+
+def test_expected_requester_mismatch_refuses_before_balance_or_payout(tmp_path, monkeypatch):
+    monkeypatch.setattr(siphon, '_runtime', lambda root: SimpleNamespace(wallet=SimpleNamespace(address=CAPTAIN)))
+    monkeypatch.setattr(siphon, '_fetch_hub_credit_balance', lambda *a,**kw: pytest.fail('unexpected balance read'))
+    with pytest.raises(siphon.SiphonRefused, match='reserve_requester_wallet_mismatch'):
+        siphon.run(root=tmp_path, required_wei=U//20, execute=True, expected_wallet_address=BETA)

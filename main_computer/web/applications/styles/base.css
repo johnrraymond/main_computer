@@ -607,14 +607,6 @@
       --desktop-icon-panel: rgba(197, 244, 103, 0.15);
       --desktop-icon-ink: #0e1505;
     }
-    .desktop-icon[data-app="spreadsheet"] {
-      --desktop-icon-accent: #45d483;
-      --desktop-icon-accent-bright: #a7f3d0;
-      --desktop-icon-border: rgba(69, 212, 131, 0.5);
-      --desktop-icon-glow: rgba(69, 212, 131, 0.42);
-      --desktop-icon-panel: rgba(69, 212, 131, 0.16);
-      --desktop-icon-ink: #04140a;
-    }
     .desktop-icon[data-app="onlyoffice"] {
       --desktop-icon-accent: #f472b6;
       --desktop-icon-accent-bright: #fbcfe8;

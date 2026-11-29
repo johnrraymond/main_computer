@@ -12,9 +12,25 @@ from .feature_cases import PROBES
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == 'verify-service':
+        from .service_verification import main as verification_main
+        return verification_main(args[1:])
+
+    if args and args[0] == 'build':
+        from .build import main as build_main
+        return build_main(args[1:])
+
+    if args and args[0] == 'production':
+        from .production_build import main as production_main
+        return production_main(args[1:])
+
     if args and args[0] == 'install':
         from .toolchain_install import main as install_main
         return install_main(args[1:])
+
+    if args[:2] == ['proof', 'audit']:
+        from .proof_audit import main as audit_main
+        return audit_main(args[2:])
 
     if args and args[0] == 'proof':
         from .proof_gate import main as proof_main
@@ -46,18 +62,24 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog='python -m tools.python3_to_bend2',
-        description='Translate Python 3 to Bend 2. Commands: translate, coverage, smoke, probe, coolify, proof, install.')
+        description='Translate Python 3 to Bend 2. Commands: translate, coverage, smoke, probe, coolify, proof, install, production, build, verify-service.')
     parser.add_argument('command', choices=['translate'])
     parser.add_argument('file', type=Path, help='Python source file')
     parser.add_argument('-o', '--output', type=Path, help='Bend output file; defaults to stdout')
+    parser.add_argument('--project-root', type=Path, help='statically link local project declarations')
     parser.add_argument('--show-return', action='store_true')
     parser.add_argument('--gc-threshold', type=int, default=8)
     opts = parser.parse_args(args)
     if opts.gc_threshold < 1:
         parser.error('--gc-threshold must be positive')
     try:
-        code = translate(opts.file.read_text(encoding='utf-8'), str(opts.file),
-                         show_return=opts.show_return, gc_threshold=opts.gc_threshold)
+        if opts.project_root is not None:
+            from . import translate_project
+            code = translate_project(opts.file.resolve(), opts.project_root,
+                                     show_return=opts.show_return, gc_threshold=opts.gc_threshold)
+        else:
+            code = translate(opts.file.read_text(encoding='utf-8'), str(opts.file),
+                             show_return=opts.show_return, gc_threshold=opts.gc_threshold)
         if opts.output:
             opts.output.write_text(code, encoding='utf-8')
         else:

@@ -33,7 +33,7 @@ window.addEventListener('message',e=>{
     window.config=e.data.config;send('mc-oo-document-ready');
   } else if(e.data.type==='mc-oo-comment'){
     window.comments.push(e.data.text);
-    send('mc-oo-comment-result',{requestId:e.data.requestId,message:'Fixture comment attached'});
+    send('mc-oo-comment-result',{requestId:e.data.requestId,ok:true,message:'Fixture comment attached'});
   }
 });
 send('mc-oo-host-ready');

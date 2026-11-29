@@ -173,47 +173,6 @@
       ]
     },
     {
-      "id": "application.spreadsheet",
-      "family": "application",
-      "label": "Spreadsheet",
-      "shapes": [
-        {
-          "tag": "rect",
-          "attrs": {
-            "x": "4.5",
-            "y": "5",
-            "width": "15",
-            "height": "14",
-            "rx": "2"
-          }
-        },
-        {
-          "tag": "path",
-          "attrs": {
-            "d": "M4.5 9.5h15"
-          }
-        },
-        {
-          "tag": "path",
-          "attrs": {
-            "d": "M9.5 5v14"
-          }
-        },
-        {
-          "tag": "path",
-          "attrs": {
-            "d": "M14.5 5v14"
-          }
-        },
-        {
-          "tag": "path",
-          "attrs": {
-            "d": "M4.5 14h15"
-          }
-        }
-      ]
-    },
-    {
       "id": "application.onlyoffice",
       "family": "application",
       "label": "Onlyoffice",

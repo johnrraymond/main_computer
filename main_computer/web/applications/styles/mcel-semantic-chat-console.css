@@ -22,7 +22,7 @@
   box-sizing: border-box;
 }
 [data-mcel-chat-role="thread-layout"] {
-  grid-template-columns: minmax(0, 13.5rem) minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
 }
 [data-mcel-chat-role="workspace"] {
   grid-template-columns: minmax(0, 1fr);
@@ -206,9 +206,145 @@
   min-width:0;width:100%;max-width:100%;box-sizing:border-box;
 }
 [data-chat-console-layout="conversation"] .chat-conversation-switch {width:max-content;max-width:100%;}
-/* The canonical notebook cell may select a two-track grid for richer cell
- * tools. Conversation bodies occupy both tracks while retaining the authored
- * cell grid and its canonical layout authority. */
+/* Conversation bodies span the authored cell grid. */
 [data-chat-console-layout="conversation"] [data-chat-conversation-role] > .chat-cell-content {
   grid-column:1 / -1;min-width:0;width:100%;max-width:100%;
+}
+
+/* Standalone notebook presentation, approved against the canonical layout.
+ * The authored tree controls the rail tracks and cell columns. These rules
+ * refine spacing and control presentation without changing embedded chat UI. */
+body.mcel-chat-page #chat-console-app .chat-console-shell {
+  padding: 8px !important;
+}
+body.mcel-chat-page #chat-console-app .chat-console-header {
+  align-items: center !important;
+  padding: 8px 12px !important;
+}
+body.mcel-chat-page #chat-console-app .chat-console-header strong {
+  font-size: 16px !important;
+}
+body.mcel-chat-page #chat-console-app .chat-thread-rail {
+  padding: 8px !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  grid-template-rows: auto auto minmax(0, 1fr) auto !important;
+}
+body.mcel-chat-page #chat-console-app .chat-thread-rail-header span {
+  display: none !important;
+}
+body.mcel-chat-page #chat-console-app .chat-thread-row {
+  padding: 8px !important;
+  min-width: 0 !important;
+}
+body.mcel-chat-page #chat-console-app .chat-thread-row-meta,
+body.mcel-chat-page #chat-console-app .chat-thread-row-preview {
+  overflow-wrap: anywhere !important;
+}
+body.mcel-chat-page #chat-console-app .chat-thread-workspace,
+body.mcel-chat-page #chat-console-app .chat-console-notebook {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  min-width: 0 !important;
+}
+body.mcel-chat-page #chat-console-app .chat-thread-workspace {
+  padding: 0 4px !important;
+}
+body.mcel-chat-page #chat-console-app .chat-console-notebook {
+  padding: 6px 2px 12px !important;
+  align-content: start !important;
+  grid-auto-rows: max-content !important;
+}
+body.mcel-chat-page #chat-console-app .chat-thread-current-bar {
+  padding: 8px 12px !important;
+  align-items: center !important;
+}
+body.mcel-chat-page #chat-console-app .chat-cell {
+  padding: 10px !important;
+  border-radius: 8px !important;
+  min-width: 0 !important;
+  align-content: start !important;
+}
+body.mcel-chat-page #chat-console-app .chat-cell-tabs {
+  position: static !important;
+  inset: auto !important;
+  transform: none !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 4px !important;
+  width: 100% !important;
+}
+body.mcel-chat-page #chat-console-app .chat-cell-tab {
+  min-height: 28px !important;
+  padding: 4px 9px !important;
+  border-radius: 5px !important;
+  transform: none !important;
+  white-space: nowrap !important;
+}
+body.mcel-chat-page #chat-console-app .chat-cell-content {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  align-content: start !important;
+  gap: 8px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+body.mcel-chat-page #chat-console-app .chat-console-cell-input textarea {
+  display: block !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-height: 110px !important;
+  padding: 12px !important;
+}
+body.mcel-chat-page #chat-console-app .chat-rag-at-controls {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 14px !important;
+  margin: 0 !important;
+  padding: 5px 2px !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+body.mcel-chat-page #chat-console-app .chat-cell-controls {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 6px 0 0 !important;
+  border-top: 1px solid rgba(255, 211, 102, .16);
+}
+body.mcel-chat-page #chat-console-app .chat-cell-controls > button {
+  min-height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+  white-space: nowrap !important;
+}
+body.mcel-chat-page #chat-console-app .chat-cell-controls > button:nth-last-of-type(4) {
+  margin-left: auto !important;
+}
+body.mcel-chat-page #chat-console-app .chat-cell-attachments:empty {
+  display: none !important;
+}
+body.mcel-chat-page #chat-console-app .chat-console-insert-strip {
+  margin: 0 !important;
+}
+body.mcel-chat-page #chat-console-app .chat-console-insert-strip button {
+  min-height: 24px !important;
+  padding: 3px 10px !important;
+}
+/* Keep the search label available to assistive technology without a row. */
+body.mcel-chat-page #chat-console-app .chat-thread-search-label {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
 }

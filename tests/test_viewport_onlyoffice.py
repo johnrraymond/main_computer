@@ -62,7 +62,7 @@ class ViewportOnlyOfficeTests(unittest.TestCase):
         self.assertEqual(_application_route_target("/applications/onlyoffice"), "onlyoffice")
         self.assertIn('data-app="onlyoffice"', APPLICATIONS_INDEX_HTML)
         self.assertNotIn('id="onlyoffice-app"', APPLICATIONS_INDEX_HTML)
-        self.assertIn('id="spreadsheet-app"', APPLICATIONS_INDEX_HTML)
+        self.assertNotIn('id="spreadsheet-app"', APPLICATIONS_INDEX_HTML)
         page = render_onlyoffice_page()
         self.assertIn('id="mcel-onlyoffice-root"', page)
         self.assertIn('onlyoffice-advanced-chat-notebook', page)

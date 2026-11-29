@@ -7,7 +7,9 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const detailShape=dsl.field.record({subject:t,from:t,to:t,date:t,body:t});
  const filesShape=dsl.field.list(dsl.field.record({id:t,name:t}),{key:'id'});
  const nav=dsl.state.derived('mail-navigation',navRows);
- const location=dsl.state.rendererLocal('mail-location',t,{initial:''});
+ const folderNav=dsl.state.derived('mail-folders',navRows);
+ const account=dsl.state.rendererLocal('selected-account',t,{initial:''});
+ const folder=dsl.state.rendererLocal('selected-folder',t,{initial:''});
  const view=dsl.state.derived('mail-view',t.oneOf(['connecting','add','mail','reader','compose']),{initial:'connecting'});
  const messages=dsl.state.derived('messages',mailRows);
  const selected=dsl.state.rendererLocal('message',t,{initial:''});
@@ -27,13 +29,14 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   const i=dsl.intent.capabilityRequest(name,cap,{operation:name,...(Object.keys(inputs).length?{inputs}:{}),...(Object.keys(args).length?{arguments:args}:{}),resultTo:state,...extra});intents.push(i);return i;
  }
  const inventory=op(reader,'inventory',{},navRows,nav);
- const navigation=op(reader,'navigation',{},navRows,nav);
- const choose=dsl.intent.selectFromCollection('choose-mailbox',nav,location);intents.push(choose);
+ const navigation=op(reader,'navigation',{},navRows,folderNav,{account});
+ const choose=dsl.intent.selectFromCollection('choose-account',nav,account);intents.push(choose);
+ const chooseFolder=dsl.intent.selectFromCollection('choose-folder',folderNav,folder);intents.push(chooseFolder);
  const chooseMessage=dsl.intent.selectFromCollection('choose-message',messages,selected);intents.push(chooseMessage);
  const chooseFile=dsl.intent.selectFromCollection('choose-attachment',files,file);intents.push(chooseFile);
  const mode=op(reader,'view', {mode:t.oneOf(['connecting','add','mail','reader','compose'])},t.oneOf(['connecting','add','mail','reader','compose']),view);
- const list=op(reader,'list',{query:t},mailRows,messages,{location});
- const load=op(reader,'load-mailbox',{query:t},mailRows,messages,{location});
+ const list=op(reader,'list',{query:t},mailRows,messages,{account,folder});
+ const load=op(reader,'load-mailbox',{query:t},mailRows,messages,{account,folder});
  const next=op(reader,'next',{},mailRows,messages);
  const prev=op(reader,'previous',{},mailRows,messages);
  const refresh=op(reader,'refresh',{},mailRows,messages);
@@ -66,7 +69,8 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const createWhen={all:[when('add'),{state:setupMode,equals:'create'}]};
  const advancedWhen={all:[when('add'),{state:setupMode,equals:'advanced'}]};
  const navigator=dsl.surface.region('navigation',{role:'navigation',priority:'secondary',prefer:{side:'start'},children:[
-  dsl.surface.collection('mailboxes',{state:nav,key:'id',fields:['label'],select:choose,clearable:false})
+  dsl.surface.collection('mailboxes',{state:nav,key:'id',fields:['label'],select:choose,clearable:false}),
+  dsl.surface.collection('selected-folders',{state:folderNav,key:'id',fields:['label'],select:chooseFolder,clearable:false})
  ]});
  const work=dsl.surface.region('workspace',{role:'main-workarea',priority:'primary',children:[
   dsl.surface.text('status',{value:status}),
@@ -96,5 +100,5 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   dsl.surface.form('compose-message',{fields:sendFields,defaults:{from_email:'',to:'',subject:'',body:''},intent:send,submitLabel:'Send message',acceptResult:Object.fromEntries(Object.keys(sendFields).map(k=>[k,{state:draft,pick:k,whenIntent:prepare}])),when:when('compose')})
  ]});
  const surface=dsl.surface.define('email',{purpose:'manage',root:dsl.surface.region('source',{children:[navigator,work]}),relations:[dsl.surface.relate(navigator,'selects',work)]});
- return {states:[nav,location,view,messages,selected,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};
+ return {states:[nav,folderNav,account,folder,view,messages,selected,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};
 });
