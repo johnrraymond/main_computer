@@ -112,7 +112,7 @@ var McelSemanticThemePreview = (() => {
   // This Lab-only source join does NOT make all capability buttons generic.
   function evaluateColorCandidate({ir,report,bindingModel}) {
     if (bindingModel !== "operational-runtime" ||
-        ir?.application?.appId !== "semantic-calculator-expanded") return null;
+        ir?.application?.appId !== "calculator") return null;
     const forms = report.targets.filter(target => {
       if (target.kind !== "control" || target.nodeKind !== "form") return false;
       const node = ir.surfaces?.[0]?.nodes?.find(item => item.id === target.nodeId);

@@ -1153,7 +1153,7 @@ def _wait_for_coolify_deployment(
     client: Any,
     deployment_uuid: str,
     *,
-    timeout_s: float = 900.0,
+    timeout_s: float = 3600.0,
     poll_s: float = 5.0,
 ) -> dict[str, Any]:
     """Wait for the exact queued Coolify deployment to reach a terminal state.
@@ -1475,7 +1475,7 @@ def apply_deployment(
     target: Mapping[str, Any],
     *,
     client_factory=legacy.CoolifyClient,
-    deployment_wait_timeout_s: float = 900.0,
+    deployment_wait_timeout_s: float = 3600.0,
     deployment_poll_s: float = 5.0,
 ) -> dict[str, Any]:
     target = dict(target)
@@ -1748,17 +1748,21 @@ def _observe_stable_hub(target: Mapping[str, Any], *, wait_timeout_s: float, req
     signer_required = _bridge_signer_required(target)
     # Authentication/authority over the key comes from Coolify, while the
     # signed assertion comes from the live Hub's loaded topology.
-    try:
-        proof_key = _read_runtime_attestation_key(target)
-        proof_key_error = ""
-    except Exception as exc:
-        proof_key = ""
-        proof_key_error = f"{type(exc).__name__}: attestation key unavailable"
+    proof_key = ""
+    proof_key_error = ""
     last_checks: dict[str, bool] = {}
     errors: dict[str, str] = {}
     _progress(f"stable runtime verification: begin hub={target.get('hub_id')} url={base}")
     while True:
         attempt += 1
+        # A completed build can leave Coolify temporarily overloaded. Reuse the
+        # runtime verification window for key retrieval, caching only success.
+        if not proof_key:
+            try:
+                proof_key = _read_runtime_attestation_key(target)
+                proof_key_error = ""
+            except Exception as exc:
+                proof_key_error = f"{type(exc).__name__}: attestation key unavailable"
         responses: dict[str, dict[str, Any]] = {}
         errors = {}
         endpoints = [
@@ -1851,7 +1855,7 @@ def _observe_stable_hub(target: Mapping[str, Any], *, wait_timeout_s: float, req
                 "identity": identity,
                 "topology": topo,
             }
-        if proof_key_error or time.monotonic() >= deadline:
+        if time.monotonic() >= deadline:
             return {
                 "verified": False,
                 "reason": ("stable-runtime-attestation-key-unavailable" if proof_key_error

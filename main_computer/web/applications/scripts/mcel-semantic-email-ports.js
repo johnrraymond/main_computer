@@ -14,7 +14,7 @@
  }
  function slot(account){if(!account)return 'unified';if(!profileAccounts.has(account))profileAccounts.set(account,(account.startsWith('atomic:')?'atomic':'gofer')+'-'+(profileAccounts.size+1));return profileAccounts.get(account);}
  if(profiling)global.__mcEmailProfile=Object.freeze({emit,slot,drain:()=>({events:profileEvents.splice(0),dropped:profileDropped})});
- const specs={inventory:[],navigation:['account'],reconnect:[],'load-mailbox':['account','folder','query'],view:['mode'],list:['account','folder','query'],next:[],previous:[],refresh:[],page:[],read:['selected'],attachments:['selected'],download:['selected','file'],back:[],compose:[],reply:['selected'],'prepare-draft':[],sync:[],flag:['kind','selected'],enroll:['provider','email','password'],'create-atomic':['username'],'enroll-other':['email','password','username','imap_host','imap_port','imap_tls_mode','smtp_host','smtp_port','smtp_tls_mode'],send:['from_email','to','subject','body']};
+ const specs={inventory:[],navigation:['account'],reconnect:[],'load-mailbox':['account','folder','query'],view:['mode'],list:['account','folder','query'],next:[],previous:[],refresh:[],page:[],read:['selected'],attachments:['selected'],download:['selected','file'],back:[],compose:[],reply:['selected'],'prepare-draft':[],sync:[],flag:['kind','selected'],enroll:['provider','email','password'],'create-atomic':['username'],'enroll-other':['email','password','username','imap_host','imap_port','imap_tls_mode','smtp_host','smtp_port','smtp_tls_mode'],send:['from_email','to','subject','body','attachment_manifest']};
  const writes=new Set(['sync','flag','enroll','enroll-other','create-atomic','send']);
  function admitted(r){const name=r?.intentId?.slice(7);return !!name&&Object.hasOwn(specs,name)&&r.appId==='email'&&r.intentId==='intent:'+name&&r.effectId==='effect:'+name+'.request'&&r.capabilityId==='capability:mail-'+(writes.has(name)?'writer':'reader')&&r.operation===name&&r.runtimeMethod===name.replace(/-([a-z])/g,(_,c)=>c.toUpperCase())&&r.risk===(writes.has(name)?'consequential':'external-read')&&r.arguments&&Object.keys(r.arguments).sort().join(',')===specs[name].slice().sort().join(',')&&Object.entries(r.arguments).every(([k,v])=>k.endsWith('_port')?Number.isInteger(v):typeof v==='string');}
  async function api(action,args={},signal){
@@ -31,7 +31,17 @@
  function create(){
   let senders={}, location='', destination=null, query='',offset=0,available=0,total=0,size=20,truncated=false,rows=[],message=null,reply=false,busy=false,inventoryKnown=false;
   let accountOrder=[], rememberedFolders=new Map(), activeRead=null, mailJob=null, inventoryJob=null, mailNotice='', inventoryNotice='', submittedDraft=null;
-  const mailboxCache=new Map();let mailObserved=false,mailCached=false,transportFailures=0,projectionSequence=0,projectionId=null;
+  let attachmentFiles=[],attachmentManifest='',attachmentInvalid=false;
+  const fileType=f=>f.type||'application/octet-stream';
+  function chooseAttachments(files){
+   attachmentFiles=Array.from(files);attachmentInvalid=attachmentFiles.length>8||attachmentFiles.reduce((n,f)=>n+f.size,0)>1000000||attachmentFiles.some(f=>!f.size||!f.name||f.name.length>200||/[\x00-\x1f\x7f/\\"]/.test(f.name)||['.','..'].includes(f.name)||!/^[-A-Za-z0-9!#$&^_.+]+\/[-A-Za-z0-9!#$&^_.+]+$/.test(fileType(f))||fileType(f).length>127);
+   if(attachmentInvalid){attachmentFiles=[];attachmentManifest='Invalid attachments — remove or replace (8 files, 1 MB total)';}
+   else attachmentManifest=attachmentFiles.map(f=>`${f.name} (${f.size} bytes; ${fileType(f)})`).join('; ');
+   return attachmentManifest;
+  }
+  async function encodeAttachment(f){const bytes=new Uint8Array(await f.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return {name:f.name,content_type:fileType(f),data:global.btoa(binary)};}
+  const MAILBOX_REFRESH_MS=15000;
+  const mailboxCache=new Map();let nextMailboxRefresh=0,mailObserved=false,mailCached=false,transportFailures=0,projectionSequence=0,projectionId=null;
   function resetMailbox(){available=0;total=0;size=20;truncated=false;rows=[];message=null;mailObserved=false;mailCached=false;transportFailures=0;projectionId=null;}
   function publicRows(){return rows.map(({accountId,...r})=>r);}
   function cancelRead(){activeRead?.abort();}
@@ -105,7 +115,7 @@
    if(account==='add'&&!folder){d={account:null,folder:null};key='add';}
    else if(account==='unified'&&!folder&&accountOrder.length>1){d={account:'',folder:'inbox'};key='unified';}
    else {const id=accountId(account);if(id===null||!validFolder(account,folder))throw Error('Select an observed account and folder');const name=JSON.parse(folder.slice(7))[1];d={account:id,folder:name};key=folder;rememberedFolders.set(id,name);}
-   if(key!==location){location=key;query='';offset=0;resetMailbox();mailJob=null;mailNotice='';}destination=d;return d;
+   if(key!==location){location=key;query='';offset=0;resetMailbox();mailJob=null;nextMailboxRefresh=0;mailNotice='';}destination=d;return d;
   }
   function applyMailbox(data){
    if(!Array.isArray(data.messages))throw Error('Invalid message inventory');
@@ -117,6 +127,9 @@
   async function list(a,name,signal){
    const d=Object.hasOwn(a,'account')?setLocation(a.account,a.folder):destination;
    if(!d||d.account===null)throw Error('Select a mailbox');
+   // Keep completed snapshots live as well as in-flight jobs. Refresh uses
+   // the current account, folder, query and page, never a provider sync.
+   nextMailboxRefresh=Date.now()+MAILBOX_REFRESH_MS;
    if(name==='list'||name==='load-mailbox'){query=a.query;offset=0;mailJob=null;resetMailbox();}
    let requested=offset;
    if(mailJob&&['next','previous'].includes(name))throw Error('Wait for remaining mailbox sources before paging');
@@ -171,15 +184,15 @@
    case 'back':reply=false;return 'mail';
    case 'compose':reply=false;return 'compose';
    case 'reply':currentMessage(a.selected);reply=true;return 'compose';
-   case 'prepare-draft':return reply&&message?{from_email:senderChoice(message.accountId),to:text(message.reply_to),subject:/^re:/i.test(message.subject)?text(message.subject):'Re: '+text(message.subject),body:''}:{from_email:suggestedSender(),to:'',subject:'',body:''};
+   case 'prepare-draft':chooseAttachments([]);return reply&&message?{from_email:senderChoice(message.accountId),to:text(message.reply_to),subject:/^re:/i.test(message.subject)?text(message.subject):'Re: '+text(message.subject),body:'',attachment_manifest:''}:{from_email:suggestedSender(),to:'',subject:'',body:'',attachment_manifest:''};
    case 'sync':await api('sync');mailboxCache.clear();return 'Synchronization requested';
    case 'flag':currentMessage(a.selected);await api('flag',{id:a.selected,kind:a.kind});mailboxCache.clear();return 'Flag change requested';
    case 'create-atomic':{const provider='atomicmail';const username=text(a.username).trim().toLowerCase();if(provider==='atomicmail'&&username&&!/^[a-z][a-z0-9]{4,20}$/.test(username))throw Error('Choose 5–21 lowercase letters or digits, starting with a letter');let d=await api('create-account',{provider,username,agent_mailbox_consent:true});const deadline=Date.now()+1200000;while(d.state==='running'&&Date.now()<deadline){await new Promise(resolve=>global.setTimeout(resolve,2500));d=await api('provision-status',{provider,username:d.username});}if(d.state!=='ready')throw Error(d.error||'EMAIL_PROVISION_PENDING_REOPEN_CREATE');inventoryJob=null;location='';destination=null;return 'Address created: '+text(d.email);}
    case 'enroll':case 'enroll-other':{if(r.operation==='enroll'&&!['gmail','yahoo'].includes(a.provider))throw Error('Choose Gmail or Yahoo');const d=await api('enroll',r.operation==='enroll-other'?{...a,provider:'other'}:a);acceptInventory({...senders,...d.senders});inventoryJob=null;location='';destination=null;return 'Account connected';}
-   case 'send':{const [account_id,sender]=senderFor(a.from_email);if(reply&&message&&account_id!==message.accountId)throw Error('Reply must use the original account');await api('send',{...a,from_email:sender.email,account_id,in_reply_to:reply?text(message?.message_id):'',references:reply?text(message?.message_id):''});mailboxCache.clear();submittedDraft={...a};reply=false;return 'Submitted; delivery not independently verified';}
+   case 'send':{const [account_id,sender]=senderFor(a.from_email);if(reply&&message&&account_id!==message.accountId)throw Error('Reply must use the original account');if(attachmentInvalid||a.attachment_manifest!==attachmentManifest)throw Error('Attachment selection changed; remove or reselect attachments');const {attachment_manifest,...fields}=a;const files=attachmentFiles.slice();const attachments=await Promise.all(files.map(encodeAttachment));await api('send',{...fields,from_email:sender.email,account_id,in_reply_to:reply?text(message?.message_id):'',references:reply?text(message?.message_id):'',...(attachments.length?{attachments}:{})});mailboxCache.clear();submittedDraft={...a};reply=false;return 'Submitted; delivery not independently verified';}
    default:throw Error('Mail operation not admitted');
   }}finally{if(activeRead===controller)activeRead=null;busy=false;}}
-  return Object.freeze({profileProjection:()=>projectionId,authorize:async r=>admitted(r)&&!busy,invoke,preferred,preferredFolder,validFolder,navRows,setLocation,isBusy:()=>busy,cancelRead,hasPending:()=>!!mailJob,hasInventoryPending:()=>!!inventoryJob,mailPollDue:()=>!!mailJob&&Date.now()>=(mailJob.due||0),inventoryPollDue:()=>!!inventoryJob&&Date.now()>=(inventoryJob.due||0),mailNotice:()=>mailNotice,emptyMessage:()=>!mailObserved?(mailJob?'Loading messages…':mailNotice?'Mailbox unavailable — refresh to retry':'Mailbox not yet loaded'):mailNotice?'No messages in responding sources':'No messages to display',inventoryNotice:()=>inventoryNotice,takeSubmittedDraft:()=>{const draft=submittedDraft;submittedDraft=null;return draft;}});
+  return Object.freeze({chooseAttachments,profileProjection:()=>projectionId,authorize:async r=>admitted(r)&&!busy,invoke,preferred,preferredFolder,validFolder,navRows,setLocation,isBusy:()=>busy,cancelRead,hasPending:()=>!!mailJob,hasInventoryPending:()=>!!inventoryJob,mailPollDue:()=>mailJob?Date.now()>=(mailJob.due||0):destination?.account!=null&&nextMailboxRefresh>0&&Date.now()>=nextMailboxRefresh,inventoryPollDue:()=>!!inventoryJob&&Date.now()>=(inventoryJob.due||0),mailNotice:()=>mailNotice,emptyMessage:()=>!mailObserved?(mailJob?'Loading messages…':mailNotice?'Mailbox unavailable — refresh to retry':'Mailbox not yet loaded'):mailNotice?'No messages in responding sources':'No messages to display',inventoryNotice:()=>inventoryNotice,takeSubmittedDraft:()=>{const draft=submittedDraft;submittedDraft=null;return draft;}});
  }
  global.McelSemanticEmailPorts=Object.freeze({create,admitted});
 })(typeof window==='undefined'?globalThis:window);

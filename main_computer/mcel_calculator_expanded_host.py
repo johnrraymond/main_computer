@@ -1,4 +1,4 @@
-"""Opt-in upgraded semantic Calculator route, preserving the earlier candidate.
+"""Canonical paired semantic Calculator route.
 
 All controls, data and authority originate in the paired authored DSL/HTML.
 The host only chooses the already-existing Calculator engines and provides
@@ -12,8 +12,8 @@ from main_computer.mcel_applications_registry import attach_inert_presentation, 
 from main_computer.mcel_dsl_compiler import compile_dsl_application
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
 
-SOURCE = Path('tools/fixtures/mcel_calculator_expanded/application.js')
-ROUTE = '/applications/mcel-semantic-calculator-expanded'
+SOURCE = Path('mcel_apps/calculator/application.js')
+ROUTE = '/applications/calculator'
 ASSETS = [
     'main_computer/web/applications/scripts/calculator-core.js',
     'main_computer/web/applications/scripts/calculator-capabilities.js',
@@ -54,7 +54,7 @@ def compile_expanded(repo: Path = ROOT) -> dict:
     if not report.valid or not report.normalized_ir:
         raise CandidateHostError(f'Expanded paired source invalid: {report.diagnostics}')
     ir=report.normalized_ir
-    if ir.get('application',{}).get('appId') != 'semantic-calculator-expanded' or ir.get('layouts'):
+    if ir.get('application',{}).get('appId') != 'calculator' or ir.get('layouts'):
         raise CandidateHostError('expanded candidate identity/layout invalid')
     sf=ir.get('surfaces',[])
     if len(sf)!=1 or not sf[0].get('interfaceIntent',{}).get('hierarchy'):
@@ -101,7 +101,9 @@ def render_expanded_page(repo: Path = ROOT, *, promoted: bool = False) -> str:
     background_css+='\n'+(repo/'main_computer/web/applications/styles/mcel-diagnostics-counter-widget.css').read_text(encoding='utf8')
     if '</style' in background_css.lower():
         raise CandidateHostError('style termination')
-    page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    # Declare the host canvas scheme before any runtime executes. Theme and
+    # Chrome still own the actual mounted presentation (including light themes).
+    page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MCEL Semantic Calculator · Expanded</title>
 <style>''' + background_css + '''</style></head><body class="mcel-expert-page">
 <div id="mcel-expanded-root" aria-label="Generated semantic Calculator"></div><div id="mcel-expanded-diagnostic" role="status" aria-live="polite"></div>

@@ -38,7 +38,7 @@ def run(widths=(390, 800, 1272), *, output=OUTPUT, snapshots=True):
                     for projection in ['conversation','notebook']:
                         if projection=='notebook':page.locator('[data-chat-conversation-switch]').click()
                         data=page.evaluate('''()=>{
-                          const appId='semantic-calculator-expanded';
+                          const appId='calculator';
                           const witness=MCELDiagnosticsCounterWidget.refresh(appId);
                           const payload=MCELDiagnosticsCounterWidget._private.compactPayload(
                             witness.report,witness.counts,witness.history);

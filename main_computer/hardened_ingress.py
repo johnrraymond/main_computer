@@ -97,6 +97,9 @@ def _reject(handler, status: HTTPStatus, error: str) -> bool:
 
 def admit(handler, method: str) -> bool:
     """Run before any legacy router, including its early direct dispatch paths."""
+    # Handler instances may serve multiple requests; never reuse wallet authority.
+    if hasattr(handler,'mc_wallet_owner_root'):
+        del handler.mc_wallet_owner_root
     if not enabled():
         return True
     path = urlsplit(handler.path).path
@@ -125,6 +128,13 @@ def admit(handler, method: str) -> bool:
     host = handler.headers.get('Host', '')
     if not verifier.verify(assertion, method=method, path=handler.path, body=body, host=host):
         return _reject(handler, HTTPStatus.UNAUTHORIZED, 'GATEWAY_AUTH_REQUIRED')
+    if path in ('/api/applications/wallet/portfolio', '/api/applications/wallet/org', '/api/applications/wallet/backend'):
+        # Durable state belongs to the authenticated OS authority and installation,
+        # not a revocable browser session or a client-supplied owner identifier.
+        from main_computer.onlyoffice_secure_runtime import installation_mode
+        from pathlib import Path
+        identity = hashlib.sha256((installation_mode() + ':' + str(Path(__file__).resolve().parents[1])).encode()).hexdigest()[:24]
+        handler.mc_wallet_owner_root = verifier.authority.root / ('wallet-' + identity)
     # Bind ephemeral mail jobs to the verified browser session, never a client-supplied ID.
     if path == '/api/applications/email':
         fields = json.loads(base64.urlsafe_b64decode(assertion.split('.')[0] + '==='))

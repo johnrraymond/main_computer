@@ -167,6 +167,7 @@ PRESENTATION_RUNTIME_ASSETS = (
     "main_computer/web/applications/scripts/mcel-semantic-presentation-bridge.js",
     "main_computer/web/applications/scripts/mcel-semantic-form-presentation-law.js",
     "main_computer/web/applications/scripts/mcel-semantic-chrome-presentation-law.js",
+    "main_computer/web/applications/scripts/mcel-mount-selftests.js",
     str(CONTROLLER_JS),
 )
 ICON_RUNTIME_ASSETS = (
@@ -204,6 +205,18 @@ def _load_core_presentation(page: str, repo: Path) -> str:
             icon_fragments.append("<script>\n" + source + "\n</script>\n")
     except (OSError, ValueError, CandidateHostError) as error:
         LOGGER.warning("MCEL optional icon assets unavailable: %s", error)
+    # Modern hosts without E/W/G get the existing counter in self-test-only
+    # mode; do not start its geometry audit, interval or global mutation monitor.
+    widget = (repo / "main_computer/web/applications/scripts/mcel-diagnostics-counter-widget.js").read_text(encoding="utf-8")
+    if widget[:120] not in page:
+        css = (repo / "main_computer/web/applications/styles/mcel-diagnostics-counter-widget.css").read_text(encoding="utf-8")
+        if "</script" in widget.lower() or "</style" in css.lower():
+            raise CandidateHostError("Unsafe MCEL mount diagnostic asset")
+        icon_fragments.extend([
+            '<style>\n' + css + '\n</style>\n',
+            '<script>window.__mcelMountTestsOnly=true;</script>\n',
+            '<script>\n' + widget + '\n</script>\n',
+        ])
     anchor = "<script>\n" + runtime_source[:100]
     if anchor not in page:
         # The canonical region-only MCEL host has no operational runtime;

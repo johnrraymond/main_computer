@@ -357,7 +357,7 @@ class Client:
         self.forms = Forms(b'')
 
     @prof.timed('gofer.http')
-    def call(self, path, method='GET', form=None, json_data=None, page=None, timeout=12):
+    def call(self, path, method='GET', form=None, json_data=None, page=None, timeout=12, multipart=None):
         if not path.startswith('/') or path.startswith('//') or '\\' in path:
             raise GoferError('GOFER_PATH_INVALID')
         headers = {'Host': self.base.removeprefix('http://'), 'Origin': self.base,
@@ -372,6 +372,8 @@ class Client:
             if form is not None:
                 data = urlencode({**hidden, **form}, doseq=True).encode()
                 headers['Content-Type'] = 'application/x-www-form-urlencoded'
+            elif multipart is not None:
+                data, headers['Content-Type'] = multipart
             elif json_data is not None:
                 data = json.dumps(json_data).encode()
                 headers['Content-Type'] = 'application/json'
@@ -865,6 +867,59 @@ def enroll_fields(client, fields, *, before_write=None):
             time.sleep(1)
     raise GoferError('GOFER_ENROLLMENT_UNCERTAIN_REFRESH')
 
+MAX_ATTACHMENT_BYTES = 1_000_000
+MAX_ATTACHMENTS = 8
+_ATTACHMENT_NAME = re.compile(r'[^\x00-\x1f\x7f/\\"\r\n]{1,200}\Z')
+_ATTACHMENT_TYPE = re.compile(r'[A-Za-z0-9!#$&^_.+\-]+/[A-Za-z0-9!#$&^_.+\-]+\Z')
+
+
+def compose_attachments(payload):
+    """Validate every attachment before staging any bytes."""
+    rows = payload.get('attachments', [])
+    if not isinstance(rows, list) or len(rows) > MAX_ATTACHMENTS:
+        raise ValueError('INVALID_COMPOSE_ATTACHMENTS')
+    out = []; total = 0
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {'name', 'content_type', 'data'}:
+            raise ValueError('INVALID_COMPOSE_ATTACHMENT')
+        name, kind, encoded = (row[k] for k in ('name','content_type','data'))
+        if (not isinstance(name,str) or not _ATTACHMENT_NAME.fullmatch(name) or name in ('.','..')
+                or not isinstance(kind,str) or len(kind)>127 or not _ATTACHMENT_TYPE.fullmatch(kind)
+                or not isinstance(encoded,str) or len(encoded)>1_333_336):
+            raise ValueError('INVALID_COMPOSE_ATTACHMENT')
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            raise ValueError('INVALID_COMPOSE_ATTACHMENT') from None
+        total += len(raw)
+        if total > MAX_ATTACHMENT_BYTES or not raw:
+            raise ValueError('INVALID_COMPOSE_ATTACHMENT_SIZE')
+        out.append((name, kind, raw))
+    return out
+
+
+def stage_compose_attachments(client, rows):
+    fields = {k:[] for k in ('attachment_id','attachment_filename','attachment_content_type','attachment_size')}
+    for name, kind, raw in rows:
+        boundary = 'MCEL' + secrets.token_hex(24)
+        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="attachment"; filename="{name}"\r\n'
+                f'Content-Type: {kind}\r\n\r\n').encode('utf-8')
+        body = head + raw + f'\r\n--{boundary}--\r\n'.encode('ascii')
+        code, _, response = client.call('/compose/attachments', 'POST', multipart=(body, 'multipart/form-data; boundary='+boundary))
+        try:
+            obj = json.loads(response)
+            aid = obj['id']
+            if (code != 200 or not isinstance(aid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',aid)
+                    or aid in fields['attachment_id'] or obj['filename'] != name or obj['size'] != len(raw)
+                    or obj['content_type'].lower() != kind.lower()):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise GoferError('GOFER_ATTACHMENT_STAGE_REFUSED') from None
+        for key,value in zip(fields,(aid,name,kind,str(len(raw)))):
+            fields[key].append(value)
+    return fields
+
+
 def operation(root, payload, *, mailbox_only=False, local_only=False):
     action = payload.get('action')
     if action not in {'status','list','detail','attachment','sync','flag','send','enroll'}:
@@ -936,6 +991,8 @@ def operation(root, payload, *, mailbox_only=False, local_only=False):
             if not 200<=code<300: raise GoferError('GOFER_FLAG_REFUSED')
             return {'ok':True,'state':'requested'}
         if action == 'send':
+            attachments=compose_attachments(payload)
+            if attachments and not local_only: raise GoferError('EMAIL_ATTACHMENT_REQUIRES_GOFER_LOCAL_STORE')
             fields={k:payload.get(k,'') for k in ('account_id','to','subject','body','in_reply_to','references')}
             if any(not isinstance(v,str) for v in fields.values()) or not fields['account_id'] or not fields['to'] or not fields['subject'] or not fields['body']:
                 raise ValueError('INVALID_COMPOSE')
@@ -948,6 +1005,7 @@ def operation(root, payload, *, mailbox_only=False, local_only=False):
             if not sender or sender['email'] != payload.get('from_email') or sender['default_identity']:
                 raise GoferError('GOFER_SENDER_NOT_VERIFIED_USE_NATIVE')
             c.page('/')
+            if attachments: fields.update(stage_compose_attachments(c,attachments))
             code,_,_=c.post('/compose',fields)
             if not 200<=code<400: raise GoferError('GOFER_SEND_REFUSED')
             # Native handler response alone is not delivery evidence; never retry.

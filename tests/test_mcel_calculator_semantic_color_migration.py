@@ -36,8 +36,8 @@ def test_calculator_semantics_contain_no_application_authored_color_instructions
     nodes=surface['nodes']
     assert len(regions)==13 and len(nodes)==14
     assert all('color' not in x for x in [*regions,*nodes])
-    source=(ROOT/'tools/fixtures/mcel_calculator_expanded/application.js').read_text()
-    markup=(ROOT/'tools/fixtures/mcel_calculator_expanded/application.html').read_text()
+    source=(ROOT/'mcel_apps/calculator/application.js').read_text()
+    markup=(ROOT/'mcel_apps/calculator/application.html').read_text()
     assert 'color:' not in source and 'data-mcel-color-' not in markup
 
 

@@ -39,6 +39,18 @@
           } catch (_) { /* Not a canonical application IR; ignore. */ }
         }
       }
+      if(selection.rolloutEnabled===true && global.McelMountSelfTests){
+        // Only the actual promoted mount, never an inert registry preparation.
+        const report=global.McelUnifiedPresentationController?.operationalReport(root)||global.__mcelPresentationReport;
+        if(report||root.hasAttribute('data-mcel-semantic-operational')){
+          try{
+            global.McelMountSelfTests.postMount(root,appId,report);
+            global.setTimeout(()=>{
+              try{if(root.isConnected)global.MCELDiagnosticsCounterWidget?.mountSelfTests(appId,root);}catch(_){}
+            },0);
+          }catch(_){}
+        }
+      }
       return Object.freeze({
         status: global.__mcelPresentationReport?.status || "resolved-no-op",
         appId: selection.appId,

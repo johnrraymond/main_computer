@@ -161,12 +161,10 @@ def test_missing_companion_source_does_not_fallback_to_html(tmp_path):
         host.render_candidate_page(tmp_path)
 
 
-def test_viewport_route_registration_remains_opt_in_and_local_only():
+def test_old_candidate_route_is_retired():
     root=Path(__file__).resolve().parents[1]
     code=(root/'main_computer/viewport_route_dispatch.py').read_text(encoding='utf8')
-    assert 'route_path == "/applications/mcel-semantic-calculator-candidate"' in code
     begin=code.index('route_path == "/applications/mcel-semantic-calculator-candidate"')
-    excerpt=code[begin:begin+460]
-    assert '_hard_halt_client_is_local(self)' in excerpt
-    assert 'render_candidate_page' in excerpt
-    assert 'HTTPStatus.FORBIDDEN' in excerpt
+    excerpt=code[begin:begin+180]
+    assert 'HTTPStatus.GONE' in excerpt
+    assert 'render_candidate_page' not in excerpt

@@ -897,6 +897,36 @@
     assert(root && root.nodeType === 1, "missing-root");
     assert(!root.hasAttribute("data-mcel-semantic-operational"), "already-mounted");
     const c = contract(ir, options.composition); // Refuse before modifying DOM.
+    // Optional host-declared local collection contexts. Keep selection and
+    // dependent invalidation in the runtime's atomic selection transition,
+    // rather than let an application mutate DOM or race another intent.
+    const selectionOf=id=>{
+      const selection=c.intents.get(id)?.collectionSelection;
+      assert(selection,"collection-context-selection:"+id);return selection;
+    };
+    const validateResets=ids=>{
+      assert(Array.isArray(ids),"collection-context-resets");
+      for(const id of ids){
+        const target=c.states.get(id);
+        assert(target && (target.authority==="derived" ||
+          (target.authority==="renderer-local" && own(target,"initial"))),"collection-context-reset:"+id);
+      }
+    };
+    const selectionResets=options.collectionSelectionResets||{};
+    for(const [id,ids] of Object.entries(selectionResets)){selectionOf(id);validateResets(ids);}
+    const collectionContexts=(options.collectionContexts||[]).map(rule=>{
+      const scope=selectionOf(rule.scopeIntent), follow=selectionOf(rule.followIntent);
+      assert(Array.isArray(rule.memberIntents) && rule.memberIntents.includes(rule.followIntent),"collection-context-members");
+      const members=rule.memberIntents.map(id=>{
+        const sel=selectionOf(id);
+        assert(c.states.get(ref(sel.source))?.schema?.items?.fields?.[rule.field]?.kind==="string",
+          "collection-context-field:"+id);
+        return {id,sel};
+      });
+      assert(ref(scope.target)!==ref(follow.target),"collection-context-distinct");
+      validateResets(rule.resetOnScopeChange||[]);
+      return {...rule,scope,members};
+    });
     if([...c.nodes.values()].some(n=>n.nodeKind==="document-surface"))
       assert(global.McelElementRegistry?.hasRenderer?.("element.authoring.document-surface"),"document-surface-renderer-missing");
     if([...c.nodes.values()].some(n=>n.nodeKind==="terminal-surface"))
@@ -962,6 +992,8 @@
     const refreshers = [];
     const taskRefreshPeriodMs = 5000;
     const collectionHosts = new Map(), plotHosts = new Map(), documentHosts = new Map(), actionButtons = [], regionHosts = new Map(), receiptHosts = [], tabSwitchers = [], current = new Map(), targetRuns = new Map(), plotVersions = new WeakMap(), actionLabelStates = new WeakMap();
+    let workAreaHosts=null;
+    const collectionGroups=new WeakMap();
     const conditionedNodes=new Map(), sharedFieldInputs=new Map(), keyedCollectionRows=new WeakMap(), selectedRecordHosts=new Map(), typedRecordHosts=new Map();
     const recordRenderSignatures=new WeakMap(), receiptRenderSignatures=new WeakMap();
     const declaredUpdates=[...c.nodes.values()].some(node=>!!node.updates);
@@ -1010,7 +1042,7 @@
       (ir.application.appId==="slh"||ir.application.appId==="semantic-task-manager"||
        ir.application.appId==="semantic-file-manager"||
        ir.application.appId==="code-editor"||
-       (ir.application.appId==="semantic-calculator-expanded" &&
+       (ir.application.appId==="calculator" &&
         global.__MCEL_CALCULATOR_SIGNAL_ACCEPTANCE__===true));
     let integratedActive=integratedAllowed&&options.signalSchedulerStartEnabled===true;
     let signalFallbacks=0,lastSignalFallback=null;
@@ -1130,6 +1162,8 @@
       for (const [n, el] of conditionedNodes) shadowObserve('condition',n.id,()=>{
         const hidden=!applicable(n);if(el.hidden!==hidden){el.hidden=hidden;if(hidden)for(const secret of el.querySelectorAll('input[type="password"]'))secret.value="";}
       },el);
+      if(workAreaHosts)for(const [value,el] of workAreaHosts.views)
+        shadowObserve('workarea-visibility',value,()=>{const hidden=read(workAreaHosts.state)!==value;if(el.hidden!==hidden)el.hidden=hidden;},el,['generated-layout']);
       if(c.generated)for(const [r,el] of regionHosts)if(r.recipe!=="root" && r.members?.length)
         shadowObserve('generated-visibility',r.id,()=>{
           const hidden=r.members.every(member=>{
@@ -1402,6 +1436,63 @@
       // contracts (including application-initiated reads and other operations).
       return !declared;
     }
+    function resetSelectionDependents(ids){
+      for(const id of ids||[]){
+        const descriptor=c.states.get(id);
+        if(own(descriptor,"initial"))state.set(id,clone(descriptor.initial));
+        else state.delete(id);
+        observedTimes.delete(id);
+        targetRuns.set(id,++serial);
+        for(const input of sharedFieldInputs.get(id)||[]){
+          if(descriptor.schema.kind==="boolean")input.checked=descriptor.initial===true;
+          else input.value=String(descriptor.initial??"");
+        }
+      }
+    }
+    function applyCollectionContext(intentId,selected,record){
+      // Resolve and validate before mutating the selection or its context.
+      let changed=false;
+      for(const rule of collectionContexts){
+        const member=rule.members.find(m=>m.id===intentId);
+        if(intentId!==rule.scopeIntent&&!member)continue;
+        const scopeId=ref(rule.scope.target),previous=read(scopeId);
+        const next=intentId===rule.scopeIntent?selected:
+          intentId===rule.followIntent&&selected?record?.[rule.field]:previous;
+        assert(next && (read(ref(rule.scope.source))||[]).some(r=>String(r[rule.scope.key])===next),"collection-context-choice-required");
+        if(member&&intentId!==rule.followIntent&&selected)
+          assert(record?.[rule.field]===next,"selection-outside-collection-context");
+        if(next===previous)continue;
+        changed=true;
+        state.set(scopeId,next);
+        for(const {id,sel} of rule.members){
+          if(id===intentId)continue;
+          const current=read(ref(sel.target));
+          const row=(read(ref(sel.source))||[]).find(r=>String(r[sel.key])===current);
+          if(current && row?.[rule.field]!==next)state.set(ref(sel.target),"");
+        }
+        resetSelectionDependents(rule.resetOnScopeChange);
+      }
+      return changed;
+    }
+    function reconcileCollectionContexts(sourceId){
+      for(const rule of collectionContexts){
+        const scope=read(ref(rule.scope.target));
+        for(const {id,sel} of rule.members){
+          if(ref(sel.source)!==sourceId)continue;
+          const target=ref(sel.target),current=read(target);
+          if(!current)continue;
+          const row=(read(sourceId)||[]).find(r=>String(r[sel.key])===current);
+          if(row?.[rule.field]===scope)continue;
+          // An inventory refresh can remove a wallet or rebind its scope.
+          // Never keep a hidden source/recipient or its previous review alive.
+          state.set(target,"");
+          ++identityContextEpoch;
+          resetSelectionDependents(selectionResets[id]);
+          if(typeof global.CustomEvent==="function")root.dispatchEvent(new global.CustomEvent(
+            "mcel:collection-selection",{detail:{intentId:id,stateId:target,value:"",reason:"context-member-unavailable"}}));
+        }
+      }
+    }
     async function execute(id, given={}, diagnosticOrigin="dispatch") {
       assert(!disposed, "disposed");
       const intent = c.intents.get(id); assert(intent,"unknown-intent:"+id);
@@ -1447,7 +1538,11 @@
             assert(selected==="" && sel.empty==="clear" ||
               source.some(row => row && String(row[sel.key]) === String(selected)),"selection-not-in-collection");
             const priorSelection=read(ref(sel.target));
-            if(priorSelection!==selected){
+            const selectedRow=selected===""?null:source.find(row=>row && String(row[sel.key])===String(selected));
+            const contextChanged=applyCollectionContext(id,selected,selectedRow);
+            const selectionChanged=priorSelection!==selected||contextChanged;
+            if(selectionChanged)resetSelectionDependents(selectionResets[id]);
+            if(selectionChanged){
               ++identityContextEpoch;
               // Role projections are derived only from the selected target's
               // authenticated active device directory; never keep them over
@@ -1456,7 +1551,7 @@
                 state.delete(ref(node.roleFrom.state));
             }
             state.set(ref(sel.target),clone(selected));
-            if(priorSelection!==selected && typeof global.CustomEvent==="function" &&
+            if(selectionChanged && typeof global.CustomEvent==="function" &&
                 typeof root.dispatchEvent==="function")
               root.dispatchEvent(new global.CustomEvent("mcel:collection-selection",{detail:{
                 intentId:id,stateId:ref(sel.target),value:String(selected)
@@ -1655,6 +1750,7 @@
           const target=ref(binding.target);
           state.set(target,clone(value));
           observedTimes.set(target,Date.now());
+          if(collectionContexts.length)reconcileCollectionContexts(target);
           for(const receiver of resultReceivers.get(target)||[]){
             if(!receiver.input.isConnected || receiver.whenIntent && receiver.whenIntent!==id)continue;
             const next=receiver.pick?value?.[receiver.pick]:value;
@@ -2523,6 +2619,9 @@
     const deselectionControls=new Set();
     function renderNode(n) {
       const holder=elt("div",{"data-mcel-node":n.id,"data-node-kind":n.nodeKind});
+      const formPresentation=options.formPresentation?.[n.sourceName||n.id.split(".").at(-1)];
+      const formStyle=typeof formPresentation==="string"?formPresentation:formPresentation?.style;
+      if(["toolbar","stacked"].includes(formStyle))holder.setAttribute("data-mcel-workarea-form",formStyle);
 
       if(n.visibleWhen)conditionedNodes.set(n,holder);
       if (n.nodeKind === "state-value") {
@@ -2532,7 +2631,7 @@
         // as the primary result in selectors or accessibility contracts.
         // Authored read-only values may provide a semantic caption. Keep it
         // with the value so context remains understandable without styling.
-        if(!c.generated && n.label)holder.append(elt("span",{"data-mcel-value-label":""},n.label));
+        if((!c.generated || options.labelGeneratedNodes) && n.label)holder.append(elt(options.labelGeneratedNodes?"h3":"span",{"data-mcel-value-label":""},n.label));
         holder.append(el);
         if(c.states.get(id)?.schema?.kind === "string" &&
           [...c.intents.values()].some(i=>i.collectionSelection && ref(i.collectionSelection.target)===id)) {
@@ -2583,6 +2682,8 @@
         renderOperationNotebook(n,holder);
       } else if (n.nodeKind === "collection") {
         const list=elt("div",{"data-collection":n.id});
+        if(options.labelGeneratedNodes && c.generated && n.label){holder.append(elt("h3",{"data-mcel-value-label":""},n.label));list.setAttribute("aria-label",n.label);}
+        if(options.labelGeneratedNodes && c.generated && n.fields?.length>=4){list.setAttribute("data-mcel-structured-list","");list.style.setProperty("--mcel-list-columns",String(Math.min(4,n.fields.length)));}
         // A small, selectable navigation list is a list of destinations, not
         // a stack of record cards. The hint follows its verified collection
         // shape and region purpose, never an application or field name.
@@ -2610,16 +2711,32 @@
           list.setAttribute("aria-label",n.label||"Choice");
           list.setAttribute("data-mcel-radio-choices","");
         }
+        const presentation=options.collectionPresentation?.[n.sourceName];
+        if(presentation?.picker){
+          assert(n.selectionIntent && c.intents.get(ref(n.selectionIntent))?.collectionSelection &&
+            presentation.picker.fields.every(f=>n.fields.includes(f)),"compact-picker-contract");
+          list.setAttribute("data-mcel-compact-picker", "");
+        }
+        if(presentation?.table){
+          list.setAttribute("data-mcel-compact-table", "");
+          const fields=n.fields||[];
+          const weights=fields.map(field=>Number(presentation.weights?.[field])||1);
+          assert(weights.every(w=>w>=0.5&&w<=4),"table-column-weight");
+          const actionWidth=n.selectionIntent?68:0;
+          list.style.setProperty("--mcel-table-columns",[...weights.map(w=>`minmax(${Math.round(w*48)}px,${w}fr)`),...(actionWidth?["minmax(68px,auto)"]:[])].join(" "));
+          list.style.setProperty("--mcel-table-min",String(weights.reduce((total,w)=>total+Math.round(w*48),0)+actionWidth+10*fields.length+12)+"px");
+          if(presentation.groupBy)assert(fields.includes(presentation.groupBy),"table-group-field");
+        }
         holder.append(list); collectionHosts.set(n,list);
         if(n.clearable && n.selectionIntent){
           const selection=c.intents.get(ref(n.selectionIntent));
           const parameter=selection?.input?.find(v=>v.id===ref(selection.collectionSelection?.input));
           if(parameter){
             const clear=elt("button",{type:"button","data-mcel-deselect":"",
-              "aria-label":"Deselect identity"},"Deselect identity");
+              "aria-label":options.labelGeneratedNodes?"Clear selection":"Deselect identity"},options.labelGeneratedNodes?"Clear selection":"Deselect identity");
             clear.addEventListener("click",()=>void execute(selection.id,{[parameter.sourceName]:""}));
             holder.append(clear);
-            const empty=elt("p",{"data-mcel-empty-selection":"","role":"status"},"No identity selected");
+            const empty=elt("p",{"data-mcel-empty-selection":"","role":"status"},options.labelGeneratedNodes?"No record selected":"No identity selected");
             holder.append(empty);
             const refresh=()=>{
               const value=read(ref(selection.collectionSelection.target));
@@ -2812,9 +2929,15 @@
           if (left && right) return left[1].localeCompare(right[1]) || (left[2] === right[2] ? 0 : left[2] === "Min" ? -1 : 1);
           return 0;
         });
+        if(Array.isArray(formPresentation?.order)){
+          assert(formPresentation.order.length===formFieldNames.length &&
+            new Set(formPresentation.order).size===formFieldNames.length &&
+            formPresentation.order.every(k=>formFieldNames.includes(k)),"workarea-form-order");
+          formFieldNames.splice(0,formFieldNames.length,...formPresentation.order);
+        }
         for (const k of formFieldNames) {
           const schema=n.fields[k];
-          const item=renderInput(k,schema);
+          const item=renderInput(k,schema,formPresentation?.labels?.[k]);
           if(Object.prototype.hasOwnProperty.call(n.placeholders||{},k))
             item.input.setAttribute("placeholder",n.placeholders[k]);
           if (Object.prototype.hasOwnProperty.call(n.defaults || {},k)) {
@@ -3045,7 +3168,7 @@
             }
           }
         } else {
-          const button=elt("button",{type:"button","data-intent":intent.id},fmt(intent.sourceName || intent.id));
+          const button=elt("button",{type:"button","data-intent":intent.id},options.labelGeneratedNodes&&n.label?n.label:fmt(intent.sourceName || intent.id));
           if (params.length) {button.disabled=true;button.title="Requires selected record or form input";}
           if(intent.requestArguments?.length || n.enabledWhen)actionButtons.push({button,intent,node:n});
           button.addEventListener("click",()=>{
@@ -3054,7 +3177,7 @@
               if(typeof global.confirm!=="function" ||
                 !global.confirm("Confirm consequential operation: "+fmt(intent.sourceName || intent.id)+
                   (intent.requestArguments?.length ? "\nTarget: "+intent.requestArguments.map(arg=>String(read(ref(arg.state))||"unselected")).join(", ") : "")+
-                  "\nThis may stop a process or server. Continue?"))return;
+                  (options.labelGeneratedNodes ? "\nThis operation may change external state. Continue?" : "\nThis may stop a process or server. Continue?")))return;
             }
             void execute(intent.id);
           });holder.append(button);
@@ -3437,7 +3560,7 @@
       const expanded=new Set([...host.querySelectorAll('[data-mcel-measurement-detail]')]
         .filter(node=>node.open).map(node=>node.getAttribute('data-mcel-measurement-detail')));
       host.replaceChildren();
-      if(value===undefined){host.append(elt('p',{'role':'status'},'No measurements loaded.'));return;}
+      if(value===undefined){host.append(elt('p',{'role':'status'},options.recordPresentation?.[n.sourceName||n.id.split('.').at(-1)]?.empty||'No measurements loaded.'));return;}
       if(!value || typeof value!=='object' || Array.isArray(value)){
         host.textContent=plainValue(value);return;
       }
@@ -3448,6 +3571,15 @@
       // Associated availability flags distinguish a real zero from missing data.
       const metrics=elt('div',{'data-mcel-metric-board':''});
       const rendered=new Set();
+      const presentation=options.recordPresentation?.[n.sourceName||n.id.split(".").at(-1)];
+      for(const name of presentation?.metrics||[]){
+        if(!Object.prototype.hasOwnProperty.call(value,name))continue;
+        const field=value[name];
+        const card=elt('div',{'data-mcel-metric':name,'data-mcel-text-metric':''});
+        card.append(elt('span',{'data-mcel-metric-label':''},presentation.labels?.[name]||fmt(name)),
+          elt('strong',{'data-mcel-metric-value':''},plainValue(field)||'Not observed'));
+        metrics.append(card);rendered.add(name);
+      }
       for(const [name,field] of Object.entries(value)){
         if(!name.endsWith('Percent') || typeof field!=='number')continue;
         const base=name.slice(0,-'Percent'.length);
@@ -3511,7 +3643,16 @@
             details.open=true;paintDetails();
           }
           detailsList.push(details);
-        }else dl.append(elt('dt',{},fmt(name)),elt('dd',{},plainValue(field)));
+        }else {
+          const caption=presentation?.labels?.[name]||fmt(name), valueText=plainValue(field);
+          const dd=elt('dd',{},valueText);
+          if(presentation?.copy?.includes(name) && valueText){
+            const copy=elt('button',{type:'button','data-mcel-copy-field':name,'aria-label':'Copy '+caption},'Copy');
+            copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(valueText);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}});
+            dd.append(copy);
+          }
+          dl.append(elt('dt',{},caption),dd);
+        }
       }
       if(dl.childElementCount)host.append(dl);
       host.append(...detailsList);
@@ -3551,9 +3692,43 @@
       }
       host.append(list);
     }
+    function updateCompactPicker(n,holder,list,picker) {
+      const intent=c.intents.get(ref(n.selectionIntent));
+      const selection=intent.collectionSelection;
+      const parameter=intent.input.find(p=>p.id===ref(selection.input));
+      assert(parameter,"compact-picker-input");
+      let select=holder.querySelector("select");
+      if(!select){
+        select=elt("select",{"aria-label":n.label||fmt(n.sourceName)});
+        select.addEventListener("change",()=>{
+          const choice=select.value;
+          if(!choice && !n.clearable){select.value=read(ref(selection.target))||"";return;}
+          void execute(intent.id,{[parameter.sourceName]:choice});
+        });
+        holder.replaceChildren(select);
+      }
+      const selected=read(ref(selection.target))||"";
+      const records=Array.isArray(list)?list:[];
+      const scope=collectionContexts.find(rule=>rule.members.some(member=>member.id===intent.id));
+      const scopeValue=scope?read(ref(scope.scope.target)):null;
+      const allowed=records.filter(r=>(!picker.requireField || !!r[picker.requireField]) &&
+        (!scope || r[scope.field]===scopeValue));
+      const choices=allowed.map(r=>[String(r[n.key]),picker.fields.map(f=>plainValue(r[f])).filter(Boolean).join(" · ")]);
+      const placeholder=!Array.isArray(list)?"Discovering records…":!choices.length?"No selectable records":picker.placeholder||"Select a record";
+      const signature=JSON.stringify([placeholder,choices]);
+      if(select.__mcelChoicesSignature!==signature){
+        select.replaceChildren(elt("option",{value:""},placeholder),...choices.map(([key,label])=>elt("option",{value:key},label)));
+        select.__mcelChoicesSignature=signature;
+      }
+      const next=choices.some(([key])=>key===selected)?selected:"";
+      if(select.value!==next)select.value=next;
+      select.disabled=!choices.length;
+    }
     function updateGeneratedCollection(n,holder,list) {
+      const compactPicker=options.collectionPresentation?.[n.sourceName]?.picker;
+      if(compactPicker){updateCompactPicker(n,holder,list,compactPicker);return;}
       if(!Array.isArray(list)) {
-        keyedCollectionRows.delete(holder);
+        keyedCollectionRows.delete(holder);collectionGroups.delete(holder);
         const message=options.collectionMessages?.[n.id]?.pending ?? "No observation loaded. Use the query above to retrieve records.";
         if(holder.textContent!==message || holder.querySelector('[data-record-key]'))
           holder.replaceChildren(elt("p",{"role":"status"},message));
@@ -3565,7 +3740,7 @@
       if(!existing)existing=new Map();
       const next=new Map(), ordered=[];
       const box=holder.getBoundingClientRect();
-      const anchor=[...holder.children].find(row=>row.hasAttribute("data-record-key") &&
+      const anchor=[...holder.querySelectorAll("[data-record-key]")].find(row=>
         row.getBoundingClientRect().bottom>box.top);
       const anchorKey=anchor?.getAttribute("data-record-key");
       const anchorTop=anchor?.getBoundingClientRect().top;
@@ -3609,6 +3784,19 @@
           }else{
             for(const field of n.fields || [])if(!(navList && field===n.fields[0]))
               row.append(elt("span",{"data-record-field":field,"data-field-label":fmt(field)}));
+          }
+          const tablePresentation=options.collectionPresentation?.[n.sourceName];
+          for(const field of tablePresentation?.copy||[]){
+            const cell=[...row.querySelectorAll("[data-record-field]")].find(el=>el.getAttribute("data-record-field")===field);
+            if(!cell)continue;
+            const copy=elt("button",{type:"button","data-mcel-copy-field":field,"aria-label":"Copy "+fmt(field)},"Copy");
+            copy.addEventListener("click",async()=>{
+              try{await navigator.clipboard.writeText(cell.textContent);copy.textContent="Copied";}
+              catch{copy.textContent="Copy unavailable";}
+              setTimeout(()=>{copy.textContent="Copy";},1500);
+            });
+            // Keep the semantic value as a text-only cell (including full address).
+            const wrapper=elt("div",{"data-mcel-copy-cell":""});cell.replaceWith(wrapper);wrapper.append(cell,copy);
           }
           if(selection?.collectionSelection){
             const parameter=selection.input.find(p=>p.id===ref(selection.collectionSelection.input));
@@ -3669,7 +3857,12 @@
         }
         for(const field of n.fields || []) {
           const el=[...row.querySelectorAll("[data-record-field]")].find(e=>e.getAttribute("data-record-field")===field);
-          if(el){const value=plainValue(record[field]);if(el.textContent!==value)el.textContent=value;}
+          if(el){const value=plainValue(record[field]);if(el.textContent!==value)el.textContent=value;
+            if(options.collectionPresentation?.[n.sourceName]?.table){
+              el.setAttribute("aria-label",fmt(field)+": "+value);
+              const copy=el.parentElement.querySelector("[data-mcel-copy-field]");
+              if(copy)copy.disabled=!value || value==="Not observed";
+            }}
         }
         if(n.roleFrom){
           const source=read(ref(n.roleFrom.state));
@@ -3699,6 +3892,12 @@
         }
         const inNavigation=!!holder.closest('[data-mcel-purpose="navigation"]');
         const chooseButton=row.querySelector("button[data-select-key]");
+        if(chooseButton && options.collectionPresentation?.[n.sourceName]?.requireField){
+          const required=options.collectionPresentation[n.sourceName].requireField;
+          chooseButton.disabled=!record[required];
+          if(chooseButton.disabled)chooseButton.title="No selectable address is available for this record";
+          else chooseButton.removeAttribute("title");
+        }
         if(chooseButton && inNavigation){
           const label=plainValue(record[n.fields?.[0]] ?? key);
           if(chooseButton.textContent!==label)chooseButton.textContent=label;
@@ -3713,7 +3912,34 @@
       }
       // Insert only moved or newly observed nodes. Unchanged nodes never leave
       // the DOM; neither their expansion nor their tab focus is reset.
-      for(let i=0;i<ordered.length;i++)if(holder.children[i]!==ordered[i])
+      const presentation=options.collectionPresentation?.[n.sourceName];
+      if(presentation?.table && ordered.length){
+        const groups=collectionGroups.get(holder)||new Map(), active=new Set();
+        const keys=presentation.groupBy?[...new Set(list.map(r=>String(r[presentation.groupBy]||"Unknown")))]:[""];
+        const header=()=>{
+          const h=elt("div",{"data-mcel-table-header":"","aria-hidden":"true"});
+          for(const field of n.fields||[])h.append(elt("span",{},presentation.labels?.[field]||fmt(field)));
+          if(n.selectionIntent)h.append(elt("span",{},"Actions"));return h;
+        };
+        for(const key of keys){
+          let group=groups.get(key);
+          if(!group){
+            const outer=elt(key?"details":"div",{"data-mcel-table-group":key});
+            const title=key?elt("summary",{},key):null;
+            const body=elt("div",{"data-mcel-table-body":""});
+            body.append(header());
+            if(title){outer.open=true;outer.append(title);}outer.append(body);
+            group={outer,title,body};groups.set(key,group);
+          }
+          const subset=ordered.filter((row,i)=>!presentation.groupBy||String(list[i][presentation.groupBy]||"Unknown")===key);
+          if(group.title)group.title.textContent=(presentation.groupLabels?.[key]||key)+" · "+subset.length;
+          for(let i=0;i<subset.length;i++)if(group.body.children[i+1]!==subset[i])group.body.insertBefore(subset[i],group.body.children[i+1]||null);
+          active.add(key);
+          if(group.outer.parentElement!==holder)holder.append(group.outer);
+        }
+        for(const [key,group] of groups)if(!active.has(key))group.outer.remove();
+        collectionGroups.set(holder,groups);
+      }else for(let i=0;i<ordered.length;i++)if(holder.children[i]!==ordered[i])
         holder.insertBefore(ordered[i],holder.children[i]||null);
       for(const [key,row] of existing)if(!next.has(key))row.remove();
       if(!ordered.length) {
@@ -3721,7 +3947,7 @@
         if(holder.textContent!==message || holder.querySelector('[data-record-key]'))
           holder.replaceChildren(elt("p",{"role":"status"},message));
       }else{
-        for(const child of [...holder.children])if(!child.hasAttribute("data-record-key"))child.remove();
+        for(const child of [...holder.children])if(!child.hasAttribute("data-record-key")&&!child.hasAttribute("data-mcel-table-group"))child.remove();
       }
       keyedCollectionRows.set(holder,next);
       if(anchorKey && next.has(anchorKey) && Number.isFinite(anchorTop)) {
@@ -4039,6 +4265,63 @@
       },75);
       refreshers.push(controls);
     }
+    // A host may opt into an ordered, mode-specific work-area composition.
+    // Every panel member must already be a native, condition-bound semantic
+    // node; this is presentation only, never an alternate operation surface.
+    function composeWorkAreas(workspace, descriptor) {
+      assert(c.generated && descriptor && typeof descriptor.state === "string", "workarea-descriptor");
+      const mode = c.states.get(descriptor.state);
+      const choices = mode?.schema?.enum;
+      assert(Array.isArray(choices) && Array.isArray(descriptor.views) &&
+        JSON.stringify(descriptor.views.map(v=>v.value))===JSON.stringify(choices), "workarea-modes");
+      const expected=new Map([...conditionedNodes].filter(([n])=>ref(n.visibleWhen.state)===descriptor.state)
+        .map(([n,el])=>[n.sourceName||n.id.split(".").at(-1),{n,el}]));
+      const used=new Set(), viewHosts=[];
+      // Validate the full descriptor before moving any mounted nodes.
+      for(const v of descriptor.views){
+        assert(Array.isArray(v.panels) && v.panels.length,"workarea-panels");
+        for(const panel of v.panels){
+          assert(["full","wide","side"].includes(panel.width) && typeof panel.title==="string" &&
+            Array.isArray(panel.members) && panel.members.length,"workarea-panel");
+          for(const name of panel.members){
+            const item=expected.get(name);
+            assert(item && item.n.visibleWhen.equals===v.value && !used.has(name),"workarea-member:"+name);
+            used.add(name);
+          }
+        }
+      }
+      assert(used.size===expected.size,"workarea-unplaced-member");
+      const board=elt("div",{"data-mcel-workareas":""});
+      for(const v of descriptor.views){
+        const viewHost=elt("section",{"data-mcel-workarea":v.value,"aria-label":v.label||fmt(v.value)});
+        viewHosts.push([v.value,viewHost]);
+        for(const panel of v.panels){
+          const section=elt("section",{"data-mcel-workarea-panel":panel.kind||"standard","data-mcel-panel-width":panel.width});
+          if(panel.title)section.append(elt("h2",{},panel.title));
+          for(const name of panel.members){
+            const node=expected.get(name).el;
+            const disclosure=descriptor.disclosures?.[name];
+            if(disclosure){
+              const exp=elt("details",{"data-mcel-workarea-disclosure":""});
+              exp.append(elt("summary",{},disclosure),node);section.append(exp);
+            }else section.append(node);
+          }
+          viewHost.append(section);
+        }
+        board.append(viewHost);
+      }
+      // Keep the canonical region bindings mounted even after their nodes
+      // have moved. Theme, Form and Chrome validate every generated region
+      // by exact identity; removing an empty region refuses all three laws.
+      // The hidden container owns no operational nodes and cannot be made
+      // visible by the region visibility updater or occupy workspace space.
+      const anchors=elt("div",{"data-mcel-workarea-region-anchors":"",hidden:""});
+      for(const child of [...workspace.children])if(!child.querySelector("[data-mcel-node]"))anchors.append(child);
+      if(anchors.childElementCount)workspace.append(anchors);
+      workspace.prepend(board);
+      workAreaHosts={state:descriptor.state,views:viewHosts};
+      tree.setAttribute("data-mcel-workarea-layout", "");
+    }
     const tree=renderRegion(c.rootId);
     // Identify the read-only navigation chain by IR relationships only.
     for(const [node,directory] of folderTrees){
@@ -4078,7 +4361,7 @@
       const navigation=elt("div",{"data-mcel-zone":"navigator", "data-mcel-natural-scroller":"navigation", role:"navigation", "aria-label":"Application navigation"});
       const workspace=elt("div",{"data-mcel-zone":"workspace", "data-mcel-natural-scroller":"workspace", role:"main", "aria-label":"Application workspace"});
       const hasInspector=children.some(child=>child.getAttribute("data-mcel-purpose")==="inspection");
-      const hasEvidence=children.some(child=>child.getAttribute("data-mcel-purpose")==="status");
+      const hasEvidence=!options.inlineActivity && children.some(child=>child.getAttribute("data-mcel-purpose")==="status");
       const inspector=(extentOwner ? children.some(child=>child!==extentOwner && extentEnd(child)) : hasInspector||hasEvidence) ? elt("aside",{"data-mcel-zone":"tools",
         "data-mcel-zone-kind":"inspector","data-mcel-placement":"dock-end",
         "data-mcel-natural-scroller":"inspection", "aria-label":"Application details and activity"}) : null;
@@ -4094,6 +4377,15 @@
           c.nodes.get(ref(m))?.selectionPresentation==="radio")).map(r=>r.id));
       const focusRank=child=>{
         if(choiceRegions.has(child.getAttribute("data-mcel-region")))return 5;
+        if(options.labelGeneratedNodes && c.generated){
+          const recipe=c.regions.get(child.getAttribute("data-mcel-region"))?.recipe;
+          if(recipe==="results")return 6;
+          if(recipe==="controls")return 4;
+          if(recipe==="queries")return 3;
+          if(recipe==="collection")return 2;
+          if(recipe==="operations")return 1;
+          if(recipe==="evidence")return -1;
+        }
         const rank=child.getAttribute("data-mcel-priority")!=="primary"?0:
           child.getAttribute("data-mcel-purpose")==="results"?3:
           child.getAttribute("data-mcel-purpose")==="task"?2:1;
@@ -4137,6 +4429,7 @@
       tree.setAttribute("data-mcel-natural-layout", "");
       tree.replaceChildren(navigation,workspace,...(inspector?[inspector]:[]));
       naturalTree=tree;naturalWorkspace=workspace;naturalInspector=inspector;
+      if(options.workAreaPresentation)composeWorkAreas(workspace,options.workAreaPresentation);
     }
     if(expert) {
       const rail=tree.querySelector('[data-mcel-zone="navigator"]');
@@ -4226,6 +4519,7 @@
           reason:"semantic-color-"+(colorPresentation?.status||"unavailable")};
     }
     if (expert) root.setAttribute("data-mcel-presentation","expert");
+    if(options.labelGeneratedNodes && c.generated)root.setAttribute("data-mcel-labelled-generated-nodes","");
     notify();
     if(c.generated) {
       // Build the shared layout evaluator's inputs from *generated* region

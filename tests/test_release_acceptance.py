@@ -1,0 +1,203 @@
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import json
+import subprocess
+
+import pytest
+
+from tools import release_acceptance as r
+
+
+SOURCE={'commit':'a'*40,'clean':True,'changed_entries':0}
+
+
+def put(root,path,row):
+    p=root/path; p.parent.mkdir(parents=True,exist_ok=True)
+    p.write_text(json.dumps(row),encoding='utf-8')
+    return {'path':Path(path).as_posix(),'sha256':r.sha(p)}
+
+
+@pytest.fixture
+def case(tmp_path):
+    policy=tmp_path/r.POLICY; policy.parent.mkdir(parents=True); policy.write_text('policy',encoding='utf-8')
+    package=tmp_path/'release_reports'/'package.zip'; package.parent.mkdir(); package.write_bytes(b'candidate package fixture')
+    evidence=put(tmp_path,'runtime/reports/proof.json',{'status':'PASS'})
+    review={'schema':r.REVIEW_SCHEMA,'candidate':{'version':r.VERSION,'commit':SOURCE['commit'],'package':{'path':package.relative_to(tmp_path).as_posix(),'sha256':r.sha(package)},'deployments':{k:{'identity':k+' fixture','evidence':evidence} for k in r.DEPLOYMENTS}},'subgates':{}}
+    return tmp_path,review,evidence
+
+
+def run(case,**kw):
+    root,review,_=case
+    return r.evaluate(root,review,source=kw.pop('source',SOURCE),observations=kw.pop('observations',({},[])),**kw)
+
+
+def record(case,ident,**kw):
+    root,review,evidence=case
+    gate,name=ident.split('/')
+    _,scope,criterion,*_=next(s for s in r.SPECS[gate] if s[0]==name)
+    t=datetime.now(timezone.utc)-timedelta(seconds=1)
+    row={'candidate_fingerprint':r.candidate(root,SOURCE,review)['fingerprint'],'scope':scope,'criterion_sha256':r.digest(criterion),'status':'PASS','reviewer':'review fixture','evidence':[evidence],'started_at':(t-timedelta(seconds=1)).isoformat(),'ended_at':t.isoformat(),'command':'existing test command','environment':'isolated fixture','network':'mainnet+testnet' if 'mainnet' in scope and 'testnet' in scope else 'mainnet' if 'mainnet' in scope else 'testnet' if 'testnet' in scope else 'isolated','authorized_effects':'none','observed_effects':'none','exit_code':0,'assertions_verified':True,'candidate_binding_verified':True,'cleanup':'PASS','unresolved_critical_defects':[],'p1_exceptions':[]}
+    row.update(kw); review['subgates'][ident]=row
+    return row
+
+
+def get(out,ident):
+    gate,name=ident.split('/'); return out['gates'][gate]['subgates'][name]
+
+
+def test_all_fourteen_gates_and_no_auto_go(case):
+    out=run(case,observations=({'R03A':{'path':'history','sha256':'b'*64}},[]))
+    assert out['p0_total']==14 and out['p0_passed']==0 and out['status']=='NO_GO'
+    assert set(k for k in out['gates'] if k.startswith('P0-'))=={f'P0-{i:02}' for i in range(1,15)}
+    assert get(out,'P0-03/testnet-paid')['reason']=='HISTORICAL_ONLY_CANDIDATE_BINDING_REQUIRED'
+    assert get(out,'P0-03/testnet-settlement')['status']=='NOT_RUN'
+
+
+def test_scoped_pass_does_not_pass_parent(case):
+    record(case,'P0-01/quorum')
+    out=run(case)
+    assert get(out,'P0-01/quorum')['status']=='PASS'
+    assert out['gates']['P0-01']['status']=='BLOCKED' and out['status']=='NO_GO'
+
+
+@pytest.mark.parametrize('change,reason',[
+    ({'candidate_fingerprint':'f'*64},'STALE_CANDIDATE_EVIDENCE'),
+    ({'scope':'wrong'},'WRONG_SCOPE_OR_CRITERION'),
+    ({'criterion_sha256':'f'*64},'WRONG_SCOPE_OR_CRITERION'),
+    ({'cleanup':'FAIL'},'POSTCONDITIONS_NOT_VERIFIED'),
+    ({'assertions_verified':False},'POSTCONDITIONS_NOT_VERIFIED'),
+    ({'candidate_binding_verified':False},'POSTCONDITIONS_NOT_VERIFIED'),
+    ({'exit_code':1},'POSTCONDITIONS_NOT_VERIFIED'),
+    ({'evidence':[]},'EVIDENCE_REQUIRED'),
+])
+def test_refuse_invalid_review(case,change,reason):
+    ident='P0-01/quorum'; record(case,ident,**change)
+    out=run(case)
+    assert get(out,ident)['reason']==reason and out['status']=='NO_GO'
+
+
+def test_required_scoped_proof_cannot_be_replaced_by_review(case):
+    ident='P0-09/dual-employment'; record(case,ident)
+    assert get(run(case),ident)['reason']=='REQUIRED_SCOPED_PROOF_MISSING'
+    root,_,_=case
+    other=put(root,'runtime/reports/dual.json',{'status':'PASS'})
+    assert get(run(case,observations=({'dual':other},[])),ident)['reason']=='REQUIRED_SCOPED_PROOF_NOT_LINKED'
+    record(case,ident,evidence=[other])
+    assert get(run(case,observations=({'dual':other},[])),ident)['status']=='PASS'
+
+
+def test_candidate_dirty_or_changed_package(case):
+    assert run(case,source={**SOURCE,'clean':False})['candidate']['reason']=='CLEAN_GIT_CANDIDATE_REQUIRED'
+    (case[0]/case[1]['candidate']['package']['path']).write_bytes(b'changed')
+    assert run(case)['candidate']['reason']=='EVIDENCE_HASH_MISMATCH'
+
+
+def test_evidence_edit_invalidates_pass(case):
+    ident='P0-01/quorum'; record(case,ident)
+    new=put(case[0], 'runtime/reports/changed.json', {'status':'PASS'})
+    record(case,ident,evidence=[new]); assert get(run(case),ident)['status']=='PASS'
+    (case[0]/new['path']).write_bytes(b'changed')
+    assert get(run(case),ident)['reason']=='EVIDENCE_HASH_MISMATCH'
+
+
+def test_wrong_network_cannot_pass(case):
+    ident='P0-03/testnet-settlement'; record(case,ident,network='mainnet')
+    assert get(run(case),ident)['reason']=='WRONG_EVIDENCE_NETWORK'
+
+
+def test_failure_preserved(case):
+    ident='P0-01/quorum'; record(case,ident,status='FAIL',exit_code=1,cleanup='FAIL')
+    assert run(case)['gates']['P0-01']['status']=='FAIL'
+
+
+def test_rejected_historical_report_blocks(case):
+    out=run(case,observations=({},[{'key':'dual','reason':'SCOPED_REPORT_NOT_VERIFIED'}]))
+    assert get(out,'P0-09/dual-employment')['reason']=='SCOPED_REPORT_NOT_VERIFIED'
+
+
+def test_critical_review_requires_no_critical_defects(case):
+    ident='CRITICAL/defect-review'; record(case,ident,unresolved_critical_defects=['unresolved'])
+    assert get(run(case),ident)['reason']=='UNRESOLVED_CRITICAL_DEFECTS'
+    record(case,ident,p1_exceptions=[{'area':'app'}])
+    assert get(run(case),ident)['reason']=='P1_EXCEPTION_DISPOSITION_REQUIRED'
+
+
+def test_approval_exact_decision_and_no_package_bypass(case,monkeypatch):
+    # Narrow fixture inventory tests the decision reducer, not production coverage.
+    monkeypatch.setattr(r,'SPECS',{'P0-01':[r.SPECS['P0-01'][-1]],'PACKAGE':[r.SPECS['PACKAGE'][1]],'CRITICAL':r.SPECS['CRITICAL']})
+    record(case,'P0-01/quorum'); record(case,'CRITICAL/defect-review')
+    out=run(case); assert out['status']=='NO_GO'
+    assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
+    record(case,'PACKAGE/clean-install')
+    out=run(case); assert out['status']=='NO_GO'
+    assert run(case,approve='0'*64,reviewer='operator')['status']=='NO_GO'
+    assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='GO'
+    record(case,'PACKAGE/clean-install',observed_effects='changed observations')
+    assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
+
+
+def test_template_does_not_claim_pass(case):
+    out=run(case); template=r.template(out)
+    assert all(v['status']=='NOT_RUN' for v in template['subgates'].values())
+    assert len(template['subgates'])==sum(len(v) for v in r.SPECS.values())
+
+
+def test_no_self_reference_or_private_evidence(case):
+    root,_,_=case
+    for path in ('runtime/state/private.json',str(r.BASE/'report.json')):
+        ref=put(root,path,{'ok':True})
+        with pytest.raises(ValueError): r.reference(root,ref)
+
+
+def test_historical_network_scope_rejects_wrong_chain(tmp_path):
+    row={'phase':'hub-network-client-smoke-v2','scope':'canonical-public-network-read-only','network':'testnet','ok':True,'canonical_live_ok':True,'chain':{'chain_id':42424240},'checks':{k:True for k in ('canonical_endpoints','hub','chain','contract_registry','contracts','manifest')}}
+    path='runtime/hub/hub_network_client_smoke_testnet.json'
+    put(tmp_path,path,row)
+    found,bad=r.historical(tmp_path)
+    assert 'chain-testnet' not in found and any(x.get('key')=='chain-testnet' for x in bad)
+    row['chain']['chain_id']=42424241; put(tmp_path,path,row)
+    assert 'chain-testnet' in r.historical(tmp_path)[0]
+
+
+def test_discover_worker_economic_cycle_without_running_work(tmp_path,monkeypatch):
+    from test_worker_consolidated_acceptance import all_reports, no_mutation
+    from tools import worker_consolidated_acceptance as r06
+    all_reports(tmp_path)
+    monkeypatch.setattr(r06,'run_lane',no_mutation)
+    found,_=r.historical(tmp_path)
+    assert {'R03A','R03B','R03C','R04','R05'} <= found.keys()
+    assert all(found[k]['disposition']=='HISTORICAL_SCOPED_ONLY' for k in ('R03A','R03B','R03C','R04','R05'))
+
+
+def test_browser_review_requires_fresh_matching_evidence(case):
+    from test_worker_consolidated_acceptance import browser
+    from tools import mcel_worker_live_functional_acceptance as live
+    root,_,_=case
+    detail=browser(root)
+    summary=detail.parent/'report.json'
+    def refs():
+        return [{'path':p.relative_to(root).as_posix(),'sha256':r.sha(p)} for p in (summary,detail)]
+    ident='P0-10/work-cycle'
+    record(case,ident,evidence=refs())
+    assert get(run(case),ident)['reason']=='BROWSER_EVIDENCE_STALE_OR_INVALID'
+    body=r.obj(detail); body['verifiedAt']=datetime.now(timezone.utc).isoformat(); put(root,detail.relative_to(root),body)
+    body=r.obj(summary); body['source_fingerprint']='0'*64; put(root,summary.relative_to(root),body)
+    record(case,ident,evidence=refs())
+    assert get(run(case),ident)['reason']=='BROWSER_EVIDENCE_STALE_OR_INVALID'
+    body['source_fingerprint']=live.fingerprint(); put(root,summary.relative_to(root),body)
+    record(case,ident,evidence=refs())
+    assert get(run(case),ident)['status']=='PASS'
+
+
+def test_review_template_prefills_real_history_but_never_certifies(case):
+    root,review,ref=case
+    result=run(case,observations=({'dual':ref},[]))
+    template=r.template(result,review)
+    assert template['candidate']==review['candidate']
+    row=template['subgates']['P0-09/dual-employment']
+    assert row['evidence']==[ref] and row['status']=='NOT_RUN' and not row['assertions_verified']
+
+
+def test_bad_review_inventory_is_not_ignored(case):
+    case[1]['subgates']['P0-99/fabricated']={'status':'PASS'}
+    assert run(case)['review_error']=='UNKNOWN_OR_INVALID_SUBGATE_REVIEW'

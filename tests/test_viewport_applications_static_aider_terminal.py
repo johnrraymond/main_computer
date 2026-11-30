@@ -96,14 +96,23 @@ class ViewportApplicationsStaticAiderTerminalTests(unittest.TestCase):
             self.assertIn("/api/applications/aider/run", APPLICATIONS_INDEX_HTML)
             self.assertIn("splitAiderFiles", APPLICATIONS_INDEX_HTML)
             self.assertIn("sendAiderAction", APPLICATIONS_INDEX_HTML)
-            self.assertIn('id="terminal-analysis"', APPLICATIONS_INDEX_HTML)
-            self.assertIn('id="terminal-analysis-toggle"', APPLICATIONS_INDEX_HTML)
-            self.assertIn('id="terminal-ai-prompt"', APPLICATIONS_INDEX_HTML)
-            self.assertIn('id="terminal-ai-suggest"', APPLICATIONS_INDEX_HTML)
-            self.assertIn('id="terminal-ai-status"', APPLICATIONS_INDEX_HTML)
-            self.assertIn("stageTerminalCommand", APPLICATIONS_INDEX_HTML)
-            self.assertIn("/api/applications/terminal/suggest", APPLICATIONS_INDEX_HTML)
-            self.assertIn("terminal-analysis-panel", APPLICATIONS_INDEX_HTML)
+            from html.parser import HTMLParser
+            class IdCollector(HTMLParser):
+                def __init__(self):
+                    super().__init__()
+                    self.ids = set()
+                def handle_starttag(self, tag, attrs):
+                    self.ids.add(dict(attrs).get("id"))
+            collector = IdCollector()
+            collector.feed(APPLICATIONS_INDEX_HTML)
+            self.assertNotIn("terminal-app", collector.ids)
+            self.assertNotIn("terminal-analysis", collector.ids)
+            self.assertIn('"onlyoffice", "terminal"', APPLICATIONS_INDEX_HTML)
+            from main_computer.mcel_terminal_application import render_terminal_page
+            terminal_page = render_terminal_page()
+            self.assertIn('Native MCEL Terminal', terminal_page)
+            self.assertIn('/api/applications/terminal/suggest', terminal_page)
+            self.assertIn('McelTerminalPort.create()', terminal_page)
 
     def test_code_editor_aider_layout_has_room_for_output(self) -> None:
             code_editor_source = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "apps" / "code-editor.html").read_text(encoding="utf-8")

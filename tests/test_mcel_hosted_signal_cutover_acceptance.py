@@ -241,7 +241,7 @@ def test_live_document_preflight_distinguishes_source_drift_auth_and_redirect():
     clean=acceptance._host_document_diagnostic(app,original,status=200,body=original.encode('utf8'),
                                                  content_type='text/html; charset=utf-8')
     assert clean['status']=='PASS_EXACT' and clean['reason']=='CANONICAL_BYTES_MATCH'
-    assert clean['servedAppId']=='semantic-calculator-expanded'
+    assert clean['servedAppId']=='calculator'
     assert clean['expectedSha256']==clean['observedSha256']
     modified=original.replace('<title>Main Computer Calculator</title>',
                              '<title>Main Computer Calculator old</title>')
@@ -249,7 +249,7 @@ def test_live_document_preflight_distinguishes_source_drift_auth_and_redirect():
     drift=acceptance._host_document_diagnostic(app,original,status=200,body=modified.encode())
     assert drift['status']=='BLOCKED' and drift['reason']=='HOSTED_APP_SOURCE_DRIFT'
     assert drift['observedSha256']!=drift['expectedSha256']
-    assert drift['servedAppId']=='semantic-calculator-expanded'
+    assert drift['servedAppId']=='calculator'
     login=acceptance._host_document_diagnostic(app,original,status=200,
                          body=b'<html><title>Sign in</title></html>')
     assert login['reason']=='NONCANONICAL_RESPONSE_OR_AUTH_PAGE'

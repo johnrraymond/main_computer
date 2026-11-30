@@ -18,23 +18,8 @@ def project(repo_root: Path, *, app_id: str = "calculator") -> str:
     if not report.valid or not report.normalized_ir or report.app_id != app_id:
         raise ValueError(f"Lab semantic source unavailable: {report.diagnostics}")
     ir = report.normalized_ir
-    surfaces = [surface for surface in ir["surfaces"] if surface.get("root") == "#calculator-app"]
-    if len(surfaces) != 1:
-        raise ValueError("Canonical Calculator surface identity is unresolved")
-    surface = surfaces[0]
-    semantic = surface.get("semanticSurface") or {}
-    # The hostMarkup is already projected by the normal host compiler. Do not
-    # copy it into the lab source, and do not invent labels, action classes, etc.
-    projection = {
-        "schema": ir["schema"],
-        "application": {"appId": app_id},
-        "fingerprints": ir.get("fingerprints", {}),
-        "surfaces": [{"id": surface.get("id"), "root": surface.get("root"),
-                      "nodes": surface.get("nodes", []),
-                      "semanticSurface": {"controls": semantic.get("controls", []),
-                                          "regions": semantic.get("regions", [])}}],
-        "intents": ir.get("intents", []),
-    }
+    # Use the actual compiled operational surface, including intent provenance.
+    projection = ir
     encoded = json.dumps(projection, ensure_ascii=True, separators=(",", ":"))
     encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return "window.McelLabCanonicalPresentationSources=Object.freeze({calculator:" + encoded + "});\n"

@@ -116,13 +116,7 @@ def render_chat_console_page(repo: Path = ROOT, *, promoted: bool = False) -> st
     css = "\n".join((repo / p).read_text(encoding="utf-8") for p in STYLES)
     if "</style" in css.lower():
         raise CandidateHostError("Unsafe inline Chat Console stylesheet")
-    # In the legacy applications shell this adapter comes from calculator.js.
-    # The standalone semantic host needs only the exact shared arithmetic core,
-    # not the Calculator app and its unrelated document bindings.
-    calculator_adapter = _inline_script('''function evaluateCalculatorArithmeticExpression(expression) {
-      return window.MainComputerCalculatorCore.evaluateCalculatorExpression(expression);
-    }''')
-    scripts = calculator_adapter + "\n" + "\n".join(_inline_script((repo / p).read_text(encoding="utf-8")) for p in SCRIPTS)
+    scripts = "\n".join(_inline_script((repo / p).read_text(encoding="utf-8")) for p in SCRIPTS)
     payload = json.dumps(ir, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     title = "Chat Console" if promoted else "Semantic Chat Console · Candidate"
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">

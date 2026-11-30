@@ -26,39 +26,18 @@ def _ir():
 
 def test_full_semantic_runtime_declares_all_governed_lanes_and_observable_state():
     ir = _ir()
-    intents = {i['runtimeMethod']: i for i in ir['intents']}
-    assert len(intents) == len(ir['intents']) == 11
-    assert set(intents) == {
-        'switchMode', 'enterToken', 'clearExpression', 'evaluateExpression',
-        'askModelForExpression', 'askModelForGraphExpression', 'drawGraph',
-        'resetGraph', 'askModelForMathicsExpression', 'evaluateMathics',
-        'askResultQuestion',
-    }
-    for name in ('switchMode', 'enterToken', 'clearExpression', 'evaluateExpression', 'drawGraph', 'resetGraph'):
-        assert not intents[name].get('effectRefs') and not intents[name].get('writes'), name
-    for name in ('askModelForExpression', 'askModelForGraphExpression',
-                 'askModelForMathicsExpression', 'evaluateMathics', 'askResultQuestion'):
-        assert intents[name].get('effectRefs') and intents[name]['risk'] == 'external-read' and not intents[name].get('writes'), name
-    states = {item['id'] for item in ir['states']}
-    for suffix in ('mode', 'arithmetic-expression', 'arithmetic-result', 'graph-expression',
-                   'graph-range', 'mathics-result', 'result-context'):
-        assert any(str(state).endswith(suffix) for state in states), (suffix, states)
-    assert len(ir['surfaces']) == len(ir['layouts']) == 1
+    assert {i['id'] for i in ir['intents']} == {'intent:'+n for n in ('evaluate','draw-graph','evaluate-symbolic','clear-symbolic','edit-graph-expression','calculator-chat','switch-mode')}
+    assert len(ir['effects']) == 6
+    assert all(e['risk']=='external-read' for e in ir['effects'])
+    states = {s['id'] for s in ir['states']}
+    assert {'state:mode','state:arithmetic-result','state:graph-points','state:symbolic-result'} <= states
 
 
 def test_layout_semantics_cover_lab_surface_and_explicit_controls():
     ir = _ir()
-    surface = ir['surfaces'][0]['semanticSurface']
-    grammar = ir['layouts'][0]['layoutGrammar']
-    regions = {region['id']: region for region in surface['regions']}
-    assert {'root', 'shell', 'mode-switch', 'workspace', 'arithmetic', 'graphing',
-            'mathics', 'result-qa', 'chat'} <= set(regions)
-    assert regions['workspace']['primary'] is True
-    assert regions['arithmetic']['focusModes'] == ['basic']
-    assert regions['graphing']['focusModes'] == ['graphing']
-    assert {item['id'] for item in grammar['regions']} >= set(regions) - {'root'}
-    controls = {control['intent'] for control in surface['controls']}
-    assert controls == {intent['runtimeMethod'] for intent in ir['intents']}
+    assert not ir['layouts']
+    assert len(ir['surfaces']) == 1
+    assert ir['surfaces'][0]['interfaceIntent']['hierarchy']
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='Node required for MCEL Lab classification')

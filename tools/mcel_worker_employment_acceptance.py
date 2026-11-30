@@ -5,8 +5,9 @@ Explicit offer/paid flags normally use a fresh protected ORG and an isolated
 SEH channel; authorized Testnet paid runs may replenish the Captain through
 the bounded reserve policy. --resident-org instead uses the existing Mainnet
 ORG and primary SEH with one disposable Known Device and existing requester
-credits. It does not reconfigure or revoke resident authority. Both paid lanes
-run actual Ollama inference; canonical browser employment is a separate gate.
+credits. The resident earnings lane uses a deterministic test executor, not
+Ollama. The disposable managed lane retains real inference unless --cross-hub
+selects the deterministic R04 Mainnet handoff and accounting lane.
 """
 from __future__ import annotations
 
@@ -235,6 +236,15 @@ def continuation(accepted, network, owner, rid):
     return sid, path
 
 
+def verify_handoff(accepted, entry, owner):
+    handoff = accepted.get('handoff') or {}
+    require(entry != owner and accepted.get('hub_id') == accepted.get('entry_hub_id') == entry
+            and accepted.get('accepted_by_hub_id') == owner and accepted.get('idempotent') is False
+            and handoff.get('routed') is True and handoff.get('from_hub_id') == entry
+            and handoff.get('to_hub_id') == owner and handoff.get('to_hub_url') == hub_url(owner, 'mainnet'),
+            'R04_HANDOFF_NOT_PROVEN')
+
+
 def model_preflight(model):
     from main_computer.model_execution_contract import model_id
     model_id(model)
@@ -257,9 +267,10 @@ def model_preflight(model):
 
 class RunExecutor:
     """One correlated inference only. Other marketplace offers are refused."""
-    def __init__(self, rid, model, capability, prompt, expected, provider):
+    def __init__(self, rid, model, capability, prompt, expected, provider, *, deterministic=False):
         self.rid, self.model, self.capability = rid, model, capability
         self.prompt, self.expected, self.provider = prompt, expected, provider
+        self.deterministic = deterministic
         self.lock = threading.Lock()
         self.armed = False
         self.calls = 0
@@ -282,7 +293,7 @@ class RunExecutor:
             model, op, caps = request_contract(work)
             require(model == self.model and op == 'chat.completions' and self.capability in caps
                     and work.get('messages') == [{'role': 'user', 'content': self.prompt}], 'UNEXPECTED_WORK_PAYLOAD')
-            self.stage = 'inference'
+            self.stage = 'deterministic_execution' if self.deterministic else 'inference'
             result = _chat_result(self.provider.chat, offer, configured_model=self.model)
             self.stage = 'validate_answer'
             content = result['response']['content']
@@ -296,11 +307,13 @@ class RunExecutor:
             if isinstance(exc, GateError):
                 self.failure['reason'] = str(exc)
             elif isinstance(exc, TimeoutError):
-                self.failure['reason'] = 'INFERENCE_TIMEOUT'
+                self.failure['reason'] = 'TEST_EXECUTOR_TIMEOUT' if self.deterministic else 'INFERENCE_TIMEOUT'
             raise
 
     def diagnostics(self):
-        return {'stage': self.stage, 'inference_offer_count': self.calls,
+        return {'stage': self.stage,
+                **({'execution_mode': 'deterministic_test_executor', 'test_offer_count': self.calls,
+                    'ai_inference_performed': False} if self.deterministic else {'inference_offer_count': self.calls}),
                 'failure': self.failure, 'result_ready': self.observed is not None}
 
 
@@ -358,7 +371,6 @@ def live_lane(args, report, profile, hub, relay):
     from main_computer.slh.organization_signer import resolve_organization_signer, SIGNER_ENV
     from main_computer.hub_cli_live_session import issue_cli_multisession_authorization
     from main_computer.hub_credit_indexer import wallet_account_id
-    from main_computer.providers.ollama import OllamaProvider
     from tools.slh_seh_lab.run_lab import _wait
     from tools.slh_seh_lab.dual_employment import relay_observation
     from tools.slh_seh_connector import service_identity
@@ -368,14 +380,25 @@ def live_lane(args, report, profile, hub, relay):
     require(not os.environ.get(SIGNER_ENV), 'LEGACY_SIGNER_OVERRIDE_PRESENT', 'BLOCKED')
     uri, relay_key = relay
     client = reader(profile.hub_url)
-    rid = 'r03-' + report['run_id']
+    cross = getattr(args, 'cross_hub', False)
+    rid = ('r04-' if cross else 'r03-') + report['run_id']
     report['request_id'] = rid
     cap = 'r03.acceptance.' + report['run_id']
     n = 11 + secrets.randbelow(80)
     prompt = f'Calculate {n} + 17. Reply with only the decimal integer, no punctuation.'
-    executor = RunExecutor(rid, args.model, cap, prompt, str(n + 17),
-                           OllamaProvider(model=args.model, base_url='http://127.0.0.1:11434',
-                                          timeout_s=args.model_timeout, think=False, fallback=False))
+    model = args.model
+    if cross:
+        from tools.slh_seh_lab.resident_paid_service import DeterministicClaimProvider
+        model = 'r04-claim-fixture-' + report['run_id']
+        prompt, expected = 'R04 deterministic paid work: ' + rid, 'r04-verified:' + rid
+        report.update(execution_mode='deterministic_test_executor', test_model=model)
+        executor = RunExecutor(rid, model, cap, prompt, expected,
+                               DeterministicClaimProvider(model, prompt, expected), deterministic=True)
+    else:
+        from main_computer.providers.ollama import OllamaProvider
+        executor = RunExecutor(rid, model, cap, prompt, str(n + 17),
+                               OllamaProvider(model=model, base_url='http://127.0.0.1:11434',
+                                              timeout_s=args.model_timeout, think=False, fallback=False))
     # Separate from public evidence; keep signer for any real earnings and future payout.
     root = ROOT / 'runtime' / 'state' / 'r03-employment' / report['run_id']
     root.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -389,6 +412,15 @@ def live_lane(args, report, profile, hub, relay):
     proxy = worker = authority = admin = controller = adapter = gateway = None
     enrollment_approved = False
     entry_client = client
+    if cross:
+        # Canonical wallet bootstrap stays on the configured network route.
+        # Only the disposable upstream marketplace socket is pinned to C.
+        entry_id, target_id = MEMBERS['mainnet']
+        entry_client = reader(hub_url(entry_id, 'mainnet'))
+        target_client = reader(hub_url(target_id, 'mainnet'))
+        identity(entry_client, profile, entry_id)
+        identity(target_client, profile, target_id)
+        report['cross_hub_route'] = {'entry_hub': entry_id, 'execution_hub': target_id}
     report['paid_outcome'] = 'NOT_ATTEMPTED'
     try:
         with ExitStack() as stack:
@@ -443,7 +475,10 @@ def live_lane(args, report, profile, hub, relay):
                     requester_auth = issue_cli_multisession_authorization(profile.hub_url, wallet=requester, stable_identity=hub,
                         post_json=lambda path, body: client.request('POST', path, body), origin='r03-functional-acceptance')
                     funded = ensure_requester_funded(args, report, requester_auth['wallet_address'],
-                        lambda: balance(client, requester_auth['wallet_address'], requester_auth['multisession_key_id']))
+                        lambda: balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id']))
+                    if cross:
+                        require(balance(target_client, requester_auth['wallet_address'], requester_auth['multisession_key_id']) == funded,
+                                'CROSS_HUB_FUNDING_MISMATCH', 'BLOCKED')
                     return {'wallet_address': requester_auth['wallet_address'], 'available_credit_wei': str(funded['available_credit_wei'])}
                 needed(report, 'requester_funding', funding)
             def enroll():
@@ -471,7 +506,7 @@ def live_lane(args, report, profile, hub, relay):
                 require(tunnel._running.is_set(), 'SEH_TUNNEL_NOT_RUNNING')
                 adapter = SEHLocalClientAdapter(uri, lab_id=lab_id)
                 stack.callback(adapter.stop)
-                market = {'rings':['ring-2'], 'capabilities':['chat.completions',cap], 'models':[args.model],
+                market = {'rings':['ring-2'], 'capabilities':['chat.completions',cap], 'models':[model],
                           'price':{'amount':PRICE,'unit':'compute_credit'}, 'max_concurrency':1}
                 worker = ManagedSLHWorkerClient(device_id=device, identity_dir=keys, tls_fingerprint=gateway.fingerprint,
                     hub_url=f'https://127.0.0.1:{adapter.server_address[1]}', worker_id=device,
@@ -488,19 +523,28 @@ def live_lane(args, report, profile, hub, relay):
             # Use the same controller and scheduler admission as the resident
             # organization, without a background loop that can reopen a slot.
             def advertise():
-                controller.configure({'enabled':True}, read_settings(state)['revision'])
-                controller.reconcile()
+                if cross:
+                    # Use the production scheduler/proxy admission path without
+                    # migrating the canonical disposable wallet binding.
+                    result = proxy.reconcile(hub_url=hub_url(target_id, 'mainnet'), auth=auth, enabled=True)
+                    require(device in result['live_public_sessions'], 'R04_TARGET_SLOT_NOT_REGISTERED')
+                else:
+                    controller.configure({'enabled':True}, read_settings(state)['revision'])
+                    controller.reconcile()
                 slot = proxy.sessions[device]
                 accepted = slot.accepted
                 owner = accepted.get('hub_id')
                 require(slot.is_alive and accepted.get('account_id') == org_account and bool(accepted.get('connection_id'))
                         and accepted.get('cluster_id') == hub['cluster_id'] and owner in MEMBERS[args.network]
                         and cap in (accepted.get('market') or {}).get('capabilities', []), 'PUBLIC_SLOT_MISMATCH')
+                if cross:
+                    require(owner == target_id, 'R04_WRONG_WORKER_HUB')
                 return {'owner_hub': owner, 'connection_id': accepted['connection_id']}
             # Register cleanup before opening an upstream slot. Never infer
             # durable retirement merely from the disappearance of a socket.
             def withdraw():
-                controller.configure({'enabled':False}, read_settings(state)['revision'])
+                if not cross:
+                    controller.configure({'enabled':False}, read_settings(state)['revision'])
                 require(device in proxy.sessions, 'UPSTREAM_SLOT_CLEANUP_UNVERIFIED', 'BLOCKED')
                 require(_wait(lambda: not proxy.sessions[device].has_active_work, seconds=15), 'WORK_STILL_ACTIVE', 'BLOCKED')
                 require(proxy.disconnect_device(device, timeout=15) and not proxy.sessions, 'HUB_CLOSE_UNCONFIRMED')
@@ -513,14 +557,19 @@ def live_lane(args, report, profile, hub, relay):
             other = next((member for member in MEMBERS[args.network] if member != owner), owner)
             entry_client = reader(hub_url(other, args.network))
             identity(entry_client, profile, other)
+            if cross:
+                require((other, owner) == (entry_id, target_id), 'R04_WRONG_ROUTE', 'BLOCKED')
             # Re-read the actual entry Hub after marketplace ownership is known.
             # No second replenishment: a changed balance or hold fails closed.
             before = balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
             require(before['held_credit_wei'] == 0, 'REQUESTER_HAS_EXISTING_HOLDS', 'BLOCKED')
             require(before['available_credit_wei'] >= AMOUNT, 'REQUESTER_BALANCE_CHANGED_BEFORE_SUBMIT', 'BLOCKED')
+            if cross:
+                require(balance(target_client, requester_auth['wallet_address'], requester_auth['multisession_key_id']) == before,
+                        'CROSS_HUB_BALANCE_MISMATCH_BEFORE_SUBMIT', 'BLOCKED')
             payload = {'request_id':rid, 'multisession_authorization':{'kind':'multisession_key',
                         'multisession_key_id':requester_auth['multisession_key_id']},
-                       'work':{'model':args.model,'ring':'ring-2','capabilities':['chat.completions',cap],
+                       'work':{'model':model,'ring':'ring-2','capabilities':['chat.completions',cap],
                                'messages':[{'role':'user','content':prompt}], 'max_price':{'amount':PRICE,'unit':'compute_credit'}}}
             accepted = None
             started_bytes = adapter.bytes_forwarded
@@ -536,6 +585,8 @@ def live_lane(args, report, profile, hub, relay):
                 report['session_id'] = sid
                 report['paid_outcome'] = 'ACCEPTED'
                 require(accepted.get('cluster_id') == hub['cluster_id'], 'REQUEST_CLUSTER_MISMATCH')
+                if cross:
+                    verify_handoff(accepted, other, owner)
                 return {'session_id':sid, 'entry_hub':other}
             needed(report, 'paid_request_accepted', submit)
             sid, path = continuation(accepted, args.network, owner, rid)
@@ -573,11 +624,14 @@ def live_lane(args, report, profile, hub, relay):
                         report['failed_job_accounting'] = {'status': 'UNVERIFIED', 'error_class': type(exc).__name__}
                     raise GateError('PAID_EXECUTION_FAILED')
                 response = ((terminal.get('worker_result') or {}).get('result') or {}).get('response') or {}
-                require(executor.calls == 1 and executor.observed == {'request_id':rid,'session_id':sid,'model':args.model,'content':executor.expected}
-                        and response.get('model') == args.model and str(response.get('content','')).strip() == executor.expected
+                require(executor.calls == 1 and executor.observed == {'request_id':rid,'session_id':sid,'model':model,'content':executor.expected}
+                        and response.get('model') == model and str(response.get('content','')).strip() == executor.expected
                         and adapter.bytes_forwarded > started_bytes, 'WORKER_RESULT_CORRELATION_FAILED')
-                return {'model':args.model,'inference_calls':1,'result_verified':True}
-            needed(report, 'actual_model_result', result_check)
+                if cross:
+                    require(response.get('provider') == 'r03c-deterministic-test', 'R04_FIXTURE_PROVIDER_MISMATCH')
+                    return {'test_model':model,'test_execution_calls':1,'result_verified':True,'ai_inference_performed':False}
+                return {'model':model,'inference_calls':1,'result_verified':True}
+            needed(report, 'deterministic_paid_result' if cross else 'actual_model_result', result_check)
             after = None
             def accounting():
                 nonlocal after
@@ -587,6 +641,11 @@ def live_lane(args, report, profile, hub, relay):
                         and Decimal(str(payout.get('charged_credits'))) * UNIT == AMOUNT, 'TERMINAL_PAYOUT_MISMATCH')
                 after = balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
                 evidence = verify_charge(before, after)
+                if cross:
+                    require(balance(owner_client, requester_auth['wallet_address'], requester_auth['multisession_key_id']) == after,
+                            'CROSS_HUB_CHARGE_MISMATCH')
+                    evidence['both_hubs_agree'] = True
+                    evidence['charge_id'] = payout['charge_id']
                 report['paid_outcome'] = 'ACCOUNTED'
                 return evidence
             needed(report, 'requester_charge_and_hold', accounting)
@@ -596,20 +655,53 @@ def live_lane(args, report, profile, hub, relay):
                         'REPLAY_CREATED_NEW_SESSION')
                 require(balance(entry_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']) == after
                         and executor.calls == 1, 'REPLAY_CHANGED_ACCOUNTING')
+                if cross:
+                    require(duplicate.get('hub_id') == other and duplicate.get('cluster_id') == hub['cluster_id'],
+                            'R04_REPLAY_ENTRY_HUB_MISMATCH')
+                    duplicate = owner_client.request('POST','/api/hub/v1/work/requests',payload)
+                    require(duplicate.get('hub_id') == owner and duplicate.get('cluster_id') == hub['cluster_id']
+                            and continuation(duplicate,args.network,owner,rid)[0] == sid and duplicate.get('idempotent') is True,
+                            'CROSS_HUB_REPLAY_CREATED_NEW_SESSION')
+                    require(balance(owner_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']) == after
+                            and balance(entry_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']) == after
+                            and executor.calls == 1, 'CROSS_HUB_REPLAY_CHANGED_ACCOUNTING')
+                    return {'same_session_on_both_hubs':True,'execution_count':1}
             needed(report, 'idempotent_replay', replay)
             def claim():
                 eid = earning_id(org_account, wallet_account_id(requester_auth['wallet_address']), rid)
-                result = client.request('POST',f'/api/hub/v1/workers/{org_account}/payout/claim',
-                    {'multisession_authorization':auth,'earning_ids':[eid],'idempotency_key':rid+'-claim'})
+                claim_path = f'/api/hub/v1/workers/{org_account}/payout/claim'
+                claim_body = {'multisession_authorization':auth,'earning_ids':[eid],'idempotency_key':rid+'-claim'}
+                result = (owner_client if cross else client).request('POST',claim_path,claim_body)
                 require(result.get('ok') is True, 'ORG_CLAIM_REFUSED')
                 evidence = validate_claim(result.get('claim') or {}, org_account, eid)
+                if cross:
+                    require(result.get('hub_id') == owner and result.get('cluster_id') == hub['cluster_id'], 'R04_CLAIM_HUB_MISMATCH')
+                    report['claimed_earning_checkpoint'] = evidence
+                    save_report(report)
+                    replay_claim = entry_client.request('POST',claim_path,claim_body)
+                    require(replay_claim.get('ok') is True and replay_claim.get('hub_id') == other
+                            and replay_claim.get('cluster_id') == hub['cluster_id']
+                            and validate_claim(replay_claim.get('claim') or {},org_account,eid) == evidence,
+                            'CROSS_HUB_CLAIM_REPLAY_MISMATCH')
+                    duplicate = entry_client.request('POST',claim_path,{**claim_body,'idempotency_key':rid+'-duplicate-claim'})
+                    empty = duplicate.get('claim') or {}
+                    require(duplicate.get('ok') is True and duplicate.get('hub_id') == other
+                            and duplicate.get('cluster_id') == hub['cluster_id']
+                            and empty.get('worker_id') == org_account and empty.get('status') == 'empty'
+                            and empty.get('earning_ids') == [] and str(empty.get('claimed_credit_wei')) == '0',
+                            'CROSS_HUB_DUPLICATE_EARNING_CLAIM')
+                    require(balance(entry_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']) == after
+                            and balance(owner_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']) == after
+                            and executor.calls == 1, 'CROSS_HUB_CLAIM_CHANGED_ACCOUNTING')
+                    evidence.update(claim_hub=owner, replay_hub=other, duplicate_claim_zero=True, wallet_address=signer[0])
                 report['paid_outcome'] = 'CLAIMED'
                 return evidence
             needed(report, 'org_earning_claim', claim)
             if args.network == 'mainnet':
                 def cross_hub():
                     require(other != owner, 'CROSS_HUB_NOT_OBSERVED')
-                    return {'entry_hub':other,'execution_hub':owner}
+                    return {'entry_hub':other,'execution_hub':owner, **({'handoff_verified':True,'both_hubs_accounting_verified':True,
+                            'cross_hub_claim_replay_verified':True} if cross else {})}
                 needed(report, 'cross_hub_execution', cross_hub)
     finally:
         if enrollment_approved and authority is not None:
@@ -657,13 +749,24 @@ def run(args):
                   'Claim proves wallet-owned earnings; bridge payout and spendable settlement are R05.',
                   'Authorized Testnet Captain runs may replenish from the bounded reserve; no Mainnet reserve payout or earnings settlement.']}
     resident_lane = getattr(args, 'resident_org', False)
+    cross = getattr(args, 'cross_hub', False)
+    if cross:
+        report['scope'] = 'deployed-mainnet-cross-hub-deterministic-earnings'
+        report['checks']['deterministic_paid_result'] = {'status':'NOT_RUN'}
+        for name in ('local_model_available','actual_model_result'):
+            report['checks'][name] = {'status':'NOT_RUN','reason':'DETERMINISTIC_EARNINGS_TEST_NO_AI_INFERENCE'}
+        report['limitations'].append('Deterministic test result only; no AI inference. Disposable wallet remains bound to canonical Hub; upstream socket pinned to mainnetc-hub1.')
     if resident_lane:
-        report['checks'].update({name:{'status':'NOT_RUN'} for name in ('resident_marketplace_activation','resident_marketplace_restoration')})
+        report['checks'].update({name:{'status':'NOT_RUN'} for name in ('resident_marketplace_activation','resident_marketplace_restoration','deterministic_paid_result')})
+        for name in ('local_model_available','actual_model_result'):
+            report['checks'][name] = {'status':'NOT_RUN','reason':'DETERMINISTIC_EARNINGS_TEST_NO_AI_INFERENCE'}
+        report['execution_mode'] = 'deterministic_test_executor'
         report['scope'] = 'deployed-resident-ORG-SLH-primary-SEH-managed-worker'
         report['limitations'] = [
             'Resident Mainnet binding is preserved; only existing requester credits are used.',
             'One disposable Known Device; temporary marketplace enablement if disabled, restored by revision-checked writes. No wallet, MSK, requester policy, scheduler or tunnel changes.',
             'Temporary enablement is organization-wide; requires no other connected Workers. Run without concurrent Worker joins or policy edits. Hard interruption can prevent restoration.',
+            'Deterministic test result only; AI inference is not exercised or certified.',
             'Earnings claim is not settlement; cross-Hub certification is separate.']
     profile = load_hub_network_registry().get(args.network)
     save_report(report)
@@ -696,8 +799,9 @@ def run(args):
             report['relay_preflight'] = observation.get('relay_preflight', {})
         return {'scope':'canonical relay and isolated channel capability'}
     outcomes = [gate(report,'canonical_mcel_surface',ui),gate(report,'resident_org_preflight',resident_check),
-                gate(report,'public_hub_identity',hub_check),gate(report,'deployed_seh_preflight',seh),
-                gate(report,'local_model_available',lambda:model_preflight(args.model))]
+                gate(report,'public_hub_identity',hub_check),gate(report,'deployed_seh_preflight',seh)]
+    if not resident_lane and not cross:
+        outcomes.append(gate(report,'local_model_available',lambda:model_preflight(args.model)))
     if all(outcomes) and (args.authorize_worker_offer or args.authorize_paid_work):
         try:
             if resident_lane:
@@ -714,11 +818,18 @@ def run(args):
     if 'FAIL' in statuses or lane_error == 'FAIL': report['status'] = 'FAIL'
     elif 'BLOCKED' in statuses or lane_error == 'BLOCKED': report['status'] = 'BLOCKED'
     elif resident_lane:
-        report['status'] = ('PASS_RESIDENT_ORG_LANE_ONLY' if
+        report['status'] = ('PASS_RESIDENT_EARNINGS_ONLY' if
             report['checks']['resident_org_paid_execution']['status']=='PASS' and
             all(report['checks'][name]['status']=='PASS' for name in
-                ('worker_withdrawal','disposable_worker_revocation','disposable_msk_revocation','primary_seh_preserved','resident_test_session_revoked','resident_marketplace_activation','resident_marketplace_restoration'))
+                ('deterministic_paid_result','requester_charge_and_hold','idempotent_replay','org_earning_claim',
+                 'worker_withdrawal','disposable_worker_revocation','disposable_msk_revocation','primary_seh_preserved','resident_test_session_revoked','resident_marketplace_activation','resident_marketplace_restoration'))
             else 'BLOCKED')
+    elif cross:
+        report['status'] = 'PASS_CROSS_HUB_EARNINGS_ONLY' if all(report['checks'][name]['status']=='PASS' for name in
+            ('org_wallet_and_msk','requester_funding','worker_enrollment','seh_worker_connection','public_marketplace_registration',
+             'paid_request_accepted','execution_owner','deterministic_paid_result','requester_charge_and_hold','idempotent_replay',
+             'org_earning_claim','cross_hub_execution','worker_withdrawal','disposable_worker_revocation','disposable_msk_revocation',
+             'primary_seh_preserved')) else 'BLOCKED'
     elif args.authorize_paid_work and report['checks']['org_earning_claim']['status']=='PASS': report['status'] = 'PASS_MANAGED_LANE_ONLY'
     elif args.authorize_worker_offer: report['status'] = 'PASS_OFFER_ONLY'
     else: report['status'] = 'PASS_PREFLIGHT_ONLY'
@@ -743,11 +854,30 @@ def parse(argv=None):
     p.add_argument('--requester-officer',help='Mother officer wallet; paid Testnet defaults to O0 (Captain); use exclusively during test')
     p.add_argument('--timeout',type=int,default=120)
     p.add_argument('--model-timeout',type=int,default=90,help='Ollama HTTP timeout in seconds')
-    p.add_argument('--resident-org',action='store_true',help='Exercise resident Mainnet ORG via primary SEH, with one disposable Known Device and existing funded requester; with --authorize-paid-work permits temporary marketplace enablement and restoration if disabled')
+    p.add_argument('--cross-hub',action='store_true',help='R04: one authorized Mainnet paid deterministic job entering mainneta-hub1, executed on mainnetc-hub1; existing credits only')
+    p.add_argument('--resident-org',action='store_true',help='Verify resident Mainnet ORG earnings with a deterministic non-AI executor via primary SEH, with one disposable Known Device and existing funded requester; with --authorize-paid-work permits temporary marketplace enablement and restoration if disabled')
     p.add_argument('--restore-resident-marketplace', metavar='RUN_ID', help='Recover an exact failed resident marketplace transition; no paid work or funding')
     p.add_argument('--resident-transport-probe-only',action='store_true',help='Compare pinned local and primary SEH Worker TLS; no enrollment or spending')
+    p.add_argument('--settlement-preflight', nargs=2, metavar=('RESIDENT_RUN_ID', 'CROSS_HUB_RUN_ID'),
+                   help='R05: read-only intake of existing Mainnet earnings and native balance baseline; no settlement mutation')
+    p.add_argument('--settle-earnings', nargs=2, metavar=('RESIDENT_RUN_ID','CROSS_HUB_RUN_ID'),
+                   help='R05: current officer-authenticated claim/chain preflight; with --authorize-mainnet-settlement pay the two existing claims')
+    p.add_argument('--authorize-mainnet-settlement',action='store_true',help='Authorize native reserve payout for the two exact --settle-earnings claims, with Captain/Beta governance')
     p.add_argument('--model-probe-only',action='store_true',help='Local real inference only; no Hub, enrollment or paid work')
     args = p.parse_args(argv)
+    if args.authorize_mainnet_settlement and not args.settle_earnings:
+        p.error('--authorize-mainnet-settlement requires --settle-earnings')
+    if args.settle_earnings and (args.network != 'mainnet' or args.authorize_paid_work or args.authorize_worker_offer
+            or args.resident_org or args.cross_hub or args.model_probe_only or args.resident_transport_probe_only
+            or args.restore_resident_marketplace or args.requester_officer or args.settlement_preflight):
+        p.error('--settle-earnings requires --network mainnet without employment or other probe flags')
+    if args.settlement_preflight and (args.network != 'mainnet' or args.authorize_paid_work
+            or args.authorize_worker_offer or args.resident_org or args.cross_hub or args.model_probe_only
+            or args.resident_transport_probe_only or args.restore_resident_marketplace or args.requester_officer):
+        p.error('--settlement-preflight requires --network mainnet and no employment or other probe flags')
+    if args.cross_hub and (args.network != 'mainnet' or not args.authorize_paid_work or args.resident_org
+            or args.authorize_worker_offer or args.model_probe_only or args.resident_transport_probe_only or args.restore_resident_marketplace):
+        p.error('--cross-hub requires --network mainnet --authorize-paid-work without other lanes')
     if args.resident_transport_probe_only and (args.network != 'mainnet' or args.resident_org or args.authorize_paid_work or args.authorize_worker_offer or args.model_probe_only or args.restore_resident_marketplace):
         p.error('--resident-transport-probe-only requires --network mainnet without employment or other probe flags')
     if args.restore_resident_marketplace and (args.network != 'mainnet' or args.resident_org or args.authorize_paid_work or args.authorize_worker_offer or args.model_probe_only):
@@ -758,7 +888,7 @@ def parse(argv=None):
         p.error('--model-probe-only cannot authorize employment')
     if not 1 <= args.model_timeout <= 300: p.error('--model-timeout must be 1..300 seconds')
     if args.authorize_paid_work and not args.requester_officer:
-        if args.network == 'testnet' or args.resident_org:
+        if args.network == 'testnet' or args.resident_org or args.cross_hub:
             args.requester_officer = 'o0'
         else:
             p.error('Mainnet --authorize-paid-work requires --requester-officer')
@@ -768,7 +898,13 @@ def parse(argv=None):
 
 def main(argv=None):
     args = parse(argv)
-    if args.resident_transport_probe_only:
+    if args.settle_earnings:
+        from tools.worker_earnings_settlement import run as settle_earnings
+        report = settle_earnings(args.settle_earnings,execute=args.authorize_mainnet_settlement,timeout=args.timeout)
+    elif args.settlement_preflight:
+        from tools.worker_settlement_preflight import run as settlement_preflight
+        report = settlement_preflight(args.settlement_preflight)
+    elif args.resident_transport_probe_only:
         from tools.slh_seh_lab.resident_transport_probe import run as transport_probe
         report = transport_probe()
     elif args.restore_resident_marketplace:

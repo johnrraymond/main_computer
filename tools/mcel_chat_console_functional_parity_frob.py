@@ -47,7 +47,7 @@ REQUIRED_SHARED_CASE_IDS = frozenset({
 
 SCRIPTS_TO_LOAD = (
     "chat-thread-store.js", "chat-thread-controller.js",
-    "dom-bindings/calculator.js", "dom-bindings/chat-console.js",
+    "dom-bindings/chat-console.js",
     "chat-console-state.js", "chat-console-code-runtime.js",
 )
 POST_SCRIPTS = ("chat-console.js",)

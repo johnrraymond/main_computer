@@ -1,455 +1,63 @@
 "use strict";
-
-// Canonical MCEL app-authoring example.
-// Calculator is the repo's real host-bound MCEL app. Use this file to learn
-// the current mcel.defineApp authoring surface; Counter and Workbench are
-// retained fixtures for compatibility/projection/proof paths, not canonical
-// new-app examples.
-
-const mcel = require("@mcel/app");
-
-const APP_ID = "calculator";
-const TITLE = "Calculator";
-const TARGET_TRUTH_STATUS = "semantic-runtime-proven";
-
-const CALCULATOR_HOST_MARKUP = {"tag":"div","attrs":{"class":"calculator-app","id":"calculator-app","aria-label":"Calculator","data-mc-widget-id":"calculator.root","data-mc-widget-kind":"app","data-mc-widget-class":"app","data-mc-widget-label":"Calculator","data-mc-component-id":"calculator.root","data-mc-component-kind":"app","data-mc-component-label":"Calculator","data-mc-component-owner":"applications.workspace","data-mc-feature-id":"calculator","data-mc-source":"main_computer/web/applications/apps/calculator.html; main_computer/web/applications/scripts/calculator.js; main_computer/web/applications/styles/calculator.css","data-mcel-surface-id":"calculator.surface.workspace","data-mcel-surface-kind":"application-surface","data-mcel-surface-role":"multi-lane-computation-workbench","data-mcel-surface-contract":"calculator.contract.semantic-surface-v1","data-mcel-authoritative":"true","data-mcel-renderer":"calculator.runtime-dom","data-mcel-projection":"html","data-layout-viewport-width":"1440","data-layout-viewport-height":"900","data-layout-safe-margin":"16","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-layout-zone":"calculator.surface.workspace"},"children":[{"text":"\n            "},{"tag":"div","attrs":{"class":"calculator-shell app-widget mc-app-shell graphing-active chat-docked","data-widget-label":"Calculator","data-mc-widget-id":"calculator.shell","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Calculator Shell","data-mc-component-id":"calculator.shell","data-mc-component-kind":"panel","data-mc-component-label":"Calculator Shell","data-mc-component-owner":"calculator.root","data-mc-feature-id":"calculator"},"children":[{"text":"\n              "},{"tag":"div","attrs":{"class":"calculator-mode-switch","aria-label":"Calculator mode","data-mc-widget-id":"calculator.mode-toolbar","data-mc-widget-kind":"toolbar","data-mc-widget-class":"toolbar","data-mc-widget-label":"Calculator Mode Switch","data-mc-component-id":"calculator.mode.toolbar","data-mc-component-kind":"toolbar","data-mc-component-label":"Calculator Mode Switch","data-mc-component-owner":"calculator.shell","data-mc-feature-id":"calculator.feature.mode","data-mcel-region":"calculator.region.mode-switch","data-mcel-region-role":"calculation-mode-selector","data-layout-x":"16","data-layout-y":"16","data-layout-region-width":"1408","data-layout-region-height":"56","data-mcel-visual-owner":"calculator.region.mode-switch","data-mcel-zone":"calculator.region.mode-switch","data-mcel-fit-policy":"scroll","data-mcel-fit-role":"calculator-semantic-region","data-mcel-fit-required":"true"},"children":[{"text":"\n                "},{"tag":"button","attrs":{"type":"button","id":"calculator-mode-basic","data-calculator-mode":"basic","data-mc-widget-id":"calculator.mode-basic","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Basic Mode","data-mc-component-id":"calculator.mode.basic","data-mc-component-kind":"action","data-mc-component-label":"Basic Mode","data-mc-component-owner":"calculator.mode.toolbar","data-mc-feature-id":"calculator.feature.mode","data-mcel-control":"calculator.control.mode-basic","data-mcel-control-action":"switch_to_basic_mode","data-mcel-reveals":"calculator.node.arithmetic-lane","data-layout-anchor-x":"112","data-layout-anchor-y":"44","data-layout-width":"160","data-layout-height":"34","data-layout-z":"5"},"children":[{"text":"Basic"}]},{"text":"\n                "},{"tag":"button","attrs":{"type":"button","id":"calculator-mode-graphing","class":"active","data-calculator-mode":"graphing","data-mc-widget-id":"calculator.mode-graphing","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Scientific Graphing Mode","data-mc-component-id":"calculator.mode.graphing","data-mc-component-kind":"action","data-mc-component-label":"Scientific Graphing Mode","data-mc-component-owner":"calculator.mode.toolbar","data-mc-feature-id":"calculator.feature.mode","data-mcel-control":"calculator.control.mode-graphing","data-mcel-control-action":"switch_to_graphing_mode","data-mcel-reveals":"calculator.node.graphing-lane","data-layout-anchor-x":"288","data-layout-anchor-y":"44","data-layout-width":"160","data-layout-height":"34","data-layout-z":"5"},"children":[{"text":"Scientific Graphing"}]},{"text":"\n              "}]},{"text":"\n              "},{"tag":"div","attrs":{"class":"calculator-workspace mc-app-workspace","data-mc-widget-id":"calculator.workspace","data-mc-widget-kind":"workspace","data-mc-widget-class":"workspace","data-mc-widget-label":"Calculator Workspace","data-mc-component-id":"calculator.workspace","data-mc-component-kind":"workspace","data-mc-component-label":"Calculator Workspace","data-mc-component-owner":"calculator.shell","data-mc-feature-id":"calculator"},"children":[{"text":"\n                "},{"tag":"div","attrs":{"class":"calculator-pane calculator-basic-pane mc-app-pane mc-app-tools","data-mc-widget-id":"calculator.basic-pane","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Basic Calculator Pane","data-mc-component-id":"calculator.basic.pane","data-mc-component-kind":"panel","data-mc-component-label":"Basic Calculator Pane","data-mc-component-owner":"calculator.workspace","data-mc-feature-id":"calculator.feature.arithmetic","data-mcel-region":"calculator.region.arithmetic","data-mcel-region-role":"deterministic-arithmetic-lane","data-layout-x":"16","data-layout-y":"88","data-layout-region-width":"320","data-layout-region-height":"520","data-mcel-visual-owner":"calculator.region.arithmetic","data-mcel-zone":"calculator.region.arithmetic","data-mcel-fit-policy":"scroll","data-mcel-fit-role":"calculator-semantic-region","data-mcel-fit-required":"true"},"children":[{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-prompt","data-mc-widget-id":"calculator.prompt-panel","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Calculator Prompt","data-mc-component-id":"calculator.prompt.panel","data-mc-component-kind":"panel","data-mc-component-label":"Calculator Prompt","data-mc-component-owner":"calculator.basic.pane","data-mc-feature-id":"calculator.feature.model-prompt"},"children":[{"text":"\n                    "},{"tag":"label","attrs":{"for":"calculator-prompt"},"children":[{"text":"Describe the problem"}]},{"text":"\n                    "},{"tag":"textarea","attrs":{"id":"calculator-prompt","placeholder":"Example: split 128 credits across 4 nodes, then add 12 reserve credits","data-mc-widget-id":"calculator.prompt-input","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Problem Prompt","data-mc-component-id":"calculator.prompt.input","data-mc-component-kind":"input","data-mc-component-label":"Problem Prompt","data-mc-component-owner":"calculator.prompt.panel","data-mc-feature-id":"calculator.feature.model-prompt"},"children":[]},{"text":"\n                    "},{"tag":"div","attrs":{"class":"calculator-prompt-row"},"children":[{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","id":"calculator-ask-model","data-mc-widget-id":"calculator.prompt-ask-model","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Ask Model","data-mc-component-id":"calculator.prompt.ask-model","data-mc-component-kind":"action","data-mc-component-label":"Ask Model","data-mc-component-owner":"calculator.prompt.panel","data-mc-feature-id":"calculator.feature.model-prompt","data-mcel-control":"calculator.control.ask-expression-model","data-mcel-control-action":"request_explicit_expression_helper","data-mcel-reveals":"calculator.node.model-helper-lane","data-layout-anchor-x":"176","data-layout-anchor-y":"128","data-layout-width":"180","data-layout-height":"36","data-layout-z":"5"},"children":[{"text":"Ask Model"}]},{"text":"\n                      "},{"tag":"div","attrs":{"class":"calculator-model-status","id":"calculator-model-status","data-mc-widget-id":"calculator.prompt-status","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Model Prompt Status","data-mc-component-id":"calculator.prompt.status","data-mc-component-kind":"status","data-mc-component-label":"Model Prompt Status","data-mc-component-owner":"calculator.prompt.panel","data-mc-feature-id":"calculator.feature.model-prompt","data-mcel-fit-policy":"wrap","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"model prompt ready"}]},{"text":"\n                    "}]},{"text":"\n                  "}]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-basic-panel","id":"calculator-basic-panel","data-mc-widget-id":"calculator.arithmetic-panel","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Basic Arithmetic Calculator","data-mc-component-id":"calculator.arithmetic.panel","data-mc-component-kind":"panel","data-mc-component-label":"Basic Arithmetic Calculator","data-mc-component-owner":"calculator.basic.pane","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"\n                    "},{"tag":"input","attrs":{"class":"calculator-display","id":"calculator-display","value":"0","inputmode":"text","aria-label":"Calculator expression, including metric unit expressions","data-mc-widget-id":"calculator.arithmetic-display","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Calculator Expression","data-mc-component-id":"calculator.arithmetic.display","data-mc-component-kind":"input","data-mc-component-label":"Calculator Expression","data-mc-component-owner":"calculator.arithmetic.panel","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[]},{"text":"\n                    "},{"tag":"div","attrs":{"class":"calculator-result","id":"calculator-result","data-mc-widget-id":"calculator.arithmetic-result","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Calculator Result","data-mc-component-id":"calculator.arithmetic.result","data-mc-component-kind":"status","data-mc-component-label":"Calculator Result","data-mc-component-owner":"calculator.arithmetic.panel","data-mc-feature-id":"calculator.feature.arithmetic","data-mcel-fit-policy":"wrap","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"ready"}]},{"text":"\n                    "},{"tag":"div","attrs":{"class":"calculator-keys","aria-label":"Calculator keys","data-mc-widget-id":"calculator.arithmetic-keys","data-mc-widget-kind":"toolbar","data-mc-widget-class":"toolbar","data-mc-widget-label":"Calculator Keys","data-mc-component-id":"calculator.arithmetic.keys","data-mc-component-kind":"toolbar","data-mc-component-label":"Calculator Keys","data-mc-component-owner":"calculator.arithmetic.panel","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key action","type":"button","data-calc-action":"clear","data-mc-widget-id":"calculator.key-clear","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Clear","data-mc-component-id":"calculator.key.clear","data-mc-component-kind":"action","data-mc-component-label":"Clear","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"C"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key action","type":"button","data-calc-action":"backspace","data-mc-widget-id":"calculator.key-backspace","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Backspace","data-mc-component-id":"calculator.key.backspace","data-mc-component-kind":"action","data-mc-component-label":"Backspace","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"Back"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key operator","type":"button","data-calc-key":"%","data-mc-widget-id":"calculator.key-percent","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Percent","data-mc-component-id":"calculator.key.percent","data-mc-component-kind":"action","data-mc-component-label":"Percent","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"%"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key operator","type":"button","data-calc-key":"/","data-mc-widget-id":"calculator.key-divide","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Divide","data-mc-component-id":"calculator.key.divide","data-mc-component-kind":"action","data-mc-component-label":"Divide","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"/"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"7","data-mc-widget-id":"calculator.key-digit-7","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 7","data-mc-component-id":"calculator.key.digit-7","data-mc-component-kind":"action","data-mc-component-label":"Digit 7","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"7"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"8","data-mc-widget-id":"calculator.key-digit-8","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 8","data-mc-component-id":"calculator.key.digit-8","data-mc-component-kind":"action","data-mc-component-label":"Digit 8","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"8"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"9","data-mc-widget-id":"calculator.key-digit-9","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 9","data-mc-component-id":"calculator.key.digit-9","data-mc-component-kind":"action","data-mc-component-label":"Digit 9","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"9"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key operator","type":"button","data-calc-key":"*","data-mc-widget-id":"calculator.key-multiply","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Multiply","data-mc-component-id":"calculator.key.multiply","data-mc-component-kind":"action","data-mc-component-label":"Multiply","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"*"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"4","data-mc-widget-id":"calculator.key-digit-4","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 4","data-mc-component-id":"calculator.key.digit-4","data-mc-component-kind":"action","data-mc-component-label":"Digit 4","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"4"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"5","data-mc-widget-id":"calculator.key-digit-5","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 5","data-mc-component-id":"calculator.key.digit-5","data-mc-component-kind":"action","data-mc-component-label":"Digit 5","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"5"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"6","data-mc-widget-id":"calculator.key-digit-6","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 6","data-mc-component-id":"calculator.key.digit-6","data-mc-component-kind":"action","data-mc-component-label":"Digit 6","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"6"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key operator","type":"button","data-calc-key":"-","data-mc-widget-id":"calculator.key-subtract","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Subtract","data-mc-component-id":"calculator.key.subtract","data-mc-component-kind":"action","data-mc-component-label":"Subtract","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"-"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"1","data-mc-widget-id":"calculator.key-digit-1","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 1","data-mc-component-id":"calculator.key.digit-1","data-mc-component-kind":"action","data-mc-component-label":"Digit 1","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"1"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"2","data-mc-widget-id":"calculator.key-digit-2","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 2","data-mc-component-id":"calculator.key.digit-2","data-mc-component-kind":"action","data-mc-component-label":"Digit 2","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"2"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"3","data-mc-widget-id":"calculator.key-digit-3","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 3","data-mc-component-id":"calculator.key.digit-3","data-mc-component-kind":"action","data-mc-component-label":"Digit 3","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"3"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key operator","type":"button","data-calc-key":"+","data-mc-widget-id":"calculator.key-add","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Add","data-mc-component-id":"calculator.key.add","data-mc-component-kind":"action","data-mc-component-label":"Add","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"+"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"0","data-mc-widget-id":"calculator.key-digit-0","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Digit 0","data-mc-component-id":"calculator.key.digit-0","data-mc-component-kind":"action","data-mc-component-label":"Digit 0","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"0"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":".","data-mc-widget-id":"calculator.key-decimal","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Decimal Point","data-mc-component-id":"calculator.key.decimal","data-mc-component-kind":"action","data-mc-component-label":"Decimal Point","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"."}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":"(","data-mc-widget-id":"calculator.key-open-paren","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Open Parenthesis","data-mc-component-id":"calculator.key.open-paren","data-mc-component-kind":"action","data-mc-component-label":"Open Parenthesis","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":"("}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key","type":"button","data-calc-key":")","data-mc-widget-id":"calculator.key-close-paren","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Close Parenthesis","data-mc-component-id":"calculator.key.close-paren","data-mc-component-kind":"action","data-mc-component-label":"Close Parenthesis","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic"},"children":[{"text":")"}]},{"text":"\n                      "},{"tag":"button","attrs":{"class":"calculator-key equals","type":"button","data-calc-action":"equals","data-mc-widget-id":"calculator.key-equals","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Evaluate Expression","data-mc-component-id":"calculator.key.equals","data-mc-component-kind":"action","data-mc-component-label":"Evaluate Expression","data-mc-component-owner":"calculator.arithmetic.keys","data-mc-feature-id":"calculator.feature.arithmetic","data-mcel-control":"calculator.control.evaluate-expression","data-mcel-control-action":"evaluate_deterministic_expression","data-mcel-reveals":"calculator.node.arithmetic-lane","data-layout-anchor-x":"176","data-layout-anchor-y":"392","data-layout-width":"248","data-layout-height":"42","data-layout-z":"5"},"children":[{"text":"="}]},{"text":"\n                    "}]},{"text":"\n                    "},{"tag":"section","attrs":{"class":"calculator-qa-panel","id":"calculator-qa-panel","aria-label":"Calculator result question and answer","data-mc-widget-id":"calculator.qa-panel","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Calculator Result Q&A","data-mc-component-id":"calculator.qa.panel","data-mc-component-kind":"panel","data-mc-component-label":"Calculator Result Q&A","data-mc-component-owner":"calculator.arithmetic.panel","data-mc-feature-id":"calculator.feature.result-qa"},"children":[{"text":"\n                      "},{"tag":"label","attrs":{"for":"calculator-qa-prompt"},"children":[{"text":"Ask about these results"}]},{"text":"\n                      "},{"tag":"textarea","attrs":{"id":"calculator-qa-prompt","placeholder":"Ask what this result means, how to interpret the graph, or what to try next...","data-mc-widget-id":"calculator.qa-prompt","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Result Question Prompt","data-mc-component-id":"calculator.qa.prompt","data-mc-component-kind":"input","data-mc-component-label":"Result Question Prompt","data-mc-component-owner":"calculator.qa.panel","data-mc-feature-id":"calculator.feature.result-qa"},"children":[]},{"text":"\n                      "},{"tag":"div","attrs":{"class":"calculator-prompt-row"},"children":[{"text":"\n                        "},{"tag":"button","attrs":{"type":"button","id":"calculator-qa-ask","data-mc-widget-id":"calculator.qa-ask","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Ask About Results","data-mc-component-id":"calculator.qa.ask","data-mc-component-kind":"action","data-mc-component-label":"Ask About Results","data-mc-component-owner":"calculator.qa.panel","data-mc-feature-id":"calculator.feature.result-qa","data-mcel-control":"calculator.control.ask-result-question","data-mcel-control-action":"ask_question_about_visible_result","data-mcel-reveals":"calculator.node.result-question-lane","data-layout-anchor-x":"176","data-layout-anchor-y":"560","data-layout-width":"180","data-layout-height":"36","data-layout-z":"5"},"children":[{"text":"Ask About Results"}]},{"text":"\n                        "},{"tag":"div","attrs":{"class":"calculator-model-status","id":"calculator-qa-status","data-mc-widget-id":"calculator.qa-status","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Result Q&A Status","data-mc-component-id":"calculator.qa.status","data-mc-component-kind":"status","data-mc-component-label":"Result Q&A Status","data-mc-component-owner":"calculator.qa.panel","data-mc-feature-id":"calculator.feature.result-qa","data-mcel-fit-policy":"wrap","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"result Q"},{"text":"&A;"},{"text":" ready"}]},{"text":"\n                      "}]},{"text":"\n                      "},{"tag":"div","attrs":{"class":"calculator-qa-answer","id":"calculator-qa-answer","data-mc-widget-id":"calculator.qa-answer","data-mc-widget-kind":"output","data-mc-widget-class":"output","data-mc-widget-label":"Result Q&A Answer","data-mc-component-id":"calculator.qa.answer","data-mc-component-kind":"output","data-mc-component-label":"Result Q&A Answer","data-mc-component-owner":"calculator.qa.panel","data-mc-feature-id":"calculator.feature.result-qa","data-mcel-fit-policy":"scroll","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"Model answers about calculator results will appear here."}]},{"text":"\n                    "}]},{"text":"\n                  "}]},{"text":"\n                "}]},{"text":"\n                "},{"tag":"div","attrs":{"class":"calculator-pane calculator-scientific-pane calculator-graphing-panel mc-app-pane mc-app-primary","id":"calculator-graphing-panel","data-mc-widget-id":"calculator.graphing-panel","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Scientific Graphing Calculator","data-mc-component-id":"calculator.graphing.panel","data-mc-component-kind":"panel","data-mc-component-label":"Scientific Graphing Calculator","data-mc-component-owner":"calculator.workspace","data-mc-feature-id":"calculator.feature.graphing","data-mcel-region":"calculator.region.graphing","data-mcel-region-role":"deterministic-graphing-lane","data-layout-x":"352","data-layout-y":"88","data-layout-region-width":"560","data-layout-region-height":"520","data-mcel-visual-owner":"calculator.region.graphing","data-mcel-zone":"calculator.region.graphing","data-mcel-fit-policy":"scroll","data-mcel-fit-role":"calculator-semantic-region","data-mcel-fit-required":"true"},"children":[{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-scientific-prompt","data-mc-widget-id":"calculator.graphing-prompt-panel","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Graph Prompt","data-mc-component-id":"calculator.graphing.prompt.panel","data-mc-component-kind":"panel","data-mc-component-label":"Graph Prompt","data-mc-component-owner":"calculator.graphing.panel","data-mc-feature-id":"calculator.feature.graphing-prompt"},"children":[{"text":"\n                    "},{"tag":"label","attrs":{"for":"calculator-scientific-prompt"},"children":[{"text":"Describe the graph"}]},{"text":"\n                    "},{"tag":"textarea","attrs":{"id":"calculator-scientific-prompt","placeholder":"Example: graph sin(x), plot x^2 - 4, or show min(sin(x), .5)","data-mc-widget-id":"calculator.graphing-prompt","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Graph Description Prompt","data-mc-component-id":"calculator.graphing.prompt","data-mc-component-kind":"input","data-mc-component-label":"Graph Description Prompt","data-mc-component-owner":"calculator.graphing.prompt.panel","data-mc-feature-id":"calculator.feature.graphing-prompt"},"children":[]},{"text":"\n                    "},{"tag":"div","attrs":{"class":"calculator-prompt-row"},"children":[{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","id":"calculator-scientific-ask-model","data-mc-widget-id":"calculator.graphing-ask-model","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Ask Model for f(x)","data-mc-component-id":"calculator.graphing.ask-model","data-mc-component-kind":"action","data-mc-component-label":"Ask Model for f(x)","data-mc-component-owner":"calculator.graphing.prompt.panel","data-mc-feature-id":"calculator.feature.graphing-prompt","data-mcel-control":"calculator.control.ask-graph-model","data-mcel-control-action":"request_explicit_graph_helper","data-mcel-reveals":"calculator.node.model-helper-lane","data-layout-anchor-x":"520","data-layout-anchor-y":"128","data-layout-width":"180","data-layout-height":"36","data-layout-z":"5"},"children":[{"text":"Ask Model for f(x)"}]},{"text":"\n                      "},{"tag":"div","attrs":{"class":"calculator-model-status","id":"calculator-scientific-model-status","data-mc-widget-id":"calculator.graphing-model-status","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Graph Model Prompt Status","data-mc-component-id":"calculator.graphing.model-status","data-mc-component-kind":"status","data-mc-component-label":"Graph Model Prompt Status","data-mc-component-owner":"calculator.graphing.prompt.panel","data-mc-feature-id":"calculator.feature.graphing-prompt","data-mcel-fit-policy":"wrap","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"scientific model prompt ready"}]},{"text":"\n                    "}]},{"text":"\n                  "}]},{"text":"\n                  "},{"tag":"label","attrs":{"class":"calculator-graph-expression-label"},"children":[{"text":"f(x)"},{"tag":"input","attrs":{"id":"calculator-graph-expression","value":"sin(x)","placeholder":"sin(x), x^2 - 4","data-mc-widget-id":"calculator.graphing-expression","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Graph Expression","data-mc-component-id":"calculator.graphing.expression","data-mc-component-kind":"input","data-mc-component-label":"Graph Expression","data-mc-component-owner":"calculator.graphing.panel","data-mc-feature-id":"calculator.feature.graphing"},"children":[]}]},{"text":"\n                  "},{"tag":"canvas","attrs":{"id":"calculator-graph-canvas","class":"calculator-graph-canvas","width":"720","height":"320","aria-label":"Scientific graphing calculator plot","data-mc-widget-id":"calculator.graphing-canvas","data-mc-widget-kind":"output","data-mc-widget-class":"output","data-mc-widget-label":"Graph Canvas","data-mc-component-id":"calculator.graphing.canvas","data-mc-component-kind":"output","data-mc-component-label":"Graph Canvas","data-mc-component-owner":"calculator.graphing.panel","data-mc-feature-id":"calculator.feature.graphing","data-mcel-fit-policy":"decorative","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"false"},"children":[]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-graph-status","id":"calculator-graph-status","data-mc-widget-id":"calculator.graphing-status","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Graph Status","data-mc-component-id":"calculator.graphing.status","data-mc-component-kind":"status","data-mc-component-label":"Graph Status","data-mc-component-owner":"calculator.graphing.panel","data-mc-feature-id":"calculator.feature.graphing","data-mcel-fit-policy":"wrap","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"graph ready"}]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-scientific-keypad","id":"calculator-scientific-keypad","data-mcel-layout-role":"adaptive-control-group","data-mc-widget-id":"calculator.graphing-keypad","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Scientific Graphing Keypad","data-mc-component-id":"calculator.graphing.keypad","data-mc-component-kind":"panel","data-mc-component-label":"Scientific Graphing Keypad","data-mc-component-owner":"calculator.graphing.panel","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[{"text":"\n                    "},{"tag":"div","attrs":{"class":"calculator-graph-controls","data-mc-widget-id":"calculator.graphing-controls","data-mc-widget-kind":"toolbar","data-mc-widget-class":"toolbar","data-mc-widget-label":"Graph Controls","data-mc-component-id":"calculator.graphing.controls","data-mc-component-kind":"toolbar","data-mc-component-label":"Graph Controls","data-mc-component-owner":"calculator.graphing.keypad","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[{"text":"\n                      "},{"tag":"div","attrs":{"class":"calculator-graph-range","data-mc-widget-id":"calculator.graphing-range","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Graph Range Controls","data-mc-component-id":"calculator.graphing.range","data-mc-component-kind":"panel","data-mc-component-label":"Graph Range Controls","data-mc-component-owner":"calculator.graphing.controls","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[{"text":"\n                        "},{"tag":"label","attrs":{},"children":[{"text":"x min"},{"tag":"input","attrs":{"id":"calculator-graph-x-min","type":"number","value":"-10","step":"0.5","data-mc-widget-id":"calculator.graphing-x-min","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Graph X Minimum","data-mc-component-id":"calculator.graphing.x-min","data-mc-component-kind":"input","data-mc-component-label":"Graph X Minimum","data-mc-component-owner":"calculator.graphing.range","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[]}]},{"text":"\n                        "},{"tag":"label","attrs":{},"children":[{"text":"x max"},{"tag":"input","attrs":{"id":"calculator-graph-x-max","type":"number","value":"10","step":"0.5","data-mc-widget-id":"calculator.graphing-x-max","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Graph X Maximum","data-mc-component-id":"calculator.graphing.x-max","data-mc-component-kind":"input","data-mc-component-label":"Graph X Maximum","data-mc-component-owner":"calculator.graphing.range","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[]}]},{"text":"\n                        "},{"tag":"label","attrs":{},"children":[{"text":"y min"},{"tag":"input","attrs":{"id":"calculator-graph-y-min","type":"number","value":"-5","step":"0.5","data-mc-widget-id":"calculator.graphing-y-min","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Graph Y Minimum","data-mc-component-id":"calculator.graphing.y-min","data-mc-component-kind":"input","data-mc-component-label":"Graph Y Minimum","data-mc-component-owner":"calculator.graphing.range","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[]}]},{"text":"\n                        "},{"tag":"label","attrs":{},"children":[{"text":"y max"},{"tag":"input","attrs":{"id":"calculator-graph-y-max","type":"number","value":"5","step":"0.5","data-mc-widget-id":"calculator.graphing-y-max","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Graph Y Maximum","data-mc-component-id":"calculator.graphing.y-max","data-mc-component-kind":"input","data-mc-component-label":"Graph Y Maximum","data-mc-component-owner":"calculator.graphing.range","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[]}]},{"text":"\n                      "}]},{"text":"\n                      "},{"tag":"div","attrs":{"class":"calculator-graph-actions","data-mc-widget-id":"calculator.graphing-actions","data-mc-widget-kind":"toolbar","data-mc-widget-class":"toolbar","data-mc-widget-label":"Graph Actions","data-mc-component-id":"calculator.graphing.actions","data-mc-component-kind":"toolbar","data-mc-component-label":"Graph Actions","data-mc-component-owner":"calculator.graphing.controls","data-mc-feature-id":"calculator.feature.graphing-controls"},"children":[{"text":"\n                        "},{"tag":"button","attrs":{"type":"button","id":"calculator-graph-draw","data-mc-widget-id":"calculator.graphing-draw","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Graph","data-mc-component-id":"calculator.graphing.draw","data-mc-component-kind":"action","data-mc-component-label":"Graph","data-mc-component-owner":"calculator.graphing.actions","data-mc-feature-id":"calculator.feature.graphing-controls","data-mcel-control":"calculator.control.draw-graph","data-mcel-control-action":"draw_deterministic_graph","data-mcel-reveals":"calculator.node.graphing-lane","data-layout-anchor-x":"568","data-layout-anchor-y":"520","data-layout-width":"140","data-layout-height":"36","data-layout-z":"5"},"children":[{"text":"Graph"}]},{"text":"\n                        "},{"tag":"button","attrs":{"type":"button","id":"calculator-graph-reset","data-mc-widget-id":"calculator.graphing-reset","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Reset View","data-mc-component-id":"calculator.graphing.reset","data-mc-component-kind":"action","data-mc-component-label":"Reset View","data-mc-component-owner":"calculator.graphing.actions","data-mc-feature-id":"calculator.feature.graphing-controls","data-mcel-control":"calculator.control.reset-graph","data-mcel-control-action":"reset_graph_state","data-mcel-reveals":"calculator.node.graphing-lane","data-layout-anchor-x":"724","data-layout-anchor-y":"520","data-layout-width":"140","data-layout-height":"36","data-layout-z":"5"},"children":[{"text":"Reset View"}]},{"text":"\n                      "}]},{"text":"\n                    "}]},{"text":"\n                    "},{"tag":"div","attrs":{"class":"calculator-scientific-functions","aria-label":"Scientific graph functions","data-mcel-layout-role":"adaptive-control-grid","data-mcel-max-columns":"3","data-mcel-min-target-width":"40","data-mc-widget-id":"calculator.graphing-functions","data-mc-widget-kind":"toolbar","data-mc-widget-class":"toolbar","data-mc-widget-label":"Scientific Graph Functions","data-mc-component-id":"calculator.graphing.functions","data-mc-component-kind":"toolbar","data-mc-component-label":"Scientific Graph Functions","data-mc-component-owner":"calculator.graphing.keypad","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"sin()","data-mc-widget-id":"calculator.graphing-function-sin","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"sin","data-mc-component-id":"calculator.graphing.function.sin","data-mc-component-kind":"action","data-mc-component-label":"sin","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"sin"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"cos()","data-mc-widget-id":"calculator.graphing-function-cos","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"cos","data-mc-component-id":"calculator.graphing.function.cos","data-mc-component-kind":"action","data-mc-component-label":"cos","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"cos"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"tan()","data-mc-widget-id":"calculator.graphing-function-tan","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"tan","data-mc-component-id":"calculator.graphing.function.tan","data-mc-component-kind":"action","data-mc-component-label":"tan","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"tan"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"asin()","data-mc-widget-id":"calculator.graphing-function-asin","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"asin","data-mc-component-id":"calculator.graphing.function.asin","data-mc-component-kind":"action","data-mc-component-label":"asin","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"asin"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"acos()","data-mc-widget-id":"calculator.graphing-function-acos","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"acos","data-mc-component-id":"calculator.graphing.function.acos","data-mc-component-kind":"action","data-mc-component-label":"acos","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"acos"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"atan()","data-mc-widget-id":"calculator.graphing-function-atan","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"atan","data-mc-component-id":"calculator.graphing.function.atan","data-mc-component-kind":"action","data-mc-component-label":"atan","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"atan"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"sqrt()","data-mc-widget-id":"calculator.graphing-function-sqrt","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"sqrt","data-mc-component-id":"calculator.graphing.function.sqrt","data-mc-component-kind":"action","data-mc-component-label":"sqrt","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"sqrt"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"abs()","data-mc-widget-id":"calculator.graphing-function-abs","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"abs","data-mc-component-id":"calculator.graphing.function.abs","data-mc-component-kind":"action","data-mc-component-label":"abs","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"abs"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"exp()","data-mc-widget-id":"calculator.graphing-function-exp","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"exp","data-mc-component-id":"calculator.graphing.function.exp","data-mc-component-kind":"action","data-mc-component-label":"exp","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"exp"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"log()","data-mc-widget-id":"calculator.graphing-function-log","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"log","data-mc-component-id":"calculator.graphing.function.log","data-mc-component-kind":"action","data-mc-component-label":"log","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"log"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"ln()","data-mc-widget-id":"calculator.graphing-function-ln","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"ln","data-mc-component-id":"calculator.graphing.function.ln","data-mc-component-kind":"action","data-mc-component-label":"ln","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"ln"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-token":"^","data-mc-widget-id":"calculator.graphing-token-power","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"x^y","data-mc-component-id":"calculator.graphing.token.power","data-mc-component-kind":"action","data-mc-component-label":"x^y","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"x^y"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-token":"x","data-mc-widget-id":"calculator.graphing-token-x","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"x","data-mc-component-id":"calculator.graphing.token.x","data-mc-component-kind":"action","data-mc-component-label":"x","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"x"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-token":",","data-mc-widget-id":"calculator.graphing-token-comma","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"comma","data-mc-component-id":"calculator.graphing.token.comma","data-mc-component-kind":"action","data-mc-component-label":"comma","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"comma"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-token":"pi","data-mc-widget-id":"calculator.graphing-token-pi","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"pi","data-mc-component-id":"calculator.graphing.token.pi","data-mc-component-kind":"action","data-mc-component-label":"pi","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"pi"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-token":"e","data-mc-widget-id":"calculator.graphing-token-e","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"e","data-mc-component-id":"calculator.graphing.token.e","data-mc-component-kind":"action","data-mc-component-label":"e","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"e"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"min(,)","data-mc-widget-id":"calculator.graphing-function-min","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"min","data-mc-component-id":"calculator.graphing.function.min","data-mc-component-kind":"action","data-mc-component-label":"min","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"min"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"max(,)","data-mc-widget-id":"calculator.graphing-function-max","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"max","data-mc-component-id":"calculator.graphing.function.max","data-mc-component-kind":"action","data-mc-component-label":"max","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"max"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"floor()","data-mc-widget-id":"calculator.graphing-function-floor","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"floor","data-mc-component-id":"calculator.graphing.function.floor","data-mc-component-kind":"action","data-mc-component-label":"floor","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"floor"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"ceil()","data-mc-widget-id":"calculator.graphing-function-ceil","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"ceil","data-mc-component-id":"calculator.graphing.function.ceil","data-mc-component-kind":"action","data-mc-component-label":"ceil","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"ceil"}]},{"text":"\n                      "},{"tag":"button","attrs":{"type":"button","data-calc-graph-template":"round()","data-mc-widget-id":"calculator.graphing-function-round","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"round","data-mc-component-id":"calculator.graphing.function.round","data-mc-component-kind":"action","data-mc-component-label":"round","data-mc-component-owner":"calculator.graphing.functions","data-mc-feature-id":"calculator.feature.graphing-functions"},"children":[{"text":"round"}]},{"text":"\n                    "}]},{"text":"\n                  "}]},{"text":"\n                "}]},{"text":"\n                "},{"tag":"div","attrs":{"class":"calculator-pane calculator-mathics-pane mc-app-pane mc-app-inspector","id":"calculator-mathics-panel","data-mc-widget-id":"calculator.mathics-panel","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Mathics Symbolic Calculator","data-mc-component-id":"calculator.mathics.panel","data-mc-component-kind":"panel","data-mc-component-label":"Mathics Symbolic Calculator","data-mc-component-owner":"calculator.workspace","data-mc-feature-id":"calculator.feature.mathics","data-mcel-region":"calculator.region.mathics","data-mcel-region-role":"explicit-symbolic-lane","data-layout-x":"928","data-layout-y":"88","data-layout-region-width":"496","data-layout-region-height":"520","data-mcel-visual-owner":"calculator.region.mathics","data-mcel-zone":"calculator.region.mathics","data-mcel-fit-policy":"scroll","data-mcel-fit-role":"calculator-semantic-region","data-mcel-fit-required":"true"},"children":[{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-pane-title","data-mc-widget-id":"calculator.mathics-title","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Mathics Symbolic Title","data-mc-component-id":"calculator.mathics.title","data-mc-component-kind":"status","data-mc-component-label":"Mathics Symbolic Title","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics"},"children":[{"text":"\n                    "},{"tag":"strong","attrs":{},"children":[{"text":"Mathics Symbolic"}]},{"text":"\n                    "},{"tag":"span","attrs":{},"children":[{"text":"Ask for symbolic algebra, calculus, solving, and simplification in Mathics syntax."}]},{"text":"\n                  "}]},{"text":"\n                  "},{"tag":"label","attrs":{"class":"calculator-mathics-field"},"children":[{"text":"Symbolic request"},{"tag":"textarea","attrs":{"id":"calculator-mathics-prompt","placeholder":"Example: differentiate sine squared","data-mc-widget-id":"calculator.mathics-prompt","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Symbolic Request","data-mc-component-id":"calculator.mathics.prompt","data-mc-component-kind":"input","data-mc-component-label":"Symbolic Request","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics-prompt"},"children":[]}]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-prompt-row"},"children":[{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","id":"calculator-mathics-ask-model","data-mc-widget-id":"calculator.mathics-ask-model","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Ask Model for Mathics","data-mc-component-id":"calculator.mathics.ask-model","data-mc-component-kind":"action","data-mc-component-label":"Ask Model for Mathics","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics-prompt","data-mcel-control":"calculator.control.ask-mathics-model","data-mcel-control-action":"request_explicit_mathics_helper","data-mcel-reveals":"calculator.node.model-helper-lane","data-layout-anchor-x":"1088","data-layout-anchor-y":"128","data-layout-width":"180","data-layout-height":"36","data-layout-z":"5"},"children":[{"text":"Ask Model for Mathics"}]},{"text":"\n                    "},{"tag":"div","attrs":{"class":"calculator-model-status","id":"calculator-mathics-model-status","data-mc-widget-id":"calculator.mathics-model-status","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Mathics Model Prompt Status","data-mc-component-id":"calculator.mathics.model-status","data-mc-component-kind":"status","data-mc-component-label":"Mathics Model Prompt Status","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics-prompt","data-mcel-fit-policy":"wrap","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"mathics model prompt ready"}]},{"text":"\n                  "}]},{"text":"\n                  "},{"tag":"label","attrs":{"class":"calculator-mathics-field"},"children":[{"text":"Mathics expression"},{"tag":"textarea","attrs":{"id":"calculator-mathics-expression","placeholder":"Expand[(x + 1)^4]","data-mc-widget-id":"calculator.mathics-expression","data-mc-widget-kind":"input","data-mc-widget-class":"input","data-mc-widget-label":"Mathics Expression","data-mc-component-id":"calculator.mathics.expression","data-mc-component-kind":"input","data-mc-component-label":"Mathics Expression","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics"},"children":[]}]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-mathics-actions","data-mc-widget-id":"calculator.mathics-actions","data-mc-widget-kind":"toolbar","data-mc-widget-class":"toolbar","data-mc-widget-label":"Mathics Actions","data-mc-component-id":"calculator.mathics.actions","data-mc-component-kind":"toolbar","data-mc-component-label":"Mathics Actions","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics"},"children":[{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","id":"calculator-mathics-evaluate","data-mc-widget-id":"calculator.mathics-evaluate","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Evaluate","data-mc-component-id":"calculator.mathics.evaluate","data-mc-component-kind":"action","data-mc-component-label":"Evaluate","data-mc-component-owner":"calculator.mathics.actions","data-mc-feature-id":"calculator.feature.mathics","data-mcel-control":"calculator.control.evaluate-mathics","data-mcel-control-action":"evaluate_explicit_mathics_expression","data-mcel-reveals":"calculator.node.mathics-lane","data-layout-anchor-x":"1176","data-layout-anchor-y":"520","data-layout-width":"180","data-layout-height":"36","data-layout-z":"5"},"children":[{"text":"Evaluate"}]},{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","id":"calculator-mathics-clear","data-mc-widget-id":"calculator.mathics-clear","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Clear","data-mc-component-id":"calculator.mathics.clear","data-mc-component-kind":"action","data-mc-component-label":"Clear","data-mc-component-owner":"calculator.mathics.actions","data-mc-feature-id":"calculator.feature.mathics"},"children":[{"text":"Clear"}]},{"text":"\n                  "}]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-model-status","id":"calculator-mathics-evaluation-status","data-mc-widget-id":"calculator.mathics-evaluation-status","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Mathics Evaluation Status","data-mc-component-id":"calculator.mathics.evaluation-status","data-mc-component-kind":"status","data-mc-component-label":"Mathics Evaluation Status","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics","data-mcel-fit-policy":"wrap","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"mathics evaluation ready"}]},{"text":"\n                  "},{"tag":"pre","attrs":{"class":"calculator-mathics-output","id":"calculator-mathics-output","data-mc-widget-id":"calculator.mathics-output","data-mc-widget-kind":"output","data-mc-widget-class":"output","data-mc-widget-label":"Mathics Output","data-mc-component-id":"calculator.mathics.output","data-mc-component-kind":"output","data-mc-component-label":"Mathics Output","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics","data-mcel-fit-policy":"scroll","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[{"text":"Mathics ready."}]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-mathics-examples","id":"calculator-mathics-examples","aria-label":"Mathics examples","data-mc-widget-id":"calculator.mathics-examples","data-mc-widget-kind":"toolbar","data-mc-widget-class":"toolbar","data-mc-widget-label":"Mathics Examples","data-mc-component-id":"calculator.mathics.examples","data-mc-component-kind":"toolbar","data-mc-component-label":"Mathics Examples","data-mc-component-owner":"calculator.mathics.panel","data-mc-feature-id":"calculator.feature.mathics-examples"},"children":[{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","data-mathics-example":"Expand[(x + 1)^4]","data-mc-widget-id":"calculator.mathics-example-expand-polynomial","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Expand Polynomial Example","data-mc-component-id":"calculator.mathics.example.expand-polynomial","data-mc-component-kind":"action","data-mc-component-label":"Expand Polynomial Example","data-mc-component-owner":"calculator.mathics.examples","data-mc-feature-id":"calculator.feature.mathics-examples"},"children":[{"text":"Expand[(x + 1)^4]"}]},{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","data-mathics-example":"D[Sin[x]^2, x]","data-mc-widget-id":"calculator.mathics-example-differentiate-sine-squared","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Differentiate Sine Squared Example","data-mc-component-id":"calculator.mathics.example.differentiate-sine-squared","data-mc-component-kind":"action","data-mc-component-label":"Differentiate Sine Squared Example","data-mc-component-owner":"calculator.mathics.examples","data-mc-feature-id":"calculator.feature.mathics-examples"},"children":[{"text":"D[Sin[x]^2, x]"}]},{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","data-mathics-example":"Integrate[Sin[x], x]","data-mc-widget-id":"calculator.mathics-example-integrate-sine","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Integrate Sine Example","data-mc-component-id":"calculator.mathics.example.integrate-sine","data-mc-component-kind":"action","data-mc-component-label":"Integrate Sine Example","data-mc-component-owner":"calculator.mathics.examples","data-mc-feature-id":"calculator.feature.mathics-examples"},"children":[{"text":"Integrate[Sin[x], x]"}]},{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","data-mathics-example":"Solve[x^2 - 4 == 0, x]","data-mc-widget-id":"calculator.mathics-example-solve-quadratic","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Solve Quadratic Example","data-mc-component-id":"calculator.mathics.example.solve-quadratic","data-mc-component-kind":"action","data-mc-component-label":"Solve Quadratic Example","data-mc-component-owner":"calculator.mathics.examples","data-mc-feature-id":"calculator.feature.mathics-examples"},"children":[{"text":"Solve[x^2 - 4 == 0, x]"}]},{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","data-mathics-example":"Simplify[(x^2 - 1)/(x - 1)]","data-mc-widget-id":"calculator.mathics-example-simplify-rational","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Simplify Rational Example","data-mc-component-id":"calculator.mathics.example.simplify-rational","data-mc-component-kind":"action","data-mc-component-label":"Simplify Rational Example","data-mc-component-owner":"calculator.mathics.examples","data-mc-feature-id":"calculator.feature.mathics-examples"},"children":[{"text":"Simplify[(x^2 - 1)/(x - 1)]"}]},{"text":"\n                    "},{"tag":"button","attrs":{"type":"button","data-mathics-example":"Factor[x^4 - 1]","data-mc-widget-id":"calculator.mathics-example-factor-polynomial","data-mc-widget-kind":"action","data-mc-widget-class":"action","data-mc-widget-label":"Factor Polynomial Example","data-mc-component-id":"calculator.mathics.example.factor-polynomial","data-mc-component-kind":"action","data-mc-component-label":"Factor Polynomial Example","data-mc-component-owner":"calculator.mathics.examples","data-mc-feature-id":"calculator.feature.mathics-examples"},"children":[{"text":"Factor[x^4 - 1]"}]},{"text":"\n                  "}]},{"text":"\n                "}]},{"text":"\n                "},{"tag":"div","attrs":{"class":"calculator-pane calculator-chat-pane mc-app-pane mc-app-notebook","id":"calculator-chat-panel","data-chat-console-embed":"calculator","data-chat-console-active-app":"calculator","data-chat-console-id-prefix":"calculator-chat","data-chat-console-class-prefix":"calculator","data-chat-console-title":"Calculator Chat","data-chat-console-subtitle":"Embedded beside calculator tools with expression, graph, Mathics, and Q&A context.","data-chat-console-notebook-id":"calculator-chat-notebook","data-chat-console-status-id":"calculator-chat-status","data-chat-console-thread-title":"Calculator Chat","data-chat-console-target-kind":"calculator-session","data-chat-console-target-id":"calculator","data-chat-console-layout":"compact","data-chat-console-show-thread-rail":"0","data-mc-widget-id":"calculator.chat-panel","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Calculator Chat Notebook","data-mc-component-id":"calculator.chat.panel","data-mc-component-kind":"panel","data-mc-component-label":"Calculator Chat Notebook","data-mc-component-owner":"calculator.workspace","data-mc-feature-id":"calculator.feature.chat","data-mcel-region":"calculator.region.chat","data-mcel-region-role":"calculation-context-companion","data-layout-x":"16","data-layout-y":"624","data-layout-region-width":"1408","data-layout-region-height":"260","data-mcel-visual-owner":"calculator.region.chat","data-mcel-zone":"calculator.region.chat","data-mcel-fit-policy":"scroll","data-mcel-fit-role":"calculator-semantic-region","data-mcel-fit-required":"true"},"children":[{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-pane-title","data-mc-widget-id":"calculator.chat-title","data-mc-widget-kind":"status","data-mc-widget-class":"status","data-mc-widget-label":"Calculator Chat Title","data-mc-component-id":"calculator.chat.title","data-mc-component-kind":"status","data-mc-component-label":"Calculator Chat Title","data-mc-component-owner":"calculator.chat.panel","data-mc-feature-id":"calculator.feature.chat"},"children":[{"text":"\n                    "},{"tag":"strong","attrs":{},"children":[{"text":"Calculator Chat"}]},{"text":"\n                    "},{"tag":"span","attrs":{},"children":[{"text":"Shared embedded Chat Console stays docked with calculator context."}]},{"text":"\n                  "}]},{"text":"\n                  "},{"tag":"div","attrs":{"class":"calculator-chat-notebook chat-console-notebook","id":"calculator-chat-notebook","aria-label":"Calculator embedded chat notebook","data-mc-widget-id":"calculator.chat-notebook","data-mc-widget-kind":"panel","data-mc-widget-class":"panel","data-mc-widget-label":"Embedded Chat Notebook","data-mc-component-id":"calculator.chat.notebook","data-mc-component-kind":"panel","data-mc-component-label":"Embedded Chat Notebook","data-mc-component-owner":"calculator.chat.panel","data-mc-feature-id":"calculator.feature.chat","data-mcel-fit-policy":"scroll","data-mcel-visual-owner":"calculator.surface.workspace","data-mcel-fit-role":"calculator-derived-output","data-mcel-fit-required":"true","data-mcel-readable":"true"},"children":[]},{"text":"\n                "}]},{"text":"\n              "}]},{"text":"\n            "}]},{"text":"\n            "},{"tag":"div","attrs":{"id":"calculator-mcel-surface-carriers","hidden":null,"aria-hidden":"true"},"children":[{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"node.0","data-mcel-node-id":"calculator.node.mode-state","data-mcel-node-type":"calculation_mode","data-mcel-node-label":"Active calculation mode","data-mcel-channel":"CALCULATOR","data-mcel-source":"calculator.runtime-dom","data-mcel-provenance":"patch:31-calculator-semantic-surface","data-mcel-symbol":"⇄","data-mcel-home-region":"calculator.region.mode-switch","data-mcel-actual-region":"calculator.region.mode-switch","data-mcel-teleported":"false","data-layout-anchor-x":"184","data-layout-anchor-y":"44","data-layout-width":"248","data-layout-height":"36","data-layout-z":"3","data-layout-region":"calculator.region.mode-switch","data-layout-ports":"north,south,east,west"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"node.1","data-mcel-node-id":"calculator.node.arithmetic-lane","data-mcel-node-type":"deterministic_arithmetic_lane","data-mcel-node-label":"Deterministic arithmetic lane","data-mcel-channel":"CALCULATOR","data-mcel-source":"calculator.runtime-dom","data-mcel-provenance":"patch:31-calculator-semantic-surface","data-mcel-symbol":"=","data-mcel-home-region":"calculator.region.arithmetic","data-mcel-actual-region":"calculator.region.arithmetic","data-mcel-teleported":"false","data-layout-anchor-x":"176","data-layout-anchor-y":"176","data-layout-width":"248","data-layout-height":"72","data-layout-z":"3","data-layout-region":"calculator.region.arithmetic","data-layout-ports":"north,south,east,west"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"node.2","data-mcel-node-id":"calculator.node.result-question-lane","data-mcel-node-type":"result_question_lane","data-mcel-node-label":"Result question lane","data-mcel-channel":"CALCULATOR","data-mcel-source":"calculator.runtime-dom","data-mcel-provenance":"patch:31-calculator-semantic-surface","data-mcel-symbol":"?","data-mcel-home-region":"calculator.region.arithmetic","data-mcel-actual-region":"calculator.region.arithmetic","data-mcel-teleported":"false","data-layout-anchor-x":"176","data-layout-anchor-y":"500","data-layout-width":"248","data-layout-height":"72","data-layout-z":"3","data-layout-region":"calculator.region.arithmetic","data-layout-ports":"north,south,east,west"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"node.3","data-mcel-node-id":"calculator.node.graphing-lane","data-mcel-node-type":"deterministic_graph_lane","data-mcel-node-label":"Deterministic graphing lane","data-mcel-channel":"CALCULATOR","data-mcel-source":"calculator.runtime-dom","data-mcel-provenance":"patch:31-calculator-semantic-surface","data-mcel-symbol":"⌁","data-mcel-home-region":"calculator.region.graphing","data-mcel-actual-region":"calculator.region.graphing","data-mcel-teleported":"false","data-layout-anchor-x":"632","data-layout-anchor-y":"176","data-layout-width":"360","data-layout-height":"72","data-layout-z":"3","data-layout-region":"calculator.region.graphing","data-layout-ports":"north,south,east,west"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"node.4","data-mcel-node-id":"calculator.node.mathics-lane","data-mcel-node-type":"explicit_symbolic_lane","data-mcel-node-label":"Explicit Mathics lane","data-mcel-channel":"CALCULATOR","data-mcel-source":"calculator.runtime-dom","data-mcel-provenance":"patch:31-calculator-semantic-surface","data-mcel-symbol":"∫","data-mcel-home-region":"calculator.region.mathics","data-mcel-actual-region":"calculator.region.mathics","data-mcel-teleported":"false","data-layout-anchor-x":"1176","data-layout-anchor-y":"176","data-layout-width":"320","data-layout-height":"72","data-layout-z":"3","data-layout-region":"calculator.region.mathics","data-layout-ports":"north,south,east,west"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"node.5","data-mcel-node-id":"calculator.node.model-helper-lane","data-mcel-node-type":"explicit_model_helper_lane","data-mcel-node-label":"Explicit model helper lane","data-mcel-channel":"CALCULATOR","data-mcel-source":"calculator.runtime-dom","data-mcel-provenance":"patch:31-calculator-semantic-surface","data-mcel-symbol":"✦","data-mcel-home-region":"calculator.region.chat","data-mcel-actual-region":"calculator.region.chat","data-mcel-teleported":"false","data-layout-anchor-x":"440","data-layout-anchor-y":"714","data-layout-width":"360","data-layout-height":"72","data-layout-z":"3","data-layout-region":"calculator.region.chat","data-layout-ports":"north,south,east,west"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"node.6","data-mcel-node-id":"calculator.node.chat-context","data-mcel-node-type":"calculation_context","data-mcel-node-label":"Calculation chat context","data-mcel-channel":"CALCULATOR","data-mcel-source":"calculator.runtime-dom","data-mcel-provenance":"patch:31-calculator-semantic-surface","data-mcel-symbol":"◫","data-mcel-home-region":"calculator.region.chat","data-mcel-actual-region":"calculator.region.chat","data-mcel-teleported":"false","data-layout-anchor-x":"1000","data-layout-anchor-y":"714","data-layout-width":"360","data-layout-height":"72","data-layout-z":"3","data-layout-region":"calculator.region.chat","data-layout-ports":"north,south,east,west"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"edge.0","data-mcel-edge-id":"calculator.edge.mode-selects-arithmetic","data-mcel-edge-kind":"SELECTS","data-mcel-from":"calculator.node.mode-state","data-mcel-to":"calculator.node.arithmetic-lane","data-mcel-relation":"mode_selects_arithmetic_lane","data-mcel-causal-link":"false","data-mcel-allowed-inferences":"calculation_lane,derived_evidence,explicit_helper_context","data-mcel-forbidden-inferences":"filesystem_mutation,repository_mutation,shell_execution,provider_fallback","data-layout-route-kind":"orthogonal","data-layout-from-port":"south","data-layout-to-port":"north","data-layout-z":"1"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"edge.1","data-mcel-edge-id":"calculator.edge.mode-selects-graphing","data-mcel-edge-kind":"SELECTS","data-mcel-from":"calculator.node.mode-state","data-mcel-to":"calculator.node.graphing-lane","data-mcel-relation":"mode_selects_graphing_lane","data-mcel-causal-link":"false","data-mcel-allowed-inferences":"calculation_lane,derived_evidence,explicit_helper_context","data-mcel-forbidden-inferences":"filesystem_mutation,repository_mutation,shell_execution,provider_fallback","data-layout-route-kind":"orthogonal","data-layout-from-port":"south","data-layout-to-port":"north","data-layout-z":"1"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"edge.2","data-mcel-edge-id":"calculator.edge.arithmetic-grounds-question","data-mcel-edge-kind":"GROUNDS","data-mcel-from":"calculator.node.arithmetic-lane","data-mcel-to":"calculator.node.result-question-lane","data-mcel-relation":"deterministic_result_grounds_question_context","data-mcel-causal-link":"false","data-mcel-allowed-inferences":"calculation_lane,derived_evidence,explicit_helper_context","data-mcel-forbidden-inferences":"filesystem_mutation,repository_mutation,shell_execution,provider_fallback","data-layout-route-kind":"straight","data-layout-from-port":"south","data-layout-to-port":"north","data-layout-z":"1"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"edge.3","data-mcel-edge-id":"calculator.edge.arithmetic-informs-helper","data-mcel-edge-kind":"INFORMS","data-mcel-from":"calculator.node.arithmetic-lane","data-mcel-to":"calculator.node.model-helper-lane","data-mcel-relation":"arithmetic_state_informs_explicit_helper","data-mcel-causal-link":"false","data-mcel-allowed-inferences":"calculation_lane,derived_evidence,explicit_helper_context","data-mcel-forbidden-inferences":"filesystem_mutation,repository_mutation,shell_execution,provider_fallback","data-layout-route-kind":"orthogonal","data-layout-from-port":"south","data-layout-to-port":"north","data-layout-z":"1"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"edge.4","data-mcel-edge-id":"calculator.edge.graphing-informs-helper","data-mcel-edge-kind":"INFORMS","data-mcel-from":"calculator.node.graphing-lane","data-mcel-to":"calculator.node.model-helper-lane","data-mcel-relation":"graph_state_informs_explicit_helper","data-mcel-causal-link":"false","data-mcel-allowed-inferences":"calculation_lane,derived_evidence,explicit_helper_context","data-mcel-forbidden-inferences":"filesystem_mutation,repository_mutation,shell_execution,provider_fallback","data-layout-route-kind":"orthogonal","data-layout-from-port":"south","data-layout-to-port":"north","data-layout-z":"1"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"edge.5","data-mcel-edge-id":"calculator.edge.mathics-informs-helper","data-mcel-edge-kind":"INFORMS","data-mcel-from":"calculator.node.mathics-lane","data-mcel-to":"calculator.node.model-helper-lane","data-mcel-relation":"symbolic_state_informs_explicit_helper","data-mcel-causal-link":"false","data-mcel-allowed-inferences":"calculation_lane,derived_evidence,explicit_helper_context","data-mcel-forbidden-inferences":"filesystem_mutation,repository_mutation,shell_execution,provider_fallback","data-layout-route-kind":"orthogonal","data-layout-from-port":"south","data-layout-to-port":"north","data-layout-z":"1"},"children":[]},{"text":"\n              "},{"tag":"i","attrs":{"hidden":null,"data-calculator-mcel-carrier":"edge.6","data-mcel-edge-id":"calculator.edge.helper-supports-chat","data-mcel-edge-kind":"SUPPORTS","data-mcel-from":"calculator.node.model-helper-lane","data-mcel-to":"calculator.node.chat-context","data-mcel-relation":"explicit_helper_evidence_supports_chat_context","data-mcel-causal-link":"false","data-mcel-allowed-inferences":"calculation_lane,derived_evidence,explicit_helper_context","data-mcel-forbidden-inferences":"filesystem_mutation,repository_mutation,shell_execution,provider_fallback","data-layout-route-kind":"straight","data-layout-from-port":"east","data-layout-to-port":"west","data-layout-z":"1"},"children":[]},{"text":"\n            "}]},{"text":"\n          "}]};
-
-const CALCULATOR_SEMANTIC_SURFACE = {
-  id: "calculator.semantic-surface.semantic-runtime-workspace",
-  surfaceId: "calculator.surface.workspace",
-  presentationAuthority: "existing-host-html",
-  runtimeFacade: "MainComputerCalculatorRuntime",
-  hostMarkup: CALCULATOR_HOST_MARKUP,
-  regions: [
-    {
-      id: "root",
-      role: "application-root",
-      selector: "#calculator-app"
-    },
-    {
-      id: "shell",
-      role: "calculation-shell",
-      selector: ".calculator-shell"
-    },
-    {
-      id: "mode-switch",
-      role: "calculation-mode-selector",
-      selector: ".calculator-mode-switch"
-    },
-    {
-      id: "workspace",
-      role: "primary-computation-workspace",
-      selector: ".calculator-workspace",
-      primary: true,
-      surface: "workspace"
-    },
-    {
-      id: "arithmetic",
-      focusModes: ["basic"],
-      presentationRole: "work",
-      role: "deterministic-arithmetic-lane",
-      selector: ".calculator-basic-pane"
-    },
-    {
-      id: "graphing",
-      focusModes: ["graphing"],
-      presentationRole: "work",
-      role: "deterministic-graphing-lane",
-      selector: "#calculator-graphing-panel"
-    },
-    {
-      id: "mathics",
-      focusModes: [],
-      presentationRole: "support",
-      role: "explicit-symbolic-lane",
-      selector: "#calculator-mathics-panel"
-    },
-    {
-      id: "result-qa",
-      role: "result-question-lane",
-      selector: "#calculator-qa-panel"
-    },
-    {
-      id: "chat",
-      focusModes: [],
-      presentationRole: "context",
-      role: "calculation-context-companion",
-      selector: "#calculator-chat-panel"
-    }
-  ],
-  controls: [
-    {
-      id: "mode-basic",
-      selector: "#calculator-mode-basic",
-      intent: "switchMode"
-    },
-    {
-      id: "mode-graphing",
-      selector: "#calculator-mode-graphing",
-      intent: "switchMode"
-    },
-    {
-      id: "enter-token",
-      selector: "[data-calc-key]",
-      intent: "enterToken"
-    },
-    {
-      id: "clear-expression",
-      selector: "[data-calc-action='clear']",
-      intent: "clearExpression"
-    },
-    {
-      id: "evaluate-expression",
-      selector: "[data-calc-action='equals']",
-      intent: "evaluateExpression"
-    },
-    {
-      id: "ask-model-for-expression",
-      selector: "#calculator-ask-model",
-      intent: "askModelForExpression"
-    },
-    {
-      id: "ask-model-for-graph-expression",
-      selector: "#calculator-scientific-ask-model",
-      intent: "askModelForGraphExpression"
-    },
-    {
-      id: "draw-graph",
-      selector: "#calculator-graph-draw",
-      intent: "drawGraph"
-    },
-    {
-      id: "reset-graph",
-      selector: "#calculator-graph-reset",
-      intent: "resetGraph"
-    },
-    {
-      id: "ask-model-for-mathics-expression",
-      selector: "#calculator-mathics-ask-model",
-      intent: "askModelForMathicsExpression"
-    },
-    {
-      id: "evaluate-mathics",
-      selector: "#calculator-mathics-evaluate",
-      intent: "evaluateMathics"
-    },
-    {
-      id: "ask-result-question",
-      selector: "#calculator-qa-ask",
-      intent: "askResultQuestion"
-    }
-  ],
-  forbiddenDefaultRegions: []
-};
-
-const CALCULATOR_LAYOUT_GRAMMAR = {
-  id: "calculator.layout.semantic-runtime-workspace",
-  rootSelector: ".calculator-shell",
-  presentationAuthority: "existing-host-html",
-  regions: [
-    {
-      id: "shell",
-      selector: ".calculator-shell",
-      layout: "grid",
-      children: ["mode-switch", "workspace"]
-    },
-    {
-      id: "mode-switch",
-      selector: ".calculator-mode-switch"
-    },
-    {
-      id: "workspace",
-      selector: ".calculator-workspace",
-      layout: "grid",
-      children: ["arithmetic", "graphing", "mathics", "chat"]
-    },
-    {
-      id: "arithmetic",
-      selector: ".calculator-basic-pane",
-      children: ["result-qa"]
-    },
-    {
-      id: "result-qa",
-      selector: "#calculator-qa-panel"
-    },
-    {
-      id: "graphing",
-      selector: "#calculator-graphing-panel"
-    },
-    {
-      id: "mathics",
-      selector: "#calculator-mathics-panel"
-    },
-    {
-      id: "chat",
-      selector: "#calculator-chat-panel"
-    }
-  ],
-  constraints: [
-    {
-      id: "workspace-primary-nonzero",
-      selector: ".calculator-workspace",
-      minWidth: 420,
-      minHeight: 320
-    },
-    {
-      id: "mode-switch-visible",
-      selector: ".calculator-mode-switch",
-      minHeight: 44
-    },
-    {
-      id: "arithmetic-lane-nonzero",
-      selector: ".calculator-basic-pane",
-      minWidth: 280,
-      minHeight: 320
-    },
-    {
-      id: "graphing-lane-nonzero",
-      selector: "#calculator-graphing-panel",
-      minWidth: 320,
-      minHeight: 320
-    },
-    {
-      id: "mathics-lane-nonzero",
-      selector: "#calculator-mathics-panel",
-      minWidth: 280,
-      minHeight: 320
-    },
-    {
-      id: "chat-companion-visible",
-      selector: "#calculator-chat-panel",
-      minHeight: 180
-    }
-  ]
-};
-
-
-function declareCalculator(app) {
-  app.presentation.hostBound("workspace", {
-    route: "/applications/calculator",
-    root: "#calculator-app",
-    presentationAuthority: "existing-host-html",
-    runtimeFacade: "MainComputerCalculatorRuntime",
-  });
-  app.presentation.semanticSurface(CALCULATOR_SEMANTIC_SURFACE);
-  app.layout.grammar(CALCULATOR_LAYOUT_GRAMMAR);
-  // Canonical structural ownership begins at the Calculator shell, not only
-  // its scientific keypad. Alternative workspace area maps are selected by
-  // live visibility and measured fit; hidden modes cannot be called verified.
-  app.layout.tree({
-    schema: "mcel.layout-tree.v1",
-    root: {id: "shell", selector: ".calculator-shell", role: "group", maxColumns: 1,
-      children: [
-        {id: "mode", selector: ".calculator-mode-switch", role: "region", verifyControls: false},
-        {id: "workspace", selector: ".calculator-workspace", role: "group", maxColumns: 3,
-          variants: [
-            {tracks: ["minmax(0, 1fr)","minmax(0, 1fr)","minmax(0, 1fr)"],
-              areas: ["basic graphing mathics", "chat chat chat"]},
-            {tracks: ["minmax(0, 1fr)","minmax(0, 1fr)"],
-              areas: ["graphing graphing", "basic mathics", "chat chat"]},
-            {tracks: ["minmax(0, 1fr)"],
-              areas: ["graphing", "basic", "mathics", "chat"]},
-            {tracks: ["minmax(0, 1fr)","minmax(0, 1fr)"],areas: ["basic chat"]},
-            {tracks: ["minmax(0, 1fr)"],areas: ["basic", "chat"]}
-          ],
-          children: [
-            {id: "basic", selector: ".calculator-basic-pane", role: "region", verifyControls: false},
-            {id: "graphing", selector: "#calculator-graphing-panel", role: "group", maxColumns: 1,
-              variants: [{tracks:["minmax(0, 1fr)"],areas:["scientific-prompt", "expression", "graph", "status", "lower-controls"]}],
-              children: [
-                {id: "scientific-prompt", selector: ".calculator-scientific-prompt", role: "region", verifyControls: false},
-                {id: "expression", selector: ".calculator-graph-expression-label", role: "region", verifyControls: false},
-                {id: "graph", selector: "#calculator-graph-canvas", role: "region", verifyControls: false},
-                {id: "status", selector: "#calculator-graph-status", role: "region", verifyControls: false},
-                {id: "lower-controls", selector: "#calculator-scientific-keypad", role: "group", maxColumns: 2,
-                  children: [
-                    {id: "graph-controls", selector: ".calculator-graph-controls", role: "region"},
-                    {id: "function-buttons", selector: ".calculator-scientific-functions", role: "control-grid",
-                      maxColumns: 3, minTargetWidth: 40, atomicText: true}
-                  ]}
-              ]},
-            {id: "mathics", selector: "#calculator-mathics-panel", role: "region", verifyControls: false},
-            {id: "chat", selector: "#calculator-chat-panel", role: "region", verifyControls: false}
-          ]}
-      ]}
-  });
-
-  app.state.rendererLocal("mode", app.field.string(), {initial: "basic"});
-  app.state.rendererLocal("arithmetic-expression", app.field.string(), {initial: ""});
-  app.state.derived("arithmetic-result", app.field.string(), {initial: ""});
-  app.state.rendererLocal("unit-mode", app.field.string(), {initial: "auto"});
-  app.state.derived("unit-result", app.field.record(), {
-    initial: {ok: false, dimension: "", unit: "", display: ""},
-  });
-  app.state.rendererLocal("graph-expression", app.field.string(), {initial: "sin(x)"});
-  app.state.rendererLocal("graph-range", app.field.record(), {
-    initial: {xMin: -10, xMax: 10, yMin: -5, yMax: 5},
-  });
-  app.state.rendererLocal("mathics-expression", app.field.string(), {initial: ""});
-  app.state.derived("mathics-result", app.field.string(), {initial: ""});
-  app.state.derived("result-context", app.field.string(), {initial: ""});
-
-  const modelAssistance = app.capability
-    .external("model-assistance", {
-      sourceName: "modelAssistance",
-      description: "Request bounded expression assistance without granting calculator state mutation authority.",
-    })
-    .operation("arithmetic-expression", "askModelForExpression")
-    .operation("graph-expression", "askModelForGraphExpression")
-    .operation("mathics-expression", "askModelForMathicsExpression");
-
-  const mathics = app.capability
-    .external("mathics", {
-      description: "Evaluate one bounded symbolic expression through the existing Calculator Mathics API.",
-    })
-    .operation("evaluate", "evaluateMathics");
-
-  const resultQa = app.capability
-    .external("result-qa", {
-      sourceName: "resultQa",
-      description: "Ask a read-only contextual question about the currently visible result.",
-    })
-    .operation("ask", "askResultQuestion");
-
-  app.intent.interaction("switch-mode", {
-    sourceName: "switchMode",
-    runtimeMethod: "switchMode",
-    binding: "switch-mode",
-    label: "Switch calculator mode",
-    lane: "local-ui",
-    reads: ["mode"],
-  });
-  app.intent.interaction("enter-token", {
-    sourceName: "enterToken",
-    runtimeMethod: "enterToken",
-    binding: "enter-token",
-    label: "Enter an arithmetic token",
-    lane: "local-arithmetic",
-    reads: ["arithmetic-expression"],
-  });
-  app.intent.interaction("clear-expression", {
-    sourceName: "clearExpression",
-    runtimeMethod: "clearExpression",
-    binding: "clear-expression",
-    label: "Clear the arithmetic expression",
-    lane: "local-arithmetic",
-    reads: ["arithmetic-expression"],
-  });
-  app.intent.interaction("evaluate-expression", {
-    sourceName: "evaluateExpression",
-    runtimeMethod: "evaluateExpression",
-    binding: "evaluate-expression",
-    label: "Evaluate a deterministic arithmetic or unit expression",
-    lane: "local-arithmetic",
-    reads: ["arithmetic-expression", "unit-mode"],
-    invariants: ["compatible-units-normalize-before-result"],
-  });
-  app.intent.interaction("draw-graph", {
-    sourceName: "drawGraph",
-    runtimeMethod: "drawGraph",
-    binding: "draw-graph",
-    label: "Draw a deterministic graph",
-    lane: "local-graph",
-    reads: ["graph-expression", "graph-range"],
-  });
-  app.intent.interaction("reset-graph", {
-    sourceName: "resetGraph",
-    runtimeMethod: "resetGraph",
-    binding: "reset-graph",
-    label: "Reset graph ranges",
-    lane: "local-graph",
-    reads: ["graph-range"],
-  });
-
-  app.intent.capabilityRequest("ask-model-for-expression", modelAssistance, {
-    sourceName: "askModelForExpression",
-    runtimeMethod: "askModelForExpression",
-    binding: "ask-model-expression",
-    label: "Ask a model for an arithmetic expression",
-    lane: "model-arithmetic",
-    reads: ["arithmetic-expression"],
-  });
-  app.intent.capabilityRequest("ask-model-for-graph-expression", modelAssistance, {
-    sourceName: "askModelForGraphExpression",
-    runtimeMethod: "askModelForGraphExpression",
-    binding: "ask-model-graph-expression",
-    label: "Ask a model for a graph expression",
-    lane: "model-graph",
-    reads: ["graph-expression"],
-  });
-  app.intent.capabilityRequest("ask-model-for-mathics-expression", modelAssistance, {
-    sourceName: "askModelForMathicsExpression",
-    runtimeMethod: "askModelForMathicsExpression",
-    binding: "ask-model-mathics-expression",
-    label: "Ask a model for a Mathics expression",
-    lane: "model-mathics",
-    reads: ["mathics-expression"],
-  });
-  app.intent.capabilityRequest("evaluate-mathics", mathics, {
-    sourceName: "evaluateMathics",
-    runtimeMethod: "evaluateMathics",
-    binding: "evaluate-mathics",
-    label: "Evaluate a symbolic Mathics expression",
-    lane: "mathics",
-    reads: ["mathics-expression"],
-  });
-  app.intent.capabilityRequest("ask-result-question", resultQa, {
-    sourceName: "askResultQuestion",
-    runtimeMethod: "askResultQuestion",
-    binding: "ask-result-question",
-    label: "Ask a contextual result question",
-    lane: "model-result-qa",
-    reads: ["result-context"],
-  });
-
-  app.invariant.semantic("compatible-units-normalize-before-result", {
-    label: "Compatible units normalize before result",
-    description: "Compatible metric length and time quantities normalize deterministically before visible result shaping.",
-    examples: ["3 m + 40 cm = 3.4 m", "2 min + 30 s = 2.5 min", "3 m + 2 s is rejected"],
-  });
-
-  app.scenario.example("metric-length-addition", {
-    label: "Metric length addition",
-    intent: "evaluate-expression",
-    given: {unitMode: "auto", expression: "3 m + 40 cm"},
-    expect: {ok: true, result: "3.4 m", dimension: "length"},
-  });
-  app.scenario.example("incompatible-unit-addition", {
-    label: "Incompatible unit addition",
-    intent: "evaluate-expression",
-    given: {unitMode: "auto", expression: "3 m + 2 s"},
-    expect: {ok: false, code: "unit-dimension-mismatch"},
-  });
-  app.scenario.example("metric-length-scalar-arithmetic", {
-    label: "Metric length scalar arithmetic",
-    intent: "evaluate-expression",
-    given: {unitMode: "auto", expression: "2 * 3 m"},
-    expect: {ok: true, result: "6 m", dimension: "length"},
-  });
-  app.scenario.example("metric-time-normalization", {
-    label: "Metric time normalization",
-    intent: "evaluate-expression",
-    given: {unitMode: "auto", expression: "2 min + 30 s"},
-    expect: {ok: true, result: "2.5 min", dimension: "time"},
-  });
-  app.scenario.example("same-dimension-unit-ratio", {
-    label: "Same-dimension unit ratio",
-    intent: "evaluate-expression",
-    given: {unitMode: "auto", expression: "120 s / 2 min"},
-    expect: {ok: true, result: "1"},
-  });
-
-  app.layout.zones(["mode", "arithmetic", "graph", "mathics", "result-qa", "chat"]);
-  app.proof.semanticRuntimeProven();
-}
-
-
-module.exports = mcel.defineApp(
-  {
-    id: APP_ID,
-    title: TITLE,
-    semanticVersion: "1",
-    targetTruthStatus: TARGET_TRUTH_STATUS,
-  },
-  ({application}) => application.hostBound(declareCalculator)
-);
+// One official MCEL DSL, two authored files, no layout or host DOM wiring.
+const mcel=require("@mcel/app");
+module.exports=mcel.defineApp({id:"calculator",title:"Calculator"}, dsl=>{
+  const text=dsl.field.text(), number=dsl.field.number();
+  const point=dsl.field.record({id:dsl.field.text(),x:number,y:number});
+  const points=dsl.field.list(point,{key:"id"});
+  const graphEditValue=dsl.field.record({expression:text,selectionStart:number,selectionEnd:number});
+  const mode=dsl.state.rendererLocal("mode",text.oneOf(["basic","graphing","symbolic","help"]),{initial:"basic"});
+  const arithmeticResult=dsl.state.derived("arithmetic-result",text,{initial:""});
+  const graphPoints=dsl.state.derived("graph-points",points,{initial:[]});
+  const symbolicResult=dsl.state.derived("symbolic-result",text,{initial:""});
+  const graphEdited=dsl.state.derived("graph-edited",graphEditValue,{initial:{expression:"",selectionStart:0,selectionEnd:0}});
+  const arithmeticExpression=dsl.state.rendererLocal("arithmetic-expression",text,{initial:""});
+  const graphExpression=dsl.state.rendererLocal("graph-expression",text,{initial:""});
+  const xMin=dsl.state.rendererLocal("graph-x-min",number,{initial:-10});
+  const xMax=dsl.state.rendererLocal("graph-x-max",number,{initial:10});
+  const yMin=dsl.state.rendererLocal("graph-y-min",number,{initial:-5});
+  const yMax=dsl.state.rendererLocal("graph-y-max",number,{initial:5});
+  const symbolicExpression=dsl.state.rendererLocal("symbolic-expression",text,{initial:""});
+  const chatReceipt=dsl.state.derived("chat-receipt",text,{initial:""});
+  const core=dsl.capability.external("calculator-core",{risk:"external-read",description:"Pure existing Calculator parser and graph evaluator"});
+  core.operation("evaluate","evaluateCalculatorExpression",{inputs:{expression:text},result:text});
+  core.operation("graph","sampleGraphExpression",{inputs:{expression:text,xMin:number,xMax:number,yMin:number,yMax:number},result:points});
+  core.operation("edit-graph","editGraphExpression",{inputs:{expression:text,action:text,token:text,selectionStart:number,selectionEnd:number},result:graphEditValue});
+  core.operation("clear-symbolic","clearSymbolic",{inputs:{},result:text});
+  const service=dsl.capability.external("calculator-service",{risk:"external-read",description:"Existing optional model and symbolic calculator endpoints"});
+  service.operation("chat","calculatorEmbeddedChat",{inputs:{message:text},result:text});
+  service.operation("mathics","evaluateMathics",{inputs:{expression:text},result:text});
+  const evaluate=dsl.intent.capabilityRequest("evaluate",core,{operation:"evaluate",inputs:{expression:text},resultTo:arithmeticResult});
+  const graph=dsl.intent.capabilityRequest("draw-graph",core,{operation:"graph",inputs:{expression:text,xMin:number,xMax:number,yMin:number,yMax:number},resultTo:graphPoints});
+  const mathics=dsl.intent.capabilityRequest("evaluate-symbolic",service,{operation:"mathics",inputs:{expression:text},resultTo:symbolicResult});
+  const clearSymbolic=dsl.intent.capabilityRequest("clear-symbolic",core,{operation:"clear-symbolic",resultTo:symbolicResult});
+  const graphEditor=dsl.intent.capabilityRequest("edit-graph-expression",core,{operation:"edit-graph",inputs:{expression:text,action:text,token:text,selectionStart:number,selectionEnd:number},resultTo:graphEdited});
+  const chat=dsl.intent.capabilityRequest("calculator-chat",service,{operation:"chat",inputs:{message:text},resultTo:chatReceipt});
+  const switchMode=dsl.intent.selectView("switch-mode",mode);
+  // Source declares meaning only. The generic MCEL renderer owns descendants'
+  // interaction states, and Theme Law alone chooses physical colors.
+  const surface=dsl.surface.bindHtml("application",{bindings:{
+    mode:[dsl.surface.action("choose-mode",{intent:switchMode})],
+    arithmetic:[dsl.surface.form("arithmetic-expression",{fields:{expression:text},intent:evaluate,fieldState:{expression:arithmeticExpression}})],
+    answer:[dsl.surface.text("calculated-value",{value:arithmeticResult})],
+    "graph-input":[dsl.surface.form("graph-expression",{fields:{expression:text,xMin:number,xMax:number,yMin:number,yMax:number},defaults:{xMin:-10,xMax:10,yMin:-5,yMax:5},intent:graph,
+      fieldState:{expression:graphExpression,xMin,xMax,yMin,yMax},acceptResult:{edited:{state:graphEdited,field:"expression",pick:"expression"}},
+      editor:{intent:graphEditor,templates:["^","x",",","pi","e","sin()","cos()","tan()","asin()","acos()","atan()","sqrt()","abs()","exp()","log()","ln()","min(,)","max(,)","floor()","ceil()","round()"]},resetAndSubmit:true})],
+    "graph-output":[dsl.surface.plot("graph-plot",{state:graphPoints,x:"x",y:"y"})],
+    "mathics-input":[dsl.surface.form("symbolic-expression",{fields:{expression:text},intent:mathics,fieldState:{expression:symbolicExpression},clearIntent:clearSymbolic})],
+    "mathics-output":[dsl.surface.text("symbolic-value",{value:symbolicResult})],
+    // Context is declarative, read-only and separate from the one AI terminus.
+    // These are calculator-owned values, never assistant-generated results.
+    "calculator-context":[
+      dsl.surface.text("basic-expression-context",{label:"Basic expression",value:arithmeticExpression}),
+      dsl.surface.text("basic-result-context",{label:"Basic result",value:arithmeticResult}),
+      dsl.surface.text("graph-expression-context",{label:"Graph expression",value:graphExpression}),
+      dsl.surface.text("symbolic-expression-context",{label:"Symbolic expression",value:symbolicExpression}),
+      dsl.surface.text("symbolic-result-context",{label:"Symbolic result",value:symbolicResult})],
+    "helper-chat":[dsl.surface.embeddedChat("calculator-chat",{intent:chat,title:"Calculator Help",targetKind:"calculator-session",targetId:"calculator"})],
+    status:[dsl.surface.receipt("receipts",{})]
+  }});
+  return {states:[mode,arithmeticResult,graphPoints,symbolicResult,chatReceipt,graphEdited,
+      arithmeticExpression,graphExpression,xMin,xMax,yMin,yMax,symbolicExpression],capabilities:[core,service],
+    intents:[evaluate,graph,mathics,switchMode,clearSymbolic,graphEditor,chat],surfaces:[surface]};
+});

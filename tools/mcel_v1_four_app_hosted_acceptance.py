@@ -52,7 +52,7 @@ APP_IDS = {
     "file-manager": "semantic-file-manager",
     "task-manager": "semantic-task-manager",
     "code-editor": "code-editor",
-    "calculator": "semantic-calculator-expanded",
+    "calculator": "calculator",
 }
 
 

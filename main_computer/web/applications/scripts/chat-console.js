@@ -3370,11 +3370,6 @@
     }
 
 
-    function chatConsoleLegacyCalculatorNotebook() {
-      if (typeof calculatorChatNotebook === "undefined" || !calculatorChatNotebook) return null;
-      return calculatorChatNotebook.isConnected ? calculatorChatNotebook : null;
-    }
-
     function chatConsoleActiveEmbeddedNotebook() {
       const activeApp = String(document.body?.dataset?.activeApp || "");
       if (!activeApp) return null;
@@ -4079,16 +4074,12 @@
       renderChatConsoleNotebook();
     }
     function chatConsoleNotebookTargets() {
-      return [...new Set([chatConsoleNotebook, chatConsoleLegacyCalculatorNotebook(), ...chatConsoleEmbeddedNotebooks()].filter(Boolean))];
+      return [...new Set([chatConsoleNotebook, ...chatConsoleEmbeddedNotebooks()].filter(Boolean))];
     }
     function activeChatConsoleNotebook() {
       const activeEmbeddedNotebook = chatConsoleActiveEmbeddedNotebook();
       if (activeEmbeddedNotebook) return activeEmbeddedNotebook;
-      const calculatorNotebook = chatConsoleLegacyCalculatorNotebook();
-      if (document.body.dataset.activeApp === "calculator" && calculatorChatPanel && !calculatorChatPanel.hidden && calculatorNotebook) {
-        return calculatorNotebook;
-      }
-      return chatConsoleNotebook || calculatorNotebook || chatConsoleEmbeddedNotebooks()[0] || null;
+      return chatConsoleNotebook || chatConsoleEmbeddedNotebooks()[0] || null;
     }
     async function exportChatConsoleVariablesToSpreadsheet() {
       const variables = typeof chatConsoleVariableSnapshot === "function" ? chatConsoleVariableSnapshot() : {};
@@ -5042,7 +5033,7 @@
       renderChatConsoleNotebook();
     }
     function evaluateChatConsoleCalculatorCell(cell) {
-      const result = evaluateCalculatorArithmeticExpression(cell.source || "");
+      const result = window.MainComputerCalculatorCore.evaluateCalculatorExpression(cell.source || "");
       const now = chatConsoleNow();
       const output = result.ok ? String(result.value) : result.error || "check expression";
       return {

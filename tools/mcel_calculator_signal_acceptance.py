@@ -369,7 +369,7 @@ def accept(repo:Path=ROOT,*,profile='full',legacy_baseline=True)->dict:
                 classes.append({'class':kind,'status':'BLOCKED','failures':[f'{type(e).__name__}: {e}']})
         if any(x['status']=='BLOCKED' for x in classes):failures.append('CLASS_CERTIFICATION_INCOMPLETE')
     r=repo/'main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js'
-    app=repo/'tools/fixtures/mcel_calculator_expanded/application.js'
+    app=repo/'mcel_apps/calculator/application.js'
     return {'schema':'mcel.calculator-full-functional.v1',
       'generatedAt':datetime.now(timezone.utc).isoformat(),'profile':profile,
       'status':'PASS_ISOLATED_FUNCTIONAL_WITH_SIGNALS' if not failures else 'BLOCKED',

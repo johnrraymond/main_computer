@@ -49,7 +49,7 @@ def test_ai_tool_uses_real_calculator_core_with_mcel_source_provenance(expressio
     assert receipt["sourceBindingFingerprint"].startswith("sha256:")
     assert receipt["coreSha256"].startswith("sha256:")
     assert receipt["receiptSha256"].startswith("sha256:")
-    assert receipt["intentId"] == "intent:calculator.evaluate-expression"
+    assert receipt["intentId"] == "intent:evaluate"
     assert receipt["executionLane"] == "local-arithmetic"
     assert receipt["effectStatus"] == "none"
     assert receipt["engine"] == "main-computer-calculator-core-v1"
@@ -110,11 +110,8 @@ def test_missing_semantic_intent_refuses_before_node(monkeypatch):
     from types import SimpleNamespace
     import main_computer.mcel_calculator_ai_tool as bridge
     bad_ir = {"intents": [{"id": "intent:calculator.other"}]}
-    fake = SimpleNamespace(valid=True, status="pass", report={
-        "sourceAuthority": "mcel.dsl.v1", "appId": "calculator",
-        "normalizedIr": bad_ir, "semanticFingerprint": "sha256:" + "a" * 64,
-    })
-    monkeypatch.setattr(bridge, "compile_application", lambda **_kwargs: fake)
+    fake = SimpleNamespace(valid=True, status="pass", app_id="calculator", normalized_ir=bad_ir, semantic_fingerprint="sha256:" + "a" * 64)
+    monkeypatch.setattr(bridge, "compile_dsl_application", lambda *_args, **_kwargs: fake)
     monkeypatch.setattr(bridge.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("Node must not run"))
     with pytest.raises(CalculatorAiToolError, match="not uniquely declared"):
         bridge.execute_calculator_ai_tool({"action": "calculator.evaluate", "expression": "2+2"}, repo_root=ROOT)

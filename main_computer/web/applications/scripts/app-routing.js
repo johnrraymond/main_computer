@@ -125,7 +125,7 @@
     // The four accepted semantic apps are canonical standalone routes.
     // A desktop-icon click must navigate there, rather than rendering the
     // incumbent panel inside the already-loaded legacy application shell.
-    const semanticCanonicalApps = new Set(["calculator", "file-explorer", "task-manager", "code-editor", "chat-console", "onlyoffice"]);
+    const semanticCanonicalApps = new Set(["calculator", "file-explorer", "task-manager", "code-editor", "chat-console", "onlyoffice", "terminal"]);
     function setActiveApp(appName, options = {}) {
       const normalizedApp = routeableApps.has(appName) ? appName : "desktop";
       if (semanticCanonicalApps.has(normalizedApp)) {
@@ -150,11 +150,9 @@
       const isDesktop = normalizedApp === "desktop";
       const isWebgl = normalizedApp === "webgl";
       const isAstrometric = normalizedApp === "astrometric";
-      const isCalculator = normalizedApp === "calculator";
       const isDocument = normalizedApp === "document";
       const isTaskManager = normalizedApp === "task-manager";
       const isConductor = normalizedApp === "conductor";
-      const isTerminal = normalizedApp === "terminal";
       const isChatConsole = normalizedApp === "chat-console";
       const isAiControl = normalizedApp === "ai-control";
       const isEmail = normalizedApp === "email";
@@ -182,11 +180,9 @@
       canvas.style.display = isWebgl ? "block" : "none";
       if (desktopOverlay) desktopOverlay.style.display = isDesktop ? "grid" : "none";
       if (astrometricApp) astrometricApp.style.display = isAstrometric ? "grid" : "none";
-      calculatorApp.style.display = isCalculator ? "grid" : "none";
       documentApp.style.display = isDocument ? "grid" : "none";
       taskManagerApp.style.display = isTaskManager ? "grid" : "none";
       if (conductorApp) conductorApp.style.display = isConductor ? "grid" : "none";
-      terminalApp.style.display = isTerminal ? "grid" : "none";
       chatConsoleApp.style.display = isChatConsole ? "grid" : "none";
       if (aiControlApp) aiControlApp.style.display = isAiControl ? "grid" : "none";
       if (emailApp) emailApp.style.display = isEmail ? "grid" : "none";
@@ -198,7 +194,7 @@
       if (mcelLabApp) mcelLabApp.style.display = isMcelLab ? "grid" : "none";
       if (workerApp) workerApp.style.display = isWorker ? "grid" : "none";
       if (walletApp) walletApp.style.display = isWallet ? "grid" : "none";
-      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isCalculator || isDocument || isOnlyOffice || isTaskManager || isConductor || isTerminal || isChatConsole || isAiControl || isEmail || isGitTools || isCodeEditor || isFileExplorer || isGameEditor || isWebsiteBuilder || isMcelLab || isWorker || isWallet ? "none" : "grid";
+      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isDocument || isOnlyOffice || isTaskManager || isConductor || isChatConsole || isAiControl || isEmail || isGitTools || isCodeEditor || isFileExplorer || isGameEditor || isWebsiteBuilder || isMcelLab || isWorker || isWallet ? "none" : "grid";
       demoControls.style.display = isWebgl ? "grid" : "none";
       layoutDesktopIcons(normalizedApp);
       if (isDesktop) {
@@ -212,20 +208,6 @@
         running = false;
         glStatus.textContent = "astrometric renderer ready";
         initAstrometricApp();
-      } else if (isCalculator) {
-        running = false;
-        glStatus.textContent = "calculator ready";
-        calculatorShell.classList.add("chat-docked");
-        calculatorShell.classList.remove("chat-active");
-        if (calculatorChatPanel) calculatorChatPanel.hidden = false;
-        initChatConsoleApp();
-        renderChatConsoleNotebook();
-        if (calculatorGraphingPanel.hidden) {
-          calculatorDisplay.focus();
-        } else {
-          calculatorGraphExpression.focus();
-        }
-        if (!calculatorGraphingPanel.hidden) setTimeout(drawCalculatorGraph, 0);
       } else if (isDocument) {
         running = false;
         glStatus.textContent = "document ready";
@@ -241,14 +223,6 @@
         running = false;
         glStatus.textContent = "conductor ready";
         initConductorApp();
-      } else if (isTerminal) {
-        running = false;
-        glStatus.textContent = "terminal ready";
-        initXtermTerminal();
-        setTimeout(() => {
-          fitXterm();
-          if (xterm) xterm.focus();
-        }, 0);
       } else if (isChatConsole) {
         running = false;
         glStatus.textContent = "chat console ready";

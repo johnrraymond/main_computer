@@ -116,12 +116,14 @@ def test_lean_verdict_requires_kernel_output(tmp_path,monkeypatch,output,exit,ex
     assert v.lean_check(file,ARGS)['status']==expected
 
 
-def test_cbmc_unavailable_and_missing_properties(tmp_path,monkeypatch):
-    file=tmp_path/'test.c';file.write_text('test')
+def test_cbmc_unavailable_and_missing_properties(candidate,tmp_path,monkeypatch):
+    _,context,_=candidate
+    folder=tmp_path/'ledger';p.generate(context,folder)
+    file=folder/'ledger_harness.c'
     monkeypatch.setattr(cb.subprocess,'run',lambda *a,**k:subprocess.CompletedProcess([],127,b'',b'CBMC_NOT_FOUND'))
-    assert cb.check(file,tmp_path,ARGS)['status']=='UNAVAILABLE'
+    assert cb.check(file,folder,ARGS)['status']=='UNAVAILABLE'
     monkeypatch.setattr(cb.subprocess,'run',lambda *a,**k:subprocess.CompletedProcess([],0,b'[{"cProverStatus":"success"}]',b''))
-    assert cb.check(file,tmp_path,ARGS)['status']=='FAILED_OR_INCOMPLETE'
+    assert cb.check(file,folder,ARGS)['status']=='FAILED_OR_INCOMPLETE'
 
 
 def test_image_bytes_are_extracted_not_executed(tmp_path,monkeypatch):
@@ -139,11 +141,112 @@ def test_image_bytes_are_extracted_not_executed(tmp_path,monkeypatch):
 def test_no_partial_evidence_promotes_service(candidate,tmp_path,monkeypatch):
     path,_,_=candidate
     monkeypatch.setattr(v,'lean_check',lambda *a:{'status':'KERNEL_VERIFIED_ABSTRACT_LEDGER'})
-    monkeypatch.setattr(v,'cbmc_check',lambda *a:{'status':'VERIFIED_CONCRETE_SERIAL_LEDGER'})
+    monkeypatch.setattr(v,'cbmc_check',lambda *a:{'status':'VERIFIED_CUTPOINTS_REVIEWED_COMPOSITION'})
     monkeypatch.setattr(v.native,'preflight',lambda *a,**k:SimpleNamespace(ready=True,detail='bend 2.0.40'))
     monkeypatch.setattr(v,'_run_verdict',lambda *a:subprocess.CompletedProcess([],0,'ALL PROOFS CHECK\n',''))
     monkeypatch.setattr(v,'image_identity',lambda *a:{'status':'VERIFIED_ARTIFACT_IDENTITY_ONLY'})
+    monkeypatch.setattr(v.cbmc_container,'call',lambda *a,**k:subprocess.CompletedProcess([],0,'29.0',''))
     report=v.verify(ROOT,path,tmp_path/'verify',ARGS)
     assert report.get('source_integrity')=='PASS',report.get('error')
+    assert report['evidence']['CONCRETE_C_LEDGER']['status']=='VERIFIED_CUTPOINTS_REVIEWED_COMPOSITION'
     assert report['gate']=='NOT_VERIFIED' and report['production_promotion'] is False
     assert all(row['status']=='NOT_ESTABLISHED' for row in report['obligations'].values())
+
+
+def test_history_proof_explicit_cases_and_no_premature_marker():
+    limits=dict(zip(p.LIMIT_NAMES,(64,16,8,2097152,8388608)))
+    obligations,view,transitions=p.semantics(limits)
+    code=p.lean(limits,obligations,view,transitions)
+    zero_goal = p._render(p.global_safe('aa','pp','dd','bb',limits),'lean')
+    import re
+    zero_goal = re.sub(r'\b(aa|pp|dd|bb)\b', '(0 : Int)', zero_goal)
+    assert '  | initial =>\n      change '+zero_goal+'\n      decide' in code
+    assert '  | initial : Reachable ⟨0, 0, 0, 0⟩' in code
+    assert 'exact ledger_step_safe previous next ih hstep' in code
+    assert 'SEH_LEDGER_LEAN_VERIFIED' not in code
+    assert 'set -eu' in v.LEAN_SCRIPT
+    assert v.LEAN_SCRIPT.index('"$lean" Ledger.lean') < v.LEAN_SCRIPT.index('SEH_LEDGER_LEAN_VERIFIED')
+
+def test_lean_rejects_error_even_with_success_marker(tmp_path,monkeypatch):
+    path=tmp_path/'Ledger.lean';path.write_text('test')
+    output=("SEH_LEAN_VERSION=Lean (version 4.34.0, x)\nLedger.lean:38:66: error: Tactic failed\n"
+            "'SEHLedger.ledger_reachable_safe' depends on axioms: [propext, sorryAx]\nSEH_LEDGER_LEAN_VERIFIED\n")
+    monkeypatch.setattr(v.subprocess,'run',lambda *a,**k:subprocess.CompletedProcess([],0,output.encode(),b''))
+    assert v.lean_check(path,ARGS)['status']=='FAILED_OR_UNAVAILABLE'
+
+
+def test_preflight_blocks_solver(candidate,tmp_path,monkeypatch):
+    path,_,_=candidate
+    monkeypatch.setattr(v.native,'preflight',lambda *a,**k:SimpleNamespace(ready=False,detail='WSL failed'))
+    monkeypatch.setattr(v.cbmc_container,'call',lambda *a,**k:subprocess.CompletedProcess([],1,'','Docker down'))
+    blocked=Mock(side_effect=AssertionError('solver should not run'))
+    monkeypatch.setattr(v,'cbmc_check',blocked)
+    report=v.verify(ROOT,path,tmp_path/'verify',ARGS)
+    assert report['evidence']['CONCRETE_C_LEDGER']['status']=='NOT_RUN_INFRASTRUCTURE_UNAVAILABLE'
+    blocked.assert_not_called()
+
+
+def test_failed_lean_blocks_solver(candidate,tmp_path,monkeypatch):
+    path,_,_=candidate
+    monkeypatch.setattr(v.native,'preflight',lambda *a,**k:SimpleNamespace(ready=True,detail='bend 2.0.40'))
+    monkeypatch.setattr(v.cbmc_container,'call',lambda *a,**k:subprocess.CompletedProcess([],0,'29.0',''))
+    monkeypatch.setattr(v,'lean_check',lambda *a:{'status':'FAILED_OR_UNAVAILABLE'})
+    monkeypatch.setattr(v,'_run_verdict',lambda *a:subprocess.CompletedProcess([],0,'ALL PROOFS CHECK\n',''))
+    monkeypatch.setattr(v,'image_identity',lambda *a:{'status':'VERIFIED_ARTIFACT_IDENTITY_ONLY'})
+    blocked=Mock(side_effect=AssertionError('solver should not run'))
+    monkeypatch.setattr(v,'cbmc_check',blocked)
+    report=v.verify(ROOT,path,tmp_path/'verify',ARGS)
+    assert report['evidence']['CONCRETE_C_LEDGER']['blocked_by']==['LEDGER_ARITHMETIC']
+    blocked.assert_not_called()
+
+
+@pytest.mark.skipif(shutil.which('lean') is None, reason='real Lean executable unavailable')
+def test_real_lean_history_and_negative_control(tmp_path):
+    limits=dict(zip(p.LIMIT_NAMES,(64,16,8,2097152,8388608)))
+    code=p.lean(limits,*p.semantics(limits))
+    lean=shutil.which('lean')
+    version=subprocess.run([lean,'--version'],capture_output=True,text=True,timeout=30,check=True)
+    if 'version 4.34.0,' not in version.stdout:
+        pytest.skip('requires pinned Lean 4.34.0')
+    args=SimpleNamespace(wsl=False,lean=lean,timeout=300)
+    path=tmp_path/'Ledger.lean';path.write_text(code,encoding='utf-8')
+    result=v.lean_check(path,args)
+    assert result['status']=='KERNEL_VERIFIED_ABSTRACT_LEDGER',result
+    # Negative control: change only the initial state, not its safety predicate.
+    mutated=code.replace('initial : Reachable ⟨0, 0, 0, 0⟩',
+                         'initial : Reachable ⟨-1, 0, 0, 0⟩')
+    assert mutated!=code
+    path.write_text(mutated,encoding='utf-8')
+    result=v.lean_check(path,args)
+    assert result['exit']!=0 and result['status']!='KERNEL_VERIFIED_ABSTRACT_LEDGER',result
+
+
+@pytest.mark.parametrize('problem', ['missing-image', 'binary-mismatch', 'inspect-timeout'])
+def test_artifact_failure_does_not_block_source_proofs(candidate,tmp_path,monkeypatch,problem):
+    path,_,_=candidate
+    monkeypatch.setattr(v.native,'preflight',lambda *a,**k:SimpleNamespace(ready=True,detail='bend 2.0.40'))
+    monkeypatch.setattr(v.cbmc_container,'call',lambda *a,**k:subprocess.CompletedProcess([],0,'29.0',''))
+    monkeypatch.setattr(v,'lean_check',lambda *a:{'status':'KERNEL_VERIFIED_ABSTRACT_LEDGER'})
+    monkeypatch.setattr(v,'_run_verdict',lambda *a:subprocess.CompletedProcess([],0,'ALL PROOFS CHECK\n',''))
+    docker=Mock(token='fixture',containers=[])
+    docker.cleanup.return_value=[]
+    def call(*args,**kwargs):
+        if args[0]=='image':
+            if problem=='missing-image':raise RuntimeError('Docker image exit=1: No such image: '+IMAGE)
+            if problem=='inspect-timeout':raise subprocess.TimeoutExpired(args,30)
+        if args[0]=='cp':Path(args[2]).write_bytes(b'\x7fELFwrong-binary')
+        return SimpleNamespace(stdout=IMAGE)
+    docker.call.side_effect=call
+    monkeypatch.setattr(v,'Docker',lambda *a:docker)
+    local=Mock(return_value={'status':'VERIFIED_CUTPOINTS_REVIEWED_COMPOSITION'})
+    monkeypatch.setattr(v,'cbmc_check',local)
+    folder=tmp_path/'verify'
+    result=v.verify(ROOT,path,folder,ARGS)
+    local.assert_called_once_with(folder/'ledger'/'ledger_harness.c',folder/'ledger',ARGS)
+    assert result['evidence']['NATIVE_ARTIFACT_CORRESPONDENCE']['status']=='FAILED'
+    assert result['evidence']['CONCRETE_C_LEDGER']['status']=='VERIFIED_CUTPOINTS_REVIEWED_COMPOSITION'
+    assert result['source_integrity']=='PASS'
+    assert result['obligations']['LEDGER_C_REFINEMENT']['status']=='NOT_ESTABLISHED'
+    assert result['obligations']['DEPLOYMENT_CORRESPONDENCE']['status']=='NOT_ESTABLISHED'
+    assert result['gate']=='NOT_VERIFIED' and result['production_promotion'] is False
+    assert json.loads((folder/'report.json').read_text())==result

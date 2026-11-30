@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import uuid
 
 REPOSITORY = 'ghcr.io/diffblue/cbmc'
@@ -54,7 +55,9 @@ def validate(pin):
 def inspect(docker, reference, timeout):
     raw = call(docker, 'image', 'inspect', reference, timeout=timeout)
     if raw.returncode:
-        return None
+        if re.search(r"No such (?:image|object)", raw.stderr, re.I):
+            return None
+        raise ContainerError(f"Docker image inspection failed: exit={raw.returncode}: {raw.stderr[-2000:]} {raw.stdout[-1000:]}")
     try:
         rows = json.loads(raw.stdout)
         if len(rows) != 1 or not isinstance(rows[0], dict):
@@ -113,21 +116,41 @@ def save_pin(pin, root=ROOT):
         stream.write('\n')
 
 
-def run(docker, pin, script, timeout, source=None):
-    """Run with no network, no host mounts, no capabilities, no root."""
-    require_local(docker, pin, timeout)
+def run(docker, pin, script, timeout, source=None, *, memory_mb=4096, cpus=2.0):
+    """Bound the solver in a disposable container; preserve the original error."""
+    if type(memory_mb) is not int or memory_mb < 256 or not 0.1 <= cpus <= 64:
+        raise ContainerError('Invalid CBMC resource limits')
+    require_local(docker, pin, min(timeout, 30))
     name = 'py3-bend2-cbmc-' + uuid.uuid4().hex
     try:
-        return call(docker, 'run', '--rm', '--name', name, '--pull=never',
+        # No automatic removal until we can inspect the actual OOM flag.
+        result = call(docker, 'run', '--name', name, '--pull=never',
+                    '--label=py3-bend2.verification=cbmc',
                     '--network=none', '--read-only', '--cap-drop=ALL',
                     '--security-opt=no-new-privileges', '--user=65532:65532',
-                    '--pids-limit=256', '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=512m,mode=1777',
+                    '--memory', f'{memory_mb}m', '--memory-swap', f'{memory_mb}m',
+                    '--cpus', str(cpus), '--pids-limit=256',
+                    '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=512m,mode=1777',
                     '--workdir=/tmp', '--env=HOME=/tmp', '-i', '--entrypoint=/bin/sh',
                     pin['image_id'], '-c', script, 'cbmc-container', 'cbmc',
                     timeout=timeout, source=source)
+        if result.returncode in (137, 143):
+            try:
+                state = call(docker, 'inspect', '--format', '{{.State.OOMKilled}}', name, timeout=10)
+                oom = state.returncode == 0 and state.stdout.strip() == 'true'
+            except (OSError, subprocess.SubprocessError):
+                oom = False
+            result.stderr += '\nCBMC_CONTAINER_OOM_KILLED' if oom else '\nCBMC_CONTAINER_TERMINATED'
+        return result
     finally:
-        # --rm handles normal exits. A timeout or interrupt must also kill the
-        # detached checker, rather than leave a solver running indefinitely.
-        cleanup = call(docker, 'rm', '-f', name, timeout=30)
-        if cleanup.returncode and 'No such container' not in cleanup.stderr:
-            raise ContainerError('CBMC container cleanup failed: ' + cleanup.stderr[-2000:])
+        active_error = sys.exc_info()[1]
+        try:
+            cleanup = call(docker, 'rm', '-f', name, timeout=15)
+            if cleanup.returncode and 'No such container' not in cleanup.stderr:
+                raise ContainerError('CBMC container cleanup failed: ' + cleanup.stderr[-2000:])
+        except (OSError, subprocess.SubprocessError, ContainerError) as exc:
+            detail = f'Cleanup of {name} failed: {exc}'
+            if active_error is not None:
+                active_error.add_note(detail)
+            else:
+                raise ContainerError(detail) from exc

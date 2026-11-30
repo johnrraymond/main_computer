@@ -99,7 +99,7 @@ def test_browser_real_promoted_calculator_preview_theme_switches_and_keeps_seman
                 style:!!doc.getElementById('mcel-lab-semantic-theme-color-only'),
                 legacyVisible:!document.getElementById('mcel-legacy-site-preview').hidden};
             }''')
-            assert result['sourceId']=='semantic-calculator-expanded',result
+            assert result['sourceId']=='calculator',result
             assert result['style'] and not result['legacyVisible'],result
             assert result['before']['id'] == result['after']['id'], result
             assert result['before']['disabled'] == result['after']['disabled'], result
@@ -110,7 +110,7 @@ def test_browser_real_promoted_calculator_preview_theme_switches_and_keeps_seman
             diagnostics = page.evaluate('debug().document.theme')
             assert diagnostics['mountedCalculator']['mountModel'] == 'promoted-operational-runtime', diagnostics
             assert diagnostics['mountedCalculator']['canonicalRootFound'], diagnostics
-            assert diagnostics['canonicalSource']['appId'] == 'semantic-calculator-expanded', diagnostics
+            assert diagnostics['canonicalSource']['appId'] == 'calculator', diagnostics
             assert diagnostics['canonicalSource']['declaredControls'] >= 4, diagnostics
             assert diagnostics['canonicalSource']['declaredRegions'] >= 8, diagnostics
             assert 'calculator-preview-canonical-root-missing' not in diagnostics['issues'], diagnostics

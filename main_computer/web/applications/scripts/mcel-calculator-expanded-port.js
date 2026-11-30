@@ -19,7 +19,7 @@
     const fetcher=options.fetcher;
     const text=x=>typeof x==="string" && x.length>0 && x.length<=4096;
     function permitted(req){
-      if(!req || req.appId!=="semantic-calculator-expanded" || req.risk!=="external-read")return false;
+      if(!req || req.appId!=="calculator" || req.risk!=="external-read")return false;
       const spec=operations[req.intentId];
       if(!spec || req.effectId!=="effect:"+req.intentId.slice(7)+".request" ||
          req.capabilityId!==spec.cap || req.operation!==spec.op || req.runtimeMethod!==spec.method ||

@@ -467,7 +467,7 @@ def test_task_manager_mcel_adapter_is_default_on_with_query_disable_for_regular_
 
 def test_task_manager_mcel_app_enrichment_is_passive_and_scheduled() -> None:
     script = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "scripts" / "task-manager.js").read_text(encoding="utf-8")
-    terminal = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "scripts" / "terminal.js").read_text(encoding="utf-8")
+    terminal = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "scripts" / "task-manager-operations.js").read_text(encoding="utf-8")
 
     assert "function applyTaskManagerMcelAppSemantics(reason = \"app-refresh\")" in script
     assert "adapter.applyTaskManagerMcelSemantics({" in script

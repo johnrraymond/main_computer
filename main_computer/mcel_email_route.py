@@ -22,11 +22,14 @@ def handle_email(handler):
         handler._send_json({'ok':False,'error':'EMAIL_ORIGIN_DENIED'},HTTPStatus.FORBIDDEN)
         return
     try:
-        if not 0 < int(handler.headers.get('Content-Length','0')) <= 150000:
+        length = int(handler.headers.get('Content-Length','0'))
+        if not 0 < length <= 2_000_000:
             raise ValueError('INVALID_REQUEST_SIZE')
         payload=handler._read_json()
         if not isinstance(payload,dict): raise ValueError('INVALID_EMAIL_REQUEST')
         action=payload.get('action')
+        if length > 150000 and not (action=='send' and isinstance(payload.get('attachments'),list) and payload['attachments']):
+            raise ValueError('INVALID_REQUEST_SIZE')
         parsed = time.monotonic() if payload.get('profile') is True else None
         if action!='read-poll':
             handler.server.signal('http-request',method='POST',path='/api/applications/email',email_classified=True)

@@ -1539,3 +1539,75 @@ body.mcel-workbench-page:has([data-mcel-document-workbench]) > #mcel-workbench-s
 [data-mcel-native-file-tree] [data-select-key]{display:block!important;min-width:0!important;width:100%!important;text-align:left!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;padding:2px!important;margin:0!important;min-height:22px!important;border:0!important;background:transparent!important;box-shadow:none!important;font-size:12px!important}
 [data-mcel-native-file-tree] :is([data-mcel-tree-toggle],[data-mcel-tree-leaf]){flex:0 0 12px!important;width:12px!important;min-width:0!important;min-height:20px!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important;box-shadow:none!important;text-align:center}
 [data-mcel-native-file-tree] [data-mcel-tree-icon]{flex:0 0 17px;text-align:center;color:#dab568;font-size:11px;font-family:monospace}
+
+/* Opt-in labelled generated records, using the shared workbench palette. */
+[data-mcel-labelled-generated-nodes] [data-mcel-value-label]{font-size:.82rem;font-weight:650;line-height:1.35;margin:0 0 .5rem;text-transform:uppercase;letter-spacing:.035em;overflow-wrap:anywhere}
+[data-mcel-labelled-generated-nodes] [data-mcel-node]:not([hidden])+[data-mcel-node]:not([hidden]){margin-top:.8rem}
+[data-mcel-labelled-generated-nodes] [data-mcel-structured-list]>[data-record-key]{grid-template-columns:repeat(var(--mcel-list-columns),minmax(0,1fr));align-items:start}
+[data-mcel-labelled-generated-nodes] [data-mcel-structured-list] [data-mcel-inline-details]{grid-column:1/-1}
+[data-mcel-labelled-generated-nodes] [data-mcel-structured-list] [data-record-field]{overflow-wrap:anywhere}
+[data-mcel-labelled-generated-nodes] [data-mcel-action-flow]{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem}
+[data-mcel-labelled-generated-nodes] [data-mcel-action-flow]>[data-mcel-node]{margin:0!important}
+@container (max-width:560px){[data-mcel-labelled-generated-nodes] [data-mcel-structured-list]>[data-record-key]{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:340px){[data-mcel-labelled-generated-nodes] [data-mcel-structured-list]>[data-record-key]{grid-template-columns:minmax(0,1fr)}}
+
+/* Optional mode-specific work areas. Layout only: the shared theme owns ink,
+ * materials and controls; all operational nodes retain their native bindings. */
+.mcel-workbench-page [data-mcel-presentation="expert"] > [data-mcel-workarea-layout]{grid-template-columns:clamp(155px,15%,240px) minmax(0,1fr);gap:12px}
+[data-mcel-workareas]{min-width:0;container-type:inline-size}
+[data-mcel-workarea]{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;align-items:start;min-width:0}
+[data-mcel-workarea-panel]{min-width:0;display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--mcel-workbench-panel-edge,var(--edge));border-radius:10px;background:var(--mcel-workbench-panel-surface,var(--panel));}
+[data-mcel-workarea-panel][data-mcel-panel-width="full"]{grid-column:1/-1}
+[data-mcel-workarea-panel][data-mcel-panel-width="wide"]{grid-column:1}
+[data-mcel-workarea-panel][data-mcel-panel-width="side"]{grid-column:2}
+[data-mcel-workarea-panel] > h2{margin:0!important;font-size:.95rem!important;letter-spacing:.055em}
+[data-mcel-workarea-panel] > [data-mcel-node]{min-width:0;margin:0!important}
+[data-mcel-workarea-panel] [data-mcel-value-label]{margin-bottom:.35rem}
+[data-mcel-workarea-panel="heading"]{background:transparent;border:0;padding:2px 2px 4px;gap:0}
+[data-mcel-workarea-panel="heading"] [data-mcel-value-label]{font-size:clamp(1.2rem,2.1vw,1.65rem);font-weight:700;letter-spacing:.075em;margin:0 0 6px}
+[data-mcel-workarea-panel="heading"] output[data-state]{font:inherit;background:transparent;border:0;padding:0;max-height:none;overflow:visible}
+[data-mcel-workarea-panel] [data-mcel-metric-board]{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:9px;margin:0 0 8px}
+[data-mcel-workarea-panel] [data-mcel-text-metric]{background:var(--mcel-workbench-control-surface,var(--panel));border-color:var(--edge);padding:12px;display:grid;align-content:start;gap:7px}
+[data-mcel-workarea-panel] [data-mcel-text-metric] [data-mcel-metric-label]{font-size:.72rem;letter-spacing:.04em;text-transform:uppercase;color:inherit}
+[data-mcel-workarea-panel] [data-mcel-text-metric] [data-mcel-metric-value]{font-size:clamp(.9rem,1.2vw,1.15rem);font-weight:650;white-space:pre-wrap;overflow-wrap:anywhere;color:inherit}
+[data-mcel-workarea-panel] output[data-state]:not([data-mcel-structured-record]){white-space:pre-wrap;overflow-wrap:anywhere}
+[data-mcel-workarea-panel] [data-mcel-measurements]{gap:0!important;grid-template-columns:minmax(90px,1fr) minmax(0,2fr)!important}
+[data-mcel-workarea-panel] [data-mcel-measurements] :is(dt,dd){border-bottom:1px solid var(--edge);padding:6px 4px;white-space:pre-wrap}
+[data-mcel-workarea-panel] [data-mcel-measurement-body]{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
+[data-mcel-workarea-panel] [data-mcel-compact-table]{max-height: min(47vh,440px);overflow:auto;scrollbar-gutter:stable;container-type:normal;}
+[data-mcel-compact-table] [data-mcel-table-group]{min-width:max-content;}
+[data-mcel-compact-table] [data-mcel-table-group] > summary{position:sticky;left:0;padding:9px 8px;font-size:.84rem;font-weight:650;border-bottom:1px solid var(--edge);cursor:pointer}
+[data-mcel-compact-table] [data-mcel-table-body]{min-width:100%;width:100%}
+[data-mcel-compact-table] :is([data-mcel-table-header],[data-mcel-record-row]){display:grid!important;grid-template-columns:var(--mcel-table-columns)!important;gap:6px 10px;align-items:center;padding:8px 6px;border-bottom:1px solid var(--edge);min-width:0}
+[data-mcel-compact-table] [data-mcel-table-header]{font-size:.68rem;text-transform:uppercase;letter-spacing:.035em;font-weight:650;position:sticky;top:0;z-index:1;background:var(--mcel-workbench-panel-surface,var(--panel));}
+[data-mcel-compact-table] [data-record-field]{font-size:.8rem!important;overflow-wrap:anywhere;min-width:0;white-space:pre-wrap}
+[data-mcel-compact-table] [data-record-field]::before{display:none!important}
+[data-mcel-compact-table] [data-mcel-inline-details]{grid-column:1/-1;font-size:.75rem}
+[data-mcel-compact-table] [data-select-key]{min-width:0!important;margin:0!important;min-height:29px!important;padding:4px 8px!important;font-size:.78rem}
+[data-mcel-compact-table] [data-mcel-copy-cell]{min-width:0;display:flex;align-items:start;gap:4px}
+[data-mcel-compact-table] [data-mcel-copy-cell] [data-record-field]{flex:1;min-width:0}
+[data-mcel-compact-table] [data-mcel-copy-field]{min-width:0!important;min-height:22px!important;padding:2px 4px!important;font-size:.65rem;flex:0 0 auto;margin:0!important}
+[data-mcel-workarea-panel] [data-mcel-workarea-form="stacked"] form{display:grid!important;grid-template-columns:minmax(0,1fr);gap:8px;align-items:stretch}
+[data-mcel-workarea-panel] [data-mcel-workarea-form="toolbar"] form{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px;align-items:end}
+[data-mcel-workarea-panel] form :is(label,input,select){min-width:0;max-width:100%;width:100%}
+[data-mcel-workarea-panel] form label{font-size:.75rem;font-weight:600}
+[data-mcel-workarea-panel] form [data-mcel-form-result]{grid-column:1/-1;margin:0}
+[data-mcel-workarea-panel="toolbar"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+[data-mcel-workarea-panel="toolbar"] > :is(h2,[data-mcel-workarea-form]){grid-column:1/-1}
+[data-mcel-workarea-panel] [data-node-kind="control"] > button{width:100%}
+@container (max-width:840px){[data-mcel-workarea]{grid-template-columns:minmax(0,1fr)}[data-mcel-workarea-panel]{grid-column:1/-1!important}}
+@media(max-width:679px){.mcel-workbench-page [data-mcel-presentation="expert"] > [data-mcel-workarea-layout]{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,min(28%,160px)) minmax(0,1fr)}}
+/* Keep group headers and row columns aligned; overflow belongs to the table,
+ * never to the work-area or its navigation rail. */
+[data-mcel-compact-table] [data-mcel-table-group]{width:100%;min-width:var(--mcel-table-min);}
+[data-mcel-compact-table] [data-mcel-table-body]{min-width:var(--mcel-table-min);width:100%}
+[data-mcel-workarea-panel] [data-mcel-workarea-disclosure]{border:1px solid var(--edge);border-radius:7px;padding:8px}
+[data-mcel-workarea-disclosure]>summary{cursor:pointer;font-size:.84rem;font-weight:600;overflow-wrap:anywhere}
+[data-mcel-workarea-disclosure][open]>summary{margin-bottom:10px}
+[data-mcel-workarea-panel] [data-mcel-measurements] [data-mcel-copy-field]{min-height:24px;font-size:.7rem;padding:3px 6px;margin-left:6px}
+[data-mcel-workarea-panel="metrics"] [data-mcel-measurements]{font-size:.77rem!important}
+.mcel-workbench-page [data-mcel-presentation="expert"] > [data-mcel-workarea-layout][data-mcel-natural-layout]{grid-template-columns:clamp(155px,15%,240px) minmax(0,1fr)!important}
+@media(max-width:679px){.mcel-workbench-page [data-mcel-presentation="expert"] > [data-mcel-workarea-layout][data-mcel-natural-layout]{grid-template-columns:minmax(0,1fr)!important}}
+[data-mcel-compact-picker]{max-height:none!important;overflow:visible!important}
+[data-mcel-compact-picker] select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+[data-mcel-workarea-panel] button:disabled{opacity:.48;cursor:not-allowed}

@@ -1527,103 +1527,135 @@ var McelSemanticChromePresentationLaw = (() => {
     return {illuminate,darken,clear(){disposed=true;darken();resize.disconnect();events.abort();overlay.remove();style.remove();}};
   }
 
-  // One non-tiled optical field, anchored to the glass. Only a cursor-struck
-  // action emits light. The specular response can cross that action's edge.
-  function mountLocalizedGlitter(root) {
-    const doc=root.ownerDocument, win=doc.defaultView;
-    const canvas=doc.createElement('canvas');
-    canvas.setAttribute('data-mcel-tng-localized-glitter','');
-    canvas.setAttribute('data-mcel-chrome-decorative','true');
-    canvas.setAttribute('aria-hidden','true');canvas.inert=true;
-    canvas.style.cssText='position:fixed!important;inset:auto;display:none;pointer-events:none!important;'+
-      'z-index:2147483647;margin:0;padding:0;border:0;background:none;box-shadow:none;contain:strict';
-    const ctx=canvas.getContext('2d',{alpha:true});
-    if(!ctx)return {illuminate(){},darken(){},clear(){}};
-    doc.body.appendChild(canvas);
-    const radius=25, sizeX=2, sizeY=2, epoch=win.performance.now();
-    const reduced=win.matchMedia('(prefers-reduced-motion: reduce)');
-    let active=null,frame=0,last=-Infinity,image=null,particles=[],disposed=false;
-    const tau=2*Math.PI;
-    // Integer avalanche hash, based on absolute glass pixel coordinates.
-    // No repeated bitmap, modulo tile, or random values generated per frame.
-    function hash(x){x^=x>>>16;x=Math.imul(x,0x7feb352d);x^=x>>>15;x=Math.imul(x,0x846ca68b);return (x^(x>>>16))>>>0;}
-    function random(x){return (hash(x)>>>8)/16777216;}
-    function smooth(v){v=Math.min(1,Math.max(0,v));return v*v*(3-2*v);}
-    function darken(){active=null;particles=[];if(frame)win.cancelAnimationFrame(frame);frame=0;canvas.style.display='none';}
-    function draw(now){
-      frame=0;if(!active || disposed)return;
-      if(!root.isConnected || root.getAttribute(rootAttr)!==profileId || doc.hidden){darken();return;}
-      if(now-last>=30 || reduced.matches){
-        last=now;
-        const time=reduced.matches?0:(now-epoch)/1000*0.5, data=image.data;
-        data.fill(0);
-        for(const p of particles){
-          // Several overlapping waves impart coherent churning; every pixel
-          // retains its own intrinsic phase, reflectivity, and rotation rate.
-          const flow=.85*Math.sin(p.wave1+time*.32)+.57*Math.sin(p.wave2-time*.23)+.34*Math.sin(p.wave3+time*.17);
-          const alignment=Math.cos(p.phase+flow+time*p.rate-p.angle);
-          // Brief flashes arise only near the maximum reflection value.
-          if(alignment<=.993)continue;
-          const alpha=Math.round(p.power*smooth((alignment-.993)/.00685));
-          if(!alpha)continue;
-          // Preserve the original reflection intensity while stamping a
-          // 2-by-2 physical-pixel particle (not a CSS-scaled raster).
-          for(let dy=0;dy<sizeY;dy++)for(let dx=0;dx<sizeX;dx++){
-            const x=p.i+dx,y=p.j+dy;
-            if(x>=image.width||y>=image.height)continue;
-            const k=(y*image.width+x)*4;
-            if(alpha<=data[k+3])continue;
-            data[k]=255;data[k+1]=214;data[k+2]=148;data[k+3]=alpha;
-          }
-        }
-        ctx.putImageData(image,0,0);canvas.style.display='block';
+  // Density-20 oil-glitter material, from the accepted inline prototype.
+  // Bake once per document; each hover reuses the same seventeen textures.
+  const oilTextures = new WeakMap();
+  const oilPalette = ['#fff1bc','#f7e5c7','#eacb83','#e2a951','#c9a36d','#a8d4cc','#d9b1a1'];
+  const oilSpec = [
+    [152,113,5.91,14.34,-3.67,-2.47,-34,-7,-17,-13,11,4],
+    [193,19,5.35,25.52,-4.83,-11.23,27,-8,13,-16,-9,5],
+    [126,166,7.14,18.93,-6.13,-9.28,-19,10,-10,20,6,-7],
+    [107,116,5.85,14.40,-6.27,-14.29,27,-9,13,-17,-9,5],
+    [249,180,5.11,26.18,-1.43,-9.84,-33,-11,-17,-21,11,7],
+    [177,11,7.68,23.73,-6.26,-17.53,30,7,15,14,-10,-5],
+    [55,156,5.14,21.36,-1.58,-19.03,-25,-11,-13,-21,8,7],
+    [135,112,6.33,28.06,-6.56,-12.23,33,-9,16,-17,-11,5],
+    [274,145,6.86,25.33,-2.74,-15.32,-31,11,-16,22,10,-8],
+    [347,197,6.06,27.39,-2.83,-22.50,19,-10,9,-19,-7,6],
+    [243,235,7.58,22.98,-1.75,-4.13,-35,-12,-18,-24,11,8],
+    [51,42,5.93,22.29,-.07,-12.27,32,5,16,11,-11,-4],
+    [144,135,7.69,27.82,-4.77,-25.16,-18,-4,-9,-8,6,2],
+    [162,3,5.81,13.13,-.85,-8.35,22,-7,11,-14,-8,4],
+    [334,201,6.49,26.32,-3.38,-17.08,-20,7,-10,15,6,-5],
+    [89,255,7.29,28.73,-7.11,-6.01,34,-9,17,-17,-12,5]
+  ];
+  const oilDensity=20;
+  function getOilTextures(doc) {
+    if(oilTextures.has(doc))return oilTextures.get(doc);
+    function canvas(w,h){const c=doc.createElement('canvas');c.width=w;c.height=h;return c;}
+    const sizes=[.45,.45,.45,.70,.70,.70,.70,1.05,1.05,1.55,2.20];
+    const textures=Array.from({length:17},(_,i)=>{
+      const deep=i===0,w=deep?480:384,h=deep?320:256;
+      const c=canvas(w,h),ctx=c.getContext('2d');
+      let seed=82731+i*19391;
+      function rnd(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
+      for(let j=0;j<(deep?210:148);j++){
+        const x=rnd()*w,y=rnd()*h,s=sizes[Math.floor(rnd()*sizes.length)],
+          color=oilPalette[Math.floor(rnd()*oilPalette.length)],angle=rnd()*Math.PI;
+        ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.fillStyle=color;
+        if(deep)ctx.globalAlpha=.12+rnd()*.35;
+        else{ctx.globalAlpha=.35+rnd()*.65;ctx.shadowColor=color;ctx.shadowBlur=s*.85;}
+        ctx.beginPath();ctx.moveTo(-s,0);ctx.lineTo(0,-s*.43);ctx.lineTo(s,0);ctx.lineTo(0,s*.43);ctx.closePath();ctx.fill();ctx.restore();
       }
-      if(!reduced.matches)frame=win.requestAnimationFrame(draw);
+      const composite=canvas(w,h),out=composite.getContext('2d');
+      for(let j=oilDensity-1;j>=0;j--){
+        let x=j?(j*137+i*j*29)%383:(oilSpec[i-1]?.[0]||0),
+          y=j?(j*97+i*j*17)%251:(oilSpec[i-1]?.[1]||0);
+        x=((x%w)+w)%w;y=((y%h)+h)%h;
+        for(const dx of [x,x-w])for(const dy of [y,y-h])out.drawImage(c,dx,dy);
+      }
+      return composite.toDataURL();
+    });
+    oilTextures.set(doc,textures);return textures;
+  }
+
+  // Pointer-local, Chrome-owned compositor layers. Native pointer eligibility
+  // remains authoritative; no second pointer listener or per-frame JS raster.
+  function mountLocalizedGlitter(root) {
+    const doc=root.ownerDocument,win=doc.defaultView;
+    const cfg={alpha:.40,brightness:1.50,radius:72};
+    const host=doc.createElement('div');
+    host.setAttribute('data-mcel-tng-localized-glitter','');
+    host.setAttribute('data-mcel-tng-oil-density',String(oilDensity));
+    host.setAttribute('data-mcel-chrome-decorative','true');
+    host.setAttribute('aria-hidden','true');host.inert=true;
+    host.style.cssText='position:fixed!important;inset:auto;display:none;pointer-events:none!important;'+
+      'z-index:2147483647;margin:0;padding:0;border:0;background:none;box-shadow:none;'+
+      'overflow:hidden;contain:strict;mix-blend-mode:screen';
+    doc.body.appendChild(host);
+    const reduced=win.matchMedia('(prefers-reduced-motion: reduce)');
+    const surfaces=[],animations=[];
+    let point=null,disposed=false,visible=false;
+    function animate(el,frames,duration,delay=0){
+      const a=el.animate(frames,{duration:duration*1000,delay:delay*1000,iterations:Infinity});
+      animations.push(a);
+    }
+    function drift(el,points,duration,delay=0){
+      animate(el,points.map(([x,y,a],i)=>({offset:i/4,
+        transform:`translate3d(${x}px,${y}px,0) rotate(${a}deg)`,easing:'ease-in-out'})),duration,delay);
+    }
+    function startAnimations(){
+      if(reduced.matches||animations.length)return;
+      for(const [i,el] of surfaces.entries()){
+        if(!i){drift(el,[[-8,-5,-.5],[12,-12,.6],[19,11,1],[-9,17,-.4],[-8,-5,-.5]],29);continue;}
+        const [,,f,d,fd,dd,x1,y1,x2,y2,x3,y3]=oilSpec[i-1],p=(i-1)%4;
+        const times=[0,12+4*p,20+4*p,33+4*p,56+3*p,65+3*p,78+3*p,100];
+        const values=[.09,.17,.82,.23,.12,.64,.14,.09];
+        animate(el,times.map((t,k)=>({offset:t/100,opacity:values[k],easing:'ease-in-out'})),f,fd);
+        drift(el,[[0,0,0],[x1,y1,.7],[x2,y2,1.3],[x3,y3,-.6],[0,0,0]],d,dd);
+      }
+    }
+    function prepare(){
+      if(surfaces.length)return;
+      for(const [i,texture] of getOilTextures(doc).entries()){
+        const el=doc.createElement('div');el.setAttribute('data-mcel-tng-oil-layer',String(i));
+        el.style.cssText=`position:absolute;inset:-65px;pointer-events:none;background-repeat:repeat;`+
+          `background-image:url("${texture}");opacity:${i?.12:.85};will-change:transform,opacity;`;
+        host.appendChild(el);surfaces.push(el);
+      }
+    }
+    function darken(){
+      point=null;visible=false;host.style.display='none';
+      for(const a of animations)a.pause();
     }
     function illuminate(x,y){
-      if(disposed)return;
-      const r=root.getBoundingClientRect(),dpr=win.devicePixelRatio||1;
-      // Snap the small rendering window to physical pixels; moving the light
-      // does not carry the particle pattern along with it.
-      const left=Math.floor(Math.max(0,r.left,x-radius)*dpr)/dpr;
-      const top=Math.floor(Math.max(0,r.top,y-radius)*dpr)/dpr;
-      const right=Math.ceil(Math.min(win.innerWidth,r.right,x+radius)*dpr)/dpr;
-      const bottom=Math.ceil(Math.min(win.innerHeight,r.bottom,y+radius)*dpr)/dpr;
-      if(right<=left || bottom<=top){darken();return;}
-      const width=Math.round((right-left)*dpr),height=Math.round((bottom-top)*dpr);
-      if(active && active.x===x && active.y===y && active.left===left && active.top===top &&
-        active.rx===r.left && active.ry===r.top && active.rr===r.right && active.rb===r.bottom && active.dpr===dpr &&
-        canvas.width===width && canvas.height===height)return;
-      if(!image || canvas.width!==width || canvas.height!==height){canvas.width=width;canvas.height=height;image=ctx.createImageData(width,height);}
-      Object.assign(canvas.style,{left:`${left}px`,top:`${top}px`,width:`${width/dpr}px`,height:`${height/dpr}px`,
-        clipPath:`inset(${Math.max(0,r.top-top)}px ${Math.max(0,right-r.right)}px ${Math.max(0,bottom-r.bottom)}px ${Math.max(0,r.left-left)}px)`});
-      active={x,y,left,top,rx:r.left,ry:r.top,rr:r.right,rb:r.bottom,dpr};particles=[];
-      // Compute every physical pixel's persistent properties and the local
-      // source direction. Skip only responses that cannot reach one alpha bit.
-      for(let j=0;j<height;j++){
-        const sy=top+(j+.5)/dpr,py=sy-r.top,dy=sy-y;
-        const hy=hash(Math.floor(py*dpr)^0x02e5be93);
-        for(let i=0;i<width;i++){
-          const sx=left+(i+.5)/dpr,px=sx-r.left,dx=sx-x;
-          const dist=Math.hypot(dx,dy);if(dist>=radius)continue;
-          const key=hash(Math.floor(px*dpr)^0x68bc21eb)^hy;
-          const power=(1-smooth(dist/radius))*Math.pow(random(key^0x1b56c4e9),12)*191.25;
-          if(power<.5)continue;
-          particles.push({i,j,power,angle:Math.atan2(dy,dx),
-            phase:random(key)*tau,rate:.43+.29*random(key^0xb5297a4d),
-            wave1:px*.011+py*.017,wave2:-px*.023+py*.009,wave3:px*.037-py*.029});
-        }
-      }
-      // Subsequent churning frames do not read geometry or touch app DOM.
-      if(frame)win.cancelAnimationFrame(frame);last=-Infinity;draw(win.performance.now());
+      if(disposed||!root.isConnected||root.getAttribute(rootAttr)!==profileId||doc.hidden){darken();return;}
+      const r=root.getBoundingClientRect(),q=cfg.radius;
+      const l=Math.max(0,r.left,x-q),t=Math.max(0,r.top,y-q),
+        rr=Math.min(win.innerWidth,r.right,x+q),bb=Math.min(win.innerHeight,r.bottom,y+q);
+      if(rr<=l||bb<=t){darken();return;}
+      point={x,y};prepare();
+      Object.assign(host.style,{display:'block',left:`${l}px`,top:`${t}px`,width:`${rr-l}px`,height:`${bb-t}px`,
+        opacity:String(cfg.alpha),filter:`brightness(${cfg.brightness})`,
+        maskImage:`radial-gradient(circle ${q}px at ${x-l}px ${y-t}px,black 0%,rgba(0,0,0,.72) 22%,rgba(0,0,0,.32) 48%,rgba(0,0,0,.08) 76%,transparent 100%)`});
+      // Anchor the pattern to the glass, not the moving illumination window.
+      const position=`${r.left-l+65}px ${r.top-t+65}px`;
+      for(const el of surfaces)if(el.style.backgroundPosition!==position)el.style.backgroundPosition=position;
+      if(!visible){visible=true;startAnimations();for(const a of animations)a.play();}
     }
     function motionChanged(){
-      if(!active)return;
-      if(frame)win.cancelAnimationFrame(frame);
-      frame=0;last=-Infinity;draw(win.performance.now());
+      for(const a of animations)a.cancel();animations.length=0;
+      if(visible)startAnimations();
     }
     reduced.addEventListener('change',motionChanged);
-    return {illuminate,darken,clear(){disposed=true;darken();reduced.removeEventListener('change',motionChanged);canvas.remove();}};
+    return {illuminate,darken,set(options={}){
+      for(const [key,min,max] of [['alpha',0,1],['brightness',0,10],['radius',1,250]]){
+        if(Number.isFinite(options[key]))cfg[key]=Math.max(min,Math.min(max,options[key]));
+      }
+      if(point)illuminate(point.x,point.y);
+      return {...cfg,density:oilDensity};
+    },clear(){disposed=true;darken();reduced.removeEventListener('change',motionChanged);
+      for(const a of animations)a.cancel();animations.length=0;host.remove();}};
   }
 
   // One lightweight, clipped light per mounted TNG root. It is outside the
@@ -1731,7 +1763,7 @@ var McelSemanticChromePresentationLaw = (() => {
     const observer=new win.MutationObserver(schedule);
     observer.observe(root,{subtree:true,childList:true,attributes:true,
       attributeFilter:[rootAttr,'disabled','aria-disabled','inert','href','role','type']});
-    return {clear(){events.abort();observer.disconnect();clearPoint();glints.clear();glitter.clear();glass.remove();}};
+    return {setOilGlitter:options=>glitter.set(options),clear(){events.abort();observer.disconnect();clearPoint();glints.clear();glitter.clear();glass.remove();}};
   }
 
   function mountGoldTypography(root) {
@@ -1870,7 +1902,10 @@ var McelSemanticChromePresentationLaw = (() => {
       materialCoverage:materials.report(),goldTypography:goldTypography.report(),
       horizontalOnly:true,appChildrenPreserved:true};
   }
-  return Object.freeze({schema,profileId,apply,clear,findPrimaryUnit,resolveMaterialTargets});
+  function setOilGlitter(root,options={}) {
+    return mounts.get(root)?.pointerGlow?.setOilGlitter(options) ?? null;
+  }
+  return Object.freeze({schema,profileId,apply,clear,findPrimaryUnit,resolveMaterialTargets,setOilGlitter});
 })();
 if (typeof window !== "undefined") window.McelSemanticChromePresentationLaw = McelSemanticChromePresentationLaw;
 if (typeof module !== "undefined" && module.exports) module.exports=McelSemanticChromePresentationLaw;

@@ -56,7 +56,7 @@ def test_executor_refuses_unrelated_and_duplicate_work():
     assert ex.calls==1
 
 
-@pytest.mark.parametrize("mode", ["paid", "offer-only", "unfunded", "reserve-funded", "ambiguous-submit", "model-failed"])
+@pytest.mark.parametrize("mode", ["paid", "offer-only", "unfunded", "reserve-funded", "ambiguous-submit", "model-failed", "cross-paid", "cross-unfunded"])
 def test_live_lane_contract_with_real_local_hub_and_seh(tmp_path,monkeypatch,mode):
     """Only simulated public HTTPS transport, synthetic isolated FDB substitute and model response.
     All enrollment, MSKs, sockets, request routing, holds, claim and cleanup use actual code.
@@ -77,47 +77,69 @@ def test_live_lane_contract_with_real_local_hub_and_seh(tmp_path,monkeypatch,mod
     from main_computer import captain_cli
     from main_computer.providers import ollama
     from tools.slh_seh_lab import dual_employment
-    profile=load_hub_network_registry().get('testnet')
-    canonical=r03.hub_url('testnetb-hub1','testnet')
+    cross=mode.startswith('cross-')
+    network='mainnet' if cross else 'testnet'
+    profile=load_hub_network_registry().get(network)
+    entry=r03.MEMBERS[network][0]
+    canonical=r03.hub_url(entry,network)
     doc=json.loads((r03.ROOT/'deploy/hub-topology/dev-topology.json').read_text())
-    doc['cluster_id']='main-computer-testnet-hubs'
-    doc['network'].update(network_key='testnet',network_kind='testnet',chain_id=str(profile.chain_id),chain_rpc_url=profile.chain_rpc_url)
+    doc['cluster_id']=f'main-computer-{network}-hubs'
+    doc['network'].update(network_key=network,network_kind=network,chain_id=str(profile.chain_id),chain_rpc_url=profile.chain_rpc_url)
     doc['entry_urls']=[profile.hub_url]
-    doc['hubs']=[{'hub_id':'testnetb-hub1','hub_url':canonical,'public_url':canonical,'roles':['entry','execution']}]
+    doc['hubs']=[{'hub_id':member,'hub_url':r03.hub_url(member,network),'public_url':r03.hub_url(member,network),'roles':['entry','execution']} for member in r03.MEMBERS[network]]
     p=tmp_path/'topology.json'; p.write_text(json.dumps(doc))
-    server=create_stable_hub_server(topology=load_stable_hub_topology(p),hub_id='testnetb-hub1',bind_host='127.0.0.1',bind_port=0,
-        multisession_key_store=InMemoryStableMultiSessionKeyStore(),worker_session_store=InMemoryStableWorkerSessionStore())
-    thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+    msks=InMemoryStableMultiSessionKeyStore(); workers=InMemoryStableWorkerSessionStore()
+    servers={member:create_stable_hub_server(topology=load_stable_hub_topology(p),hub_id=member,bind_host='127.0.0.1',bind_port=0,
+        multisession_key_store=msks,worker_session_store=workers) for member in r03.MEMBERS[network]}
+    threads=[threading.Thread(target=node.serve_forever,daemon=True) for node in servers.values()]
+    for thread in threads: thread.start()
+    server=servers[entry]
     key,public=generate_identity(); relay=SEHRelay(slh_public_key=public,host='127.0.0.1',port=0).start()
     try:
         local_url=f'http://127.0.0.1:{server.server_port}'
-        local=HubCreditReader(local_url); original=HubCreditReader.request
-        paid_posts=[]
+        original=HubCreditReader.request
+        urls={r03.hub_url(member,network):f'http://127.0.0.1:{node.server_port}' for member,node in servers.items()}
+        urls[profile.hub_url]=local_url
+        paid_posts=[]; paid_hosts=[]; handoffs=[]
+        if cross:
+            from main_computer import stable_hub
+            from urllib.request import Request, urlopen
+            from urllib.parse import urlsplit
+            def internal(request, *, timeout, default_open):
+                parsed=urlsplit(request.full_url)
+                origin=f'{parsed.scheme}://{parsed.netloc}'
+                assert origin==r03.hub_url('mainnetc-hub1','mainnet')
+                handoffs.append(json.loads(request.data)['request_id'])
+                return urlopen(Request(urls[origin]+parsed.path,data=request.data,headers=dict(request.header_items()),method=request.method),timeout=timeout)
+            monkeypatch.setattr(stable_hub,'open_internal_https',internal)
         def local_transport(self,method,path,data=None,*,bearer_token=''):
-            assert self.host in ('testnet-hub.greatlibrary.io','testnetb-hub1.greatlibrary.io')
+            origin='https://'+self.host
+            assert origin in urls
             if method=='POST' and path=='/api/hub/v1/work/requests':
-                paid_posts.append(data['request_id'])
+                paid_posts.append(data['request_id']); paid_hosts.append(self.host)
                 if mode=='ambiguous-submit':
                     # Refuse before reaching isolated Hub; from the test runner's
                     # perspective the transport outcome is unknown, never retry.
                     raise TimeoutError('test transport failure')
-            return original(local,method,path,data,bearer_token=bearer_token)
+            return original(HubCreditReader(urls[origin]),method,path,data,bearer_token=bearer_token)
         monkeypatch.setattr(HubCreditReader,'request',local_transport)
         connect=SLHMarketplaceProxy.connect_device
         def proxy_connect(self,device_id,*,hub_url,auth):
-            assert hub_url==profile.hub_url
-            return connect(self,device_id,hub_url=local_url,auth=auth)
+            assert hub_url==(r03.hub_url('mainnetc-hub1','mainnet') if cross else profile.hub_url)
+            return connect(self,device_id,hub_url=urls[hub_url],auth=auth)
         monkeypatch.setattr(SLHMarketplaceProxy,'connect_device',proxy_connect)
         connector=seh_transport.SLHSEHConnector; adapter=seh_transport.SEHLocalClientAdapter
         monkeypatch.setattr(seh_transport,'SLHSEHConnector',lambda **kw:connector(**kw,allow_lab=True))
         monkeypatch.setattr(seh_transport,'SEHLocalClientAdapter',lambda *a,**kw:adapter(*a,**kw,allow_lab=True))
         monkeypatch.setattr(dual_employment,'relay_observation',lambda *a,**kw:{'slh_connected':True})
         private='0x'+'12'*32; address=private_key_to_address(private)
-        if mode not in ('unfunded','reserve-funded'):
+        if mode not in ('unfunded','reserve-funded','cross-unfunded'):
             server.payout_ledger_directory.fund_account(account_id=wallet_account_id(address),wallet_address=address,credits='1',replace=True)
         monkeypatch.setattr(captain_cli,'resolve_captain_wallet',lambda *a,**kw:SimpleNamespace(address=address,private_key=private))
         class LocalModel:
-            def __init__(self,*,model,**kw): self.model=model
+            def __init__(self,*,model,**kw):
+                assert not cross, 'R04 must not construct Ollama'
+                self.model=model
             def chat(self,messages):
                 if mode == "model-failed":
                     raise TimeoutError("private diagnostic detail")
@@ -137,26 +159,46 @@ def test_live_lane_contract_with_real_local_hub_and_seh(tmp_path,monkeypatch,mod
             return {'ok':True,'status':'funded','topUpCreditWei':'75000000000000000','proposalId':1}
         monkeypatch.setattr(reserve,'run',replenish)
         flags=['--authorize-worker-offer'] if mode=='offer-only' else ['--authorize-paid-work','--requester-officer','o0' if mode=='reserve-funded' else 'o3']
-        args=r03.parse(['--network','testnet','--model','test-model','--timeout','25',*flags])
+        args=r03.parse(['--network',network,'--model','test-model','--timeout','25',*flags,*(['--cross-hub'] if cross else [])])
         report={'run_id':'a'*24,'checks':{k:{'status':'NOT_RUN'} for k in r03.GATES},'paid_submission_attempted':False}
         hub=r03.identity(r03.reader(profile.hub_url),profile)
         invoke=lambda:r03.live_lane(args,report,profile,hub,(f'ws://127.0.0.1:{relay.port}',key))
-        if mode in ('unfunded','ambiguous-submit','model-failed'):
+        if cross:
+            from tools import mcel_worker_identity_live_acceptance as ui
+            from tools.slh_seh_lab import org_msk_passthrough
+            monkeypatch.setattr(ui,'run',lambda:{'status':'PASS','stage':'complete'})
+            monkeypatch.setattr(org_msk_passthrough,'resident',lambda:{'status':'PASS_PREFLIGHT_ONLY','stage':'complete'})
+            monkeypatch.setattr(dual_employment,'canonical_relay',lambda observation:(f'ws://127.0.0.1:{relay.port}',key))
+            monkeypatch.setattr(r03,'model_preflight',lambda model:pytest.fail('R04 must not preflight Ollama'))
+            report=r03.run(args)
+            assert report['status']==('PASS_CROSS_HUB_EARNINGS_ONLY' if mode=='cross-paid' else 'BLOCKED'), report
+            assert not report['r03_complete']
+        elif mode in ('unfunded','ambiguous-submit','model-failed'):
             with pytest.raises(r03.GateError): invoke()
         else:
             invoke()
         assert report['checks']['org_wallet_and_msk']['status']=='PASS'
         assert report['checks']['disposable_msk_revocation']['status']=='PASS'
         for k in ('worker_enrollment','seh_worker_connection','public_marketplace_registration','worker_withdrawal','disposable_worker_revocation'):
-            assert report['checks'][k]['status']==('NOT_RUN' if mode=='unfunded' else 'PASS')
+            assert report['checks'][k]['status']==('NOT_RUN' if mode in ('unfunded','cross-unfunded') else 'PASS')
         assert len(reserve_calls)==int(mode=='reserve-funded')
         assert report['checks']['canonical_mcel_paid_execution']['status']=='NOT_RUN'
         state=server.payout_ledger_directory.store.load()
-        if mode in ('paid','reserve-funded'):
-            assert all(report['checks'][k]['status']=='PASS' for k in ('requester_funding','paid_request_accepted','execution_owner','actual_model_result',
+        if mode in ('paid','reserve-funded','cross-paid'):
+            assert all(report['checks'][k]['status']=='PASS' for k in ('requester_funding','paid_request_accepted','execution_owner','deterministic_paid_result' if cross else 'actual_model_result',
                 'requester_charge_and_hold','idempotent_replay','org_earning_claim'))
             assert len(state['payout_charges'])==len(state['worker_earnings'])==len(state['worker_claims'])==1
-            assert len(paid_posts)==2 and paid_posts[0]==paid_posts[1]
+            assert len(paid_posts)==(3 if cross else 2) and len(set(paid_posts))==1
+            if cross:
+                assert handoffs==[paid_posts[0]]
+                assert paid_hosts==['mainneta-hub1.greatlibrary.io','mainneta-hub1.greatlibrary.io','mainnetc-hub1.greatlibrary.io']
+                assert report['checks']['cross_hub_execution']['handoff_verified']
+                assert report['checks']['requester_charge_and_hold']['both_hubs_agree']
+                assert report['checks']['org_earning_claim']['duplicate_claim_zero']
+                assert report['checks']['deterministic_paid_result']['ai_inference_performed'] is False
+                assert report['checks']['actual_model_result']['status']=='NOT_RUN'
+                assert report['execution_diagnostics']['executor']['test_offer_count']==1
+                assert next(iter(state['worker_earnings'].values()))['worker_id']==report['checks']['org_earning_claim']['wallet_address']
             assert report['paid_outcome']=='CLAIMED'
         else:
             assert not state.get('payout_charges') and not state.get('worker_earnings')
@@ -170,11 +212,13 @@ def test_live_lane_contract_with_real_local_hub_and_seh(tmp_path,monkeypatch,mod
                 assert len(paid_posts)==1 and report['paid_outcome']=='SUBMISSION_UNCERTAIN'
             else:
                 assert paid_posts==[] and report['paid_submission_attempted'] is False
-            if mode=='unfunded':
+            if mode in ('unfunded','cross-unfunded'):
                 assert report['checks']['requester_funding']['status']=='BLOCKED'
         assert (tmp_path/report['protected_state']).is_dir()
     finally:
-        relay.stop(); server.shutdown();server.server_close();thread.join(timeout=5)
+        relay.stop()
+        for node in servers.values(): node.shutdown(); node.server_close()
+        for thread in threads: thread.join(timeout=5)
 
 
 def test_default_run_never_opens_live_employment_lane(tmp_path, monkeypatch):
@@ -276,3 +320,21 @@ def test_funding_policy(monkeypatch,network,officer,available,held,mode):
             r03.ensure_requester_funded(args,report,'wallet',read)
         assert exc.value.status=='BLOCKED'
     assert len(calls)==int(mode in ('refused','uncertain','still-underfunded'))
+
+
+def test_r04_requires_mainnet_paid_and_exclusive_lane():
+    base=['--network','mainnet','--authorize-paid-work','--cross-hub']
+    assert r03.parse(base).requester_officer=='o0'
+    for flags in (['--network','testnet','--authorize-paid-work','--cross-hub'],
+                  ['--network','mainnet','--cross-hub'],base+['--resident-org'],
+                  base+['--model-probe-only'],base+['--authorize-worker-offer'],
+                  base+['--resident-transport-probe-only'],base+['--restore-resident-marketplace','a'*24]):
+        with pytest.raises(SystemExit): r03.parse(flags)
+
+def test_r04_requires_explicit_handoff_evidence():
+    a,c=r03.MEMBERS['mainnet']
+    row={'hub_id':a,'entry_hub_id':a,'accepted_by_hub_id':c,'idempotent':False,
+         'handoff':{'routed':True,'from_hub_id':a,'to_hub_id':c,'to_hub_url':r03.hub_url(c,'mainnet')}}
+    r03.verify_handoff(row,a,c)
+    for change in ({'handoff':{}},{'hub_id':c},{'accepted_by_hub_id':a},{'idempotent':True}):
+        with pytest.raises(r03.GateError): r03.verify_handoff({**row,**change},a,c)

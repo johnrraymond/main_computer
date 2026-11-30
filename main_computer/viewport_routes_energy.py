@@ -979,15 +979,15 @@ class ViewportEnergyRoutesMixin:
         with _WORKER_SETTINGS_IO_LOCK:
             if not isinstance(settings, dict):
                 settings = {}
+            previous = self._load_worker_settings()
             if not all(name in settings for name in ("workerOfferPending", "workerOfferIntent", "workerOfferStatus")):
-                previous = self._load_worker_settings()
                 settings = dict(settings)
                 for name, default in (("workerOfferPending", False), ("workerOfferIntent", {}), ("workerOfferStatus", {})):
                     settings.setdefault(name, previous.get(name, default))
             incoming = self._sanitize_worker_settings(settings)
             allowed_changes = {str(field or "").strip() for field in (changed_fields or []) if str(field or "").strip()}
             if allowed_changes:
-                cleaned = self._sanitize_worker_settings(self._load_worker_settings())
+                cleaned = self._sanitize_worker_settings(previous)
                 for key in allowed_changes:
                     if key in incoming:
                         cleaned[key] = incoming[key]
@@ -996,8 +996,15 @@ class ViewportEnergyRoutesMixin:
                 cleaned = incoming
             if "mcelHubChoice" in allowed_changes:
                 cleaned["mcelHubChoiceConfigured"] = True
-            elif not allowed_changes:
-                cleaned["mcelHubChoiceConfigured"] = bool(self._load_worker_settings().get("mcelHubChoiceConfigured"))
+            else:
+                # Only the explicitly scoped Hub Choice write may modify an
+                # established preference. Legacy full snapshots (including
+                # runtime/session updates) may omit it or contain stale data.
+                # Keep first-install legacy defaults until an explicit choice.
+                configured = bool(previous.get("mcelHubChoiceConfigured"))
+                if configured:
+                    cleaned["mcelHubChoice"] = previous["mcelHubChoice"]
+                cleaned["mcelHubChoiceConfigured"] = configured
             path = self._worker_settings_path()
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")

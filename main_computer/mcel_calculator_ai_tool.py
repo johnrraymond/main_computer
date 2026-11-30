@@ -9,11 +9,11 @@ import shutil
 import subprocess
 from typing import Any
 
-from main_computer.mcel_app_compile import compile_application
+from main_computer.mcel_dsl_compiler import compile_dsl_application
 
 TOOL_ACTION = "calculator.evaluate"
 TOOL_SCHEMA = "mcel.calculator.ai-tool-receipt.v1"
-INTENT_ID = "intent:calculator.evaluate-expression"
+INTENT_ID = "intent:evaluate"
 CORE_REL = Path("main_computer/web/applications/scripts/calculator-core.js")
 RUNNER_REL = Path("main_computer/web/applications/scripts/calculator-ai-tool.js")
 
@@ -39,27 +39,36 @@ def execute_calculator_ai_tool(
         raise CalculatorAiToolError("Expression must be a nonempty string of at most 4096 characters.")
     repo = (repo_root or Path(__file__).resolve().parent.parent).resolve()
     try:
-        compilation = compile_application(app_id="calculator", repo_root=repo)
+        compilation = compile_dsl_application(repo / "mcel_apps/calculator/application.js", write_candidate=False)
     except Exception as exc:
         raise CalculatorAiToolError(f"Authoritative MCEL compilation failed: {exc}") from exc
     if (not compilation.valid or compilation.status != "pass"
-        or compilation.report.get("sourceAuthority") != "mcel.dsl.v1"
-        or compilation.report.get("appId") != "calculator"):
+        or compilation.app_id != "calculator"):
         raise CalculatorAiToolError("Calculator source is not a valid MCEL application.")
-    ir = compilation.report.get("normalizedIr")
+    ir = compilation.normalized_ir
     if not isinstance(ir, dict):
         raise CalculatorAiToolError("Calculator compilation did not yield a normalized IR.")
     intents = [i for i in ir.get("intents", ()) if isinstance(i, dict) and i.get("id") == INTENT_ID]
     if len(intents) != 1:
         raise CalculatorAiToolError("The required Calculator expression intent is not uniquely declared.")
     intent = intents[0]
-    if (intent.get("lane") != "local-arithmetic" or intent.get("risk") != "read-only"
-        or intent.get("operationKind") != "interaction" or intent.get("runtimeMethod") != "evaluateExpression"
-        or intent.get("executionBinding") != "calculator-runtime.evaluate-expression"
-        or intent.get("effectRefs") or intent.get("writes")):
+    effect_id = "effect:evaluate.request"
+    cap_id = "capability:calculator-core"
+    effects = [e for e in ir.get("effects", ()) if e.get("id") == effect_id]
+    caps = [c for c in ir.get("capabilities", ()) if c.get("id") == cap_id]
+    ops = [o for c in caps for o in c.get("operations", ()) if o.get("name") == "evaluate"]
+    if (intent.get("risk") != "external-read" or intent.get("operationKind") != "capability"
+        or intent.get("runtimeMethod") != "evaluateCalculatorExpression" or intent.get("operation") != "evaluate"
+        or intent.get("effectRefs") != [{"ref": effect_id}] or intent.get("writes")
+        or len(effects) != 1 or len(caps) != 1 or len(ops) != 1
+        or effects[0].get("owner") != {"ref": INTENT_ID}
+        or effects[0].get("authority") != {"ref": cap_id} or effects[0].get("target") != {"ref": cap_id}
+        or effects[0].get("risk") != "external-read" or caps[0].get("risk") != "external-read"
+        or ops[0].get("risk") != "external-read" or ops[0].get("runtimeMethod") != "evaluateCalculatorExpression"):
+
         raise CalculatorAiToolError("Calculator expression intent does not authorize a local read-only evaluation.")
-    source_fingerprint = compilation.report.get("semanticFingerprint")
-    source_binding = compilation.report.get("sourceBindingFingerprint")
+    source_fingerprint = compilation.semantic_fingerprint
+    source_binding = compilation.source_binding_fingerprint
     if not isinstance(source_fingerprint, str) or not source_fingerprint.startswith("sha256:"):
         raise CalculatorAiToolError("Missing semantic source fingerprint.")
     core = repo / CORE_REL

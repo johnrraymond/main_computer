@@ -73,7 +73,7 @@ def test_shell_mount_preserves_child_title_and_copies_ewg_from_child(browser, wi
         frame.wait_for_function('window.__copied.length===1')
         report = json.loads(frame.evaluate('window.__copied[0]'))
         assert report['schema'] == 'mcel-diagnostics-counter-copy-v4'
-        assert report['appId'] == 'semantic-calculator-expanded'
+        assert report['appId'] == 'calculator'
         assert report['diagnosticEvidence']['schema'] == 'mcel-diagnostic-evidence-v1'
         assert frame.locator('dialog:visible,[role="dialog"]:visible').count() == 0
         assert page.locator('body').get_attribute('data-mcel-shell-ready') == 'true'

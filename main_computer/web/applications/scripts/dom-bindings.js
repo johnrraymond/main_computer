@@ -1,11 +1,9 @@
     <!-- @include applications/scripts/dom-bindings/surface.js -->
-    <!-- @include applications/scripts/dom-bindings/calculator.js -->
     <!-- @include applications/scripts/dom-bindings/astrometric.js -->
     <!-- @include applications/scripts/dom-bindings/document.js -->
     <!-- @include applications/scripts/dom-bindings/onlyoffice.js -->
     <!-- @include applications/scripts/dom-bindings/task-manager.js -->
     <!-- @include applications/scripts/dom-bindings/conductor.js -->
-    <!-- @include applications/scripts/dom-bindings/terminal.js -->
     <!-- @include applications/scripts/dom-bindings/chat-console.js -->
     <!-- @include applications/scripts/dom-bindings/ai-control.js -->
     <!-- @include applications/scripts/dom-bindings/email.js -->

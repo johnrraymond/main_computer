@@ -1,18 +1,21 @@
-"""Concrete C verification harness for the source-pinned SEH admission ledger.
+"""Source-pinned C ledger verification and retained monolithic reference.
 
-The model checker executes the exact generated C functions with arbitrary
-valid prestates and arbitrary calls. All loops have finite bounds (64 slots,
-80 ID bytes). Serialization and validity of the caller's pointer/ownership
-contracts remain assumptions. No change to the native service is made.
+The active checker verifies local cutpoints; see service_ledger_decomposition
+for the reviewed composition rule. The former full-array harness is retained
+for audit, not sent to CBMC. No change to the native service is made.
 """
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 import subprocess
+import time
 
 from . import native_execution as native, cbmc_container
 from .proof_gate import without_launcher_warning
+from .proof_system import ProofError
+from .service_ledger_decomposition import CASES, REQUIRED, LIMITS, generate_cases, COMPOSITION
 
 HARNESS=r'''
 extern unsigned nondet_unsigned(void);
@@ -76,7 +79,11 @@ int main(void) {
     for(unsigned j=0;j<sizeof(id);++j) id[j]=nondet_char();
     size_t n=nondet_size(); unsigned admin=nondet_unsigned();
     uint64_t amount=nondet_uint64();
+#ifdef LEDGER_OPERATION
+    const unsigned op=LEDGER_OPERATION;
+#else
     unsigned op=nondet_unsigned(); __CPROVER_assume(op<=4);
+#endif
     /* Independent specification of the first matching/empty slot. The
        reverse scan deliberately differs from the forward production scans. */
     int found=-1, empty=-1;
@@ -152,36 +159,154 @@ cd "$work"
 '''
 
 
-def check(path,folder,args):
+OPERATIONS = ('reserve', 'authenticate', 'charge', 'uncharge', 'release')
+ASSUMPTIONS = ['input ID is readable for valid lengths and disjoint from ledger storage', 'serialized ledger calls',
+               'initial or inductively valid prestate', 'CBMC and SAT backend correctness',
+               'actual caller maps message ownership correctly (not verified)']
+
+
+def classify(result, output, error, required):
+    detail = {'exit': result.returncode, 'stderr': error[-4000:]}
+    if 'CBMC_CONTAINER_OOM_KILLED' in error:
+        return {'status': 'RESOURCE_EXHAUSTED', **detail}
+    if result.returncode in (137, 143):
+        return {'status': 'CHECKER_TERMINATED', **detail}
+    if result.returncode in (125, 126, 127):
+        return {'status': 'UNAVAILABLE', 'error': error[-4000:], **detail}
     try:
-        backend = {'backend': 'EXPLICIT_LOCAL_CBMC', 'checker': args.cbmc}
-        if args.cbmc == 'auto':
-            pin = cbmc_container.load_pin(getattr(args, 'project_root', cbmc_container.ROOT))
-            backend = {'backend': 'PINNED_DOCKER_CBMC', **pin}
-            result = cbmc_container.run(args.docker, pin, SCRIPT, args.timeout, path.read_bytes())
-        elif args.wsl:
-            result=native._wsl(SCRIPT,args.cbmc,source=path.read_bytes(),timeout=args.timeout)
-        else:
-            raw=subprocess.run(['sh','-c',SCRIPT,'seh-cbmc',args.cbmc],input=path.read_bytes(),capture_output=True,timeout=args.timeout,check=False)
-            result=subprocess.CompletedProcess(raw.args,raw.returncode,native._decode(raw.stdout),native._decode(raw.stderr))
-        output=without_launcher_warning(result.stdout,wsl=args.wsl and args.cbmc != 'auto')
-        error=without_launcher_warning(result.stderr,wsl=args.wsl and args.cbmc != 'auto')
-        (folder/'cbmc.json').write_bytes(output.encode('utf-8'))
-        if result.returncode==127:return {'status':'UNAVAILABLE','error':error}
-        try: events=json.loads(output)
-        except ValueError:return {'status':'FAILED_OR_INCOMPLETE','exit':result.returncode,'stderr':error[-4000:]}
-        results=[p for e in events for p in e.get('result',[])]
-        statuses=[e['cProverStatus'] for e in events if 'cProverStatus' in e]
-        required=('exact aggregate conservation','reserve return contract','charge return contract','unrelated slot unchanged','lookup selects first matching ID','operation total delta','aggregate byte capacity')
-        # A successful tool exit must include the actual contract inventory;
-        # missing assertions or skipped unwinding cannot count as success.
-        valid=(result.returncode==0 and statuses==['success'] and bool(results) and
-               all(p.get('status')=='SUCCESS' for p in results) and
-               all(any(term in p.get('description','') for p in results) for term in required) and
-               any('unwind' in p.get('description','').lower() or 'unwind' in p.get('property','').lower() for p in results))
-        return {'status':'VERIFIED_CONCRETE_SERIAL_LEDGER' if valid else 'FAILED_OR_INCOMPLETE',
-                **backend,'exit':result.returncode,'property_count':len(results),'prover_status':statuses,
-                'failed_properties':[p for p in results if p.get('status')!='SUCCESS'],'stderr':error[-4000:],
-                'assumptions':['valid C input pointers','serialized ledger calls','initial or inductively valid prestate','CBMC and SAT backend correctness','actual caller maps message ownership correctly (not verified)']}
-    except (OSError,subprocess.TimeoutExpired,cbmc_container.ContainerError) as exc:
-        return {'status':'UNAVAILABLE_OR_TIMEOUT','error':str(exc)}
+        events = json.loads(output)
+        if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+            raise ValueError('expected JSON event array')
+        if any(not isinstance(e['result'], list) for e in events if 'result' in e):
+            raise ValueError('expected property result array')
+        results = [p for e in events for p in e.get('result', [])]
+        if not all(isinstance(p, dict) and isinstance(p.get('description'), str)
+                   and isinstance(p.get('status'), str)
+                   and isinstance(p.get('property', ''), str) for p in results):
+            raise ValueError('invalid property record')
+        statuses = [e['cProverStatus'] for e in events if 'cProverStatus' in e]
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        return {'status': 'FAILED_OR_INCOMPLETE', **detail,
+                'rejection_reasons': ['INVALID_CHECKER_JSON'], 'parse_error': str(exc)}
+
+    def is_unwind(p):
+        return ('unwind' in p['description'].lower() or
+                'unwind' in p.get('property', '').lower())
+
+    failed = [p for p in results if p['status'] != 'SUCCESS']
+    present = {p['description'] for p in results}
+    missing = [term for term in required if term not in present]
+    unwind = [p for p in results if is_unwind(p)]
+    reasons = []
+    if result.returncode != 0:
+        reasons.append('NONZERO_CHECKER_EXIT')
+    if statuses != ['success']:
+        reasons.append('PROVER_NOT_SUCCESS')
+    if not results:
+        reasons.append('NO_PROPERTY_RESULTS')
+    if failed:
+        reasons.append('NON_SUCCESS_PROPERTY')
+    if missing:
+        reasons.append('MISSING_REQUIRED_PROPERTY')
+    # SCRIPT always enables --unwinding-assertions. CBMC may finish a loop
+    # by constant propagation before it needs a separate unwinding property.
+    # The existence of an unwind-labelled JSON row is not a completeness
+    # criterion. Every emitted check must still succeed, including unwind
+    # checks, and every named contract assertion must still be present.
+    unwind_failed = any(p['status'] == 'FAILURE' and is_unwind(p) for p in failed)
+    rejected = (result.returncode == 10 and statuses == ['failure'] and
+                any(p['status'] == 'FAILURE' for p in failed) and not unwind_failed)
+    return {'status': 'VERIFIED_CONCRETE_SERIAL_LEDGER' if not reasons else
+            ('UNWIND_INCOMPLETE' if unwind_failed else
+             'PROPERTY_REJECTED' if rejected else 'FAILED_OR_INCOMPLETE'),
+            **detail, 'property_count': len(results), 'prover_status': statuses,
+            'failed_properties': failed, 'missing_required_properties': missing,
+            'unwind_property_count': len(unwind), 'rejection_reasons': reasons,
+            'property_descriptions': sorted(present)}
+
+
+def checkpoint(folder, report):
+    dest=folder/'cbmc-progress.json'
+    temporary=dest.with_suffix('.tmp')
+    temporary.write_text(json.dumps(report,indent=2),encoding='utf-8')
+    temporary.replace(dest)
+
+
+def check(path,folder,args):
+    """Check each source-pinned local obligation, with reviewed induction cuts.
+
+    Do not relabel local proofs as a kernel-checked whole C refinement.
+    """
+    backend = {'backend':'EXPLICIT_LOCAL_CBMC','checker':args.cbmc}
+    budget = min(args.timeout, getattr(args, 'cbmc_timeout', 300))
+    memory = getattr(args, 'cbmc_memory_mb', 4096)
+    cpus = getattr(args, 'cbmc_cpus', 2.0)
+    cases = {}
+    report = {'status':'NOT_RUN','cases':cases,'assumptions':ASSUMPTIONS,
+              'composition':COMPOSITION,'unwind_policy':{'bound':83,'assertions_enabled':True,
+                         'explicit_property_row_required':False},'limits':{'memory_mb':memory,'cpus':cpus,'per_case_timeout':budget,'total_timeout':args.timeout,
+                        'enforced_by_docker':args.cbmc=='auto'}}
+    deadline = time.monotonic() + args.timeout
+    try:
+        if args.cbmc=='auto':
+            pin=cbmc_container.load_pin(getattr(args,'project_root',cbmc_container.ROOT))
+            backend={'backend':'PINNED_DOCKER_CBMC',**pin}
+        report.update(backend)
+        # Reconstruct the exact cutpoint inventory from the pinned source.
+        # Never accept caller-supplied arbitrary harnesses or stale artifacts.
+        plan=generate_cases(LIMITS,(folder/'ledger.c').read_bytes().decode('utf-8'))
+        for name in CASES:
+            source=plan[name].encode('utf-8')
+            if (folder/f'cutpoint-{name}.c').read_bytes()!=source:
+                raise ProofError('cutpoint source differs from generated inventory: '+name)
+        for name in CASES:
+            remaining=min(budget,deadline-time.monotonic())
+            if remaining<=0:
+                report['status']='TIMEOUT';break
+            print('SEH_VERIFY CBMC_OPERATION',name,'BEGIN',flush=True)
+            source=plan[name].encode('utf-8')
+            (folder/f'cbmc-{name}.c').write_bytes(source)
+            required=REQUIRED[name]
+            try:
+                if args.cbmc=='auto':
+                    result=cbmc_container.run(args.docker,pin,SCRIPT,remaining,source,memory_mb=memory,cpus=cpus)
+                elif args.wsl:
+                    result=native._wsl(SCRIPT,args.cbmc,source=source,timeout=remaining)
+                else:
+                    raw=subprocess.run(['sh','-c',SCRIPT,'seh-cbmc',args.cbmc],input=source,capture_output=True,timeout=remaining,check=False)
+                    result=subprocess.CompletedProcess(raw.args,raw.returncode,native._decode(raw.stdout),native._decode(raw.stderr))
+                output=without_launcher_warning(result.stdout,wsl=args.wsl and args.cbmc!='auto')
+                error=without_launcher_warning(result.stderr,wsl=args.wsl and args.cbmc!='auto')
+                (folder/f'cbmc-{name}.json').write_bytes(output.encode('utf-8'))
+                row=classify(result,output,error,required)
+                if row['status']=='VERIFIED_CONCRETE_SERIAL_LEDGER':
+                    row['status']='VERIFIED_LOCAL_C_OBLIGATION'
+                row['checker_output_sha256']=hashlib.sha256(output.encode('utf-8')).hexdigest()
+            except subprocess.TimeoutExpired as exc:
+                row={'status':'TIMEOUT','error':str(exc),'cleanup_notes':getattr(exc,'__notes__',[])}
+            except (OSError,cbmc_container.ContainerError) as exc:
+                row={'status':'INFRASTRUCTURE_FAILURE','error':str(exc)}
+            row['source_sha256']=hashlib.sha256(source).hexdigest()
+            cases[name]=row
+            report['status']=row['status']
+            checkpoint(folder,report)
+            print('SEH_VERIFY CBMC_OPERATION',name,row['status'],flush=True)
+            if row['status']!='VERIFIED_LOCAL_C_OBLIGATION':
+                if row.get('rejection_reasons'):
+                    print('SEH_VERIFY CBMC_REJECTION',name,json.dumps({
+                        'reasons':row['rejection_reasons'],
+                        'missing_required_properties':row.get('missing_required_properties',[]),
+                        'unwind_property_count':row.get('unwind_property_count'),
+                    }),flush=True)
+                break
+    except ProofError as exc:
+        report.update(status='PROOF_INPUT_REFUSED',error=str(exc))
+    except (OSError,cbmc_container.ContainerError) as exc:
+        report.update(status='INFRASTRUCTURE_FAILURE',error=str(exc))
+    if len(cases)==len(CASES) and all(row['status']=='VERIFIED_LOCAL_C_OBLIGATION' for row in cases.values()):
+        report['status']='VERIFIED_CUTPOINTS_REVIEWED_COMPOSITION'
+    elif report['status']=='VERIFIED_LOCAL_C_OBLIGATION':
+        report['status']='FAILED_OR_INCOMPLETE'
+    report['not_run']=[name for name in CASES if name not in cases]
+    checkpoint(folder,report)
+    return report

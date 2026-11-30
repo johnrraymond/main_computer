@@ -1747,7 +1747,10 @@ def _redeploy_checkpoint(root: Path, network: str) -> dict | None:
             or not _ID.fullmatch(data['application_uuid'])
             or not re.fullmatch('[0-9a-f]{64}', data['identity_binding'])
             or not _SHA.fullmatch(data['git_revision'])
-            or data['phase'] not in ('INTENT', 'ACKNOWLEDGED', 'VERIFIED', 'FAILED')
+            or data['phase'] not in ('PIN_INTENT', 'INTENT', 'ACKNOWLEDGED', 'VERIFIED', 'FAILED')
+            or ((data['phase'] == 'PIN_INTENT' or 'pin_identity_digest' in data or 'previous_revision' in data) and
+                (not isinstance(data.get('previous_revision'), str) or not _SHA.fullmatch(data['previous_revision'])
+                 or not isinstance(data.get('pin_identity_digest'), str) or not re.fullmatch('[0-9a-f]{64}', data['pin_identity_digest'])))
             or (data['phase'] in ('ACKNOWLEDGED', 'VERIFIED', 'FAILED') and
                 not isinstance(data.get('deployment_uuid'), str))
             or ('deployment_uuid' in data and not _ID.fullmatch(data['deployment_uuid']))):
@@ -1755,14 +1758,17 @@ def _redeploy_checkpoint(root: Path, network: str) -> dict | None:
     return data
 
 
-def _save_redeploy_checkpoint(root: Path, network: str, data: dict) -> None:
+def _save_redeploy_checkpoint(root: Path, network: str, data: dict, *, archive: bool = False) -> None:
     """Atomic fsynced evidence, never a second application identity authority."""
     folder = ds.directory(root, network)
     if folder.is_symlink():
         raise SEHGitError('SEH redeployment directory cannot be a symlink')
     from main_computer.slh.storage import secure_machine_state_dir, secure_private_state_file
     secure_machine_state_dir(folder)
-    target = folder / _REDEPLOY_CHECKPOINT
+    # Historical completed receipts are evidence, not target selection authority.
+    name = ('seh-canonical-redeploy-history-' + _json_digest(data) + '.json'
+            if archive else _REDEPLOY_CHECKPOINT)
+    target = folder / name
     if target.is_symlink():
         raise SEHGitError('SEH redeployment receipt cannot be a symlink')
     fd, scratch = tempfile.mkstemp(prefix='.seh-redeploy-', dir=folder)
@@ -1824,20 +1830,51 @@ def _reconcile_redeploy_intent(client, checkpoint: dict, *, app_id: int | None) 
     return accepted[0] if accepted else None
 
 
+def _assert_redeploy_idle(remote, app, uuid):
+    observed = str(app.get('status') or '').lower()
+    if any(word in observed for word in ('building', 'deploying', 'starting', 'restarting')):
+        raise SEHGitError('SEH has an active build or replacement; refusing overlapping deploy')
+    active = _items(_api(remote, 'GET', '/api/v1/deployments'), 'deployments')
+    for dep in active:
+        # Some Coolify releases include historical terminal entries in
+        # the deployments listing; these do not constitute an active
+        # build. Unknown status remains fail-closed.
+        stage = str(dep.get('status') or '').strip().lower()
+        if stage in _REDEPLOY_TERMINAL_OK | _REDEPLOY_TERMINAL_FAILED:
+            continue
+        matched = (dep.get('resource_uuid') == uuid or dep.get('application_uuid') == uuid
+                   or (app.get('id') is not None and str(dep.get('application_id')) == str(app['id'])))
+        if matched:
+            raise SEHGitError('SEH already has an active Coolify deployment')
+        if not any(k in dep for k in ('resource_uuid', 'application_uuid', 'application_id')):
+            raise SEHGitError('Coolify active deployment identity is ambiguous; refusing redeploy')
+
+
 def redeploy_canonical_runtime(root: Path, network: str, *, execute: bool = False,
                                client=None, probe=None, timeout_s: float = 900.0,
-                               poll_s: float = 5.0, clock=None, sleep=None) -> dict:
+                               poll_s: float = 5.0, clock=None, sleep=None,
+                               certified_revision: str | None = None,
+                               expected_application_uuid: str | None = None,
+                               expected_previous_revision: str | None = None) -> dict:
     """Force-rebuild the ONE verified SEH UUID and certify its replacement.
 
     Unlike recover-runtime, a healthy live relay does not block this explicitly
-    approved operation. Verification never authorizes changing trust, Git pin,
-    app identity, deployment placement, or Mother state. An ambiguous POST is
+    approved operation. Only an explicitly source-certified caller may request
+    a Git pin update; trust, app identity, placement and Mother state stay fixed. An ambiguous POST is
     checkpointed as INTENT and cannot silently be repeated.
     """
     from tools.seh_control.dns_probe import domain_hosts
 
     if not 1 <= timeout_s <= 3600 or not 0 < poll_s <= 60:
         raise SEHGitError('Invalid SEH deployment wait parameters')
+    upgrade = certified_revision is not None
+    if upgrade:
+        if (not execute or not isinstance(certified_revision, str) or not _SHA.fullmatch(certified_revision)
+                or not isinstance(expected_previous_revision, str) or not _SHA.fullmatch(expected_previous_revision)
+                or not isinstance(expected_application_uuid, str) or not _ID.fullmatch(expected_application_uuid)):
+            raise SEHGitError('Certified pin upgrade requires execution and exact expected UUID and revisions')
+    elif expected_application_uuid is not None or expected_previous_revision is not None:
+        raise SEHGitError('Certified pin upgrade arguments must be supplied together')
     now = clock or time.monotonic
     pause = sleep or time.sleep
     observe = probe or _public_runtime_probe
@@ -1879,9 +1916,102 @@ def redeploy_canonical_runtime(root: Path, network: str, *, execute: bool = Fals
                   'mother_generation': mother_generation,
                   'mother_mutation': 'UNCHANGED', 'signing_key_trust': 'MATCHED',
                   'remote_mutation': False}
+        historical = None
         if checkpoint and (checkpoint['application_uuid'] != uuid or
                            checkpoint['identity_binding'] != binding):
-            raise SEHGitError('Previous redeployment receipt belongs to a different canonical SEH')
+            # Current canonical identity was independently validated above.
+            # A completed receipt cannot authorize or block a new target.
+            # Never discard an ambiguous or failed previous operation.
+            if checkpoint['phase'] != 'VERIFIED':
+                raise SEHGitError(
+                    'Previous redeployment receipt belongs to a different canonical SEH; '
+                    f"phase={checkpoint['phase']} previous_uuid={checkpoint['application_uuid']} "
+                    f"current_uuid={uuid} controller_binding_matches={checkpoint['identity_binding'] == binding}; "
+                    'reconcile previous operation before redeploy')
+            historical = checkpoint
+            result['historical_redeployment'] = {
+                'phase': historical['phase'],
+                'application_uuid': historical['application_uuid'],
+                'git_revision': historical['git_revision'],
+                'controller_binding_matches': historical['identity_binding'] == binding,
+                'disposition': 'COMPLETED_HISTORY_ONLY',
+            }
+            checkpoint = None
+        if upgrade:
+            if uuid != expected_application_uuid or revision not in (expected_previous_revision, certified_revision):
+                raise SEHGitError('Certified upgrade target UUID or current Git pin changed')
+            # Preserve the already verified canonical placement, metadata and trust
+            # across a possibly ambiguous PATCH and across process restarts.
+            def pin_digest(value, env):
+                return _json_digest({'application': {k: value.get(k) for k in (
+                    'uuid', 'id', 'name', 'description', 'git_repository', 'git_branch',
+                    'dockerfile_location', 'build_pack', 'domains', 'project_uuid',
+                    'environment_uuid', 'server_uuid', 'environment_id', 'environment_name')},
+                    'trust': env, 'identity_binding': binding})
+            if checkpoint and checkpoint['phase'] == 'PIN_INTENT':
+                if (checkpoint['git_revision'] != certified_revision or
+                        checkpoint['previous_revision'] != expected_previous_revision or
+                        checkpoint['pin_identity_digest'] != pin_digest(app, trust)):
+                    raise SEHGitError('Unresolved certified pin intent does not match the authorized target')
+            elif checkpoint and checkpoint['phase'] != 'VERIFIED':
+                if (checkpoint['git_revision'] != certified_revision or revision != certified_revision or
+                        checkpoint.get('previous_revision') != expected_previous_revision or
+                        checkpoint.get('pin_identity_digest') != pin_digest(app, trust)):
+                    raise SEHGitError('Previous deployment unresolved; refusing certified pin change')
+            elif revision == certified_revision and checkpoint and checkpoint['git_revision'] == revision:
+                if ('pin_identity_digest' in checkpoint and
+                        (checkpoint['pin_identity_digest'] != pin_digest(app, trust) or
+                         checkpoint['previous_revision'] != expected_previous_revision)):
+                    raise SEHGitError('Previously certified deployment identity or trust changed')
+                return {**result, 'status': 'CERTIFIED_REVISION_ALREADY_DEPLOYED',
+                        'deployment_uuid': checkpoint['deployment_uuid'], 'build_verification': 'VERIFIED',
+                        'public_health': 'PREVIOUSLY_VERIFIED'}
+            elif revision == certified_revision and expected_previous_revision != certified_revision:
+                raise SEHGitError('Certified pin already changed without matching upgrade receipt')
+            if revision != certified_revision or (checkpoint and checkpoint['phase'] == 'PIN_INTENT'):
+                later, _, _, _ = _canonical_selection(root, network)
+                if (_operational_binding(later) != _operational_binding(record) or
+                        _api(remote, 'GET', f'/api/v1/applications/{uuid}') != app or
+                        _trust_snapshot(remote, uuid) != trust):
+                    raise SEHGitError('Canonical SEH changed before certified pin update')
+                _assert_redeploy_idle(remote, app, uuid)
+                if not checkpoint or checkpoint['phase'] != 'PIN_INTENT':
+                    if historical is not None:
+                        _save_redeploy_checkpoint(root, network, historical, archive=True)
+                        historical = None
+                    elif checkpoint is not None:
+                        _save_redeploy_checkpoint(root, network, checkpoint, archive=True)
+                    checkpoint = {'schema': _REDEPLOY_SCHEMA, 'network': network,
+                                  'application_uuid': uuid, 'identity_binding': binding,
+                                  'git_revision': certified_revision, 'previous_revision': expected_previous_revision,
+                                  'pin_identity_digest': pin_digest(app, trust), 'phase': 'PIN_INTENT',
+                                  'created_utc': datetime.now(timezone.utc).isoformat()}
+                    _save_redeploy_checkpoint(root, network, checkpoint)
+                if revision != certified_revision:
+                    try:
+                        _api(remote, 'PATCH', f'/api/v1/applications/{uuid}', {'git_commit_sha': certified_revision})
+                    except SEHGitError as exc:
+                        return {**result, 'status': 'INCOMPLETE', 'remote_mutation': 'UNKNOWN',
+                                'failed_stage': 'certified_pin_update_unconfirmed', 'reason': str(exc)}
+                updated = _api(remote, 'GET', f'/api/v1/applications/{uuid}')
+                if (not isinstance(updated, dict) or updated.get('git_commit_sha') != certified_revision or
+                        checkpoint['pin_identity_digest'] != pin_digest(updated, _trust_snapshot(remote, uuid))):
+                    return {**result, 'status': 'INCOMPLETE', 'remote_mutation': 'UNKNOWN',
+                            'failed_stage': 'certified_pin_readback_unverified'}
+                _verify_application_placement(remote, updated, place)
+                _verify_canonical_source(updated)
+                if _verify_canonical_metadata(updated) != 'CANONICAL':
+                    raise SEHGitError('Certified pin update changed canonical metadata')
+                app = updated
+                revision = certified_revision
+                result.update(git_revision=revision, previous_revision=expected_previous_revision,
+                              certified_pin='VERIFIED', remote_mutation=True)
+        elif checkpoint and (checkpoint['phase'] == 'PIN_INTENT' or
+                             ('pin_identity_digest' in checkpoint and checkpoint['phase'] != 'VERIFIED')):
+            if execute:
+                raise SEHGitError('Certified pin upgrade unresolved; resume through certification command')
+            return {**result, 'status': 'PLAN_ONLY', 'action': 'RESUME_CERTIFIED_PIN_UPGRADE',
+                    'prior_redeployment_phase': checkpoint['phase']}
         if checkpoint and checkpoint['phase'] != 'VERIFIED' and checkpoint['git_revision'] != revision:
             raise SEHGitError('SEH Git pin changed while a redeployment was unresolved')
         if not execute:
@@ -1912,27 +2042,16 @@ def redeploy_canonical_runtime(root: Path, network: str, *, execute: bool = Fals
             recent_app = _api(remote, 'GET', f'/api/v1/applications/{uuid}')
             if recent_app != app or _trust_snapshot(remote, uuid) != trust:
                 raise SEHGitError('SEH Coolify application or signing trust changed before deployment')
-            observed = str(app.get('status') or '').lower()
-            if any(word in observed for word in ('building', 'deploying', 'starting', 'restarting')):
-                raise SEHGitError('SEH has an active build or replacement; refusing overlapping deploy')
-            active = _items(_api(remote, 'GET', '/api/v1/deployments'), 'deployments')
-            for dep in active:
-                # Some Coolify releases include historical terminal entries in
-                # the deployments listing; these do not constitute an active
-                # build. Unknown status remains fail-closed.
-                stage = str(dep.get('status') or '').strip().lower()
-                if stage in _REDEPLOY_TERMINAL_OK | _REDEPLOY_TERMINAL_FAILED:
-                    continue
-                matched = (dep.get('resource_uuid') == uuid or dep.get('application_uuid') == uuid
-                           or (app.get('id') is not None and str(dep.get('application_id')) == str(app['id'])))
-                if matched:
-                    raise SEHGitError('SEH already has an active Coolify deployment')
-                if not any(k in dep for k in ('resource_uuid', 'application_uuid', 'application_id')):
-                    raise SEHGitError('Coolify active deployment identity is ambiguous; refusing redeploy')
+            _assert_redeploy_idle(remote, app, uuid)
             intent = {'schema': _REDEPLOY_SCHEMA, 'network': network,
                       'application_uuid': uuid, 'identity_binding': binding,
                       'git_revision': revision, 'phase': 'INTENT',
                       'created_utc': datetime.now(timezone.utc).isoformat()}
+            if upgrade:
+                intent.update(previous_revision=expected_previous_revision,
+                              pin_identity_digest=pin_digest(app, trust))
+            if historical is not None:
+                _save_redeploy_checkpoint(root, network, historical, archive=True)
             _save_redeploy_checkpoint(root, network, intent)
             try:
                 deployment_uuid = _forced_seh_build(remote, uuid)

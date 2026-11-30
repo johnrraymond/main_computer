@@ -104,7 +104,7 @@ def test_lab_app_selector_reuses_one_live_presentation_pipeline():
           const frame=document.getElementById('mcel-semantic-theme-frame');
           const menu=document.getElementById('mcel-semantic-preview-app');
           const cases=[
-            ['calculator','mcel-expanded-root','mcel-expanded-ir','semantic-calculator-expanded','/applications/calculator'],
+            ['calculator','mcel-expanded-root','mcel-expanded-ir','calculator','/applications/calculator'],
             ['file-manager','mcel-workbench','mcel-workbench-ir','semantic-file-manager','/applications/file-explorer'],
             ['task-manager','mcel-workbench','mcel-workbench-ir','semantic-task-manager','/applications/task-manager'],
             ['code-editor','mcel-workbench','mcel-workbench-ir','semantic-code-editor','/applications/code-editor'],

@@ -47,6 +47,30 @@ AUTHORITY_NAME = 'authority.json'
 SESSION_NAME = 'sessions.json'
 PROOF_LINK_NAME = 'proof-link.json'
 PROOF_LOCK_NAME = '.proof-link.lock'
+# This private file contains eligibility metadata only, never a credential.
+FIRST_INSTALL_NAME = 'first-install.json'
+FIRST_INSTALL_GRACE = 60
+# Slow application startup must not consume the browser's redemption window.
+# Only a local launcher proving possession of the permanent key can activate it.
+FIRST_INSTALL_LAUNCH_AGE = 600
+FIRST_INSTALL_LANDING = '/auth/first-install'
+FIRST_INSTALL_SCRIPT = FIRST_INSTALL_LANDING + '.js'
+FIRST_INSTALL_REDEEM = '/api/auth/bootstrap/first-install'
+FIRST_INSTALL_LAUNCH = FIRST_INSTALL_REDEEM + '/launch'
+FIRST_INSTALL_PREFIX = b'MC-FIRST-INSTALL-LAUNCH-V1\n'
+FIRST_INSTALL_JS = b'''(async () => {
+ const ticket = location.hash.slice(1);
+ history.replaceState(null, '', location.pathname);
+ try {
+  const r = await fetch('/api/auth/bootstrap/first-install', {method:'POST',
+    credentials:'same-origin', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ticket})});
+  if (r.ok && (await r.json()).authenticated === true) {
+   location.replace('/graphical'); return;
+  }
+ } catch (_) {}
+ location.replace('/auth/login?next=%2Fgraphical');
+})();''' 
 
 # The recovery document belongs to the gateway, not to the unavailable MC
 # backend. A relative refresh (no URL) retries the exact current navigation.
@@ -259,7 +283,7 @@ def _load_json(path: Path) -> dict:
     return record
 
 
-def provision(root: Path) -> Path:
+def provision(root: Path, *, arm_first_install: bool = False) -> Path:
     """Provision or verify the current MC proof; never preserve older sessions.
 
     A prior proof filename/schema is not migrated. Existing private authority
@@ -271,6 +295,10 @@ def provision(root: Path) -> Path:
     authority_path = root / AUTHORITY_NAME
     proof = proof_file_path(root)
     if not authority_path.exists():
+        fresh = arm_first_install and not any(
+            p.exists() or p.is_symlink() for p in
+            (authority_path, proof, root / PROOF_LINK_NAME, root / SESSION_NAME,
+             root / FIRST_INSTALL_NAME))
         if proof.exists() or proof.is_symlink() or (root / PROOF_LINK_NAME).exists():
             raise RuntimeError('INCOMPLETE_BOOTSTRAP_PROVISION; authority absent')
         secret = secrets.token_bytes(32)
@@ -280,8 +308,20 @@ def provision(root: Path) -> Path:
         _write_new_private(proof, json.dumps({
             'type': PROOF_TYPE, 'key_b64': _b64(secret)
         }, indent=2).encode())
-        # First-install link creation happens when the authority starts,
-        # before it begins accepting HTTPS requests.
+        if fresh:
+            # Capture the *original physical proof* and its generation before
+            # the preflight process exits. A replacement/reissue is not fresh.
+            original = _proof_fingerprint(proof, secret)
+            store = SessionStore(root, secret)
+            with store.lock, store._exclusive():
+                generation = store._sync_proof()
+                link = _load_json(store.link_path) if generation else {}
+                store._refresh()
+                if (original and generation and link.get('fingerprint') == original
+                        and not link.get('reissued_reauth_required') and not store.data):
+                    _write_new_private(root / FIRST_INSTALL_NAME, json.dumps({
+                        'phase': 'pending', 'generation': generation}).encode())
+        # With no automatic first-install request, link creation is unchanged.
         return proof
     else:
         if not authority_path.is_file():
@@ -576,7 +616,59 @@ class SessionStore:
     def proof_current(self) -> bool:
         return self.current_generation() is not None
 
-    def issue(self, *, expected_generation: str | None = None) -> str:
+    def claim_first_install(self) -> tuple[str, str] | None:
+        """Consume preflight eligibility before exposing a listener grant.
+
+        Only the registered primary listener calls this. The durable claimed
+        phase cannot be reused by a restarted listener, even after a crash.
+        """
+        marker = self.root / FIRST_INSTALL_NAME
+        if not (marker.exists() or marker.is_symlink()):
+            return None
+        with self.lock, self._exclusive():
+            if not (marker.exists() or marker.is_symlink()):
+                return None
+            try:
+                record = _load_json(marker)
+                generation = self._sync_proof()
+                if (record.get('phase') == 'pending' and generation is not None
+                        and record.get('generation') == generation):
+                    self._refresh()
+                    if not self.data:
+                        claim = secrets.token_hex(16)
+                        _replace_private(marker, json.dumps({'phase': 'claimed',
+                            'generation': generation, 'claim': claim}).encode())
+                        return claim, generation
+            except (OSError, ValueError, TypeError):
+                pass
+            marker.unlink(missing_ok=True)
+            return None
+
+    def first_install_current(self, claim: str, generation: str) -> bool:
+        with self.lock, self._exclusive():
+            if self._sync_proof() != generation:
+                return False
+            try:
+                return _load_json(self.root / FIRST_INSTALL_NAME) == {
+                    'phase': 'claimed', 'generation': generation, 'claim': claim}
+            except (OSError, ValueError, TypeError):
+                return False
+
+    def cancel_first_install(self, claim: str | None = None) -> None:
+        marker = self.root / FIRST_INSTALL_NAME
+        if not (marker.exists() or marker.is_symlink()):
+            return
+        with self.lock, self._exclusive():
+            if claim is not None:
+                try:
+                    if _load_json(marker).get('claim') != claim:
+                        return
+                except (OSError, ValueError, TypeError):
+                    return
+            marker.unlink(missing_ok=True)
+
+    def issue(self, *, expected_generation: str | None = None,
+              first_install_claim: str | None = None) -> str:
         with self.lock, self._exclusive():
             generation = self._sync_proof()
             if generation is None:
@@ -585,6 +677,18 @@ class SessionStore:
             # after automatic reissue of the *same* permanent secret.
             if expected_generation is not None and generation != expected_generation:
                 raise RuntimeError('CHALLENGE_PROOF_GENERATION_CHANGED')
+            marker = self.root / FIRST_INSTALL_NAME
+            if first_install_claim is not None:
+                try:
+                    record = _load_json(marker)
+                except (OSError, ValueError, TypeError) as exc:
+                    raise RuntimeError('FIRST_INSTALL_CLAIM_UNAVAILABLE') from exc
+                if record != {'phase': 'claimed', 'generation': generation,
+                              'claim': first_install_claim}:
+                    raise RuntimeError('FIRST_INSTALL_CLAIM_UNAVAILABLE')
+            # Both ordinary AAA login and first-install redemption extinguish
+            # the entitlement, under the same lock as durable session issuance.
+            marker.unlink(missing_ok=True)
             token = secrets.token_urlsafe(32)
             self._refresh()
             now = int(time.time())
@@ -631,6 +735,7 @@ class SessionStore:
     def revoke_all(self) -> None:
         with self.lock, self._exclusive():
             self._sync_proof()
+            (self.root / FIRST_INSTALL_NAME).unlink(missing_ok=True)
             self.data = {}
             self._save()
 
@@ -718,6 +823,84 @@ class BootstrapAuthority:
             return self.sessions.issue(expected_generation=item[2])
         except RuntimeError:
             return None
+
+
+class FirstInstallGrant:
+    """One listener's first-install grant, with no on-disk bearer credential."""
+    def __init__(self, authority: BootstrapAuthority, claim: tuple[str, str], *,
+                 clock=time.monotonic):
+        self.authority = authority
+        self.claim, self.generation = claim
+        self.clock = clock
+        self.launch_deadline = clock() + FIRST_INSTALL_LAUNCH_AGE
+        self.nonce = secrets.token_urlsafe(32)
+        self.digest = None
+        self.deadline = 0.0
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def launch_signature(key: bytes, nonce: str) -> str:
+        return hmac.new(key, FIRST_INSTALL_PREFIX + nonce.encode('ascii'),
+                        hashlib.sha256).hexdigest()
+
+    def _cancel(self):
+        self.nonce = None
+        self.digest = None
+        self.authority.sessions.cancel_first_install(self.claim)
+
+    def launch_challenge(self) -> str | None:
+        with self.lock:
+            if self.nonce is None:
+                return None
+            if self.clock() >= self.launch_deadline:
+                self._cancel()
+                return None
+            return self.nonce
+
+    def activate(self, signature: str) -> str | None:
+        if not isinstance(signature, str) or not re.fullmatch('[0-9a-f]{64}', signature):
+            return None
+        with self.lock:
+            if self.nonce is None:
+                return None
+            if self.clock() >= self.launch_deadline:
+                self._cancel()
+                return None
+            if not hmac.compare_digest(signature, self.launch_signature(self.authority.key, self.nonce)):
+                return None
+            # Local launcher must prove possession of the already protected
+            # authority. This endpoint never returns a session cookie.
+            self.nonce = None
+            if not self.authority.sessions.first_install_current(self.claim, self.generation):
+                self._cancel()
+                return None
+            ticket = secrets.token_urlsafe(32)
+            self.digest = hashlib.sha256(ticket.encode('ascii')).digest()
+            self.deadline = self.clock() + FIRST_INSTALL_GRACE
+            return ticket
+
+    def redeem(self, ticket: str) -> str | None:
+        if not isinstance(ticket, str) or not re.fullmatch('[A-Za-z0-9_-]{32,128}', ticket):
+            return None
+        with self.lock:
+            if self.digest is None:
+                return None
+            if self.clock() >= self.deadline:
+                self._cancel()
+                return None
+            if not hmac.compare_digest(self.digest, hashlib.sha256(ticket.encode('ascii')).digest()):
+                return None
+            self.digest = None  # even failed issuance cannot be replayed
+            try:
+                return self.authority.sessions.issue(expected_generation=self.generation,
+                    first_install_claim=self.claim)
+            except (OSError, RuntimeError, ValueError):
+                self._cancel()
+                return None
+
+    def close(self):
+        with self.lock:
+            self._cancel()
 
 
 def generate_tls_certificate(root: Path, hostname: str = HOST) -> tuple[Path, Path, str]:
@@ -1015,7 +1198,7 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                     # Preserve presence even for invalid credentials, so the
                     # native local/network target checks cannot be bypassed.
                     names += ['Authorization', 'X-MCEL-SLH-Operation']
-                if route in ('/api/applications/wallet/org','/api/applications/wallet/portfolio'):
+                if route in ('/api/applications/wallet/org','/api/applications/wallet/portfolio','/api/applications/wallet/backend'):
                     names.append('X-MCEL-Wallet-Operation')
                 if route.startswith('/api/applications/browser/'):
                     names.append('X-MCEL-Browser-Operation')

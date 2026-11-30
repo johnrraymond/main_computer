@@ -92,6 +92,8 @@
   // Modern semantic hosts register their own root/title and preserve the
   // generic diagnostic contract, rather than pretending to be a legacy app.
   const semanticWidgets = new Map();
+  const mountTestWidgets = new WeakMap(), lightWidgets = new Map();
+  const mountTestsOnly = typeof window !== "undefined" && window.__mcelMountTestsOnly === true;
 
   // Generic temporal-instability monitor: preserve every confirmed offender, not
   // just the busiest subtree. Measurement clones and redundant mode writes are
@@ -497,6 +499,7 @@
   function derivedOkCount(report) {
     if (!report || typeof report !== "object") return 0;
 
+    if(report.mountSelfTestsOnly)return report.diagnosticEvidence?.mountSelfTests?.checks.filter(c=>c.status==="pass").length||0;
     let ok = 0;
     const measurements = report.measurements || {};
     const summary = report.summary || {};
@@ -534,7 +537,7 @@
     if (!findings.some((finding) => finding?.code === "collapsed-layout-owner")) ok += 1;
     if (!findings.some((finding) => finding?.code === "competing-editor-surface-visible")) ok += 1;
 
-    return ok;
+    return ok+(report.diagnosticEvidence?.mountSelfTests?.checks.filter(c=>c.status==="pass").length||0);
   }
 
   // The E/W counter is a session ledger, not a gauge of only active defects.
@@ -863,6 +866,13 @@
     return el;
   }
 
+  function mountTestFindings(snapshot) {
+    return (snapshot?.checks||[]).filter(c=>c.status==="fail").map(c=>({
+      severity:"error",code:"mcel-selftest-"+c.test,issueId:"mcel-selftest-"+c.test,
+      observationId:c.timestamp,observedAt:c.timestamp,
+      finding:c.appId+" "+c.phase+": "+c.failed.map(f=>f.law+" "+f.status+" ("+f.reason+")").join("; ")+
+        (c.diagnostics.length?"; "+c.diagnostics.join("; "):""),recommendedNextProbe:"MCEL presentation Law bindings"}));
+  }
   function diagnose(appId) {
     const global = typeof window !== "undefined" ? window : globalThis;
     if (semanticWidgets.has(appId)) {
@@ -870,6 +880,9 @@
       const findings = (evidence?.findings || []).map(item => ({
         ...item, finding: item.code + ": " + (item.evidence?.note || item.identity?.role || item.identity?.region || "rendered composition"),
         recommendedNextProbe: "layout-provenance"}));
+      const root=appRoot(getDocument(),appId);
+      const selfTests=global.McelMountSelfTests?.snapshot(root);
+      findings.push(...mountTestFindings(selfTests));
       if (!evidence) findings.push({severity:"warning",code:"diagnostic-collector-unavailable",
         finding:"MCEL semantic evidence collector not registered",recommendedNextProbe:"diagnostics-integration"});
       const warning = findings.filter(x=>x.severity==='warning').length;
@@ -877,7 +890,7 @@
       return {schema:"mcel-self-diagnosis-report-v2",appId,contractId:evidence?.contractId||appId,
         timestamp:evidence?.timestamp||new Date().toISOString(),route:evidence?.route||"",
         verdict:critical?'fail':warning?'warning':'pass',summary:{critical,warning,info:0},findings,
-        diagnosticEvidence:evidence||{status:"unavailable"},
+        diagnosticEvidence:{...(evidence||{status:"unavailable"}),...(selfTests?{mountSelfTests:selfTests}:{})},
         measurements:{diagnosticEvidence:{coverage:evidence?.coverage||{status:"unavailable"},
           layouts:evidence?.layoutDecisions?.length||0,findings:findings.length}}};
     }
@@ -1060,6 +1073,13 @@
       report = attachConformanceFallback(report);
     }
 
+    if(!semanticWidgets.has(appId)){
+      const snapshot=globalThis.McelMountSelfTests?.snapshot(appRoot(doc,appId));
+      if(snapshot){const findings=mountTestFindings(snapshot);
+        report={...report,findings:[...(report.findings||[]),...findings],
+          diagnosticEvidence:{...report.diagnosticEvidence,mountSelfTests:snapshot},
+          verdict:findings.length?"fail":report.verdict};}
+    }
     // E/W/G includes all confirmed runtime offenders, not only the largest.
     const instability = runtimeInstabilityFindings().filter((finding) =>
       normalizeIssueSeverity(finding.severity) !== "good" || report.verdict === "pass");
@@ -1158,6 +1178,77 @@
     return mount(appId);
   }
 
+  function publishMountSelfTests(root, snapshot) {
+    if(!root?.isConnected||!snapshot)return;
+    const entry=mountTestWidgets.get(root);
+    if(!entry)return; // post-mount registration will replay retained findings
+    const findings=mountTestFindings(snapshot);
+    if(entry.existing){
+      // Existing EWG owns its normal collection cadence. Merge the one small
+      // self-test result into its current report without running its audits.
+      const prior=entry.widget.__mcelDiagnosticsReport;
+      if(!prior)return;
+      const combined=[...(prior.findings||[]).filter(f=>!String(f.code).startsWith('mcel-selftest-')),...findings];
+      const priorFailed=prior.diagnosticEvidence?.mountSelfTests?.checks.some(c=>c.status==="fail");
+      const baseVerdict=priorFailed?(entry.baseVerdict??"pass"):prior.verdict;
+      // Never replace an independently unknown/failed report with a green self-test.
+      const report={...prior,findings:combined,diagnosticEvidence:{...prior.diagnosticEvidence,mountSelfTests:snapshot},
+        verdict:combined.some(f=>normalizeIssueSeverity(f.severity)==='error')?'fail':combined.some(f=>normalizeIssueSeverity(f.severity)==='warning')?'warning':baseVerdict};
+      entry.baseVerdict=baseVerdict;
+      const history=entry.widget.__mcelDiagnosticsIssueHistory||createIssueHistory();
+      updateIssueHistory(history,report,snapshot.checks[0]?.timestamp);
+      const counts=summarizeReport(report,history);
+      render(entry.widget,counts);entry.widget.__mcelDiagnosticsReport=report;
+      entry.widget.__mcelDiagnosticsCounts=counts;entry.widget.__mcelDiagnosticsIssueHistory=history;
+      return;
+    }
+    const report={schema:'mcel-self-diagnosis-report-v2',appId:snapshot.appId,contractId:snapshot.appId,
+      timestamp:snapshot.checks[0]?.timestamp,verdict:findings.length?'fail':'pass',findings,
+      mountSelfTestsOnly:true,diagnosticEvidence:{mountSelfTests:snapshot},measurements:{}};
+    // Replay changes (including failures before registration) only once.
+    for(const event of snapshot.history){
+      if(entry.seen.has(event.timestamp+'|'+event.status+'|'+event.test))continue;
+      entry.seen.add(event.timestamp+'|'+event.status+'|'+event.test);
+      if(entry.seen.size>48)entry.seen.delete(entry.seen.values().next().value);
+      updateIssueHistory(entry.history,{findings:mountTestFindings({checks:[event]}),timestamp:event.timestamp},event.timestamp);
+    }
+    updateIssueHistory(entry.history,report,report.timestamp);
+    entry.report=report;entry.counts=summarizeReport(report,entry.history);
+    render(entry.widget,entry.counts);
+    entry.widget.__mcelDiagnosticsReport=report;entry.widget.__mcelDiagnosticsCounts=entry.counts;
+    entry.widget.__mcelDiagnosticsIssueHistory=entry.history;
+  }
+  function mountSelfTests(appId,root){
+    if(!root?.isConnected)return null;
+    if(mountTestWidgets.has(root))return mountTestWidgets.get(root).widget;
+    const snapshot=globalThis.McelMountSelfTests?.snapshot(root);
+    if(!snapshot)return null;
+    const existing=root.querySelector('[data-mcel-diagnostics-counter]');
+    if(existing){mountTestWidgets.set(root,{widget:existing,existing:true});publishMountSelfTests(root,snapshot);return existing;}
+    const title=root.querySelector('[data-mcel-application-title]')||root.querySelector('h1');
+    if(!title)return null;
+    const widget=root.ownerDocument.createElement('button');widget.type='button';
+    widget.id='mcel-mount-selftest-ewg-'+appId;widget.className='mcel-diagnostics-counter';
+    widget.setAttribute('data-mcel-diagnostics-counter',appId);
+    widget.setAttribute('data-mcel-diagnostic-title-control','');
+    title.insertAdjacentElement('afterend',widget);
+    const entry={widget,history:createIssueHistory(),seen:new Set()};mountTestWidgets.set(root,entry);lightWidgets.set(appId,entry);
+    widget.addEventListener('click',async()=>{
+      const text=JSON.stringify(compactPayload(entry.report,entry.counts,entry.history),null,2);
+      let copied=false;try{copied=await copyText(text,root.ownerDocument);}catch(_){}
+      if(!copied)console.log(text);flashCopied(widget,copied);
+    });
+    publishMountSelfTests(root,snapshot);return widget;
+  }
+
+  function releaseMountSelfTests(root){
+    const entry=mountTestWidgets.get(root);if(!entry)return;
+    mountTestWidgets.delete(root);
+    if(!entry.existing){
+      lightWidgets.delete(entry.widget.getAttribute('data-mcel-diagnostics-counter'));
+      entry.widget.remove();
+    }
+  }
   function mountAll(options = {}) {
     return Object.keys(APP_WIDGETS)
       .map((appId) => mount(appId, options))
@@ -1165,6 +1256,9 @@
   }
 
   function getStatus(appId = DEFAULT_APP_ID) {
+    const light=lightWidgets.get(appId);
+    if(light?.widget.isConnected)return {counts:light.counts,report:light.report,history:light.history};
+    if(light)lightWidgets.delete(appId);
     const doc = getDocument();
     const config = appConfig(appId);
     const widget = doc?.querySelector(config.placeholder) || null;
@@ -1184,7 +1278,10 @@
     mount,
     mountAll,
     mountSemantic,
+    mountSelfTests,publishMountSelfTests,releaseMountSelfTests,
     refresh(appId = DEFAULT_APP_ID) {
+      const light=lightWidgets.get(appId);
+      if(light?.widget.isConnected)return {counts:light.counts,report:light.report,history:light.history};
       const doc = getDocument();
       const widget = ensureWidget(doc, appId);
       return widget ? update(widget, {appId, skipHidden: false}) : null;
@@ -1233,6 +1330,7 @@
   }
 
   const doc = getDocument();
+  if (mountTestsOnly) return; // no general-purpose collector/observer/interval
   if (doc?.readyState === "loading") {
     doc.addEventListener("DOMContentLoaded", boot, {once: true});
   } else {

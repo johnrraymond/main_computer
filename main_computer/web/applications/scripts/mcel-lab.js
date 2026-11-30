@@ -69,7 +69,7 @@
     // semantic bindings. Navigation completion does not imply runtime readiness.
     const mcelSemanticPreviewApps = Object.freeze({
       calculator: Object.freeze({label: "Calculator", route: "/applications/calculator",
-        rootId: "mcel-expanded-root", irId: "mcel-expanded-ir", appId: "semantic-calculator-expanded"}),
+        rootId: "mcel-expanded-root", irId: "mcel-expanded-ir", appId: "calculator"}),
       "file-manager": Object.freeze({label: "File Manager", route: "/applications/file-explorer",
         rootId: "mcel-workbench", irId: "mcel-workbench-ir", appId: "semantic-file-manager"}),
       "task-manager": Object.freeze({label: "Task Manager", route: "/applications/task-manager",
@@ -21533,7 +21533,6 @@ ${window.McelSemanticFormPresentationLaw?.legacyCss?.() || ""}</style>
     function mcelCanonicalAppAdapter(specimen = selectedMcelCanonicalAppSpecimen()) {
       if (specimen?.app === "git-tools") return window.GitToolsMcel || null;
       if (specimen?.app === "task-manager") return window.TaskManagerMcel || null;
-      if (specimen?.app === "terminal") return window.TerminalMcel || null;
       const planner = window.McelSpecimenPlanner || null;
       const plan = mcelCanonicalAppPlannerPlan(specimen);
       return planner?.createGenericAdapter?.(plan) || null;

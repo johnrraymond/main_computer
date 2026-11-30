@@ -15,7 +15,6 @@ function bindApplicationShellControls() {
       resumeGameSurface.addEventListener("click", initWebgl);
     }
     window.addEventListener("resize", () => {
-      fitXterm();
       layoutDesktopIcons(currentApp);
       if (widgetEditorChromeReady) scheduleWidgetEditorHandleRefresh({delay: 60});
     });

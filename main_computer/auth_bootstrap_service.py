@@ -42,7 +42,7 @@ def _port(name: str, fallback: int) -> int:
     return value
 
 
-def preflight(*, state: Path) -> tuple[Path, Path, Path]:
+def preflight(*, state: Path, arm_first_install: bool = False) -> tuple[Path, Path, Path]:
     """Idempotent provisioning; never regenerate an existing key or session."""
     started = time.perf_counter()
     previous = started
@@ -51,7 +51,7 @@ def preflight(*, state: Path) -> tuple[Path, Path, Path]:
         now = time.perf_counter()
         print(f'MC_AUTH_BOOTSTRAP timing {name}={(now-previous)*1000:.0f}ms total={(now-started)*1000:.0f}ms', flush=True)
         previous = now
-    proof = provision(state)
+    proof = provision(state, arm_first_install=True) if arm_first_install else provision(state)
     # Initial startup uses the same private-authority reissue rule as the live
     # HTTPS service. Revocation precedes recreation under the session lock.
     if not proof.is_file():
@@ -228,6 +228,8 @@ def serve(*, root: Path, state: Path, port: int, backend_port: int) -> None:
         raise ValueError('AUTH_AND_BACKEND_PORT_MUST_DIFFER')
     _proof, cert, key = preflight(state=state)
     authority = BootstrapAuthority(state)
+    # The unmanaged/rollback listener never receives first-install authority.
+    authority.sessions.cancel_first_install()
     with BootstrapServer(('127.0.0.1', port), authority, backend_port=backend_port,
                          cert=cert, key=key) as server:
         pid_file = root / PID_NAME
@@ -288,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
         if port == backend_port:
             raise ValueError('AUTH_AND_BACKEND_PORT_MUST_DIFFER')
         if opts.command == 'preflight':
-            proof, cert, _key = preflight(state=state)
+            proof, cert, _key = preflight(state=state,
+                arm_first_install=os.environ.get('MAIN_COMPUTER_HARDENED_CANDIDATE') == '1')
             print('MC_AUTH_BOOTSTRAP preflight PASS (persistent state preserved)', flush=True)
             print(f'MC_AUTH_BOOTSTRAP proof-file={proof}', flush=True)
             if not proof.is_file():

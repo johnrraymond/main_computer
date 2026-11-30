@@ -107,11 +107,11 @@
       "acceptanceContractId": "calculator.acceptance.full-semantic-runtime",
       "runner": "pytest",
       "selectors": [
-        "tests/test_mcel_calculator_completion_contracts.py::test_full_semantic_runtime_declares_all_governed_lanes_and_observable_state",
-        "tests/test_mcel_calculator_governed_ui_authority.py",
-        "tests/test_mcel_calculator_ai_tool.py::test_model_issued_action_round_trips_through_actual_ai_tool_dispatcher"
+        "tests/test_mcel_calculator_expanded.py",
+        "tests/test_mcel_calculator_functional_parity_frob.py",
+        "tests/test_mcel_calculator_ai_tool.py"
       ],
-      "notes": "Canonical DSL/IR, all eleven runtime intents, actual mounted adapter with fail-closed UI, and headless deterministic AI tool dispatch. Full browser parity is independently rechecked by the host-bound Phase One proof."
+      "notes": "Canonical paired source, 23 isolated functional witnesses and headless deterministic AI dispatch. Live provider proof is separate."
     },
     {
       "id": "calculator.binding.acceptance.layout-inference",
@@ -119,11 +119,11 @@
       "acceptanceContractId": "calculator.acceptance.layout-inference",
       "runner": "pytest",
       "selectors": [
-        "tests/test_mcel_calculator_completion_contracts.py::test_layout_semantics_cover_lab_surface_and_explicit_controls",
-        "tests/test_mcel_calculator_completion_contracts.py::test_mcel_lab_calculator_classifies_keypad_canvas_and_helper_boundaries",
+        "tests/test_mcel_calculator_semantic_color_migration.py",
+        "tests/test_mcel_calculator_expert_presentation.py",
         "tests/test_mcel_semantic_layout_inference.py"
       ],
-      "notes": "Execute MCEL Lab classification rules, generic semantic layout inference, wide/narrow mode adaptation, and observed Chromium geometry."
+      "notes": "Canonical semantic layout, browser geometry and generic layout inference."
     },
     {
       "id": "calculator.binding.acceptance.no-hidden-mutation",
@@ -131,9 +131,11 @@
       "acceptanceContractId": "calculator.acceptance.no-hidden-mutation",
       "runner": "pytest",
       "selectors": [
-        "tests/test_mcel_calculator_acceptance.py"
+        "tests/test_mcel_calculator_acceptance.py",
+        "tests/test_mcel_calculator_expanded.py::test_forged_capabilities_and_html_metadata_denied",
+        "tests/test_mcel_calculator_semantic_parity_migration.py::test_retired_result_question_port_refuses_legacy_and_forged_requests"
       ],
-      "notes": "Covers local arithmetic/graph boundaries, explicit model and Mathics routes, and absence of file, Git, revision, checkpoint, or terminal mutation paths."
+      "notes": "Read-only computation, explicit service boundaries and refusal of forged authority."
     },
     {
       "id": "website-builder.binding.acceptance.website-project-model",
@@ -194,6 +196,17 @@
         "tests/test_mcel_lab_semantic_adapter.py"
       ],
       "notes": "Covers the registered MCEL Lab domain adapter, executable blueprint/aspect/preview/inspection/annotation/validation/export intents, self-hosting mutation prohibition, receipts, recovery coverage, and truth-consumer boundaries."
+    },
+    {
+      "id": "terminal.binding.acceptance.composed-surface",
+      "appId": "terminal",
+      "acceptanceContractId": "terminal.acceptance.composed-surface",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_terminal_surface.py",
+        "tests/test_viewport_terminal_routes.py"
+      ],
+      "notes": "Isolated shared surface and route boundary; live Windows lifecycle acceptance remains separate."
     }
   ]
 }

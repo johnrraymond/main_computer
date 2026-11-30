@@ -99,11 +99,15 @@ def _json_request(conn, method, path, body=None, token=''):
     reply = conn.getresponse()
     data = reply.read(_MAX_BODY+1)
     if len(data) > _MAX_BODY or not reply.getheader('Content-Type','').startswith('application/json'):
-        raise NetworkConnectionError('NETWORK_RESPONSE_INVALID', 502)
+        error=NetworkConnectionError('NETWORK_RESPONSE_INVALID', 502)
+        error.upstream_status=reply.status
+        raise error
     try:
         value = json.loads(data)
     except (UnicodeError, ValueError) as exc:
-        raise NetworkConnectionError('NETWORK_RESPONSE_INVALID', 502) from exc
+        error=NetworkConnectionError('NETWORK_RESPONSE_INVALID', 502)
+        error.upstream_status=reply.status
+        raise error from exc
     if not isinstance(value, dict):
         raise NetworkConnectionError('NETWORK_RESPONSE_INVALID', 502)
     if reply.status not in (200,201):

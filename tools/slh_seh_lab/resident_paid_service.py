@@ -18,6 +18,19 @@ from tools import mcel_worker_employment_acceptance as r03
 from tools.slh_seh_lab import resident_restart as restart
 
 
+class DeterministicClaimProvider:
+    """Acceptance-only provider, never advertised as an installed AI model."""
+    def __init__(self, model, prompt, expected):
+        self.model, self.prompt, self.expected = model, prompt, expected
+
+    def chat(self, messages):
+        from main_computer.models import ChatResponse
+        r03.require(len(messages) == 1 and messages[0].role == 'user'
+                    and messages[0].content == self.prompt, 'UNEXPECTED_TEST_PAYLOAD')
+        return ChatResponse(content=self.expected, provider='r03c-deterministic-test',
+                            model=self.model, metadata={'ai_inference_performed': False})
+
+
 def snapshot(client, token, state):
     status = client.request('GET', '/v1/org/admin/marketplace/status', token)
     automatic = status['automatic']
@@ -217,7 +230,6 @@ def exercise(args, report, profile, hub, uri):
     from main_computer.captain_cli import resolve_captain_wallet
     from main_computer.hub_cli_live_session import issue_cli_multisession_authorization
     from main_computer.hub_credit_indexer import wallet_account_id
-    from main_computer.providers.ollama import OllamaProvider
     from tools.slh_seh_lab.dual_employment import relay_observation
 
     r03.require(args.network == 'mainnet' and args.authorize_paid_work,
@@ -235,11 +247,15 @@ def exercise(args, report, profile, hub, uri):
     requester = req_auth = auth = baseline = worker = adapter = temporary = None
     enrollment_attempted = False
     hub_client = r03.reader(profile.hub_url)
-    n = 11 + secrets.randbelow(80)
-    prompt = f'Calculate {n} + 17. Reply with only the decimal integer, no punctuation.'
-    executor = r03.RunExecutor(rid, args.model, cap, prompt, str(n + 17),
-        OllamaProvider(model=args.model, base_url='http://127.0.0.1:11434',
-                       timeout_s=args.model_timeout, think=False, fallback=False))
+    model = 'r03c-claim-fixture-' + report['run_id']
+    prompt = 'R03C deterministic earnings acceptance: ' + rid
+    expected = 'r03c-verified:' + rid
+    report['execution_mode'] = 'deterministic_test_executor'
+    report['test_model'] = model
+    for name in ('local_model_available','actual_model_result'):
+        report['checks'][name] = {'status':'NOT_RUN','reason':'DETERMINISTIC_EARNINGS_TEST_NO_AI_INFERENCE'}
+    executor = r03.RunExecutor(rid, model, cap, prompt, expected,
+        DeterministicClaimProvider(model, prompt, expected), deterministic=True)
     session = local.login(device_id=did); token = session['access_token']
     try:
         def org_ready():
@@ -323,7 +339,7 @@ def exercise(args, report, profile, hub, uri):
             nonlocal adapter, worker
             temporary.assert_active(temporary.status())
             adapter = SEHLocalClientAdapter(uri)  # deliberately primary, no lab channel or new tunnel
-            market = {'rings':['ring-2'],'capabilities':['chat.completions',cap],'models':[args.model],
+            market = {'rings':['ring-2'],'capabilities':['chat.completions',cap],'models':[model],
                       'price':{'amount':r03.PRICE,'unit':'compute_credit'},'max_concurrency':1}
             worker = ManagedSLHWorkerClient(device_id=device,
                 identity_dir=r03.ROOT/'runtime'/'state'/'r03-employment'/report['run_id']/'worker',
@@ -344,7 +360,7 @@ def exercise(args, report, profile, hub, uri):
         r03.require(public_slot(status(),device,account)=={k:v for k,v in report['checks']['public_marketplace_registration'].items() if k!='status'},
                     'RESIDENT_SLOT_CHANGED_BEFORE_SUBMIT','BLOCKED')
         payload = {'request_id':rid,'multisession_authorization':{'kind':'multisession_key','multisession_key_id':req_auth['multisession_key_id']},
-                   'work':{'model':args.model,'ring':'ring-2','capabilities':['chat.completions',cap],
+                   'work':{'model':model,'ring':'ring-2','capabilities':['chat.completions',cap],
                            'messages':[{'role':'user','content':prompt}], 'max_price':{'amount':r03.PRICE,'unit':'compute_credit'}}}
         accepted = None; owner = None; sid = path = None
         started_bytes = adapter.bytes_forwarded
@@ -379,11 +395,12 @@ def exercise(args, report, profile, hub, uri):
                 report['failed_job_accounting']={'before':before,'after':after,'status':'PASS' if before==after and terminal.get('payout',{}).get('hold_status')=='released' else 'UNVERIFIED'}
                 raise r03.GateError('PAID_EXECUTION_FAILED')
             response=terminal.get('worker_result',{}).get('result',{}).get('response',{})
-            r03.require(executor.calls==1 and executor.observed=={'request_id':rid,'session_id':sid,'model':args.model,'content':executor.expected}
-                        and response.get('model')==args.model and str(response.get('content','')).strip()==executor.expected
+            r03.require(executor.calls==1 and executor.observed=={'request_id':rid,'session_id':sid,'model':model,'content':executor.expected}
+                        and response.get('model')==model and str(response.get('content','')).strip()==executor.expected
+                        and response.get('provider')=='r03c-deterministic-test'
                         and adapter.bytes_forwarded>started_bytes,'WORKER_RESULT_CORRELATION_FAILED')
-            return {'model':args.model,'inference_calls':1,'result_verified':True}
-        r03.needed(report,'actual_model_result',result_check)
+            return {'test_model':model,'test_execution_calls':1,'result_verified':True,'ai_inference_performed':False}
+        r03.needed(report,'deterministic_paid_result',result_check)
         after = None
         def accounting():
             nonlocal after

@@ -14,7 +14,7 @@ import re
 import subprocess
 import uuid
 
-from . import native_execution as native
+from . import native_execution as native, cbmc_container
 from .deployment import stage_seh, audit_namespace
 from .production_policy import compile_candidate, check_context
 from .proof_gate import _run_verdict, version_ready, verdict, outcome, without_launcher_warning
@@ -62,7 +62,9 @@ def need(condition, detail):
 
 
 def write_json(path, data):
-    path.write_text(json.dumps(data,sort_keys=True,indent=2)+'\n',encoding='utf-8')
+    temporary=path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(data,sort_keys=True,indent=2)+'\n',encoding='utf-8')
+    temporary.replace(path)
 
 
 def evidence_file(folder, name):
@@ -149,9 +151,9 @@ printf 'SEH_LEDGER_LEAN_VERIFIED\n'
 def lean_check(path,args):
     try:
         if args.wsl:
-            result=native._wsl(LEAN_SCRIPT,args.lean,source=path.read_bytes(),timeout=args.timeout)
+            result=native._wsl(LEAN_SCRIPT,args.lean,source=path.read_bytes(),timeout=min(args.timeout,300))
         else:
-            raw=subprocess.run(['sh','-c',LEAN_SCRIPT,'seh-ledger',args.lean],input=path.read_bytes(),capture_output=True,timeout=args.timeout,check=False)
+            raw=subprocess.run(['sh','-c',LEAN_SCRIPT,'seh-ledger',args.lean],input=path.read_bytes(),capture_output=True,timeout=min(args.timeout,300),check=False)
             result=subprocess.CompletedProcess(raw.args,raw.returncode,native._decode(raw.stdout),native._decode(raw.stderr))
         output=without_launcher_warning(result.stdout,wsl=args.wsl)
         error=without_launcher_warning(result.stderr,wsl=args.wsl)
@@ -164,9 +166,12 @@ def lean_check(path,args):
                and 'SEH_LEAN_VERSION=Lean (version 4.34.0,' in output
                and not re.search(r'\b(?:sorryAx|sorry|warning|error)\b',output,re.I)
                and ((len(axioms)==1 and axiom_names<= {'propext','Classical.choice','Quot.sound'}) or (not axioms and axiom_free)))
-        return {'status':'KERNEL_VERIFIED_ABSTRACT_LEDGER' if valid else 'FAILED_OR_UNAVAILABLE',**outcome(result),'axioms':sorted(axiom_names)}
-    except (OSError,subprocess.TimeoutExpired) as exc:
-        return {'status':'FAILED_OR_UNAVAILABLE','error':str(exc)}
+        infrastructure = 'Wsl/Service/' in output or 'Wsl/Service/' in error
+        return {'status':'KERNEL_VERIFIED_ABSTRACT_LEDGER' if valid else ('INFRASTRUCTURE_FAILURE' if infrastructure else 'FAILED_OR_UNAVAILABLE'),**outcome(result),'axioms':sorted(axiom_names)}
+    except subprocess.TimeoutExpired as exc:
+        return {'status':'TIMEOUT','error':str(exc)}
+    except OSError as exc:
+        return {'status':'INFRASTRUCTURE_FAILURE','error':str(exc)}
 
 
 def verify(root, previous, folder, args):
@@ -176,7 +181,7 @@ def verify(root, previous, folder, args):
             'obligations':{key:{'status':'NOT_ESTABLISHED','reason':value} for key,value in OPEN.items()},'evidence':{}}
     ev=report['evidence']
     def mark(key,value):
-        ev[key]=value;print('SEH_VERIFY',key,value['status'],flush=True)
+        ev[key]=value;write_json(folder/'report.json',report);print('SEH_VERIFY',key,value['status'],flush=True)
     try:
         print('SEH_VERIFY RECONSTRUCT_SOURCE BEGIN',flush=True)
         with stage_seh(root) as (stage,manifest,check):
@@ -187,14 +192,43 @@ def verify(root, previous, folder, args):
             mark('RETAINED_BUILD_PROVENANCE',{'status':'VERIFIED_HASH_LINKAGE_ONLY',**artifact})
             ledger=generate(folder/'candidate',folder/'ledger')
             report['ledger']=ledger
-            mark('LEDGER_ARITHMETIC',lean_check(folder/'ledger'/'Ledger.lean',args))
-            mark('CONCRETE_C_LEDGER',cbmc_check(folder/'ledger'/'ledger_harness.c',folder/'ledger',args))
+            # Cheap readiness probes first. An unresponsive host is not a failed theorem.
             pre=native.preflight(args.bend,wsl=args.wsl)
-            if version_ready(pre,wsl=args.wsl):
-                checked=_run_verdict(folder/'candidate'/'PROOF.bend',args.bend,args.wsl,args.timeout)
-                mark('POLICY_KERNEL',{'status':verdict(checked,wsl=args.wsl),**outcome(checked),'laws':record['proof_laws']})
-            else:mark('POLICY_KERNEL',{'status':'UNAVAILABLE','detail':pre.detail})
-            mark('NATIVE_ARTIFACT_CORRESPONDENCE',image_identity(artifact['image_id'],artifact['binary_sha256'],folder,args))
+            ready=version_ready(pre,wsl=args.wsl)
+            mark('BEND_PREFLIGHT',{'status':'READY' if ready else 'INFRASTRUCTURE_FAILURE','detail':pre.detail})
+            try:
+                probe=cbmc_container.call(args.docker,'info','--format','{{.ServerVersion}}',timeout=30)
+                docker_ready=probe.returncode==0 and bool(probe.stdout.strip())
+                mark('DOCKER_PREFLIGHT',{'status':'READY' if docker_ready else 'INFRASTRUCTURE_FAILURE',**outcome(probe)})
+            except (OSError,subprocess.SubprocessError) as exc:
+                docker_ready=False
+                mark('DOCKER_PREFLIGHT',{'status':'INFRASTRUCTURE_FAILURE','error':str(exc)})
+            if ready and docker_ready:
+                mark('LEDGER_ARITHMETIC',lean_check(folder/'ledger'/'Ledger.lean',args))
+                try:
+                    checked=_run_verdict(folder/'candidate'/'PROOF.bend',args.bend,args.wsl,min(args.timeout,300))
+                    mark('POLICY_KERNEL',{'status':verdict(checked,wsl=args.wsl),**outcome(checked),'laws':record['proof_laws']})
+                except (OSError,subprocess.SubprocessError) as exc:
+                    mark('POLICY_KERNEL',{'status':'INFRASTRUCTURE_FAILURE','error':str(exc)})
+                mark('NATIVE_ARTIFACT_CORRESPONDENCE',image_identity(artifact['image_id'],artifact['binary_sha256'],folder,args))
+                # The local C checks consume regenerated, source-pinned C, not
+                # the historical Docker image or its binary. A missing or
+                # mismatched image must still fail artifact certification, but
+                # must not suppress independent source-level proof evidence.
+                # Retain the cheap proof/readiness guards before expensive CBMC.
+                prerequisites={'LEDGER_ARITHMETIC':'KERNEL_VERIFIED_ABSTRACT_LEDGER','POLICY_KERNEL':'KERNEL_VERIFIED'}
+                blocked=[k for k,status in prerequisites.items() if ev[k]['status']!=status]
+                if getattr(args,'skip_cbmc',False):
+                    mark('CONCRETE_C_LEDGER',{'status':'NOT_RUN_BY_REQUEST'})
+                elif blocked:
+                    mark('CONCRETE_C_LEDGER',{'status':'NOT_RUN_PREREQUISITE_FAILED','blocked_by':blocked})
+                else:
+                    mark('CONCRETE_C_LEDGER',cbmc_check(folder/'ledger'/'ledger_harness.c',folder/'ledger',args))
+                    if ev['CONCRETE_C_LEDGER']['status']=='VERIFIED_CUTPOINTS_REVIEWED_COMPOSITION':
+                        report['obligations']['LEDGER_C_REFINEMENT']['reason']='All local C cutpoint obligations verified; reviewed projection and induction/composition rule not independently kernel-checked. Caller serialization and ownership remain open.'
+            else:
+                for key in ('LEDGER_ARITHMETIC','POLICY_KERNEL','NATIVE_ARTIFACT_CORRESPONDENCE','CONCRETE_C_LEDGER'):
+                    mark(key,{'status':'NOT_RUN_INFRASTRUCTURE_UNAVAILABLE'})
             # The proof input and exact original source must remain stable
             # throughout external checker and Docker interactions.
             check();require_pins(root,SOURCE_PINS);check_context(folder/'candidate',record)
@@ -221,8 +255,13 @@ def main(argv=None):
     parser.add_argument('--project-root',type=Path,default=ROOT)
     parser.add_argument('--wsl',action='store_true');parser.add_argument('--bend',default='bend');parser.add_argument('--lean',default='auto')
     parser.add_argument('--docker',default='docker');parser.add_argument('--cbmc',default='auto',help='auto uses installed pinned Docker image; other values explicitly select a local checker');parser.add_argument('--timeout',type=int,default=3600)
+    parser.add_argument('--skip-cbmc',action='store_true',help='only check source, Lean, Bend and native artifact identity')
+    parser.add_argument('--cbmc-memory-mb',type=int,default=4096)
+    parser.add_argument('--cbmc-cpus',type=float,default=2.0)
+    parser.add_argument('--cbmc-timeout',type=int,default=300,help='maximum seconds per local ledger obligation')
     args=parser.parse_args(argv)
-    if args.timeout<1:parser.error('--timeout must be positive')
+    if args.timeout<1 or args.cbmc_timeout<1:parser.error('timeouts must be positive')
+    if args.cbmc_memory_mb<256 or not 0.1<=args.cbmc_cpus<=64:parser.error('invalid CBMC resource limits')
     root=args.project_root.resolve()
     folder=root/'runtime'/'reports'/'python3_to_bend2_service_verification'/uuid.uuid4().hex[:16]
     result=verify(root,args.build_report,folder,args)

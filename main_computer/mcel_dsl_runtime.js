@@ -789,7 +789,7 @@ function createDsl(metadata, source) {
     const operation = authority.operations.get(selected.binding);
     assert(operation, "MCEL_DSL_CAPABILITY_OPERATION_UNKNOWN", `Unknown capability operation '${selected.binding}'.`);
     assert(options && typeof options === "object" && !Array.isArray(options) &&
-      Object.keys(options).every(key => ["operation", "inputs", "arguments", "reads", "resultTo", "outcomes", "confirmationRequired"].includes(key)),
+      Object.keys(options).every(key => ["operation", "inputs", "arguments", "optionalArguments", "reads", "resultTo", "outcomes", "confirmationRequired"].includes(key)),
       "MCEL_DSL_CAPABILITY_REQUEST_OPTION_UNKNOWN", "Unsupported capability request option.");
     assert(options.confirmationRequired === undefined || typeof options.confirmationRequired === "boolean",
       "MCEL_DSL_CONFIRMATION_REQUIRED_INVALID", "Explicit confirmation policy must be boolean.");
@@ -799,11 +799,14 @@ function createDsl(metadata, source) {
       inputs.push({id: semanticId("input", `${name}.${fieldName}`), kind: "intent-input", sourceName: fieldName,
         schema: fieldSchema.toJSON()});
     }
+    const optionalArguments = options.optionalArguments || [];
+    assert(Array.isArray(optionalArguments) && optionalArguments.every(key => typeof key === "string" && Object.hasOwn(options.arguments || {}, key)) && new Set(optionalArguments).size === optionalArguments.length,
+      "MCEL_DSL_OPTIONAL_ARGUMENT_INVALID", "Optional arguments must name distinct bound arguments.");
     const requestArguments = [];
     for (const [key, value] of Object.entries(options.arguments || {})) {
       assert(value instanceof StateHandle && stateById.get(value.id) === value,
         "MCEL_DSL_CAPABILITY_ARGUMENT_INVALID", "Bound arguments require declared state handles.");
-      requestArguments.push({name: key, state: ref(value)});
+      requestArguments.push({name: key, state: ref(value), ...(optionalArguments.includes(key) ? {allowEmpty:true} : {})});
     }
     const supplied = new Set([...Object.keys(options.inputs || {}), ...requestArguments.map(x => x.name)]);
     assert(supplied.size === Object.keys(operation.inputs).length &&

@@ -87,7 +87,7 @@ def test_file_hierarchy_uses_scoped_adapter_and_never_mutates() -> None:
 def test_task_manager_reuses_host_guarded_operations_and_existing_auto_refresh() -> None:
     bridge = (SCRIPTS / "mcel-task-manager-notebook-bridge.js").read_text(encoding="utf-8")
     task = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
-    host = (SCRIPTS / "terminal.js").read_text(encoding="utf-8")
+    host = (SCRIPTS / "task-manager-operations.js").read_text(encoding="utf-8")
     assert "installOperationsPanel" in bridge
     assert "global.runTaskAction(action" in bridge
     assert 'observed.has(pid)' in bridge

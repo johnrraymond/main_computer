@@ -835,7 +835,7 @@ def _paired_calculator_oracle(browser, markup, width):
                 if tab.is_visible():tab.click(timeout=5000)
                 else:page.locator('select[data-intent="intent:switch-mode"]').select_option(mode)
                 page.wait_for_function('(m)=>window.__mcelExpanded.app.readState("state:mode")===m',arg=mode)
-            source_ids=['interface-region:semantic-calculator-expanded.'+rid for pair in pairs for rid in pair]
+            source_ids=['interface-region:calculator.'+rid for pair in pairs for rid in pair]
             measured=page.evaluate('''(args)=>{
               const {mode,pairs,expectedIds}=args;
               const rect=el=>{if(!el)return null;const r=el.getBoundingClientRect();
@@ -843,7 +843,7 @@ def _paired_calculator_oracle(browser, markup, width):
               const visible=el=>!!el && !el.hidden && el.getClientRects().length>0;
               const all=[...document.querySelectorAll('[data-mcel-region]')];
               const active=all.filter(el=>el.getAttribute('data-mcel-region')!==
-                'interface-region:semantic-calculator-expanded.application' &&
+                'interface-region:calculator.application' &&
                 ['input','results','assistance'].includes(el.getAttribute('data-mcel-purpose')) && visible(el));
               const zone=document.querySelector('[data-mcel-workspace-layout]');
               const errors=window.__pairedErrors||[];

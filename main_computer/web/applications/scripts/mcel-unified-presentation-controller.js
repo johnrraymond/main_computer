@@ -12,6 +12,7 @@
   const schema = "mcel.unified-presentation-controller.v1";
   const owners = new WeakMap();
   const operationalColors = new WeakMap();
+  const colorAttempts = new WeakMap();
   const properties = Object.freeze(["theme", "form", "chrome"]);
   const laws = Object.freeze({
     theme: "McelSemanticColorPresentation",
@@ -59,6 +60,7 @@
     const next = {...previous, profiles:Object.freeze({...previous.profiles,chrome}),
       steps:Object.freeze({...previous.steps,chrome:"applied"})};
     appliedOperational.set(root,next);
+    try {global.McelMountSelfTests?.updateMarker(root,"chrome","data-mcel-semantic-chrome");}catch(_){}
     if (global.__mcelPresentationReport === previous) global.__mcelPresentationReport = next;
   }
   function applyChromePreference(chrome) {
@@ -209,6 +211,8 @@
     // The operational runtime explicitly owns its unmount timing. A second
     // release call is safe and cannot unmount another application's root.
     global.McelSemanticIconCore?.release?.(root);
+    global.McelMountSelfTests?.release(root);
+    colorAttempts.delete(root);
     releaseOperationalColor(root);
     global.McelSemanticChromePresentationLaw?.clear?.(root);
     appliedOperational.delete(root);
@@ -230,8 +234,8 @@
     const previous = operationalColors.get(root);
     if (previous) return previous;
     const law = global.McelSemanticColorPresentation;
-    if (!law?.mount) return refused("color-law-unavailable");
-    const result = law.mount(input);
+    const result = law?.mount ? law.mount(input) : refused("color-law-unavailable");
+    colorAttempts.set(root,result);
     if (result?.status === "applied") operationalColors.set(root, result);
     return result;
   }
@@ -244,7 +248,9 @@
   }
 
   function refreshOperationalColor(root, changes) {
-    return operationalColors.get(root)?.refresh?.(changes) || null;
+    const result=operationalColors.get(root)?.refresh?.(changes) || null;
+    try {global.McelMountSelfTests?.refresh(root,"theme",result);}catch(_){}
+    return result;
   }
   function operationalColorReport(root) {
     return operationalColors.get(root)?.report?.() || null;
@@ -263,16 +269,26 @@
     const policy = prepare({root,appId,profiles:effectiveProfiles,rolloutEnabled:true,surface:"deployed"});
     if (policy.status !== "prepared-no-op") return policy;
     const canonicalBridge = global.McelSemanticPresentationBridge;
+    let observation=null;
     const bridge = canonicalBridge && Object.freeze({
-      observeRuntimePresentationTargets:input => canonicalBridge.observeRuntimePresentationTargets({...input,composition})
+      observeRuntimePresentationTargets:input => {
+        const observed=canonicalBridge.observeRuntimePresentationTargets({...input,composition});
+        observation=observed;return observed;
+      }
     });
     const styleLaw = global.McelLabStyleLaw;
     const statuses = {};
-    const color = operationalColorReport(root);
+    const color = operationalColorReport(root) || colorAttempts.get(root);
     statuses.theme = color?.status === "applied" ? "applied" : "refused";
+    if(statuses.theme!=="applied")statuses.themeReason=color?.reason || global.__mcelPresentationDiagnostic?.reason || "Theme did not mount";
+    const finish=report=>{
+      appliedOperational.set(root,report);
+      try {global.McelMountSelfTests?.record(root,appId,report,observation?.targets||[]);}catch(_){}
+      return report;
+    };
     if (!bridge || !styleLaw) {
       statuses.form = "refused"; statuses.chrome = "refused";
-      return {schema,status:"partial",profiles:effectiveProfiles,steps:statuses,reason:"presentation-laws-unavailable"};
+      return finish({schema,status:"partial",profiles:effectiveProfiles,steps:statuses,reason:"presentation-laws-unavailable"});
     }
     try {
       const result=global.McelSemanticFormPresentationLaw?.apply({
@@ -293,13 +309,14 @@
       icons=global.McelSemanticIconCore?.mount?.({root,ir,bridge,profiles:effectiveProfiles,readState}) || icons;
     } catch(error) {icons={status:"unavailable",reason:String(error)};}
     const status = properties.every(name => statuses[name] === "applied") ? "applied" : "partial";
-    const report={schema,status,profiles:Object.freeze({...effectiveProfiles}),steps:Object.freeze(statuses),appId,iconCore:icons};
-    appliedOperational.set(root,report);
+    const report={schema,status,profiles:Object.freeze({...effectiveProfiles}),steps:Object.freeze(statuses),appId,iconCore:icons,
+      ...(status!=="applied"?{diagnostics:[...new Set([...(observation?.diagnostics||[]),
+        ...(color?.details||[]).map(x=>`${x.id||"Theme"}: ${x.reason||"unresolved"}`)])]}:{})};
     if (statuses.chrome === "applied") {
       chromeContexts.set(root,{ir,bridge,profiles:{...profiles}});
       activeChromeRoots.add(root);
     }
-    return report;
+    return finish(report);
   }
   function operationalReport(root) {return appliedOperational.get(root)||null;}
   // A region-only semantic host (e.g. the canonical notebook) uses the same

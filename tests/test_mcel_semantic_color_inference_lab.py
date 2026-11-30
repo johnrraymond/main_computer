@@ -36,7 +36,7 @@ def test_calculator_semantic_ir_requires_no_authored_color_contract():
     assert len(surface["interfaceIntent"]["regions"]) == 13
     assert all("color" not in record for record in
                [*surface["nodes"], *surface["interfaceIntent"]["regions"]])
-    assert "data-mcel-color-" not in (ROOT / "tools/fixtures/mcel_calculator_expanded/application.html").read_text()
+    assert "data-mcel-color-" not in (ROOT / "mcel_apps/calculator/application.html").read_text()
     runtime = (SCRIPTS / "mcel-semantic-operational-runtime.js").read_text()
     law = (SCRIPTS / "mcel-semantic-color-presentation.js").read_text()
     assert "n.color?.role" not in runtime

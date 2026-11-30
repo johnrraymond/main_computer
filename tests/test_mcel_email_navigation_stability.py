@@ -114,7 +114,8 @@ def test_independent_native_selection_and_folder_memory(page):
     page.wait_for_function("window.testMail.calls.some(x=>x.action==='list'&&x.account==='alpha'&&x.folder==='sent')")
     page.locator('[data-select-key="account:beta"]').click();assert_selected_pair(page,beta,bi);wait_view(page,'mail')
     page.locator('[data-select-key="account:alpha"]').click();assert_selected_pair(page,alpha,af);wait_view(page,'mail')
-    assert page.evaluate("window.testMail.calls.filter(x=>x.action==='list').at(-1).folder")=='sent'
+    # The cached folder can be projected before its asynchronous refresh starts.
+    page.wait_for_function("()=>{const q=window.testMail.calls.filter(x=>x.action==='list').at(-1);return q?.account==='alpha'&&q?.folder==='sent';}")
     # Refresh and an inventory reorder must not change either selection.
     page.get_by_role('button',name='Refresh',exact=True).click()
     page.wait_for_function("document.getElementById('mcel-workbench-status').textContent==='Connected to email service'")

@@ -188,7 +188,7 @@ def _calculator_profile() -> AppAuthoringProfile:
 def get_app_authoring_profile(app_id: str) -> AppAuthoringProfile:
     normalized = str(app_id or "").strip()
     if normalized == "calculator":
-        return _calculator_profile()
+        raise AppAuthoringProfileError("Calculator uses the canonical paired native route; retired host-bound promotion is not supported.")
     if normalized == "contract-counter" and _fixture_package_source_exists("contract-counter"):
         return _counter_profile()
     if normalized == "contract-workbench" and _fixture_package_source_exists("contract-workbench"):
@@ -199,7 +199,7 @@ def get_app_authoring_profile(app_id: str) -> AppAuthoringProfile:
 
 
 def registered_app_authoring_profiles() -> tuple[str, ...]:
-    profiles = ["calculator"]
+    profiles = []
     for fixture_app_id in ("contract-counter", "contract-workbench"):
         if _fixture_package_source_exists(fixture_app_id):
             profiles.append(fixture_app_id)

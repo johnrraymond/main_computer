@@ -151,15 +151,15 @@ def test_registry_declares_the_first_required_surface_aware_apps() -> None:
         "file-explorer",
         "git-tools",
         "mcel-lab",
+        "terminal",
         "website-builder",
     ]
     for legacy_app in [
         "ai-control",
-        "terminal",
         "wallet",
     ]:
         assert legacy_app in data["legacy"]
-    assert data["summary"]["requiredCount"] == 7
+    assert data["summary"]["requiredCount"] == 8
     assert data["summary"]["legacyCount"] >= 9
 
 

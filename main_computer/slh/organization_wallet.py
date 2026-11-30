@@ -113,7 +113,9 @@ class HubCreditReader:
             connection.request(method, path, body=raw, headers=headers)
             response = connection.getresponse()
             if response.status != 200:
-                raise SLHError('HUB_ACCOUNT_UNAVAILABLE', 503)
+                error=SLHError('HUB_ACCOUNT_UNAVAILABLE', 503)
+                error.upstream_status=response.status
+                raise error
             size = response.getheader('Content-Length')
             if size is not None and (not size.isdigit() or int(size) > MAX_RESPONSE_BYTES):
                 raise SLHError('INVALID_HUB_RESPONSE', 502)

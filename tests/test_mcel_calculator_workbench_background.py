@@ -35,3 +35,27 @@ def test_unified_background_scopes_do_not_overlap():
     assert ":where(body.mcel-expert-page)" in css
     assert "html:has(> body.mcel-workbench-page){color-scheme:dark}" in css
     assert "body.mcel-expert-page" in css
+
+
+def test_calculator_first_paint_is_dark_before_runtime_mount():
+    from io import BytesIO
+    from PIL import Image
+    from playwright.sync_api import sync_playwright
+    from tools.mcel_patch14_7_capability_negotiation_frob import _chrome
+
+    html = render_expanded_page(ROOT, promoted=True)
+    # Stop before the IR and operational scripts: this is the canvas that
+    # the browser may paint while the remainder of the page is loading.
+    prefix, marker, _ = html.partition('<script id="mcel-expanded-ir"')
+    assert marker
+    with sync_playwright() as p:
+        browser = _chrome(p, None)
+        try:
+            page = browser.new_page(viewport={"width": 640, "height": 480},
+                                    color_scheme="light")
+            page.set_content(prefix + "</body></html>")
+            assert not page.evaluate("Boolean(window.__mcelExpanded)")
+            pixel = Image.open(BytesIO(page.screenshot())).convert("RGB").getpixel((320, 240))
+            assert max(pixel) < 128, pixel
+        finally:
+            browser.close()

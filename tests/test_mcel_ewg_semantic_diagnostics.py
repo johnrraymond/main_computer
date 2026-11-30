@@ -48,7 +48,7 @@ def test_title_counter_direct_clipboard_and_causal_evidence(browser):
         page.wait_for_function('window.__copied.length===1')
         copied=json.loads(page.evaluate('window.__copied[0]'))
         evidence=copied['diagnosticEvidence']
-        assert copied['appId']=='semantic-calculator-expanded'
+        assert copied['appId']=='calculator'
         assert copied['schema']=='mcel-diagnostics-counter-copy-v4'
         assert {x['code'] for x in evidence['findings']} >= {'layout-authority-override','unallocated-vertical-space'}
         overlap=next(x for x in evidence['findings'] if x['code']=='layout-authority-override')

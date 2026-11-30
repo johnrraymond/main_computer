@@ -1,0 +1,652 @@
+{
+  "workAreaPresentation": {
+    "state": "state:view",
+    "views": [
+      {
+        "value": "portfolio",
+        "label": "Portfolio",
+        "panels": [
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "portfolio-heading"
+            ],
+            "kind": "heading"
+          },
+          {
+            "title": "Portfolio overview",
+            "width": "full",
+            "members": [
+              "portfolio-summary"
+            ],
+            "kind": "metrics"
+          },
+          {
+            "title": "Wallets by network",
+            "width": "wide",
+            "members": [
+              "all-wallets"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Quick actions",
+            "width": "side",
+            "members": [
+              "connect-wallets",
+              "refresh-portfolio",
+              "watch-wallet",
+              "unwatch-wallet",
+              "network-probe"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Network connectivity",
+            "width": "full",
+            "members": [
+              "network-health"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Recent archived evidence",
+            "width": "full",
+            "members": [
+              "portfolio-preview"
+            ],
+            "kind": "standard"
+          }
+        ]
+      },
+      {
+        "value": "wallet-details",
+        "label": "Wallet Details",
+        "panels": [
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "details-heading"
+            ],
+            "kind": "heading"
+          },
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "detail-hub-choice"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Select a wallet",
+            "width": "full",
+            "members": [
+              "detail-wallets"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Wallet summary and evidence",
+            "width": "wide",
+            "members": [
+              "wallet-detail"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Wallet controls",
+            "width": "side",
+            "members": [
+              "inspect-wallet",
+              "authorize-read",
+              "next-history"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Recent archived evidence",
+            "width": "full",
+            "members": [
+              "detail-preview"
+            ],
+            "kind": "standard"
+          }
+        ]
+      },
+      {
+        "value": "transfer",
+        "label": "Transfer",
+        "panels": [
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "transfer-heading"
+            ],
+            "kind": "heading"
+          },
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "transfer-hub-choice"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Transfer workflow",
+            "width": "wide",
+            "members": [
+              "source-wallets",
+              "recipient-wallets",
+              "transfer-funds"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Review and authorize",
+            "width": "side",
+            "members": [
+              "transfer-review",
+              "submit-transfer"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Pending transfer recovery",
+            "width": "wide",
+            "members": [
+              "pending-transfer",
+              "attach-native-hash",
+              "retry-transfer"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Transfer evidence",
+            "width": "side",
+            "members": [
+              "transfer-receipt"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Recent archived evidence",
+            "width": "full",
+            "members": [
+              "transfer-preview"
+            ],
+            "kind": "standard"
+          }
+        ]
+      },
+      {
+        "value": "organization-slh",
+        "label": "Organization SLH",
+        "panels": [
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "org-heading"
+            ],
+            "kind": "heading"
+          },
+          {
+            "title": "Organization status",
+            "width": "full",
+            "members": [
+              "organization-status"
+            ],
+            "kind": "metrics"
+          },
+          {
+            "title": "Organization-managed wallets",
+            "width": "wide",
+            "members": [
+              "organization-wallets"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Quick actions and diagnostics",
+            "width": "side",
+            "members": [
+              "discover-local-wallet",
+              "organization-refresh"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Linked identities",
+            "width": "wide",
+            "members": [
+              "local-identities",
+              "refresh-identities"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Connect or authorize organization",
+            "width": "side",
+            "members": [
+              "organization-target"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Recent archived evidence",
+            "width": "full",
+            "members": [
+              "organization-preview"
+            ],
+            "kind": "standard"
+          }
+        ]
+      },
+      {
+        "value": "history",
+        "label": "History",
+        "panels": [
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "history-heading"
+            ],
+            "kind": "heading"
+          },
+          {
+            "title": "",
+            "width": "full",
+            "members": [
+              "history-hub-choice"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Query and filters",
+            "width": "full",
+            "members": [
+              "history-query",
+              "history-refresh",
+              "history-export"
+            ],
+            "kind": "toolbar"
+          },
+          {
+            "title": "Observed records",
+            "width": "full",
+            "members": [
+              "observed-records",
+              "history-older"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Selected record \u2014 operation evidence",
+            "width": "wide",
+            "members": [
+              "inspect-record",
+              "record-evidence"
+            ],
+            "kind": "standard"
+          },
+          {
+            "title": "Summary and active filters",
+            "width": "side",
+            "members": [
+              "history-summary",
+              "export-status"
+            ],
+            "kind": "standard"
+          }
+        ]
+      }
+    ],
+    "disclosures": {
+      "watch-wallet": "Observe an address",
+      "unwatch-wallet": "Remove monitored address",
+      "attach-native-hash": "Attach candidate native transaction hash"
+    }
+  },
+  "recordPresentation": {
+    "portfolio-summary": {
+      "metrics": [
+        "credits",
+        "pending",
+        "connected",
+        "native"
+      ],
+      "labels": {
+        "credits": "Available credits by scope",
+        "pending": "Pending / in-flight",
+        "native": "Native balances by network",
+        "coverage": "Coverage / last observation",
+        "connected": "Signer-observed scopes"
+      }
+    },
+    "wallet-detail": {
+      "metrics": [
+        "native",
+        "available",
+        "held"
+      ],
+      "labels": {
+        "wallet": "Full wallet address",
+        "available": "Spendable credits",
+        "held": "Held credits",
+        "bridged": "Cumulative bridged credits",
+        "history": "Verified Hub transactions",
+        "signer": "Signing authority"
+      },
+      "copy": [
+        "wallet"
+      ],
+      "empty": "Select a wallet above to load its balances and authority."
+    },
+    "organization-status": {
+      "metrics": [
+        "binding",
+        "targets",
+        "coverage"
+      ],
+      "labels": {
+        "binding": "Local organization binding",
+        "targets": "Saved remote targets",
+        "coverage": "Observation coverage",
+        "diagnostics": "Endpoint diagnostics"
+      }
+    },
+    "history-summary": {
+      "metrics": [
+        "total",
+        "counts"
+      ],
+      "labels": {
+        "total": "Matching records",
+        "counts": "Record types",
+        "filters": "Applied filters",
+        "coverage": "Evidence coverage"
+      }
+    },
+    "transfer-review": {
+      "metrics": [
+        "total"
+      ],
+      "labels": {
+        "total": "Estimated total debit",
+        "fee": "Estimated fee",
+        "max": "Maximum estimate",
+        "scope": "Verified scope",
+        "authority": "Signing authority",
+        "blockers": "Requirements / blockers"
+      },
+      "empty": "Review the exact draft to calculate fees, scope, requirements and estimated debit. No funds have been submitted."
+    },
+    "pending-transfer": {
+      "labels": {
+        "status": "Recovery status",
+        "message": "Recovery instructions"
+      }
+    },
+    "record-evidence": {
+      "labels": {
+        "id": "Record ID",
+        "evidence": "Operation evidence"
+      },
+      "copy": [
+        "id"
+      ],
+      "empty": "Select a History record to inspect its archived evidence."
+    },
+    "transfer-receipt": {
+      "empty": "No transfer result in this session."
+    }
+  },
+  "collectionPresentation": {
+    "all-wallets": {
+      "table": true,
+      "weights": {
+        "wallet": 2.5,
+        "details": 2.5,
+        "status": 1.5,
+        "hub": 2,
+        "signer": 1.5,
+        "time": 1.5,
+        "diagnostic": 2,
+        "owner": 1.1,
+        "network": 0.7,
+        "available": 0.8,
+        "native": 1.2
+      },
+      "copy": [
+        "wallet"
+      ],
+      "groupBy": "network",
+      "groupLabels": {
+        "dev": "Local Dev",
+        "test": "Local Test",
+        "testnet": "Testnet",
+        "mainnet": "Mainnet"
+      },
+      "requireField": "wallet"
+    },
+    "detail-wallets": {
+      "picker": {
+        "fields": [
+          "owner",
+          "network",
+          "wallet"
+        ],
+        "requireField": "wallet",
+        "placeholder": "Choose a wallet"
+      }
+    },
+    "source-wallets": {
+      "picker": {
+        "fields": [
+          "owner",
+          "network",
+          "wallet"
+        ],
+        "requireField": "wallet",
+        "placeholder": "Choose a wallet"
+      }
+    },
+    "recipient-wallets": {
+      "picker": {
+        "fields": [
+          "owner",
+          "network",
+          "wallet"
+        ],
+        "requireField": "wallet",
+        "placeholder": "Choose a saved recipient or enter an address"
+      }
+    },
+    "organization-wallets": {
+      "table": true,
+      "weights": {
+        "wallet": 2.5,
+        "details": 2.5,
+        "status": 1.5,
+        "hub": 2,
+        "signer": 1.5,
+        "time": 1.5,
+        "diagnostic": 2
+      },
+      "copy": [
+        "wallet"
+      ]
+    },
+    "network-health": {
+      "table": true,
+      "weights": {
+        "wallet": 2.5,
+        "details": 2.5,
+        "status": 1.5,
+        "hub": 2,
+        "signer": 1.5,
+        "time": 1.5,
+        "diagnostic": 2
+      },
+      "copy": []
+    },
+    "observed-records": {
+      "table": true,
+      "weights": {
+        "wallet": 2.5,
+        "details": 2.5,
+        "status": 1.1,
+        "hub": 2,
+        "signer": 1.5,
+        "time": 1.8,
+        "diagnostic": 2,
+        "type": 1.2,
+        "network": 0.7,
+        "target": 1,
+        "source": 1
+      },
+      "copy": [
+        "wallet"
+      ]
+    },
+    "portfolio-preview": {
+      "table": true,
+      "weights": {
+        "time": 1.5,
+        "type": 1.1,
+        "wallet": 2.1,
+        "network": 0.7,
+        "details": 2.5,
+        "status": 1.3
+      }
+    },
+    "detail-preview": {
+      "table": true,
+      "weights": {
+        "time": 1.5,
+        "type": 1.1,
+        "wallet": 2.1,
+        "network": 0.7,
+        "details": 2.5,
+        "status": 1.3
+      }
+    },
+    "transfer-preview": {
+      "table": true,
+      "weights": {
+        "time": 1.5,
+        "type": 1.1,
+        "wallet": 2.1,
+        "network": 0.7,
+        "details": 2.5,
+        "status": 1.3
+      }
+    },
+    "organization-preview": {
+      "table": true,
+      "weights": {
+        "time": 1.5,
+        "type": 1.1,
+        "wallet": 2.1,
+        "network": 0.7,
+        "details": 2.5,
+        "status": 1.3
+      }
+    }
+  },
+  "formPresentation": {
+    "history-query": {
+      "style": "toolbar",
+      "order": [
+        "search",
+        "wallet",
+        "target",
+        "type",
+        "from",
+        "to"
+      ],
+      "labels": {
+        "search": "Query / search",
+        "wallet": "Wallet address",
+        "target": "Target",
+        "type": "Record type",
+        "from": "From (UTC)",
+        "to": "To (UTC)"
+      }
+    },
+    "transfer-funds": {
+      "style": "stacked",
+      "order": [
+        "recipient",
+        "asset",
+        "amount"
+      ],
+      "labels": {
+        "recipient": "Destination address",
+        "asset": "Asset",
+        "amount": "Exact amount"
+      }
+    },
+    "organization-target": {
+      "style": "stacked",
+      "order": [
+        "target",
+        "address",
+        "port",
+        "pin"
+      ],
+      "labels": {
+        "target": "Target type",
+        "address": "Endpoint address",
+        "port": "Endpoint port",
+        "pin": "Verified TLS fingerprint"
+      }
+    },
+    "watch-wallet": "stacked",
+    "unwatch-wallet": "stacked",
+    "attach-native-hash": "stacked"
+  },
+  "collectionContexts": [
+    {
+      "scopeIntent": "intent:choose-wallet-hub",
+      "followIntent": "intent:choose-wallet",
+      "memberIntents": [
+        "intent:choose-wallet",
+        "intent:choose-recipient"
+      ],
+      "field": "network",
+      "resetOnScopeChange": [
+        "state:wallet-detail",
+        "state:detail-evidence",
+        "state:transfer-evidence",
+        "state:transfer-review",
+        "state:draft-recipient",
+        "state:draft-amount"
+      ]
+    }
+  ],
+  "collectionSelectionResets": {
+    "intent:choose-wallet": [
+      "state:wallet-detail",
+      "state:detail-evidence",
+      "state:transfer-evidence",
+      "state:transfer-review"
+    ],
+    "intent:choose-recipient": [
+      "state:transfer-review"
+    ],
+    "intent:choose-history-hub": [
+      "state:selected-record",
+      "state:observed-records",
+      "state:record-evidence",
+      "state:history-summary",
+      "state:export-status"
+    ]
+  }
+}

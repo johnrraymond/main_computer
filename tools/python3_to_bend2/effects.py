@@ -195,6 +195,7 @@ class EffectCompiler:
         self.modules: dict[str, str] = {}
         self.files: dict[str, FileScope] = {}
         self.locks: list[Lock] = []
+        self.context_locks: list[Lock] = []
         self.used: set[str] = set()
         self.serial = 0
 
@@ -271,6 +272,7 @@ class EffectCompiler:
             self.fail(node, 'unsupported expression in effectful entry point')
         if isinstance(node.func, ast.Name) and node.func.id == 'len' and len(node.args) == 1 and 'len' not in self.values:
             if self.module_attribute(node.args[0], 'os', 'environ'):
+                if self.context_locks:self.fail(node,'fallible environment read inside managed lock needs general unwind')
                 self.used.add('environment')
                 return self.bind('PyInt', 'PyEffects.environment_size()', effect=True)
             value = self.scalar(node.args[0])
@@ -286,6 +288,7 @@ class EffectCompiler:
         if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
             receiver, method = node.func.value.id, node.func.attr
             if receiver in self.files:
+                if self.context_locks:self.fail(node,'fallible file read inside managed lock needs general unwind')
                 scope = self.files[receiver]
                 if method != 'read' or node.args or scope.consumed:
                     self.fail(node, 'file scope supports one complete read() and no escaping handle')
@@ -305,6 +308,8 @@ class EffectCompiler:
                     lock.held = True
                     return Value('True{}', 'Bool')
                 if method == 'release' and not node.args:
+                    if any(lock is active for active in self.context_locks):
+                        self.fail(node, 'manual release inside a managed lock region')
                     if not lock.held:
                         self.fail(node, 'release of unlocked lock is outside supported effect exception handling')
                     lock.channel = self.bind('Chan(U32)', f'PyEffects.release({lock.channel})', effect=True).expression
@@ -326,7 +331,18 @@ class EffectCompiler:
             self.lines.append(f'File.close({scope.handle})')
             scope.consumed = True
 
+    def leave_lock(self, lock: Lock):
+        if not lock.held:
+            raise AssertionError('managed lock lost ownership')
+        lock.channel = self.bind('Chan(U32)', f'PyEffects.release({lock.channel})', effect=True).expression
+        lock.held = False
+
     def finish(self, value: Value):
+        # Managed locks cannot contain a file region (which can fail with
+        # a host error); when nested inside a file, release before closing it.
+        for lock in reversed(self.context_locks):
+            self.leave_lock(lock)
+        self.context_locks.clear()
         for scope in reversed(list(self.files.values())):
             self.close_file(scope)
         for lock in reversed(self.locks):
@@ -353,6 +369,14 @@ class EffectCompiler:
                 # A fresh SSA binding freezes any literal/expression at this point.
                 self.values[target] = self.bind(value.type, value.expression) if isinstance(value, Value) else value
                 continue
+            if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
+                target = stmt.target.id
+                if target not in self.values or isinstance(self.values[target], Lock):
+                    self.fail(stmt, 'augmented assignment needs an initialized scalar')
+                expr = ast.BinOp(left=ast.Name(id=target,ctx=ast.Load()),op=stmt.op,right=stmt.value)
+                value = self.scalar(expr)
+                self.values[target] = self.bind(value.type,value.expression)
+                continue
             if isinstance(stmt, ast.Expr):
                 call = stmt.value
                 if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == 'print' and len(call.args) == 1 and not call.keywords and 'print' not in self.values:
@@ -363,6 +387,25 @@ class EffectCompiler:
             if isinstance(stmt, ast.With) and len(stmt.items) == 1:
                 item = stmt.items[0]
                 call = item.context_expr
+                lock = self.values.get(call.id) if isinstance(call,ast.Name) else None
+                if isinstance(lock,Lock):
+                    if lock.held:
+                        self.fail(stmt,'managed lock re-acquire needs concurrent execution')
+                    if item.optional_vars is not None:
+                        self.fail(stmt,'managed lock binding not supported')
+                    if any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='open' for n in ast.walk(stmt)):
+                        self.fail(stmt,'fallible host operation in managed lock needs general unwind')
+                    # Effect backend is straight line. Restrict the region
+                    # to its already supported nonthrowing operations.
+                    lock.channel = self.bind('Chan(U32)', f'PyEffects.acquire({lock.channel})', effect=True).expression
+                    lock.held = True
+                    self.context_locks.append(lock)
+                    done = self.block(stmt.body)
+                    if done:
+                        return True  # finish released all managed locks
+                    assert self.context_locks.pop() is lock
+                    self.leave_lock(lock)
+                    continue
                 if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != 'open'
                     or call.keywords or len(call.args) not in (1, 2) or 'open' in self.values
                     or (len(call.args) == 2 and not (isinstance(call.args[1], ast.Constant) and call.args[1].value == 'r'))

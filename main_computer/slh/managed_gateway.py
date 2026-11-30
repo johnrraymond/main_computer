@@ -663,7 +663,7 @@ class SLHManagedGateway:
             if self.allow_seh and settings is not None and settings.enabled:
                 # Explicit local lab configuration remains authoritative.
                 self.seh_connection=SEHAutoConnection(
-                    self.authority.directory, gateway_port=self.port,
+                    self.authority.directory, gateway_port=self.port, gateway_host=self.host,
                     admin_target=self.seh_admin_target,
                     identity_private_key=self._seh_lab_identity, lab_id=self._seh_lab_id).start()
             elif (self.allow_seh and settings is None and
@@ -673,7 +673,7 @@ class SLHManagedGateway:
                 # selector, copied identity, or local configuration write.
                 from main_computer.slh.seh_canonical_connection import resolve_canonical_connection
                 self.seh_connection=SEHAutoConnection(
-                    self.authority.directory, gateway_port=self.port,
+                    self.authority.directory, gateway_port=self.port, gateway_host=self.host,
                     admin_target=self.seh_admin_target,
                     settings_resolver=resolve_canonical_connection).start()
             try:
@@ -700,7 +700,7 @@ class SLHManagedGateway:
             # Validate Mother and remote trust before starting retry supervision.
             resolve_canonical_connection(self.authority.directory)
             self.seh_connection = SEHAutoConnection(
-                self.authority.directory, gateway_port=self.port,
+                self.authority.directory, gateway_port=self.port, gateway_host=self.host,
                 settings_resolver=resolve_canonical_connection).start()
             return self.seh_connection
 

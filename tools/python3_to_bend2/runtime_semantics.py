@@ -846,11 +846,13 @@ def __py11_math_comb(n: int, k: int) -> int:
             for handler in reversed(node.handlers):
                 if handler.type is None:
                     match = C('__py10_is_error', N(error))
-                elif isinstance(handler.type, ast.Name) and handler.type.id in EXCEPTIONS:
-                    match = (C('__py10_is_error', N(error)) if handler.type.id in ('Exception', 'BaseException')
-                             else C('__py10_is_exception', N(error), ast.Constant(handler.type.id)))
                 else:
-                    self.fail(handler, 'except needs a supported built-in exception')
+                    types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+                    if not types or any(not isinstance(t,ast.Name) or t.id not in EXCEPTIONS for t in types):
+                        self.fail(handler, 'except needs a supported built-in exception')
+                    terms = [C('__py10_is_error', N(error)) if t.id in ('Exception', 'BaseException')
+                             else C('__py10_is_exception', N(error), ast.Constant(t.id)) for t in types]
+                    match = terms[0] if len(terms)==1 else ast.BoolOp(op=ast.Or(), values=terms)
                 chosen: list[ast.stmt] = []
                 if handler.name:
                     chosen.append(A(handler.name, N(error)))

@@ -59,7 +59,13 @@ def test_tng_rails_center_tool_without_modifying_mode_activity_or_functionality(
             page=_open(browser,width)
             data=page.evaluate('''() => {
               const {root,ir,unit,workspace,nav,activity,submit,box,state} = ('''+SETUP+''')();
-              const first=state(),children=[...unit.children],controls=[...root.querySelectorAll('button,input')];
+              // Chrome owns generated decoration, not the operational children.
+              const owned=child=>!child.matches('[data-mcel-chrome-generated="true"], [data-mcel-chrome-decorative="true"]');
+              const children=[...unit.children].filter(owned),controls=[...root.querySelectorAll('button,input')];
+              // The expanded host can already have TNG mounted. Establish an
+              // explicit non-Chrome baseline before checking centering.
+              McelSemanticChromePresentationLaw.clear(root);
+              const first=state();
               const response=McelSemanticChromePresentationLaw.apply({root,ir,
                 bridge:McelSemanticPresentationBridge,profile:'chrome-tng-side-rails',
                 theme:'theme-machine',styleLaw:McelLabStyleLaw});
@@ -74,18 +80,25 @@ def test_tng_rails_center_tool_without_modifying_mode_activity_or_functionality(
               const duplicate=McelSemanticChromePresentationLaw.apply({root,ir,
                 bridge:McelSemanticPresentationBridge,profile:'chrome-tng-side-rails',
                 theme:'theme-machine',styleLaw:McelLabStyleLaw});
-              return {first,second,response,positions,duplicate,
-                originalChildrenPreserved:children.every(child=>child.parentElement===unit),
+              const reappliedRails=[...unit.querySelectorAll('[data-mcel-chrome-generated="true"]')];
+              const reapplied=state();
+              return {first,second,response,positions,duplicate,reapplied,
+                reappliedRails:reappliedRails.map(rail=>({part:rail.getAttribute('data-mcel-chrome-part'),
+                  rect:box(rail),pointer:getComputedStyle(rail).pointerEvents,
+                  aria:rail.getAttribute('aria-hidden'),inert:rail.hasAttribute('inert')})),
+                applicationChildrenPreserved:children.every(child=>child.parentElement===unit),
                 nativeControlsPreserved:controls.every(child=>root.contains(child)),
                 count:unit.querySelectorAll('[data-mcel-chrome-generated="true"]').length,
-                bounded,
+                bounded:bounded && reappliedRails.every(rail=>rail.closest('[data-mcel-working-unit]')===unit),
                 colorToken:root.style.getPropertyValue('--mcel-tng-rail-inset'),
                 renderedColor};
             }''')
             assert data['response']['status']=='applied', (width,data)
             assert data['response']['horizontalOnly'] and data['response']['rails']==2,(width,data)
             assert data['duplicate']['status']=='applied' and data['count']==2,(width,data)
-            assert data['originalChildrenPreserved'] and data['nativeControlsPreserved'] and data['bounded'],(width,data)
+            assert data['applicationChildrenPreserved'] and data['nativeControlsPreserved'] and data['bounded'],(width,data)
+            assert data['second']==data['reapplied'],(width,data)
+            assert data['reappliedRails']==[{k:v for k,v in rail.items() if k!='color'} for rail in data['positions']],(width,data)
             assert data['first']['nav']==data['second']['nav'],(width,data)
             assert data['first']['activity']==data['second']['activity'],(width,data)
             assert data['first']['input'][2:]==data['second']['input'][2:],(width,data)
@@ -117,6 +130,8 @@ def test_profile_change_restores_original_layout_and_theme_controls_physical_col
           const {root,ir,unit,workspace,nav,activity,submit,box,state}= ('''+SETUP+''')();
           const render=(profile,theme)=>McelSemanticChromePresentationLaw.apply({root,ir,
             bridge:McelSemanticPresentationBridge,styleLaw:McelLabStyleLaw,profile,theme});
+          // Capture the same explicit unstyled baseline that the final clear restores.
+          McelSemanticChromePresentationLaw.clear(root);
           const original=state();
           const gold=render('chrome-tng-side-rails','theme-machine');
           const goldBox=state();

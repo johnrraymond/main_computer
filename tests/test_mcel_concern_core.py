@@ -20,8 +20,6 @@ def _run_concern_detector_on_project() -> dict:
         SCRIPTS / "website-builder.js",
         SCRIPTS / "chat-console.js",
         SCRIPTS / "worker.js",
-        SCRIPTS / "terminal.js",
-        WEB_APP / "apps" / "terminal.html",
     ]
     node_script = f"""
 const fs = require("fs");
@@ -31,6 +29,7 @@ vm.runInThisContext(fs.readFileSync({json.dumps(str(core))}, "utf8"), {{filename
 const files = {json.dumps([str(path) for path in files])}.map((path) => {{
   return {{path, text: fs.readFileSync(path, "utf8")}};
 }});
+files.push(...globalThis.McelConcernCore.projectSpecimenFiles().filter(f => /(?:terminal\\.js|terminal\\.html)$/.test(f.path)));
 const report = globalThis.McelConcernCore.analyzeProject(files, {{projectId: "main_computer_test.real"}});
 console.log(JSON.stringify(report));
 """

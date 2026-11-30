@@ -47,7 +47,7 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const back=op(reader,'back',{},t.oneOf(['connecting','add','mail','reader','compose']),view);
  const compose=op(reader,'compose',{},t.oneOf(['connecting','add','mail','reader','compose']),view);
  const reply=op(reader,'reply',{},t.oneOf(['connecting','add','mail','reader','compose']),view,{selected});
- const draftShape=dsl.field.record({from_email:t,to:t,subject:t,body:t});
+ const draftShape=dsl.field.record({from_email:t,to:t,subject:t,body:t,attachment_manifest:t});
  const draft=dsl.state.derived('compose-draft',draftShape);
  const prepare=op(reader,'prepare-draft',{},draftShape,draft);
  const sync=op(writer,'sync',{},t,status,{}, {confirmationRequired:false});
@@ -63,7 +63,7 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const enrollFields={email:t,password:t,username:t,imap_host:t,imap_port:num,imap_tls_mode:tls,smtp_host:t,smtp_port:num,smtp_tls_mode:tls};
  const enroll=op(writer,'enroll',presetFields,t,status,{provider:providerMode}, {confirmationRequired:false});
  const enrollOther=op(writer,'enroll-other',enrollFields,t,status,{}, {confirmationRequired:false});
- const sendFields={from_email:t,to:t,subject:t,body:t};
+ const sendFields={from_email:t,to:t,subject:t,body:t,attachment_manifest:t};
  const send=op(writer,'send',sendFields,t,status,{}, {confirmationRequired:true});
  const when=equals=>({state:view,equals});
  const createWhen={all:[when('add'),{state:setupMode,equals:'create'}]};
@@ -97,7 +97,7 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   dsl.surface.form('message-flag',{fields:{kind:t.oneOf(['read','star'])},intent:flag,submitLabel:'Change message flag',when:when('reader')}),
   dsl.surface.action('reply',{intent:reply,label:'Reply',when:when('reader')}),
   dsl.surface.action('cancel-compose',{intent:back,label:'Back to mailbox',when:when('compose')}),
-  dsl.surface.form('compose-message',{fields:sendFields,defaults:{from_email:'',to:'',subject:'',body:''},intent:send,submitLabel:'Send message',acceptResult:Object.fromEntries(Object.keys(sendFields).map(k=>[k,{state:draft,pick:k,whenIntent:prepare}])),when:when('compose')})
+  dsl.surface.form('compose-message',{fields:sendFields,defaults:{from_email:'',to:'',subject:'',body:'',attachment_manifest:''},intent:send,submitLabel:'Send message',acceptResult:Object.fromEntries(Object.keys(sendFields).map(k=>[k,{state:draft,pick:k,whenIntent:prepare}])),when:when('compose')})
  ]});
  const surface=dsl.surface.define('email',{purpose:'manage',root:dsl.surface.region('source',{children:[navigator,work]}),relations:[dsl.surface.relate(navigator,'selects',work)]});
  return {states:[nav,folderNav,account,folder,view,messages,selected,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};

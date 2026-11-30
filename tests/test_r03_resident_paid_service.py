@@ -23,7 +23,7 @@ def test_resident_mode_requires_explicit_mainnet_paid_authorization():
     assert a.requester_officer=='o0' and a.resident_org
 
 
-@pytest.mark.parametrize('mode',['paid','unfunded','ambiguous','inference-failed','disabled-paid','disabled-unfunded','disabled-inference-failed','disabled-ambiguous','binding-mismatch'])
+@pytest.mark.parametrize('mode',['paid','unfunded','ambiguous','executor-failed','disabled-paid','disabled-unfunded','disabled-executor-failed','disabled-ambiguous','binding-mismatch'])
 def test_resident_primary_seh_real_paid_contract(tmp_path,monkeypatch,mode):
     disabled = mode.startswith('disabled-')
     mode = mode.removeprefix('disabled-')
@@ -40,7 +40,6 @@ def test_resident_primary_seh_real_paid_contract(tmp_path,monkeypatch,mode):
     from main_computer.multisession_key_signing import private_key_to_address
     from main_computer.hub_credit_indexer import wallet_account_id
     from main_computer.hub_cli_live_session import issue_cli_multisession_authorization
-    from main_computer.models import ChatResponse
     from main_computer import captain_cli, mcel_slh_application as app, mcel_slh_first_run as first
     from main_computer.providers import ollama
     from main_computer.slh.authority import SLHAuthority
@@ -127,12 +126,12 @@ def test_resident_primary_seh_real_paid_contract(tmp_path,monkeypatch,mode):
         if mode!='unfunded': server.payout_ledger_directory.fund_account(account_id=wallet_account_id(address),wallet_address=address,credits='1',replace=True)
         monkeypatch.setattr(captain_cli,'resolve_captain_wallet',lambda *a,**kw:SimpleNamespace(address=address,private_key=private))
         monkeypatch.setattr(reserve,'run',lambda **kw:pytest.fail('Mainnet must never use Testnet reserve'))
-        class LocalModel:
-            def __init__(self,*,model,**kw): self.model=model
-            def chat(self,messages):
-                if mode=='inference-failed': raise TimeoutError('secret inference detail')
-                return ChatResponse(content=str(int(messages[0].content.split()[1])+17),provider='test-double',model=self.model)
-        monkeypatch.setattr(ollama,'OllamaProvider',LocalModel); monkeypatch.setattr(r03,'ROOT',tmp_path)
+        monkeypatch.setattr(ollama,'OllamaProvider',lambda **kw:pytest.fail('Resident claim test must not construct an AI provider'))
+        if mode=='executor-failed':
+            def fail_executor(self, messages):
+                raise TimeoutError('secret executor detail')
+            monkeypatch.setattr(lane.DeterministicClaimProvider,'chat',fail_executor)
+        monkeypatch.setattr(r03,'ROOT',tmp_path)
         args=r03.parse(['--network','mainnet','--resident-org','--authorize-paid-work','--model','test-model','--timeout','25'])
         report={'run_id':'b'*24,'checks':{k:{'status':'NOT_RUN'} for k in r03.GATES},'paid_submission_attempted':False}
         if mode=='paid': lane.exercise(args,report,profile,hub,uri)
@@ -173,6 +172,12 @@ def test_resident_primary_seh_real_paid_contract(tmp_path,monkeypatch,mode):
         ledger=server.payout_ledger_directory.store.load()
         if mode=='paid':
             assert report['checks']['resident_org_paid_execution']['status']=='PASS'
+            assert report['checks']['actual_model_result']['status']=='NOT_RUN'
+            assert report['checks']['local_model_available']['status']=='NOT_RUN'
+            assert report['checks']['deterministic_paid_result']['ai_inference_performed'] is False
+            assert report['checks']['org_earning_claim']['status']=='PASS'
+            assert report['execution_diagnostics']['executor']['test_offer_count']==1
+            assert report['test_model']=='r03c-claim-fixture-'+report['run_id']
             assert report['checks']['worker_withdrawal']['status']=='PASS'
             assert report['checks']['disposable_worker_revocation']['status']=='PASS'
             assert report['paid_outcome']=='CLAIMED' and len(paid_posts)==2 and paid_posts[0]==paid_posts[1]
@@ -186,9 +191,9 @@ def test_resident_primary_seh_real_paid_contract(tmp_path,monkeypatch,mode):
             else:
                 assert len(paid_posts)==1 and report['checks']['disposable_worker_revocation']['status']=='PASS'
                 assert report['checks']['worker_withdrawal']['status']=='PASS'
-                if mode=='inference-failed': assert report['failed_job_accounting']['status']=='PASS'
+                if mode=='executor-failed': assert report['failed_job_accounting']['status']=='PASS'
         assert auth['multisession_key_id'] not in json.dumps(report)
-        assert 'secret failure detail' not in json.dumps(report) and 'secret inference detail' not in json.dumps(report)
+        assert 'secret failure detail' not in json.dumps(report) and 'secret executor detail' not in json.dumps(report)
 
 
 class FakeMarketplace:
@@ -289,3 +294,49 @@ def test_recovery_cli_excludes_paid_work():
     assert a.restore_resident_marketplace=='a'*24 and not a.authorize_paid_work
     with pytest.raises(SystemExit):
         r03.parse(['--network','mainnet','--restore-resident-marketplace','a'*24,'--authorize-paid-work'])
+
+
+@pytest.mark.parametrize('claim_passed', [True, False])
+def test_resident_earnings_dispatch_does_not_require_ollama(tmp_path, monkeypatch, claim_passed):
+    from tools import mcel_worker_identity_live_acceptance as ui
+    from tools.slh_seh_lab import org_msk_passthrough, dual_employment
+    monkeypatch.setattr(ui, 'run', lambda: {'status':'PASS'})
+    monkeypatch.setattr(org_msk_passthrough, 'resident', lambda: {'status':'PASS_PREFLIGHT_ONLY'})
+    monkeypatch.setattr(dual_employment, 'canonical_relay', lambda _: ('wss://example.invalid', object()))
+    monkeypatch.setattr(r03, 'reader', lambda url: url)
+    monkeypatch.setattr(r03, 'identity', lambda *a: {'hub_id':'mainneta-hub1'})
+    monkeypatch.setattr(r03, 'model_preflight', lambda _: pytest.fail('No Ollama preflight in earnings lane'))
+    monkeypatch.setattr(r03, 'ROOT', tmp_path)
+    def exercise(args, report, *rest):
+        for name in ('resident_org_paid_execution','deterministic_paid_result','requester_charge_and_hold',
+                     'idempotent_replay','worker_withdrawal','disposable_worker_revocation',
+                     'disposable_msk_revocation','primary_seh_preserved','resident_test_session_revoked',
+                     'resident_marketplace_activation','resident_marketplace_restoration'):
+            report['checks'][name] = {'status':'PASS'}
+        if claim_passed:
+            report['checks']['org_earning_claim'] = {'status':'PASS'}
+    monkeypatch.setattr(lane, 'exercise', exercise)
+    report = r03.run(r03.parse(['--network','mainnet','--resident-org','--authorize-paid-work']))
+    assert report['status'] == ('PASS_RESIDENT_EARNINGS_ONLY' if claim_passed else 'BLOCKED')
+    assert report['execution_mode'] == 'deterministic_test_executor'
+    assert report['checks']['local_model_available']['status'] == 'NOT_RUN'
+    assert report['checks']['actual_model_result']['status'] == 'NOT_RUN'
+    assert not report['r03_complete']
+
+
+def test_deterministic_claim_executor_is_run_scoped():
+    provider = lane.DeterministicClaimProvider('r03c-fixture','prompt','known-result')
+    ex = r03.RunExecutor('r03c-run','r03c-fixture','r03.unique','prompt','known-result',provider,deterministic=True)
+    offer = {'request_id':'r03c-run','session_id':'sess-test','work':{'model':'r03c-fixture',
+             'capabilities':['chat.completions','r03.unique'],'messages':[{'role':'user','content':'prompt'}]}}
+    ex.armed = True
+    with pytest.raises(r03.GateError):
+        ex({**offer,'request_id':'unrelated'})
+    assert ex.calls == 0
+    result = ex(offer)
+    assert result['response']['content'] == 'known-result'
+    assert result['response']['provider'] == 'r03c-deterministic-test'
+    assert result['response']['metadata']['ai_inference_performed'] is False
+    assert ex.diagnostics()['test_offer_count'] == 1
+    with pytest.raises(r03.GateError):
+        ex(offer)

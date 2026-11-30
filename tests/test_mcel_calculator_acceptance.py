@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from main_computer.mcel_calculator_host_projection import project as project_calculator_host
+from main_computer.mcel_calculator_expanded_host import compile_expanded, render_expanded_page
 
 import re
 from pathlib import Path
@@ -98,69 +98,28 @@ def _javascript_function(source: str, name: str) -> str:
     raise AssertionError(f"unterminated JavaScript function: {name}")
 
 
-def test_calculator_basic_evaluate_and_graph_are_local_only() -> None:
-    source = CALCULATOR_JS.read_text(encoding="utf-8")
-    arithmetic = _javascript_function(source, "evaluateCalculatorArithmeticExpression")
-    calculate = _javascript_function(source, "calculateExpression")
-    graph = _javascript_function(source, "drawCalculatorGraph")
-
-    assert "evaluateCalculatorArithmeticExpression" in calculate
-    assert "buildCalculatorGraphRenderModel" in graph
-    assert "calculatorGraphCanvas.getContext" in graph
-
-    for body in (arithmetic, calculate, graph):
-        lowered = body.lower()
-        assert "fetch(" not in lowered
-        assert "/api/" not in lowered
-        assert "provider" not in lowered
-        assert ".chat(" not in lowered
-        assert "git" not in lowered
-        assert "revision" not in lowered
-        assert "checkpoint" not in lowered
+def test_calculator_basic_evaluate_and_graph_are_local_only():
+    ir = compile_expanded(ROOT)
+    port = (ROOT / "main_computer/web/applications/scripts/mcel-calculator-expanded-port.js").read_text()
+    for name in ("evaluate", "graph"):
+        body = port.split(f'case "{name}": {{', 1)[1].split('case "', 1)[0]
+        assert "core." in body
+        for token in ("fetch(", "/api/", "provider", "checkpoint", "revision", "terminal"):
+            assert token not in body.lower()
+    assert {c["id"] for c in ir["capabilities"]} == {"capability:calculator-core", "capability:calculator-service"}
 
 
-def test_calculator_model_and_mathics_actions_have_non_mutating_boundaries() -> None:
-    source = CALCULATOR_JS.read_text(encoding="utf-8")
+def test_calculator_model_and_mathics_actions_have_non_mutating_boundaries():
+    ir = compile_expanded(ROOT)
+    assert {e["risk"] for e in ir["effects"]} == {"external-read"}
+    assert all(not i.get("writes") for i in ir["intents"])
     capabilities = CAPABILITIES_JS.read_text(encoding="utf-8")
-    html = project_calculator_host(ROOT)
     routes = CALCULATOR_ROUTES.read_text(encoding="utf-8")
-
-    ask_model = _javascript_function(source, "askCalculatorModel")
-    ask_mathics = _javascript_function(source, "askCalculatorMathicsModel")
-    evaluate_mathics = _javascript_function(source, "evaluateCalculatorMathics")
-
-    assert "requireCalculatorCapabilities().askArithmeticModel" in ask_model
-    assert "requireCalculatorCapabilities().askMathicsModel" in ask_mathics
-    assert "requireCalculatorCapabilities().evaluateMathics" in evaluate_mathics
-    assert "/api/chat" in capabilities
-    assert "/api/applications/calculator/mathics/ask" in capabilities
-    assert "/api/applications/calculator/mathics/evaluate" in capabilities
-    assert "/api/applications/calculator/qa" in capabilities
-    assert "fetch(" not in source
-
-    forbidden_frontend_tokens = (
-        "/api/applications/files",
-        "/api/applications/git",
-        "/api/git",
-        "writefile",
-        "commit",
-        "checkpoint",
-        "revision",
-        "/terminal",
-    )
-    for body in (ask_model, ask_mathics, evaluate_mathics, capabilities):
-        lowered = body.lower()
-        for token in forbidden_frontend_tokens:
-            assert token not in lowered
-
-    lowered_source = source.lower()
-    lowered_routes = routes.lower()
-    for token in ("git commit", "git push", "revision checkpoint", "write_text(", "write_bytes("):
-        assert token not in lowered_source
-        assert token not in lowered_routes
-
+    for endpoint in ("/api/chat", "/api/applications/calculator/mathics/ask", "/api/applications/calculator/mathics/evaluate", "/api/applications/calculator/qa"):
+        assert endpoint in capabilities
+    for token in ("/api/applications/files", "/api/applications/git", "/api/git", "writefile", "checkpoint", "/terminal"):
+        assert token not in capabilities.lower()
+    for token in ("git commit", "git push", "write_text(", "write_bytes(", "subprocess"):
+        assert token not in routes.lower()
     assert "evaluate_mathics_expression" in routes
-    assert "subprocess" not in lowered_routes
-    assert "terminal" not in lowered_routes
-    assert "Mathics" in html
-    assert "terminal execution" not in html.lower()
+    assert "Mathics" in render_expanded_page(ROOT, promoted=True)

@@ -312,16 +312,17 @@
         "calculator": Object.freeze({
           label: "Calculator",
           route: "/applications/calculator",
-          rootSelector: "#calculator-app",
+          rootSelector: "#mcel-expanded-root",
           sourceHints: Object.freeze([
-            "main_computer/web/applications/apps/calculator.html",
+            "mcel_apps/calculator/application.html",
+            "mcel_apps/calculator/application.js",
             "main_computer/web/applications/scripts/calculator-core.js",
             "main_computer/web/applications/scripts/calculator-view-model.js",
             "main_computer/web/applications/scripts/calculator-capabilities.js",
-            "main_computer/web/applications/scripts/calculator.js",
-            "main_computer/web/applications/styles/calculator.css"
+            "main_computer/web/applications/scripts/mcel-calculator-expanded-port.js",
+            "main_computer/mcel_calculator_expanded_host.py"
           ]),
-          testHints: Object.freeze(["tests/test_mcel_calculator_requirements.py"]),
+          testHints: Object.freeze(["tests/test_mcel_calculator_expanded.py"]),
           docHints: Object.freeze(["pretty_docs/mcel-calculator-requirements.md"]),
           riskFamilies: Object.freeze(["expression-evaluation", "graph-domain", "local-state"])
         }),

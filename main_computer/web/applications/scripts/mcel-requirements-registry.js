@@ -20,7 +20,7 @@
     },
     "code-editor": {
       "app": "code-editor",
-      "current_runtime_status": "fullApplicationSemanticReady",
+      "current_runtime_status": "semantic-runtime-proven",
       "declared_form_primitive_count": 7,
       "mutation_intent_count": 4,
       "prohibited_intent_count": 0,
@@ -30,7 +30,7 @@
       "requirements_contract_complete": true,
       "requirements_contract_present": true,
       "runtime_comparison_status": "pending-live-adapter-snapshot",
-      "target_runtime_status": "fullApplicationSemanticReady"
+      "target_runtime_status": "semantic-runtime-proven"
     },
     "file-explorer": {
       "app": "file-explorer",
@@ -73,6 +73,20 @@
       "requirements_contract_present": true,
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "scope-limited-semantic-runtime"
+    },
+    "terminal": {
+      "app": "terminal",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
     },
     "website-builder": {
       "app": "website-builder",
@@ -164,9 +178,9 @@
             "Model explanations and symbolic evaluations are derived evidence, not silent replacements for computed results."
           ],
           "source": {
-            "end_line": 127,
+            "end_line": 153,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 113
+            "start_line": 139
           },
           "status": "specified"
         },
@@ -185,9 +199,9 @@
             "Explanation actions must cite or preserve the deterministic result they explain."
           ],
           "source": {
-            "end_line": 143,
+            "end_line": 169,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 129
+            "start_line": 155
           },
           "status": "specified"
         },
@@ -206,9 +220,9 @@
             "Presents derived graph or helper evidence as part of the same calculation task."
           ],
           "source": {
-            "end_line": 159,
+            "end_line": 185,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 145
+            "start_line": 171
           },
           "status": "specified"
         },
@@ -227,9 +241,9 @@
             "Helps users compare values without changing the calculation subject."
           ],
           "source": {
-            "end_line": 175,
+            "end_line": 201,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 161
+            "start_line": 187
           },
           "status": "specified"
         },
@@ -248,9 +262,9 @@
             "Can be summarized compactly or expanded into findings when investigation is needed."
           ],
           "source": {
-            "end_line": 191,
+            "end_line": 217,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 177
+            "start_line": 203
           },
           "status": "specified"
         },
@@ -269,9 +283,9 @@
             "Ends when the helper action resolves, is dismissed, or is superseded by a new calculation action."
           ],
           "source": {
-            "end_line": 207,
+            "end_line": 233,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 193
+            "start_line": 219
           },
           "status": "specified"
         }
@@ -316,16 +330,15 @@
         }
       ],
       "source": {
-        "end_line": 104,
+        "end_line": 130,
         "file": "pretty_docs/mcel-calculator-requirements.md",
-        "start_line": 75
+        "start_line": 98
       },
       "status": "specified",
       "status_counts": {
         "draft": 1,
         "open": 2,
-        "planned": 2,
-        "specified": 42,
+        "specified": 44,
         "verified": 1
       },
       "target_runtime_status": "full-application-semantic-runtime",
@@ -355,7 +368,7 @@
         "mcel-use-case": 2
       },
       "contract_complete": true,
-      "current_runtime_status": "fullApplicationSemanticReady",
+      "current_runtime_status": "semantic-runtime-proven",
       "dominant_object": "SourceWorkspace",
       "first_regions": [
         {
@@ -411,9 +424,9 @@
             "Generated runtime or proof artifacts are derived evidence, not canonical source."
           ],
           "source": {
-            "end_line": 69,
+            "end_line": 77,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 55
+            "start_line": 63
           },
           "status": "specified"
         },
@@ -432,9 +445,9 @@
             "May consume supporting context, evidence, and feedback without allowing those projections to mutate source implicitly."
           ],
           "source": {
-            "end_line": 85,
+            "end_line": 93,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 71
+            "start_line": 79
           },
           "status": "specified"
         },
@@ -453,9 +466,9 @@
             "May be implemented by Monaco or a mode-gated fallback, but exactly one editor surface may hold primary authority."
           ],
           "source": {
-            "end_line": 101,
+            "end_line": 109,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 87
+            "start_line": 95
           },
           "status": "specified"
         },
@@ -474,9 +487,9 @@
             "May project through any selection affordance that preserves subject identity and editing flow."
           ],
           "source": {
-            "end_line": 117,
+            "end_line": 125,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 103
+            "start_line": 111
           },
           "status": "specified"
         },
@@ -495,9 +508,9 @@
             "Shares viewport with the primary work surface only when it preserves primary authority and geometry."
           ],
           "source": {
-            "end_line": 133,
+            "end_line": 141,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 119
+            "start_line": 127
           },
           "status": "specified"
         },
@@ -516,9 +529,9 @@
             "Supports users, developers, and automation without defining a physical slot."
           ],
           "source": {
-            "end_line": 149,
+            "end_line": 157,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 135
+            "start_line": 143
           },
           "status": "specified"
         },
@@ -537,9 +550,9 @@
             "Is shell/tool infrastructure when inert and a transient projection when active."
           ],
           "source": {
-            "end_line": 165,
+            "end_line": 173,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 151
+            "start_line": 159
           },
           "status": "specified"
         }
@@ -602,9 +615,9 @@
         }
       ],
       "source": {
-        "end_line": 45,
+        "end_line": 53,
         "file": "pretty_docs/mcel-code-editor-requirements.md",
-        "start_line": 18
+        "start_line": 24
       },
       "status": "specified",
       "status_counts": {
@@ -613,7 +626,7 @@
         "planned": 6,
         "specified": 35
       },
-      "target_runtime_status": "fullApplicationSemanticReady",
+      "target_runtime_status": "semantic-runtime-proven",
       "title": "Code Editor / MCEL Code Studio",
       "use_cases": [
         {
@@ -962,9 +975,9 @@
             "Publishing evidence connects repository state to an explicit governed target."
           ],
           "source": {
-            "end_line": 110,
+            "end_line": 112,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 96
+            "start_line": 98
           },
           "status": "specified"
         },
@@ -983,9 +996,9 @@
             "Recovery actions derive from failed preflight, failed execution, or stale repository evidence."
           ],
           "source": {
-            "end_line": 126,
+            "end_line": 128,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 112
+            "start_line": 114
           },
           "status": "specified"
         },
@@ -1004,9 +1017,9 @@
             "Presents advanced Git details as supporting evidence rather than default authority."
           ],
           "source": {
-            "end_line": 142,
+            "end_line": 144,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 128
+            "start_line": 130
           },
           "status": "specified"
         },
@@ -1025,9 +1038,9 @@
             "Connects receipts and recovery suggestions to the operation that produced them."
           ],
           "source": {
-            "end_line": 158,
+            "end_line": 160,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 144
+            "start_line": 146
           },
           "status": "specified"
         },
@@ -1046,9 +1059,9 @@
             "Distinguishes active blockers from resolved or historical findings."
           ],
           "source": {
-            "end_line": 174,
+            "end_line": 176,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 160
+            "start_line": 162
           },
           "status": "specified"
         },
@@ -1067,9 +1080,9 @@
             "Ends when the user confirms, cancels, receives a receipt, or switches repository subject."
           ],
           "source": {
-            "end_line": 190,
+            "end_line": 192,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 176
+            "start_line": 178
           },
           "status": "specified"
         }
@@ -1116,9 +1129,9 @@
         }
       ],
       "source": {
-        "end_line": 87,
+        "end_line": 89,
         "file": "pretty_docs/mcel-git-tools-requirements.md",
-        "start_line": 18
+        "start_line": 20
       },
       "status": "specified",
       "status_counts": {
@@ -1474,6 +1487,43 @@
           "status": "specified"
         }
       ]
+    },
+    "terminal": {
+      "adapter_status_counts": {},
+      "app": "terminal",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "TerminalSession",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "terminal",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Use independently owned command and interactive terminal sessions, preserving backend state across navigation.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 25,
+        "file": "pretty_docs/mcel-terminal-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Terminal",
+      "use_cases": []
     },
     "website-builder": {
       "adapter_status_counts": {
@@ -1814,9 +1864,9 @@
             "Model explanations and symbolic evaluations are derived evidence, not silent replacements for computed results."
           ],
           "source": {
-            "end_line": 127,
+            "end_line": 153,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 113
+            "start_line": 139
           },
           "status": "specified"
         },
@@ -1835,9 +1885,9 @@
             "Explanation actions must cite or preserve the deterministic result they explain."
           ],
           "source": {
-            "end_line": 143,
+            "end_line": 169,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 129
+            "start_line": 155
           },
           "status": "specified"
         },
@@ -1856,9 +1906,9 @@
             "Presents derived graph or helper evidence as part of the same calculation task."
           ],
           "source": {
-            "end_line": 159,
+            "end_line": 185,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 145
+            "start_line": 171
           },
           "status": "specified"
         },
@@ -1877,9 +1927,9 @@
             "Helps users compare values without changing the calculation subject."
           ],
           "source": {
-            "end_line": 175,
+            "end_line": 201,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 161
+            "start_line": 187
           },
           "status": "specified"
         },
@@ -1898,9 +1948,9 @@
             "Can be summarized compactly or expanded into findings when investigation is needed."
           ],
           "source": {
-            "end_line": 191,
+            "end_line": 217,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 177
+            "start_line": 203
           },
           "status": "specified"
         },
@@ -1919,9 +1969,9 @@
             "Ends when the helper action resolves, is dismissed, or is superseded by a new calculation action."
           ],
           "source": {
-            "end_line": 207,
+            "end_line": 233,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 193
+            "start_line": 219
           },
           "status": "specified"
         }
@@ -1966,16 +2016,15 @@
         }
       ],
       "source": {
-        "end_line": 104,
+        "end_line": 130,
         "file": "pretty_docs/mcel-calculator-requirements.md",
-        "start_line": 75
+        "start_line": 98
       },
       "status": "specified",
       "status_counts": {
         "draft": 1,
         "open": 2,
-        "planned": 2,
-        "specified": 42,
+        "specified": 44,
         "verified": 1
       },
       "target_runtime_status": "full-application-semantic-runtime",
@@ -2005,7 +2054,7 @@
         "mcel-use-case": 2
       },
       "contract_complete": true,
-      "current_runtime_status": "fullApplicationSemanticReady",
+      "current_runtime_status": "semantic-runtime-proven",
       "dominant_object": "SourceWorkspace",
       "first_regions": [
         {
@@ -2061,9 +2110,9 @@
             "Generated runtime or proof artifacts are derived evidence, not canonical source."
           ],
           "source": {
-            "end_line": 69,
+            "end_line": 77,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 55
+            "start_line": 63
           },
           "status": "specified"
         },
@@ -2082,9 +2131,9 @@
             "May consume supporting context, evidence, and feedback without allowing those projections to mutate source implicitly."
           ],
           "source": {
-            "end_line": 85,
+            "end_line": 93,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 71
+            "start_line": 79
           },
           "status": "specified"
         },
@@ -2103,9 +2152,9 @@
             "May be implemented by Monaco or a mode-gated fallback, but exactly one editor surface may hold primary authority."
           ],
           "source": {
-            "end_line": 101,
+            "end_line": 109,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 87
+            "start_line": 95
           },
           "status": "specified"
         },
@@ -2124,9 +2173,9 @@
             "May project through any selection affordance that preserves subject identity and editing flow."
           ],
           "source": {
-            "end_line": 117,
+            "end_line": 125,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 103
+            "start_line": 111
           },
           "status": "specified"
         },
@@ -2145,9 +2194,9 @@
             "Shares viewport with the primary work surface only when it preserves primary authority and geometry."
           ],
           "source": {
-            "end_line": 133,
+            "end_line": 141,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 119
+            "start_line": 127
           },
           "status": "specified"
         },
@@ -2166,9 +2215,9 @@
             "Supports users, developers, and automation without defining a physical slot."
           ],
           "source": {
-            "end_line": 149,
+            "end_line": 157,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 135
+            "start_line": 143
           },
           "status": "specified"
         },
@@ -2187,9 +2236,9 @@
             "Is shell/tool infrastructure when inert and a transient projection when active."
           ],
           "source": {
-            "end_line": 165,
+            "end_line": 173,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 151
+            "start_line": 159
           },
           "status": "specified"
         }
@@ -2252,9 +2301,9 @@
         }
       ],
       "source": {
-        "end_line": 45,
+        "end_line": 53,
         "file": "pretty_docs/mcel-code-editor-requirements.md",
-        "start_line": 18
+        "start_line": 24
       },
       "status": "specified",
       "status_counts": {
@@ -2263,7 +2312,7 @@
         "planned": 6,
         "specified": 35
       },
-      "target_runtime_status": "fullApplicationSemanticReady",
+      "target_runtime_status": "semantic-runtime-proven",
       "title": "Code Editor / MCEL Code Studio",
       "use_cases": [
         {
@@ -2612,9 +2661,9 @@
             "Publishing evidence connects repository state to an explicit governed target."
           ],
           "source": {
-            "end_line": 110,
+            "end_line": 112,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 96
+            "start_line": 98
           },
           "status": "specified"
         },
@@ -2633,9 +2682,9 @@
             "Recovery actions derive from failed preflight, failed execution, or stale repository evidence."
           ],
           "source": {
-            "end_line": 126,
+            "end_line": 128,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 112
+            "start_line": 114
           },
           "status": "specified"
         },
@@ -2654,9 +2703,9 @@
             "Presents advanced Git details as supporting evidence rather than default authority."
           ],
           "source": {
-            "end_line": 142,
+            "end_line": 144,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 128
+            "start_line": 130
           },
           "status": "specified"
         },
@@ -2675,9 +2724,9 @@
             "Connects receipts and recovery suggestions to the operation that produced them."
           ],
           "source": {
-            "end_line": 158,
+            "end_line": 160,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 144
+            "start_line": 146
           },
           "status": "specified"
         },
@@ -2696,9 +2745,9 @@
             "Distinguishes active blockers from resolved or historical findings."
           ],
           "source": {
-            "end_line": 174,
+            "end_line": 176,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 160
+            "start_line": 162
           },
           "status": "specified"
         },
@@ -2717,9 +2766,9 @@
             "Ends when the user confirms, cancels, receives a receipt, or switches repository subject."
           ],
           "source": {
-            "end_line": 190,
+            "end_line": 192,
             "file": "pretty_docs/mcel-git-tools-requirements.md",
-            "start_line": 176
+            "start_line": 178
           },
           "status": "specified"
         }
@@ -2766,9 +2815,9 @@
         }
       ],
       "source": {
-        "end_line": 87,
+        "end_line": 89,
         "file": "pretty_docs/mcel-git-tools-requirements.md",
-        "start_line": 18
+        "start_line": 20
       },
       "status": "specified",
       "status_counts": {
@@ -3126,6 +3175,43 @@
       ]
     },
     {
+      "adapter_status_counts": {},
+      "app": "terminal",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "TerminalSession",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "terminal",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Use independently owned command and interactive terminal sessions, preserving backend state across navigation.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 25,
+        "file": "pretty_docs/mcel-terminal-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Terminal",
+      "use_cases": []
+    },
+    {
       "adapter_status_counts": {
         "current_adapter_status:executable": 12,
         "target_adapter_status:executable": 12
@@ -3439,9 +3525,9 @@
               "required_regions": [],
               "severity": "warning",
               "source": {
-                "end_line": 1101,
+                "end_line": 1132,
                 "file": "pretty_docs/mcel-calculator-requirements.md",
-                "start_line": 1078
+                "start_line": 1109
               },
               "source_binding": "calculator.binding.route-and-ui",
               "status": "specified",
@@ -3480,9 +3566,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 1046,
+                "end_line": 1077,
                 "file": "pretty_docs/mcel-calculator-requirements.md",
-                "start_line": 1024
+                "start_line": 1055
               },
               "source_binding": "calculator.binding.route-and-ui",
               "status": "specified",
@@ -3552,9 +3638,9 @@
               ],
               "severity": "critical",
               "source": {
-                "end_line": 1076,
+                "end_line": 1107,
                 "file": "pretty_docs/mcel-calculator-requirements.md",
-                "start_line": 1048
+                "start_line": 1079
               },
               "source_binding": "calculator.binding.route-and-ui",
               "status": "specified",
@@ -3694,9 +3780,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 941,
+                "end_line": 949,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 897
+                "start_line": 905
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -3743,9 +3829,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 970,
+                "end_line": 978,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 943
+                "start_line": 951
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -3786,9 +3872,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 819,
+                "end_line": 827,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 793
+                "start_line": 801
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -3853,9 +3939,9 @@
               ],
               "severity": "critical",
               "source": {
-                "end_line": 850,
+                "end_line": 858,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 821
+                "start_line": 829
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -3923,9 +4009,9 @@
               "required_regions": [],
               "severity": "warning",
               "source": {
-                "end_line": 895,
+                "end_line": 903,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 853
+                "start_line": 861
               },
               "source_binding": "code-editor.binding.authoring-cockpit-layout",
               "status": "specified",
@@ -4311,9 +4397,9 @@
               "required_regions": [],
               "severity": "warning",
               "source": {
-                "end_line": 1187,
+                "end_line": 1189,
                 "file": "pretty_docs/mcel-git-tools-requirements.md",
-                "start_line": 1164
+                "start_line": 1166
               },
               "source_binding": "git-tools.binding.project-workflow",
               "status": "specified",
@@ -4352,9 +4438,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 1136,
+                "end_line": 1138,
                 "file": "pretty_docs/mcel-git-tools-requirements.md",
-                "start_line": 1114
+                "start_line": 1116
               },
               "source_binding": "git-tools.binding.project-workflow",
               "status": "specified",
@@ -4416,9 +4502,9 @@
               ],
               "severity": "critical",
               "source": {
-                "end_line": 1162,
+                "end_line": 1164,
                 "file": "pretty_docs/mcel-git-tools-requirements.md",
-                "start_line": 1138
+                "start_line": 1140
               },
               "source_binding": "git-tools.binding.project-workflow",
               "status": "specified",
@@ -4986,7 +5072,7 @@
     }
   },
   "source": "pretty_docs/*.md",
-  "strict_schema_ready": true,
+  "strict_schema_ready": false,
   "summary": {
     "app_contracts": [
       "calculator",
@@ -4994,6 +5080,7 @@
       "file-explorer",
       "git-tools",
       "mcel-lab",
+      "terminal",
       "website-builder"
     ],
     "app_counts": {
@@ -5002,11 +5089,12 @@
       "file-explorer": 44,
       "git-tools": 51,
       "mcel-lab": 38,
+      "terminal": 1,
       "website-builder": 54
     },
     "block_type_counts": {
-      "mcel-acceptance": 18,
-      "mcel-app": 6,
+      "mcel-acceptance": 19,
+      "mcel-app": 7,
       "mcel-finding": 18,
       "mcel-form-primitive": 40,
       "mcel-grammar": 18,
@@ -5022,11 +5110,11 @@
     "error_count": 0,
     "pretty_docs_root": "pretty_docs",
     "registry_version": "mcel-requirements-registry-v1",
-    "repo_root": "/mnt/data/work_patch42/src/main_computer_test",
-    "strict_schema_ready": true,
-    "total_blocks": 304,
+    "repo_root": "/tmp/mca02_enroll_check",
+    "strict_schema_ready": false,
+    "total_blocks": 306,
     "valid": true,
-    "warning_count": 0
+    "warning_count": 5
   },
   "truth_gate": "requirements describe the contract; adapters and tests prove implementation",
   "valid": true

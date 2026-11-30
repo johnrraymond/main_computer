@@ -3,6 +3,10 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import time
+import uuid
+import sqlite3
+from main_computer.mcel_wallet_backend import (WalletBackendError, optional_store, observe_result, credit_pending, capture_credit_result, record_credit_status, event, scope)
 from main_computer.mcel_slh_first_run import SlhFirstRunController, FirstRunError
 from main_computer.mcel_slh_worker_bridge import OrganizationWorkerClient, WorkerBridgeError
 from main_computer.mcel_slh_network_client import NetworkSlhClient, NetworkConnectionError
@@ -16,7 +20,7 @@ OPERATIONS = {'inspect': ('GET', '/v1/wallets'), 'reconcile': ('POST', '/v1/acco
               'managed-transfer-status': ('POST','/v1/wallets/managed-transfer-status')}
 
 
-def execute_wallet_operation(data, *, local_controller=None, local_client=None, network_client=None):
+def execute_wallet_operation(data, *, local_controller=None, local_client=None, network_client=None, store=None):
     if type(data) is not dict or set(data) != {'target','identity','address','port','pin','operation','arguments'}:
         raise ValueError('INVALID_WALLET_REQUEST')
     target, identity, address, port, pin, operation, args = (data[k] for k in
@@ -40,18 +44,45 @@ def execute_wallet_operation(data, *, local_controller=None, local_client=None, 
     elif args:
         raise ValueError('INVALID_WALLET_REQUEST')
     method,path = OPERATIONS[operation]
+    def perform(request, inspect):
+        pending = None
+        binding = None
+        try:
+            if store is not None and operation in ('transfer','managed-transfer','transfer-status','managed-transfer-status'):
+                # Verify the exact binding through the already admitted admin
+                # session before recording a durable submission. No new trust.
+                try: w=inspect()
+                except (FirstRunError,WorkerBridgeError,NetworkConnectionError) as exc:
+                    exc.wallet_endpoint='/v1/wallets';raise
+                binding=w.get('binding') if isinstance(w,dict) else None
+                intent=args['intent']
+                if (not isinstance(binding,dict) or w.get('schema')!='main-computer.slh-org-wallet.v1' or
+                        any(binding.get(k)!=intent[k] for k in ('wallet_address','cluster_id','chain_id'))):
+                    raise WalletBackendError('ORG_BINDING_UNVERIFIED',409)
+                if operation in ('transfer','managed-transfer'):
+                    pending=store.reserve(credit_pending(data,True,binding))
+            result=request()
+        except (FirstRunError,WorkerBridgeError,NetworkConnectionError) as exc:
+            exc.wallet_stage='org-service';exc.wallet_endpoint=getattr(exc,'wallet_endpoint',path)
+            raise
+        if pending is not None: capture_credit_result(store,pending,result)
+        elif store is not None and operation in ('transfer-status','managed-transfer-status'):
+            record_credit_status(store,data,result,True,binding)
+        return result
     body = None if method == 'GET' else args
     if target == 'local':
         if address != '' or port != '' or pin != '':
             raise ValueError('INVALID_LOCAL_TARGET')
         controller = local_controller or SlhFirstRunController()
         client = local_client or OrganizationWorkerClient()
-        session = controller.login(device_id=identity)
+        try: session = controller.login(device_id=identity)
+        except (FirstRunError,WorkerBridgeError) as exc:
+            exc.wallet_stage='org-local-login';raise
         token = session['access_token']
         try:
             if session.get('role') != 'admin':
                 raise WorkerBridgeError('ADMIN_REQUIRED',403)
-            return client.request(method,path,token,body)
+            return perform(lambda: client.request(method,path,token,body),lambda: client.request('GET','/v1/wallets',token,None))
         finally:
             try: client.logout(token)
             except WorkerBridgeError: pass
@@ -59,7 +90,9 @@ def execute_wallet_operation(data, *, local_controller=None, local_client=None, 
         or not isinstance(pin,str) or (pin and not re.fullmatch(r'[0-9a-fA-F]{64}',pin))):
         raise ValueError('INVALID_NETWORK_TARGET')
     client = network_client or NetworkSlhClient()
-    session = client.connect(address,int(port),identity,confirm_pin=pin or None)
+    try: session = client.connect(address,int(port),identity,confirm_pin=pin or None)
+    except NetworkConnectionError as exc:
+        exc.wallet_stage='org-network-connect';raise
     if session.get('pairingRequired') is True:
         # Do not implicitly trust the observed peer or forward a transfer.
         return {'pairingRequired':True,'endpoint':session['endpoint'],'tlsSha256':session['tlsSha256']}
@@ -67,13 +100,17 @@ def execute_wallet_operation(data, *, local_controller=None, local_client=None, 
     try:
         if session.get('role') != 'admin':
             raise NetworkConnectionError('ADMIN_REQUIRED',403)
-        return client.admin_request(ticket,method,path,body)
+        return perform(lambda: client.admin_request(ticket,method,path,body),lambda: client.admin_request(ticket,'GET','/v1/wallets',None))
     finally:
         try: client.disconnect(ticket)
         except NetworkConnectionError: pass
 
 
 def handle_wallet_org(self):
+    request_id=uuid.uuid4().hex
+    started=time.monotonic()
+    store=None
+    data=None
     try:
         host = self.headers.get('Host','').lower()
         local = ipaddress.ip_address(self.client_address[0]).is_loopback
@@ -94,14 +131,26 @@ def handle_wallet_org(self):
         if not 2<=length<=4096:
             raise ValueError('INVALID_WALLET_REQUEST')
         data=json.loads(self.rfile.read(length))
-        result=execute_wallet_operation(data)
-    except (FirstRunError,WorkerBridgeError,NetworkConnectionError) as exc:
-        self._send_json({'error':{'code':exc.code}},exc.status)
+        store=optional_store(self)
+        result=execute_wallet_operation(data,store=store)
+        if store is not None and data['operation'] in ('inspect','portfolio'):
+            observe_result(store,data,result,True)
+    except (FirstRunError,WorkerBridgeError,NetworkConnectionError,WalletBackendError) as exc:
+        diagnostic={'code':exc.code,'stage':getattr(exc,'wallet_stage','wallet-org'),'endpoint':getattr(exc,'wallet_endpoint','/api/applications/wallet/org'),'http_status':exc.status,'upstream_http_status':getattr(exc,'upstream_status',exc.status),'request_id':request_id,'elapsed_ms':int((time.monotonic()-started)*1000)}
+        if store is not None and isinstance(data,dict) and data.get('target') in ('local','network'):
+            try:
+                target='local-org' if data['target']=='local' else 'org:'+str(data.get('address',''))[:100]+':'+str(data.get('port',''))[:5]
+                store.invalidate_target(target,diagnostic)
+                store.record(event(scope('','',target=target),'org-endpoint',exc.code,diagnostic,source='org-service',when=int(time.time())))
+            except (OSError,sqlite3.Error,WalletBackendError): pass
+        self._send_json({'error':diagnostic},exc.status)
         return
     except (ValueError,TypeError,KeyError,UnicodeError):
         self._send_json({'error':{'code':'INVALID_WALLET_REQUEST'}},400)
         return
-    self._send_json({'ok':True,'result':result})
+    except (OSError,sqlite3.Error):
+        self._send_json({'error':{'code':'WALLET_STORAGE_UNAVAILABLE','request_id':request_id}},503);return
+    self._send_json({'ok':True,'result':result,'request_id':request_id})
 
 
 def local_wallet_binding(state_dir=None):
@@ -174,11 +223,14 @@ def observe_local_wallet(wallet, before, state_dir=None, reader_factory=None):
                 local_wallet_binding(root) != status):
             return result
         return {'state':'CURRENT','binding':binding,'portfolio':view}
-    except (SLHError, sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+    except SLHError as exc:
+        result['diagnostic']={'code':exc.code,'stage':'local-org-hub-portfolio','endpoint':'/api/hub/v1/credits/wallet-portfolio','http_status':getattr(exc,'upstream_status',exc.status)}
+        return result
+    except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
         return result
 
 
-def execute_portfolio_operation(handler, data):
+def execute_portfolio_operation(handler, data, *, store=None):
     from main_computer.hub_networks import load_hub_network_registry
     from main_computer.slh.organization_wallet import HubCreditReader
     from main_computer.slh.authority import SLHError
@@ -223,7 +275,12 @@ def execute_portfolio_operation(handler, data):
         if intent['wallet_address']!=wallet or intent['chain_id']!=str(p.chain_id): raise ValueError('WALLET_SCOPE_MISMATCH')
         scope=reader.request('GET','/api/hub/v1/credits/wallet-scope')
         if scope.get('cluster_id')!=intent['cluster_id'] or scope.get('chain_id')!=intent['chain_id']: raise ValueError('WALLET_SCOPE_MISMATCH')
-        return reader.request('POST','/api/hub/v1/credits/'+('org-transfers' if op=='send' else 'org-transfer-status'),{'intent':intent,'signature':data['signature']})
+        if op=='send' and scope.get('credit_transfer_supported') is False: raise WalletBackendError('HUB_CREDIT_TRANSFER_NOT_SUPPORTED',409)
+        pending=store.reserve(credit_pending(data)) if store is not None and op=='send' else None
+        result=reader.request('POST','/api/hub/v1/credits/'+('org-transfers' if op=='send' else 'org-transfer-status'),{'intent':intent,'signature':data['signature']})
+        if pending is not None: capture_credit_result(store,pending,result)
+        elif store is not None: record_credit_status(store,data,result)
+        return result
     if set(data)!={'operation','network','wallet','proof','before'}: raise ValueError('INVALID_WALLET_REQUEST')
     if not isinstance(data['before'],str) or len(data['before'])>200: raise ValueError('INVALID_WALLET_REQUEST')
     result={'network':p.network_key,'wallet_address':wallet,'hub':p.hub_url,'chain_id':str(p.chain_id or ''),'cluster_id':'','creditState':'UNAVAILABLE','nativeState':'UNAVAILABLE','currency':p.native_currency.get('symbol','MCXLAG')}
@@ -254,10 +311,12 @@ def execute_portfolio_operation(handler, data):
 
         except Exception:
             result['nativeState']='RPC_UNAVAILABLE_OR_WRONG_CHAIN'
+    stage='hub-scope';started=time.monotonic()
     try:
         scope=reader.request('GET','/api/hub/v1/credits/wallet-scope')
         if scope.get('chain_id')!=str(p.chain_id) or not scope.get('cluster_id'): raise ValueError('WALLET_SCOPE_MISMATCH')
         result['cluster_id']=scope['cluster_id']
+        stage='hub-portfolio'
         payload={'limit':50,'before':data['before']}
         proof=data['proof']
         if proof is not None:
@@ -265,6 +324,7 @@ def execute_portfolio_operation(handler, data):
             canonical_read(proof['intent'])
             if any(proof['intent'][k]!=result[k] for k in ('wallet_address','cluster_id','chain_id')): raise ValueError('WALLET_READ_SCOPE_MISMATCH')
             view=reader.request('POST','/api/hub/v1/credits/wallet-portfolio',{**payload,**proof})
+            authority='SIGNED_WALLET_READ'
         else:
             try:
                 records=handler._worker_multisession_keys_for_wallet(wallet_address=wallet,hub_url=p.hub_url)
@@ -272,16 +332,19 @@ def execute_portfolio_operation(handler, data):
             except (ValueError,StopIteration,KeyError):
                 result['creditState']='READ_SIGNATURE_REQUIRED';return result
             view=reader.request('POST','/api/hub/v1/credits/wallet-portfolio',{**payload,'wallet_address':wallet},bearer_token=key)
+            authority='ACTIVE_HUB_CREDENTIAL'
         if view.get('ok') is not True or view.get('account_id')!=wallet_account_id(wallet) or any(view.get(k)!=result[k] for k in ('wallet_address','cluster_id','chain_id')): raise ValueError('WALLET_READ_SCOPE_MISMATCH')
-        result.update(creditState='CURRENT',portfolio=view)
+        result.update(creditState='CURRENT',portfolio=view,readAuthority=authority)
     except SLHError as exc:
         result['creditState']='HUB_READ_UNAVAILABLE_OR_NOT_AUTHORIZED'
+        result['diagnostic']={'code':exc.code,'stage':stage,'http_status':getattr(exc,'upstream_status',exc.status),'endpoint':'/api/hub/v1/credits/wallet-scope' if stage=='hub-scope' else '/api/hub/v1/credits/wallet-portfolio','elapsed_ms':int((time.monotonic()-started)*1000)}
     except (ValueError,KeyError,TypeError):
         result['creditState']='HUB_SCOPE_UNVERIFIED'
     return result
 
 
 def handle_wallet_portfolio(self):
+    request_id=uuid.uuid4().hex
     from main_computer.slh.authority import SLHError
     try:
         host=self.headers.get('Host','').lower();port=int(self.server.server_address[1])
@@ -294,9 +357,14 @@ def handle_wallet_portfolio(self):
         if not 2<=n<=8192: raise ValueError('INVALID_WALLET_REQUEST')
         data=json.loads(self.rfile.read(n))
         if type(data) is not dict: raise ValueError('INVALID_WALLET_REQUEST')
-        result=execute_portfolio_operation(self,data)
-    except (SLHError,NetworkConnectionError) as exc:
-        self._send_json({'error':{'code':exc.code}},exc.status);return
+        store=optional_store(self)
+        result=execute_portfolio_operation(self,data,store=store)
+        if store is not None and data['operation'] in ('observe','local-observe'):
+            observe_result(store,data,result)
+    except (SLHError,NetworkConnectionError,WalletBackendError) as exc:
+        self._send_json({'error':{'code':exc.code,'request_id':request_id,'stage':'wallet-portfolio','http_status':getattr(exc,'upstream_status',exc.status)}},exc.status);return
     except (ValueError,TypeError,KeyError,UnicodeError):
         self._send_json({'error':{'code':'INVALID_WALLET_REQUEST'}},400);return
-    self._send_json({'ok':True,'result':result})
+    except (OSError,sqlite3.Error):
+        self._send_json({'error':{'code':'WALLET_STORAGE_UNAVAILABLE','request_id':request_id}},503);return
+    self._send_json({'ok':True,'result':result,'request_id':request_id})

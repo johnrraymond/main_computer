@@ -87,67 +87,11 @@ def _projected_host_markup(repo: Path) -> tuple[str | None, str | None]:
 
 
 def inspect_baseline(repo: Path = ROOT, hosted_html: str | None = None) -> dict:
-    markup_file = repo / PRODUCTION_HTML
-    bindings_file = repo / PRODUCTION_BINDINGS
-    js_file = repo / PRODUCTION_JS
-    if not bindings_file.is_file() or not js_file.is_file():
-        raise FileNotFoundError('Production Calculator bindings or JavaScript missing')
-    bindings = bindings_file.read_text(encoding='utf-8')
-    expected_ids = sorted(set(re.findall(r'querySelector\(["\']#([A-Za-z0-9_-]+)["\']\)', bindings)))
-    static_markup = markup_file.read_text(encoding='utf-8') if markup_file.is_file() else None
-    projected_markup, projection_error = _projected_host_markup(repo)
-    local_markup = static_markup if static_markup is not None else projected_markup
-    observed = hosted_html if hosted_html is not None else local_markup
-    dom = _CalculatorIds()
-    if observed is not None:
-        dom.feed(observed)
-        dom.close()
-    missing = sorted(set(expected_ids) - dom.ids) if observed is not None else expected_ids
-    hosted_equivalent = (projected_markup.strip() in hosted_html
-                         if projected_markup is not None and hosted_html is not None else None)
-    if hosted_html is not None:
-        provenance = 'opt-in-loopback-host'
-    elif static_markup is not None:
-        provenance = 'local-production-source'
-    elif projected_markup is not None:
-        provenance = 'canonical-compiled-production-projection'
-    else:
-        provenance = 'missing'
-    valid_dom = bool(observed is not None and dom.found and dom.complete and
-                     not missing and not dom.duplicate_ids and not projection_error)
-    if not valid_dom or hosted_equivalent is False:
-        status = 'BASELINE_INCOMPLETE'
-    elif hosted_html is not None and hosted_equivalent is True:
-        status = 'HOSTED_PRODUCTION_PROJECTION_VERIFIED'
-    elif hosted_html is not None:
-        status = 'HOSTED_DOM_OBSERVED_SOURCE_NOT_RECOVERED'
-    elif static_markup is not None:
-        status = 'SOURCE_BASELINE_READY_FOR_PARITY_REVIEW'
-    else:
-        status = 'PROJECTED_SOURCE_BASELINE_READY_FOR_PARITY_REVIEW'
-    return {
-        'schema': 'mcel-calculator-production-baseline-diagnostic.v2',
-        'production_source': str(PRODUCTION_HTML),
-        'canonical_projection_source': str(PRODUCTION_PROJECTION_SOURCE),
-        'baseline_provenance': provenance,
-        'source_present': static_markup is not None,
-        'canonical_projection_present': projected_markup is not None,
-        'projection_error': projection_error,
-        'hosted_matches_canonical_projection': hosted_equivalent,
-        'html_sha256': hashlib.sha256(observed.encode('utf-8')).hexdigest() if observed is not None else None,
-        'canonical_projection_sha256': hashlib.sha256(projected_markup.encode('utf-8')).hexdigest()
-            if projected_markup is not None else None,
-        'calculator_subtree_found': dom.found,
-        'calculator_subtree_complete': dom.complete,
-        'required_binding_ids': expected_ids,
-        'observed_ids': sorted(dom.ids),
-        'missing_binding_ids': missing,
-        'duplicate_dom_ids': sorted(dom.duplicate_ids),
-        'status': status,
-        'semantic_promotion_authorized': False,
-        'note': 'Production DOM/source verification is not full functional parity or human design approval',
-    }
-
+    # Historical differential evidence cannot be regenerated after retirement.
+    # Do not imply that the new renderer is the old incumbent.
+    return {'status': 'RETIRED_USE_CANONICAL_FUNCTIONAL_ORACLE',
+            'canonical_projection_present': False,
+            'baseline_provenance': 'retired-legacy-implementation'}
 
 def read_loopback(url: str) -> str:
     uri = urlsplit(url)

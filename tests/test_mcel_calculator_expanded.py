@@ -137,7 +137,7 @@ def test_decimal_and_unit_arithmetic_real_core(browser):
         f.locator('input[name="expression"]').fill('3 m + 40 cm');f.locator('button[type="submit"]').click()
         p.locator('[data-mcel-region$=".answer"] [data-state="state:arithmetic-result"]').get_by_text('3.4 m').wait_for()
         f.locator('input[name="expression"]').fill('3 m + 2 s');f.locator('button[type="submit"]').click()
-        p.locator('[data-disposition="failed"]').wait_for()
+        p.locator('[data-disposition="failed"]').wait_for(state='attached')
         assert p.evaluate('window.__mcelExpanded.app.readState("state:arithmetic-result")')=='3.4 m'
     finally:p.close()
 
@@ -253,7 +253,7 @@ def test_unavailable_optional_endpoint_fails_not_fake_result(browser):
         select(p,'symbolic')
         f=p.locator('form[data-intent="intent:evaluate-symbolic"]')
         f.locator('input[name="expression"]').fill('Integrate[x,x]');f.locator('button[type="submit"]').click()
-        p.locator('li[data-intent="intent:evaluate-symbolic"][data-disposition="failed"]').wait_for()
+        p.locator('li[data-intent="intent:evaluate-symbolic"][data-disposition="failed"]').wait_for(state='attached')
         assert p.evaluate('window.__mcelExpanded.app.readState("state:symbolic-result")')==''
     finally:p.close()
 
@@ -262,7 +262,7 @@ def test_forged_capabilities_and_html_metadata_denied(browser):
     try:
         results=p.evaluate('''async () => {
           const port=McelCalculatorExpandedPort.create({core:MainComputerCalculatorCore,services:MainComputerCalculatorCapabilities});
-          const base={appId:'semantic-calculator-expanded',intentId:'intent:evaluate',effectId:'effect:evaluate.request',
+          const base={appId:'calculator',intentId:'intent:evaluate',effectId:'effect:evaluate.request',
             capabilityId:'capability:calculator-core',operation:'evaluate',runtimeMethod:'evaluateCalculatorExpression',
             risk:'external-read',arguments:{expression:'2+2'}};
           return [await port.authorize(base),await port.authorize({...base,risk:'source-write'}),
@@ -327,7 +327,7 @@ def test_old_model_specific_intents_are_denied(browser):
             services:MainComputerCalculatorCapabilities});
           const obsolete=['ask-arithmetic-model','ask-graph-model','ask-symbolic-model','ask-result-question'];
           return Promise.all(obsolete.map(name=>port.authorize({
-            appId:'semantic-calculator-expanded',intentId:'intent:'+name,
+            appId:'calculator',intentId:'intent:'+name,
             effectId:'effect:'+name+'.request',capabilityId:'capability:calculator-service',
             operation:'arithmetic-ask',runtimeMethod:'askArithmeticModel',risk:'external-read',
             arguments:{prompt:'test'}})));

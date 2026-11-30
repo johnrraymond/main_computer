@@ -71,26 +71,39 @@ def test_worker_horizontal_lcd_and_localized_glitter(dpr):
             button.hover(position={'x': bounds['width'] * .5, 'y': bounds['height'] - 2})
             page.wait_for_selector(GLITTER)
             assert glitter.evaluate('''e=>{
-              const r=e.getBoundingClientRect(), d=devicePixelRatio;
+              const r=e.getBoundingClientRect();
               const g=document.querySelector('[data-mcel-tng-pointer-glow]').getBoundingClientRect();
-              return r.width<=50+2/d && r.height<=50+2/d &&
-                e.width===Math.round(r.width*d) && e.height===Math.round(r.height*d) && r.bottom>g.bottom;
+              const root=document.querySelector('[data-mcel-semantic-chrome="chrome-tng-side-rails"]').getBoundingClientRect();
+              return r.width<=144.01 && r.height<=144.01 && r.bottom>g.bottom &&
+                r.left>=Math.max(0,root.left)-.01 && r.right<=Math.min(innerWidth,root.right)+.01 &&
+                r.top>=Math.max(0,root.top)-.01 && r.bottom<=Math.min(innerHeight,root.bottom)+.01;
             }''')
-            # Inspect actual raster output, not merely the canvas bounds.
-            page.wait_for_function('''()=>{
-              const e=document.querySelector('[data-mcel-tng-localized-glitter]');
-              const r=e.getBoundingClientRect(),d=devicePixelRatio;
-              const g=document.querySelector('[data-mcel-tng-pointer-glow]').getBoundingClientRect();
-              const a=e.getContext('2d').getImageData(0,0,e.width,e.height).data;
-              let square=false,escaped=false;
-              for(let y=0;y<e.height-1;y++)for(let x=0;x<e.width-1;x++){
-                const k=(y*e.width+x)*4+3,alpha=a[k];
-                if(!alpha)continue;
-                if(r.top+(y+.5)/d>g.bottom)escaped=true;
-                if(a[k+4]===alpha && a[k+4*e.width]===alpha && a[k+4*e.width+4]===alpha)square=true;
+            assert glitter.get_attribute('data-mcel-tng-oil-density') == '20'
+            assert glitter.locator('[data-mcel-tng-oil-layer]').count() == 17
+            assert glitter.evaluate('e=>e.getAnimations({subtree:true}).length') == 33
+            assert glitter.evaluate('e=>getComputedStyle(e).opacity') == '0.4'
+            assert glitter.evaluate('e=>getComputedStyle(e).filter') == 'brightness(1.5)'
+            # Verify all baked textures decode and contain visible pigment.
+            assert glitter.evaluate('''async e=>{
+              for(const layer of e.children){
+                const img=new Image();img.src=layer.style.backgroundImage.slice(5,-2);await img.decode();
+                const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+                const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
+                if(!ctx.getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0))return false;
               }
-              return square&&escaped;
-            }''', timeout=12000)
+              return true;
+            }''')
+            page.evaluate('window.testOilLayer=document.querySelector("[data-mcel-tng-oil-layer]")')
+            result = chrome.evaluate('''e=>McelSemanticChromePresentationLaw.setOilGlitter(e,
+                {alpha:.65,brightness:2,radius:100,density:1})''')
+            assert result == {'alpha': .65, 'brightness': 2, 'radius': 100, 'density': 20}
+            assert glitter.evaluate('e=>[getComputedStyle(e).opacity,getComputedStyle(e).filter]') == ['0.65', 'brightness(2)']
+            assert glitter.evaluate('e=>e.firstElementChild===testOilLayer')
+            page.emulate_media(reduced_motion='reduce')
+            page.wait_for_function('document.querySelector("[data-mcel-tng-localized-glitter]").getAnimations({subtree:true}).length===0')
+            assert glitter.is_visible()
+            page.emulate_media(reduced_motion='no-preference')
+            page.wait_for_function('document.querySelector("[data-mcel-tng-localized-glitter]").getAnimations({subtree:true}).length===33')
             button.evaluate('e=>e.disabled=true')
             page.wait_for_function(
                 'document.querySelector("[data-mcel-tng-optical-lcd-host]").style.display==="none"'
@@ -100,6 +113,7 @@ def test_worker_horizontal_lcd_and_localized_glitter(dpr):
             assert page.locator('[data-mcel-tng-optical-ray]').count() == 0
 
             assert not glitter.is_visible()
+            assert glitter.evaluate('e=>e.getAnimations({subtree:true}).every(a=>a.playState==="paused")')
             button.evaluate('e=>e.disabled=false')
             page.mouse.move(1, 1)
             page.wait_for_timeout(150)

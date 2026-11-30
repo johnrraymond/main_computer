@@ -1,8 +1,6 @@
     const activeTitle = document.querySelector("#active-app-title");
     const activeSummary = document.querySelector("#active-app-summary");
     const activeState = document.querySelector("#active-app-state");
-    const terminalAnalysis = document.querySelector("#terminal-analysis");
-    const terminalAnalysisToggle = document.querySelector("#terminal-analysis-toggle");
     const appCopy = {
       desktop: ["Desktop", "Choose an app from the desktop grid.", "Desktop app launcher is ready."],
       webgl: ["Game Surface", "Shuttle boarding defense is ready.", "Walk the vertex-built shuttle, fire the phaser, and repel aliens transporting in from the raider outside."],

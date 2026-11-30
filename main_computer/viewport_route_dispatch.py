@@ -2217,20 +2217,15 @@ def dispatch_get(self) -> None:
         self._send_text(render_generated_page(), "text/html; charset=utf-8")
         return
     if route_path == "/applications/mcel-semantic-calculator-expanded":
-        # Opt-in local-only extended semantic Calculator; live Calculator unchanged.
+        # Compatibility URL: same canonical Calculator, no alternate presentation.
         if not _hard_halt_client_is_local(self):
             self._send_json({"ok": False, "error": "Semantic Calculator is local-only."}, HTTPStatus.FORBIDDEN)
             return
         from main_computer.mcel_calculator_expanded_host import render_expanded_page
-        self._send_text(render_expanded_page(), "text/html; charset=utf-8")
+        self._send_text(render_expanded_page(promoted=True), "text/html; charset=utf-8")
         return
     if route_path == "/applications/mcel-semantic-calculator-candidate":
-        # Opt-in local-only computation candidate; existing app route untouched.
-        if not _hard_halt_client_is_local(self):
-            self._send_json({"ok": False, "error": "Semantic candidate is local-only."}, HTTPStatus.FORBIDDEN)
-            return
-        from main_computer.mcel_phase2c_candidate_host import render_candidate_page
-        self._send_text(render_candidate_page(), "text/html; charset=utf-8")
+        self.send_error(HTTPStatus.GONE, "Calculator candidate retired")
         return
     if (
         route_path.startswith("/applications/mcel-packages/")
@@ -2550,6 +2545,10 @@ def dispatch_post(self) -> None:
     if urlsplit(self.path).path == "/api/applications/slh/software-authenticator":
         from main_computer.mcel_slh_software_authenticator_route import handle_software_authenticator
         handle_software_authenticator(self)
+        return
+    if urlsplit(self.path).path == "/api/applications/wallet/backend":
+        from main_computer.mcel_wallet_backend import handle
+        handle(self)
         return
     if urlsplit(self.path).path == "/api/applications/wallet/portfolio":
         from main_computer.mcel_wallet_route import handle_wallet_portfolio

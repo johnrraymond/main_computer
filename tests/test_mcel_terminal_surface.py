@@ -16,6 +16,23 @@ STUB = r'''window.terminals=[];window.Terminal=class {
  attachCustomKeyEventHandler(fn){this.handler=fn} onData(fn){this.data=fn;return {dispose:()=>{this.data=()=>{}}}} write(v){this.output+=v} writeln(v){this.write(v+'\n')} focus(){this.input.focus()} clear(){this.output=''} dispose(){this.disposed=true;this.input.remove()}
 };window.FitAddon={FitAddon:class{fit(){}}};'''
 
+# Isolated in-memory service with the current Terminal Server lifecycle protocol.
+# Only the test page can access it; no real requests are forwarded.
+SERVICE = r'''window.runRequests=[];window.finishRun=null;window.roster=[];window.nextSession=0;
+window.deferRun=false;
+window.fetch=async(url,opts={})=>{
+ if(!String(url).includes('/terminal/run'))return new Response('{}',{status:404});
+ const req=JSON.parse(opts.body||'{}');const reply=value=>new Response(JSON.stringify(value));
+ if(req.action==='list')return reply({ok:true,sessions:roster});
+ if(req.action==='create'){const n=++nextSession,session={id:'session-'+n,label:'Terminal '+n,cwd:'.',history:[],busy:false,mode:'command'};roster.push(session);return reply({ok:true,session});}
+ if(req.action==='delete'){roster=roster.filter(x=>x.id!==req.session_id);return reply({ok:true});}
+ if(req.action)return new Response('{}',{status:400});
+ runRequests.push(req);
+ const result={ok:true,exit_code:0,stdout:deferRun?'session one output':'ok',cwd:deferRun?'new-directory':'.',duration_ms:3};
+ if(deferRun)return await new Promise(resolve=>{finishRun=()=>resolve(reply(result));});
+ return reply(result);
+};'''
+
 @pytest.fixture
 def page():
     pw=pytest.importorskip('playwright.sync_api')
@@ -23,7 +40,7 @@ def page():
         executable=next((x for x in (shutil.which('chromium'),shutil.which('msedge'),shutil.which('google-chrome'),os.path.join(os.environ.get('PROGRAMFILES(X86)',''),'Microsoft/Edge/Application/msedge.exe'),p.chromium.executable_path) if x and Path(x).is_file()),None)
         if not executable: pytest.skip('Chromium unavailable')
         browser=p.chromium.launch(executable_path=executable,args=['--no-sandbox'])
-        page=browser.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+        page=browser.new_page();page.set_default_timeout(8000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         yield page
         browser.close()
         assert not errors,errors
@@ -62,7 +79,7 @@ def test_two_instances_stage_only_and_dispose(page):
 @pytest.mark.parametrize('app', ['terminal','code-editor'])
 def test_canonical_rendered_host_with_injected_transport(page,app):
     html=render_terminal_page() if app=='terminal' else render_semantic_page('code-editor',promoted=True)
-    fetch=r'''window.runRequests=[];window.fetch=async(url,opts)=>{if(String(url).includes('/terminal/run')){runRequests.push(JSON.parse(opts.body));return new Response(JSON.stringify({exit_code:0,stdout:'ok',cwd:'.',duration_ms:3}));}return new Response('{}',{status:404});};'''
+    fetch=SERVICE
     page.set_content(html.replace('<head>','<head><script>'+STUB+fetch+'</script>',1))
     assert page.locator('#mcel-workbench-status').get_attribute('data-error') is None
     if app=='code-editor':
@@ -74,7 +91,7 @@ def test_canonical_rendered_host_with_injected_transport(page,app):
     assert page.evaluate('runRequests')==[]
     page.locator('.mcel-terminal-viewport textarea').press('Enter')
     page.wait_for_function('(id)=>__mcelWorkbench.app.getTerminalSurface(id).getState().lastResult?.ok',arg=node)
-    assert page.evaluate('runRequests')==[{'command':'echo hello','cwd':'.','timeout_s':15}]
+    assert page.evaluate('runRequests')==[{'command':'echo hello','cwd':'.','timeout_s':15,'session_id':'session-1'}]
     if app=='code-editor':
         page.locator('[data-mcel-terminal-dock] > summary').click();page.locator('[data-mcel-terminal-dock] > summary').click()
         assert page.evaluate('terminals.length')==1
@@ -84,10 +101,7 @@ def test_canonical_rendered_host_with_injected_transport(page,app):
 
 def test_session_navigation_add_switch_delete_and_busy_isolation(page):
     html=render_terminal_page()
-    transport=r'''window.runRequests=[];window.finishRun=null;window.fetch=async(url,opts)=>{
-      if(String(url).includes('/terminal/run')){const request=JSON.parse(opts.body);runRequests.push(request);
-      return await new Promise(resolve=>{finishRun=()=>resolve(new Response(JSON.stringify({exit_code:0,stdout:'session one output',cwd:'new-directory',duration_ms:3})));});}
-      return new Response('{}',{status:404});};'''
+    transport=SERVICE+'window.deferRun=true;'
     page.set_content(html.replace('<head>','<head><script>'+STUB+transport+'</script>',1))
     nav=page.locator('[data-mcel-purpose="navigation"] [data-mcel-terminal-navigation]')
     assert nav.count()==1
@@ -96,8 +110,7 @@ def test_session_navigation_add_switch_delete_and_busy_isolation(page):
     page.wait_for_function('__mcelWorkbench.app.getTerminalSurface(terminalNode)?.getState().ready')
     assert page.evaluate('__mcelWorkbench.app.getTerminalSessions(terminalNode)')==[{'id':'session-1','label':'Terminal 1','selected':True,'busy':False}]
     first=page.locator('[data-mcel-terminal-session="session-1"]')
-    first.get_by_label('Working directory').fill('first-directory');first.get_by_label('Timeout (seconds)').fill('20')
-    page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).stageCommand("first command")')
+    page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).stageCommand("first command",{cwd:"first-directory"})')
     first.locator('textarea').press('Enter')
     page.wait_for_function('runRequests.length===1')
     assert nav.get_by_role('button',name='Delete Terminal 1').is_disabled()
@@ -110,7 +123,7 @@ def test_session_navigation_add_switch_delete_and_busy_isolation(page):
     page.evaluate('finishRun()')
     page.wait_for_function('!__mcelWorkbench.app.getTerminalSessions(terminalNode)[0].busy')
     assert page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).getState().inputBuffer')=='second draft'
-    assert page.evaluate('runRequests')==[{'command':'first command','cwd':'first-directory','timeout_s':20}]
+    assert page.evaluate('runRequests')==[{'command':'first command','cwd':'first-directory','timeout_s':15,'session_id':'session-1'}]
     nav.get_by_role('button',name='Terminal 1',exact=True).click()
     assert first.is_visible() and second.is_hidden()
     assert page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).getState().cwd')=='new-directory'
@@ -118,11 +131,11 @@ def test_session_navigation_add_switch_delete_and_busy_isolation(page):
     assert 'session one output' in page.evaluate('terminals[0].output')
     assert 'session one output' not in page.evaluate('terminals[1].output')
     nav.get_by_role('button',name='Delete Terminal 1').click()
-    assert page.evaluate('terminals[0].disposed')
+    page.wait_for_function('terminals[0].disposed')
     assert second.is_visible()
     assert page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).getState().inputBuffer')=='second draft'
     nav.get_by_role('button',name='Delete Terminal 2').click()
-    assert page.locator('[data-mcel-terminal-empty]').is_visible()
+    page.locator('[data-mcel-terminal-empty]').wait_for(state='visible')
     assert page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode)') is None
     assert page.evaluate('__mcelWorkbench.app.getTerminalSessions(terminalNode)')==[]
     nav.get_by_role('button',name='New terminal').click()
@@ -136,7 +149,7 @@ def test_session_navigation_add_switch_delete_and_busy_isolation(page):
 
 def test_terminal_navigation_contract_rejects_invalid_target(page):
     html=render_terminal_page()
-    page.set_content(html.replace('<head>','<head><script>'+STUB+'</script>',1))
+    page.set_content(html.replace('<head>','<head><script>'+STUB+SERVICE+'</script>',1))
     result=page.evaluate('''()=>{const ir=JSON.parse(document.getElementById('mcel-workbench-ir').textContent);const nav=ir.surfaces[0].nodes.find(n=>n.nodeKind==='terminal-navigation');nav.terminal.ref='missing';try{McelSemanticOperationalRuntime.contract(ir);return 'accepted';}catch(error){return String(error);}}''')
     assert 'terminal-navigation-target-invalid' in result
 
@@ -144,8 +157,9 @@ def test_terminal_navigation_contract_rejects_invalid_target(page):
 @pytest.mark.parametrize('chrome', ['chrome-tng-side-rails','chrome-vulcan'])
 def test_three_session_selection_moves_actual_presentation(page,chrome):
     html=render_terminal_page().replace('"chrome":"chrome-tng-side-rails"',f'"chrome":"{chrome}"')
-    page.set_content(html.replace('<head>','<head><script>'+STUB+'</script>',1))
+    page.set_content(html.replace('<head>','<head><script>'+STUB+SERVICE+'</script>',1))
     assert page.evaluate('window.__mcelPresentationReport.steps') == {'theme':'applied','form':'applied','chrome':'applied'}
+    page.wait_for_function('document.querySelectorAll("[data-mcel-terminal-select]").length===1')
     for _ in range(2):
         page.locator('[data-mcel-terminal-add]').click()
     def check(active, ids):

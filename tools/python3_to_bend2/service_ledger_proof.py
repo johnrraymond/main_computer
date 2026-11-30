@@ -163,13 +163,18 @@ def lean(limits, obligations, view, transitions):
         expr=conj(*(f'{name} == ({value}) + {r}' for name,value,r in zip(names,after,rest)))
         return re.sub(r'\b(aa|pp|dd|bb)\b',lambda m:prefix+'.'+fields[names.index(m.group())],_render(expr,'lean'))
     branches=['('+_render(guard,'lean')+' ∧ '+equalities(after,'t')+')' for guard,after in transitions.values()]
+    # Explicitly reduce the initial record projections to typed integer zero.
+    # omega can treat unreduced structure projections as independent atoms;
+    # the closed base proposition is decidable by kernel computation.
+    zero_safe = re.sub(r'\b(aa|pp|dd|bb)\b', '(0 : Int)',
+                       _render(global_safe('aa','pp','dd','bb',limits),'lean'))
     lines+=['def ledgerStep (s t : LedgerState) : Prop :=', '  ∃ '+' '.join(FIELDS)+' : Int,', '    '+_render(view,'lean')+' ∧', '    '+equalities(('a','p','d','b'),'s')+' ∧', '    ('+' ∨ '.join(branches)+')',
             'theorem ledger_step_safe (s t : LedgerState) (hs : ledgerSafe s) (h : ledgerStep s t) : ledgerSafe t := by',
             '  unfold ledgerStep at h','  rcases h with ⟨'+', '.join(FIELDS)+', hv, heq, hstep⟩','  unfold ledgerSafe at hs ⊢',
             '  rcases hstep with h1 | h2 | h3 | h4 | h5 | h6 <;> omega',
             'inductive Reachable : LedgerState → Prop where','  | initial : Reachable ⟨0, 0, 0, 0⟩','  | advance {s t : LedgerState} : Reachable s → ledgerStep s t → Reachable t',
-            'theorem ledger_reachable_safe {s : LedgerState} (h : Reachable s) : ledgerSafe s := by','  induction h <;> first | decide | exact ledger_step_safe _ _ (by assumption) (by assumption)',
-            '#print axioms ledger_reachable_safe','end SEHLedger','#eval IO.println "SEH_LEDGER_LEAN_VERIFIED"']
+            'theorem ledger_reachable_safe {s : LedgerState} (h : Reachable s) : ledgerSafe s := by','  induction h with', '  | initial =>', '      change '+zero_safe, '      decide', '  | @advance previous next hreach hstep ih =>', '      exact ledger_step_safe previous next ih hstep',
+            '#print axioms ledger_reachable_safe','end SEHLedger']
     return '\n'.join(lines)+'\n'
 
 
@@ -178,11 +183,13 @@ def generate(context, folder):
     obligations,view,transitions=semantics(limits)
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=False)
     from .service_ledger_cbmc import generate_harness
+    from .service_ledger_decomposition import generate_cases, COMPOSITION
     files={'Ledger.lean':lean(limits,obligations,view,transitions),'ledger.c':source,
            'ledger_harness.c':generate_harness(limits,source)}
     files.update({name+'.smt2':smt(row) for name,row in obligations.items()})
+    files.update({'cutpoint-'+name+'.c':code for name,code in generate_cases(limits,source).items()})
     for name,data in files.items():(folder/name).write_bytes(data.encode('utf-8'))
     return {'scope':'SOURCE_PINNED_C_LEDGER_SUMMARY_ARITHMETIC_AND_ABSTRACT_HISTORY',
-            'limits':limits,'obligations':list(obligations),'files':{name:sha(data.encode('utf-8')) for name,data in files.items()},
+            'composition':COMPOSITION,'limits':limits,'obligations':list(obligations),'files':{name:sha(data.encode('utf-8')) for name,data in files.items()},
             'assumptions':['actual C operations refine the selected-slot/rest summary','all ledger calls are serialized on the IO loop','lookups select the unique intended active ID and reserve selects an empty slot','memcpy and memset have their declared C semantics','byte credit corresponds to actual queued and in-flight payload ownership'],
             'not_proved':['C control-flow and heap refinement','scheduler serialization','ID uniqueness over reconnects','actual queue ownership','foreign effects','whole-service correctness']}

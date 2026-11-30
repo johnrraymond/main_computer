@@ -14,10 +14,12 @@ class Compiler:
 
     def __init__(self, source: str, source_name: str = '<input>', *,
                  show_return: bool = False, threshold: int = 8):
+        from .module_state import lower as lower_module_state
+        source = lower_module_state(source, source_name)
         tree = ast.parse(source, filename=source_name)
-        from .unified import UnifiedCompiler, eligible, multiple_decodes
+        from .unified import UnifiedCompiler, eligible, multiple_decodes, helper_decode
         from .native_scalar import uses_scalar
-        if uses_scalar(tree) or (uses_effects(tree) and eligible(tree)) or multiple_decodes(tree):
+        if uses_scalar(tree) or (uses_effects(tree) and eligible(tree)) or multiple_decodes(tree) or helper_decode(tree):
             self.backend = UnifiedCompiler(tree, source_name, show_return=show_return, threshold=threshold)
         elif uses_runtime_json(tree):
             self.backend = JsonCompiler(tree, source_name, show_return=show_return, threshold=threshold)

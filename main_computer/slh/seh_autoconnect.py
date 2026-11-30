@@ -95,7 +95,7 @@ class SEHAutoConnection:
     def __init__(self, state_dir: Path, *, gateway_port: int,
                  admin_target: tuple[str, int] | None = None,
                  identity_private_key=None, lab_id: str | None = None,
-                 settings_resolver=None):
+                 settings_resolver=None, gateway_host: str = '127.0.0.1'):
         self.state_dir = Path(state_dir)
         self.settings = read_seh_settings(self.state_dir) if settings_resolver is None else None
         self._settings_resolver = settings_resolver
@@ -109,6 +109,7 @@ class SEHAutoConnection:
         self.signer = identity_private_key or _load_service_signer(self.state_dir)
         self.lab_id = lab_id
         self.gateway_port = gateway_port
+        self.gateway_host = gateway_host
         self.admin_target = admin_target
         self._stop = threading.Event()
         self._lock = threading.RLock()
@@ -286,7 +287,8 @@ class SEHAutoConnection:
                 conn = SLHSEHConnector(
                     seh_url=s.seh_url,
                     identity_private_key=self.signer,
-                    gateway_port=self.gateway_port, allow_lab=s.allow_loopback_lab,
+                    gateway_port=self.gateway_port, gateway_host=self.gateway_host,
+                    allow_lab=s.allow_loopback_lab,
                     admin_target=self.admin_target,
                     lab_id=self.lab_id).connect()
                 if self._settings_resolver is not None and not fallback and not s.allow_loopback_lab:

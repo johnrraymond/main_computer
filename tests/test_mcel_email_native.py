@@ -52,7 +52,7 @@ def page(browser):
       const envelope=JSON.parse(options.body), q=envelope.action==='read-start'?envelope.request:envelope, x=window.testMail; x.calls.push({action:q.action,account:q.account,folder:q.folder});
       if(q.action==='create-account'){const email=q.provider==='mailpal'?'agent@mailpal.com':(q.username||'defaultagent')+'@atomicmail.ai';x.senders[q.provider]={email,default_identity:''};x.created=q;return {ok:true,json:async()=>({ok:true,state:'ready',email,username:q.username})};}
       if(q.action==='enroll'){if(q.password!=='test-app-password')throw Error('invalid fixture');x.senders.alpha={email:q.email,default_identity:''};}
-      if(q.action==='send'){x.sent={account_id:q.account_id,to:q.to,subject:q.subject,in_reply_to:q.in_reply_to};}
+      if(q.action==='send'){x.attachments=q.attachments;x.sent={account_id:q.account_id,to:q.to,subject:q.subject,in_reply_to:q.in_reply_to};}
       const result={ok:true,senders:x.senders};
       if(q.action==='list')Object.assign(result,{messages:[{id:'1',account:q.account||'alpha',sender:'Team',subject:'Weekly report',date:'26 Nov',snippet:'Fixture preview'}],available:1,total:1,page_size:20,truncated:false});
       if(q.action==='detail')Object.assign(result,{id:'1',subject:'Weekly report',sender:'Team',to:'alpha@example.test',date:'26 Nov',body:'Fixture body <script>not executable</script>',reply_to:'team@example.test',message_id:'<fixture>',files:[{index:0,name:'report.txt'}]});
@@ -150,3 +150,25 @@ def test_advanced_rfc_and_outlook(page):
     page.get_by_role('button',name='Outlook',exact=True).click()
     assert not form.is_visible()
     assert 'Outlook requires Microsoft OAuth' in page.locator('body').inner_text()
+
+
+def test_compose_attachment_bytes_and_clear(page):
+    page.evaluate("()=>{window.testMail.senders={alpha:{email:'alpha@example.test',default_identity:''}}}")
+    page.set_content(render_email_page());wait_view(page,'mail')
+    page.get_by_role('button',name='Compose',exact=True).click();wait_view(page,'compose')
+    form=page.locator('form[data-intent="intent:send"]')
+    page.wait_for_function("()=>document.querySelector('[name=from_email]').value==='alpha@example.test'")
+    picker=form.locator('input[type=file]');manifest=form.locator('[name=attachment_manifest]')
+    assert manifest.get_attribute('readonly') is not None
+    fixture={'name':'sample.bin','mimeType':'application/octet-stream','buffer':b'\x00\xff\x80abc'}
+    picker.set_input_files(fixture);assert 'sample.bin (6 bytes' in manifest.input_value()
+    form.get_by_role('button',name='Remove attachments').click();assert manifest.input_value()==''
+    picker.set_input_files(fixture)
+    for k,v in {'to':'beta@example.test','subject':'Attachment','body':'Fixture'}.items():form.locator('[name='+k+']').fill(v)
+    confirmations=[]
+    def confirm(d): confirmations.append(d.message);d.accept()
+    page.on('dialog',confirm)
+    form.locator('button[type=submit]').click();wait_view(page,'mail')
+    assert page.evaluate('window.testMail.attachments')==[{'name':'sample.bin','content_type':'application/octet-stream','data':'AP+AYWJj'}]
+    assert any('sample.bin' in x for x in confirmations)
+    assert manifest.input_value()==''

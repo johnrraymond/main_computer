@@ -69,8 +69,16 @@ def compile_application(
     authoring = manifest.get("authoring") or {}
     source_reference = str(authoring.get("source") or "").strip()
     authoring_status = str(authoring.get("status") or "")
+    paired = authoring.get("format") == "mcel.paired-html-js.v1"
     promoted = authoring_status == "dsl-authoritative"
-    if profile is None:
+    if paired:
+        package_root = (repo / record.package_root).resolve()
+        source = (package_root / str(authoring.get("script") or "")).resolve()
+        html = (package_root / str(authoring.get("html") or "")).resolve()
+        if (not source.is_relative_to(package_root) or not html.is_relative_to(package_root)
+            or not source.is_file() or not html.is_file() or source.with_suffix(".html") != html):
+            raise AppCompileError("Paired package does not declare a valid adjacent HTML/JS pair.")
+    elif profile is None:
         if authoring_status != "dsl-authoritative":
             raise AppCompileError(
                 f"Application {app_id!r} has no authoring profile and is not DSL-authoritative."
@@ -112,13 +120,14 @@ def compile_application(
         "genericPipeline": True,
         "counterSpecificExecutionPathRequired": False,
         "sourceAuthority": (
+            "mcel.paired-html-js.v1" if paired else
             "mcel.dsl.v1"
             if promoted
             else "mcel.dsl.shadow.v1"
             if authoring_status == "dsl-shadow"
             else "legacy-explicit-package"
         ),
-        "candidateFrontend": profile.authoring_frontend if profile else "mcel.dsl.v1",
+        "candidateFrontend": "mcel.paired-html-js.v1" if paired else profile.authoring_frontend if profile else "mcel.dsl.v1",
         "applicationProfile": profile.profile_id if profile else None,
         "profileFreeCompilation": profile is None,
         "projectionProfileRegistered": profile is not None,

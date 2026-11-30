@@ -139,7 +139,11 @@ if errorlevel 1 (
   goto mc_skip_open_browser
 )
 
-if not "%MC_OPEN_BROWSER%"=="1" goto mc_skip_open_browser
+rem Ordinary restarts stay headless unless explicitly requested. A fresh
+rem hardened authority leaves only non-secret eligibility metadata here.
+set "MC_FIRST_INSTALL_ONLY="
+if not "%MC_OPEN_BROWSER%"=="1" if not exist "%LOCALAPPDATA%\MainComputer\AuthBootstrap\first-install.json" goto mc_skip_open_browser
+if not "%MC_OPEN_BROWSER%"=="1" set "MC_FIRST_INSTALL_ONLY=-FirstInstallOnly"
 
 set "MC_OPEN_BROWSER_HELPER=%MC_ROOT%\scripts\open-main-computer-browser.ps1"
 if not exist "%MC_OPEN_BROWSER_HELPER%" (
@@ -151,7 +155,7 @@ if not exist "%MC_OPEN_BROWSER_HELPER%" (
 
 echo.
 echo Waiting for Main Computer to answer before opening the browser...
-powershell -NoProfile -ExecutionPolicy Bypass -File "%MC_OPEN_BROWSER_HELPER%" -Root "%MC_ROOT%" -TimeoutSeconds 120
+powershell -NoProfile -ExecutionPolicy Bypass -File "%MC_OPEN_BROWSER_HELPER%" -Root "%MC_ROOT%" -TimeoutSeconds 120 %MC_FIRST_INSTALL_ONLY%
 if errorlevel 1 (
   echo Main Computer started, but browser open/wait failed.
   set "MC_STARTUP_RC=%ERRORLEVEL%"

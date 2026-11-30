@@ -41,8 +41,17 @@ def render_email_page(repo=ROOT):
   const data=JSON.parse(document.getElementById('mcel-generated-data').textContent);
   const port=McelSemanticEmailPorts.create();
   const app=McelSemanticOperationalRuntime.mount(root,data.ir,{capabilities:port,composition:data.composition,presentation:'expert',regionTitles:{navigation:'',controls:'',queries:'',collection:'',operations:'',results:''},collectionMessages:{'surface-node:email.mailboxes':{pending:'',empty:''},'surface-node:email.selected-folders':{pending:'',empty:''},'surface-node:email.message-list':{pending:'Loading messages',get empty(){return port.emptyMessage();}},'surface-node:email.attachment-list':{pending:'Loading attachments',empty:'No attachments'}}});
+  const manifest=root.querySelector('form[data-intent="intent:send"] [name="attachment_manifest"]');
+  if(!manifest)throw Error('Attachment manifest unavailable');
+  manifest.readOnly=true;
+  const picker=document.createElement('input');picker.type='file';picker.multiple=true;picker.setAttribute('aria-label','Attach files');
+  const remove=document.createElement('button');remove.type='button';remove.textContent='Remove attachments';
+  manifest.parentElement.append(picker,remove);
+  function selectAttachments(files){manifest.value=port.chooseAttachments(files);manifest.dispatchEvent(new Event('input',{bubbles:true}));}
+  function clearAttachments(){picker.value='';selectAttachments([]);}
+  picker.addEventListener('change',()=>selectAttachments(picker.files));remove.addEventListener('click',clearAttachments);
   window.__mcelEmail=Object.freeze({app,appId:'email',composition:data.composition});
-  let disposed=false,queue=Promise.resolve(),handling=false,connected=false,hostSelection=false,nextPoll=0,failures=0,selectionVersion=0,inventoryTurn=false;
+  let disposed=false,queue=Promise.resolve(),handling=false,connected=false,hostSelection=false,nextPoll=0,failures=0,selectionVersion=0,inventoryTurn=false,composeQueued=false;
   class SupersededRead extends Error{}
   const say=value=>{notice.textContent=value;};
   const ready=()=>say([port.mailNotice(),port.inventoryNotice()].filter(Boolean).join(' · ')||'Connected to email service');
@@ -95,6 +104,29 @@ def render_email_page(repo=ROOT):
    else if(key?.startsWith('account:'))trace('ui.click',{account:profile.slot(key.slice(8)),folder:null});
    else if(key?.startsWith('folder:')){const [account,folder]=JSON.parse(key.slice(7));trace('ui.click',{account:profile.slot(account),folder});}
   },true);
+  // Compose is a local view transition, not an outgoing mutation. Serialize
+  // the user's click with the existing host read queue instead of letting a
+  // background snapshot consume it at the port's busy admission gate.
+  root.addEventListener('click',event=>{
+   const button=event.target.closest?.('button[data-intent="intent:compose"]');
+   if(!button||button.disabled||disposed)return;
+   event.preventDefault();event.stopImmediatePropagation();
+   if(composeQueued||app.readState('state:mail-view')!=='mail')return;
+   composeQueued=true;
+   const version=selectionVersion,account=selectedAccount(),folder=selectedFolder();
+   const current=()=>!disposed&&version===selectionVersion&&selectedAccount()===account&&selectedFolder()===folder&&app.readState('state:mail-view')==='mail';
+   void enqueue(async()=>{
+    try{
+     if(!current())return;
+     // A direct user read may also be in flight outside the host queue.
+     const deadline=Date.now()+15000;
+     while(port.isBusy()&&current()&&Date.now()<deadline)await new Promise(r=>setTimeout(r,25));
+     if(!current())return;
+     if(port.isBusy())throw Error('Mailbox read still in progress; choose Compose again');
+     await execute('compose');
+    }finally{composeQueued=false;}
+   });
+  },true);
   root.addEventListener('mcel:parity-operation',event=>{
    const d=event.detail;if(d.appId!=='email'||disposed)return;
    if(d.phase==='dispatch'&&d.intentId==='intent:create-atomic'){say('Creating your email address. This may take a few minutes.');return;}
@@ -107,7 +139,7 @@ def render_email_page(repo=ROOT):
     if(folder!==null&&!port.validFolder(account,folder))return;
     const version=++selectionVersion;
     if(profile)trace('ui.selection',{operation:name});
-    port.cancelRead();say(account==='add'?'Opening account setup…':'Loading selected mailbox…');
+    clearAttachments();port.cancelRead();say(account==='add'?'Opening account setup…':'Loading selected mailbox…');
     void enqueue(async()=>{while(port.isBusy()&&!disposed&&version===selectionVersion)await new Promise(r=>setTimeout(r,25));if(version===selectionVersion)await switchMailbox(account,folder,version);},version);return;
    }
    const version=selectionVersion;
@@ -117,16 +149,17 @@ def render_email_page(repo=ROOT):
    if(d.disposition!=='completed'){if(['failed','refused-before-attempt','refused'].includes(d.disposition))say('Email operation unavailable; see operation result');return;}
    if(['reconnect','enroll','enroll-other','create-atomic'].includes(name))void enqueue(()=>connect(version),version);
    if(!handling&&['list','next','previous','refresh'].includes(name))void enqueue(async()=>{await execute('page');ready();},version);
-   if(['compose','reply'].includes(name))void enqueue(()=>execute('prepare-draft'),version);
+   if(['compose','reply'].includes(name)){clearAttachments();void enqueue(()=>execute('prepare-draft'),version);}
+   if(name==='back')clearAttachments();
    if(name==='send'){
     const draft=port.takeSubmittedDraft(),form=root.querySelector('form[data-intent="intent:send"]');
     if(draft&&form&&Object.entries(draft).every(([key,value])=>form.elements[key]?.value===value))form.reset();
-    void enqueue(async()=>{await execute('view',{mode:'mail'});await execute('refresh');if(version===selectionVersion){await execute('page');ready();}},version);
+    clearAttachments();void enqueue(async()=>{await execute('view',{mode:'mail'});await execute('refresh');if(version===selectionVersion){await execute('page');ready();}},version);
    }
   });
   void enqueue(connect);
   const poll=()=>{
-   if(disposed||document.hidden||handling||port.isBusy()||Date.now()<nextPoll)return;
+   if(disposed||document.hidden||handling||composeQueued||port.isBusy()||Date.now()<nextPoll)return;
    const version=selectionVersion,current=app.readState('state:mail-view');
    if(['add','compose','reader'].includes(current))return;
    if(!connected){if(Date.now()>=nextPoll)void enqueue(()=>connect(version),version);return;}
@@ -138,7 +171,7 @@ def render_email_page(repo=ROOT):
   };
   const timer=setInterval(()=>{if(!port.hasInventoryPending()&&Date.now()>=nextPoll)poll();},60000);
   const progressTimer=setInterval(()=>{
-   if(disposed||document.hidden||handling||port.isBusy()||app.readState('state:mail-view')!=='mail')return;
+   if(disposed||document.hidden||handling||composeQueued||port.isBusy()||app.readState('state:mail-view')!=='mail')return;
    const version=selectionVersion;
    // Alternate outstanding inventory and message snapshots so neither starves.
    if(port.inventoryPollDue()&&(!port.mailPollDue()||inventoryTurn)){inventoryTurn=false;poll();}

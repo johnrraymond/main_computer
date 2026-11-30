@@ -63,117 +63,24 @@ def run_node_json_with_calculator_modules(body: str) -> dict:
     return json.loads(completed.stdout)
 
 
-def test_calculator_core_and_capability_bridge_load_before_runtime_and_are_registered_as_sources() -> None:
-    shell = SHELL.read_text(encoding="utf-8")
-    blueprints = BLUEPRINTS.read_text(encoding="utf-8")
-    core_include = "<!-- @include applications/scripts/calculator-core.js -->"
-    view_model_include = "<!-- @include applications/scripts/calculator-view-model.js -->"
-    capabilities_include = "<!-- @include applications/scripts/calculator-capabilities.js -->"
-    runtime_include = "<!-- @include applications/scripts/calculator.js -->"
-
-    assert CORE.exists()
-    assert VIEW_MODEL.exists()
-    assert CAPABILITIES.exists()
-    assert core_include in shell
-    assert view_model_include in shell
-    assert capabilities_include in shell
-    assert runtime_include in shell
-    assert shell.index(core_include) < shell.index(view_model_include) < shell.index(capabilities_include) < shell.index(runtime_include)
-    assert "main_computer/web/applications/scripts/calculator-core.js" in blueprints
-    assert "main_computer/web/applications/scripts/calculator-view-model.js" in blueprints
-    assert "main_computer/web/applications/scripts/calculator-capabilities.js" in blueprints
+def test_calculator_shared_canonical_assets():
+    from main_computer.mcel_calculator_expanded_host import ASSETS
+    for path in (CORE, VIEW_MODEL, CAPABILITIES):
+        relative = path.relative_to(ROOT).as_posix()
+        assert path.exists() and relative in ASSETS and relative in BLUEPRINTS.read_text()
+    assert "<!-- @include applications/scripts/calculator.js -->" not in SHELL.read_text()
+    assert not CALCULATOR.exists()
 
 
-def test_calculator_runtime_delegates_local_math_to_core_and_capabilities_to_bridge() -> None:
-    core_source = CORE.read_text(encoding="utf-8")
-    view_model_source = VIEW_MODEL.read_text(encoding="utf-8")
-    capabilities_source = CAPABILITIES.read_text(encoding="utf-8")
-    runtime_source = CALCULATOR.read_text(encoding="utf-8")
-
-    assert "window.MainComputerCalculatorCore" in runtime_source
-    assert "window.MainComputerCalculatorViewModel" in runtime_source
-    assert "window.MainComputerCalculatorCapabilities" in runtime_source
-    assert "requireCalculatorCore().appendCalculatorDisplayToken" in runtime_source
-    assert "requireCalculatorCore().clearCalculatorDisplayExpression" in runtime_source
-    assert "requireCalculatorCore().backspaceCalculatorDisplayExpression" in runtime_source
-    assert "requireCalculatorCore().insertCalculatorGraphText" in runtime_source
-    assert "requireCalculatorCore().clearCalculatorGraphExpression" in runtime_source
-    assert "requireCalculatorCore().backspaceCalculatorGraphExpression" in runtime_source
-    assert "requireCalculatorCore().evaluateCalculatorExpression" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorVisibleResultModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorModeSwitchViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorSessionContextSnapshot" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorResultQaContext" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorResultQaPendingViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorResultQaAnswerViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorResultQaErrorViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorGraphRenderModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorMathicsModelViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorMathicsModelErrorViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorMathicsEvaluationPendingViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorMathicsEvaluationViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorMathicsEvaluationErrorViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorMathicsClearViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorAssistedExpressionViewModel" in runtime_source
-    assert "requireCalculatorViewModel().buildCalculatorAssistedExpressionErrorViewModel" in runtime_source
-    assert "requireCalculatorCapabilities().askArithmeticModel" in runtime_source
-    assert "requireCalculatorCapabilities().askGraphModel" in runtime_source
-    assert "requireCalculatorCapabilities().askMathicsModel" in runtime_source
-    assert "requireCalculatorCapabilities().evaluateMathics" in runtime_source
-    assert "requireCalculatorCapabilities().askResultQuestion" in runtime_source
-    assert "window.MainComputerCalculatorRuntime" in runtime_source
-
-    assert "function extractCalculatorExpression" in core_source
-    assert "function extractCalculatorGraphExpression" in core_source
-    assert "function evaluateCalculatorUnitExpression" in core_source
-    assert "function evaluateCalculatorExpression" in core_source
-    assert "function buildCalculatorVisibleResultModel" in view_model_source
-    assert "function buildCalculatorModeSwitchViewModel" in view_model_source
-    assert "function buildCalculatorSessionContextSnapshot" in view_model_source
-    assert "function buildCalculatorResultQaContext" in view_model_source
-    assert "function buildCalculatorResultQaPendingViewModel" in view_model_source
-    assert "function buildCalculatorResultQaAnswerViewModel" in view_model_source
-    assert "function buildCalculatorResultQaErrorViewModel" in view_model_source
-    assert "function buildCalculatorGraphRenderModel" in view_model_source
-    assert "function buildCalculatorMathicsModelViewModel" in view_model_source
-    assert "function buildCalculatorMathicsEvaluationViewModel" in view_model_source
-    assert "function buildCalculatorMathicsClearViewModel" in view_model_source
-    assert "function buildCalculatorAssistedExpressionViewModel" in view_model_source
-    assert "function buildCalculatorAssistedExpressionErrorViewModel" in view_model_source
-    assert "function normalizeCalculatorResult" in view_model_source
-    assert "function buildCalculatorVisibleResultModel" not in core_source
-    assert "function buildCalculatorModeSwitchViewModel" not in core_source
-    assert "function buildCalculatorGraphRenderModel" not in core_source
-    assert "function normalizeCalculatorResult" not in core_source
-    assert "function extractCalculatorExpression" not in runtime_source
-    assert "function extractCalculatorGraphExpression" not in runtime_source
-    assert "requireCalculatorCore().extractCalculatorExpression" not in runtime_source
-    assert "requireCalculatorCore().extractCalculatorGraphExpression" not in runtime_source
-    assert "function buildCalculatorVisibleResultModel" not in runtime_source
-    assert "function buildCalculatorModeSwitchViewModel" not in runtime_source
-    assert "function buildCalculatorSessionContextSnapshot" not in runtime_source
-    assert "function buildCalculatorResultQaContext" not in runtime_source
-    assert "function buildCalculatorResultQaPendingViewModel" not in runtime_source
-    assert "function buildCalculatorResultQaAnswerViewModel" not in runtime_source
-    assert "function buildCalculatorResultQaErrorViewModel" not in runtime_source
-    assert "function buildCalculatorGraphRenderModel" not in runtime_source
-    assert "function buildCalculatorMathicsModelViewModel" not in runtime_source
-    assert "function buildCalculatorMathicsEvaluationViewModel" not in runtime_source
-    assert "function buildCalculatorMathicsClearViewModel" not in runtime_source
-    assert "function buildCalculatorAssistedExpressionViewModel" not in runtime_source
-    assert "function buildCalculatorAssistedExpressionErrorViewModel" not in runtime_source
-    assert "function normalizeCalculatorResult" not in runtime_source
-    assert "allowed_tools" not in runtime_source
-    assert "basic_expression" not in runtime_source
-    assert "sampleCalculatorGraphExpression" not in runtime_source
-    assert "fetch(" not in runtime_source
-    assert "/api/chat" not in runtime_source
-    assert "/api/applications/calculator/" not in runtime_source
-
-    combined = core_source + "\n" + view_model_source + "\n" + capabilities_source + "\n" + runtime_source
-    assert "Function(" not in combined
-    assert "eval(" not in combined
-    assert "new Function" not in combined
+def test_calculator_runtime_delegates_local_math_to_core_and_capabilities_to_bridge():
+    port = (SCRIPTS / "mcel-calculator-expanded-port.js").read_text()
+    assert "core.evaluateCalculatorExpression(a.expression)" in port
+    assert "core.sampleCalculatorGraphExpression(a.expression" in port
+    assert "services.evaluateMathics(a.expression" in port
+    assert "if(!permitted(req))" in port
+    for path in (CORE, VIEW_MODEL, CAPABILITIES):
+        source = path.read_text()
+        assert "new Function" not in source and "eval(" not in source
 
 
 def test_calculator_view_model_owns_mode_switch_contract() -> None:

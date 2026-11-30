@@ -19,6 +19,14 @@ LOCAL_SOURCE_LABEL='com.main-computer.gofer.local-source'
 LOCAL_SOURCE_VERSION='2'
 ATOMIC_BLOB_LABEL='com.main-computer.gofer.atomic-blob'
 ATOMIC_BLOB_VERSION='1'
+ATOMIC_IDENTITY_LABEL='com.main-computer.gofer.atomic-identity'
+ATOMIC_IDENTITY_VERSION='1'
+ATOMIC_UPLOAD_LABEL='com.main-computer.gofer.atomic-upload'
+ATOMIC_UPLOAD_VERSION='1'
+ATOMIC_SEND_LABEL='com.main-computer.gofer.atomic-structured-send'
+ATOMIC_SEND_VERSION='2'
+ATOMIC_RECEIVE_LABEL='com.main-computer.gofer.atomic-receive'
+ATOMIC_RECEIVE_VERSION='2'
 
 
 def command(args, cwd=None, timeout=1800):
@@ -64,6 +72,147 @@ def patch_atomic_blob(source, root):
     if text.count(anchor)!=1:
         raise g.GoferError('GOFER_ATOMIC_BLOB_DOCKER_CONTRACT_CHANGED')
     dockerfile.write_text(text.replace(anchor,anchor+'RUN --mount=type=cache,target=/go/pkg/mod go test ./internal/mail/jmap -run "^TestMCAtomic" -count=1\n',1),encoding='utf-8')
+
+
+def patch_atomic_identity(source, root):
+    # Keep the native matcher and server-issued identity ID. Normalize only
+    # the successful GetIdentities result, before any outgoing operation.
+    path=source/'internal/mail/jmap/submission.go'
+    text=path.read_text(encoding='utf-8')
+    # The pinned upstream can have either one or two newlines before comments.
+    pattern=r'(\treturn &result, nil\n}\n+// MatchIdentity)'
+    if len(re.findall(pattern,text))!=1 or 'mcRepairAtomicIdentity' in text:
+        raise g.GoferError('GOFER_ATOMIC_IDENTITY_UPSTREAM_CONTRACT_CHANGED')
+    text=re.sub(pattern,lambda m:'\tif c.Auth != nil { mcRepairAtomicIdentity(session, accountID, &result) }\n'+m[0],text,count=1)
+    path.write_text(text,encoding='utf-8')
+    for filename in ('atomic_identity.go','atomic_identity_test.go'):
+        shutil.copyfile(root/'docker/gofer-atomic'/filename,path.parent/('mc_'+filename))
+
+
+
+def patch_atomic_upload(source, root):
+    # Hook UploadBlob before the ordinary HTTP URL check. Keep the exact
+    # native caller, MIME construction, import, and submission semantics.
+    path=source/'internal/mail/jmap/submission.go'
+    sig='func (c *Client) UploadBlob(ctx context.Context, session *Session, accountID, contentType string, data []byte) (string, error) {'
+    text=path.read_text(encoding='utf-8')
+    if text.count(sig)!=1 or 'mcUploadAtomicBlob' in text:
+        raise g.GoferError('GOFER_ATOMIC_UPLOAD_UPSTREAM_CONTRACT_CHANGED')
+    text=text.replace(sig,sig+'\n\tif mcAtomicInlineBlob(session, accountID) { return c.mcUploadAtomicBlob(ctx, session, accountID, contentType, data) }',1)
+    path.write_text(text,encoding='utf-8')
+    for filename in ('atomic_upload.go','atomic_upload_test.go'):
+        shutil.copyfile(root/'docker/gofer-atomic'/filename,path.parent/('mc_'+filename))
+
+
+def patch_atomic_send(source, root):
+    path=source/'internal/mail/jmap_send.go'
+    text=path.read_text(encoding='utf-8')
+    anchor='\tif !since.IsZero() {\n\t\tstate, emailID, err := jmapSendOutcome('
+    if text.count(anchor)!=1 or 'SendAtomicStructured' in text:
+        raise g.GoferError('GOFER_ATOMIC_SEND_UPSTREAM_CONTRACT_CHANGED')
+    hook="""\tif jmap.AtomicStructuredSend(session) {
+        // Do not blindly retry an ambiguous historical submission. The structured
+        // provider may serialize a different MIME original than the local copy.
+        if !since.IsZero() { return "", errors.New("atomic earlier submission outcome requires reconciliation") }
+        result, err := client.SendAtomicStructured(ctx, session, account, jmap.Outgoing{
+            IdentityID: identity.ID, DraftsID: drafts, SentID: sent,
+            Envelope: jmap.Envelope{MailFrom: from, RcptTo: to},
+        }, raw)
+        if err == nil { return result.EmailID, nil }
+        var refused *jmap.SubmissionError
+        if errors.As(err, &refused) { return "", notSent(err, retryableJMAPSubmissionErrors[refused.Type]) }
+        return "", err
+    }
+"""
+    path.write_text(text.replace(anchor,hook+anchor,1),encoding='utf-8')
+    for filename in ('atomic_send.go','atomic_send_test.go'):
+        shutil.copyfile(root/'docker/gofer-atomic'/filename,path.parent/'jmap'/('mc_'+filename))
+
+
+def patch_atomic_receive(source, root):
+    # Match the pinned managed worker contract, preserving queue, account
+    # routing, storage publication and all other provider paths.
+    directory=source/'internal/mail'
+    worker=directory/'user_imap.go'; watches=directory/'user_imap_background.go'
+    text=worker.read_text(encoding='utf-8'); background=watches.read_text(encoding='utf-8')
+    def once(value, old, new):
+        if value.count(old)!=1:
+            raise g.GoferError('GOFER_ATOMIC_RECEIVE_UPSTREAM_CONTRACT_CHANGED')
+        return value.replace(old,new,1)
+    if 'mcAtomicHydrate' in text or 'mcAtomicManagedConfig' in background:
+        raise g.GoferError('GOFER_ATOMIC_RECEIVE_UPSTREAM_CONTRACT_CHANGED')
+    text=once(text,'\tbackgroundWake    chan struct{}','\tbackgroundWake    chan struct{}\n\tmcAtomicHydrateCursor map[string]int64')
+    text=once(text,'func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, background bool) error {',
+        'func (s *UserIMAP) sync(ctx context.Context, owner, id string, repair, background bool) error {\n\tmcHydrate := false\n\tdefer func(){ if mcHydrate && ctx.Err()==nil { s.mcAtomicHydrate(ctx,owner,id) } }()')
+    text=once(text,'\t\treceiveErr = err\n\t\tif err == nil {',
+        '\t\treceiveErr = err\n\t\tmcHydrate = background && err == nil && mcAtomicManagedConfig(scope.config)\n\t\tif err == nil {')
+    text=once(text,'\t\t\tinterval = s.pollIntervalFor(owner, id, interval)\n\t\t}',
+        '\t\t\tinterval = s.pollIntervalFor(owner, id, interval)\n\t\t}\n\t\tinterval = mcAtomicReceivePoll(scope.config, interval)')
+    text=once(text,'\tbodyRepairCalendar\n)', '\tbodyRepairCalendar\n\tbodyEnsureOriginal\n)')
+    text=once(text,'if mode == bodyEnsure {', 'if mode == bodyEnsure || mode == bodyEnsureOriginal {')
+    text=once(text,'fetched = !force && db.IsBodyFetchedInternal(ctx, msgID)',
+        'fetched = !force && db.IsBodyFetchedInternal(ctx, msgID)\n\t\t\t\tif mode == bodyEnsureOriginal { fetched = fetched && rawPath != "" }')
+    text=once(text,'\t\tvar raw []byte\n\t\tif rawPath != "" && !force {',
+        '\t\tif mode == bodyEnsureOriginal {\n\t\t\tif !mcAtomicManagedConfig(scope.config) { return errors.New("atomic hydration account changed") }\n\t\t\tvar enabled int\n\t\t\tif err := scope.call(ctx, func(db *storage.DB) error { return db.Read().QueryRowContext(ctx, `SELECT COALESCE(email_sync_enabled,1) FROM accounts WHERE id=?`, id).Scan(&enabled) }); err != nil { return err }\n\t\t\tif enabled != 1 { return errors.New("atomic hydration disabled") }\n\t\t}\n\t\tvar raw []byte\n\t\tif rawPath != "" && !force {')
+    background=once(background,'\tjmapAccount := scope.config.Provider == providers.ProviderJMAP\n',
+        '\tjmapAccount := scope.config.Provider == providers.ProviderJMAP\n\tif mcAtomicManagedConfig(scope.config) {\n\t\ts.stopWatchesLocked(scope.id)\n\t\ts.mu.Unlock()\n\t\treturn nil // Atomic uses bounded periodic reconciliation instead of broken SSE.\n\t}\n')
+    worker.write_text(text,encoding='utf-8'); watches.write_text(background,encoding='utf-8')
+    for filename in ('atomic_receive.go','atomic_receive_test.go'):
+        shutil.copyfile(root/'docker/gofer-atomic'/filename,directory/('mc_'+filename))
+    dockerfile=source/'Dockerfile'; text=dockerfile.read_text(encoding='utf-8')
+    anchor='RUN --mount=type=cache,target=/go/pkg/mod go test ./internal/mail/jmap -run "^TestMCAtomic" -count=1\n'
+    dockerfile.write_text(once(text,anchor,anchor+'RUN --mount=type=cache,target=/go/pkg/mod go test ./internal/mail -run "^TestMCAtomicReceive" -count=1\n'),encoding='utf-8')
+
+
+def patch_atomic_personal_receive(source, root):
+    """The personal server uses SyncOrchestrator, not UserIMAP."""
+    directory=source/'internal/mail'
+    sync=directory/'sync.go'
+    handler=source/'internal/handler/handler.go'
+    text=sync.read_text(encoding='utf-8')
+    h=handler.read_text(encoding='utf-8')
+    def fail(hook, count):
+        print(f'MC_GOFER_ATOMIC personal receive source hook {hook}: matches={count}', flush=True)
+        raise g.GoferError('GOFER_ATOMIC_PERSONAL_RECEIVE_UPSTREAM_CONTRACT_CHANGED:'+hook)
+    def replace_one(value, pattern, replacement, hook):
+        matches=list(re.finditer(pattern,value,re.MULTILINE))
+        if len(matches)!=1:
+            fail(hook,len(matches))
+        return re.sub(pattern,replacement,value,count=1,flags=re.MULTILINE)
+    def in_function(value, signature, edit, hook):
+        # Scope the match to a single top-level Go declaration. The pinned
+        # source uses unindented declarations and closing braces (gofmt).
+        matches=list(re.finditer(signature,value,re.MULTILINE))
+        if len(matches)!=1:
+            fail(hook+'-function',len(matches))
+        start=matches[0].start()
+        end=re.search(r'^}',value[matches[0].end():],re.MULTILINE)
+        if end is None:
+            fail(hook+'-end',0)
+        stop=matches[0].end()+end.end()
+        return value[:start]+edit(value[start:stop])+value[stop:]
+    if 'mcAtomicPersonalReceive' in text or 'SetMCAtomicPersonalHydrator' in h:
+        fail('already-patched',1)
+    text=replace_one(text,r'^type[ \t]+SyncOrchestrator[ \t]+struct[ \t]*\{[ \t]*$',
+        lambda m:m[0]+'\n\tmcAtomicPersonalHydrator func(context.Context, string, int64) bool','struct')
+    # Anchor to the functional branch instead of its human-readable log.
+    text=in_function(text,r'^func \(o \*SyncOrchestrator\) startIDLEWatchers\(ctx context.Context, accountID string\)[ \t]*\{',
+        lambda body:replace_one(body,r'^([ \t]+)if o\.shouldUseOutlookGraphMail\(cfg\)[ \t]*\{[ \t]*$',
+            lambda m:m[1]+'if mcAtomicManagedConfig(cfg) { return }\n'+m[0],'watcher-policy'),'watcher')
+    # The native worker's terminal wait is the lifecycle boundary. Do not
+    # depend on adjacent log wording or on blank lines between statements.
+    text=in_function(text,r'^func \(o \*SyncOrchestrator\) runAccountWorker\(ctx context.Context, accountID string, worker \*accountWorker\)[ \t]*\{',
+        lambda body:replace_one(body,r'^([ \t]+)<-ctx\.Done\(\)[ \t]*$',
+            lambda m:m[1]+'o.mcAtomicPersonalReceive(ctx, accountID)\n'+m[0],'worker-wait'),'worker')
+    # The constructor registration is uniquely identifiable by its existing
+    # callback registration; tolerate formatting but require a single match.
+    h=replace_one(h,r'^([ \t]+)syncer\.SetMutationWake\(h\.signalMessageMutationWorker\)[ \t]*$',
+        lambda m:m[0]+'\n'+m[1]+'syncer.SetMCAtomicPersonalHydrator(h.mcAtomicPersonalHydrate)','handler-registration')
+    print('MC_GOFER_ATOMIC personal receive source hooks verified: struct, watcher, worker, handler',flush=True)
+    sync.write_text(text,encoding='utf-8'); handler.write_text(h,encoding='utf-8')
+    shutil.copyfile(root/'docker/gofer-atomic/atomic_personal_receive.go',directory/'mc_atomic_personal_receive.go')
+    shutil.copyfile(root/'docker/gofer-atomic/atomic_personal_receive_test.go',directory/'mc_atomic_personal_receive_test.go')
+    shutil.copyfile(root/'docker/gofer-atomic/atomic_personal_handler.go',handler.parent/'mc_atomic_personal_handler.go')
 
 
 def patch_local_source(source):
@@ -179,6 +328,11 @@ def build(root, sdk_version):
         patch_local_source(source)
         patch_source(source,root,sdk_version)
         patch_atomic_blob(source,root)
+        patch_atomic_identity(source,root)
+        patch_atomic_upload(source,root)
+        patch_atomic_send(source,root)
+        patch_atomic_receive(source,root)
+        patch_atomic_personal_receive(source,root)
         tag='mc-gofer-atomic:'+g.installation(root)
         prior=g.docker('image','inspect',tag,allow_missing=True)
         if prior is not None:
@@ -192,7 +346,7 @@ def build(root, sdk_version):
         log=report/'build.log'
         print('MC_GOFER_ATOMIC BUILD LOG',log,flush=True)
         with log.open('w',encoding='utf-8') as out:
-            proc=subprocess.run(['docker','build','--label','com.main-computer.gofer.base='+g.IMAGE,'--label','com.main-computer.gofer.atomic-sdk='+sdk_version,'--label',LOCAL_SOURCE_LABEL+'='+LOCAL_SOURCE_VERSION,'--label',ATOMIC_BLOB_LABEL+'='+ATOMIC_BLOB_VERSION,'--tag',tag,str(source)],stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,timeout=3600)
+            proc=subprocess.run(['docker','build','--label','com.main-computer.gofer.base='+g.IMAGE,'--label','com.main-computer.gofer.atomic-sdk='+sdk_version,'--label',LOCAL_SOURCE_LABEL+'='+LOCAL_SOURCE_VERSION,'--label',ATOMIC_BLOB_LABEL+'='+ATOMIC_BLOB_VERSION,'--label',ATOMIC_IDENTITY_LABEL+'='+ATOMIC_IDENTITY_VERSION,'--label',ATOMIC_UPLOAD_LABEL+'='+ATOMIC_UPLOAD_VERSION,'--label',ATOMIC_SEND_LABEL+'='+ATOMIC_SEND_VERSION,'--label',ATOMIC_RECEIVE_LABEL+'='+ATOMIC_RECEIVE_VERSION,'--tag',tag,str(source)],stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,timeout=3600)
         if proc.returncode: raise g.GoferError('GOFER_ATOMIC_BUILD_FAILED')
         built=json.loads(g.docker('image','inspect',tag))[0]['Id']
         g.configured_image({'image':built})
@@ -200,23 +354,66 @@ def build(root, sdk_version):
         return built
 
 
-def activate(root, image):
+def verify_cutover_store(root, record, path):
+    # Validate the existing marker and migration journal. Do not enroll or
+    # request remote sync. Compare the same previously verified local samples.
+    if not g.local_store_mode(root):
+        raise g.GoferError('GOFER_ATOMIC_CUTOVER_INVALID')
+    journal=migration.load(migration.journal_path(root))
+    accounts=journal['accounts']
+    if not accounts:
+        raise g.GoferError('GOFER_ATOMIC_CUTOVER_UNVERIFIED')
+    client=g.authenticated(root,record,path)
+    live=client.sending_accounts()
+    for username,entry in accounts.items():
+        account=entry.get('account')
+        samples=entry.get('sample_hashes')
+        if (entry.get('phase')!='verified' or live.get(account,{}).get('email')!=username+'@atomicmail.ai'
+                or not isinstance(samples,dict) or not samples.get('all')):
+            raise g.GoferError('GOFER_ATOMIC_CUTOVER_UNVERIFIED')
+        for folder,hashes in samples.items():
+            # An originally empty sample proves nothing about present mail.
+            if hashes and not migration.local_sample(client,account,folder,hashes,hashed=True):
+                raise g.GoferError('GOFER_ATOMIC_UPGRADE_LOCAL_PERSISTENCE_UNVERIFIED')
+    print('MC_GOFER_ATOMIC existing cutover local samples verified',flush=True)
+
+
+def activate(root, image, *, authorize_post_cutover=False):
     with g._lifecycle_lock(root):
         path, record=g.state(root)
         require_local_image({'image':image})
+        cutover=(path.parent/'atomic-cutover.json').exists()
         if g.configured_image(record)==image:
             g._start(root)
+            if cutover:
+                verify_cutover_store(root,record,path)
             return
         previous=g.configured_image(record)
         obj=g.inspect(record); name=g.container_name(record)
         if not obj: raise g.GoferError('GOFER_ATOMIC_EXISTING_CONTAINER_REQUIRED')
+        if cutover and previous==g.IMAGE:
+            raise g.GoferError('GOFER_ATOMIC_CUTOVER_IMAGE_MISMATCH')
         if previous!=g.IMAGE:
             labels=previous_image_labels(record,obj)
             if labels.get('com.main-computer.gofer.base')!=g.IMAGE:
                 raise g.GoferError('GOFER_ATOMIC_ALREADY_CUSTOM_IMAGE')
-            # Only upgrade our own extension, during an uncompleted migration.
-            if (path.parent/'atomic-cutover.json').exists():
-                raise g.GoferError('GOFER_ATOMIC_UPGRADE_AFTER_CUTOVER_REFUSED')
+            if cutover:
+                if not authorize_post_cutover:
+                    raise g.GoferError('GOFER_ATOMIC_UPGRADE_AFTER_CUTOVER_REFUSED')
+                require_blob_image(record)
+                require_blob_image({'image':image})
+                candidate=inspect_image(image,role='candidate')['Config'].get('Labels') or {}
+                if candidate.get(ATOMIC_IDENTITY_LABEL)!=ATOMIC_IDENTITY_VERSION:
+                    raise g.GoferError('GOFER_ATOMIC_IDENTITY_IMAGE_UPGRADE_REQUIRED')
+                if candidate.get(ATOMIC_UPLOAD_LABEL)!=ATOMIC_UPLOAD_VERSION:
+                    raise g.GoferError('GOFER_ATOMIC_UPLOAD_IMAGE_UPGRADE_REQUIRED')
+                if candidate.get(ATOMIC_SEND_LABEL)!=ATOMIC_SEND_VERSION:
+                    raise g.GoferError('GOFER_ATOMIC_SEND_IMAGE_UPGRADE_REQUIRED')
+                if candidate.get(ATOMIC_RECEIVE_LABEL)!=ATOMIC_RECEIVE_VERSION:
+                    raise g.GoferError('GOFER_ATOMIC_RECEIVE_IMAGE_UPGRADE_REQUIRED')
+                verify_cutover_store(root,record,path)
+                retain_image(root,previous)
+                print('MC_GOFER_ATOMIC WARNING existing outgoing jobs may resume after upgrade',flush=True)
         suffix='-pre-atomic' if previous==g.IMAGE else '-pre-local-source-'+previous.split(':',1)[1][:12]
         backup=name+suffix; volume=name+'-data'; copy=volume+suffix
         if g.docker('container','inspect',backup,allow_missing=True) is not None or g.docker('volume','inspect',copy,allow_missing=True) is not None:
@@ -242,6 +439,9 @@ def activate(root, image):
             # If startup fails, keep the original container and snapshot intact.
             # No automatic rollback after the new image may have written data.
             g._start(root)
+            if cutover:
+                new_path,new_record=g.state(root)
+                verify_cutover_store(root,new_record,new_path)
         finally:
             for k,v in saved.items():
                 if v is None: os.environ.pop(k,None)
@@ -542,6 +742,7 @@ def main(argv=None):
     p.add_argument('--sdk-version',default='')
     p.add_argument('--authorize-gofer-replacement',action='store_true')
     p.add_argument('--authorize-enrollment',action='store_true')
+    p.add_argument('--authorize-post-cutover-upgrade',action='store_true')
     p.add_argument('--sync-timeout',type=int,default=300)
     a=p.parse_args(argv); root=Path(a.root).resolve()
     try:
@@ -568,7 +769,15 @@ def main(argv=None):
                 raise g.GoferError('GOFER_ATOMIC_BUILD_IDENTITY_MISMATCH')
             if (image['Config'].get('Labels') or {}).get(ATOMIC_BLOB_LABEL)!=ATOMIC_BLOB_VERSION:
                 raise g.GoferError('GOFER_ATOMIC_BLOB_IMAGE_UPGRADE_REQUIRED')
-            activate(root,image['Id']); print('MC_GOFER_ATOMIC INSTALL PASS')
+            if (image['Config'].get('Labels') or {}).get(ATOMIC_IDENTITY_LABEL)!=ATOMIC_IDENTITY_VERSION:
+                raise g.GoferError('GOFER_ATOMIC_IDENTITY_IMAGE_UPGRADE_REQUIRED')
+            if (image['Config'].get('Labels') or {}).get(ATOMIC_UPLOAD_LABEL)!=ATOMIC_UPLOAD_VERSION:
+                raise g.GoferError('GOFER_ATOMIC_UPLOAD_IMAGE_UPGRADE_REQUIRED')
+            if (image['Config'].get('Labels') or {}).get(ATOMIC_SEND_LABEL)!=ATOMIC_SEND_VERSION:
+                raise g.GoferError('GOFER_ATOMIC_SEND_IMAGE_UPGRADE_REQUIRED')
+            if (image['Config'].get('Labels') or {}).get(ATOMIC_RECEIVE_LABEL)!=ATOMIC_RECEIVE_VERSION:
+                raise g.GoferError('GOFER_ATOMIC_RECEIVE_IMAGE_UPGRADE_REQUIRED')
+            activate(root,image['Id'],authorize_post_cutover=a.authorize_post_cutover_upgrade); print('MC_GOFER_ATOMIC INSTALL PASS')
         elif a.action=='migrate':
             if not a.authorize_enrollment: raise g.GoferError('GOFER_ATOMIC_ENROLLMENT_AUTHORIZATION_REQUIRED')
             if not 1<=a.sync_timeout<=3600: raise ValueError('GOFER_ATOMIC_INVALID_TIMEOUT')

@@ -173,7 +173,11 @@ class OrganizationWorkerClient:
                 data = reply.read(MAX_BODY + 1)
                 if len(data) > MAX_BODY:
                     raise WorkerBridgeError("ORG_RESPONSE_TOO_LARGE", 502)
-                result = json.loads(data)
+                try: result = json.loads(data)
+                except (ValueError,UnicodeError) as exc:
+                    error=WorkerBridgeError("ORG_RESPONSE_INVALID",502)
+                    error.upstream_status=reply.status
+                    raise error from exc
                 if not isinstance(result, dict):
                     raise WorkerBridgeError("ORG_RESPONSE_INVALID", 502)
                 if reply.status not in (200,201):

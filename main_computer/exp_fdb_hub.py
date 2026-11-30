@@ -2684,6 +2684,10 @@ class ExperimentalFoundationDbHubServerHandler(HubServerHandler):
                 }
             )
             return
+        if path == "/api/hub/v1/credits/wallet-scope":
+            from main_computer.exp_wallet_read import wallet_scope
+            self._send_json(wallet_scope(self.server))
+            return
         # P5.3 ownership boundary: never inherit future legacy GET handlers
         # just because this Dev-Test server subclasses the historical Hub.
         if not inherited_legacy_hub_route("GET", path):
@@ -2741,6 +2745,19 @@ class ExperimentalFoundationDbHubServerHandler(HubServerHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return
+        if path == "/api/hub/v1/credits/wallet-portfolio":
+            from main_computer.exp_wallet_read import portfolio_request
+            if not self._preflight_post():
+                return
+            try:
+                self._send_json(portfolio_request(self, self._read_json()))
+            except PermissionError:
+                self._send_json({"ok": False, "error": "account_authorization_required"}, status=HTTPStatus.FORBIDDEN)
+            except (ValueError, TypeError, KeyError):
+                self._send_json({"ok": False, "error": "invalid_wallet_portfolio_request"}, status=HTTPStatus.BAD_REQUEST)
+            except Exception:
+                self._send_json({"ok": False, "error": "wallet_ledger_unavailable"}, status=HTTPStatus.SERVICE_UNAVAILABLE)
             return
         # Keep exactly the declared Dev-Test compatibility routes, with the
         # original authentication, body bounds and credit accounting intact.

@@ -189,15 +189,17 @@ class NormalizationPass:
         return tree
 
     def _lift_local_functions(self, tree: ast.Module):
-        """Lift nonescaping integer closures and pure integer lambdas."""
+        """Lift nonescaping typed closures and pure integer lambdas."""
         lifted = []
         for fn in (n for n in tree.body if isinstance(n,ast.FunctionDef)):
             body=[]
             replacements={}
-            locals_int={a.arg for a in fn.args.args if isinstance(a.annotation,ast.Name) and a.annotation.id=='int'}
+            local_types={a.arg:copy.deepcopy(a.annotation) for a in fn.args.args if isinstance(a.annotation,ast.Name) and a.annotation.id in ('int','str','bool') or isinstance(a.annotation,ast.Subscript) and isinstance(a.annotation.value,ast.Name) and a.annotation.value.id=='list' and isinstance(a.annotation.slice,ast.Name) and a.annotation.slice.id in ('int','str','bool')}
             for stmt in fn.body:
-                if isinstance(stmt,ast.Assign) and len(stmt.targets)==1 and isinstance(stmt.targets[0],ast.Name) and isinstance(stmt.value,ast.Constant) and type(stmt.value.value) is int:
-                    locals_int.add(stmt.targets[0].id)
+                if isinstance(stmt,ast.Assign) and len(stmt.targets)==1 and isinstance(stmt.targets[0],ast.Name) and isinstance(stmt.value,ast.Constant) and type(stmt.value.value) in (int,str,bool):
+                    local_types[stmt.targets[0].id]=N(type(stmt.value.value).__name__)
+                if isinstance(stmt,ast.Assign) and len(stmt.targets)==1 and isinstance(stmt.targets[0],ast.Name) and isinstance(stmt.value,ast.List) and stmt.value.elts and all(isinstance(x,ast.Constant) and type(x.value) in (int,str,bool) for x in stmt.value.elts) and len({type(x.value) for x in stmt.value.elts})==1:
+                    local_types[stmt.targets[0].id]=ast.parse('list['+type(stmt.value.elts[0].value).__name__+']',mode='eval').body
                 if isinstance(stmt,ast.Assign) and len(stmt.targets)==1 and isinstance(stmt.targets[0],ast.Name) and isinstance(stmt.value,ast.Lambda):
                     lam=stmt.value
                     if lam.args.vararg or lam.args.kwarg or lam.args.kwonlyargs or lam.args.defaults or lam.args.posonlyargs:
@@ -216,21 +218,27 @@ class NormalizationPass:
                     replacements[name]=(target,[])
                     continue
                 if isinstance(stmt,ast.FunctionDef):
+                    if any(stmt.name in use_names(prev) for prev in body):
+                        self.fail(stmt,'nested callable referenced before definition')
                     if stmt.decorator_list or stmt.args.vararg or stmt.args.kwarg or stmt.args.defaults or stmt.args.kwonlyargs:
                         self.fail(stmt, 'escaping or flexible nested function requires a closure runtime')
                     if any(isinstance(n,(ast.Nonlocal,ast.Global,ast.Yield,ast.YieldFrom)) for n in ast.walk(stmt)):
                         self.fail(stmt,'mutating closure or generator needs a resumable lexical frame')
                     nested_params={a.arg for a in stmt.args.args}
-                    captured=use_names(stmt)-nested_params-set({'int','bool','str','None'})
+                    captured=use_names(stmt)-nested_params-set({'int','bool','str','None','list'})
                     captured.discard(stmt.name)
-                    if captured-set(locals_int):
-                        self.fail(stmt,'nested function captures non-integer or unbound value')
+                    if captured-set(local_types):
+                        self.fail(stmt,'nested function captures untyped or unbound value')
+                    if any(isinstance(n,ast.Name) and isinstance(n.ctx,(ast.Store,ast.Del)) and n.id in captured for n in ast.walk(stmt)):
+                        self.fail(stmt,'captured binding is shadowed inside closure')
+                    if any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==stmt.name for n in ast.walk(stmt)):
+                        self.fail(stmt,'recursive nested closure requires self binding')
                     if any(not isinstance(a.annotation,ast.Name) for a in stmt.args.args):
                         self.fail(stmt,'nested function parameters require annotations')
                     target=self.fresh('closure')
                     newfn=copy.deepcopy(stmt)
                     newfn.name=target
-                    newfn.args.args=[ast.arg(arg=n,annotation=N('int')) for n in sorted(captured)] + newfn.args.args
+                    newfn.args.args=[ast.arg(arg=n,annotation=copy.deepcopy(local_types[n])) for n in sorted(captured)] + newfn.args.args
                     lifted.append(newfn)
                     replacements[stmt.name]=(target,sorted(captured))
                     continue
@@ -288,6 +296,13 @@ class NormalizationPass:
             return tree
         dataclass_names = {n.name for n in tree.body if isinstance(n,ast.ClassDef)
             and any(isinstance(d,ast.Name) and d.id=='dataclass' for d in n.decorator_list)}
+        if dataclass_names:
+            for n in ast.walk(tree):
+                if (isinstance(n,ast.Name) and isinstance(n.ctx,(ast.Store,ast.Del)) and n.id=='dataclass' or
+                    isinstance(n,ast.arg) and n.arg=='dataclass' or
+                    isinstance(n,ast.ExceptHandler) and n.name=='dataclass' or
+                    isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and n.name=='dataclass'):
+                    self.fail(n,'shadowed dataclass decorator requires executable decorator semantics')
         for fn in (n for n in tree.body if isinstance(n,ast.FunctionDef)):
             known_instances=set()
             for node in ast.walk(fn):
@@ -303,6 +318,7 @@ class NormalizationPass:
                            isinstance(term,ast.Call) and isinstance(term.func,ast.Name)
                              and term.func.id in dataclass_names for term in [node.left,*node.comparators]):
                         self.fail(node, 'dataclass structural equality requires generated __eq__ protocol')
+        factories={}
         for cls in (n for n in tree.body if isinstance(n,ast.ClassDef)):
             if cls.name not in dataclass_names:
                 continue
@@ -312,7 +328,37 @@ class NormalizationPass:
                 self.fail(cls, 'dataclass custom __init__ needs decorator-aware constructor handling')
             fields = [x for x in cls.body if isinstance(x,ast.AnnAssign) and isinstance(x.target,ast.Name)]
             if any(x.value is not None for x in fields):
-                self.fail(cls, 'dataclass default fields require default_factory semantics')
+                # Only plain immutable defaults, in declaration order.
+                # Class-level default attributes/reflection are not lowered.
+                from .project import literal
+                defaults=[]; seen_default=False
+                for x in fields:
+                    if x.value is None:
+                        if seen_default:self.fail(x,'required dataclass field follows default')
+                    else:
+                        folded=literal(x.value)
+                        if folded is None:self.fail(x,'dataclass default fields require default_factory semantics')
+                        seen_default=True;defaults.append(folded)
+                if any(isinstance(n,ast.FunctionDef) and n.name=='__post_init__' for n in cls.body):
+                    self.fail(cls,'dataclass post-init requires decorator runtime')
+                if any(isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id==cls.name or
+                       isinstance(n,ast.Delete) or isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('getattr','hasattr','setattr','delattr','vars','repr','asdict','replace','fields') for n in ast.walk(tree)):
+                    self.fail(cls,'defaulted dataclass reflection needs class storage')
+                parents={child:parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+                annotations={a.annotation for a in ast.walk(tree) if isinstance(a,(ast.arg,ast.AnnAssign)) and a.annotation is not None} | {f.returns for f in ast.walk(tree) if isinstance(f,ast.FunctionDef) and f.returns is not None}
+                annotated={n for annotation in annotations for n in ast.walk(annotation)}
+                for n in ast.walk(tree):
+                    if isinstance(n,ast.Name) and n.id==cls.name and n not in annotated:
+                        p=parents.get(n)
+                        if not isinstance(n.ctx,ast.Load) or not isinstance(p,ast.Call) or p.func is not n:
+                            self.fail(n,'defaulted dataclass class object escapes constructor binding')
+                    if isinstance(n,ast.arg) and n.arg==cls.name or isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and n is not cls and n.name==cls.name or isinstance(n,ast.alias) and (n.asname or n.name.split('.')[0])==cls.name:
+                        self.fail(n,'defaulted dataclass constructor shadowed')
+                label=self.fresh('dataclass_new')
+                params=[ast.arg(arg=x.target.id,annotation=copy.deepcopy(x.annotation)) for x in fields]
+                factory=ast.FunctionDef(name=label,args=ast.arguments(posonlyargs=[],args=params,vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=defaults),body=[ast.Return(value=call(cls.name,*[N(x.target.id) for x in fields]))],decorator_list=[],returns=N(cls.name),type_comment=None)
+                factories[cls.name]=factory
+                for x in fields:x.value=None
             assignments = [ast.Assign(targets=[ast.Attribute(value=N('self'),attr=x.target.id,ctx=ast.Store())],
                         value=N(x.target.id)) for x in fields]
             init=ast.FunctionDef(name='__init__',args=ast.arguments(posonlyargs=[],
@@ -323,6 +369,15 @@ class NormalizationPass:
             cls.decorator_list=[]
         tree.body = [n for n in tree.body if not (isinstance(n,ast.ImportFrom) and n.module=='dataclasses'
             and all(a.name=='dataclass' for a in n.names))]
+        if factories:
+            class Constructors(ast.NodeTransformer):
+                def visit_Call(self,node):
+                    node=self.generic_visit(node)
+                    if isinstance(node.func,ast.Name) and node.func.id in factories:
+                        node.func=N(factories[node.func.id].name)
+                    return node
+            tree=Constructors().visit(tree)
+            tree.body.extend(factories.values())
         return tree
 
     def _direct_properties(self, tree: ast.Module):
@@ -344,58 +399,82 @@ class NormalizationPass:
         return tree
 
     def _signature_normalize(self, tree: ast.Module):
-        # Only top-level functions: methods have class-specific dispatch and
-        # must not be rewritten without updating constructor resolution.
-        for node in tree.body:
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            args = node.args
-            if args.posonlyargs or args.vararg or args.kwarg or node.decorator_list:
-                continue
-            positional = args.args
-            defaults = args.defaults
-            positional_defaults = {p.arg: copy.deepcopy(d) for p, d in zip(positional[len(positional)-len(defaults):], defaults)}
-            for default in [*defaults, *args.kw_defaults]:
-                if default is not None and not isinstance(default, ast.Constant):
-                    self.fail(default, 'default argument must be an immutable literal (definition-time evaluation)')
-            if args.kwonlyargs or defaults:
-                self.signatures[node.name] = ([(x.arg, x.annotation) for x in positional + args.kwonlyargs],
-                    {**positional_defaults, **{a.arg: copy.deepcopy(d) for a, d in zip(args.kwonlyargs, args.kw_defaults) if d is not None}},
-                    {a.arg for a in args.kwonlyargs}, len(positional))
-                args.args = positional + args.kwonlyargs
-                args.defaults = []
-                args.kwonlyargs = []
-                args.kw_defaults = []
+        """Bind closed calls without moving effectful argument evaluation.
 
-        signatures = self.signatures
-        outer = self
+        A generated wrapper receives supplied values in source order, then
+        arranges them into the callee's declaration order. Defaults are
+        immutable literals; runtime defaults and dynamic ** unpacking remain
+        unsupported. Callable escape or lexical shadowing fails closed.
+        """
+        definitions = {n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
+        keyword_calls = {n.func.id for n in ast.walk(tree) if isinstance(n,ast.Call)
+                         and isinstance(n.func,ast.Name) and n.keywords}
+        signatures = {}
+        wrappers = []
+        parents = {child:parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        for node in definitions.values():
+            args = node.args
+            if args.vararg or args.kwarg or node.decorator_list:
+                continue
+            if not (args.posonlyargs or args.kwonlyargs or args.defaults or node.name in keyword_calls):
+                continue
+            if node.name == 'main':
+                self.fail(node,'entry cannot have a flexible signature')
+            positional = args.posonlyargs + args.args
+            defaults = args.defaults
+            positional_defaults = {p.arg:copy.deepcopy(d) for p,d in zip(positional[len(positional)-len(defaults):],defaults)}
+            for default in [*defaults,*args.kw_defaults]:
+                if default is not None and not (isinstance(default,ast.Constant) and type(default.value) in (int,str,bool,type(None),float,complex)):
+                    self.fail(default,'default argument must be an immutable literal (definition-time evaluation)')
+            for n in ast.walk(tree):
+                if isinstance(n,ast.Name) and n.id==node.name:
+                    p=parents.get(n)
+                    if not isinstance(n.ctx,ast.Load) or not isinstance(p,ast.Call) or p.func is not n:
+                        self.fail(n,'flexible callable escapes direct binding')
+                if isinstance(n,ast.arg) and n.arg==node.name or isinstance(n,ast.ExceptHandler) and n.name==node.name:
+                    self.fail(n,'flexible callable is shadowed')
+                if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and n.name==node.name and n is not node:
+                    self.fail(n,'flexible callable is rebound')
+                if isinstance(n,ast.alias) and (n.asname or n.name.split('.')[0])==node.name:
+                    self.fail(n,'flexible callable is shadowed by import')
+            formal = [(x.arg,x.annotation) for x in positional+args.kwonlyargs]
+            bound_defaults = {**positional_defaults,**{a.arg:copy.deepcopy(d) for a,d in zip(args.kwonlyargs,args.kw_defaults) if d is not None}}
+            signatures[node.name]=(formal,bound_defaults,{x.arg for x in args.posonlyargs},len(positional),node.returns)
+            args.args=positional+args.kwonlyargs
+            args.posonlyargs=[];args.defaults=[];args.kwonlyargs=[];args.kw_defaults=[]
+        outer=self
         class NormalizeCalls(ast.NodeTransformer):
-            def visit_Call(self, node):
-                node = self.generic_visit(node)
-                if not isinstance(node.func, ast.Name) or node.func.id not in signatures:
+            def visit_Call(self,node):
+                node=self.generic_visit(node)
+                if not isinstance(node.func,ast.Name) or node.func.id not in signatures:
                     return node
-                formal, defaults, kwonly, positional_count = signatures[node.func.id]
-                if len(node.args) > positional_count or any(k.arg is None for k in node.keywords):
-                    outer.fail(node, 'excess positional args or dynamic **kwargs require a call binder')
-                byname = {}
-                for (name, _), value in zip(formal, node.args):
-                    byname[name] = value
-                for keyword in node.keywords:
-                    if keyword.arg not in {x[0] for x in formal} or keyword.arg in byname:
-                        outer.fail(node, 'unknown or duplicate keyword argument')
-                    byname[keyword.arg] = keyword.value
+                formal,defaults,posonly,positional_count,returns=signatures[node.func.id]
+                if len(node.args)>positional_count or any(k.arg is None for k in node.keywords) or any(isinstance(x,ast.Starred) for x in node.args):
+                    outer.fail(node,'excess positional args or dynamic unpacking require a call binder')
+                byname={};original=[]
+                for (name,_),value in zip(formal,node.args):
+                    byname[name]=value;original.append(name)
+                for kw in node.keywords:
+                    if kw.arg in posonly or kw.arg not in {n for n,_ in formal} or kw.arg in byname:
+                        outer.fail(node,'unknown, positional-only or duplicate keyword argument')
+                    byname[kw.arg]=kw.value;original.append(kw.arg)
                 if any(name not in byname and name not in defaults for name,_ in formal):
-                    outer.fail(node, 'missing required argument')
-                # Reordering side-effecting argument expressions is unsound.
-                original = [*node.args, *[k.value for k in node.keywords]]
-                arranged = [byname[name] for name,_ in formal if name in byname]
-                if (original != arranged and any(not isinstance(x, (ast.Constant, ast.Name)) for x in original)):
-                    outer.fail(node, 'reordered arguments with effects need evaluated argument temporaries')
-                node.args = [byname[name] if name in byname else copy.deepcopy(defaults[name])
-                             for name,_ in formal]
-                node.keywords = []
+                    outer.fail(node,'missing required argument')
+                arranged=[name for name,_ in formal if name in byname]
+                if original!=arranged and any(not isinstance(byname[x],ast.Constant) for x in original):
+                    annotations=dict(formal)
+                    if returns is None or any(annotations[x] is None for x in original):
+                        outer.fail(node,'ordered call wrapper needs parameter and return annotations')
+                    label=outer.fresh('bind_call')
+                    params={x:outer.fresh('arg') for x in original}
+                    invoke=call(node.func.id,*[N(params[x]) if x in params else copy.deepcopy(defaults[x]) for x,_ in formal])
+                    wrappers.append(ast.FunctionDef(name=label,args=ast.arguments(posonlyargs=[],args=[ast.arg(arg=params[x],annotation=copy.deepcopy(annotations[x])) for x in original],vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=[]),body=[ast.Return(value=invoke)],decorator_list=[],returns=copy.deepcopy(returns),type_comment=None))
+                    return ast.copy_location(call(label,*[byname[x] for x in original]),node)
+                node.args=[byname[x] if x in byname else copy.deepcopy(defaults[x]) for x,_ in formal]
+                node.keywords=[]
                 return node
-        tree = NormalizeCalls().visit(tree)
+        tree=NormalizeCalls().visit(tree)
+        tree.body.extend(wrappers)
         return tree
 
     def _match(self, stmt: ast.Match) -> list[ast.stmt]:
@@ -683,6 +762,7 @@ class NormalizationPass:
         tree = ast.parse(source, self.filename)
         self.reserved.update(n.id for n in ast.walk(tree) if isinstance(n, ast.Name))
         self.reserved.update(n.arg for n in ast.walk(tree) if isinstance(n, ast.arg))
+        self.reserved.update(n.name for n in ast.walk(tree) if isinstance(n,(ast.FunctionDef,ast.ClassDef)))
         tree = self._strings(tree)
         tree = self._dataclass_fields(tree)
         tree = self._direct_properties(tree)

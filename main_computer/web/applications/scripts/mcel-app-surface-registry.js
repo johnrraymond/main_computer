@@ -103,6 +103,13 @@ var McelAppSurfaceRegistry = (() => {
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Multi-lane computation surface; requires Calculator semantic extraction, shared layout grammar, runtime ownership, visual fit, and diagnostic no-throw checks."
     },
+    terminal: {
+      appId: "terminal", label: "Terminal", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "terminal.surface.workspace", contractId: "terminal.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical composed Terminal. Mandatory conformance; live evidence remains independently required."
+    },
     document: {
       appId: "document",
       label: "Document Editor",
@@ -125,7 +132,6 @@ var McelAppSurfaceRegistry = (() => {
     "layout-builder": {appId: "layout-builder", label: "Layout Builder", state: "legacy", conformanceRequired: false},
     onlyoffice: {appId: "onlyoffice", label: "ONLYOFFICE", state: "native-candidate", conformanceRequired: false, maturity: "paired-source-compiled", notes: "Canonical paired MCEL route; OO01 and OO02/03 live integration certified; OO04/05 pending."},
     "task-manager": {appId: "task-manager", label: "Task Manager", state: "legacy", conformanceRequired: false},
-    terminal: {appId: "terminal", label: "Terminal", state: "legacy", conformanceRequired: false},
     wallet: {appId: "wallet", label: "Wallet", state: "legacy", conformanceRequired: false},
     webgl: {appId: "webgl", label: "WebGL", state: "legacy", conformanceRequired: false},
     worker: {appId: "worker", label: "Worker", state: "legacy", conformanceRequired: false}

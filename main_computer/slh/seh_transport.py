@@ -45,7 +45,7 @@ class SLHSEHConnector:
     def __init__(self, *, seh_url: str,
                  identity_private_key, gateway_port: int, allow_lab: bool=False,
                  admin_target: tuple[str, int] | None = None,
-                 lab_id: str | None = None):
+                 lab_id: str | None = None, gateway_host: str = '127.0.0.1'):
         _endpoint(seh_url,allow_lab=allow_lab)
         if lab_id is not None and not LAB_ID.fullmatch(lab_id):
             raise ValueError('Invalid isolated SEH lab identifier')
@@ -53,6 +53,9 @@ class SLHSEHConnector:
         self.seh_url = seh_url.rstrip('/')
         self.identity_private_key=identity_private_key
         self.gateway_port=gateway_port
+        # The local gateway owns the destination; relay frames cannot select it.
+        # Wildcard listeners remain reachable via loopback.
+        self.gateway_host = {'0.0.0.0': '127.0.0.1', '::': '::1', '': '127.0.0.1'}.get(gateway_host, gateway_host)
         if admin_target is not None and (not isinstance(admin_target, tuple) or
                 len(admin_target) != 2 or admin_target[0] != '127.0.0.1' or
                 type(admin_target[1]) is not int or not 1 <= admin_target[1] <= 65535):
@@ -184,7 +187,7 @@ class SLHSEHConnector:
                 return
             purpose = payload.get('purpose', 'worker')
             if purpose == 'worker':
-                destination = ('127.0.0.1', self.gateway_port)
+                destination = (self.gateway_host, self.gateway_port)
             elif purpose == 'admin' and self.admin_target is not None:
                 destination = self.admin_target
             else:
@@ -193,7 +196,8 @@ class SLHSEHConnector:
             try:
                 local=socket.create_connection(destination,timeout=5)
                 local.settimeout(None)
-            except OSError:
+            except OSError as exc:
+                self._stream_event('slh_gateway_connect_failed', sid, exc=exc)
                 self._send({'op':'close','id':sid})
                 return
             with self._lock:

@@ -28,6 +28,27 @@ def multiple_decodes(tree):
     return sum(is_json_call(n,aliases,'loads') for n in ast.walk(tree)) > 1
 
 
+def helper_decode(tree):
+    """Select common IO path for a single decode performed inside a helper.
+
+    The legacy terminal-codec path remains untouched. A helper may do the
+    same reviewed decode/render with a runtime input; unsupported parse
+    domains remain fatal. Do not infer arbitrary JSON object semantics.
+    """
+    aliases={a.asname or a.name for n in tree.body if isinstance(n,ast.Import) for a in n.names if a.name=='json'}
+    loads=[n for n in ast.walk(tree) if is_json_call(n,aliases,'loads')]
+    if len(loads)!=1:return False
+    for fn in tree.body:
+        if not isinstance(fn,ast.FunctionDef) or fn.name=='main':continue
+        body=fn.body
+        if len(body)==1 and isinstance(body[0],ast.Return) and is_json_call(body[0].value,aliases,'dumps') and body[0].value.args==loads:
+            return True
+        if len(body)==2 and isinstance(body[0],ast.Assign) and len(body[0].targets)==1 and isinstance(body[0].targets[0],ast.Name) and body[0].value is loads[0] and isinstance(body[1],ast.Return) and is_json_call(body[1].value,aliases,'dumps'):
+            args=body[1].value.args
+            if len(args)==1 and isinstance(args[0],ast.Name) and args[0].id==body[0].targets[0].id:return True
+    return False
+
+
 def eligible(tree):
     """Select the common path for compound host programs, preserving legacy
     standalone lock lowering. JSON+IO never goes to a pure JSON backend."""
@@ -66,7 +87,7 @@ class HostSource(ast.NodeTransformer):
             if name in self.aliases or name in ('open','len','print'):
                 if not isinstance(n,ast.Name) or not isinstance(n.ctx,ast.Load):
                     self.fail(n, 'host binding shadowed')
-            if isinstance(n,(ast.Global,ast.Nonlocal,ast.TryStar,ast.Raise,ast.AsyncFunctionDef,ast.AsyncWith,ast.AsyncFor,ast.Await,ast.Yield,ast.YieldFrom)):
+            if isinstance(n,(ast.Global,ast.Nonlocal,ast.TryStar,ast.AsyncFunctionDef,ast.AsyncWith,ast.AsyncFor,ast.Await,ast.Yield,ast.YieldFrom)):
                 self.fail(n,'host exception/suspension and shared global state require explicit outcome lowering')
             if isinstance(n,ast.FunctionDef) and n.name in ('__del__','__getattribute__','__getattr__','__setattr__'):
                 self.fail(n,'implicit effectful protocol dispatch is not supported')
@@ -86,8 +107,6 @@ class HostSource(ast.NodeTransformer):
             if isinstance(n,ast.Name) and n.id == 'print':
                 self.fail(n,'interleaved output requires the host output ordering contract')
         scalar.collections.lower(self.tree,self.aliases,self.fail,self.features)
-        for n in ast.walk(self.tree):
-            if isinstance(n,ast.Try):self.fail(n,'general host exception unwinding remains unsupported')
         scalar.lower_argparse(self.tree,self.aliases,self.fail,self.features)
         body=[]
         for stmt in self.tree.body:
@@ -97,9 +116,39 @@ class HostSource(ast.NodeTransformer):
             body.append(stmt)
         self.tree.body=body
         out=self.visit(self.tree)
+        self.validate_exception_regions(out)
         if not self.features:
             self.fail(out,'no supported host operation found')
         return ast.unparse(ast.fix_missing_locations(out))
+
+    def validate_exception_regions(self, tree):
+        # Host adapters still abort on external failure. Only explicit Python
+        # error regions that cannot reach those adapters may be caught.
+        functions={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
+        if any(isinstance(n,ast.Try) for n in ast.walk(tree)):
+            builtin_errors={'ValueError','TypeError','KeyError','IndexError','RuntimeError','ZeroDivisionError','AssertionError','Exception','BaseException','StopIteration'}
+            names=set(functions)|builtin_errors
+            for n in ast.walk(tree):
+                if (isinstance(n,ast.Name) and isinstance(n.ctx,(ast.Store,ast.Del)) and n.id in names or
+                    isinstance(n,ast.arg) and n.arg in names or
+                    isinstance(n,ast.ExceptHandler) and n.name in names or
+                    isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and n.name in names and functions.get(n.name) is not n):
+                    self.fail(n,'shadowed exception-region callable needs dynamic binding')
+        foreign={READ,ENV,LOADS,_DUMPS,scalar.FOREIGN,scalar.collections.OUTCOME_OK,scalar.collections.OUTCOME_PAYLOAD}
+        effectful=set(foreign)
+        def unknown_or_effectful(n):
+            if not isinstance(n,ast.Call):return False
+            return (not isinstance(n.func,ast.Name) or n.func.id in effectful or
+                    n.func.id not in functions and n.func.id not in ('ValueError','TypeError','KeyError','IndexError','RuntimeError','ZeroDivisionError','AssertionError','Exception','BaseException','StopIteration'))
+        changed=True
+        while changed:
+            changed=False
+            for name,fn in functions.items():
+                if name not in effectful and any(unknown_or_effectful(n) for n in ast.walk(fn)):
+                    effectful.add(name);changed=True
+        for n in ast.walk(tree):
+            if isinstance(n,ast.Try) and any(unknown_or_effectful(x) for x in ast.walk(n)):
+                self.fail(n,'general host exception unwinding remains unsupported for effects or dynamic calls')
 
     @staticmethod
     def call(name, args, node):

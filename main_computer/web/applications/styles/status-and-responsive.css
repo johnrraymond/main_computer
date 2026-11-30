@@ -179,7 +179,6 @@
       .stage { min-height: 560px; }
       .aider-shell { grid-template-columns: 1fr; }
       .layout-builder-workspace { grid-template-columns: 1fr; }
-      .terminal-app { grid-template-columns: 1fr; }
       .file-map-list { max-height: 260px; }
     }
     @media (max-width: 620px) {
@@ -190,7 +189,5 @@
       }
       h1 { font-size: 20px; }
       .demo-controls { grid-template-columns: 1fr; }
-      .terminal-controls { grid-template-columns: 1fr; }
-      .terminal-ai-command { grid-template-columns: 1fr; }
       .aider-grid { grid-template-columns: 1fr; }
     }

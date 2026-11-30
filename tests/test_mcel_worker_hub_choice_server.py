@@ -79,3 +79,29 @@ def test_legacy_session_refresh_cannot_restore_obsolete_hub_choice(tmp_path, mon
     assert saved['mcelHubChoiceConfigured'] is True
     assert saved['selectedNetwork'] == 'testnet'
     assert saved['workerConnectionStatus'] == 'stale'
+
+
+def test_full_and_partial_legacy_saves_preserve_explicit_hub_choice(tmp_path, monkeypatch):
+    from main_computer import game_web_loader
+    monkeypatch.setattr(game_web_loader, "read_game_bundle", lambda *_args, **_kwargs: "")
+    from main_computer.viewport_routes_energy import WorkerRuntimeService
+    server = SimpleNamespace(debug_root=tmp_path,
+        config=SimpleNamespace(hub_url='https://hub.example.invalid'),
+        signal=lambda *args, **kwargs: None)
+    service = WorkerRuntimeService(server)
+    stale = service._save_worker_settings({'selectedNetwork':'dev','sellerEnabled':False})
+    service._save_worker_settings({'mcelHubChoice':'mainnet'}, changed_fields=['mcelHubChoice'])
+    for snapshot in ({'selectedNetwork':'dev','sellerEnabled':True},
+                     {**stale,'sellerEnabled':True}):
+        saved = service._save_worker_settings(snapshot)
+        assert saved['mcelHubChoice']=='mainnet'
+        assert saved['mcelHubChoiceConfigured'] is True
+        assert saved['sellerEnabled'] is True
+        assert saved['selectedNetwork']=='dev'
+    service._save_worker_settings({'mcelHubChoice':'dev','mcelHubChoiceConfigured':False},
+        changed_fields=['mcelHubChoiceConfigured'])
+    restarted = WorkerRuntimeService(server)
+    assert restarted._load_worker_settings()['mcelHubChoice']=='mainnet'
+    assert restarted._load_worker_settings()['mcelHubChoiceConfigured'] is True
+    restarted._save_worker_settings({'mcelHubChoice':'none'}, changed_fields=['mcelHubChoice'])
+    assert restarted._load_worker_settings()['mcelHubChoice']=='none'

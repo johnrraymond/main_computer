@@ -393,3 +393,37 @@ def test_selected_radio_has_complete_perimeter_without_focus():
                         assert row['colors'][0] != row['accent'], row
         finally:
             browser.close()
+
+
+def test_worker_hub_choice_restored_on_fresh_mount():
+    pw = pytest.importorskip('playwright.sync_api')
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, executable_path=shutil.which('chromium') or None)
+        try:
+            html = render_worker_page(ROOT)
+            page = None
+            # Emulate a persistent server across fresh documents. Actual settings
+            # merge/persistence is tested separately against WorkerRuntimeService.
+            mock = MOCK_LOCAL_BACKEND.replace("hubChoice:'testnet'", "hubChoice:window.fixtureServerChoice")
+            mock = mock.replace('state.hubChoice=body.mcelHubChoice;', 'state.hubChoice=body.mcelHubChoice;window.fixtureServerChoice=state.hubChoice;')
+            def remount():
+                nonlocal page
+                choice = page.evaluate('window.fixtureServerChoice') if page else 'testnet'
+                if page: page.close()
+                page = browser.new_page(viewport={'width':1200,'height':800})
+                page.evaluate('choice=>window.fixtureServerChoice=choice',choice)
+                page.evaluate(mock)
+                page.set_content(html)
+            remount()
+            radios = page.locator('[data-mcel-radio-choices]')
+            pw.expect(radios.locator('input[value=testnet]')).to_be_checked(timeout=10000)
+            radios.locator('input[value=mainnet]').check()
+            page.wait_for_function("()=>__mcelWorker.app.readState('state:saved-hub-choice')==='mainnet'")
+            remount()
+            radios = page.locator('[data-mcel-radio-choices]')
+            pw.expect(radios.locator('input[value=mainnet]')).to_be_checked(timeout=10000)
+            assert page.evaluate("__mcelWorker.app.readState('state:selected-network')") == 'mainnet'
+            assert page.evaluate("workerRequests.filter(r=>r.method==='POST')") == []
+            assert page.locator('[data-mcel-purpose="navigation"] [data-value="hub-choice"]').inner_text() == 'Hub Choice\nMainnet'
+        finally:
+            browser.close()

@@ -299,3 +299,150 @@ def test_public_edge_403_reported_without_second_build_or_long_wait(tmp_path):
     second = execute(root, remote)
     assert second['status'] == 'SEH_REDEPLOY_HARNESS_COMPLETE'
     assert remote.submit_count == 1
+
+
+def previous_receipt(root, phase, *, same_uuid=False):
+    row = {'schema': git._REDEPLOY_SCHEMA, 'network': 'mainnet',
+           'application_uuid': APP if same_uuid else 'retired-seh-app',
+           'identity_binding': 'a' * 64, 'git_revision': 'b' * 40,
+           'phase': phase, 'deployment_uuid': 'retired-build'}
+    git._save_redeploy_checkpoint(root, 'mainnet', row)
+    return row
+
+
+@pytest.mark.parametrize('same_uuid', [True, False])
+def test_completed_other_identity_is_history_not_authority(tmp_path, same_uuid):
+    root, remote = ctx(tmp_path)
+    old = previous_receipt(root, 'VERIFIED', same_uuid=same_uuid)
+    folder = ds.directory(root, 'mainnet')
+    before = (folder / git._REDEPLOY_CHECKPOINT).read_bytes()
+    plan = git.redeploy_canonical_runtime(root, 'mainnet', client=remote)
+    assert plan['application_uuid'] == APP
+    assert plan['prior_redeployment_phase'] is None
+    assert plan['historical_redeployment']['disposition'] == 'COMPLETED_HISTORY_ONLY'
+    assert (folder / git._REDEPLOY_CHECKPOINT).read_bytes() == before
+    assert not list(folder.glob('seh-canonical-redeploy-history-*'))
+    assert all(method == 'GET' for method, _ in remote.calls)
+    assert execute(root, remote)['status'] == 'SEH_REDEPLOY_HARNESS_COMPLETE'
+    archive, = folder.glob('seh-canonical-redeploy-history-*')
+    assert json.loads(archive.read_text()) == old
+    assert git._redeploy_checkpoint(root, 'mainnet')['application_uuid'] == APP
+    assert remote.submit_count == 1
+
+
+@pytest.mark.parametrize('phase', ['INTENT', 'ACKNOWLEDGED', 'FAILED'])
+@pytest.mark.parametrize('mutate', [False, True])
+def test_unresolved_other_identity_stays_blocked(tmp_path, phase, mutate):
+    root, remote = ctx(tmp_path)
+    old = previous_receipt(root, phase)
+    with pytest.raises(git.SEHGitError, match='phase=' + phase):
+        git.redeploy_canonical_runtime(root, 'mainnet', client=remote, execute=mutate)
+    assert git._redeploy_checkpoint(root, 'mainnet') == old
+    assert remote.submit_count == 0
+    assert all(method == 'GET' for method, _ in remote.calls)
+
+CERTIFIED = 'c4e4504a736af98a8b7c0d8b63a50c7cacbbaeaf'
+
+
+class UpgradeCoolify(Coolify):
+    def __init__(self):
+        super().__init__()
+        self.lose_pin_ack = False
+        self.pin_updates = 0
+        self.change_trust = False
+
+    def request(self, method, path, body=None):
+        if method == 'PATCH' and path == f'/api/v1/applications/{APP}':
+            assert body == {'git_commit_sha': CERTIFIED}
+            self.calls.append((method, path))
+            self.pin_updates += 1
+            self.app.update(body)
+            self.receipt_revision = CERTIFIED
+            if self.change_trust:
+                self.trust[0]['value'] = 'UNEXPECTED'
+            if self.lose_pin_ack:
+                raise ConnectionError('pin acknowledgment lost')
+            return {'ok': True}
+        return super().request(method, path, body)
+
+
+def upgrade(root, remote, **kwargs):
+    return execute(root, remote, **{'certified_revision': CERTIFIED,
+                    'expected_application_uuid': APP,
+                    'expected_previous_revision': REVISION, **kwargs})
+
+
+def test_certified_upgrade_exact_pin_only_and_replay_safe(tmp_path):
+    root = installed(tmp_path); remote = UpgradeCoolify()
+    old = previous_receipt(root, 'VERIFIED')
+    before = deepcopy(remote.app); trust = deepcopy(remote.trust)
+    result = upgrade(root, remote)
+    assert result['status'] == 'SEH_REDEPLOY_HARNESS_COMPLETE'
+    assert result['git_revision'] == CERTIFIED
+    assert remote.app == {**before, 'git_commit_sha': CERTIFIED}
+    assert remote.trust == trust
+    assert remote.pin_updates == remote.submit_count == 1
+    archive, = ds.directory(root, 'mainnet').glob('seh-canonical-redeploy-history-*')
+    assert json.loads(archive.read_text()) == old
+    assert upgrade(root, remote)['status'] == 'CERTIFIED_REVISION_ALREADY_DEPLOYED'
+    assert remote.pin_updates == remote.submit_count == 1
+
+
+def test_lost_pin_ack_resumes_without_second_patch_or_post(tmp_path):
+    root = installed(tmp_path); remote = UpgradeCoolify(); remote.lose_pin_ack = True
+    first = upgrade(root, remote)
+    assert first['failed_stage'] == 'certified_pin_update_unconfirmed'
+    assert git._redeploy_checkpoint(root, 'mainnet')['phase'] == 'PIN_INTENT'
+    assert remote.pin_updates == 1 and remote.submit_count == 0
+    with pytest.raises(git.SEHGitError, match='certified|Certified'):
+        execute(root, remote)
+    assert upgrade(root, remote)['status'] == 'SEH_REDEPLOY_HARNESS_COMPLETE'
+    assert remote.pin_updates == remote.submit_count == 1
+
+
+def test_pin_update_changed_trust_blocks_build(tmp_path):
+    root = installed(tmp_path); remote = UpgradeCoolify(); remote.change_trust = True
+    assert upgrade(root, remote)['failed_stage'] == 'certified_pin_readback_unverified'
+    assert remote.submit_count == 0
+    with pytest.raises(git.SEHGitError, match='intent'):
+        upgrade(root, remote)
+
+
+@pytest.mark.parametrize('kwargs', [{'expected_application_uuid': 'wrong'},
+                                     {'expected_previous_revision': 'a'*40}])
+def test_certified_upgrade_refuses_changed_preflight(tmp_path, kwargs):
+    root = installed(tmp_path); remote = UpgradeCoolify()
+    with pytest.raises(git.SEHGitError, match='target'):
+        upgrade(root, remote, **kwargs)
+    assert remote.pin_updates == remote.submit_count == 0
+
+
+def test_certified_upgrade_active_build_refused_before_pin(tmp_path):
+    root = installed(tmp_path); remote = UpgradeCoolify()
+    remote.pending = [{'resource_uuid': APP, 'status': 'in_progress'}]
+    with pytest.raises(git.SEHGitError, match='active Coolify deployment'):
+        upgrade(root, remote)
+    assert remote.pin_updates == remote.submit_count == 0
+
+
+def test_certified_upgrade_resume_acknowledged_build(tmp_path):
+    root = installed(tmp_path); remote = UpgradeCoolify(); remote.build_state = 'in_progress'
+    clock = [0.0]
+    def wait(seconds): clock[0] += seconds
+    result = upgrade(root, remote, clock=lambda:clock[0], sleep=wait, timeout_s=1)
+    assert result['failed_stage'] == 'deployment_wait_timeout'
+    remote.build_state = 'finished'
+    assert upgrade(root, remote)['status'] == 'SEH_REDEPLOY_HARNESS_COMPLETE'
+    assert remote.pin_updates == remote.submit_count == 1
+
+
+def test_certified_upgrade_resume_checks_original_trust(tmp_path):
+    root = installed(tmp_path); remote = UpgradeCoolify(); remote.build_state = 'in_progress'
+    clock = [0.0]
+    def wait(seconds): clock[0] += seconds
+    assert upgrade(root, remote, clock=lambda:clock[0], sleep=wait, timeout_s=1)['status'] == 'INCOMPLETE'
+    remote.trust[0]['value'] = 'UNEXPECTED'
+    remote.build_state = 'finished'
+    with pytest.raises(git.SEHGitError, match='unresolved'):
+        upgrade(root, remote)
+    assert remote.pin_updates == remote.submit_count == 1

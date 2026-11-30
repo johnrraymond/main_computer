@@ -542,7 +542,7 @@
             try {
               const ir = JSON.parse(expanded.textContent);
               if (ir?.schema === 'mcel.application-ir.v1' &&
-                  ir?.application?.appId === 'semantic-calculator-expanded') mountedSource = ir;
+                  ir?.application?.appId === 'calculator') mountedSource = ir;
             } catch (_) { /* Invalid mounted IR must never be claimed as canonical. */ }
           }
           const modernRoot = childDoc.getElementById('mcel-expanded-root');
@@ -554,7 +554,7 @@
             mountModel: modern ? 'promoted-operational-runtime' :
               legacyRoot ? 'original-host' :
               childDoc.querySelector('#mcel-applications-shell,.mcel-applications-shell') ? 'applications-shell' : 'unresolved',
-            mountedAppId: modern ? 'semantic-calculator-expanded' : legacyRoot ? 'calculator' : null,
+            mountedAppId: modern ? 'calculator' : legacyRoot ? 'calculator' : null,
             canonicalRootFound: modern || !!legacyRoot,
             canonicalControls: modern ? count(modernRoot,'[data-mcel-node][data-node-kind="control"], [data-mcel-node][data-node-kind="form"]') :
               count(childDoc, '#calculator-app [data-mcel-control]'),
@@ -582,7 +582,7 @@
       }
       const selectedSource = mountedSource || source;
       if (selectedSource?.schema !== 'mcel.application-ir.v1' ||
-          !['calculator','semantic-calculator-expanded'].includes(selectedSource?.application?.appId))
+          selectedSource?.application?.appId !== 'calculator')
         issues.push('calculator-canonical-source-missing-or-invalid');
       if (!win.McelSemanticPresentationBridge) issues.push('semantic-presentation-bridge-missing');
       if (!win.McelSemanticThemePreview) issues.push('semantic-theme-engine-missing');

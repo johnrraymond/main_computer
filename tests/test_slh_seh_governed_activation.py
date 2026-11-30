@@ -443,7 +443,7 @@ def test_running_gateway_starts_one_canonical_supervisor_without_rebinding_liste
     authority.bootstrap({**statement, 'proof': sign_object(key, statement),
                          'bootstrap_secret': (slh / 'bootstrap.secret').read_text(),
                          'admin_name': 'Owner'}, loopback=True)
-    gateway = SLHManagedGateway(authority, host='127.0.0.1', port=0, allow_seh=True)
+    gateway = SLHManagedGateway(authority, host='127.0.0.2', port=0, allow_seh=True)
     gateway._server = object()  # already-bound Worker server; do not replace
     existing_server = gateway._server
     fake_settings = SEHConnectionSettings(True, 'wss://external.greatlibrary.io',
@@ -462,6 +462,7 @@ def test_running_gateway_starts_one_canonical_supervisor_without_rebinding_liste
         assert gateway._server is existing_server
         assert resolver.call_count == 1
         assert len(FakeSupervisor.made) == 1
+        assert FakeSupervisor.made[0][1]['gateway_host'] == '127.0.0.2'
         assert not (slh / 'seh-connection.json').exists()
 
 

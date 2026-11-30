@@ -54,19 +54,7 @@ def rehearse_calculator_promotion(
     command_runner: Any = None,
     **unused: Any,
 ) -> CalculatorPromotionRehearsalResult:
-    return run_host_bound_promotion_rehearsal(
-        CALCULATOR_PROMOTION_PROFILE,
-        repo_root=repo_root,
-        dsl_source_path=dsl_source_path,
-        candidate_root=candidate_root,
-        evidence_report_root=evidence_report_root,
-        report_root=report_root,
-        headed=headed,
-        write_report=write_report,
-        evidence_runner=evidence_runner,
-        command_runner=command_runner,
-        **unused,
-    )
+    raise RuntimeError("CALCULATOR_LEGACY_PROMOTION_RETIRED")
 
 
 def execute_calculator_promotion(
@@ -76,13 +64,7 @@ def execute_calculator_promotion(
     write_report: bool = True,
     **unused: Any,
 ) -> CalculatorPromotionRehearsalResult:
-    return execute_host_bound_promotion(
-        CALCULATOR_PROMOTION_PROFILE,
-        repo_root=repo_root,
-        headed=headed,
-        write_report=write_report,
-        **unused,
-    )
+    raise RuntimeError("CALCULATOR_LEGACY_PROMOTION_RETIRED")
 
 
 def rollback_calculator_promotion(
@@ -91,9 +73,4 @@ def rollback_calculator_promotion(
     repo_root: Path = REPOSITORY_ROOT,
     **unused: Any,
 ) -> CalculatorPromotionRehearsalResult:
-    return rollback_host_bound_promotion(
-        CALCULATOR_PROMOTION_PROFILE,
-        transaction=transaction,
-        repo_root=repo_root,
-        **unused,
-    )
+    raise RuntimeError("CALCULATOR_LEGACY_ROLLBACK_RETIRED")

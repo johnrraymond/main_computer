@@ -217,6 +217,24 @@ def test_wait_for_exact_coolify_deployment_reaches_finished(monkeypatch: pytest.
     ]
 
 
+def test_default_deployment_wait_allows_slow_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    import inspect
+
+    assert inspect.signature(deployment.apply_deployment).parameters["deployment_wait_timeout_s"].default == 3600.0
+    client = SequenceClient([
+        _response(200, {"status": "in_progress"}),
+        _response(200, {"status": "finished"}),
+    ])
+    clock = iter([0.0, 901.0, 1100.0])
+    monkeypatch.setattr(deployment.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(deployment.time, "sleep", lambda _seconds: None)
+
+    result = deployment._wait_for_coolify_deployment(client, "dep-1")
+
+    assert result["status"] == "finished"
+    assert len(client.calls) == 2
+
+
 def test_wait_for_exact_coolify_deployment_surfaces_log_tail() -> None:
     client = SequenceClient([_response(200, {"status": "failed", "logs": "build exploded at step 17"})])
 
@@ -1017,14 +1035,26 @@ def test_synced_production_bridge_signer_overwrites_persisted_legacy_bundle(
     assert deployment.BRIDGE_SIGNER_ENV not in __import__("os").environ
 
 
-def test_stable_runtime_observer_checks_private_config_without_disclosure(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("key_failures", [0, 1, 2])
+def test_stable_runtime_observer_checks_private_config_without_disclosure(
+    monkeypatch: pytest.MonkeyPatch, key_failures: int,
+) -> None:
     from urllib.parse import parse_qs, urlsplit
     from main_computer.stable_hub_topology import (
         RUNTIME_ATTESTATION_SCHEMA, stable_hub_runtime_attestation,
     )
     target = {**_observer_target(), "hub_runtime": "stable", "bridge_signer_required": False}
+    from main_computer.stable_hub_topology import RUNTIME_ATTESTATION_ENV
+    target["application_uuid"] = "hub-test"
     secret = "12" * 32
-    monkeypatch.setattr(deployment, "_read_runtime_attestation_key", lambda _: secret)
+    client = SequenceClient(
+        [_response(503, {"error": "temporary overload"}) for _ in range(key_failures)]
+        + [_response(200, [{"key": RUNTIME_ATTESTATION_ENV, "real_value": secret, "is_preview": False}])]
+    )
+    monkeypatch.setattr(deployment, "_client", lambda _: client)
+    clock = [0.0]
+    monkeypatch.setattr(deployment.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(deployment.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     called = []
 
     def get(url: str, *, timeout_s: float) -> dict[str, Any]:
@@ -1055,8 +1085,12 @@ def test_stable_runtime_observer_checks_private_config_without_disclosure(monkey
         raise AssertionError(url)
 
     monkeypatch.setattr(deployment, "_get_json", get)
-    status = deployment.observe_hub(target, wait_timeout_s=0)
+    status = deployment.observe_hub(target, wait_timeout_s=20 if key_failures else 0)
     assert status["verified"] is True
+    assert len(client.calls) == key_failures + 1
+    assert sum("/runtime-attestation?" in url for url in called) == 1
+    assert clock[0] == key_failures * 5
+    assert secret not in str(status)
     assert status["fdb_adoption_verified"] is True
     assert status["chain_adoption_verified"] is True
     assert status["bridge_signer_verified"] is False
@@ -1099,9 +1133,21 @@ def test_stable_runtime_observer_rejects_private_config_mismatch(monkeypatch: py
     assert result["checks"]["stable_identity"] is True
 
 
-def test_stable_runtime_observer_fails_closed_without_coolify_key(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("wait_timeout_s", [0, 10])
+def test_stable_runtime_observer_fails_closed_without_coolify_key(
+    monkeypatch: pytest.MonkeyPatch, wait_timeout_s: int,
+) -> None:
     target = {**_observer_target(), "hub_runtime": "stable", "bridge_signer_required": False}
-    monkeypatch.setattr(deployment, "_read_runtime_attestation_key", lambda _: (_ for _ in ()).throw(ValueError("secret data")))
+    attempts = []
+    clock = [0.0]
+
+    def unavailable(_target):
+        attempts.append(1)
+        raise ValueError("secret data")
+
+    monkeypatch.setattr(deployment, "_read_runtime_attestation_key", unavailable)
+    monkeypatch.setattr(deployment.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(deployment.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
 
     def get(url: str, *, timeout_s: float) -> dict[str, Any]:
         if url.endswith("/health"):
@@ -1112,7 +1158,9 @@ def test_stable_runtime_observer_fails_closed_without_coolify_key(monkeypatch: p
         return {"service": "main_computer.stable_hub", "hub_id": target["hub_id"]}
 
     monkeypatch.setattr(deployment, "_get_json", get)
-    result = deployment.observe_hub(target, wait_timeout_s=0)
+    result = deployment.observe_hub(target, wait_timeout_s=wait_timeout_s)
+    assert len(attempts) == wait_timeout_s // 5 + 1
+    assert result["reason"] == "stable-runtime-attestation-key-unavailable"
     assert result["verified"] is False
     assert not result["chain_adoption_verified"]
     assert "secret data" not in str(result)

@@ -34,10 +34,6 @@ def _expand_includes(text: str, base_dir: Path, seen: tuple[Path, ...] = ()) -> 
             # application. The legacy SPA include is inert shell scaffolding,
             # never an alternative authored application or runtime authority.
             return '<div class="code-editor-app mc-app" id="code-editor-app" style="display:none"></div>'
-        if include_name == "applications/apps/calculator.html":
-            from main_computer.mcel_calculator_host_projection import project
-
-            return project(_REPOSITORY_ROOT)
         if include_name == "applications/scripts/mcel-lab-canonical-presentation-source.js":
             from main_computer.mcel_lab_semantic_presentation_source import project
 

@@ -72,14 +72,18 @@ def test_graph_changes_and_reset_do_not_leave_stale_plot(browser):
         page.locator('[data-mcel-plot] svg path').wait_for()
         assert len(page.evaluate('window.__mcelExpanded.app.readState("state:graph-points")')) > 100
         expression.fill('cos(x)')
-        # A prior successful graph remains visible while editing; reset clears.
+        # A prior successful graph remains visible while editing; reset redraws.
         assert page.locator('[data-mcel-plot] svg').count() == 1
         form.locator('button[type="submit"]').click()
         page.locator('[data-mcel-plot] svg path').wait_for()
+        form.locator('input[name="xMin"]').fill('-2')
+        form.locator('button[type="submit"]').click()
+        page.wait_for_function('()=>window.__mcelExpanded.app.readState("state:graph-points")?.[0]?.x >= -2.01')
         form.locator('button[type="reset"]').click()
-        assert expression.input_value() == ''
-        assert page.locator('[data-mcel-plot] svg').count() == 0
-        assert page.evaluate('window.__mcelExpanded.app.readState("state:graph-points")') == []
+        assert expression.input_value() == 'cos(x)'
+        assert form.locator('input[name="xMin"]').input_value() == '-10'
+        page.wait_for_function('()=>window.__mcelExpanded.app.readState("state:graph-points")?.[0]?.x < -9.9')
+        assert page.locator('[data-mcel-plot] svg').count() == 1
     finally:
         page.close()
 
@@ -198,7 +202,7 @@ def test_retired_result_question_port_refuses_legacy_and_forged_requests(browser
     try:
         result = page.evaluate('''async () => {
           const port=McelCalculatorExpandedPort.create();
-          const base={appId:'semantic-calculator-expanded',intentId:'intent:calculator-chat',
+          const base={appId:'calculator',intentId:'intent:calculator-chat',
             effectId:'effect:calculator-chat.request',capabilityId:'capability:calculator-service',
             operation:'chat',runtimeMethod:'calculatorEmbeddedChat',risk:'external-read',
             arguments:{message:'Explain'}};

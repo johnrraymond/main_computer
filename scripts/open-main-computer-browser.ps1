@@ -1,7 +1,7 @@
 ﻿# open-main-computer-browser.ps1
 #
 # Wait for the tree-local Main Computer web UI to answer, then open it in the
-# user's default browser. start_v2.bat calls this only when passed -OpenBrowser.
+# user's default browser. Full startup also calls this for a pending first install.
 
 [CmdletBinding()]
 param(
@@ -9,7 +9,9 @@ param(
 
     [int]$TimeoutSeconds = 120,
 
-    [string]$Url = ""
+    [string]$Url = "",
+
+    [switch]$FirstInstallOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -216,13 +218,18 @@ if ([string]::IsNullOrWhiteSpace($Url)) {
             foreach ($item in $settings.PSObject.Properties) { [Environment]::SetEnvironmentVariable($item.Name, [string]$item.Value, "Process") }
         } finally { Pop-Location }
     }
+    if ($FirstInstallOnly -and $env:MAIN_COMPUTER_DEPLOYMENT_MANAGED -ne "1") { exit 0 }
     Write-Host "Waiting for managed HTTPS authentication bootstrap..."
     & $pythonCommand -m main_computer.auth_bootstrap_service --root $resolvedRoot status --wait-seconds $TimeoutSeconds
     if ($LASTEXITCODE -ne 0) {
         throw "Managed MC authentication service is not ready. Refusing insecure browser fallback."
     }
     if ($env:MAIN_COMPUTER_DEPLOYMENT_MANAGED -eq "1") {
-        & $pythonCommand -m main_computer.auth_bootstrap_service_deployment --root $resolvedRoot open
+        if ($FirstInstallOnly) {
+            & $pythonCommand -m main_computer.auth_bootstrap_service_deployment --root $resolvedRoot open --first-install-only
+        } else {
+            & $pythonCommand -m main_computer.auth_bootstrap_service_deployment --root $resolvedRoot open
+        }
     } else {
         & $pythonCommand -m main_computer.auth_bootstrap_service --root $resolvedRoot open
     }

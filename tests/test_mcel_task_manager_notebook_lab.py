@@ -17,7 +17,7 @@ def test_original_lab_witness_is_bitwise_derived_from_independent_ir():
 def test_host_wiring_opt_in_only_and_existing_operations_preserved():
     app = (lab.ROOT / 'main_computer/web/applications.html').read_text()
     entry = (lab.SCRIPTS / 'task-manager.js').read_text()
-    refresh = (lab.SCRIPTS / 'terminal.js').read_text()
+    refresh = (lab.SCRIPTS / 'task-manager-operations.js').read_text()
     bridge = (lab.SCRIPTS / 'mcel-task-manager-notebook-bridge.js').read_text()
     assert app.index('mcel-task-manager-notebook-bridge.js') < app.index('applications/scripts/task-manager.js')
     assert app.index('mcel-view-transition.js') < app.index('mcel-tab-workspace.js')
