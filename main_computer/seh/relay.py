@@ -36,6 +36,24 @@ MAX_LAB_TUNNELS = 2
 MAX_AGGREGATE_PENDING_BYTES = 8 * 1024 * 1024
 MAX_WS_BUFFERED_MESSAGES = 4
 
+# A nonce alone does not establish non-reuse. The counter is shared by all
+# relay instances in this process, including primary and laboratory streams.
+# Never wrap or reset it while the process is alive. The random prefix still
+# separates independent processes probabilistically; no cross-restart proof.
+_STREAM_SEQUENCE_MAX = (1 << 64) - 1
+_stream_sequence = 0
+_stream_sequence_lock = threading.Lock()
+
+
+def _new_stream_id() -> str | None:
+    global _stream_sequence
+    nonce = secrets.token_urlsafe(18)
+    with _stream_sequence_lock:
+        if _stream_sequence >= _STREAM_SEQUENCE_MAX:
+            return None
+        _stream_sequence += 1
+        return f'{nonce}-{_stream_sequence:016x}'
+
 
 def _frame(obj: dict) -> str:
     return json.dumps(obj, separators=(',', ':'), sort_keys=True)
@@ -74,6 +92,9 @@ class SEHRelay:
         # FIFO writes are isolated per Worker; one blocked send cannot stall
         # the shared authenticated SLH tunnel reader.
         self._client_writers: dict[tuple[str | None, str], StreamWriter] = {}
+        # A reservation belongs to the particular authenticated tunnel, not
+        # whatever tunnel later occupies the same primary/lab registry slot.
+        self._client_tunnels: dict[tuple[str | None, str], Any] = {}
         self._client_write_budget = SharedWriteBudget(MAX_AGGREGATE_PENDING_BYTES)
         # Secret-free per-stream causal events. Stream IDs are hashed, never logged.
         self._stream_events = deque(maxlen=2048)
@@ -171,12 +192,12 @@ class SEHRelay:
         with self._lock:
             return self._slh is not None
 
-    def _send_slh(self, payload: dict, *, lab_id: str | None = None):
+    def _send_slh(self, payload: dict, *, tunnel, lab_id: str | None = None):
         with self._send_lock:
             with self._lock:
                 target = self._lab_slhs.get(lab_id) if lab_id else self._slh
-            if target is None:
-                raise ConnectionError('No authenticated SLH tunnel')
+            if target is None or target is not tunnel:
+                raise ConnectionError('Original authenticated SLH tunnel unavailable')
             target.send(_frame(payload))
 
     def _handle_slh(self, ws, *, lab_id: str | None = None):
@@ -195,20 +216,23 @@ class SEHRelay:
         except (ValueError, TimeoutError, OSError):
             ws.close(code=1008, reason='SLH_IDENTITY_REJECTED')
             return
-        with self._lock:
-            if lab_id is None:
-                if self._slh is not None:
-                    ws.close(code=1008, reason='SLH_ALREADY_CONNECTED')
-                    return
-                self._slh = ws
-            else:
-                if lab_id in self._lab_slhs or len(self._lab_slhs) >= MAX_LAB_TUNNELS:
-                    ws.close(code=1008, reason='LAB_TUNNEL_UNAVAILABLE')
-                    return
-                self._lab_slhs[lab_id] = ws
-            self.authenticated_slh_count += 1
-        ws.send(_frame({'type':'seh.auth.accepted'}))
         try:
+            # Serialize publication and the acceptance frame with client sends.
+            # A failed acceptance write also enters the normal cleanup path.
+            with self._send_lock:
+                with self._lock:
+                    if lab_id is None:
+                        if self._slh is not None:
+                            ws.close(code=1008, reason='SLH_ALREADY_CONNECTED')
+                            return
+                        self._slh = ws
+                    else:
+                        if lab_id in self._lab_slhs or len(self._lab_slhs) >= MAX_LAB_TUNNELS:
+                            ws.close(code=1008, reason='LAB_TUNNEL_UNAVAILABLE')
+                            return
+                        self._lab_slhs[lab_id] = ws
+                    self.authenticated_slh_count += 1
+                ws.send(_frame({'type':'seh.auth.accepted'}))
             for raw in ws:
                 if not isinstance(raw, str):
                     break
@@ -217,6 +241,8 @@ class SEHRelay:
                 if not isinstance(sid, str) or len(sid) > 80:
                     break
                 with self._lock:
+                    if self._client_tunnels.get((lab_id, sid)) is not ws:
+                        continue
                     client = self._lab_clients.get((lab_id, sid)) if lab_id else self._clients.get(sid)
                 if client is None:
                     continue
@@ -276,17 +302,22 @@ class SEHRelay:
             with self._lock:
                 if lab_id is None and self._slh is ws:
                     self._slh = None
-                    clients = list(self._clients.values())
+                    clients = [client for sid, client in self._clients.items()
+                               if self._client_tunnels.get((None, sid)) is ws]
                 elif lab_id is not None and self._lab_slhs.get(lab_id) is ws:
                     self._lab_slhs.pop(lab_id, None)
-                    clients = [client for (channel, _), client in self._lab_clients.items()
-                               if channel == lab_id]
+                    clients = [client for (channel, sid), client in self._lab_clients.items()
+                               if channel == lab_id and self._client_tunnels.get((channel, sid)) is ws]
                 else:
                     clients = []
-            with self._lock:
-                keys = [key for key in self._pending_clients if key[0] == lab_id]
-            for key in keys:
-                self._retire_pending(key)
+                # Snapshot and detach only pending timers owned by this
+                # departing tunnel in the same critical section. A replacement
+                # may be admitted as soon as the lock is released.
+                keys = [key for key in self._pending_clients
+                        if self._client_tunnels.get(key) is ws]
+                timers = [self._pending_clients.pop(key) for key in keys]
+            for timer in timers:
+                timer.cancel()
             for client in clients:
                 self._schedule_client_close(client, code=1012, reason='SLH_DISCONNECTED')
 
@@ -301,7 +332,10 @@ class SEHRelay:
                     or (purpose == 'admin' and len(self._admin_streams) >= MAX_ADMIN_CLIENTS)):
                 ws.close(code=1013, reason='SLH_UNAVAILABLE_OR_BUSY')
                 return
-            sid = secrets.token_urlsafe(18)
+            sid = _new_stream_id()
+            if sid is None:
+                ws.close(code=1013, reason='STREAM_ID_EXHAUSTED')
+                return
             pending_key = (lab_id, sid)
             # The SEH cannot inspect end-to-end ORG-SLH TLS or attest admin
             # login. Limit these unauthenticated transport streams by time and
@@ -311,6 +345,7 @@ class SEHRelay:
                                        self._expire_pending, args=(pending_key,))
             deadline.daemon = True
             self._pending_clients[pending_key] = deadline
+            self._client_tunnels[pending_key] = tunnel
             self._stream_event('relay_client_accepted', sid, ws=ws)
             if lab_id:self._lab_clients[(lab_id, sid)] = ws
             else:self._clients[sid] = ws
@@ -321,7 +356,8 @@ class SEHRelay:
                 with self._lock:
                     self.bytes_forwarded += len(data)
             def failed_client_writer():
-                writer = self._client_writers.get((lab_id, sid))
+                with self._lock:
+                    writer = self._client_writers.get((lab_id, sid))
                 cause = writer.failure_reason if writer is not None else None
                 pressure = cause in {'write_aggregate_budget', 'write_byte_budget', 'write_queue_full'}
                 self._schedule_client_close(ws, code=1013 if pressure else 1011,
@@ -329,13 +365,13 @@ class SEHRelay:
             self._client_writers[(lab_id, sid)] = StreamWriter(
                 send_client, failed_client_writer,
                 name='seh-client-stream-writer', shared_budget=self._client_write_budget)
-        deadline.start()
         try:
-            self._send_slh({'op':'open', 'id':sid, 'purpose':purpose}, lab_id=lab_id)
+            deadline.start()
+            self._send_slh({'op':'open', 'id':sid, 'purpose':purpose}, tunnel=tunnel, lab_id=lab_id)
             for raw in ws:
                 if not isinstance(raw, bytes) or len(raw) > MAX_FRAME:
                     break
-                self._send_slh({'op':'data', 'id':sid, 'data':base64.b64encode(raw).decode('ascii')}, lab_id=lab_id)
+                self._send_slh({'op':'data', 'id':sid, 'data':base64.b64encode(raw).decode('ascii')}, tunnel=tunnel, lab_id=lab_id)
                 with self._lock:self.bytes_forwarded += len(raw)
         except (OSError, ConnectionError, ConnectionClosed) as exc:
             self._stream_event('relay_client_receive_exception', sid, ws=ws, exc=exc)
@@ -355,11 +391,12 @@ class SEHRelay:
                     writer.close()
                 if lab_id:self._lab_clients.pop((lab_id, sid), None)
                 else:self._clients.pop(sid, None)
+                self._client_tunnels.pop((lab_id, sid), None)
                 self._admin_streams.discard(sid)
                 self.closed_streams += 1
                 self.client_close_codes[label] = self.client_close_codes.get(label, 0) + 1
             self._stream_event('relay_client_close_forwarded_to_slh', sid, ws=ws)
-            try:self._send_slh({'op':'close', 'id':sid}, lab_id=lab_id)
+            try:self._send_slh({'op':'close', 'id':sid}, tunnel=tunnel, lab_id=lab_id)
             except (OSError, ConnectionError, ConnectionClosed):pass
 
     def handler(self, ws):
