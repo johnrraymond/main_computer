@@ -24,7 +24,7 @@ ADDRESS = re.compile(r'0x[0-9a-f]{40}\Z')
 HASH = re.compile(r'0x[0-9a-f]{64}\Z')
 CLAIM = re.compile(r'wclaim_[0-9a-f]{1,100}\Z')
 ZERO = '0x'+'0'*40
-ACTIONS = {'status', 'prepare', 'begin', 'bind', 'finalize'}
+ACTIONS = {'status', 'prepare', 'begin', 'bind', 'finalize', 'retire'}
 CHAIN = 42424240  # Mainnet compatibility for R05.
 CHAINS = {'mainnet': CHAIN, 'testnet': 42424241}
 
@@ -67,7 +67,7 @@ def canonical_intent(intent):
     require(isinstance(intent['credit_wei'], str) and re.fullmatch(r'[1-9][0-9]{0,76}', intent['credit_wei'])
             and int(intent['credit_wei']) < 2**256, 'native_settlement_invalid_amount')
     ref = intent['reference']
-    require(isinstance(ref, str) and (bool(HASH.fullmatch(ref)) if intent['action'] in ('begin','finalize') else ref == ''),
+    require(isinstance(ref, str) and (bool(HASH.fullmatch(ref)) if intent['action'] in ('begin','finalize','retire') else ref == ''),
             'native_settlement_invalid_reference')
     require(type(intent['expires_at']) is int, 'native_settlement_invalid_expiry')
     return json.dumps(intent, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
@@ -196,6 +196,36 @@ class ReserveChain:
                 int(self.rpc.rpc('eth_blockNumber'),16) < p['expires_block'], 'reserve_proposal_not_bindable')
         return pid
 
+    def expired_unpaid(self, op):
+        """Only a canonically expired, never executed bound proposal is replaceable.
+
+        Effective expiry is a contract rule, not a local timer. Verify after
+        additional blocks, and check the entire possible execution interval.
+        Governance refusals (including belay/contest) are never recycled.
+        """
+        pid = op['proposal_id']
+        p = self.verify_proposal(op, pid)
+        checkpoint = p['expires_block'] + 1
+        require(p['state'] in (1,5) and p['belayed_by'] == p['contested_by'] == ZERO,
+                'reserve_expiry_not_replaceable')
+        require(int(self.rpc.rpc('eth_blockNumber'),16) >= checkpoint + CONFIRMATIONS,
+                'reserve_expiry_not_confirmed')
+        block = self.rpc.rpc('eth_getBlockByNumber',[hex(checkpoint),False])
+        require(isinstance(block,dict) and isinstance(block.get('hash'),str) and HASH.fullmatch(block['hash']),
+                'reserve_expiry_block_unverified')
+        require(self.uint('proposalState(uint256)',pid) == 5,'reserve_proposal_not_expired')
+        for start in range(p['created_block'],p['expires_block']+1,1000):
+            logs = self.rpc.rpc('eth_getLogs',[{'address':self.reserve,'fromBlock':hex(start),
+                'toBlock':hex(min(p['expires_block'],start+999)),
+                'topics':[execution_event_topic(),'0x'+word(pid)]}])
+            require(isinstance(logs,list) and not logs,'reserve_expired_execution_unverified')
+        require(self.verify_proposal(op,pid) == p and self.uint('proposalState(uint256)',pid) == 5 and
+                self.rpc.rpc('eth_getBlockByNumber',[hex(checkpoint),False]) == block,
+                'reserve_expiry_proof_changed')
+        return {'proposal_id':pid,'proposal_tx_hash':op['proposal_tx_hash'],
+                'expires_block':p['expires_block'],'proof_block':checkpoint,
+                'proof_block_hash':block['hash'],'reason':'expired_unpaid'}
+
     def execution(self, op, tx_hash):
         p = self.verify_proposal(op,op['proposal_id'])
         require(p['state'] == 4, 'reserve_proposal_not_executed')
@@ -287,6 +317,11 @@ def _claim(data, intent):
     return claim, op
 
 
+def _proposal_records(claim):
+    op = claim.get('native_settlement')
+    return [op,*op.get('retired_proposals',[])] if isinstance(op,dict) else []
+
+
 def handle(directory, chain, intent, signature):
     """Only this entry point accepts untrusted API inputs; proof is verified here."""
     authorize(intent,signature,directory,chain)
@@ -302,6 +337,8 @@ def handle(directory, chain, intent, signature):
     proof = None
     if action == 'bind' and before['state'] == 'proposing':
         proof = chain.bound_proposal(before)
+    if action == 'retire' and before['state'] == 'bound' and before['proposal_tx_hash'] == intent['reference']:
+        proof = chain.expired_unpaid(before)
     if action == 'finalize' and before['state'] == 'bound':
         proof = chain.execution(before,intent['reference'])
     def mutate(data):
@@ -316,9 +353,9 @@ def handle(directory, chain, intent, signature):
             if op['state'] != 'reserved':
                 require(op.get('proposal_tx_hash') == intent['reference'],'native_settlement_proposal_tx_conflict')
                 return dict(op)
-            require(not any(isinstance(other.get('native_settlement'),dict) and
-                    other['native_settlement'].get('proposal_tx_hash') == intent['reference']
-                    for key,other in data['worker_claims'].items() if key != cid), 'native_settlement_proposal_tx_reused')
+            require(not any(row.get('proposal_tx_hash') == intent['reference']
+                    for other in data['worker_claims'].values()
+                    for row in _proposal_records(other)), 'native_settlement_proposal_tx_reused')
             op = {**op,'state':'proposing','proposal_tx_hash':intent['reference']}
         elif action == 'bind':
             require(op is not None,'native_settlement_not_reserved')
@@ -326,10 +363,22 @@ def handle(directory, chain, intent, signature):
                 return dict(op)
             require(op['state'] == 'proposing' and op == before and type(proof) is int and proof > 0,
                     'native_settlement_proposal_unverified')
-            require(not any(isinstance(other.get('native_settlement'),dict) and
-                    other['native_settlement'].get('reserve') == chain.reserve and other['native_settlement'].get('proposal_id') == proof
-                    for key,other in data['worker_claims'].items() if key != cid), 'native_settlement_proposal_reused')
+            require(not any(row.get('proposal_id') == proof
+                    for other in data['worker_claims'].values()
+                    if isinstance(other.get('native_settlement'),dict) and other['native_settlement'].get('reserve') == chain.reserve
+                    for row in _proposal_records(other)), 'native_settlement_proposal_reused')
             op = {**op,'state':'bound','proposal_id':proof}
+        elif action == 'retire':
+            require(op is not None,'native_settlement_not_reserved')
+            history = op.get('retired_proposals',[])
+            # Signed reference binds retirement to ONE specific old proposal.
+            # Replay after a concurrent replacement must not retire the new one.
+            if any(row['proposal_tx_hash'] == intent['reference'] for row in history):
+                return dict(op)
+            require(op['state'] == 'bound' and op == before and isinstance(proof,dict)
+                    and op['proposal_tx_hash'] == intent['reference'], 'native_settlement_expiry_unverified')
+            op = {k:v for k,v in op.items() if k not in ('proposal_id','proposal_tx_hash')}
+            op.update(state='reserved',retired_proposals=[*history,proof])
         elif action == 'finalize':
             require(op is not None,'native_settlement_not_reserved')
             if op['state'] == 'paid':
