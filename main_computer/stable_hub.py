@@ -2417,6 +2417,19 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                     configured_reserve_wallet=normalize_address(configured))
                 self._send_json(200,receipt)
                 return
+            if path == "/api/hub/v1/credits/worker-native-settlement":
+                # This is an officer-signed operation, not worker self-attestation.
+                # Chain RPC and the reserve address are server-selected.
+                from main_computer.worker_earnings_settlement import ReserveChain, handle
+                body = self._read_json()
+                if set(body) != {'intent', 'signature'}:
+                    raise ValueError('invalid_native_settlement_request')
+                directory = self.server.payout_ledger_directory
+                chain = ReserveChain.from_directory(directory)
+                result = handle(directory, chain, body['intent'], body['signature'])
+                self._send_json(200, {'ok': True, 'settlement': result,
+                    'hub_id': self.server.hub.hub_id, 'cluster_id': directory.cluster_id})
+                return
             if path == "/api/hub/v1/credits/wallet-funding/complete":
                 body = self._read_json()
                 if not self.server.bridge_completion_override:
