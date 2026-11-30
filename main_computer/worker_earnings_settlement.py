@@ -25,7 +25,17 @@ HASH = re.compile(r'0x[0-9a-f]{64}\Z')
 CLAIM = re.compile(r'wclaim_[0-9a-f]{1,100}\Z')
 ZERO = '0x'+'0'*40
 ACTIONS = {'status', 'prepare', 'begin', 'bind', 'finalize'}
-CHAIN = 42424240
+CHAIN = 42424240  # Mainnet compatibility for R05.
+CHAINS = {'mainnet': CHAIN, 'testnet': 42424241}
+
+
+def directory_chain_id(directory):
+    network = directory.topology.network
+    key = network.get('network_key')
+    require(key in CHAINS and key == network.get('network_kind')
+            and str(network.get('chain_id')) == str(CHAINS[key]),
+            'native_settlement_network_scope_invalid')
+    return CHAINS[key]
 # Existing bridge convention: one native base unit per compute-credit atom.
 # Require additional canonical blocks before recording a chain payment.
 CONFIRMATIONS = 2
@@ -99,11 +109,10 @@ class ReserveChain:
     @classmethod
     def from_directory(cls, directory):
         network = directory.topology.network
-        require(network.get('network_key') == network.get('network_kind') == 'mainnet'
-                and str(network.get('chain_id')) == str(CHAIN), 'native_settlement_mainnet_only')
+        chain_id = directory_chain_id(directory)
         require(directory.topology.storage.get('backend') == 'foundationdb' and callable(getattr(directory.store,'atomic',None)),
                 'native_settlement_shared_ledger_required')
-        _, config = load_contract_config('mainnet', required=True)
+        _, config = load_contract_config(network['network_key'], required=True)
         url = str(network.get('chain_rpc_url') or '')
         # Internal deployments use a private HTTP RPC supplied by the Hub
         # topology; the client never supplies an RPC endpoint.
@@ -111,7 +120,7 @@ class ReserveChain:
         parsed = urlsplit(url)
         require(parsed.scheme in ('http','https') and parsed.hostname and not parsed.username and
                 not parsed.password and not parsed.query and not parsed.fragment, 'native_settlement_trusted_rpc_required')
-        return cls(JsonRpcClient(url), get_contract_address(config,'xlag-bridge-reserve'), CHAIN)
+        return cls(JsonRpcClient(url), get_contract_address(config,'xlag-bridge-reserve'), chain_id)
 
     def call(self, signature, *args):
         result = self.rpc.eth_call(to=self.reserve, data=topic(signature)[:10]+''.join(word(v) for v in args))
@@ -222,7 +231,7 @@ class ReserveChain:
 def authorize(intent, signature, directory, chain, *, now=None):
     message = canonical_intent(intent)
     now = int(time.time()) if now is None else now
-    require(intent['cluster_id'] == directory.cluster_id and intent['chain_id'] == chain.chain_id == CHAIN
+    require(intent['cluster_id'] == directory.cluster_id and intent['chain_id'] == chain.chain_id == directory_chain_id(directory)
             and intent['reserve'] == chain.reserve and now < intent['expires_at'] <= now+600,
             'native_settlement_scope_or_expiry')
     require(isinstance(signature,str) and re.fullmatch(r'0x[0-9a-fA-F]{130}',signature)
