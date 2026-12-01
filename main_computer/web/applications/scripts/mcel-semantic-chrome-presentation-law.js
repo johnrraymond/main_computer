@@ -1531,6 +1531,9 @@ var McelSemanticChromePresentationLaw = (() => {
   // Bake once per document; each hover reuses the same seventeen textures.
   const oilTextures = new WeakMap();
   const oilPalette = ['#fff1bc','#f7e5c7','#eacb83','#e2a951','#c9a36d','#a8d4cc','#d9b1a1'];
+  const oilPrimaries = ['#ff0000','#00ff00','#0000ff'];
+  const oilColorFraction=.05;
+  const oilParticleSize=2;
   const oilSpec = [
     [152,113,5.91,14.34,-3.67,-2.47,-34,-7,-17,-13,11,4],
     [193,19,5.35,25.52,-4.83,-11.23,27,-8,13,-16,-9,5],
@@ -1553,21 +1556,24 @@ var McelSemanticChromePresentationLaw = (() => {
   function getOilTextures(doc) {
     if(oilTextures.has(doc))return oilTextures.get(doc);
     function canvas(w,h){const c=doc.createElement('canvas');c.width=w;c.height=h;return c;}
-    const sizes=[.45,.45,.45,.70,.70,.70,.70,1.05,1.05,1.55,2.20];
     const textures=Array.from({length:17},(_,i)=>{
       const deep=i===0,w=deep?480:384,h=deep?320:256;
       const c=canvas(w,h),ctx=c.getContext('2d');
-      let seed=82731+i*19391;
+      ctx.imageSmoothingEnabled=false;ctx.shadowBlur=0;
+      let seed=82731+i*19391,colorSeed=92771+i*27191;
       function rnd(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
+      function colorRnd(){colorSeed=(Math.imul(colorSeed,1664525)+1013904223)>>>0;return colorSeed/4294967296;}
       for(let j=0;j<(deep?210:148);j++){
-        const x=rnd()*w,y=rnd()*h,s=sizes[Math.floor(rnd()*sizes.length)],
-          color=oilPalette[Math.floor(rnd()*oilPalette.length)],angle=rnd()*Math.PI;
-        ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.fillStyle=color;
-        if(deep)ctx.globalAlpha=.12+rnd()*.35;
-        else{ctx.globalAlpha=.35+rnd()*.65;ctx.shadowColor=color;ctx.shadowBlur=s*.85;}
-        ctx.beginPath();ctx.moveTo(-s,0);ctx.lineTo(0,-s*.43);ctx.lineTo(s,0);ctx.lineTo(0,s*.43);ctx.closePath();ctx.fill();ctx.restore();
+        const x=Math.floor(rnd()*(w-oilParticleSize+1)),y=Math.floor(rnd()*(h-oilParticleSize+1));
+        const metallic=oilPalette[Math.floor(rnd()*oilPalette.length)];
+        const brightness=.08+.92*Math.pow(rnd(),2.5),roll=colorRnd();
+        const colored=roll<oilColorFraction;
+        ctx.fillStyle=colored?oilPrimaries[Math.min(2,Math.floor(roll/oilColorFraction*3))]:metallic;
+        ctx.globalAlpha=colored?Math.max(.45,brightness):brightness;
+        ctx.fillRect(x,y,oilParticleSize,oilParticleSize);
       }
       const composite=canvas(w,h),out=composite.getContext('2d');
+      out.imageSmoothingEnabled=false;
       for(let j=oilDensity-1;j>=0;j--){
         let x=j?(j*137+i*j*29)%383:(oilSpec[i-1]?.[0]||0),
           y=j?(j*97+i*j*17)%251:(oilSpec[i-1]?.[1]||0);
@@ -1583,7 +1589,7 @@ var McelSemanticChromePresentationLaw = (() => {
   // remains authoritative; no second pointer listener or per-frame JS raster.
   function mountLocalizedGlitter(root) {
     const doc=root.ownerDocument,win=doc.defaultView;
-    const cfg={alpha:.40,brightness:1.50,radius:72};
+    const cfg={alpha:1,brightness:1,radius:28};
     const host=doc.createElement('div');
     host.setAttribute('data-mcel-tng-localized-glitter','');
     host.setAttribute('data-mcel-tng-oil-density',String(oilDensity));
@@ -1591,7 +1597,7 @@ var McelSemanticChromePresentationLaw = (() => {
     host.setAttribute('aria-hidden','true');host.inert=true;
     host.style.cssText='position:fixed!important;inset:auto;display:none;pointer-events:none!important;'+
       'z-index:2147483647;margin:0;padding:0;border:0;background:none;box-shadow:none;'+
-      'overflow:hidden;contain:strict;mix-blend-mode:screen';
+      'overflow:hidden;contain:strict;mix-blend-mode:normal';
     doc.body.appendChild(host);
     const reduced=win.matchMedia('(prefers-reduced-motion: reduce)');
     const surfaces=[],animations=[];
@@ -1601,8 +1607,21 @@ var McelSemanticChromePresentationLaw = (() => {
       animations.push(a);
     }
     function drift(el,points,duration,delay=0){
-      animate(el,points.map(([x,y,a],i)=>({offset:i/4,
-        transform:`translate3d(${x}px,${y}px,0) rotate(${a}deg)`,easing:'ease-in-out'})),duration,delay);
+      // Keep the original drift paths and timing, but use integer translations
+      // without rotation so the square particles are not interpolated.
+      const frames=[];
+      for(let j=0;j<points.length-1;j++){
+        const [ax,ay]=points[j],[bx,by]=points[j+1];
+        const steps=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay)*2));
+        for(let k=0;k<steps;k++){
+          const t=k/steps,s=t*t*(3-2*t);
+          const x=Math.round(ax+(bx-ax)*s),y=Math.round(ay+(by-ay)*s);
+          frames.push({offset:(j+t)/(points.length-1),transform:`translate3d(${x}px,${y}px,0)`,easing:'steps(1,end)'});
+        }
+      }
+      const [x,y]=points[points.length-1];
+      frames.push({offset:1,transform:`translate3d(${Math.round(x)}px,${Math.round(y)}px,0)`});
+      animate(el,frames,duration,delay);
     }
     function startAnimations(){
       if(reduced.matches||animations.length)return;
@@ -1620,7 +1639,7 @@ var McelSemanticChromePresentationLaw = (() => {
       for(const [i,texture] of getOilTextures(doc).entries()){
         const el=doc.createElement('div');el.setAttribute('data-mcel-tng-oil-layer',String(i));
         el.style.cssText=`position:absolute;inset:-65px;pointer-events:none;background-repeat:repeat;`+
-          `background-image:url("${texture}");opacity:${i?.12:.85};will-change:transform,opacity;`;
+          `background-image:url("${texture}");image-rendering:pixelated;opacity:${i?.12:.85};will-change:transform,opacity;`;
         host.appendChild(el);surfaces.push(el);
       }
     }
@@ -1636,7 +1655,7 @@ var McelSemanticChromePresentationLaw = (() => {
       if(rr<=l||bb<=t){darken();return;}
       point={x,y};prepare();
       Object.assign(host.style,{display:'block',left:`${l}px`,top:`${t}px`,width:`${rr-l}px`,height:`${bb-t}px`,
-        opacity:String(cfg.alpha),filter:`brightness(${cfg.brightness})`,
+        opacity:String(cfg.alpha),filter:cfg.brightness===1?'none':`brightness(${cfg.brightness})`,
         maskImage:`radial-gradient(circle ${q}px at ${x-l}px ${y-t}px,black 0%,rgba(0,0,0,.72) 22%,rgba(0,0,0,.32) 48%,rgba(0,0,0,.08) 76%,transparent 100%)`});
       // Anchor the pattern to the glass, not the moving illumination window.
       const position=`${r.left-l+65}px ${r.top-t+65}px`;

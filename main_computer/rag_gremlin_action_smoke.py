@@ -1327,7 +1327,7 @@ def main(argv: list[str] | None = None) -> int:
         server_probe = base.probe_server_rag_pathway(repo)
         phases["server_probe_ok"] = bool(
             server_probe["viewport_routes_rag_assisted_thinking.py"]["has_evaluate_handler"]
-            and server_probe["rag_assisted_thinking_v4.py"]["has_request_runner"]
+            and server_probe["ai/rag/orchestration.py"]["has_request_runner"]
         )
         base.write_json(out_dir / "00_server_pathway_probe.json", server_probe)
 

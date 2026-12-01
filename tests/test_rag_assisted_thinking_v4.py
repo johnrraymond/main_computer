@@ -6,10 +6,10 @@ from pathlib import Path
 from main_computer.models import ChatMessage, ChatResponse
 from main_computer.providers.ollama import OllamaStreamTerminalError
 from main_computer.providers.ollama import append_thinking_status, describe_thinking_setting
-from main_computer.rag_assisted_thinking_v4 import (
+from main_computer.ai.rag.orchestration import (
     RagAssistedThinkingV4Policy,
     build_v4_retrieval_queries,
-    run_rag_assisted_thinking_v4_request,
+    run_rag_assisted_thinking_request,
 )
 
 
@@ -113,7 +113,7 @@ def test_v4_general_answer_does_not_use_heuristic_fast_path(tmp_path: Path) -> N
     repo.mkdir()
 
     provider = StaticJsonProvider()
-    result = run_rag_assisted_thinking_v4_request(
+    result = run_rag_assisted_thinking_request(
         prompt="hi",
         repo_dir=repo,
         provider=provider,
@@ -154,7 +154,7 @@ def test_v4_read_only_skips_docker_and_sends_chunk_context(tmp_path: Path) -> No
     (repo / "README.md").write_text("# RAG notes\n", encoding="utf-8")
 
     provider = StaticJsonProvider()
-    result = run_rag_assisted_thinking_v4_request(
+    result = run_rag_assisted_thinking_request(
         prompt="Explain the RAG run_rag_assisted_thinking_v2_request decision flow.",
         repo_dir=repo,
         provider=provider,
@@ -197,7 +197,7 @@ def test_v4_provider_stream_error_fails_terminal_and_skips_json_repair(tmp_path:
     (repo / "README.md").write_text("# Repo\n", encoding="utf-8")
 
     provider = ProviderStreamErrorProvider()
-    result = run_rag_assisted_thinking_v4_request(
+    result = run_rag_assisted_thinking_request(
         prompt="Return a JSON answer about this self-contained prompt.",
         repo_dir=repo,
         provider=provider,
@@ -222,7 +222,7 @@ def test_v4_preserves_primary_trace_after_thinking_only_json_repair_failure(tmp_
     repo.mkdir()
 
     provider = MalformedPrimaryThinkingOnlyRepairProvider()
-    result = run_rag_assisted_thinking_v4_request(
+    result = run_rag_assisted_thinking_request(
         prompt="Return a replacement file payload for new_patch.py.",
         repo_dir=repo,
         provider=provider,

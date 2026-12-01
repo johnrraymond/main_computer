@@ -65,6 +65,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run realistic Stable Hub requester/worker verification traffic against the topology.",
     )
     parser.add_argument(
+        "--reproduce-settlement-failure", action="store_true",
+        help="Verify R05 payout submission, lost response and expiry recovery on disposable local Anvil/FDB; no live settlement.",
+    )
+    parser.add_argument(
         "--verify-pathway-local",
         action="store_true",
         help=("Run the broad offline Hub pathway assurance suite: authentication, "
@@ -2265,6 +2269,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.reproduce_settlement_failure:
+            from tools.stable_hub_lab.settlement_failure import run
+            result = run()
+            if args.json:
+                print(json.dumps(result, indent=2, sort_keys=True))
+            return 0 if result['status'] == 'PASS_RECOVERY' else 1
         if args.verify_pathway_local:
             from tools.stable_hub_lab.pathway_audit import run_pathway_audit
             result = run_pathway_audit(

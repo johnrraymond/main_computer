@@ -38,12 +38,12 @@
       ]
     },
     onlyoffice: {
-      root: "#onlyoffice-app",
+      root: "#mcel-onlyoffice-root",
       placeholder: "#onlyoffice-diagnostics-counter",
       id: "onlyoffice-diagnostics-counter",
       anchors: [
-        "#onlyoffice-app .onlyoffice-head",
-        "#onlyoffice-app .onlyoffice-shell"
+        '[data-mcel-region="interface-region:onlyoffice.header"]',
+        "#mcel-onlyoffice-root"
       ]
     },
     "file-explorer": {

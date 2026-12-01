@@ -187,7 +187,7 @@ def print_block(log: Logger, title: str, value: Any) -> None:
 
 def probe_server_rag_pathway(repo: Path) -> dict[str, Any]:
     viewport = repo / "main_computer" / "viewport_routes_rag_assisted_thinking.py"
-    v4 = repo / "main_computer" / "rag_assisted_thinking_v4.py"
+    v4 = repo / "main_computer" / "ai" / "rag" / "orchestration.py"
     subprocess_file = repo / "main_computer" / "chat_ai_subprocess.py"
 
     viewport_text = read_text(viewport) if viewport.exists() else ""
@@ -198,17 +198,17 @@ def probe_server_rag_pathway(repo: Path) -> dict[str, Any]:
         "viewport_routes_rag_assisted_thinking.py": {
             "exists": viewport.exists(),
             "has_evaluate_handler": "_handle_chat_console_rag_assisted_thinking_evaluate" in viewport_text,
-            "mentions_v4_runner": "run_rag_assisted_thinking_v4_request" in viewport_text,
+            "mentions_v4_runner": "run_rag_assisted_thinking_request" in viewport_text,
             "mentions_policy": "RagAssistedThinkingV4Policy" in viewport_text,
             "mentions_auto_apply": "auto_apply" in viewport_text,
             "mentions_proposed_paths": "proposed_paths" in viewport_text,
             "mentions_written_paths": "written_paths" in viewport_text,
             "mentions_route_subprocess_memory": "remember_route_result" in viewport_text,
         },
-        "rag_assisted_thinking_v4.py": {
+        "ai/rag/orchestration.py": {
             "exists": v4.exists(),
             "has_policy": "class RagAssistedThinkingV4Policy" in v4_text,
-            "has_request_runner": "run_rag_assisted_thinking_v4_request" in v4_text,
+            "has_request_runner": "run_rag_assisted_thinking_request" in v4_text,
             "mentions_output_dir": "output_dir" in v4_text,
             "mentions_proposed_paths": "proposed_paths" in v4_text,
             "mentions_written_paths": "written_paths" in v4_text,
@@ -1056,7 +1056,7 @@ def main(argv: list[str] | None = None) -> int:
         server_probe = probe_server_rag_pathway(repo)
         phases["server_probe_ok"] = bool(
             server_probe["viewport_routes_rag_assisted_thinking.py"]["has_evaluate_handler"]
-            and server_probe["rag_assisted_thinking_v4.py"]["has_request_runner"]
+            and server_probe["ai/rag/orchestration.py"]["has_request_runner"]
         )
         write_json(out_dir / "01_server_pathway_probe.json", server_probe)
         print_block(log, "SERVER RAG PATHWAY PROBE", server_probe)

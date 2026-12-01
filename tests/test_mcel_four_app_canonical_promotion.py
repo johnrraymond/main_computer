@@ -24,7 +24,7 @@ CASES = {
     "calculator": ("calculator", "mcel-expanded-ir"),
     "file-explorer": ("semantic-file-manager", "mcel-workbench-ir"),
     "task-manager": ("semantic-task-manager", "mcel-workbench-ir"),
-    "code-editor": ("semantic-code-editor", "mcel-workbench-ir"),
+    "code-editor": ("code-editor", "mcel-workbench-ir"),
 }
 CANDIDATES = {
     "calculator": "mcel-semantic-calculator-expanded",
@@ -87,7 +87,7 @@ def test_canonical_serves_exactly_the_accepted_candidate_ir(local_viewport, name
     assert "Semantic candidate · Original application unchanged" not in page
     if name != "calculator":
         assert "Semantic application ready" in page
-        assert "Semantic candidate ready" in candidate
+        assert ("Semantic application ready" if name == "code-editor" else "Semantic candidate ready") in candidate
 
 
 def test_legacy_shell_remains_for_desktop_and_unpromoted_apps(local_viewport):

@@ -8,7 +8,7 @@ This map identifies current ownership. Status is based on source imports, routes
 
 | Area | Mounted entry | Shared implementation | Status |
 | --- | --- | --- | --- |
-| RAG-assisted thinking | `main_computer/viewport_routes_rag_assisted_thinking.py` | `rag_assisted_thinking_v4.py`, reused V2/V3 seams, `chat_ai_subprocess.py` | mounted/shared |
+| RAG-assisted thinking | `main_computer/viewport_routes_rag_assisted_thinking.py` | `ai/rag/orchestration.py`, shared control, artifacts and activity, `chat_ai_subprocess.py` | mounted/shared |
 | Deterministic repository RAG | callers and harnesses | `rag_retriever.py`, `rag_harness.py`, `thinking_models.py`, `rag_activity.py` | shared |
 | Website generated editor | `viewport_routes_applications.py` | `website_builder_generated_editor_pipeline.py`, Website/RAG helpers | mounted/shared |
 | Data god mode | `main_computer/cli.py` | `rag_code_edit_agent_guidance_smoke.py`, Hub provider | mounted CLI/reference |

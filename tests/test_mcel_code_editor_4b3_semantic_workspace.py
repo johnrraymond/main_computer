@@ -48,7 +48,9 @@ def test_semantic_preferences_are_canonical_and_operational_count_is_unchanged()
     assert len(ir["intents"]) == 39
     assert len(ir["capabilities"]) == 13
     assert len(ir["effects"]) == 36
-    assert len(ir["surfaces"][0]["nodes"]) == 58
+    nodes = ir["surfaces"][0]["nodes"]
+    assert len(nodes) == 59
+    assert len([node for node in nodes if node["id"].endswith(".terminal")]) == 1
     assert ir["layouts"] == []
 
 

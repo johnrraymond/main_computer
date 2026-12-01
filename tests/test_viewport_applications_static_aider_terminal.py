@@ -114,35 +114,6 @@ class ViewportApplicationsStaticAiderTerminalTests(unittest.TestCase):
             self.assertIn('/api/applications/terminal/suggest', terminal_page)
             self.assertIn('McelTerminalPort.create()', terminal_page)
 
-    def test_code_editor_aider_layout_has_room_for_output(self) -> None:
-            code_editor_source = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "apps" / "code-editor.html").read_text(encoding="utf-8")
-            code_editor_css = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "styles" / "code-editor.css").read_text(encoding="utf-8")
-            context_js = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "scripts" / "code-editor-aider-context.js").read_text(encoding="utf-8")
-
-            for hook in [
-                'id="aider-output"',
-                'id="aider-session-meta"',
-                'id="aider-history-list"',
-                'id="aider-archive-list"',
-                'id="aider-run"',
-                'id="aider-preview"',
-                'data-mc-widget-id="code-editor.file-map-panel"',
-                'data-mc-widget-id="code-editor.aider-workspace"',
-            ]:
-                with self.subTest(hook=hook):
-                    self.assertIn(hook, code_editor_source)
-
-            self.assertNotIn('file-map-panel mc-panel mc-sidebar app-widget', code_editor_source)
-            self.assertNotIn('aider-workspace app-widget', code_editor_source)
-            self.assertIn("overflow: auto;", code_editor_css)
-            self.assertIn("grid-template-rows: auto auto minmax(260px, auto) auto minmax(240px, 1fr)", code_editor_css)
-            self.assertIn("min-height: 260px", code_editor_css)
-            self.assertIn("max-height: none", code_editor_css)
-            self.assertIn("overflow: visible", code_editor_css)
-            self.assertIn("min-height: inherit", code_editor_css)
-            self.assertIn("-webkit-line-clamp: 2", code_editor_css)
-            self.assertIn("function compactAiderRepoPath(path)", context_js)
-            self.assertIn("aiderSessionMeta.title", context_js)
 
 
 if __name__ == "__main__":

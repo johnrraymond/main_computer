@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import copy
 from .syntax import TranslationError
+from . import native_scalar as scalar
 
 
 def lower(source, filename):
@@ -23,7 +24,11 @@ def lower(source, filename):
             isinstance(n.value, ast.Constant) and type(n.value.value) in (int, bool, str)
             for n in assignments) and {n.targets[0].id for n in assignments if len(n.targets)==1 and isinstance(n.targets[0],ast.Name)} == {x for n in ast.walk(functions[0]) if isinstance(n,ast.Global) for x in n.names}:
         return source
-    if any(not isinstance(n, (ast.Assign, ast.AnnAssign, ast.FunctionDef)) and
+    # Reviewed host imports remain real runtime effects. Canonicalize direct
+    # Path imports before type analysis, never execute an import or initializer.
+    def host_import(n):
+        return isinstance(n,ast.Import) and all(a.name in {'os','pathlib','hashlib'} for a in n.names) or isinstance(n,ast.ImportFrom) and n.module=='pathlib' and not n.level and all(a.name in ('Path','PurePosixPath') for a in n.names)
+    if any(not isinstance(n, (ast.Assign, ast.AnnAssign, ast.FunctionDef)) and not host_import(n) and
            not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str))
            and not (isinstance(n, ast.ImportFrom) and n.module == '__future__' and not n.level
                     and all(a.name == 'annotations' and not a.asname for a in n.names)) for n in tree.body):
@@ -32,6 +37,11 @@ def lower(source, filename):
     except SyntaxError as exc:raise TranslationError(str(exc),source=filename) from exc
     def fail(node, msg):
         raise TranslationError('module state: ' + msg, node, filename)
+    scalar.normalize_paths(tree,fail)
+    imports=[n for n in tree.body if host_import(n)]
+    all_aliases={a.asname or a.name:a.name for n in imports for a in n.names}
+    if len(all_aliases)!=sum(len(n.names) for n in imports):fail(tree,'duplicate host import')
+    aliases={}
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {a.arg for a in ast.walk(tree) if isinstance(a, ast.arg)} | {f.name for f in functions}
     cls, state = 'PyModuleState', 'py_module_state'
     if cls in names or state in names:
@@ -58,18 +68,27 @@ def lower(source, filename):
                 return 'int'
             if a == b == 'str' and isinstance(n.op, ast.Add):
                 return 'str'
-        fail(n, 'initializer needs supported ordered scalar/list expression')
+        result=scalar.scalar_initializer_type(n,aliases,kind)
+        if result is not None:return result
+        fail(n, 'initializer needs supported ordered scalar/list or reviewed host expression')
     def attr(name, ctx=ast.Load()):
         return ast.Attribute(value=ast.Name(id=state, ctx=ast.Load()), attr=name, ctx=ctx)
     class Init(ast.NodeTransformer):
         def visit_Name(self, n):
-            return ast.copy_location(attr(n.id), n)
-    for n in assignments:
+            return ast.copy_location(attr(n.id), n) if n.id in fields else n
+    # Re-read assignments: the path import canonicalizer may have replaced nodes.
+    assignments=[n for n in tree.body if isinstance(n,(ast.Assign,ast.AnnAssign))]
+    functions=[n for n in tree.body if isinstance(n,ast.FunctionDef)]
+    for n in tree.body:
+        if n in imports:
+            aliases.update({a.asname or a.name:a.name for a in n.names})
+            continue
+        if not isinstance(n,(ast.Assign,ast.AnnAssign)):continue
         targets = n.targets if isinstance(n, ast.Assign) else [n.target]
         if len(targets)!=1 or not isinstance(targets[0], ast.Name) or n.value is None:
             fail(n, 'initializer must bind one name')
         name = targets[0].id
-        if name in fields or name in signatures or name.startswith('__'):
+        if name in fields or name in signatures or name in all_aliases or name.startswith('__') or name=='str' and all_aliases:
             fail(n, 'duplicate, reflective or reserved module binding')
         typ = kind(n.value)
         if isinstance(n, ast.AnnAssign) and ast.unparse(n.annotation) != typ:
@@ -131,5 +150,5 @@ def lower(source, filename):
             return n
     ctor.body = [Self().visit(n) for n in initializers]
     decl.body = [ast.AnnAssign(target=ast.Name(id=k,ctx=ast.Store()),annotation=ast.parse(v,mode='eval').body,value=None,simple=1) for k,v in fields.items()] + [ctor]
-    tree.body = [decl, *functions]
+    tree.body = [*imports, decl, *functions]
     return ast.unparse(ast.fix_missing_locations(tree))+'\n'

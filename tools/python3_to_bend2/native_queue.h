@@ -46,13 +46,15 @@ static inline PQItem pq_take_locked(Py3Queue *q,int right){
 }
 /* Nonblocking put. Deque insertion drops the opposite end on capacity.
  * Allocations and resource checks precede mutation, including eviction. */
-static inline PQStatus pq_put(Py3Queue *q,const char *p,size_t n,int left){
-    if(!q||(!p&&n)||(!q->deque&&left))return PQ_INVALID;
+static inline int pq_deadline(int64_t ms,struct timespec *d);
+static inline PQStatus pq_put_wait(Py3Queue *q,const char *p,size_t n,int left,int64_t timeout_ms){
+    if(!q||(!p&&n)||(!q->deque&&left)||timeout_ms< -1||(q->deque&&timeout_ms))return PQ_INVALID;
+    struct timespec deadline;if(timeout_ms>0&&!pq_deadline(timeout_ms,&deadline))return PQ_INVALID;
     if(n>PY3_QUEUE_BYTES)return PQ_RESOURCE;
     pthread_mutex_lock(&q->lock);
     PQStatus result=PQ_OK;
     if(q->deque&&!q->cap)goto done;
-    if(!q->deque&&q->count==q->cap){result=PQ_FULL;goto done;}
+    while(!q->deque&&q->count==q->cap){if(!timeout_ms){result=PQ_FULL;goto done;}int err=timeout_ms<0?pthread_cond_wait(&q->changed,&q->lock):pthread_cond_timedwait(&q->changed,&q->lock,&deadline);if(err==ETIMEDOUT){if(q->count==q->cap){result=PQ_FULL;goto done;}}else if(err){result=PQ_RESOURCE;goto done;}}
     size_t retained=q->bytes;
     if(q->count==q->cap){size_t i=left?(q->head+q->count-1)%q->cap:q->head;retained-=q->items[i].size;}
     if(n>PY3_QUEUE_BYTES-retained||(!q->deque&&q->unfinished==SIZE_MAX)){result=PQ_RESOURCE;goto done;}
@@ -67,6 +69,7 @@ static inline PQStatus pq_put(Py3Queue *q,const char *p,size_t n,int left){
     pthread_cond_broadcast(&q->changed);
  done:pthread_mutex_unlock(&q->lock);return result;
 }
+static inline PQStatus pq_put(Py3Queue *q,const char *p,size_t n,int left){return pq_put_wait(q,p,n,left,0);}
 /* timeout_ms=0 nonblocking, -1 indefinite, positive bounded wait. */
 static inline int pq_deadline(int64_t ms,struct timespec *d){
     if(ms<1||ms>86400000||clock_gettime(CLOCK_MONOTONIC,d))return 0;

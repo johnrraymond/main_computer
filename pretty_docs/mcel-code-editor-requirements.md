@@ -4,52 +4,41 @@
 
 This is the documentation-first requirements contract for the Code Editor / MCEL Code Studio app.
 
-The current implementation has a DSL-authored MCEL package, a canonical
-`MainComputerCodeEditorRuntime`, authored layout hints, source/runtime/
-serialization boundaries, Aider controls, SCM evidence panels, local workspace
-persistence, Monaco runtime mounting, layout-contract tests, and direct runtime
-receipts for explicit saves plus reviewed patch apply. The former Code Editor
-semantic adapter is retired as a host-loaded authority; repository-bound runtime
-and acceptance evidence remain separate proof inputs.
-
-So this document must be read as:
-
-```text
-current: DSL-authoritative source-safe Code Editor runtime with reviewed patch receipts
-planned: separately governed command-execution semantics and broader static authored-surface parity
-```
-
-The requirements registry parses this document. MCEL Lab and the repository truth audit compare it with app blueprints, adapter coverage, surface policy, runtime evidence, and acceptance evidence. This document is specification evidence, not implementation proof.
+The canonical application is the paired MCEL source in `mcel_apps/code-editor`, served by `mcel_semantic_other_apps_host.py`. Its browser runtime composes the shared document and Terminal surfaces. The former host-bound editor and studio are not loaded by the shared shell; their historical proof fixtures are not deployment authority. The detailed historical diagnostics below remain specification material and must be reconciled with the current surface before certification.
 
 ```mcel-app
 id: code-editor
-title: Code Editor / MCEL Code Studio
+title: Code Editor
 status: specified
-current_runtime_status: semantic-runtime-proven
+current_runtime_status: scope-limited-semantic-runtime
 target_runtime_status: semantic-runtime-proven
 dominant_object: SourceWorkspace
 primary_user_goal: >
   Inspect, edit, preview, and safely change project source with AI assistance
   while preserving explicit write, patch, execution, and remote-mutation boundaries.
 current_sources:
-  - main_computer/web/applications/apps/code-editor.html
-  - main_computer/web/applications/styles/code-editor.css
-  - main_computer/web/applications/scripts/code-editor-mcel-studio.js
-  - main_computer/web/applications/scripts/code-editor-layout-contract.js
-  - main_computer/web/applications/scripts/code-editor-monaco-adapter.js
-  - main_computer/web/applications/scripts/code-editor-aider-actions.js
-  - main_computer/web/applications/scripts/code-editor-aider-context.js
-  - main_computer/web/applications/scripts/code-editor-aider-output.js
-  - main_computer/web/applications/scripts/code-editor-file-map.js
-  - main_computer/web/applications/scripts/code-editor-documentation-viewport.js
-  - main_computer/web/applications/scripts/code-editor-scm-manifest.js
+  - mcel_apps/code-editor/application.html
+  - mcel_apps/code-editor/application.js
+  - main_computer/mcel_semantic_other_apps_host.py
+  - main_computer/web/applications/scripts/mcel-semantic-read-ports.js
 current_runtime_authority:
-  - main_computer/web/applications/scripts/code-editor.js
-retired_adapter:
-  - main_computer/web/applications/scripts/code-editor-semantic-adapter.js (retired legacy marker, not host-loaded)
+  - main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js
 verification:
-  - tests/test_mcel_code_studio_app.py
-  - tests/test_mcel_documentation.py
+  - tests/test_mcel_code_editor_4b12_unification.py
+  - tests/test_mcel_code_editor_functional_parity_frob.py
+  - tests/test_mcel_code_editor_4b3_semantic_workspace.py
+```
+
+```mcel-acceptance
+id: code-editor.acceptance.canonical-isolated
+app: code-editor
+status: specified
+requires:
+  - Canonical paired source compiles with explicit read, source-write and consequential boundaries.
+  - Independent document drafts and reviewed writes pass isolated browser scenarios.
+  - Stale source, forged receipts and unapproved effects are refused.
+  - Aider pending outcomes block source writes; documentation and SCM proof operations remain isolated.
+  - Live Windows effects, native Monaco and real Aider require separate evidence.
 ```
 
 ## Semantic app form

@@ -3351,16 +3351,19 @@
         holder.querySelector("[data-mcel-folder-tree]");
       const previousScroll=previousTree?.scrollTop||0;
       const previousDetailsScroll=holder.querySelector("[data-mcel-directory-contents]")?.scrollTop||0;
+      const previousFocusAttribute=document.activeElement?.hasAttribute("data-mcel-tree-toggle")?
+        "data-mcel-tree-toggle":"data-select-key";
       const previousFocus=(holder.contains(document.activeElement) ||
         navigationHost?.contains(document.activeElement))
-        ?document.activeElement.getAttribute("data-select-key") ||
-         document.activeElement.getAttribute("data-mcel-tree-toggle"):null;
+        ?document.activeElement.getAttribute(previousFocusAttribute):null;
       const layer=elt("div",{"data-mcel-folder-tree":"",role:"tree","aria-label":"Folder hierarchy"});
       const selectedRoot=tree.rootState?read(tree.rootState):"";
       if(tree.root!==selectedRoot){tree.root=selectedRoot;tree.paths.clear();tree.collapsed.clear();tree.current="";}
       const select=n.selectionIntent && c.intents.get(ref(n.selectionIntent));
       const parameter=select?.input?.find(p=>p.id===ref(select.collectionSelection?.input));
-      const explorer=Array.isArray(n.fields) && n.fields.includes("bytes") && n.fields.includes("pathDisplay");
+      const native=tree.native===true;
+      const explorer=native || (Array.isArray(n.fields) && n.fields.includes("bytes") && n.fields.includes("pathDisplay"));
+      const selected=native && select ? read(ref(select.collectionSelection.target)) : tree.current;
       const visited=new Set();
       function selectObservedFile(item,parent){
         if(!select || !parameter)return;
@@ -3400,27 +3403,30 @@
           const directory=item.kind==="directory" || item.kind==="dir";
           const loaded=tree.paths.has(id),expanded=loaded&&!tree.collapsed.has(id);
           const row=elt("div",{"data-mcel-tree-depth":depth,role:"treeitem",
-            "aria-level":depth+1,"aria-selected":String(id===tree.current)});
+            "aria-level":depth+1,"aria-selected":String(id===selected)});
           if(directory)row.setAttribute("aria-expanded",String(expanded));
+          const toggleFolder=()=>{
+            if(!loaded){void execute(tree.intent.id,{[tree.pathParameter]:id});return;}
+            if(expanded)tree.collapsed.add(id);else tree.collapsed.delete(id);
+            updateFolderTree(n,holder,tree);
+          };
           if(explorer){
             if(directory){
               const toggle=elt("button",{type:"button","data-mcel-tree-toggle":id,
                 "aria-label":(expanded?"Collapse ":"Expand ")+String(item.name||id),
                 "aria-expanded":String(expanded),title:expanded?"Collapse folder":"Expand folder"},expanded?"▾":"▸");
-              toggle.addEventListener("click",()=>{
-                if(!loaded){void execute(tree.intent.id,{[tree.pathParameter]:id});return;}
-                if(expanded)tree.collapsed.add(id);else tree.collapsed.delete(id);
-                updateFolderTree(n,holder,tree);
-              });row.append(toggle);
+              toggle.addEventListener("click",toggleFolder);row.append(toggle);
             }else row.append(elt("span",{"data-mcel-tree-leaf":"","aria-hidden":"true"},"·"));
-            row.append(elt("span",{"data-mcel-tree-icon":"","aria-hidden":"true"},directory?"▣":"▤"));
+            const ext=String(item.name||id).split(".").pop().toLowerCase();
+            const icons={py:"Py",js:"JS",ts:"TS",json:"{}",html:"<>",css:"#",md:"M",txt:"≡",zip:"▤",bat:">_",ps1:">_"};
+            row.append(elt("span",{"data-mcel-tree-icon":"","aria-hidden":"true"},native?(directory?"▰":(icons[ext]||"▫")):(directory?"▣":"▤")));
           }
           const label=elt("span",{"data-record-field":"name"},String(item.name||id));
           const button=elt("button",{type:"button","data-select-key":id},
             explorer?String(item.name||id):directory?"Open folder":"Select");
           if(directory){
-            button.addEventListener("click",()=>void execute(tree.intent.id,{[tree.pathParameter]:id}));
-            if(select && parameter){
+            button.addEventListener("click",native?toggleFolder:()=>void execute(tree.intent.id,{[tree.pathParameter]:id}));
+            if(!native && select && parameter){
               const inspect=elt("button",{type:"button","data-mcel-inspect-folder":id,
                 "aria-label":"Inspect folder "+String(item.name||id),title:"Inspect folder"},explorer?"ⓘ":"Inspect folder");
               inspect.addEventListener("click",()=>void inspectObservedFolder(item,path));
@@ -3481,6 +3487,17 @@
           }
         }
       });
+      if(native){
+        if(!layer.querySelector('[role="treeitem"]'))layer.append(elt("p",{role:"status"},"This directory is empty."));
+        holder.replaceChildren(layer);
+        layer.scrollTop=previousScroll;
+        if(previousFocus){
+          const focused=[...layer.querySelectorAll("[data-select-key],[data-mcel-tree-toggle]")]
+            .find(element=>element.getAttribute(previousFocusAttribute)===previousFocus);
+          focused?.focus({preventScroll:true});
+        }
+        return;
+      }
       if(!explorer){holder.replaceChildren(layer);return;}
       // The same authorized directory evidence projects into two semantic
       // owners: navigable hierarchy beneath Locations, and current entries in
@@ -3960,6 +3977,15 @@
     function updateCollection(n,holder) {
       const list=read(ref(n.state));
       if(c.generated || n.rowLayout){updateGeneratedCollection(n,holder,list);return;}
+      const tree=folderTrees.get(n);
+      if(tree?.native){
+        const last=[...receipts].reverse().find(r=>r.intentId===tree.rootListingIntent || r.intentId===tree.intent.id);
+        const failed=last && ["failed","refused-before-attempt"].includes(last.disposition);
+        if(!tree.refreshing)tree.status.textContent=failed?"Directory unavailable: "+(last.reason||last.disposition):"";
+        if(Array.isArray(list) && tree.paths.size){updateFolderTree(n,holder,tree);return;}
+        holder.replaceChildren(elt("p",{role:"status"},failed?"Refresh to retry.":"Loading project files…"));
+        return;
+      }
       holder.replaceChildren();
       if (!Array.isArray(list)) {
         if(folderTrees.has(n))directoryNavigationHost(n)
@@ -3967,7 +3993,6 @@
         const location=navigationRoots.some(nav=>ref(n.state)===nav.entriesState);
         holder.append(elt("p",{role:"status"},location?"Loading directory or waiting for an accessible location…":"No records loaded"));return;
       }
-      const tree=folderTrees.get(n);
       if(tree?.paths.size){updateFolderTree(n,holder,tree);return;}
       const select = n.selectionIntent && c.intents.get(ref(n.selectionIntent));
       for (const item of list) {
@@ -4323,6 +4348,77 @@
       tree.setAttribute("data-mcel-workarea-layout", "");
     }
     const tree=renderRegion(c.rootId);
+    // A document workbench's file collection is a compact, single-owner tree.
+    // Prove the relationship from the authored navigation region, selection
+    // target, document editor and read capabilities; do not infer from app ID.
+    const nativeTrees=[];
+    if(expert && workspacePlan?.documentWorkbench){
+      const navigationIds=workspacePlan.documentWorkbench.navigation;
+      for(const [node,directory] of folderTrees){
+        const host=collectionHosts.get(node);
+        const regionHost=host?.closest("[data-mcel-region]");
+        const selection=c.intents.get(ref(node.selectionIntent));
+        const listing=c.intents.get(directory.rootListingIntent);
+        if(!regionHost || !navigationIds.includes(regionHost.getAttribute("data-mcel-region")) ||
+           directory.rootState || listing?.risk!=="external-read" || directory.intent.risk!=="external-read" ||
+           !selection?.collectionSelection || ![...documentHosts.keys()].some(doc=>
+             ref(doc.path)===ref(selection.collectionSelection.target)))continue;
+        const collectionNode=host.closest("[data-mcel-node]");
+        const refresh=[...regionHost.querySelectorAll("button[data-intent]")]
+          .find(button=>button.getAttribute("data-intent")===listing.id);
+        const directoryForm=[...regionHost.querySelectorAll("form[data-intent]")]
+          .find(form=>form.getAttribute("data-intent")===directory.intent.id)?.closest("[data-mcel-node]");
+        if(!refresh || !directoryForm || collectionNode?.parentElement!==regionHost)continue;
+        const refreshNode=refresh.closest("[data-mcel-node]");
+        if(refreshNode?.parentElement!==regionHost || directoryForm.parentElement!==regionHost)continue;
+        const heading=regionHost.querySelector(":scope > h2");
+        const header=elt("div",{"data-mcel-file-tree-header":""});
+        header.append(elt("span",{},heading?.textContent||"Project files"));
+        if(heading)heading.setAttribute("data-mcel-file-tree-superseded","");
+        directoryForm.setAttribute("data-mcel-file-tree-superseded","");
+        // The native toolbar is the compact presentation of the same authored
+        // read intents. Retain the original nodes, but do not display duplicates.
+        refreshNode.setAttribute("data-mcel-file-tree-superseded","");
+        const refreshButton=elt("button",{type:"button",title:"Refresh project files","aria-label":"Refresh project files"},"↻");
+        const collapse=elt("button",{type:"button",title:"Collapse all","aria-label":"Collapse all"},"−");
+        header.append(refreshButton,collapse);
+        const status=elt("div",{"data-mcel-file-tree-status":"",role:"status"});
+        regionHost.insertBefore(header,collectionNode);
+        regionHost.insertBefore(status,collectionNode);
+        regionHost.setAttribute("data-mcel-native-file-tree","");
+        directory.native=true;directory.status=status;
+        const visibleBranch=path=>{
+          for(let parent=path;parent;parent=parent.includes("/")?parent.slice(0,parent.lastIndexOf("/")):""){
+            if(directory.collapsed.has(parent))return false;
+          }
+          return true;
+        };
+        directory.refresh=async()=>{
+          if(disposed || directory.refreshing)return;
+          directory.refreshing=true;refreshButton.disabled=true;collapse.disabled=true;
+          status.textContent="Loading…";
+          try{
+            const paths=[...directory.paths.keys()].filter(path=>path && visibleBranch(path))
+              .sort((a,b)=>a.split("/").length-b.split("/").length);
+            const result=await execute(directory.rootListingIntent);
+            if(result.disposition!=="completed")throw Error(result.reason||result.disposition);
+            for(const path of paths){
+              if(disposed || !directory.paths.has(path) || !visibleBranch(path))continue;
+              const result=await execute(directory.intent.id,{[directory.pathParameter]:path});
+              if(result.disposition!=="completed")throw Error(result.reason||result.disposition);
+            }
+            status.textContent="";
+          }catch(error){status.textContent="Directory unavailable: "+String(error.message||error);}
+          finally{directory.refreshing=false;refreshButton.disabled=false;collapse.disabled=false;}
+        };
+        refreshButton.addEventListener("click",()=>void directory.refresh());
+        collapse.addEventListener("click",()=>{
+          for(const path of directory.paths.keys())if(path)directory.collapsed.add(path);
+          updateFolderTree(node,host,directory);
+        });
+        nativeTrees.push(directory);
+      }
+    }
     // Identify the read-only navigation chain by IR relationships only.
     for(const [node,directory] of folderTrees){
       if(!directory.rootState)continue;
@@ -4608,6 +4704,7 @@
     // Equivalent read-only startup is safe only with one unambiguous,
     // source-declared navigation chain; all requests pass the same port gates.
     if(navigationRoots.length===1)void execute(navigationRoots[0].loader.id);
+    for(const directory of nativeTrees)void directory.refresh();
     return Object.freeze({execute,
       getTerminalSurface:nodeId=>{const element=disposed?null:terminalHosts.get(c.nodes.get(nodeId))?.getActive();return element?Object.freeze({getState:element.getState,stageCommand:element.stageCommand,focus:element.focus,subscribe:element.subscribe}):null;},
       getTerminalSessions:nodeId=>disposed?null:terminalHosts.get(c.nodes.get(nodeId))?.getSessions?.()||null,

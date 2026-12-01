@@ -47,35 +47,6 @@ def load_status_api_script(body: str) -> str:
     )
 
 
-def test_code_editor_contains_visible_mcel_surface_status_chip() -> None:
-    app = APP_PATH.read_text(encoding="utf-8")
-    style = STYLE_PATH.read_text(encoding="utf-8")
-    applications = APPLICATIONS_HTML.read_text(encoding="utf-8")
-    source = STATUS_SCRIPT.read_text(encoding="utf-8")
-    doc = DOC.read_text(encoding="utf-8")
-
-    assert 'id="code-editor-mcel-surface-status"' in app
-    assert 'data-mcel-surface-status="code-editor"' in app
-    assert 'data-mcel-surface-status-state="pending"' in app
-    assert 'data-mcel-surface-id="code-editor.surface.mcel-status-chip"' in app
-    assert "MCEL Surface" in app
-
-    assert ".code-editor-mcel-surface-status" in style
-    assert 'data-mcel-surface-status-state="pass"' in style
-    assert 'data-mcel-surface-status-state="fail"' in style
-
-    assert "applications/scripts/mcel-code-editor-surface-status.js" in applications
-    assert applications.index("mcel-self-diagnosis.js") < applications.index("mcel-code-editor-surface-status.js")
-
-    assert "mcel-code-editor-surface-status-v1" in source
-    assert "McelCodeEditorSurfaceStatus" in source
-    assert "summarizePathway" in source
-    assert "summarizeReport" in source
-    assert "conformanceFromReport" in source
-    assert "renderStatus" in source
-
-    assert "SemanticSurfaceIR" in doc
-    assert "SharedLayoutGrammar" in doc
 
 
 def test_surface_status_summarizes_passing_pathway() -> None:

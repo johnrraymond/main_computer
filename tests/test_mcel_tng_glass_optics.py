@@ -46,6 +46,18 @@ def test_worker_horizontal_lcd_and_localized_glitter(dpr):
             assert not glitter.is_visible()
             assert glitter.evaluate('e=>e.inert && getComputedStyle(e).pointerEvents==="none"')
             button = chrome.locator('button:visible:enabled').first
+            # Capture the actual texture-generator draw calls before first hover.
+            page.evaluate('''() => {
+              const proto=CanvasRenderingContext2D.prototype, original=proto.fillRect;
+              window.testOilParticles=[];
+              proto.fillRect=function(x,y,w,h){
+                const c=this.canvas;
+                if((c.width===480&&c.height===320)||(c.width===384&&c.height===256))
+                  window.testOilParticles.push({x,y,w,h,color:this.fillStyle,alpha:this.globalAlpha,blur:this.shadowBlur});
+                return original.call(this,x,y,w,h);
+              };
+              window.restoreOilCapture=()=>{proto.fillRect=original;};
+            }''')
             button.hover()
             page.wait_for_selector(LCD)
             lines = glass.locator(LCD)
@@ -74,15 +86,29 @@ def test_worker_horizontal_lcd_and_localized_glitter(dpr):
               const r=e.getBoundingClientRect();
               const g=document.querySelector('[data-mcel-tng-pointer-glow]').getBoundingClientRect();
               const root=document.querySelector('[data-mcel-semantic-chrome="chrome-tng-side-rails"]').getBoundingClientRect();
-              return r.width<=144.01 && r.height<=144.01 && r.bottom>g.bottom &&
+              return r.width<=56.01 && r.height<=56.01 && r.bottom>g.bottom &&
                 r.left>=Math.max(0,root.left)-.01 && r.right<=Math.min(innerWidth,root.right)+.01 &&
                 r.top>=Math.max(0,root.top)-.01 && r.bottom<=Math.min(innerHeight,root.bottom)+.01;
             }''')
             assert glitter.get_attribute('data-mcel-tng-oil-density') == '20'
             assert glitter.locator('[data-mcel-tng-oil-layer]').count() == 17
             assert glitter.evaluate('e=>e.getAnimations({subtree:true}).length') == 33
-            assert glitter.evaluate('e=>getComputedStyle(e).opacity') == '0.4'
-            assert glitter.evaluate('e=>getComputedStyle(e).filter') == 'brightness(1.5)'
+            assert glitter.evaluate('e=>[getComputedStyle(e).opacity,getComputedStyle(e).filter,getComputedStyle(e).mixBlendMode]') == ['1', 'none', 'normal']
+            assert chrome.evaluate('e=>McelSemanticChromePresentationLaw.setOilGlitter(e)') == {
+                'alpha': 1, 'brightness': 1, 'radius': 28, 'density': 20}
+            particles = page.evaluate('''() => {window.restoreOilCapture();return window.testOilParticles;}''')
+            assert len(particles) == 210 + 16 * 148
+            assert all(p['w'] == p['h'] == 2 and p['x'] % 1 == p['y'] % 1 == 0 and p['blur'] == 0 for p in particles)
+            primaries = {'#ff0000', '#00ff00', '#0000ff'}
+            colored = [p for p in particles if p['color'] in primaries]
+            assert .04 <= len(colored) / len(particles) <= .06
+            assert {p['color'] for p in colored} == primaries
+            assert all(p['alpha'] >= .449 for p in colored)
+            assert len({p['alpha'] for p in particles}) > 100
+            assert glitter.evaluate(r'''e=>[...e.children].every(layer=>
+              getComputedStyle(layer).imageRendering==='pixelated' &&
+              layer.getAnimations().flatMap(a=>a.effect.getKeyframes()).every(k=>
+                !k.transform || /^translate3d\(-?\d+px,\s*-?\d+px,\s*0(?:px)?\)$/.test(k.transform)))''')
             # Verify all baked textures decode and contain visible pigment.
             assert glitter.evaluate('''async e=>{
               for(const layer of e.children){

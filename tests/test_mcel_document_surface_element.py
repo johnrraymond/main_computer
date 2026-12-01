@@ -122,15 +122,12 @@ def test_lab_mounts_real_elements_and_rerun_disposes(browser_page):
     assert not set(old_ids) & set(new_ids)
 
 
-def test_legacy_adapter_uses_same_engine_with_existing_ids(browser_page):
+def test_registry_element_uses_shared_engine_without_legacy_controller(browser_page):
     page = browser_page
-    page.set_content((WEB / 'apps/document.html').read_text(encoding='utf-8'))
-    styles(page)
-    page.add_script_tag(content='''window.saves=0; function saveDocumentDraft(){window.saves++;}''')
-    # Production includes execute synchronously within one script.
-    page.add_script_tag(content='\n'.join((WEB / 'scripts' / name).read_text(encoding='utf-8') for name in ('mcel-document-engine.js', 'dom-bindings/document.js', 'document-store.js', 'document-layout.js', 'document-pagination.js', 'document-objects.js')))
-    page.evaluate('''() => {setDocumentEditorHtml('<p>Legacy <strong>document</strong></p>'); documentObjectRuntime.insertParagraphMath('x^2');}''')
-    page.wait_for_timeout(120)
-    assert '<strong>document</strong>' in page.evaluate('getDocumentEditorHtml()')
-    assert 'data-latex="x^2"' in page.evaluate('getDocumentEditorHtml()')
-    assert page.locator('#document-editor').count() == 1
+    mount_two(page)
+    before=page.evaluate('b.getState()')
+    assert page.evaluate("a.insertMath('x^2','paragraph')")
+    assert 'data-latex="x^2"' in page.evaluate('a.getState().html')
+    assert '<strong>world</strong>' in page.evaluate('a.getState().html')
+    assert page.evaluate('b.getState()')==before
+    assert page.locator('#document-editor').count()==0

@@ -1,7 +1,5 @@
     <!-- @include applications/scripts/dom-bindings/surface.js -->
     <!-- @include applications/scripts/dom-bindings/astrometric.js -->
-    <!-- @include applications/scripts/dom-bindings/document.js -->
-    <!-- @include applications/scripts/dom-bindings/onlyoffice.js -->
     <!-- @include applications/scripts/dom-bindings/task-manager.js -->
     <!-- @include applications/scripts/dom-bindings/conductor.js -->
     <!-- @include applications/scripts/dom-bindings/chat-console.js -->
@@ -12,13 +10,9 @@
     <!-- @include applications/scripts/dom-bindings/game-editor.js -->
     <!-- @include applications/scripts/dom-bindings/websites.js -->
     <!-- @include applications/scripts/dom-bindings/mcel-lab.js -->
-    <!-- @include applications/scripts/dom-bindings/worker.js -->
     <!-- @include applications/scripts/dom-bindings/wallet.js -->
-    <!-- @include applications/scripts/dom-bindings/aider.js -->
     <!-- @include applications/scripts/dom-bindings/navigation.js -->
     <!-- @include applications/scripts/dom-bindings/runtime-state.js -->
-    <!-- @include applications/scripts/dom-bindings/document-spreadsheet-state.js -->
     <!-- @include applications/scripts/dom-bindings/file-explorer-state.js -->
-    <!-- @include applications/scripts/dom-bindings/aider-state.js -->
     <!-- @include applications/scripts/dom-bindings/game-editor-state.js -->
     <!-- @include applications/scripts/dom-bindings/git-task-state.js -->

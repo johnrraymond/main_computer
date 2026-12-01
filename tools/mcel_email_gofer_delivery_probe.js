@@ -16,10 +16,21 @@ function template(raw, values) {
   if(/[{}]/.test(s)) throw Error('INVALID_TEMPLATE');
   return target(s);
 }
-function validToken(t) {
-  if(typeof t!=='string' || t.length>32768 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(t)) return false;
-  try {return JSON.parse(Buffer.from(t.split('.')[1],'base64url')).exp>Date.now()/1000+5;}catch{return false;}
+// Local syntax/expiry screening only; this does not validate a signature or
+// establish provider acceptance. Report no claims other than time remaining.
+function tokenStatus(t, now=Date.now()/1000) {
+  if(typeof t!=='string'||!t)return {valid:false,reason:'MISSING'};
+  if(t.length>32768)return {valid:false,reason:'SIZE_LIMIT'};
+  if(!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(t))return {valid:false,reason:'JWT_FORMAT'};
+  let claims;try{claims=JSON.parse(Buffer.from(t.split('.')[1],'base64url'));}catch{return {valid:false,reason:'JWT_PAYLOAD'};}
+  if(!Number.isFinite(claims?.exp))return {valid:false,reason:'JWT_EXP_INVALID'};
+  const seconds_remaining=Math.floor(claims.exp-now);
+  if(claims.exp<=now)return {valid:false,reason:'EXPIRED',seconds_remaining};
+  if(claims.exp<=now+5)return {valid:false,reason:'EXPIRY_MARGIN',seconds_remaining};
+  return {valid:true,reason:'OK',seconds_remaining};
 }
+function validToken(t) {return tokenStatus(t).valid;}
+function readCredential(dir,name){try{return fs.readFileSync(dir+name,'utf8').trim();}catch{return undefined;}}
 function mimeMatch(raw, expected) {
   const h=raw.subarray(0,65536).toString('utf8').split(/\r?\n\r?\n/,1)[0].replace(/\r?\n[ \t]+/g,' ');
   const ids=[...h.matchAll(/^message-id:\s*([^\r\n]+)$/gim)];
@@ -33,17 +44,20 @@ async function bounded(resp) {
   finally {await r.cancel().catch(()=>{});}
   return Buffer.concat(chunks);
 }
-async function probe(input, fetcher=fetch) {
+async function probe(input, fetcher=fetch, readToken=readCredential) {
   const result={};
   let token=input.token;
   if(input.slot){
     if(!/^[a-f0-9]{64}$/.test(input.slot))return {error:'INVALID_SLOT'};
     const dir='/data/mc-atomic-auth/'+input.slot+'/';
-    try{token=fs.readFileSync(dir+'capability.jwt','utf8').trim();}catch{}
-    if(validToken(token))result.auth_source='cached-capability';
+    token=readToken(dir,'capability.jwt');
+    const session=readToken(dir,'session.jwt');
+    const now=Date.now()/1000;
+    result.token_gate={container_unix_seconds:now,capability:tokenStatus(token,now),session:tokenStatus(session,now)};
+    if(result.token_gate.capability.valid)result.auth_source='cached-capability';
     else {
-      let session;try{session=fs.readFileSync(dir+'session.jwt','utf8').trim();}catch{return {error:'SESSION_UNAVAILABLE'};}
-      if(!validToken(session))return {error:'SESSION_EXPIRED_OR_INVALID'};
+      if(!session)return {...result,error:'SESSION_UNAVAILABLE'};
+      if(!result.token_gate.session.valid)return {...result,error:'SESSION_EXPIRED_OR_INVALID'};
       try {
         const resp=await fetcher('https://auth.atomicmail.ai/api/v1/capability',{method:'POST',headers:{Authorization:'Bearer '+session},redirect:'manual',signal:AbortSignal.timeout(12000)});
         result.mint={http:resp.status};
@@ -52,10 +66,10 @@ async function probe(input, fetcher=fetch) {
         token=/^Bearer (.+)$/i.exec(header)?.[1];
         if(!resp.ok||!validToken(token))return {...result,error:'MINT_FAILED'};
         result.auth_source='session-minted';
-      }catch(e){return {error:e.name==='TimeoutError'?'MINT_TIMEOUT':'MINT_TRANSPORT_FAILED'};}
+      }catch(e){return {...result,error:e.name==='TimeoutError'?'MINT_TIMEOUT':'MINT_TRANSPORT_FAILED'};}
     }
   }
-  if(!validToken(token))return {error:'TOKEN_EXPIRED_OR_INVALID'};
+  if(!validToken(token))return {...result,error:'TOKEN_EXPIRED_OR_INVALID'};
   async function call(url, body) {
     let resp;const start=Date.now();
     try {resp=await fetcher(target(url),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,redirect:'manual',signal:AbortSignal.timeout(12000)});
@@ -94,8 +108,21 @@ async function probe(input, fetcher=fetch) {
   const q=json(query)?.methodResponses?.find(x=>x[0]==='Email/query'&&x[2]==='q')?.[1];
   if(q?.accountId!==aid||!Array.isArray(q.ids)||q.ids.some(x=>typeof x!=='string'))return {...result,error:'EMAIL_QUERY_UNVERIFIED'};
   result.query_count=q.ids.length;result.query_truncated=Number.isInteger(q.total)?q.total>q.ids.length:q.ids.length>=100;
-  if(!q.ids.length){result.exact_matches=0;result.roles={};return result;}
-  const get=await call(api,{using:[CORE,MAIL],methodCalls:[['Email/get',{accountId:aid,ids:q.ids,properties:['id','subject','from','to','mailboxIds','messageId']},'g']]});
+  const folderWitness=input.folderWitness===true;
+  if(folderWitness&&(typeof input.expectedMessageId!=='string'||!input.expectedMessageId||input.expectedMessageId.length>998||Object.hasOwn(input,'expectedRemoteId')&&(typeof input.expectedRemoteId!=='string'||!input.expectedRemoteId||input.expectedRemoteId.length>1000)))return {...result,error:'INVALID_FOLDER_WITNESS'};
+  if(!q.ids.length){
+    result.exact_matches=0;result.roles={};
+    if(folderWitness&&input.expectedRemoteId&&!result.query_truncated){
+      const direct=await call(api,{using:[CORE,MAIL],methodCalls:[['Email/get',{accountId:aid,ids:[input.expectedRemoteId],properties:['id','messageId']},'d']]});
+      const rows=json(direct)?.methodResponses?.find(x=>x[0]==='Email/get'&&x[2]==='d')?.[1];
+      if(rows?.accountId!==aid||!Array.isArray(rows.list)||!Array.isArray(rows.notFound))return {...result,error:'FOLDER_DELETE_WITNESS_UNVERIFIED'};
+      result.deleted=rows.list.length===0&&rows.notFound.length===1&&rows.notFound[0]===input.expectedRemoteId;
+    }
+    return result;
+  }
+  const flagWitness=Object.hasOwn(input,'expectedMessageId')&&!folderWitness;
+  if(flagWitness && (typeof input.expectedMessageId!=='string'||!input.expectedMessageId||input.expectedMessageId.length>998))return {...result,error:'INVALID_MESSAGE_ID_WITNESS'};
+  const get=await call(api,{using:[CORE,MAIL],methodCalls:[['Email/get',{accountId:aid,ids:q.ids,properties:['id','subject','from','to','mailboxIds','messageId',...(flagWitness?['keywords']:[])]},'g']]});
   result.email_get=get.info;
   const rows=json(get)?.methodResponses?.find(x=>x[0]==='Email/get'&&x[2]==='g')?.[1];
   if(rows?.accountId!==aid||!Array.isArray(rows.list)||rows.list.length!==q.ids.length||new Set(rows.list.map(x=>x.id)).size!==q.ids.length||rows.list.some(x=>!q.ids.includes(x.id)))return {...result,error:'EMAIL_GET_UNVERIFIED'};
@@ -103,6 +130,21 @@ async function probe(input, fetcher=fetch) {
   const matches=rows.list.filter(x=>x.subject===input.subject&&addr(x.from,input.sender)&&addr(x.to,input.recipient));
   result.exact_matches=matches.length;result.roles={};
   for(const row of matches){for(const [id,present] of Object.entries(row.mailboxIds||{})){if(present===true){const role=roles[id]||'other';result.roles[role]=(result.roles[role]||0)+1;}}}
+  if(folderWitness){
+    const normalize=x=>String(x).trim().replace(/^<|>$/g,'');
+    const row=matches.length===1?matches[0]:null;
+    if(result.query_truncated||!row||!Array.isArray(row.messageId)||row.messageId.length!==1||normalize(row.messageId[0])!==normalize(input.expectedMessageId)||!row.mailboxIds||typeof row.mailboxIds!=='object'||Array.isArray(row.mailboxIds)||Object.values(row.mailboxIds).some(v=>v!==true)||input.expectedRemoteId&&row.id!==input.expectedRemoteId)return {...result,error:'FOLDER_MESSAGE_BINDING_UNVERIFIED'};
+    // Opaque provider ID is returned only for this explicitly requested witness,
+    // consumed in memory by the acceptance harness, never included in reports.
+    result.remote_id=row.id;result.deleted=false;
+  }
+  if(flagWitness){
+    const normalize=x=>String(x).trim().replace(/^<|>$/g,'');
+    const row=matches.length===1?matches[0]:null;
+    if(result.query_truncated||!row||!Array.isArray(row.messageId)||row.messageId.length!==1||normalize(row.messageId[0])!==normalize(input.expectedMessageId)||result.roles.inbox!==1)return {...result,error:'FLAG_MESSAGE_BINDING_UNVERIFIED'};
+    if(!row.keywords||typeof row.keywords!=='object'||Array.isArray(row.keywords)||Object.values(row.keywords).some(v=>v!==true))return {...result,error:'FLAG_KEYWORDS_UNVERIFIED'};
+    result.seen=row.keywords['$seen']===true;
+  }
   return result;
 }
-module.exports={probe};
+module.exports={probe,tokenStatus};

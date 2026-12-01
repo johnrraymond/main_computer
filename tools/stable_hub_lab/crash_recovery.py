@@ -6,6 +6,7 @@ running smoke Hubs, deployed networks, or on-chain credits.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import queue
@@ -24,7 +25,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from main_computer.stable_hub_topology import load_stable_hub_topology
 from main_computer.hub_credit_indexer import wallet_account_id
 from main_computer.stable_hub_worker_sessions import (
-    StableHubPayoutLedgerDirectory, stable_worker_session_store_from_topology,
+    StableHubPayoutLedgerDirectory, StableHubWorkerSessionError, stable_worker_session_store_from_topology,
 )
 from tools.stable_hub_lab.run_lab import (
     _new_user_slug, _post_json_url, _ws_connect,
@@ -110,7 +111,107 @@ def _market_and_work(capability: str) -> tuple[dict[str, Any], dict[str, Any]]:
     )
 
 
-def run_isolated_process_death(*, topology_path: Path, out: Path, timeout: float = 110) -> dict[str, Any]:
+DURABILITY_CHECKS = ('concurrent_reservations', 'released_hold_cannot_charge',
+                     'ambiguous_record_fails_closed', 'committed_restart_persistence', 'no_orphan_holds')
+
+
+def _durability(topology, store, ledger, wallet, captain_key, released, restart_entry):
+    """Real FDB ledger operations in the crash lab's disposable namespace.
+
+    The recovered request is not repeated. A new synthetic reservation is used
+    to prove a committed charge/earning across an actual Hub process restart.
+    """
+    def require(ok, reason):
+        if not ok:
+            raise RuntimeError(reason)
+
+    def refused(fn, reason):
+        try:
+            fn()
+        except StableHubWorkerSessionError as exc:
+            require(str(exc) == reason, 'unexpected ledger refusal: ' + str(exc))
+        else:
+            raise RuntimeError('missing ledger refusal: ' + reason)
+
+    entry, peer = topology.hubs[:2]
+    account = wallet_account_id(wallet)
+    second = StableHubPayoutLedgerDirectory(topology=topology, hub_id=peer.hub_id,
+                store=stable_worker_session_store_from_topology(topology, repo_root=ROOT))
+    # A late result cannot convert the already recovered hold into a charge.
+    late_args = dict(hold_id=released['hold_id'], session_id=released['session_id'],
+                     request_id=released['request_id'], worker_id=released['worker_id'])
+    before = _payout(store)
+    refused(lambda: ledger.charge_hold(**late_args, result={'echo':'late'}),
+            'request_hold_missing_or_mismatched')
+    require(_payout(store) == before, 'late charge modified the recovered ledger')
+    price = {'amount':'0.75','unit':'credit'}
+    barrier = threading.Barrier(2, timeout=15)
+    def reserve(directory, label):
+        barrier.wait()
+        try:
+            return directory.create_hold(account_id=account, wallet_address=wallet,
+                    request_id='req_fa02_'+label, session_id='sess_fa02_'+label,
+                    run_id='run_fa02_'+label, worker_id='fa02-worker',
+                    selected_price=price, requester_max_price=price, partition='ring-2')
+        except StableHubWorkerSessionError as exc:
+            require(str(exc) == 'requester_funds_unavailable', 'unexpected concurrent reservation error')
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.submit(reserve, ledger, 'a'), pool.submit(reserve, second, 'b')
+        outcomes = [a.result(), b.result()]
+    winners = [row for row in outcomes if row is not None]
+    require(len(winners)==1, 'concurrent FDB reservations did not produce exactly one winner')
+    held = winners[0]
+    def money(row):
+        return tuple(int(row[k]) for k in ('available_credit_wei','held_credit_wei','spent_credit_wei'))
+    require(money(ledger.get_account(account)) == (250000000000000000,750000000000000000,0),
+            'concurrent reservation accounting mismatch')
+    args = dict(hold_id=held['hold_id'], session_id=held['session_id'], request_id=held['request_id'],
+                worker_id=held['worker_id'], result={'echo':'committed'})
+    first = second.charge_hold(**args)
+    replay = ledger.charge_hold(**args)
+    require(first['idempotent'] is False and replay['idempotent'] is True and
+            first['charge']==replay['charge'] and first['worker_earning']==replay['worker_earning'],
+            'committed charge replay mismatch')
+    expected = _payout(store)
+    require(len(expected['charges'])==len(expected['worker_earnings'])==1 and
+            all(h['status'] in ('charged','released') for h in expected['holds']), 'unexpected committed ledger')
+    # Exercise an ambiguous charge/earning pair in the same real database;
+    # restore precisely our disposable record even on an assertion failure.
+    earning = first['worker_earning']; eid = earning['earning_id']
+    def set_earning(value):
+        def update():
+            data = store.load()
+            if value is None:
+                del data['worker_earnings'][eid]
+            else:
+                data['worker_earnings'][eid] = value
+            store.save(data)
+        store.atomic(update)
+    set_earning(None)
+    try:
+        ambiguous = _payout(store)
+        account_before = ledger.get_account(account)
+        refused(lambda: second.charge_hold(**args), 'request_charge_earning_inconsistent')
+        require(_payout(store)==ambiguous and ledger.get_account(account)==account_before,
+                'ambiguous retry modified accounting')
+    finally:
+        set_earning(earning)
+    require(_payout(store)==expected, 'ambiguous record restoration mismatch')
+    # Restart the entry process, then inspect both its authenticated account
+    # endpoint and a fresh FDB store object, not a cached in-process result.
+    restart = restart_entry()
+    fresh = stable_worker_session_store_from_topology(topology, repo_root=ROOT)
+    require(_payout(fresh)==expected, 'committed FDB records did not survive restart')
+    require(money(_balance(entry.hub_url,wallet,captain_key)) == (250000000000000000,0,750000000000000000),
+            'restarted Hub balance mismatch')
+    require(all(h['status'] in ('charged','released') for h in _payout(fresh)['holds']), 'orphan hold remains')
+    return {**dict.fromkeys(DURABILITY_CHECKS,True), 'restart':restart,
+            'charge_id':first['charge']['charge_id'], 'earning_id':eid,
+            'committed_credit_wei':'750000000000000000'}
+
+
+def run_isolated_process_death(*, topology_path: Path, out: Path, timeout: float = 110, durability: bool = False) -> dict[str, Any]:
     base = json.loads(topology_path.read_text(encoding='utf-8'))
     if (base.get('network', {}).get('network_key') != 'dev'
             or base.get('network', {}).get('network_kind') != 'smoke'
@@ -122,6 +223,10 @@ def run_isolated_process_death(*, topology_path: Path, out: Path, timeout: float
     cluster_file = (ROOT / str(base['storage']['cluster_file'])).resolve()
     if not cluster_file.is_file():
         raise FileNotFoundError(f'local FDB cluster file missing: {cluster_file}')
+    # Reject even a smoke topology whose FDB coordinator is remote.
+    endpoints = cluster_file.read_text(encoding='utf-8').strip().split('@')[-1].split(',')
+    if not endpoints or any(not endpoint.startswith(('127.0.0.1:', '[::1]:', 'localhost:')) for endpoint in endpoints):
+        raise ValueError('refusing nonlocal FoundationDB coordinator')
     run_id = secrets.token_hex(8)
     out = out / run_id
     out.mkdir(parents=True, exist_ok=False)
@@ -283,12 +388,43 @@ def run_isolated_process_death(*, topology_path: Path, out: Path, timeout: float
                     if (status_code != 409 or session.get('status') != 'failed'
                             or session.get('session_id') != session_id):
                         raise RuntimeError(f'hold released without session failing: {session}')
-                    evidence['ok'] = True
                     evidence['proof'] = {
                         'owner_process_killed': True, 'survivor_released_exactly_one_hold': True,
                         'accepted_session_failed': True, 'no_charge_or_worker_earning': True,
                         'captain_balance_restored': True,
                     }
+                    if durability:
+                        def restart_entry():
+                            old = processes[0]
+                            _stop_child(old)
+                            if old.poll() is None:
+                                raise RuntimeError('entry process did not stop')
+                            new = subprocess.Popen([sys.executable, '-u', '-m', 'main_computer.stable_hub',
+                                '--topology', str(temporary_topology), '--hub-id', entry.hub_id],
+                                cwd=ROOT, env=env, stdout=logs[0], stderr=subprocess.STDOUT)
+                            processes[0] = new
+                            until = time.monotonic()+35
+                            while time.monotonic()<until:
+                                if new.poll() is not None:
+                                    raise RuntimeError('restarted entry Hub exited')
+                                try:
+                                    _balance(entry.hub_url, wallet, captain_key)
+                                    break
+                                except (OSError, RuntimeError, ValueError):
+                                    time.sleep(1)
+                            else:
+                                raise RuntimeError('restarted entry Hub not ready')
+                            if old.pid==new.pid:
+                                raise RuntimeError('entry PID did not change')
+                            return {'old_pid':old.pid,'new_pid':new.pid}
+                        try:
+                            evidence['durability'] = _durability(topology,store,ledger,wallet,captain_key,
+                                                                  related_holds[0],restart_entry)
+                        except Exception as exc:
+                            evidence['durability_error'] = {'error_class':type(exc).__name__}
+                            if isinstance(exc, RuntimeError):
+                                evidence['durability_error']['reason'] = str(exc)
+                    evidence['ok'] = True
                     return evidence
             except (OSError, TimeoutError):
                 pass
@@ -305,6 +441,9 @@ def run_isolated_process_death(*, topology_path: Path, out: Path, timeout: float
         # interrupted by a caught error. Never add this directory to a patch.
         for name in ('worker-private.json', 'captain-private.json'):
             (out / name).unlink(missing_ok=True)
+        evidence['cleanup_verified'] = all(proc.poll() is not None for proc in processes) and all(not (out / name).exists() for name in ('worker-private.json','captain-private.json'))
+        if not evidence['cleanup_verified']:
+            evidence['ok'] = False
         (out / 'report.json').write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')
 
 

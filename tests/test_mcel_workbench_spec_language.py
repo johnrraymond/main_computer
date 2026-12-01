@@ -292,8 +292,8 @@ def test_mwsl_workbench_contract_stays_hidden_from_product_apps() -> None:
     app_layout_css = (WEB_APP / "styles" / "app-layout.css").read_text(encoding="utf-8")
     app_files = [
         WEB_APP / "apps" / "git-tools.html",
-        WEB_APP / "apps" / "code-editor.html",
-        WEB_APP / "apps" / "document.html",
+        PROJECT_ROOT / "mcel_apps" / "code-editor" / "application.html",
+        PROJECT_ROOT / "mcel_apps" / "document" / "application.html",
         WEB_APP / "apps" / "mcel-lab.html",
     ]
 
@@ -305,10 +305,8 @@ def test_mwsl_workbench_contract_stays_hidden_from_product_apps() -> None:
         assert "MWSL workbench contract" not in source
         assert "data-mwsl-slot" not in source
 
-    document = (WEB_APP / "apps" / "document.html").read_text(encoding="utf-8")
-    assert "document-toolbar" in document
-    assert "document-canvas" in document
-    assert "document-ai-pane" in document
-    assert 'data-mcel-workbench="document-editor"' in document
-    assert 'data-mcel-layout-zone="navigation"' in document
-    assert 'data-mcel-layout-zone="companion"' in document
+    document = (PROJECT_ROOT / "mcel_apps" / "document" / "application.html").read_text(encoding="utf-8")
+    assert 'data-mcel-id="document"' in document
+    assert 'data-mcel-content-kind="document"' in document
+    assert 'data-mcel-id="library" data-mcel-purpose="navigation"' in document
+    assert 'data-mcel-id="companion" data-mcel-purpose="inspection"' in document

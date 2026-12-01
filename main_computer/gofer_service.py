@@ -16,12 +16,13 @@ import subprocess
 import threading
 import time
 from contextlib import contextmanager
+from copy import copy
 from email.utils import parsedate_to_datetime
 from email.parser import BytesParser
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 from urllib.request import (Request, build_opener, HTTPRedirectHandler,
                             HTTPCookieProcessor, ProxyHandler)
 
@@ -527,7 +528,13 @@ class Client:
             return rows, bool(data.get('truncated') or data['total'] != len(rows))
         if query or folder == 'all':
             params = {'scope':'account' if account else 'all'}
-            if query: params['q'] = query
+            # Gofer's pinned search handler parses read/unread as explicit
+            # filter parameters, independently of the free-text query.
+            flag_filter = {'is:read': 'read', 'is:unread': 'unread'}.get(query.strip().lower())
+            if flag_filter:
+                params[flag_filter] = '1'
+            elif query:
+                params['q'] = query
             if account: params['scope_account_id'] = account
             data = self.obj('/mail/search/ids?'+urlencode(params))
         else:
@@ -711,6 +718,84 @@ def authenticated(root, record, path):
             _replace_private(path, json.dumps(record).encode())
         _save_auth(cooldown, {})
         return c
+
+
+
+_PRIVATE_SECURITY_PAGE = '/settings/security'
+_PRIVATE_TARGET_FORM = '/settings/security/mail/private-target'
+
+
+def _revoke_administrative_session(client, record):
+    """Sign out only this session and verify its pre-logout cookie cannot replay."""
+    try:
+        if not client.session_status():
+            return
+        client.page(_PRIVATE_SECURITY_PAGE)
+        if '/auth/logout' not in client.forms.forms:
+            raise GoferError('GOFER_ADMIN_LOGOUT_UNAVAILABLE')
+        witness = Client(record)
+        for cookie in client.jar:
+            witness.jar.set_cookie(copy(cookie))
+        try:
+            if not witness.session_status():
+                raise GoferError('GOFER_ADMIN_LOGOUT_WITNESS_UNAVAILABLE')
+            # The witness retains the last known-valid cookie, independent of
+            # the logout response clearing the initiating client's cookie jar.
+            code, headers, _ = client.call('/auth/logout', 'POST', form={},
+                                            page=_PRIVATE_SECURITY_PAGE)
+            check_rate(code, headers)
+            if code not in (200, 204, 302, 303) or witness.session_status():
+                raise GoferError('GOFER_ADMIN_LOGOUT_UNVERIFIED')
+        finally:
+            witness.jar.clear()
+    finally:
+        client.jar.clear()
+        client.forms = Forms(b'')
+
+
+@contextmanager
+def fresh_private_target_admin(root):
+    """Separate fresh owner authentication for native private-target management.
+
+    Never load or persist the ordinary owner cookie jar. No setup, factor
+    enrollment, or guessed step-up POST. The caller must separately authorize
+    each exact target and verify any writes; this context grants no exception.
+    """
+    path, record = state(root)
+    c = None
+    authenticated_here = False
+    try:
+        with prof.measured_lock(_LOCK, 'gofer.auth_process_lock'), _auth_lock(path):
+            record = _load_json(path)
+            if record.get('initialized') is not True:
+                raise GoferError('GOFER_ADMIN_OWNER_NOT_INITIALIZED')
+            inspect(record, require_running=True)
+            ordinary_cooldown = _auth_state(path.with_name('owner-auth.json'))
+            admin_path = path.with_name('owner-admin-auth.json')
+            prior = _auth_state(admin_path)
+            if time.time() < max(ordinary_cooldown.get('until', 0), prior.get('until', 0)):
+                raise GoferError('GOFER_AUTH_COOLDOWN')
+            failures = min(int(prior.get('failures', 0))+1, 5)
+            delay = min(900, 60 * 2**(failures-1))
+            _save_auth(admin_path, {'until':time.time()+delay, 'failures':failures})
+            c = Client(record)
+            try:
+                c.authenticate(record)
+            except GoferRateLimited as exc:
+                _save_auth(admin_path, {'until':time.time()+max(delay, exc.delay), 'failures':failures})
+                raise
+            authenticated_here = True
+            _save_auth(admin_path, {})
+        c.page(_PRIVATE_SECURITY_PAGE)
+        if _PRIVATE_TARGET_FORM not in c.forms.forms:
+            raise GoferError('GOFER_ADMIN_PRIVATE_TARGET_UNAVAILABLE')
+        yield c
+    finally:
+        if c is not None:
+            if authenticated_here or len(c.jar):
+                _revoke_administrative_session(c, record)
+            else:
+                c.jar.clear()
 
 
 def _lifecycle_lock(root):
@@ -920,16 +1005,147 @@ def stage_compose_attachments(client, rows):
     return fields
 
 
+def mark_message_read(c, mid, account):
+    """Set the desired read state using the existing local flag pathway.
+
+    Native read is a toggle. Require a positive, unambiguous account-scoped
+    state witness under the same MCEL write lock before issuing it. Never
+    retry a toggle after an uncertain response. Other Gofer clients and its
+    provider worker do not share the MCEL lock.
+    """
+    mid = message_id(mid)
+    if not isinstance(account, str) or not account or len(account) > 150:
+        raise ValueError('INVALID_FLAG_ACCOUNT')
+    c.page('/')  # Obtain the same native mutation context as manual flags.
+    states = []
+    for query in ('is:read', 'is:unread'):
+        rows, total, truncated = c.ids('all', query, account)
+        if truncated or total != len(rows) or any(str(r['account']) != account for r in rows):
+            raise GoferError('GOFER_READ_FLAG_STATE_UNVERIFIED')
+        states.append(any(str(r['id']) == mid for r in rows))
+    seen, unseen = states
+    if seen == unseen:
+        raise GoferError('GOFER_READ_FLAG_STATE_UNVERIFIED')
+    if seen:
+        return {'ok':True,'state':'already_read'}
+    code, _, _ = c.post('/api/messages/'+mid+'/read', {})
+    if not 200 <= code < 300:
+        raise GoferError('GOFER_FLAG_REFUSED')
+    return {'ok':True,'state':'requested'}
+
+
+# Only concrete, account-bound roles exposed by MCEL. Never use a unified
+# alias, virtual Starred/All Mail folder or another account as a write target.
+MUTABLE_ROLES = {'inbox', 'sent', 'drafts', 'spam', 'trash'}
+
+
+class MutationFolders(HTMLParser):
+    def __init__(self, raw, account):
+        super().__init__(convert_charrefs=True)
+        self.account = account
+        self.roles = {}
+        self.concrete = set()
+        self.feed(raw.decode('utf-8', errors='strict'))
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag != 'a' or a.get('data-mail-drop-account') != self.account:
+            return
+        fid = a.get('data-mail-drop-folder', '')
+        role = (a.get('data-folder-role') or '').lower()
+        if not fid or role in ('starred', 'all', 'unified'):
+            return
+        if len(fid) > 500 or any(ord(ch) < 32 for ch in fid):
+            raise GoferError('GOFER_FOLDER_ID_INVALID')
+        self.concrete.add(fid)
+        role = 'spam' if role == 'junk' else role
+        if role in MUTABLE_ROLES:
+            self.roles.setdefault(role, set()).add(fid)
+
+    def resolve(self, role):
+        ids = self.roles.get(role, set())
+        if len(ids) != 1:
+            raise GoferError('GOFER_FOLDER_ROLE_UNVERIFIED')
+        fid = next(iter(ids))
+        if any(fid in v for k,v in self.roles.items() if k != role):
+            raise GoferError('GOFER_FOLDER_ROLE_AMBIGUOUS')
+        return fid
+
+
+def native_folder_members(c, fid, account):
+    data = c.obj('/mail/folder/'+quote(fid, safe='')+'/ids')
+    if (not isinstance(data,dict) or not isinstance(data.get('ids'),list)
+            or type(data.get('total')) is not int or data.get('truncated')
+            or data['total'] != len(data['ids'])):
+        raise GoferError('GOFER_FOLDER_MEMBERSHIP_UNVERIFIED')
+    ids = set()
+    for row in data['ids']:
+        if not isinstance(row,dict) or row.get('account') != account:
+            raise GoferError('GOFER_FOLDER_ACCOUNT_MISMATCH')
+        mid = message_id(row.get('id',''))
+        if mid in ids: raise GoferError('GOFER_FOLDER_MEMBERSHIP_UNVERIFIED')
+        ids.add(mid)
+    return ids
+
+
+def folder_mutation(c, payload):
+    mid = message_id(payload.get('id',''))
+    account, source, kind = (payload.get(k) for k in ('account','source','kind'))
+    target, confirmation = payload.get('target',''), payload.get('confirmation','')
+    if (not isinstance(account,str) or not account or len(account)>150
+            or not isinstance(source,str) or source not in MUTABLE_ROLES
+            or kind not in ('move','trash','restore','permanent-delete')):
+        raise ValueError('INVALID_FOLDER_MUTATION')
+    if kind == 'move':
+        if source == 'trash' or target not in MUTABLE_ROLES-{'trash'} or source == target or confirmation:
+            raise ValueError('INVALID_MOVE_DESTINATION')
+    elif kind == 'trash':
+        if source == 'trash' or target or confirmation: raise ValueError('INVALID_TRASH_SOURCE')
+        target = 'trash'
+    elif kind == 'restore':
+        if source != 'trash' or target or confirmation: raise ValueError('INVALID_RESTORE_SOURCE')
+        target = 'inbox'
+    else:
+        if source != 'trash' or target or confirmation != 'DELETE':
+            raise ValueError('PERMANENT_DELETE_CONFIRMATION_REQUIRED')
+    if account not in c.sending_accounts():
+        raise GoferError('GOFER_FOLDER_ACCOUNT_UNVERIFIED')
+    c.ungroup()
+    code, _, raw = c.call('/')
+    if code != 200: raise GoferError('GOFER_FOLDER_INVENTORY_UNAVAILABLE')
+    inventory = MutationFolders(raw,account)
+    src = inventory.resolve(source)
+    if mid not in native_folder_members(c,src,account):
+        raise GoferError('GOFER_FOLDER_SOURCE_MEMBERSHIP_MISSING')
+    if kind == 'permanent-delete':
+        # Refuse if another observed concrete folder holds this same message.
+        # A trash action can never fall through to this destructive route.
+        for fid in inventory.concrete-{src}:
+            if mid in native_folder_members(c,fid,account):
+                raise GoferError('GOFER_PERMANENT_DELETE_MULTIPLE_FOLDERS')
+        c.page('/')
+        code,_,_ = c.call('/api/messages/'+mid+'?'+urlencode({'folder_id':src,'permanent':'1'}),'DELETE')
+    else:
+        dst = inventory.resolve(target)
+        if src == dst: raise GoferError('GOFER_FOLDER_ROLE_AMBIGUOUS')
+        c.page('/')
+        code,_,_ = c.call('/api/messages/move','POST',json_data={'targets':[{'id':mid,'thread':False}], 'folder_id':dst, 'source_folder_id':src})
+    if not 200<=code<300: raise GoferError('GOFER_FOLDER_MUTATION_REFUSED')
+    # Native acknowledgement is not proof of remote persistence. Never retry
+    # an ambiguous write; subsequent local/remote reads witness the outcome.
+    return {'ok':True,'state':'requested'}
+
+
 def operation(root, payload, *, mailbox_only=False, local_only=False):
     action = payload.get('action')
-    if action not in {'status','list','detail','attachment','sync','flag','send','enroll'}:
+    if action not in {'status','list','detail','attachment','sync','flag','send','enroll','folder-mutation'}:
         raise ValueError('INVALID_EMAIL_ACTION')
     path, record = state(root)
     inspect(record,require_running=True)
     # Authentication retains its private cross-process lock. Read operations
     # use independent clients; only consequential mutations serialize.
     from contextlib import nullcontext
-    with (_WRITE_LOCK if action in {'enroll','sync','flag','send'} else nullcontext()):
+    with (_WRITE_LOCK if action in {'enroll','sync','flag','send','folder-mutation'} else nullcontext()):
         c = authenticated(root,record,path)
         if action == 'status':
             return {'ok':True,'engine':'Gofer','senders':c.sending_accounts()}
@@ -983,8 +1199,14 @@ def operation(root, payload, *, mailbox_only=False, local_only=False):
                     'reply_to':str(msg.get('Reply-To') or msg.get('From',''))[:500],
                     'message_id':str(msg.get('Message-ID',''))[:500], 'body':body_text(msg)[:250000],
                     'files':[{'index':i,'name':str(p.get_filename() or 'attachment')[:200]} for i,p in enumerate(parts)]}
+        if action == 'folder-mutation':
+            if not local_only: raise GoferError('EMAIL_FOLDER_MUTATION_REQUIRES_GOFER_LOCAL_STORE')
+            return folder_mutation(c,payload)
         if action == 'flag':
             kind=payload.get('kind')
+            if kind == 'mark-read':
+                if not local_only: raise GoferError('EMAIL_MARK_READ_REQUIRES_GOFER_LOCAL_STORE')
+                return mark_message_read(c, payload.get('id',''), payload.get('account',''))
             if kind not in ('read','star'): raise ValueError('INVALID_FLAG')
             c.page('/')
             code,_,_=c.post('/api/messages/'+message_id(payload.get('id',''))+'/'+kind,{})

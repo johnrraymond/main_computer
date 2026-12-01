@@ -345,9 +345,9 @@ def test_removal_and_rework_annotations_require_dependency_checks() -> None:
 
 def test_phase_one_contracts_do_not_add_visible_spec_cards_to_product_apps() -> None:
     product_apps = [
-        WEB_APP / "apps" / "document.html",
+        ROOT / "mcel_apps" / "document" / "application.html",
         WEB_APP / "apps" / "git-tools.html",
-        WEB_APP / "apps" / "code-editor.html",
+        ROOT / "mcel_apps" / "code-editor" / "application.html",
     ]
 
     forbidden_visible_contract_markers = [

@@ -150,6 +150,87 @@ def main()->int:
     q=Point(y=5,x=2)
     return p.x+p.y+q.x+q.y
 '''}, False),
+    ('13_posix_path_chain', 'HOST_PATHS', {'entry.py': '''from pathlib import PurePosixPath as Path
+def main()->str:
+    return str((Path("//a//b/.")/"c").parent.with_name("d"))
+'''}, False),
+    ('14_linked_posix_path', 'HOST_PATHS', {'path_helper.py': '''from pathlib import PurePosixPath
+def child(base:str)->str:
+    return str(PurePosixPath(base)/"../x")
+''','entry.py': '''from path_helper import child
+def main()->str:
+    return child("a/b")
+'''}, False),
+    ('15_ordered_host_module_state', 'HOST_INITIALIZATION', {'entry.py': '''import os
+from pathlib import PurePosixPath as P
+BASE=os.getenv("PY3_BEND_FIXTURE_UNSET_A8F903","a/b")
+TARGET=str(P(BASE)/"child")
+def main()->str:
+    return TARGET
+'''}, False),
+    ('16_linked_host_module_state', 'HOST_INITIALIZATION', {'helper.py': '''import os
+from pathlib import PurePosixPath as P
+BASE=os.getenv("PY3_BEND_FIXTURE_UNSET_A8F903","a/b")
+TARGET=str(P(BASE)/"child")
+def target()->str:
+    return TARGET
+''','entry.py': '''from helper import target
+def main()->str:
+    return target()
+'''}, False),
+    ('17_native_path_read_write', 'HOST_FILESYSTEM', {'entry.py': '''from pathlib import Path
+def main()->str:
+    count=Path("compiler-fixture.txt").write_text("one\\ntwo",encoding="utf-8")
+    if count != 7:
+        return "bad-count"
+    if not Path("compiler-fixture.txt").is_file():
+        return "bad-stat"
+    return Path("compiler-fixture.txt").read_text(encoding="utf-8-sig")
+'''}, False),
+    ('18_path_name', 'HOST_FILESYSTEM', {'entry.py': '''from pathlib import PurePosixPath as P
+def main()->str:
+    return (P("//a/b")/"child").name
+'''}, False),
+    ('19_nonescaping_path_locals', 'HOST_FILESYSTEM', {'entry.py': '''from pathlib import PurePosixPath
+def main()->str:
+    base=PurePosixPath("a/../b")
+    child=base / "c"
+    sibling=child.with_name("d")
+    return str(base)+"|"+child.name+"|"+str(sibling.parent)+"|"+str(sibling)
+'''}, False),
+    ('20_native_hmac_sha256', 'HOST_CRYPTO', {'entry.py': '''import hmac
+import hashlib
+def main()->str:
+    a=hmac.new("key".encode(),"message".encode("utf-8"),hashlib.sha256).hexdigest()
+    b=hmac.new("".encode("ascii"),"".encode(),digestmod="sha256").hexdigest()
+    return a+"|"+b
+'''}, False),
+    ('21_json_hmac_composition', 'HOST_CRYPTO_JSON', {'entry.py': '''import json
+import hashlib
+import hmac
+def main()->str:
+    text=json.dumps({"z":[1,True,None],"a":"text"},sort_keys=True,separators=(",",":"),default=str,allow_nan=False)
+    return hmac.new("fixture-key".encode(),text.encode(),hashlib.sha256).hexdigest()+"|"+text
+'''}, False),
+    ('22_native_missing_file_handler', 'HOST_EXCEPTION_OUTCOME', {'entry.py': '''from pathlib import Path
+def main()->str:
+    p=Path("missing-compiler-fixture.txt")
+    try:
+        return p.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "missing"
+'''}, False),
+    ('23_native_file_handler_success', 'HOST_EXCEPTION_OUTCOME', {'entry.py': '''from pathlib import Path
+def main()->str:
+    p=Path("compiler-fixture.txt")
+    count=p.write_text("abc",encoding="utf-8")
+    try:
+        text=p.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "missing"
+    else:
+        return text+str(count)
+'''}, False),
 )
 
 ORACLE = r'''

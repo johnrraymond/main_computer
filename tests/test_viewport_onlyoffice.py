@@ -183,13 +183,12 @@ class ViewportOnlyOfficeTests(unittest.TestCase):
         self.assertTrue(config["config"]["document"]["url"].startswith(expected_base))
         self.assertTrue(config["config"]["editorConfig"]["callbackUrl"].startswith(expected_base))
 
-    def test_onlyoffice_browser_loader_uses_plain_api_script_without_cors_mode(self) -> None:
-        repo_root = Path(__file__).resolve().parents[1]
-        source = (repo_root / "main_computer/web/applications/scripts/onlyoffice-app.js").read_text(encoding="utf-8")
-        self.assertIn("function onlyofficeApiScriptUrl(baseUrl, attempt)", source)
-        self.assertNotIn("_mc_onlyoffice_api", source)
-        self.assertNotIn("script.crossOrigin", source)
-        self.assertIn("browser_public_url_candidates", source)
+    def test_onlyoffice_browser_loader_is_isolated(self) -> None:
+        from main_computer.mcel_onlyoffice_application import render_onlyoffice_page
+        page = render_onlyoffice_page()
+        self.assertNotIn('onlyofficeLoadApiScript', page)
+        self.assertNotIn('new DocsAPI.DocEditor', page)
+        self.assertIn('McelOnlyOfficePort.create', page)
 
     def test_onlyoffice_control_scripts_and_compose_use_docker_port(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]

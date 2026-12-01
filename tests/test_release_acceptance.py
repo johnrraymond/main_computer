@@ -201,3 +201,72 @@ def test_review_template_prefills_real_history_but_never_certifies(case):
 def test_bad_review_inventory_is_not_ignored(case):
     case[1]['subgates']['P0-99/fabricated']={'status':'PASS'}
     assert run(case)['review_error']=='UNKNOWN_OR_INVALID_SUBGATE_REVIEW'
+
+
+def test_functional_inventory_reuses_complete_scoped_proofs_without_candidate(case,monkeypatch):
+    def forbidden(*a,**kw):
+        raise AssertionError('certification called during functional acceptance')
+    monkeypatch.setattr(r,'candidate',forbidden)
+    monkeypatch.setattr(r,'source_identity',forbidden)
+    found={k:{'path':'runtime/reports/example.json','sha256':'a'*64} for k in ('R03A','R03B','R03C','R04','R05','dual','passthrough','resident','restart','approval','chain-mainnet','chain-testnet')}
+    out=r.evaluate_functional(case[0],observations=(found,[]))
+    assert out['p0_total']==14 and out['subgates_total']==36
+    assert 'PACKAGE' not in out['gates'] and 'CRITICAL' not in out['gates']
+    assert 'candidate' not in out and 'approval' not in out
+    for ident in ('P0-02/routing','P0-03/mainnet-canary','P0-09/dual-employment','P0-12/ownership','P0-13/resident','P0-14/resident-earning'):
+        assert get(out,ident)['status']=='PASS',ident
+    for ident in ('P0-01/public-mainnet','P0-02/all-hubs','P0-03/testnet-paid','P0-03/testnet-settlement','P0-11/positive','P0-12/pinky-policy','P0-14/resident-requester'):
+        assert get(out,ident)['status']=='NOT_RUN',ident
+    assert get(out,'P0-03/testnet-paid')['reason']=='PARTIAL_FUNCTIONAL_EVIDENCE'
+    assert out['gates']['P0-09']['status']=='PASS'
+    assert out['status']=='INCOMPLETE_FUNCTIONAL_ACCEPTANCE'
+    assert out['next_action']['gate']=='P0-01'
+    assert len(out['remaining_gaps'])==out['subgates_total']-out['subgates_passed']
+
+
+def test_functional_inventory_requires_complete_composite_proof(case):
+    out=r.evaluate_functional(case[0],observations=({'R03C':{}},[]))
+    assert get(out,'P0-12/ownership')['status']=='NOT_RUN'
+    assert get(out,'P0-12/ownership')['missing_proof_keys']==['R05']
+    assert get(out,'P0-03/mainnet-canary')['status']=='NOT_RUN'
+
+
+def test_functional_stale_browser_is_not_current_pass(case):
+    out=r.evaluate_functional(case[0],observations=({'R03B':{'matches_current_browser_fingerprint':False}},[{'key':'browser-work-cycle','reason':'BROWSER_EVIDENCE_STALE_OR_INVALID'}]))
+    row=get(out,'P0-10/work-cycle')
+    assert row['status']=='BLOCKED' and row['reason']=='SCOPED_REPORT_NOT_VERIFIED'
+    assert row['evidence_keys']==['R03B']
+    assert 'candidate' not in out
+
+
+def test_functional_gateway_requires_authentication_and_identity(case):
+    out=r.evaluate_functional(case[0],observations=({'worker-identity':{}},[]))
+    assert get(out,'P0-05/gateway')['status']=='NOT_RUN'
+    out=r.evaluate_functional(case[0],observations=({'worker-identity':{},'secure-gateway':{}},[]))
+    assert get(out,'P0-05/gateway')['status']=='PASS'
+
+
+def test_default_cli_is_functional_and_keeps_certification_report(case,monkeypatch,capsys):
+    root,_,_=case
+    monkeypatch.setattr(r,'ROOT',root)
+    monkeypatch.setattr(r,'historical',lambda root,**kw: ({},[]))
+    def forbidden(*a,**kw): raise AssertionError('certification invoked')
+    monkeypatch.setattr(r,'evaluate',forbidden)
+    prior=put(root,r.BASE/'report.json',{'status':'NO_GO'})
+    assert r.main(['--version',r.VERSION])==1
+    assert r.sha(root/prior['path'])==prior['sha256']
+    assert r.obj(root/r.BASE/'functional.json')['scope']=='functional-acceptance-only'
+    assert 'FUNCTIONAL_ACCEPTANCE' in capsys.readouterr().out
+    with pytest.raises(SystemExit): r.main(['--version',r.VERSION,'--write-review-template'])
+
+
+def test_secure_gateway_discovery_rejects_incomplete_cleanup(tmp_path):
+    keys=('trusted-https','anonymous-denied','challenge','authenticate','secure-cookie','authenticated-session','protected-worker-shell','protected-api','disposable-session-revoked')
+    row={'schema':'mcel.secure-functional-smoke.v1','status':'PASS','stage':'complete','checks':dict.fromkeys(keys,True)}
+    path='runtime/reports/mcel-secure-functional-smoke/report.json'
+    put(tmp_path,path,row)
+    assert 'secure-gateway' in r.historical(tmp_path,include_release=False)[0]
+    row['checks']['disposable-session-revoked']=False
+    put(tmp_path,path,row)
+    found,rejected=r.historical(tmp_path,include_release=False)
+    assert 'secure-gateway' not in found and any(x['key']=='secure-gateway' for x in rejected)

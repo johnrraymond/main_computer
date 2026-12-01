@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -80,9 +83,8 @@ def test_23d_execution_audit_export_contracts_hash_chain_and_redaction_exist() -
     assert not re.search(r"\.sendTransaction\s*\(", lab)
 
 
-def test_23d_is_bound_into_lab_code_studio_and_introduces_no_provider_mutation() -> None:
+def test_23d_is_bound_into_lab_and_introduces_no_provider_mutation() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     boundary_markers = [
@@ -121,15 +123,6 @@ def test_23d_is_bound_into_lab_code_studio_and_introduces_no_provider_mutation()
     for marker in html_markers:
         assert marker in app
 
-    studio_markers = [
-        "wallet23dExecutionAuditExport",
-        "wallet23dExecutionAuditExportStatus",
-        "wallet23dAuditPacketHash",
-        "wallet23dRedactionMode",
-        "executionAuditExportActive",
-    ]
-    for marker in studio_markers:
-        assert marker in studio
 
     audit_defs = lab[
         lab.index("function mcelWallet23dExecutionAuditExport") : lab.index("function mcelWalletToolCommitBoundary")

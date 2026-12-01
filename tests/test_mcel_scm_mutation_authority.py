@@ -345,7 +345,7 @@ process.stdout.write(JSON.stringify({{
     "script_name, aliases",
     [
         ("mcel-lab.js", ("instance",)),
-        ("code-editor-mcel-studio.js", ("scmInstance",)),
+        ("mcel-semantic-read-ports.js", ("instance",)),
     ],
 )
 def test_production_consumers_have_no_direct_component_root_assignment(
@@ -372,8 +372,9 @@ def test_production_consumers_have_no_direct_component_root_assignment(
         assert '"scm.projectWalletBoundary"' in source
         assert 'runMcelScmEffect(window.McelLabScm, instance, "scm.projectWalletBoundary"' in source
         assert "scm.createOperation(instance" in source
-    if script_name == "code-editor-mcel-studio.js":
-        assert 'bridge.mcel.transition(scmInstance, "syncLiveSurface"' in source
+    if script_name == "mcel-semantic-read-ports.js":
+        assert 'scm.transition(instance,"syncLiveSurface"' in source
+        assert 'scm.transition(instance,"commitDraft"' in source
 
 
 def test_child_effect_and_serialization_paths_remain_authorized_after_root_lock(

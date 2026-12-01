@@ -17,6 +17,8 @@ Assembly/state-file run:
 
 from __future__ import annotations
 
+from main_computer.ai.context import assemble_messages
+
 import argparse
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -154,10 +156,10 @@ def run_local_model_prompt_call(
     trace_path = output_dir / "local_model_prompt_call.json"
     active_provider = provider or make_local_ollama_provider(model=model)
 
-    messages: list[ChatMessage] = []
-    if system_prompt and system_prompt.strip():
-        messages.append(ChatMessage(role="system", content=system_prompt.strip()))
-    messages.append(ChatMessage(role="user", content=prompt))
+    messages = assemble_messages(
+        system_messages=[system_prompt.strip()] if system_prompt and system_prompt.strip() else [],
+        user_text=prompt,
+    )
 
     started = time.monotonic()
     try:

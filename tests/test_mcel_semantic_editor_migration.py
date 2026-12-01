@@ -112,7 +112,7 @@ def test_monaco_document_edit_and_server_guarded_save():
       b,_=launch_semantic_browser(p)
       try:
         page=_start_page(b)
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="README.md"]').wait_for()
         page.locator('[data-record-key="README.md"] [data-select-key]').click()
         # File choice must perform the declared read and mount Monaco directly.
@@ -138,7 +138,7 @@ def test_directory_browser_and_dirty_edit_safety():
       b,_=launch_semantic_browser(p)
       try:
         page=_start_page(b)
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="src"] [data-select-key]').click()
         page.locator('[data-record-key="src/app.js"]').wait_for()
         assert page.evaluate('window.__networkCalls.filter(c=>c.url.endsWith("/editor/files")).length')==2
@@ -160,6 +160,9 @@ def test_source_write_is_refused_without_open_and_forged_authority():
       b,_=launch_semantic_browser(p)
       try:
         page=_start_page(b)
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
+        before=page.evaluate('window.__networkCalls.length')
+        assert before==1
         allowed=page.evaluate('''async()=>{
           const port=McelSemanticReadPorts.create({appId:'semantic-code-editor'});
           const req={appId:'semantic-code-editor',intentId:'intent:save-source',
@@ -169,7 +172,8 @@ def test_source_write_is_refused_without_open_and_forged_authority():
           return [await port.authorize(req), await port.authorize({...req,risk:'external-read'})];
         }''')
         assert allowed == [False,False]
-        assert page.evaluate('window.__networkCalls.length') == 0
+        assert page.evaluate('window.__networkCalls.length')==before
+        assert page.evaluate('window.__networkCalls.every(c=>c.url.endsWith("/editor/files") && c.body.path==="")')
         page.close()
       finally:b.close()
 
@@ -180,7 +184,7 @@ def test_truncated_source_is_not_editable_or_writable():
       try:
         page=_start_page(b)
         page.evaluate('window.__truncated=true')
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="README.md"] [data-select-key]').click()
         # File choice must perform the declared read and mount Monaco directly.
         page.wait_for_function('window.__fakeMonaco?.path === "README.md"')
@@ -206,7 +210,7 @@ def test_one_click_file_open_reports_real_document_and_monaco_parity():
       try:
         page=_start_page(b)
         assert page.evaluate("async()=> (await window.MCELDiagnosticPlugins.enable('mcel-app-parity')).status") == 'enabled'
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="README.md"] [data-select-key]').click()
         page.wait_for_function("""() => document.querySelector('[data-mcel-document-surface] .monaco-editor')
           && window.__mcelWorkbench.app.receipts().some(r =>
@@ -267,7 +271,7 @@ def test_semantic_renderer_reaches_real_monaco_adapter_mount():
         }''')
         page.set_content(render_semantic_page('code-editor'))
         assert page.evaluate("async()=> (await MCELDiagnosticPlugins.enable('mcel-app-parity')).status")=='enabled'
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="demo.js"] [data-select-key]').click()
         page.wait_for_function('''() => document.querySelector('[data-mcel-document-surface] .monaco-editor')
           && document.querySelector('[data-mcel-document-surface]').dataset.monacoOutcome === 'pass' ''')
@@ -299,7 +303,7 @@ def test_superseded_async_monaco_mount_cannot_replace_newer_document():
           });
           window.MainComputerMonacoAdapter.dispose=()=>({ok:true});
         }""")
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="README.md"] [data-select-key]').click()
         page.wait_for_function('window.__pendingMounts.length === 1')
         page.locator('[data-record-key="NOTES.md"] [data-select-key]').click()
@@ -320,7 +324,7 @@ def test_multiple_monaco_documents_retain_independent_dirty_drafts_and_guard_clo
       b,_=launch_semantic_browser(p)
       try:
         page=_start_page(b)
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="README.md"] [data-select-key]').click()
         page.wait_for_function('window.__fakeMonaco?.path === "README.md"')
         page.evaluate("() => window.__fakeMonaco.onChange('README unsaved')")
@@ -352,7 +356,7 @@ def test_changed_source_blocks_stale_tab_save_until_explicit_discard_and_reload(
       b,_=launch_semantic_browser(p)
       try:
         page=_start_page(b)
-        page.get_by_role('button',name='List Files').click()
+        page.locator('[data-mcel-native-file-tree] [data-record-key]').first.wait_for()
         page.locator('[data-record-key="README.md"] [data-select-key]').click()
         page.wait_for_function('window.__fakeMonaco?.path === "README.md"')
         page.evaluate("() => window.__fakeMonaco.onChange('local dirty')")

@@ -28,7 +28,7 @@ DOCUMENTS = (
 REQUIRED_SOURCE_PATHS = (
     "main_computer/rag_retriever.py",
     "main_computer/rag_harness.py",
-    "main_computer/rag_assisted_thinking_v4.py",
+    "main_computer/ai/rag/orchestration.py",
     "main_computer/viewport_routes_rag_assisted_thinking.py",
     "main_computer/chat_ai_subprocess.py",
     "main_computer/website_builder_generated_editor_pipeline.py",

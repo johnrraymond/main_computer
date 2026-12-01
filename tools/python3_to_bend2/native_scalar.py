@@ -11,17 +11,18 @@ from .production_integer import RUNTIME as INT_RUNTIME
 
 from . import native_collections as collections
 
-MODULES=collections.MODULES | frozenset({'hashlib','base64','secrets','time','argparse'})
+MODULES=collections.MODULES | frozenset({'hashlib','hmac','base64','secrets','time','argparse','pathlib'})
 FOREIGN='__pyhost_scalar'
 # result type, arity. Integer arguments are converted to decimal only for nonce.
 OPS={1:('str',2),2:('int',0),3:('int',0),4:('str',1),5:('str',1),6:('str',1),7:('str',1),8:('str',1),9:('str',2),10:('int',2)}
 OPS.update(collections.OPS)
+OPS.update({25:('str',1),26:('str',2),27:('str',1),28:('str',2),29:('str',1),30:('str',1),31:('str',0),32:('str',0),33:('str',1),34:('str',2),35:('bool',1),36:('int',2),37:('str',2),38:('str',2)})
 ROOT=Path(__file__).parent
 
 
 def uses_scalar(tree):
     imports={a.asname or a.name:a.name for n in ast.walk(tree) if isinstance(n,ast.Import) for a in n.names}
-    return any(isinstance(n,ast.ImportFrom) and n.module in collections.MODULES for n in ast.walk(tree)) or bool(set(imports.values()) & MODULES) or any(member(n,imports,'os','getenv') for n in ast.walk(tree))
+    return any(isinstance(n,ast.ImportFrom) and n.module in (collections.MODULES | {'pathlib'}) for n in ast.walk(tree)) or bool(set(imports.values()) & MODULES) or any(isinstance(n,ast.Call) and recognize(n,imports) is not None for n in ast.walk(tree))
 
 
 def assets(code):
@@ -30,6 +31,13 @@ def assets(code):
     for marker,name in [('/* PY3_PACKED_BYTES */','bakeoff_primitives.h'),('/* PY3_SCALAR_RUNTIME */','native_scalar_runtime.h')]:
         if template.count(marker)!=1:raise ValueError('missing native runtime marker '+marker)
         template=template.replace(marker,(ROOT/name).read_text(encoding='utf8'))
+    # The object runtime is opt-in by emitted ABI, not silently linked into
+    # the previously accepted immutable/scalar binaries.
+    if 'def Service.raw(' in code:
+        template=template.replace('/* PY3_SERVICE_OBJECTS */',(ROOT/'service_objects.h').read_text(encoding='utf8'))
+        template=template.replace('#include "native_crypto.c"',(ROOT/'native_crypto.c').read_text(encoding='utf8'))
+    else:
+        template=template.replace('\n/* PY3_SERVICE_OBJECTS */','').replace('((u32)f[0]==100?py3_service_objects(a,(size_t)n,b,(size_t)m,&r,&len):py3_scalar((u32)f[0],a,(size_t)n,b,(size_t)m,&r,&len))','py3_scalar((u32)f[0],a,(size_t)n,b,(size_t)m,&r,&len)')
     for name in ('native_queue_bridge.h','native_queue.h'):
         marker='#include "'+name+'"'
         if template.count(marker)!=1:raise ValueError('missing native collection runtime marker '+name)
@@ -43,13 +51,115 @@ def member(node,aliases,module,attr):
 
 def encoding(call,method,allowed):
     return (isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute) and call.func.attr==method
-            and not call.keywords and len(call.args)==1 and isinstance(call.args[0],ast.Constant) and call.args[0].value in allowed)
+            and not call.keywords and ((method=='encode' and not call.args and 'utf-8' in allowed) or
+                (len(call.args)==1 and isinstance(call.args[0],ast.Constant) and call.args[0].value in allowed)))
 
+
+def normalize_paths(tree,fail):
+    """Canonicalize reviewed Path imports without simulating Path objects."""
+    names={}
+    for stmt in tree.body:
+        if isinstance(stmt,ast.ImportFrom) and stmt.module=='pathlib' and not stmt.level:
+            if len(stmt.names)!=1 or stmt.names[0].name not in ('Path','PurePosixPath'):fail(stmt,'unbound pathlib import')
+            key=stmt.names[0].asname or stmt.names[0].name
+            if key in names:fail(stmt,'duplicate Path binding')
+            names[key]=stmt
+    if not names:return
+    for n in ast.walk(tree):
+        name=n.id if isinstance(n,ast.Name) else n.arg if isinstance(n,ast.arg) else n.name if isinstance(n,(ast.FunctionDef,ast.ClassDef,ast.ExceptHandler)) else None
+        if name in names and (not isinstance(n,ast.Name) or not isinstance(n.ctx,ast.Load)):fail(n,'Path binding shadowed')
+        if isinstance(n,(ast.Import,ast.ImportFrom)):
+            for a in n.names:
+                key=a.asname or a.name.split('.')[0]
+                if key in names and n is not names[key]:fail(n,'Path import collision')
+    class Rewrite(ast.NodeTransformer):
+        def visit_Name(self,n):
+            if n.id in names:return ast.copy_location(ast.Attribute(value=ast.Name(id=n.id,ctx=ast.Load()),attr=names[n.id].names[0].name,ctx=ast.Load()),n)
+            return n
+    for i,stmt in enumerate(tree.body):
+        key=next((k for k,v in names.items() if v is stmt),None)
+        tree.body[i]=ast.copy_location(ast.Import(names=[ast.alias(name='pathlib',asname=key)]),stmt) if key else Rewrite().visit(stmt)
+
+
+def path_chain(node,aliases,visit,emit):
+    """Only terminal str(Path(...)) chains; no object escape or filesystem IO."""
+    if isinstance(node,ast.Call) and not node.keywords:
+        if isinstance(node.func,ast.Attribute) and member(node.func.value,aliases,'pathlib','Path') and node.func.attr in ('cwd','home') and not node.args:
+            return emit(31 if node.func.attr=='cwd' else 32,[],node)
+        if any(member(node.func,aliases,'pathlib',x) for x in ('Path','PurePosixPath')) and len(node.args)==1:
+            return emit(25,[visit(node.args[0])],node)
+        if isinstance(node.func,ast.Attribute) and node.func.attr=='with_name' and len(node.args)==1:
+            base=path_chain(node.func.value,aliases,visit,emit)
+            if base is not None:return emit(28,[base,visit(node.args[0])],node)
+    if isinstance(node,ast.BinOp) and isinstance(node.op,ast.Div):
+        base=path_chain(node.left,aliases,visit,emit)
+        if base is not None:
+            rhs=path_chain(node.right,aliases,visit,emit)
+            return emit(26,[base,rhs if rhs is not None else visit(node.right)],node)
+    if isinstance(node,ast.Attribute) and node.attr=='parent':
+        base=path_chain(node.value,aliases,visit,emit)
+        if base is not None:return emit(27,[base],node)
+    return None
+
+
+def concrete_path(node,aliases):
+    if isinstance(node,ast.Call):
+        if member(node.func,aliases,'pathlib','Path'):return True
+        if isinstance(node.func,ast.Attribute):
+            if member(node.func.value,aliases,'pathlib','Path') and node.func.attr in ('cwd','home'):return True
+            if node.func.attr=='with_name':return concrete_path(node.func.value,aliases)
+    if isinstance(node,ast.BinOp) and isinstance(node.op,ast.Div):return concrete_path(node.left,aliases)
+    if isinstance(node,ast.Attribute) and node.attr=='parent':return concrete_path(node.value,aliases)
+    return False
+
+
+def path_terminal(node,aliases,visit,emit):
+    """Reviewed path chains with terminal scalar result; no escaping objects."""
+    if isinstance(node,ast.Attribute) and node.attr=='name' and isinstance(node.ctx,ast.Load):
+        base=path_chain(node.value,aliases,visit,emit)
+        if base is not None:return emit(33,[base],node)
+    if not isinstance(node,ast.Call) or not isinstance(node.func,ast.Attribute):return None
+    f=node.func
+    if not concrete_path(f.value,aliases):return None
+    if f.attr=='is_file' and not node.args and not node.keywords:
+        base=path_chain(f.value,aliases,visit,emit)
+        if base is not None:return emit(35,[base],node)
+    if f.attr in ('read_text','write_text'):
+        # Require explicit reviewed encoding: never silently use the locale.
+        expected=0 if f.attr=='read_text' else 1
+        if len(node.args)!=expected or len(node.keywords)!=1 or node.keywords[0].arg!='encoding':return None
+        enc=node.keywords[0].value
+        if not isinstance(enc,ast.Constant) or enc.value not in ('utf-8','utf-8-sig') or f.attr=='write_text' and enc.value!='utf-8':return None
+        base=path_chain(f.value,aliases,visit,emit)
+        if base is not None:return emit(34 if f.attr=='read_text' else 36,[base,visit(enc if expected==0 else node.args[0])],node)
+    return None
+
+
+def scalar_initializer_type(node,aliases,kind):
+    """Infer only exact scalar host operations over already-bound scalars.
+    This is type analysis, not compile-time host execution."""
+    def emit(op,args,origin):
+        typ,arity=OPS[op]
+        if len(args)!=arity or any(x!='str' for x in args):raise ValueError('unsupported initializer operand')
+        # Restrict initialization effects to known text/path operations.
+        if op not in {1,5,25,26,27,28,29,30,31,32,33,34,35}:raise ValueError('unsupported initializer effect')
+        return typ
+    try:
+        if isinstance(node,ast.Call):
+            if isinstance(node.func,ast.Name) and node.func.id=='str' and len(node.args)==1 and not node.keywords:
+                return path_chain(node.args[0],aliases,kind,emit)
+            op=recognize(node,aliases)
+            if op is not None:return emit(op[0],[kind(a) for a in op[1]],node)
+        return path_terminal(node,aliases,kind,emit)
+    except ValueError:return None
 
 def recognize(node,aliases):
     """Return opcode and unmodified argument ASTs, or None. No evaluation."""
     f=node.func
     if member(f,aliases,'os','getenv') and len(node.args)==2 and not node.keywords:return 1,node.args
+    if isinstance(f,ast.Attribute) and not node.keywords:
+        if f.attr=='get' and member(f.value,aliases,'os','environ') and len(node.args)==2:return 1,node.args
+        if member(f.value,aliases,'os','path') and f.attr in ('normpath','normcase') and len(node.args)==1:return (29 if f.attr=='normpath' else 30),node.args
     for name,op in [('monotonic_ns',2),('time_ns',3)]:
         if member(f,aliases,'time',name) and not node.args and not node.keywords:return op,[]
     if member(f,aliases,'secrets','token_urlsafe') and len(node.args)==1 and not node.keywords:return 4,node.args
@@ -58,6 +168,16 @@ def recognize(node,aliases):
         if isinstance(inner,ast.Call) and member(inner.func,aliases,'hashlib','sha256') and len(inner.args)==1 and not inner.keywords:
             data=inner.args[0]
             if encoding(data,'encode',{'ascii','utf-8'}):return 5,[data.func.value]
+        # HMAC is a native OpenSSL operation over the same reviewed ASCII
+        # text-to-bytes domain. Never approximate a non-SHA256 algorithm.
+        if isinstance(inner,ast.Call) and member(inner.func,aliases,'hmac','new'):
+            args=list(inner.args);kw=inner.keywords
+            if len(args)==3 and not kw: digest=args.pop()
+            elif len(args)==2 and len(kw)==1 and kw[0].arg=='digestmod':digest=kw[0].value
+            else:digest=None
+            if digest is not None and (member(digest,aliases,'hashlib','sha256') or
+                    isinstance(digest,ast.Constant) and digest.value=='sha256') and all(encoding(x,'encode',{'ascii','utf-8'}) for x in args):
+                return 37,[x.func.value for x in args]
     if encoding(node,'decode',{'ascii'}):
         inner=f.value
         if isinstance(inner,ast.Call) and len(inner.args)==1:
@@ -195,7 +315,40 @@ def PyHost.scalar_clock(h: PyHeap,op: U32) -> IO(PyHeap & PyValue):
     result : Maybe<&2,String> <- PyNative.scalar(op,"","")
     PyNative.clock_result(h,result)
 '''
-HOST_NAMES={'PyHost.scalar_text','PyHost.scalar_nonce','PyHost.scalar_clock','PyHost.scalar_arg_int'}
+PATH_RUNTIME=r'''
+def PyNative.path_bool(h: PyHeap,result: Maybe<&2,String>) -> IO(PyHeap & PyValue):
+  match result:
+    case Some{text}:
+      IO.pure(PyHeap & PyValue,(h,VBool{PyStr.equal(text,"1")}))
+    case None{}:
+      IO.die(PyHeap & PyValue,1,"native path query failed")
+
+def PyHost.path_bool(h: PyHeap,a: PyValue) -> IO(PyHeap & PyValue):
+  match a:
+    case VStr{text}:
+      do IO<PyHeap & PyValue>:
+        result : Maybe<&2,String> <- PyNative.scalar(35,text,"")
+        PyNative.path_bool(h,result)
+    case _:
+      IO.die(PyHeap & PyValue,1,"native path argument must be str")
+
+def PyNative.path_write_result(h: PyHeap,result: Maybe<&2,String>) -> IO(PyHeap & PyValue):
+  match result:
+    case Some{text}:
+      PyNative.int_result(h,ProdInt.parse(text))
+    case None{}:
+      IO.die(PyHeap & PyValue,1,"native path write failed or outside supported domain")
+
+def PyHost.path_write(h: PyHeap,a: PyValue,b: PyValue) -> IO(PyHeap & PyValue):
+  match a b:
+    case VStr{path} VStr{text}:
+      do IO<PyHeap & PyValue>:
+        result : Maybe<&2,String> <- PyNative.scalar(36,path,text)
+        PyNative.path_write_result(h,result)
+    case _ _:
+      IO.die(PyHeap & PyValue,1,"native path write arguments must be str")
+'''
+HOST_NAMES={'PyHost.path_bool','PyHost.path_write','PyHost.scalar_text','PyHost.scalar_nonce','PyHost.scalar_clock','PyHost.scalar_arg_int'}
 
 COLLECTION_RUNTIME=r'''
 def PyHost.collection_new(h: PyHeap,op: U32,a: PyValue) -> IO(PyHeap & PyValue):

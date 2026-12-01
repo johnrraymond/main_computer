@@ -20,7 +20,7 @@
     },
     "code-editor": {
       "app": "code-editor",
-      "current_runtime_status": "semantic-runtime-proven",
+      "current_runtime_status": "scope-limited-semantic-runtime",
       "declared_form_primitive_count": 7,
       "mutation_intent_count": 4,
       "prohibited_intent_count": 0,
@@ -31,6 +31,20 @@
       "requirements_contract_present": true,
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "semantic-runtime-proven"
+    },
+    "document": {
+      "app": "document",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
     },
     "file-explorer": {
       "app": "file-explorer",
@@ -74,6 +88,20 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "scope-limited-semantic-runtime"
     },
+    "onlyoffice": {
+      "app": "onlyoffice",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
     "terminal": {
       "app": "terminal",
       "current_runtime_status": "scope-limited-semantic-runtime",
@@ -98,6 +126,20 @@
       "required_region_count": 10,
       "required_use_case_count": 4,
       "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
+    "worker": {
+      "app": "worker",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
       "requirements_contract_present": true,
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
@@ -355,7 +397,7 @@
       "adapter_status_counts": {},
       "app": "code-editor",
       "block_type_counts": {
-        "mcel-acceptance": 1,
+        "mcel-acceptance": 2,
         "mcel-app": 1,
         "mcel-finding": 3,
         "mcel-form-primitive": 7,
@@ -368,7 +410,7 @@
         "mcel-use-case": 2
       },
       "contract_complete": true,
-      "current_runtime_status": "semantic-runtime-proven",
+      "current_runtime_status": "scope-limited-semantic-runtime",
       "dominant_object": "SourceWorkspace",
       "first_regions": [
         {
@@ -424,9 +466,9 @@
             "Generated runtime or proof artifacts are derived evidence, not canonical source."
           ],
           "source": {
-            "end_line": 77,
+            "end_line": 66,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 63
+            "start_line": 52
           },
           "status": "specified"
         },
@@ -445,9 +487,9 @@
             "May consume supporting context, evidence, and feedback without allowing those projections to mutate source implicitly."
           ],
           "source": {
-            "end_line": 93,
+            "end_line": 82,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 79
+            "start_line": 68
           },
           "status": "specified"
         },
@@ -466,9 +508,9 @@
             "May be implemented by Monaco or a mode-gated fallback, but exactly one editor surface may hold primary authority."
           ],
           "source": {
-            "end_line": 109,
+            "end_line": 98,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 95
+            "start_line": 84
           },
           "status": "specified"
         },
@@ -487,9 +529,9 @@
             "May project through any selection affordance that preserves subject identity and editing flow."
           ],
           "source": {
-            "end_line": 125,
+            "end_line": 114,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 111
+            "start_line": 100
           },
           "status": "specified"
         },
@@ -508,9 +550,9 @@
             "Shares viewport with the primary work surface only when it preserves primary authority and geometry."
           ],
           "source": {
-            "end_line": 141,
+            "end_line": 130,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 127
+            "start_line": 116
           },
           "status": "specified"
         },
@@ -529,9 +571,9 @@
             "Supports users, developers, and automation without defining a physical slot."
           ],
           "source": {
-            "end_line": 157,
+            "end_line": 146,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 143
+            "start_line": 132
           },
           "status": "specified"
         },
@@ -550,9 +592,9 @@
             "Is shell/tool infrastructure when inert and a transient projection when active."
           ],
           "source": {
-            "end_line": 173,
+            "end_line": 162,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 159
+            "start_line": 148
           },
           "status": "specified"
         }
@@ -567,7 +609,7 @@
       },
       "mutation_intent_count": 4,
       "open_finding_count": 2,
-      "planned_or_open_count": 43,
+      "planned_or_open_count": 44,
       "primary_user_goal": "Inspect, edit, preview, and safely change project source with AI assistance while preserving explicit write, patch, execution, and remote-mutation boundaries.",
       "prohibited_intent_count": 0,
       "region_count": 7,
@@ -615,19 +657,19 @@
         }
       ],
       "source": {
-        "end_line": 53,
+        "end_line": 30,
         "file": "pretty_docs/mcel-code-editor-requirements.md",
-        "start_line": 24
+        "start_line": 9
       },
       "status": "specified",
       "status_counts": {
         "deprecated": 1,
         "open": 2,
         "planned": 6,
-        "specified": 35
+        "specified": 36
       },
       "target_runtime_status": "semantic-runtime-proven",
-      "title": "Code Editor / MCEL Code Studio",
+      "title": "Code Editor",
       "use_cases": [
         {
           "goal": "Prepare an AI-assisted source change, inspect the proposed diff and affected files, apply only approved edits, and preserve author control over every source mutation.",
@@ -640,6 +682,43 @@
           "status": "planned"
         }
       ]
+    },
+    "document": {
+      "adapter_status_counts": {},
+      "app": "document",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Document",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "document",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Create, edit, save and export a document using the registry-mounted Document Surface.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 26,
+        "file": "pretty_docs/mcel-document-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Document Editor",
+      "use_cases": []
     },
     "file-explorer": {
       "adapter_status_counts": {
@@ -1488,6 +1567,43 @@
         }
       ]
     },
+    "onlyoffice": {
+      "adapter_status_counts": {},
+      "app": "onlyoffice",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Workbook",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "onlyoffice",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Create, edit, import and save native workbooks through the isolated Document Server.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 25,
+        "file": "pretty_docs/mcel-onlyoffice-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "ONLYOFFICE",
+      "use_cases": []
+    },
     "terminal": {
       "adapter_status_counts": {},
       "app": "terminal",
@@ -1787,6 +1903,43 @@
           "status": "specified"
         }
       ]
+    },
+    "worker": {
+      "adapter_status_counts": {},
+      "app": "worker",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "WorkerSession",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "worker",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Select a Hub and manage Worker and Requester policy through explicit authorized operations.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 21,
+        "file": "pretty_docs/mcel-worker-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Worker",
+      "use_cases": []
     }
   },
   "apps": [
@@ -2041,7 +2194,7 @@
       "adapter_status_counts": {},
       "app": "code-editor",
       "block_type_counts": {
-        "mcel-acceptance": 1,
+        "mcel-acceptance": 2,
         "mcel-app": 1,
         "mcel-finding": 3,
         "mcel-form-primitive": 7,
@@ -2054,7 +2207,7 @@
         "mcel-use-case": 2
       },
       "contract_complete": true,
-      "current_runtime_status": "semantic-runtime-proven",
+      "current_runtime_status": "scope-limited-semantic-runtime",
       "dominant_object": "SourceWorkspace",
       "first_regions": [
         {
@@ -2110,9 +2263,9 @@
             "Generated runtime or proof artifacts are derived evidence, not canonical source."
           ],
           "source": {
-            "end_line": 77,
+            "end_line": 66,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 63
+            "start_line": 52
           },
           "status": "specified"
         },
@@ -2131,9 +2284,9 @@
             "May consume supporting context, evidence, and feedback without allowing those projections to mutate source implicitly."
           ],
           "source": {
-            "end_line": 93,
+            "end_line": 82,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 79
+            "start_line": 68
           },
           "status": "specified"
         },
@@ -2152,9 +2305,9 @@
             "May be implemented by Monaco or a mode-gated fallback, but exactly one editor surface may hold primary authority."
           ],
           "source": {
-            "end_line": 109,
+            "end_line": 98,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 95
+            "start_line": 84
           },
           "status": "specified"
         },
@@ -2173,9 +2326,9 @@
             "May project through any selection affordance that preserves subject identity and editing flow."
           ],
           "source": {
-            "end_line": 125,
+            "end_line": 114,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 111
+            "start_line": 100
           },
           "status": "specified"
         },
@@ -2194,9 +2347,9 @@
             "Shares viewport with the primary work surface only when it preserves primary authority and geometry."
           ],
           "source": {
-            "end_line": 141,
+            "end_line": 130,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 127
+            "start_line": 116
           },
           "status": "specified"
         },
@@ -2215,9 +2368,9 @@
             "Supports users, developers, and automation without defining a physical slot."
           ],
           "source": {
-            "end_line": 157,
+            "end_line": 146,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 143
+            "start_line": 132
           },
           "status": "specified"
         },
@@ -2236,9 +2389,9 @@
             "Is shell/tool infrastructure when inert and a transient projection when active."
           ],
           "source": {
-            "end_line": 173,
+            "end_line": 162,
             "file": "pretty_docs/mcel-code-editor-requirements.md",
-            "start_line": 159
+            "start_line": 148
           },
           "status": "specified"
         }
@@ -2253,7 +2406,7 @@
       },
       "mutation_intent_count": 4,
       "open_finding_count": 2,
-      "planned_or_open_count": 43,
+      "planned_or_open_count": 44,
       "primary_user_goal": "Inspect, edit, preview, and safely change project source with AI assistance while preserving explicit write, patch, execution, and remote-mutation boundaries.",
       "prohibited_intent_count": 0,
       "region_count": 7,
@@ -2301,19 +2454,19 @@
         }
       ],
       "source": {
-        "end_line": 53,
+        "end_line": 30,
         "file": "pretty_docs/mcel-code-editor-requirements.md",
-        "start_line": 24
+        "start_line": 9
       },
       "status": "specified",
       "status_counts": {
         "deprecated": 1,
         "open": 2,
         "planned": 6,
-        "specified": 35
+        "specified": 36
       },
       "target_runtime_status": "semantic-runtime-proven",
-      "title": "Code Editor / MCEL Code Studio",
+      "title": "Code Editor",
       "use_cases": [
         {
           "goal": "Prepare an AI-assisted source change, inspect the proposed diff and affected files, apply only approved edits, and preserve author control over every source mutation.",
@@ -2326,6 +2479,43 @@
           "status": "planned"
         }
       ]
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "document",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Document",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "document",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Create, edit, save and export a document using the registry-mounted Document Surface.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 26,
+        "file": "pretty_docs/mcel-document-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Document Editor",
+      "use_cases": []
     },
     {
       "adapter_status_counts": {
@@ -3176,6 +3366,43 @@
     },
     {
       "adapter_status_counts": {},
+      "app": "onlyoffice",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Workbook",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "onlyoffice",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Create, edit, import and save native workbooks through the isolated Document Server.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 25,
+        "file": "pretty_docs/mcel-onlyoffice-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "ONLYOFFICE",
+      "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
       "app": "terminal",
       "block_type_counts": {
         "mcel-acceptance": 1,
@@ -3473,6 +3700,43 @@
           "status": "specified"
         }
       ]
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "worker",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "WorkerSession",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "worker",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Select a Hub and manage Worker and Requester policy through explicit authorized operations.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 21,
+        "file": "pretty_docs/mcel-worker-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Worker",
+      "use_cases": []
     }
   ],
   "payload_version": "mcel-requirements-lab-payload-v1",
@@ -3780,9 +4044,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 949,
+                "end_line": 938,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 905
+                "start_line": 894
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -3829,9 +4093,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 978,
+                "end_line": 967,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 951
+                "start_line": 940
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -3872,9 +4136,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 827,
+                "end_line": 816,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 801
+                "start_line": 790
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -3939,9 +4203,9 @@
               ],
               "severity": "critical",
               "source": {
-                "end_line": 858,
+                "end_line": 847,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 829
+                "start_line": 818
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -4009,9 +4273,9 @@
               "required_regions": [],
               "severity": "warning",
               "source": {
-                "end_line": 903,
+                "end_line": 892,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 861
+                "start_line": 850
               },
               "source_binding": "code-editor.binding.authoring-cockpit-layout",
               "status": "specified",
@@ -5077,24 +5341,30 @@
     "app_contracts": [
       "calculator",
       "code-editor",
+      "document",
       "file-explorer",
       "git-tools",
       "mcel-lab",
+      "onlyoffice",
       "terminal",
-      "website-builder"
+      "website-builder",
+      "worker"
     ],
     "app_counts": {
       "calculator": 48,
-      "code-editor": 44,
+      "code-editor": 45,
+      "document": 1,
       "file-explorer": 44,
       "git-tools": 51,
       "mcel-lab": 38,
+      "onlyoffice": 1,
       "terminal": 1,
-      "website-builder": 54
+      "website-builder": 54,
+      "worker": 1
     },
     "block_type_counts": {
-      "mcel-acceptance": 19,
-      "mcel-app": 7,
+      "mcel-acceptance": 23,
+      "mcel-app": 10,
       "mcel-finding": 18,
       "mcel-form-primitive": 40,
       "mcel-grammar": 18,
@@ -5110,11 +5380,11 @@
     "error_count": 0,
     "pretty_docs_root": "pretty_docs",
     "registry_version": "mcel-requirements-registry-v1",
-    "repo_root": "/tmp/mca02_enroll_check",
+    "repo_root": "/tmp/mca07",
     "strict_schema_ready": false,
-    "total_blocks": 306,
+    "total_blocks": 313,
     "valid": true,
-    "warning_count": 5
+    "warning_count": 20
   },
   "truth_gate": "requirements describe the contract; adapters and tests prove implementation",
   "valid": true

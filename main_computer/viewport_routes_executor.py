@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from main_computer.executor_models import ExecutorRequest
+from main_computer.executor_models import ExecutorRequest, normalize_executor_input_ids
 from main_computer.executor_tool_loop import ExecutorToolLoopConfig, run_executor_tool_loop
 from main_computer.viewport_state import *  # noqa: F401,F403
 
@@ -117,7 +117,7 @@ class ViewportExecutorRoutesMixin:
                 "manifest_chars": context_pack.manifest_chars,
             }
             status = HTTPStatus.OK
-            if result.status in {"invalid_tool_request", "invalid_executor_request", "blocked"}:
+            if result.status in {"invalid_tool_request", "invalid_executor_request", "blocked", "executor_error", "provider_error"}:
                 status = HTTPStatus.BAD_REQUEST
             self.server.signal(
                 "api-executor-ai-complete",
@@ -132,22 +132,7 @@ class ViewportExecutorRoutesMixin:
             self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     def _executor_ai_upload_ids(self, body: dict[str, Any]) -> list[str]:
-        raw = body.get("upload_ids", body.get("input_ids", body.get("inputs", [])))
-        if raw is None:
-            return []
-        raw_items = raw if isinstance(raw, (list, tuple, set)) else [raw]
-        upload_ids: list[str] = []
-        for item in raw_items:
-            value = str(item or "").strip()
-            if not value:
-                continue
-            if not re.fullmatch(r"upload_[a-f0-9]{16}", value):
-                raise ValueError(f"Invalid upload id: {value}")
-            if value not in upload_ids:
-                upload_ids.append(value)
-            if len(upload_ids) >= 64:
-                break
-        return upload_ids
+        return normalize_executor_input_ids(body.get("upload_ids", body.get("input_ids", body.get("inputs", []))))
 
     def _handle_executor_run(self) -> None:
         try:

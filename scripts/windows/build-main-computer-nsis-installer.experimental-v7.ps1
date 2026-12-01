@@ -361,7 +361,7 @@ function Invoke-SplitExportComposition {
     }
     New-DirectoryLongPath -Path $CompositionRoot
 
-    Write-Host "Creating fresh Main Computer + Game exports for installer composition..."
+    Write-Host "Creating fresh Main Computer + Game + NanoJev exports for installer composition..."
     $exportOutput = @(& $exportScript `
         -SourceRoot $RepoRoot `
         -InstallerReHome `
@@ -387,10 +387,15 @@ function Invoke-SplitExportComposition {
 
     $mainArchives = @(
         Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-*.zip" |
-            Where-Object { $_.Name -notlike "main_computer_test-game-*" }
+            Where-Object { $_.Name -match '^main_computer_test-[0-9]{8}-[0-9]{6}\.zip$' }
     )
     $gameArchives = @(
-        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-game-*.zip"
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-game-*.zip" |
+            Where-Object { $_.Name -match '^main_computer_test-game-[0-9]{8}-[0-9]{6}\.zip$' }
+    )
+    $nanojevArchives = @(
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-nanojev-*.zip" |
+            Where-Object { $_.Name -match '^main_computer_test-nanojev-[0-9]{8}-[0-9]{6}\.zip$' }
     )
 
     if ($mainArchives.Count -ne 1) {
@@ -398,6 +403,15 @@ function Invoke-SplitExportComposition {
     }
     if ($gameArchives.Count -ne 1) {
         Fail "Installer composition expected exactly one fresh game export ZIP under $zipRoot; found $($gameArchives.Count)."
+    }
+
+    if ($nanojevArchives.Count -ne 1) {
+        Fail "Installer composition expected exactly one fresh NanoJev export ZIP under $zipRoot; found $($nanojevArchives.Count)."
+    }
+
+    $nanojevRoot = Join-Path $composedRepoRoot "nanojev"
+    if (-not (Test-Path -LiteralPath $nanojevRoot -PathType Container)) {
+        Fail "Split export composition is incomplete; missing nanojev/ from composed installer source."
     }
 
     $requiredComposedPaths = @(
@@ -420,10 +434,12 @@ function Invoke-SplitExportComposition {
 
     $mainHash = (Get-FileHash -LiteralPath $mainArchives[0].FullName -Algorithm SHA256).Hash
     $gameHash = (Get-FileHash -LiteralPath $gameArchives[0].FullName -Algorithm SHA256).Hash
+    $nanojevHash = (Get-FileHash -LiteralPath $nanojevArchives[0].FullName -Algorithm SHA256).Hash
 
     Write-Host "Installer split export composition ready:"
     Write-Host "  main: $($mainArchives[0].FullName) sha256=$mainHash"
     Write-Host "  game: $($gameArchives[0].FullName) sha256=$gameHash"
+    Write-Host "  nanojev: $($nanojevArchives[0].FullName) sha256=$nanojevHash"
     Write-Host "  composed root: $composedRepoRoot"
 
     return [pscustomobject]@{
@@ -432,6 +448,8 @@ function Invoke-SplitExportComposition {
         MainArchiveSha256 = $mainHash
         GameArchive = $gameArchives[0].FullName
         GameArchiveSha256 = $gameHash
+        NanoJevArchive = $nanojevArchives[0].FullName
+        NanoJevArchiveSha256 = $nanojevHash
     }
 }
 
@@ -1771,6 +1789,10 @@ $packageJson = [ordered]@{
         game = [ordered]@{
             fileName = [System.IO.Path]::GetFileName($splitComposition.GameArchive)
             sha256 = $splitComposition.GameArchiveSha256
+        }
+        nanojev = [ordered]@{
+            fileName = [System.IO.Path]::GetFileName($splitComposition.NanoJevArchive)
+            sha256 = $splitComposition.NanoJevArchiveSha256
         }
     }
     payloadIntegrityVerified = $payloadIntegrity

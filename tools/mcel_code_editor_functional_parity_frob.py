@@ -1,6 +1,6 @@
-"""Code Editor incumbent-source vs semantic candidate functional acceptance.
+"""Canonical Code Editor functional acceptance.
 
-The incumbent contract is independently enumerated from its checked-in UI/core.
+The previously established functional inventory is tested against the canonical application.
 The real semantic runtime + capability port execute in Chromium against an
 in-memory, deterministic fake HTTP service. No OS writes, Aider jobs, or routes
 are invoked. Monaco is replaced by a bounded text-model harness; its native
@@ -22,10 +22,8 @@ from tools.mcel_phase2b_browser import launch_semantic_browser
 
 ROOT=Path(__file__).resolve().parents[1]
 REPORT=Path('runtime/reports/mcel-code-editor-functional-parity/report.json')
-LEGACY=Path('main_computer/web/applications/apps/code-editor.html')
-LEGACY_JS=Path('main_computer/web/applications/scripts/code-editor.js')
-LEGACY_CORE=Path('main_computer/web/applications/scripts/code-editor-core.js')
-SOURCE=Path('tools/fixtures/mcel_semantic_other_apps/code-editor/application.js')
+SOURCE=Path('mcel_apps/code-editor/application.js')
+MARKUP=Path('mcel_apps/code-editor/application.html')
 PORT=Path('main_computer/web/applications/scripts/mcel-semantic-read-ports.js')
 RUNTIME=Path('main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js')
 
@@ -33,50 +31,41 @@ RUNTIME=Path('main_computer/web/applications/scripts/mcel-semantic-operational-r
 class Feature:
     key:str
     label:str
-    dom:tuple[str,...]
-    incumbent:tuple[str,...]
     intents:tuple[str,...]
     live_gate:str='Compare actual Windows-host route, local capability authority and persistent evidence'
 
 FEATURES=(
-    Feature('file-inventory','List current workspace and exact relative paths',('file-map-refresh',),('inspectWorkspace(',),('list-files','browse-directory')),
-    Feature('source-open','Open an observed file into an editor model',('code-studio-runtime-draft',),('openFile(',),('select-file','open-source')),
-    Feature('multi-document','Maintain two independent opened document tabs',('code-editor-app',),('activateDocument(',),('select-file','open-source')),
-    Feature('draft-retention','Preserve dirty draft when switching tabs',('code-studio-runtime-draft',),('applyDraftEdit(',),('open-source',)),
-    Feature('explicit-save','Write only selected exact document after explicit confirmation',('code-studio-commit-runtime',),('saveFile(',),('save-source',),'Real Windows source save and file receipt'),
-    Feature('stale-source','Reject stale baselines and unknown file identities',('code-editor-app',),('buildSaveRequest(',),('open-source','save-source'),'Windows-host concurrent writer test'),
-    Feature('save-receipt','Verify source hash, changed file and transaction evidence',('code-editor-app',),('applySavedFile(',),('save-source',),'Real source transaction receipt validation'),
-    Feature('discard-close','Discard and close the correct tab with consent',('code-editor-app',),('discardDraft(', 'closeFile('),('open-source',)),
-    Feature('review-prepare','Prepare a changed document for explicit approval',('code-editor-transaction-preview',),('buildPatchPreviewRequest(',),('prepare-reviewed-change',)),
-    Feature('review-apply','Apply exactly the prepared, bound transaction',('code-editor-transaction-apply',),('applyReviewedPatch(',),('apply-reviewed-change',),'Windows-host reviewed transaction'),
-    Feature('aider-preview','Prepare an Aider dry-run without mutation',('aider-output',),('previewAiderPlan(',),('preview-aider-plan',),'Live Aider dry-run provider'),
-    Feature('aider-jobs','Read Aider session and job inventory',('aider-output',),('previewAiderPlan(',),('aider-context','aider-jobs'),'Real Aider job authority and session storage'),
-    Feature('aider-effect','Scope an explicit asynchronous Aider job to observed clean files',('aider-output',),('previewAiderPlan(',),('run-aider',),'Disposable Aider job and terminal receipt'),
-    Feature('documentation','Browse manifest-authorized component documentation',('code-editor-app',),('inspectWorkspace(',),('list-component-docs','choose-component-doc','read-component-doc'),'Live documentation service and isolated script viewport'),
-    Feature('scm-definition','Inspect source-of-truth SCM definitions without executing them',('code-editor-app',),('mount(',),('inspect-scm-component-contract','inspect-scm-route-contract')),
-    Feature('studio-source','Read-only checks and serialization of selected draft',('code-editor-app',),('editDraft(',),('check-studio-draft','preview-studio-serialization')),
-    Feature('studio-kernel','Bounded in-memory SCM lifecycle, proof and replay',('code-editor-app',),('editDraft(',),('studio-runtime-mount','studio-runtime-validate','studio-runtime-evidence','studio-proof-list'),
-            'Real hosted SCM lifecycle and live preview remain unverified'),
-    Feature('authorization','Prevent forged paths, stale revisions and automatic consequential work',('code-editor-app',),('normalizeProjectPath(',),('save-source','run-aider'),'Remote/session authority boundary and CSRF protections'),
+    Feature('file-inventory', 'List current workspace and exact relative paths', ('list-files','browse-directory')),
+    Feature('source-open', 'Open an observed file into an editor model', ('select-file','open-source')),
+    Feature('multi-document', 'Maintain two independent opened document tabs', ('select-file','open-source')),
+    Feature('draft-retention', 'Preserve dirty draft when switching tabs', ('open-source',)),
+    Feature('explicit-save', 'Write only selected exact document after explicit confirmation', ('save-source',), 'Real Windows source save and file receipt'),
+    Feature('stale-source', 'Reject stale baselines and unknown file identities', ('open-source','save-source'), 'Windows-host concurrent writer test'),
+    Feature('save-receipt', 'Verify source hash, changed file and transaction evidence', ('save-source',), 'Real source transaction receipt validation'),
+    Feature('discard-close', 'Discard and close the correct tab with consent', ('open-source',)),
+    Feature('review-prepare', 'Prepare a changed document for explicit approval', ('prepare-reviewed-change',)),
+    Feature('review-apply', 'Apply exactly the prepared, bound transaction', ('apply-reviewed-change',), 'Windows-host reviewed transaction'),
+    Feature('aider-preview', 'Prepare an Aider dry-run without mutation', ('preview-aider-plan',), 'Live Aider dry-run provider'),
+    Feature('aider-jobs', 'Read Aider session and job inventory', ('aider-context','aider-jobs'), 'Real Aider job authority and session storage'),
+    Feature('aider-effect', 'Scope an explicit asynchronous Aider job to observed clean files', ('run-aider',), 'Disposable Aider job and terminal receipt'),
+    Feature('documentation', 'Browse manifest-authorized component documentation', ('list-component-docs','choose-component-doc','read-component-doc'), 'Live documentation service and isolated script viewport'),
+    Feature('scm-definition', 'Inspect source-of-truth SCM definitions without executing them', ('inspect-scm-component-contract','inspect-scm-route-contract')),
+    Feature('studio-source', 'Read-only checks and serialization of selected draft', ('check-studio-draft','preview-studio-serialization')),
+    Feature('studio-kernel', 'Bounded in-memory SCM lifecycle, proof and replay', ('studio-runtime-mount','studio-runtime-validate','studio-runtime-evidence','studio-proof-list'), 'Real hosted SCM lifecycle and live preview remain unverified'),
+    Feature('authorization', 'Prevent forged paths, stale revisions and automatic consequential work', ('save-source','run-aider'), 'Remote/session authority boundary and CSRF protections'),
 )
 
 
 
-def source_inventory(repo:Path, overrides:dict[str,str]|None=None)->dict:
-    files=(LEGACY,LEGACY_JS,LEGACY_CORE,SOURCE,PORT,RUNTIME)
+def source_inventory(repo:Path)->dict:
+    files=(SOURCE,MARKUP,PORT,RUNTIME)
     values={str(f):(repo/f).read_text('utf8') for f in files}
-    values.update(overrides or {})
     ir=compile_semantic_app('code-editor',repo)
     ids={i['id'] for i in ir['intents']}
-    markup=values[str(LEGACY)]
-    legacy=values[str(LEGACY_JS)]+'\n'+values[str(LEGACY_CORE)]
     features={}
     for f in FEATURES:
-        missing_dom=[x for x in f.dom if 'id="'+x+'"' not in markup and 'id="'+x+'"' not in legacy]
-        missing_legacy=[x for x in f.incumbent if 'function '+x not in legacy]
         missing_intents=[x for x in f.intents if 'intent:'+x not in ids]
-        features[f.key]={'label':f.label,'status':'UNVERIFIED' if missing_dom or missing_legacy else 'MISSING' if missing_intents else 'SOURCE_COVERED',
-                         'incumbent':{'missingDomIds':missing_dom,'missingHandlerSignatures':missing_legacy},
+        features[f.key]={'label':f.label,'status':'MISSING' if missing_intents else 'SOURCE_COVERED',
                          'candidate':{'missingIntentIds':missing_intents},'browserScenarios':[],
                          'requiredNextEvidence':f.live_gate}
     return {'features':features,'declaredIntentIds':sorted(ids),'sourceEvidence':{
@@ -175,8 +164,8 @@ window.MainComputerMonacoAdapter={
   dispose:()=>{window.__editorModel=null;}
 };'''
 
-def candidate_html(repo:Path)->str:
-    html=render_semantic_page('code-editor',repo)
+def candidate_html(repo:Path, *, promoted:bool=False)->str:
+    html=render_semantic_page('code-editor',repo,promoted=promoted)
     token='const port=McelSemanticReadPorts.create({appId:ir.application.appId});'
     if html.count(token)!=1:raise RuntimeError('Editor port mount contract changed')
     html=html.replace('<head>','<head>'+FIXTURE_JS,1)
@@ -222,7 +211,11 @@ def browser_acceptance(repo:Path)->dict:
         case(cases,'source-open','semantic-mount','Semantic candidate ready',status,status=='Semantic candidate ready')
         if status!='Semantic candidate ready':return {'status':'INCOMPLETE','cases':cases,'pageErrors':errors,'backend':backend}
         case(cases,'authorization','no-implicit-effects',0,page.evaluate('window.__editorEffects.length'),not page.evaluate('window.__editorEffects.length'))
-        click(page,'list-files');page.locator('[data-record-key="src"] button[data-select-key="src"]').wait_for()
+        page.locator('[data-mcel-native-file-tree] [data-record-key="src"] button[data-select-key="src"]').wait_for()
+        root_calls=calls(page,'/editor/files')
+        case(cases,'file-inventory','automatic-native-tree',1,len(root_calls),len(root_calls)==1 and root_calls[0]['body']['path']=='')
+        compact=page.locator('[data-mcel-native-file-tree]').evaluate("""el=>el.querySelectorAll('[data-mcel-tree-toggle]').length===2 && !el.querySelector('[data-mcel-inspect-folder]') && getComputedStyle(el.querySelector('form').closest('[data-mcel-node]')).display==='none'""")
+        case(cases,'file-inventory','compact-tree-controls',True,compact,compact)
         case(cases,'file-inventory','root-discovery',['docs','src'],sorted(page.locator('[data-record-key]').evaluate_all('a=>a.map(x=>x.dataset.recordKey)')),
              sorted(page.locator('[data-record-key]').evaluate_all('a=>a.map(x=>x.dataset.recordKey)'))==['docs','src'])
         page.locator('[data-record-key="src"] button[data-select-key="src"]').click()
@@ -230,6 +223,11 @@ def browser_acceptance(repo:Path)->dict:
         case(cases,'file-inventory','directory-scope','src',calls(page,'/editor/files')[-1]['body']['path'],calls(page,'/editor/files')[-1]['body']['path']=='src')
         paths=sorted(page.locator('[data-record-key]').evaluate_all('a=>a.map(x=>x.dataset.recordKey)'))
         case(cases,'file-inventory','exact-files',['src/a.js','src/b.js','src/studio.html'],[x for x in paths if x.startswith('src/')],[x for x in paths if x.startswith('src/')]==['src/a.js','src/b.js','src/studio.html'])
+        toggle=page.locator('[data-mcel-tree-toggle="src"]')
+        before=len(calls(page,'/editor/files'));toggle.click()
+        collapsed=page.locator('[data-record-key="src/a.js"]').count()==0 and toggle.get_attribute('aria-expanded')=='false'
+        toggle.click();page.locator('[data-record-key="src/a.js"]').wait_for()
+        case(cases,'file-inventory','collapse-expand-cached',True,collapsed and len(calls(page,'/editor/files'))==before,collapsed and len(calls(page,'/editor/files'))==before)
         page.locator('[data-record-key="src/a.js"] button').click()
         page.locator('[data-fake-monaco-path="src/a.js"]').wait_for()
         case(cases,'source-open','observed-file-read','src/a.js',calls(page,'/editor/read')[-1]['body']['files'][0],calls(page,'/editor/read')[-1]['body']['files']==['src/a.js'])
@@ -496,6 +494,7 @@ def browser_acceptance(repo:Path)->dict:
 # changing the Frob. Extra cases are welcome, but omissions fail closed.
 MANDATORY_BROWSER_WITNESSES=frozenset({
     'semantic-mount', 'root-discovery', 'directory-scope', 'exact-files',
+    'automatic-native-tree', 'compact-tree-controls', 'collapse-expand-cached',
     'observed-file-read', 'source-mount', 'two-open-tabs',
     'dirty-a-survives-b', 'cancelled-save-has-no-effect',
     'save-exact-target', 'save-content-binding', 'other-dirty-tab-not-written',
@@ -517,7 +516,7 @@ def run(repo:Path=ROOT)->dict:
             'candidateRoute':'/applications/mcel-semantic-code-editor','canonicalRoute':'/applications/code-editor',
             'liveWindowsParity':'UNVERIFIED','nativeMonaco':'UNVERIFIED','realAider':'UNVERIFIED',
             'designApproval':'UNVERIFIED','promotionAuthorized':False,
-            'evidenceLimits':['Incumbent checked-in source is the inventory oracle, not simultaneously executed in this browser run',
+            'evidenceLimits':['The frozen functional inventory and mandatory browser witnesses are the oracle; no legacy implementation is executed',
               'All external IO is simulated; no actual source mutation or Aider service',
               'Monaco model is substituted by bounded test textarea',
               'In-memory fake SHA-256 exercises receipt correlation, not cryptographic digest correctness',

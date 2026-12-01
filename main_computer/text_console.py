@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from main_computer.ai.context import assemble_messages, clip_text
+
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 import hashlib
@@ -1244,7 +1246,7 @@ def compact_context_pack_text(text: str, *, max_chars: int = 2200, max_manifest_
             break
 
     compact = "\n".join(out).strip()
-    return compact if compact else raw[:max_chars].rstrip() + "\n... [context truncated for operator action-RAG]"
+    return clip_text(compact or raw, max_chars, suffix="\n... [context truncated for operator action-RAG]")[0]
 
 
 def compact_model_messages_for_operator(model_input: TextConsoleModelInput) -> list[ChatMessage]:
@@ -1550,12 +1552,10 @@ def build_text_console_clob_grounded_answer_messages(
         f"- context_root: {text_console_config.context_root}\n"
         f"- working_directory: {text_console_config.working_directory}"
     )
-    return [
-        ChatMessage(role="system", content=ai_control_prompt_text("text_console.clob_grounded_answer.system", CLOB_GROUNDED_ANSWER_PROMPT)),
-        ChatMessage(role="system", content=root_hint),
-        ChatMessage(role="system", content=str(clob_lookup_text or "").strip()),
-        ChatMessage(role="user", content=str(prompt or "")),
-    ]
+    return assemble_messages(system_messages=[
+        ai_control_prompt_text("text_console.clob_grounded_answer.system", CLOB_GROUNDED_ANSWER_PROMPT),
+        root_hint, str(clob_lookup_text or "").strip(),
+    ], user_text=str(prompt or ""))
 
 
 def run_text_console_clob_grounded_answer(
@@ -1658,13 +1658,11 @@ def build_text_console_model_input(
     computer = MainComputer.build(legacy_config)
     context_pack = computer.context_pack(source)
     web_search_context, web_search_text = computer._web_search_context(source)
-    messages = [
-        ChatMessage(role="system", content=ai_control_prompt_text("router.system", ROUTER_SYSTEM_PROMPT)),
-        ChatMessage(role="system", content=context_pack.text),
-        *([ChatMessage(role="system", content=web_search_text)] if web_search_text else []),
-        ChatMessage(role="system", content=ai_control_prompt_text("text_console.chat.system", TEXT_CONSOLE_AI_SYSTEM_PROMPT)),
-        ChatMessage(role="user", content=str(source or "")),
-    ]
+    messages = assemble_messages(system_messages=[
+        ai_control_prompt_text("router.system", ROUTER_SYSTEM_PROMPT), context_pack.text,
+        *([web_search_text] if web_search_text else []),
+        ai_control_prompt_text("text_console.chat.system", TEXT_CONSOLE_AI_SYSTEM_PROMPT),
+    ], user_text=str(source or ""))
     return TextConsoleModelInput(
         text_console_config=text_console_config,
         legacy_config=legacy_config,

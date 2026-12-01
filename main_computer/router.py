@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from main_computer.ai.context import assemble_messages
+
 from dataclasses import asdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -116,12 +118,10 @@ class MainComputer:
             print(f"[fallback][router] chat prompt chars={len(prompt)}", flush=True)
         context_pack = context_pack or self.context_pack(prompt)
         web_search_context, web_search_text = self._web_search_context(prompt)
-        messages = [
-            ChatMessage(role="system", content=ai_control_prompt_text("router.system", SYSTEM_PROMPT)),
-            ChatMessage(role="system", content=context_pack.text),
-            *([ChatMessage(role="system", content=web_search_text)] if web_search_text else []),
-            ChatMessage(role="user", content=prompt),
-        ]
+        messages = assemble_messages(system_messages=[
+            ai_control_prompt_text("router.system", SYSTEM_PROMPT), context_pack.text,
+            *([web_search_text] if web_search_text else []),
+        ], user_text=prompt)
         if self.config.fallback:
             print(f"[fallback][router] sending {len(messages)} messages to {self.provider.name}/{self.provider.model}", flush=True)
         response = self.provider.chat(messages)

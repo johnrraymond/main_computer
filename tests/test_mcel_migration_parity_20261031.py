@@ -57,20 +57,6 @@ console.log('PASS document-tabs');
     assert "PASS document-tabs" in result.stdout
 
 
-def test_document_tabs_and_aider_transaction_controls_exist_in_both_surfaces() -> None:
-    runtime = (SCRIPTS / "code-editor.js").read_text(encoding="utf-8")
-    assert "renderDocumentTabs" in runtime and "bindDocumentTabs" in runtime
-    assert "core.activateDocument(state, path)" in runtime
-    assert "#code-editor-transaction-preview" in runtime
-    assert "#code-editor-transaction-apply" in runtime
-    assert 'id="code-editor-transaction-preview"' in runtime
-    assert 'id="code-editor-transaction-apply"' in runtime
-    assert 'bindButton("#aider-run"' not in runtime
-    assert "Discard unsaved changes" in runtime
-    aider = (SCRIPTS / "code-editor-aider-actions.js").read_text(encoding="utf-8")
-    assert 'sendAiderAction("/api/applications/aider/prepare"' in aider
-    assert 'sendAiderAction("/api/applications/aider/run"' in aider
-    assert "aiderArchiveList" in aider
 
 
 def test_file_hierarchy_uses_scoped_adapter_and_never_mutates() -> None:

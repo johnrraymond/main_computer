@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from main_computer.ai.context import assemble_messages, redact_evidence
+
 import argparse
 from dataclasses import asdict
 from datetime import datetime
@@ -378,7 +380,7 @@ def build_grounded_prompt(
             "\n".join(
                 [
                     f"--- SOURCE {chunk.path} lines {chunk.start_line}-{chunk.end_line} score={chunk.score} ---",
-                    chunk.content,
+                    redact_evidence(chunk.content),
                 ]
             )
         )
@@ -446,10 +448,7 @@ def _provider_from_config(config: MainComputerConfig) -> LLMProvider:
 
 def _model_decomposition(provider: LLMProvider, prompt: str) -> dict[str, Any]:
     response = provider.chat(
-        [
-            ChatMessage(role="system", content=DECOMPOSITION_PROMPT),
-            ChatMessage(role="user", content=prompt),
-        ]
+        assemble_messages(system_messages=[DECOMPOSITION_PROMPT], user_text=prompt)
     )
     parsed = parse_json_object(response.content)
     parsed.setdefault("provider", response.provider)
@@ -462,10 +461,7 @@ def _model_decomposition(provider: LLMProvider, prompt: str) -> dict[str, Any]:
 
 def _model_grounded_plan(provider: LLMProvider, grounded_prompt: str) -> dict[str, Any]:
     response = provider.chat(
-        [
-            ChatMessage(role="system", content=GROUNDED_PLAN_PROMPT),
-            ChatMessage(role="user", content=grounded_prompt),
-        ]
+        assemble_messages(system_messages=[GROUNDED_PLAN_PROMPT], user_text=grounded_prompt)
     )
     parsed = parse_json_object(response.content)
     parsed.setdefault("provider", response.provider)

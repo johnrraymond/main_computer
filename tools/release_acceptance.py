@@ -1,4 +1,10 @@
-"""Read-only 0.1.0 release decision; see pretty_docs/release-acceptance-0.1.0.md.
+"""0.1.0 functional acceptance inventory (default); --certify checks release readiness.
+
+Functional acceptance reuses scoped verified reports without freezing source,
+requiring a package, or reading a candidate review. No tests or financial
+operations are automatically executed by this inventory.
+
+Certification mode: see pretty_docs/release-acceptance-0.1.0.md.
 
 Legacy reports are scoped historical observations, not candidate attestations.
 A reviewer binds redacted evidence to the exact candidate via review.json.
@@ -184,7 +190,7 @@ def candidate(root, source, review):
         return {'status':'BLOCKED','reason':str(exc) if isinstance(exc,ValueError) and str(exc).isupper() else 'CANDIDATE_MANIFEST_INCOMPLETE'}
 
 
-def historical(root):
+def historical(root, *, include_release=True):
     """Discover existing scoped proof; no invocation of any test or live operation."""
     found={}; rejected=[]
     def load(key, path, validator):
@@ -215,6 +221,21 @@ def historical(root):
     load('worker-identity',p/'mcel-worker-identity-live/report.json',lambda r:r.get('schema')=='mcel.worker.identity-live.v1' and r.get('status')=='PASS' and r.get('scope')=='canonical-worker-local-identity-selection-only' and alltrue(r.get('checks'),1))
     load('approval',p/'mcel-worker-approval-path/report.json',lambda r:r.get('schema')=='mcel.worker.identity-live.v1' and r.get('status')=='PASS' and r.get('scope')=='canonical-worker-local-slh-disposable-approval' and r.get('organizationCleanup')=='REMOVED' and r.get('sessionCleanup')=='REVOKED' and all(r.get('checks',{}).get(k) is True for k in ('unapprovedAccessRefused','workerSignedRequestPending','slhPendingRowObserved','slhApprovalObserved','workerSignedAuthentication','revokedWorkerAccessDenied','organizationRecordRemoved')))
     load('slh-read',p/'mcel-functional-live-acceptance/report.json',lambda r:r.get('schema')=='mcel.functional-live-acceptance.v1' and r.get('apps',{}).get('slh',{}).get('status')=='PASS_LIVE_READ_ONLY')
+    load('secure-gateway',p/'mcel-secure-functional-smoke/report.json',lambda r:
+         r.get('schema')=='mcel.secure-functional-smoke.v1' and r.get('status')=='PASS' and r.get('stage')=='complete' and
+         all(r.get('checks',{}).get(k) is True for k in ('trusted-https','anonymous-denied','challenge','authenticate','secure-cookie','authenticated-session','protected-worker-shell','protected-api','disposable-session-revoked')))
+    # This report establishes the isolated UI/adapter/service cases, not live deployment.
+    load('slh-isolated-lifecycle',p/'mcel-slh-full-functional/report.json',lambda r:
+         r.get('schema')=='mcel.slh.full-functional.v1' and r.get('mode')=='isolated' and
+         r.get('safety',{}).get('production_mutations')=='NEVER_DISPATCHED' and
+         {'lifecycle-configuration-ui','lifecycle-configuration-isolated','lifecycle-startstop-ui','lifecycle-startstop-isolated'} <=
+         {c['id'] for c in r.get('cases',[]) if c.get('result',{}).get('status')=='PASS'})
+    load('seh-isolated-lifecycle',p/'mcel-slh-full-functional/report.json',lambda r:
+         r.get('schema')=='mcel.slh.full-functional.v1' and r.get('mode')=='isolated' and
+         r.get('safety',{}).get('production_mutations')=='NEVER_DISPATCHED' and
+         {'seh-deploy-canonical-disposable-execution','seh-undeploy-state-isolated','seh-connection-startstoprestart-http-isolated','seh-connection-startstoprestart-ui-execution'} <=
+         {c['id'] for c in r.get('cases',[]) if c.get('result',{}).get('status')=='PASS'})
+
     # Revalidate source reports directly using the existing R06 validator; do
     # not trust its aggregate PASS string or call its optional live runner.
     try:
@@ -241,9 +262,38 @@ def historical(root):
                     rejected.append({'key':'browser-'+gate,'reason':'BROWSER_EVIDENCE_STALE_OR_INVALID'})
         except Exception as exc:
             rejected.append({'key':'browser','reason':'BROWSER_VALIDATOR_UNAVAILABLE','error_class':type(exc).__name__})
-    for path in sorted((root/'release_reports').glob('*.json'),key=lambda x:x.stat().st_mtime_ns,reverse=True):
+    for path in sorted((root/'release_reports').glob('*.json'),key=lambda x:x.stat().st_mtime_ns,reverse=True) if include_release else ():
         load('source-preflight',path.relative_to(root),lambda r:r.get('schema')=='main-computer.release-candidate-report.v1' and r.get('release_status')=='candidate-preflight-passed' and r.get('preflight',{}).get('ok') is True)
         if 'source-preflight' in found: break
+    if not include_release:
+        from tools.chain_hub_functional_acceptance import BASE as FA01_BASE, valid_proof
+        for key, suite in (('public-mainnet','live'),('public-testnet','live'),
+                           ('topology-finality','live'),('all-hubs','live'),
+                           ('quorum','quorum'),('isolation','isolation')):
+            paths=[root/FA01_BASE/f'{name}.json' for name in (suite,'all')]
+            present=[p for p in paths if p.is_file()]
+            if present:
+                latest=max(present,key=lambda p:p.stat().st_mtime_ns)
+                load('fa01-'+key, latest.relative_to(root), lambda r,key=key:valid_proof(r,key))
+        from tools.fa02_financial_acceptance import BASE as FA02_BASE, valid_recovery, valid_failed_work, valid_cancelled_offer
+        for key in ('owner-death','durability'):
+            load('fa02-'+key,FA02_BASE/'recovery.json',lambda r,key=key:valid_recovery(r,key))
+        from tools.fa02_testnet_settlement import valid_report as valid_testnet_settlement
+        negative_lanes={
+            'deployed-testnet-intentional-worker-failure': ('fa02-failed-work',valid_failed_work),
+            'deployed-testnet-preacceptance-offer-cancellation': ('fa02-cancelled-offer',valid_cancelled_offer),
+        }
+        seen=set()
+        for path in sorted((root/p/'mcel_worker_employment_acceptance').glob('*/report.json'), key=lambda x:x.stat().st_mtime_ns, reverse=True):
+            try: row=obj(path)
+            except Exception: continue
+            lane=negative_lanes.get(row.get('scope'))
+            if lane and lane[0] not in seen:
+                key,validator=lane
+                load(key,path.relative_to(root),lambda r:validator(r) and r.get('run_id')==path.parent.name)
+                seen.add(key)
+                if len(seen)==len(negative_lanes): break
+        load('fa02-testnet-settlement',FA02_BASE/'testnet-settlement.json',lambda r:valid_testnet_settlement(root,r))
     return found,rejected
 
 
@@ -373,6 +423,144 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     return report
 
 
+
+# These combinations cover the entire functional criterion, not merely a related
+# successful report. Other historical keys are partial evidence until the missing
+# assertion is collected. R06 validates and correlates R03C/R04/R05 before reuse.
+FUNCTIONAL_PROOFS = {
+    'P0-03/testnet-paid': ('R03A','fa02-failed-work','fa02-cancelled-offer'),
+    'P0-03/testnet-settlement': ('fa02-testnet-settlement',),
+    'P0-04/durability': ('fa02-durability',),
+    'P0-01/public-mainnet': ('fa01-public-mainnet',),
+    'P0-01/public-testnet': ('fa01-public-testnet',),
+    'P0-01/topology-finality': ('fa01-topology-finality',),
+    'P0-01/quorum': ('fa01-quorum',),
+    'P0-02/all-hubs': ('fa01-all-hubs',),
+    'P0-02/availability-isolation': ('fa01-isolation','fa01-all-hubs','R03A','R04'),
+    'P0-02/routing': ('R04',),
+    'P0-03/mainnet-canary': ('R03C','R04','R05'),
+    'P0-04/owner-death': ('crash',),
+    'P0-05/gateway': ('secure-gateway','worker-identity'),
+    'P0-07/primary-and-relay': ('dual','R03C'),
+    'P0-08/canonical-approval': ('approval',),
+    'P0-08/relay-bank': ('dual','R03A','R03C'),
+    'P0-09/dual-employment': ('dual',),
+    'P0-10/work-cycle': ('browser-work-cycle',),
+    'P0-12/ownership': ('R03C','R05'),
+    'P0-13/resident': ('resident','restart'),
+    'P0-14/passthrough': ('passthrough',),
+    'P0-14/resident-earning': ('R03C','R05','dual'),
+}
+# Explicit partial scopes keep a related PASS from closing an untested requirement.
+FUNCTIONAL_GAPS = {
+    'P0-01/public-mainnet': 'Public RPC, fee, registry and runtime/manifest reads are covered by the network smoke; verify expected genesis identity separately.',
+    'P0-01/public-testnet': 'Public RPC, fee, registry and runtime/manifest reads are covered by the network smoke; verify expected genesis identity separately.',
+    'P0-01/topology-finality': 'Verify live authoritative validator membership against Mother/Coolify, finalized block progression and deployed artifact/runtime agreement on both networks.',
+    'P0-01/quorum': 'Collect isolated or Testnet quorum-loss and recovery evidence without disrupting Mainnet.',
+    'P0-02/all-hubs': 'Entry URL smoke is not an inventory of every concrete Hub; verify per-member identity, version, namespace and protocol against authoritative topology.',
+    'P0-02/availability-isolation': 'Verify expiration/heartbeat and wrong-network offer, request, MSK and credit refusal; audit active retired-route consumers.',
+    'P0-03/testnet-paid': 'Managed paid success proves charge, claim and replay; retain failed and canceled Testnet hold/earning reconciliation evidence.',
+    'P0-03/testnet-settlement': 'Verify advertised Testnet bridge and settlement receipts with exact balances and replay; Mainnet receipts do not substitute.',
+    'P0-04/durability': 'Owner-death alone is insufficient; retain concurrent reservations, late completion fencing, committed restart durability and ambiguous-record refusal results.',
+    'P0-05/gateway': 'Need secure gateway smoke and canonical Worker identity proof; identity selection alone does not prove the authentication protocol.',
+    'P0-05/persistence': 'Retain live Windows browser and MC restart persistence and revocation evidence; isolated bootstrap alone is insufficient.',
+    'P0-06/authority': 'Protected reads and approval are partial; verify administrator discovery, unauthorized mutation/elevation/removal refusal and UI state.',
+    'P0-06/lifecycle': 'Restart and isolated lifecycle reports are partial; verify stop/start, launcher non-resurrection and refusal/recovery.',
+    'P0-07/lifecycle': 'Isolated SEH lifecycle cases and deployed transport are partial; verify deployment failure/refusal/recovery and primary postflight.',
+    'P0-08/remote-ui': 'Exercise actual shipped remote Worker Connect/registration, or establish that it is not shipped.',
+    'P0-10/wallet-msk': 'Verify wrong/stale network or authorization refusal in addition to canonical wallet connection and fresh MSK/revocation.',
+    'P0-10/offer-registration': 'Verify a live connection and withdrawal as well as canonical acknowledged offer and cleanup.',
+    'P0-10/work-cycle': 'Need the native browser harness current-source, fresh work-cycle proof; prior R03B remains historical work delivery.',
+    'P0-11/enforcement': 'Retain adversarial browser and isolated backend spending evidence, including durable uncertain-spend reconciliation.',
+    'P0-11/positive': 'Managed and browser work delivery do not establish positive use of the same requester enforcement boundary with correlated debit/hold.',
+    'P0-12/pinky-policy': 'Dual-employment uses a fixture obligation; verify production price and qualifying/nonqualifying obligation behavior.',
+    'P0-12/reserve-sweep': 'Verify actual authorized Testnet Pinky Promise Reserve sweep, durable ledger reconciliation and replay.',
+    'P0-13/testnet': 'Verify automatic wallet/MSK/balance readiness in a separate Testnet ORG; never repoint resident Mainnet.',
+    'P0-13/maintenance': 'Retain signer provisioning/recovery/import, expiry/revocation/outage and local continuity results.',
+    'P0-14/resident-requester': 'Isolated passthrough is not actual outbound resident spending; correlate ORG debit and verify remote requester scope.',
+}
+FUNCTIONAL_EXTRA_KEYS = {
+    'P0-03/testnet-paid': ('fa02-failed-work',),
+    'P0-05/gateway': ('secure-gateway',),
+    'P0-06/lifecycle': ('slh-isolated-lifecycle',),
+    'P0-07/lifecycle': ('seh-isolated-lifecycle','R03C','dual'),
+}
+FUNCTIONAL_COMMANDS = {
+    'P0-01/public-mainnet': ('python -m tools.chain_hub_functional_acceptance --suite live',),
+    'P0-01/public-testnet': ('python -m tools.chain_hub_functional_acceptance --suite live',),
+    'P0-01/topology-finality': ('python -m tools.chain_hub_functional_acceptance --suite live',),
+    'P0-01/quorum': ('python -m tools.chain_hub_functional_acceptance --suite quorum',),
+    'P0-02/all-hubs': ('python -m tools.chain_hub_functional_acceptance --suite live',),
+    'P0-02/availability-isolation': ('python -m tools.chain_hub_functional_acceptance --suite isolation',),
+    'P0-03/testnet-paid': ('python -m tools.fa02_financial_acceptance --suite testnet-failure --authorize-testnet-work','python -m tools.fa02_financial_acceptance --suite testnet-cancellation --authorize-testnet-work'),
+    'P0-03/testnet-settlement': ('python -m tools.fa02_financial_acceptance --suite testnet-settlement --source-run <existing-success-run> --funding-run <existing-funding-run>',),
+    'P0-04/owner-death': ('python -m tools.fa02_financial_acceptance',),
+    'P0-04/durability': ('python -m tools.fa02_financial_acceptance',),
+    'P0-07/lifecycle': ('python -m tools.mcel_slh_full_functional_acceptance --mode isolated',),
+    'P0-06/authority': ('python -m tools.mcel_slh_dangerous_functional_acceptance --mode isolated',),
+}
+
+
+def evaluate_functional(root, *, observations=None):
+    """Inventory functional assertions only. No candidate, review or package input."""
+    found,rejected=observations if observations is not None else historical(root,include_release=False)
+    if 'fa02-owner-death' in found and 'crash' not in found:
+        found={**found,'crash':found['fa02-owner-death']}
+    gates={}; gaps=[]
+    rejected_keys={r.get('key') for r in rejected}
+    rejected_keys.update(k for r in rejected for k in ('R03A','R03B','R03C','R04','R05') if str(r.get('reason','')).startswith(k+'_'))
+    for gate,specs in SPECS.items():
+        if not gate.startswith('P0-'): continue
+        rows={}
+        for name,scope,criterion,commands,keys in specs:
+            ident=gate+'/'+name
+            # The functional topology check still requires deployed identity agreement;
+            # only the exact release-candidate binding is deferred.
+            if ident=='P0-01/topology-finality':
+                criterion=criterion.replace('candidate artifact/runtime equivalence','deployed artifact/runtime equivalence')
+            required=FUNCTIONAL_PROOFS.get(ident,())
+            keys=tuple(dict.fromkeys((*keys,*FUNCTIONAL_EXTRA_KEYS.get(ident,()),*required)))
+            present=[k for k in keys if k in found]
+            missing=[k for k in required if k not in found]
+            complete=bool(required) and not missing
+            rejected_for_gate=[k for k in keys if k in rejected_keys]
+            reason=('SCOPED_FUNCTIONAL_PROOF_VERIFIED' if complete else
+                    'SCOPED_REPORT_NOT_VERIFIED' if rejected_for_gate else
+                    'PARTIAL_FUNCTIONAL_EVIDENCE' if present else 'REQUIRED_EVIDENCE_MISSING')
+            status='PASS' if complete else 'BLOCKED' if rejected_for_gate else 'NOT_RUN'
+            row={'status':status,'reason':reason,'scope':scope,'criterion':criterion,
+                 'evidence_keys':present,'required_proof_keys':list(required),'missing_proof_keys':missing,
+                 'rejected_evidence_keys':rejected_for_gate,
+                 'existing_commands':list(dict.fromkeys((*commands,*FUNCTIONAL_COMMANDS.get(ident,()))))}
+            if ident=='P0-03/testnet-paid':
+                row['limitations']=['Cancellation evidence covers supported preacceptance offer expiry, not a postacceptance requester-cancel API.']
+            if not complete:
+                row['remaining']=FUNCTIONAL_GAPS.get(ident, 'Collect missing scoped proof: '+', '.join(missing))
+                if ident=='P0-03/testnet-paid' and 'fa02-failed-work' in found and 'fa02-cancelled-offer' not in found:
+                    row['remaining']='Intentional Testnet failure accounting verified; verify supported preacceptance cancellation and late ACK refusal.'
+                if ident=='P0-03/testnet-settlement':
+                    row['remaining']='Verify existing Testnet deposit receipts and replay, then native settlement of the existing claim through the deployed Testnet Hub.'
+                gaps.append({'gate':gate,'subgate':name,**row})
+            rows[name]=row
+        states={v['status'] for v in rows.values()}
+        status='PASS' if states=={'PASS'} else 'FAIL' if 'FAIL' in states else 'BLOCKED' if 'BLOCKED' in states else 'NOT_RUN'
+        gates[gate]={'title':TITLES[gate],'status':status,'subgates':rows}
+    count=sum(g['status']=='PASS' for g in gates.values())
+    subgates=[r for g in gates.values() for r in g['subgates'].values()]
+    # Commands are existing starting points, not a claim that running a command
+    # alone covers a composite criterion. Never automatically replay paid work.
+    return {'schema':'main-computer.functional-acceptance.v1','version':VERSION,
+            'scope':'functional-acceptance-only','generated_at':now(), 'gates':gates,
+            'p0_passed':count,'p0_total':len(gates),'subgates_passed':sum(r['status']=='PASS' for r in subgates),
+            'subgates_total':len(subgates),'evidence':found,'rejected_reports':rejected,
+            'remaining_gaps':gaps,'next_action':gaps[0] if gaps else None,
+            'status':'PASS_FUNCTIONAL_ACCEPTANCE' if not gaps else 'INCOMPLETE_FUNCTIONAL_ACCEPTANCE',
+            'limitations':['Scoped previously verified results are functional evidence, not a fresh runtime or release certificate.',
+                           'Partial evidence never passes a whole criterion; rejected evidence is not by itself a demonstrated product defect.',
+                           'The inventory is read-only apart from its report; no tests or financial actions are executed.',
+                           'Candidate binding, package testing and release approval are separate (--certify).']}
+
+
 def write_json(path,row):
     path.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=path.parent,delete=False,suffix='.partial') as f:
@@ -411,11 +599,27 @@ def template(report,review=None):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',choices=(VERSION,),required=True)
+    parser.add_argument('--certify',action='store_true',help='Separate exact-candidate release certification mode.')
     parser.add_argument('--review',type=Path,default=BASE/'review.json',help='Optional candidate-bound operator evidence review; default is read-only discovery.')
     parser.add_argument('--write-review-template',action='store_true',help='Write review.template.json, never overwrite the operator review.')
     parser.add_argument('--approve-release',metavar='DECISION_SHA256',help='Explicit approval of the exact fully passing decision fingerprint.')
     parser.add_argument('--reviewer',help='Release authority approving the decision.')
     args=parser.parse_args(argv)
+    if not args.certify:
+        if args.write_review_template or args.approve_release or args.reviewer or args.review!=BASE/'review.json':
+            parser.error('candidate review options require --certify')
+        report=evaluate_functional(ROOT)
+        path=ROOT/BASE/'functional.json'
+        write_json(path,report)
+        for gate,v in report['gates'].items():
+            print('FUNCTIONAL_ACCEPTANCE',gate,v['status'],v['title'],f"verified={sum(r['status']=='PASS' for r in v['subgates'].values())}/{len(v['subgates'])}")
+            for name,row in v['subgates'].items():
+                print('  ',name,row['status'],row['reason'])
+                if row['status']!='PASS':
+                    print('    remaining:',row['remaining'])
+        if report['next_action']: print('FUNCTIONAL_ACCEPTANCE NEXT',json.dumps(report['next_action']))
+        print('FUNCTIONAL_ACCEPTANCE',report['status'],f"p0={report['p0_passed']}/{report['p0_total']}",f"subgates={report['subgates_passed']}/{report['subgates_total']}",f'report={path}')
+        return 0 if report['status']=='PASS_FUNCTIONAL_ACCEPTANCE' else 1
     if bool(args.approve_release)!=bool(args.reviewer): parser.error('approval fingerprint and reviewer must be provided together')
     review_path=ROOT/args.review
     try: review=obj(review_path) if review_path.exists() else {}

@@ -215,10 +215,11 @@ def inspect_static_contract(repo: Path) -> dict[str, Any]:
     ]
     if missing_files:
         return {
-            "state": "missing",
+            "state": "retired" if not html_path.exists() else "missing",
             "missingFiles": missing_files,
             "checks": [],
-            "failures": [f"missing required file: {item}" for item in missing_files],
+            "failures": (["Retired legacy Code Editor layout proof; canonical layout acceptance required."]
+                         if not html_path.exists() else [f"missing required file: {item}" for item in missing_files]),
         }
 
     html = _read_text(html_path)

@@ -858,15 +858,13 @@ class ViewportPrettyDocsTests(unittest.TestCase):
         self.assertLess(page_metric["sourceInkBoundingBox"]["bottom"], height - 2)
 
     def test_document_pdf_vector_payload_inlines_computed_page_styles(self) -> None:
-        script = Path("main_computer/web/applications/scripts/document-pdf.js").read_text(encoding="utf-8")
-
+        script = Path("tools/fixtures/mcel_document_pdf_surface_capture.js").read_text(encoding="utf-8")
         self.assertIn("function copyComputedStylesForPdfVectorExport", script)
         self.assertIn("function cloneLivePageForPdfVectorExport", script)
-        self.assertIn('"text-transform"', script)
         self.assertIn("for (let index = 0; index < computed.length; index += 1)", script)
         self.assertIn('clone.setAttribute("data-vector-live-page", String(index))', script)
-        self.assertIn("payload.vectorPages = collectPdfVectorPages()", script)
-        self.assertIn("buildPdfPayload({includeLiveVectorPages: true, includeLivePageImages: true})", script)
+        self.assertIn("surface.getExportPages()", script)
+        self.assertIn("captureLivePagePngForPdf(page,i+1,size)", script)
 
     def test_docs_export_pdf_falls_back_to_local_chromium_when_playwright_import_fails(self) -> None:
         class DummyDocsRoutes(ViewportDocsRoutesMixin):

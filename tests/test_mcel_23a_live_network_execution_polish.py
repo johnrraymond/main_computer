@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -61,7 +64,6 @@ def test_23a_live_network_execution_polish_contracts_and_blockers_exist() -> Non
 
 def test_23a_is_after_22f_and_bound_into_runtime_receipt_copy_and_visible_surfaces() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     idx_22f = lab.index("function mcelWallet22fPolicyBoundExecutionReadinessSurface")
@@ -107,12 +109,3 @@ def test_23a_is_after_22f_and_bound_into_runtime_receipt_copy_and_visible_surfac
     for marker in html_markers:
         assert marker in app
 
-    studio_markers = [
-        "wallet23aLiveNetworkExecutionPolish",
-        "wallet23aLiveRouteStatus",
-        "wallet23aCanExecuteRoute",
-        "liveNetworkExecutionPolishActive",
-        "23A/23B pre-send live route readiness",
-    ]
-    for marker in studio_markers:
-        assert marker in studio

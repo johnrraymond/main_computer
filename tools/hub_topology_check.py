@@ -105,6 +105,98 @@ def _application_project(raw: Mapping[str, Any]) -> str:
     return ""
 
 
+def _resolve_application_environment(
+    client: Any, project_uuid: str, application_uuid: str,
+    item: Mapping[str, Any], detail: Mapping[str, Any],
+) -> str:
+    """Resolve omitted placement by joining live application and project records.
+
+    Coolify application GET may expose environment_id instead of the create
+    API's environment_name/project_uuid. Never select an environment just
+    because its name is expected or it is the only environment in a project.
+    """
+    def field(record: Mapping[str, Any], key: str) -> str:
+        value = record.get(key)
+        return str(value).strip() if value is not None else ""
+
+    def identifiers(key: str) -> set[str]:
+        values = set()
+        for record in (item, detail):
+            nested = record.get("environment")
+            values.add(field(record, f"environment_{key}"))
+            if isinstance(nested, Mapping):
+                values.add(field(nested, key))
+        values.discard("")
+        if len(values) > 1:
+            raise ValueError(f"conflicting application environment {key} values")
+        return values
+
+    if not project_uuid or not application_uuid:
+        raise ValueError("missing project/application UUID")
+    if any(field(record, "uuid") not in ("", application_uuid) for record in (item, detail)):
+        raise ValueError("application UUID mismatch")
+    if any(_application_project(record) not in ("", project_uuid) for record in (item, detail)):
+        raise ValueError("application project mismatch")
+    ids, uuids = identifiers("id"), identifiers("uuid")
+    project_path = "/api/v1/projects/" + urllib.parse.quote(project_uuid, safe="")
+    response = client.request("GET", project_path + "/environments")
+    if not response.ok:
+        raise ValueError(f"project environments GET returned HTTP {response.status}")
+    body = response.body
+    if _pagination_unknown(body):
+        raise ValueError("project environment inventory is paginated/incomplete")
+    if isinstance(body, dict):
+        body = next((body[k] for k in ("environments", "data", "items")
+                     if isinstance(body.get(k), list)), None)
+    if not isinstance(body, list) or any(not isinstance(row, dict) for row in body):
+        raise ValueError("invalid project environment inventory")
+    matches = []
+    for row in body:
+        env = row
+        # UUID-only inventory cannot establish a numeric ID match. The
+        # existing Coolify project/environment detail API exposes that ID.
+        needs_detail = ((ids and not field(env, "id")) or
+                        (not ids and not uuids and not isinstance(env.get("applications"), list)))
+        if needs_detail:
+            env_uuid = field(env, "uuid")
+            if not env_uuid:
+                raise ValueError("environment detail cannot be resolved without UUID")
+            result = client.request("GET", project_path + "/" + urllib.parse.quote(env_uuid, safe=""))
+            if not result.ok or not isinstance(result.body, dict):
+                raise ValueError(f"project environment detail unavailable (HTTP {result.status})")
+            env = result.body
+            if (field(env, "uuid") not in ("", env_uuid) or
+                    field(env, "name") != field(row, "name")):
+                raise ValueError("project environment inventory/detail mismatch")
+            env = {**row, **env}
+        if ids or uuids:
+            id_match = field(env, "id") in ids
+            uuid_match = field(env, "uuid") in uuids
+            if not (id_match or uuid_match):
+                if ids and not field(env, "id"):
+                    raise ValueError("environment detail does not disclose its ID")
+                if uuids and not field(env, "uuid"):
+                    raise ValueError("environment detail does not disclose its UUID")
+                continue
+            if (ids and not id_match) or (uuids and not uuid_match):
+                raise ValueError("conflicting application environment identity")
+        else:
+            applications = env.get("applications")
+            if not isinstance(applications, list) or any(
+                not isinstance(app, dict) or not field(app, "uuid") for app in applications
+            ):
+                raise ValueError("environment application membership not disclosed")
+            if not any(field(app, "uuid") == application_uuid for app in applications):
+                continue
+        name = field(env, "name")
+        if not name:
+            raise ValueError("matched environment has no name")
+        matches.append(name)
+    if len(matches) != 1:
+        raise ValueError(f"application placement not unique in configured project (matches={len(matches)})")
+    return matches[0]
+
+
 def _hub_candidates(network: str, state_ids: set[str], applications: list[dict[str, Any]]) -> list[tuple[str, str, dict[str, Any]]]:
     result = []
     pattern = re.compile(r"^main-computer-(" + re.escape(network) + r"[a-z]-hub[1-9][0-9]*)$")
@@ -248,8 +340,19 @@ def observe_topology(
                 unknown.append(_error("HUB_COOLIFY_APP_PLACEMENT_MISMATCH", f"{controller_id}: application {uuid} identity/environment/project mismatch"))
                 continue
             if not environment_name:
-                unknown.append(_error("HUB_COOLIFY_ENVIRONMENT_UNVERIFIED", f"{controller_id}: application {uuid} does not disclose its environment"))
-                continue
+                try:
+                    environment_name = _resolve_application_environment(
+                        client, coords["project_uuid"], uuid, item, detail)
+                except Exception as exc:
+                    unknown.append(_error("HUB_COOLIFY_ENVIRONMENT_UNVERIFIED",
+                                          f"{controller_id}: application {uuid}: {type(exc).__name__}: {exc}"))
+                    continue
+                if environment_name != f"{network}-hubs":
+                    unknown.append(_error("HUB_COOLIFY_APP_PLACEMENT_MISMATCH",
+                                          f"{controller_id}: application {uuid} resolved to wrong environment"))
+                    continue
+                # The matching environment was read within this exact project.
+                project_uuid = coords["project_uuid"]
             if membership_only and not project_uuid:
                 unknown.append(_error("HUB_COOLIFY_PROJECT_UNVERIFIED", f"{controller_id}: application {uuid} does not disclose its project"))
                 continue

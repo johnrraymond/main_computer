@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from main_computer.ai.context import clip_text
+
 from dataclasses import dataclass, field
 from pathlib import Path
 import json
@@ -249,14 +251,7 @@ class DeterministicRagRetriever:
                 remaining = self.config.max_context_chars - used
                 if remaining <= 0:
                     break
-                truncated = False
-                if len(numbered) > remaining:
-                    suffix = "\n[chunk truncated by context budget]"
-                    if remaining <= len(suffix):
-                        numbered = suffix[:remaining]
-                    else:
-                        numbered = numbered[: remaining - len(suffix)] + suffix
-                    truncated = True
+                numbered, truncated = clip_text(numbered, remaining, suffix="\n[chunk truncated by context budget]")
                 chunk = RagChunk(
                     path=candidate.path,
                     start_line=start,

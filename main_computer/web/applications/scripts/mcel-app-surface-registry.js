@@ -103,12 +103,26 @@ var McelAppSurfaceRegistry = (() => {
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Multi-lane computation surface; requires Calculator semantic extraction, shared layout grammar, runtime ownership, visual fit, and diagnostic no-throw checks."
     },
+    onlyoffice: {
+      appId: "onlyoffice", label: "ONLYOFFICE", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "onlyoffice.surface.editor", contractId: "onlyoffice.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical paired workbook surface; isolated and live evidence remain independently required."
+    },
     terminal: {
       appId: "terminal", label: "Terminal", state: "surface-aware",
       conformanceRequired: true, maturity: "runtime-baseline",
       surfaceId: "terminal.surface.workspace", contractId: "terminal.contract.default.app-health",
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Canonical composed Terminal. Mandatory conformance; live evidence remains independently required."
+    },
+    worker: {
+      appId: "worker", label: "Worker", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:worker.worker", contractId: "worker.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical generated Worker with bounded marketplace compatibility; live evidence remains separately required."
     },
     document: {
       appId: "document",
@@ -130,11 +144,9 @@ var McelAppSurfaceRegistry = (() => {
     conductor: {appId: "conductor", label: "Conductor", state: "legacy", conformanceRequired: false},
     email: {appId: "email", label: "Email", state: "legacy", conformanceRequired: false},
     "layout-builder": {appId: "layout-builder", label: "Layout Builder", state: "legacy", conformanceRequired: false},
-    onlyoffice: {appId: "onlyoffice", label: "ONLYOFFICE", state: "native-candidate", conformanceRequired: false, maturity: "paired-source-compiled", notes: "Canonical paired MCEL route; OO01 and OO02/03 live integration certified; OO04/05 pending."},
     "task-manager": {appId: "task-manager", label: "Task Manager", state: "legacy", conformanceRequired: false},
     wallet: {appId: "wallet", label: "Wallet", state: "legacy", conformanceRequired: false},
-    webgl: {appId: "webgl", label: "WebGL", state: "legacy", conformanceRequired: false},
-    worker: {appId: "worker", label: "Worker", state: "legacy", conformanceRequired: false}
+    webgl: {appId: "webgl", label: "WebGL", state: "legacy", conformanceRequired: false}
   });
 
   const APP_POLICIES = deepFreeze({

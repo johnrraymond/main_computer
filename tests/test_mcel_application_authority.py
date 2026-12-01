@@ -196,13 +196,11 @@ class RouteSourceTests(unittest.TestCase):
         self.assertFalse(data['semantic']['calculator']['rendererResolved'])
         self.assertTrue(any(f['code'] == 'ROUTE_RENDERER_UNRESOLVED' and f['appId'] == 'calculator' for f in data['findings']))
 
-    def test_worker_rollback_source(self):
-        import json
-        from main_computer.mcel_worker_route_promotion import RELATIVE_STATE, SCHEMA
-        target = self.root / RELATIVE_STATE
+    def test_retired_worker_rollback_state_cannot_change_route(self):
+        target = self.root / 'runtime/state/mcel_worker_canonical_route.json'
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps({'schema': SCHEMA, 'mode': 'legacy'}), encoding='utf-8')
-        self.assertFalse(route_inventory(self.root)['semantic']['worker']['active'])
+        target.write_text('{"schema":"mcel.worker.canonical-route.v1","mode":"legacy"}', encoding='utf-8')
+        self.assertTrue(route_inventory(self.root)['semantic']['worker']['active'])
 
 
 if __name__ == '__main__':

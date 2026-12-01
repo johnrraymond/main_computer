@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -101,9 +104,8 @@ def test_21def_is_ordered_after_21abc_and_bound_into_boundary_runtime_and_scm() 
         assert marker in lab
 
 
-def test_21def_visible_wallet_board_receipt_copy_and_code_studio_alignment_exist() -> None:
+def test_21def_visible_wallet_board_receipt_copy_exist() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     html_markers = [
@@ -141,17 +143,3 @@ def test_21def_visible_wallet_board_receipt_copy_and_code_studio_alignment_exist
     for marker in render_markers:
         assert marker in lab
 
-    studio_markers = [
-        "wallet21dRetryRecoverySafety",
-        "wallet21dRetryRecoveryStatus",
-        "wallet21dDuplicateSendBlocked",
-        "wallet21ePostConfirmationMcelReceiptIntegration",
-        "wallet21eReceiptIntegrationStatus",
-        "wallet21eChainOutcome",
-        "wallet21fRelockResetLifecycle",
-        "wallet21fRelockLifecycleStatus",
-        "wallet21fRequiresFreshDraftForNextSend",
-        "21D/21E/21F retry safety, post-confirmation receipt integration, and relock lifecycle are visible in Code Studio.",
-    ]
-    for marker in studio_markers:
-        assert marker in studio

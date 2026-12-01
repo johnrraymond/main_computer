@@ -362,6 +362,8 @@ def operation(root,payload):
         if any(str(payload.get(k,'')).startswith(PREFIX) for k in ('account','account_id','id')):
             refuse('EMAIL_ATOMIC_MIGRATED_REFRESH')
         return g.operation(root,payload,local_only=True)
+    if action=='folder-mutation':
+        refuse('EMAIL_FOLDER_MUTATION_REQUIRES_GOFER_LOCAL_STORE')
     if action=='send' and payload.get('attachments'):
         refuse('EMAIL_ATTACHMENT_REQUIRES_GOFER_LOCAL_STORE')
     atomic=atomic_inventory(root)

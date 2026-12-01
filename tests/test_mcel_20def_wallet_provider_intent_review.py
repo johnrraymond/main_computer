@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -17,9 +20,18 @@ def read_app(name: str) -> str:
     return (APPS / name).read_text(encoding="utf-8")
 
 
+def read_canonical_editor_sources() -> str:
+    # The retired Studio is absent. Inspect the actual editor DSL and the
+    # executing semantic runtime/port instead for forbidden provider calls.
+    files = (ROOT / "mcel_apps/code-editor/application.js",
+             SCRIPTS / "mcel-semantic-operational-runtime.js",
+             SCRIPTS / "mcel-semantic-read-ports.js")
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
 def test_20def_provider_intent_review_layers_exist_without_transaction_mutation() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
+    studio = read_canonical_editor_sources()
 
     markers = [
         "mcelWallet20dBuildIntentEnvelope",
@@ -180,27 +192,3 @@ def test_20def_ui_and_render_surfaces_are_visible() -> None:
         assert marker in lab
 
 
-def test_20def_code_studio_receives_matching_proof_dock_fields() -> None:
-    studio = read_script("code-editor-mcel-studio.js")
-
-    markers = [
-        "wallet20dProviderIntentSignature",
-        "wallet20dProviderIntentStatus",
-        "wallet20dProviderIntentStage",
-        "wallet20dProviderSignatureRequested",
-        "wallet20dProviderSignatureReceived",
-        "wallet20eSignedIntentVerification",
-        "wallet20eSignedIntentVerificationStatus",
-        "wallet20eSignedIntentVerificationStage",
-        "wallet20eSignedIntentCurrent",
-        "wallet20fPreSendReviewGate",
-        "wallet20fPreSendReviewStatus",
-        "wallet20fPreSendReviewStage",
-        "wallet20fEligibleForFutureSendPatch",
-        "signedIntentCurrent",
-        "eligibleForFutureSendPatch",
-        "20D/20E/20F",
-        "20A staged unlock contract, 20B signed-intent gate, 20C signature-request preflight, 20D off-chain provider intent signature, 20E signed-intent verification, and 20F pre-send review are visible in Code Studio while transaction send and broadcast remain locked.",
-    ]
-    for marker in markers:
-        assert marker in studio

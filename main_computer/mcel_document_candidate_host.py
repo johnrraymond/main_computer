@@ -7,7 +7,7 @@ from main_computer.mcel_applications_registry import attach_inert_presentation
 ROOT = Path(__file__).resolve().parents[1]
 WEB = Path('main_computer/web/applications')
 SCRIPTS = ('mcel-document-engine.js','mcel-element-registry.js','mcel-elements-core.js',
-           'mcel-document-surface-element.js','mcel-semantic-operational-runtime.js','mcel-document-candidate-port.js','mcel-document-workspace.js')
+           'mcel-document-surface-element.js','mcel-semantic-operational-runtime.js','mcel-document-epub.js','mcel-document-candidate-port.js','mcel-document-workspace.js')
 STYLES = ('document.css','mcel-semantic-workbench.css','mcel-document-surface-element.css','mcel-document-workspace.css')
 
 
@@ -31,7 +31,7 @@ def render_document_candidate(repo=ROOT):
         content = (repo/WEB/kind/name).read_text(encoding='utf-8')
         if f'</{tag}' in content.lower(): raise ValueError('Unsafe inline asset '+name)
         return f'<{tag}>\n{content}\n</{tag}>'
-    page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Document Editor</title>''' + '\n'.join(asset('styles',f) for f in STYLES) + '''</head><body class="mcel-workbench-page mcel-rich-document-workspace">
 <div id="mcel-workbench" aria-label="Native MCEL Document Editor"></div><div id="mcel-workbench-status" role="status"></div>
 <script type="application/json" id="mcel-workbench-ir">''' + payload + '</script>\n' + '\n'.join(asset('scripts',f) for f in SCRIPTS) + '''
@@ -43,6 +43,9 @@ app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation
 window.__mcelWorkbench=Object.freeze({app,appId:'document',getDocumentMetadata:port.getMetadata});
 window.addEventListener('beforeunload',event=>{if(port.isDirty()){event.preventDefault();event.returnValue='';}});
 McelDocumentWorkspace.mount(root,app,port);
+// Composition adds native controls after the operational runtime's first Theme binding.
+// Notify the shared controller once, before declaring the composed workspace ready.
+window.McelUnifiedPresentationController?.refreshOperationalColor(root,{structureChanged:true});
 status.textContent='Document Editor ready';
 }catch(e){status.dataset.error='true';status.textContent='Document Editor unavailable: '+String(e.message||e);throw e;}
 })();</script></body></html>'''

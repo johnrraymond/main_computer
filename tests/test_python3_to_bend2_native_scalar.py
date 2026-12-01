@@ -169,3 +169,89 @@ def test_asset_staging_and_manifest(tmp_path):
             assert set(tar.getnames())=={'program.bend',*report['native_runtime_sha256']}
             assert tar.extractfile('program.bend').read()==code.encode()
             for name in report['native_runtime_sha256']:assert tar.extractfile(name).read()==(tmp_path/'report'/name).read_bytes()
+
+
+def test_posix_paths_against_python(native_core):
+    import posixpath
+    from pathlib import PurePosixPath
+    call,_=native_core
+    paths=['','.','..','a','a/..','a//b/.','a/b/../../..','/a/../b','//','///','//a/../..','../a/../../b','/','a/.hidden','a/b/','//a/b']
+    for path in paths:
+        p=PurePosixPath(path);a=str(p).encode()
+        assert call(25,path.encode())==a
+        assert call(29,path.encode())==posixpath.normpath(path).encode()
+        assert call(30,path.encode())==posixpath.normcase(path).encode()
+        assert call(27,a)==str(p.parent).encode()
+        for suffix in paths:
+            assert call(26,a,suffix.encode())==str(p/suffix).encode()
+        for name in ['x','..','.','', 'a/b']:
+            try:expected=str(p.with_name(name)).encode()
+            except ValueError:expected=None
+            assert call(28,a,name.encode())==expected,(p,name)
+
+
+def test_path_emission():
+    code=translate('from pathlib import Path\nimport os\ndef main()->str:\n    return str((Path("a//b")/"c").parent.with_name("d"))+os.path.normpath("x/../z")+os.environ.get("PY3_PATH_PROBE", "fallback")\n',show_return=True)
+    assert 'PyHost.scalar_text' in code and 'import "./native_scalar_effects.c"' in code
+
+
+def test_path_object_escape_refused():
+    # Local Path storage is now supported when only reviewed scalar terminal
+    # operations can observe it. Returning the actual object remains refused.
+    assert 'PyHost.scalar_text' in translate('from pathlib import Path\ndef main()->str:\n    p=Path("a")\n    return str(p)\n')
+    with pytest.raises(TranslationError):translate('from pathlib import Path\ndef main()->str:\n    p=Path("a")\n    return p\n')
+
+
+def test_native_filesystem_text_operations(native_core,tmp_path,monkeypatch):
+    from pathlib import Path, PurePosixPath
+    call,_=native_core
+    p=tmp_path/'fixture.txt'; b=os.fsencode(p)
+    assert call(35,b)==b'0'
+    assert call(36,b,b'one\ntwo')==b'7'
+    assert p.read_bytes()==b'one\ntwo'
+    assert call(35,b)==b'1'
+    assert call(35,os.fsencode(tmp_path))==b'0'
+    assert call(34,b,b'utf-8')==b'one\ntwo'
+    p.write_bytes(b'\xef\xbb\xbfhello\r\nworld\rnext')
+    assert call(34,b,b'utf-8-sig')==p.read_text(encoding='utf-8-sig').encode()
+    assert call(34,b,b'utf-8') is None  # BOM is outside ASCII domain without stripping
+    p.write_bytes(b'\xff')
+    assert call(34,b,b'utf-8') is None
+    p.write_bytes(b'x\x00y')
+    assert call(34,b,b'utf-8') is None
+    p.unlink();assert call(34,b,b'utf-8') is None
+    for path in ['.','..','/','//','/a/b','a/b','a','//a','a/.hidden']:
+        assert call(33,path.encode())==PurePosixPath(path).name.encode()
+    assert call(31)==os.fsencode(Path.cwd())
+    monkeypatch.setenv('HOME',str(tmp_path))
+    assert call(32)==os.fsencode(Path.home())
+
+
+@pytest.mark.parametrize('source',[
+    'from pathlib import PurePosixPath\ndef main()->str:\n    return PurePosixPath("x").read_text(encoding="utf-8")\n',
+    'from pathlib import Path\ndef main()->str:\n    try:\n        return Path("x").read_text(encoding="utf-8")\n    except OSError:\n        return "missing"\n',
+    'from pathlib import Path\ndef main()->str:\n    return Path("x").read_text()\n',
+])
+def test_filesystem_refuses_unimplemented_semantics(source):
+    with pytest.raises(TranslationError):translate(source)
+
+
+@pytest.mark.parametrize('key,msg',[(b'',b''),(b'key',b'message'),(b'k'*128,b'long data'*1000),(b'\x01\x7f',b'ascii')])
+def test_actual_native_hmac(native_core,key,msg):
+    import hmac
+    call,_=native_core
+    assert call(37,key,msg)==hmac.new(key,msg,hashlib.sha256).hexdigest().encode()
+    assert call(37,b'\xff',msg) is None
+    assert call(37,key,b'a\x00b') is None
+
+
+def test_path_read_outcomes_distinguish_real_missing_from_other_errors(native_core,tmp_path):
+    call,_=native_core
+    p=tmp_path/'data.txt';key=os.fsencode(p)
+    assert call(38,key,b'utf-8')==b'0'
+    p.write_bytes(b'0\r\n1');assert call(38,key,b'utf-8')==b'10\n1'
+    p.write_bytes(b'');assert call(38,key,b'utf-8')==b'1'
+    p.write_bytes(b'\xff');assert call(38,key,b'utf-8') is None
+    assert call(38,key,b'unsupported') is None
+    assert call(38,os.fsencode(tmp_path),b'utf-8') is None
+    assert call(38,os.fsencode(p/'child'),b'utf-8') is None

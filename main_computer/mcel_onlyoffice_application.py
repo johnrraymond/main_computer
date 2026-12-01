@@ -42,7 +42,7 @@ def render_onlyoffice_page(repo=ROOT):
     for path in CHAT_SCRIPTS:
         name = str(Path(path).relative_to(WEB/'scripts')).replace('\\','/')
         chat += asset('scripts',name)
-    page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ONLYOFFICE</title>''' + '\n'.join(asset('styles',f) for f in STYLES) + '''</head><body class="mcel-workbench-page mcel-onlyoffice-page" data-active-app="onlyoffice"><main id="mcel-onlyoffice-root" aria-label="Native MCEL ONLYOFFICE"></main><script type="application/json" id="mcel-onlyoffice-ir">''' + payload + '</script>\n' + chat + '\n'.join(asset('scripts',f) for f in SCRIPTS) + '''
+    page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ONLYOFFICE</title>''' + '\n'.join(asset('styles',f) for f in STYLES) + '''</head><body class="mcel-workbench-page mcel-onlyoffice-page" data-active-app="onlyoffice"><main id="mcel-onlyoffice-root" aria-label="Native MCEL ONLYOFFICE"></main><script type="application/json" id="mcel-onlyoffice-ir">''' + payload + '</script>\n' + chat + '\n'.join(asset('scripts',f) for f in SCRIPTS) + '''
 <script>(function(){"use strict";
 const root=document.getElementById('mcel-onlyoffice-root');let workspace,app;
 try{const ir=JSON.parse(document.getElementById('mcel-onlyoffice-ir').textContent);

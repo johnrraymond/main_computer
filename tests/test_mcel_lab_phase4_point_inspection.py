@@ -238,8 +238,8 @@ def test_phase_four_removes_stale_compiler_chrome_language() -> None:
 
 
 def test_phase_four_does_not_pollute_product_apps_with_inspector_ui() -> None:
-    for name in ("document.html", "git-tools.html", "code-editor.html"):
-        source = (WEB_APP / "apps" / name).read_text(encoding="utf-8")
+    for path in (ROOT / "mcel_apps/document/application.html", WEB_APP / "apps/git-tools.html"):
+        source = path.read_text(encoding="utf-8")
         assert "mcel-blueprint-inspect-action" not in source
         assert "mcel-preview-inspect-selected" not in source
         assert "McelLabPointInspect" not in source

@@ -71,7 +71,7 @@ def main() -> str:
             'return json.dumps({"a": {1, 2}})',
             'return json.dumps((1, 2))',
             'return json.dumps({}, indent=2)',
-            'return json.dumps({}, default=str)',
+            'return json.dumps({}, default=repr)',
             'return json.dumps({}, separators=(";", "="))',
             'return json.dumps({}, ensure_ascii=1)',
             'obj = {}\n    obj["cycle"] = obj\n    return json.dumps(obj)',

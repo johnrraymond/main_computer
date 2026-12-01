@@ -327,9 +327,9 @@ def codec_run(root, work, docker, name, reference):
     return results
 
 
-def main(argv=None):
+def main(argv=None, *, report_dir=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage', choices=('audit', 'reference', 'listener', 'bound', 'relay', 'production', 'profile', 'bakeoff', 'baseline', 'replacement', 'run'), nargs='?', default='run')
+    parser.add_argument('stage', choices=('audit', 'reference', 'listener', 'bound', 'relay', 'production', 'profile', 'bakeoff', 'baseline', 'replacement', 'run', 'all'), nargs='?', default='run')
     parser.add_argument('--repo', type=Path, default=ROOT)
     parser.add_argument('--docker', default='docker')
     parser.add_argument('--toolchain-image', help='Optional existing local image with Bend and clang; version checked')
@@ -369,9 +369,30 @@ def main(argv=None):
                 report['reference_wire_count'] = len(reference['frames'])
                 report['reference_gate'] = 'PASS'
                 print(f"SEH_REFERENCE_DOCKER PASS cases={len(reference['cases'])} frames={len(reference['frames'])}", flush=True)
-                if args.stage in ('run', 'listener', 'bound', 'relay', 'production', 'profile', 'bakeoff', 'baseline', 'replacement'):
+                if args.stage in ('run', 'listener', 'bound', 'relay', 'production', 'profile', 'bakeoff', 'baseline', 'replacement', 'all'):
                     native, report['bend_version'] = toolchain_run(
                         docker, work, args.toolchain_image, args.bend_version, root=root, report=report)
+                if args.stage == 'all':
+                    # One pinned toolchain and one isolated reference; failure
+                    # of one independent experiment cannot suppress the others.
+                    report['independent_lab_errors']={}
+                    def codec():
+                        report['codec_cases']=codec_run(root,work,docker,native,reference)
+                        totals=Counter(row['status'] for row in report['codec_cases'])
+                        report['codec_totals']=dict(totals)
+                        report['codec_gate']='PASS' if totals and set(totals)<={'VERIFIED','VERIFIED_REJECTION'} else 'FAIL'
+                    for name,action in (
+                        ('codec',codec),
+                        ('listener',lambda:run_listener(docker,root,work,native,report)),
+                        ('bound',lambda:run_bound(docker,root,work,native,report)),
+                        ('relay',lambda:run_relay(docker,root,work,native,report)),
+                        ('production',lambda:run_production(docker,root,work,native,report)),
+                    ):
+                        print('SEH_INDEPENDENT_LAB '+name+' BEGIN',flush=True)
+                        try:action()
+                        except Exception as exc:
+                            report['independent_lab_errors'][name]=f'{type(exc).__name__}: {exc}'
+                            print('SEH_INDEPENDENT_LAB '+name+' FAILED',flush=True)
                 if args.stage == 'run':
                     report['codec_gate'] = 'FAIL'
                     report['codec_cases'] = codec_run(root, work, docker, native, reference)
@@ -410,7 +431,7 @@ def main(argv=None):
             print(f"SEH_REPLACEMENT_IMAGE_GATE {report['replacement_image_verified']}/6")
             print(f"SEH_REPLACEMENT_MILESTONE_GATE {report['replacement_milestone_gate']}")
             print(f"SEH_REPLACEMENT_GATE {report['replacement_gate']}")
-        output = root / 'runtime' / 'reports' / 'python3_to_bend2_seh_docker' / token / 'report.json'
+        output = (Path(report_dir) if report_dir is not None else root / 'runtime' / 'reports' / 'python3_to_bend2_seh_docker' / token) / 'report.json'
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')
         print(f"SEH_DEPENDENCY_GATE {report['dependency_gate']}")
@@ -436,6 +457,8 @@ def main(argv=None):
     ok = not report.get('error') and not report['cleanup_errors'] and report['source_integrity'] == 'PASS'
     if args.stage != 'audit':
         ok &= report['reference_gate'] == 'PASS'
+    if args.stage == 'all':
+        ok &= not report.get('independent_lab_errors') and all(report[k]=='PASS' for k in ('codec_gate','listener_gate','bound_gate','bound_relay_gate')) and report['production_gate']=='EXPERIMENTS_PASS'
     if args.stage == 'run':
         ok &= report['codec_gate'] == 'PASS'
     if args.stage in ('run', 'listener'):

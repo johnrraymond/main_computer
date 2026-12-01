@@ -154,7 +154,8 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     if promoted and (repo / CONTROLLER_JS).is_file():
         assets.insert(assets.index("main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js"), str(CONTROLLER_JS))
     scripts = "\n".join(script(x) for x in assets)
-    page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    initial_canvas = '<meta name="color-scheme" content="dark">' if name == "code-editor" else ""
+    page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">{initial_canvas}<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MCEL Semantic {title}</title><style>{style}</style></head><body class="mcel-workbench-page">
 <div id="mcel-workbench" aria-label="Generated semantic {title}"></div>
 <div id="mcel-workbench-status" role="status" aria-live="polite"></div>

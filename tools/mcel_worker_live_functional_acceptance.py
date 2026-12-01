@@ -57,7 +57,6 @@ def fingerprint() -> str:
                 'tools/mcel_functional_auth.py',
                 'tools/worker_browser_acceptance/secure_functional_auth.mjs',
                 'main_computer/mcel_worker_application.py',
-                'main_computer/mcel_worker_route_promotion.py',
                 'tools/mcel_worker_live_functional_acceptance.py',
                 'tools/worker_browser_acceptance/mcel_live_acceptance.mjs',
                 'tools/worker_browser_acceptance/canonical_worker_surface.mjs',

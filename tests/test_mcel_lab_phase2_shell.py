@@ -234,9 +234,9 @@ def test_mcel_lab_shell_still_requires_non_lab_target() -> None:
 
 def test_phase_two_does_not_add_visible_debug_cards_to_product_apps() -> None:
     product_apps = [
-        WEB_APP / "apps" / "document.html",
+        ROOT / "mcel_apps" / "document" / "application.html",
         WEB_APP / "apps" / "git-tools.html",
-        WEB_APP / "apps" / "code-editor.html",
+        ROOT / "mcel_apps" / "code-editor" / "application.html",
     ]
 
     forbidden_visible_shell_markers = [

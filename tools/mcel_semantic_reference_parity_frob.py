@@ -65,15 +65,13 @@ APPLICATIONS = {
         'production_route': '/applications/code-editor',
         'semantic_route': '/applications/mcel-semantic-code-editor',
         'production_sources': [
-            'main_computer/web/applications/apps/code-editor.html',
-            'main_computer/web/applications/scripts/code-editor.js',
             'main_computer/web/applications/scripts/code-editor-monaco-adapter.js',
-            'main_computer/web/applications/scripts/code-editor-mcel-studio.js',
+            'mcel_apps/code-editor/application.js',
+            'mcel_apps/code-editor/application.html',
+            'main_computer/web/applications/scripts/mcel-semantic-read-ports.js',
             'main_computer/web/applications/scripts/code-editor-documentation-viewport.js',
-            'main_computer/web/applications/scripts/code-editor-aider-actions.js',
             'main_computer/web/applications/scripts/code-editor-aider-context.js',
             'main_computer/web/applications/scripts/code-editor-aider-output.js',
-            'main_computer/web/applications/scripts/code-editor-file-map.js',
             'main_computer/web/applications/scripts/code-editor-layout-contract.js',
         ],
         'features': {
@@ -184,7 +182,7 @@ def run(repo: Path = ROOT) -> dict:
         # parity inventory. They are evidence leads, not automatically approved
         # exclusions or proof that their behavior is missing. Trace each to a
         # working implementation before determining a replacement obligation.
-        markup_path = repo/'main_computer/web/applications/apps/code-editor.html'
+        markup_path = repo/'mcel_apps/code-editor/application.html'
         markup = markup_path.read_text(encoding='utf-8') if app == 'code-editor' and markup_path.is_file() else ''
         qualifications = {
             'MCEL Studio validate/serialize': 'BOUNDED_DOCUMENT_SCM_KERNEL_NOT_FULL_WORKBENCH',
@@ -224,7 +222,7 @@ def run(repo: Path = ROOT) -> dict:
         }
     # The original applications must remain present; do not confuse the older
     # host-bound editor/calculator packages with the paired V1 sources.
-    checks['legacy-production-editor-preserved'] = (repo/'main_computer/web/applications/apps/code-editor.html').is_file()
+    checks['canonical-editor-present'] = (repo/'mcel_apps/code-editor/application.html').is_file() and not (repo/'main_computer/web/applications/apps/code-editor.html').exists()
     checks['legacy-production-file-manager-preserved'] = (repo/'main_computer/web/applications/apps/file-explorer.html').is_file()
     checks['legacy-production-task-manager-preserved'] = (repo/'main_computer/web/applications/apps/task-manager.html').is_file()
     checks['older-host-bound-packages-retained'] = all((repo/f'mcel_apps/{name}/application.js').is_file() for name in ('code-editor','calculator'))

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -23,7 +26,6 @@ def function_body(source: str, name: str) -> str:
 
 def test_passive_provider_initial_snapshot_is_an_explicit_scm_contract() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
 
     markers = [
         "wallet.provider.initialSnapshot",
@@ -46,14 +48,6 @@ def test_passive_provider_initial_snapshot_is_an_explicit_scm_contract() -> None
     for marker in markers:
         assert marker in lab
 
-    studio_markers = [
-        "wallet.provider.initialSnapshot",
-        "provider-observation",
-        "render connected wallet from SCM runtime",
-        "SCM passive provider snapshot contract keeps wallet buttons downstream of runtime.wallet",
-    ]
-    for marker in studio_markers:
-        assert marker in studio
 
 
 

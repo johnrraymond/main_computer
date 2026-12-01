@@ -23,7 +23,7 @@ from tools.mcel_phase2b_browser import launch_semantic_browser
 
 PREFIX = 'MCEL_EMAIL_GOFER_FUNCTIONAL'
 UNSUPPORTED = {
-    'move-delete-native-mcel': 'NOT_IMPLEMENTED',
+    'move-delete-native-mcel': 'NOT_CERTIFIED',
     'read-unread-flag-independent-witness': 'NOT_CERTIFIED',
     'attachment-roundtrip': 'NOT_CERTIFIED',
     'other-provider-live-write-certification': 'NOT_CERTIFIED',
@@ -241,8 +241,13 @@ def outgoing_observer(report, lane, client, account, subject, baseline):
         if evidence != last:
             report.data.setdefault('outgoing_observations',{})[lane]=evidence;report.save()
             say('outgoing-observation',lane,json.dumps(evidence,sort_keys=True));last=evidence
-        if len(candidates)==1 and evidence['jobs'][0]['state'] in ('failed','ambiguous'):
-            raise Blocked('OUTGOING_JOB_FAILED' if exact else 'OUTGOING_CANDIDATE_FAILED')
+        if len(candidates)==1:
+            job=evidence['jobs'][0]
+            # A failed attempt with a scheduled retry is not terminal. Let the
+            # existing bounded delivery observation witness autonomous recovery;
+            # never resend or treat queue state alone as delivery evidence.
+            if job['state']=='ambiguous' or (job['state']=='failed' and not job['next_retry_scheduled']):
+                raise Blocked('OUTGOING_JOB_FAILED' if exact else 'OUTGOING_CANDIDATE_FAILED')
     return observe
 
 
@@ -438,14 +443,24 @@ for(const slot of process.argv.slice(1)) {
    row[name]={exp:c.exp,digest:crypto.createHash('sha256').update(raw).digest('hex')};
   } catch {row[name]=null;}
  }out.push(row);
-}process.stdout.write(JSON.stringify(out));'''
+}process.stdout.write(JSON.stringify({container_unix_seconds:Date.now()/1000,rows:out}));'''
 
 
 def token_meta(record, pair):
     slots=[entry['slot'] for _,_,entry in pair]
-    rows=json.loads(g.docker('exec',g.container_name(record),'node','-e',TOKEN_META_JS,*slots,timeout=15))
-    require(isinstance(rows,list) and len(rows)==len(pair),'TOKEN_METADATA_INVALID')
-    return rows
+    raw=g.docker('exec',g.container_name(record),'node','-e',TOKEN_META_JS,*slots,timeout=15)
+    try:
+        sample=json.loads(raw)
+    except (ValueError, TypeError):
+        raise Blocked('TOKEN_METADATA_INVALID') from None
+    require(isinstance(sample,dict),'TOKEN_METADATA_INVALID')
+    # Sample the same clock that Gofer uses, in the same invocation as the
+    # token reads. Never substitute host wall time for an unavailable sample.
+    now=sample.get('container_unix_seconds')
+    require(type(now) in (int,float) and 0<now<=8.64e12,'TOKEN_CONTAINER_TIME_INVALID')
+    rows=sample.get('rows')
+    require(isinstance(rows,list) and len(rows)==len(pair) and all(isinstance(row,dict) for row in rows),'TOKEN_METADATA_INVALID')
+    return now,rows
 
 
 def renewed(before, after, now):
@@ -456,11 +471,11 @@ def renewed(before, after, now):
 def renewal(report,browser,root,record,pair,timeout,delivery_timeout):
     # No forced expiry, token deletion, SDK invocation or test-triggered provider calls.
     with report.stage('autonomous-session-and-capability-renewal'):
-        baseline=token_meta(record,pair)
+        _,baseline=token_meta(record,pair)
         require(all(row.get('session') and row.get('capability') for row in baseline),'RENEWAL_BASELINE_TOKEN_MISSING')
         deadline=time.monotonic()+timeout; observed=[{'session':False,'capability':False} for _ in pair]; next_notice=0
         while True:
-            now=time.time(); rows=token_meta(record,pair)
+            now,rows=token_meta(record,pair)
             for i,row in enumerate(rows):
                 for key in ('session','capability'):
                     observed[i][key]|=renewed(baseline[i][key],row.get(key),now)
@@ -581,12 +596,18 @@ def run_locked(args,root,report):
                         elif suite=='attachments':
                             if args.retest_attachment_download: retest_attachment_download(report,browser,client,pair,root,args.retest_attachment_download,args.timeout)
                             else: attachments(report,browser,client,pair,args.timeout)
+                        elif suite=='flags':
+                            from tools.mcel_email_gofer_flags_acceptance import flags
+                            flags(report,browser,client,pair,root,record,args.source_flag_run,args.timeout)
+                        elif suite=='folders':
+                            from tools.mcel_email_gofer_folders_acceptance import folders
+                            folders(report,browser,client,pair,root,record,args.timeout)
                         elif suite=='renewal': renewal(report,browser,root,record,pair,args.renewal_timeout,args.timeout)
                         elif suite=='outage': outage(report,browser,root,record,client,pair,args.authorize_gofer_restart,args.timeout)
                     except Exception as exc:
                         report.check(suite+'-suite','FAIL',error=safe_error(exc))
                     else: report.check(suite+'-suite','PASS')
-                if args.authorize_cli_restart:
+                if args.authorize_cli_restart and args.suite not in ('flags','folders'):
                     with report.stage('cli-restart-persistent-local-store'):
                         restart_cli(root,args.timeout); gofer_witness(root)
                         with native(browser,pair): pass
@@ -601,8 +622,12 @@ def run_locked(args,root,report):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--suite',choices=('core','renewal','outage','attachments','all'),default='core')
+    p.add_argument('--suite',choices=('core','renewal','outage','attachments','flags','folders','all'),default='core')
     p.add_argument('--authorize-test-mail',action='store_true')
+    p.add_argument('--authorize-test-flags',action='store_true')
+    p.add_argument('--authorize-test-folder-mutations',action='store_true')
+    p.add_argument('--authorize-test-permanent-delete',action='store_true')
+    p.add_argument('--source-flag-run',metavar='RUN_ID',help='Previously passed core run supplying a disposable message')
     p.add_argument('--retest-attachment-download',metavar='RUN_ID',help='Verify existing delivered attachment fixtures without sending another message')
     p.add_argument('--authorize-atomic-auth-denial',action='store_true')
     p.add_argument('--authorize-gofer-restart',action='store_true')
@@ -627,9 +652,18 @@ def main(argv=None):
     if args.retest_attachment_download:
         if args.suite!='attachments' or args.authorize_test_mail or args.authorize_cli_restart or args.authorize_gofer_restart or args.authorize_atomic_auth_denial: p.error('read-only retest requires --suite attachments and no mutation authorization')
         if not re.fullmatch('[a-f0-9]{24}',args.retest_attachment_download): p.error('invalid run ID')
-    elif args.suite in ('core','renewal','attachments','all') and not args.authorize_test_mail: p.error('--authorize-test-mail required')
+    elif args.suite in ('core','renewal','attachments','folders','all') and not args.authorize_test_mail: p.error('--authorize-test-mail required')
     if args.suite in ('outage','all') and not args.authorize_atomic_auth_denial: p.error('--authorize-atomic-auth-denial required')
-    if args.authorize_gofer_restart and args.suite not in ('outage','all'): p.error('Gofer restart requires outage suite')
+    if args.suite=='flags':
+        if not args.source_flag_run or not re.fullmatch('[a-f0-9]{24}',args.source_flag_run): p.error('flags requires --source-flag-run with a passed core run ID')
+        if not (args.authorize_test_flags and args.authorize_gofer_restart and args.authorize_cli_restart): p.error('flags requires explicit flag mutation and both restart authorizations')
+        if args.authorize_test_mail or args.authorize_atomic_auth_denial: p.error('flags must not send email or deny provider authentication')
+    elif args.source_flag_run or args.authorize_test_flags: p.error('flag options require --suite flags')
+    if args.suite=='folders':
+        if not (args.authorize_test_folder_mutations and args.authorize_test_permanent_delete and args.authorize_cli_restart and args.authorize_gofer_restart): p.error('folders requires explicit folder mutation, permanent delete, and both restart authorizations')
+        if args.authorize_atomic_auth_denial: p.error('folders must not deny provider authentication')
+    elif args.authorize_test_folder_mutations or args.authorize_test_permanent_delete: p.error('folder options require --suite folders')
+    if args.authorize_gofer_restart and args.suite not in ('outage','all','flags','folders'): p.error('Gofer restart requires outage or flags suite')
     if not (30<=args.timeout<=1800 and 10<=args.ui_timeout<=600 and 60<=args.renewal_timeout<=7200): p.error('invalid timeout')
     return run(args)
 

@@ -6,9 +6,10 @@ import re
 from typing import Any, Sequence
 
 from main_computer.executor_backend import ExecutorBackend
-from main_computer.executor_models import ExecutorRequest, ExecutorResult
+from main_computer.executor_models import ExecutorRequest, ExecutorResult, normalize_executor_input_ids
+from main_computer.ai.context import clip_text
 from main_computer.ai_control import ai_control_prompt_text
-from main_computer.models import ChatMessage, ChatResponse
+from main_computer.models import ChatMessage
 from main_computer.providers import LLMProvider
 
 
@@ -29,7 +30,8 @@ When you need execution, return JSON only:
 }
 
 Rules:
-- Use /inputs/<upload_id>/payload.bin for uploaded files.
+- Use only operator-selected /inputs/<upload_id>/payload.bin files.
+- Request only input_ids from the operator-selected list. Omit input_ids to use that list.
 - Write downloadable outputs under /outputs.
 - Use network=false unless the operator explicitly asked for network access.
 - Keep commands focused and inspect before transforming.
@@ -127,7 +129,7 @@ def run_executor_tool_loop(
     if not prompt_text:
         raise ValueError("Prompt is required.")
 
-    uploads = [str(item).strip() for item in (upload_ids or []) if str(item).strip()]
+    uploads = normalize_executor_input_ids(upload_ids)
     upload_context = _upload_context_text(uploads)
 
     messages: list[ChatMessage] = [
@@ -140,7 +142,7 @@ def run_executor_tool_loop(
                 for part in [
                     f"User request:\n{prompt_text}",
                     upload_context,
-                    "Return either an execute_shell JSON object or a final JSON object.",
+                    "Return exactly one execute_shell, calculator.evaluate, or final JSON object.",
                 ]
                 if part
             ),
@@ -152,7 +154,13 @@ def run_executor_tool_loop(
 
     max_steps = max(1, int(config.max_steps))
     for index in range(1, max_steps + 1):
-        response = provider.chat(messages)
+        try:
+            response = provider.chat(messages)
+        except Exception as exc:
+            # A failed model call is terminal. Never retry an earlier side effect.
+            error = f"Provider call failed: {type(exc).__name__}"
+            return ExecutorToolLoopResult(False, "provider_error", provider_name, model_name, "",
+                [*steps, ExecutorToolLoopStep(index=index, kind="error", error=error)], error=error)
         provider_name = response.provider
         model_name = response.model
         model_content = response.content
@@ -218,10 +226,9 @@ def run_executor_tool_loop(
             ))
             continue
 
-        request_mapping = _executor_request_mapping(tool_request, uploads)
         try:
             executor_request = ExecutorRequest.from_mapping(
-                request_mapping,
+                _executor_request_mapping(tool_request, uploads),
                 max_timeout_s=config.max_timeout_s,
             )
         except ValueError as exc:
@@ -244,10 +251,18 @@ def run_executor_tool_loop(
                 model=model_name,
                 final_content="",
                 steps=[*steps, ExecutorToolLoopStep(index=index, kind="blocked", tool_request=executor_request.as_dict(), error="Network execution is disabled.")],
-                needs_approval=True,
+                needs_approval=False,
                 tool_request=executor_request.as_dict(),
                 error="Network execution is disabled for executor AI tool loops.",
             )
+
+        if getattr(active_executor, "backend_name", "") == "wsl":
+            # The current WSL transport explicitly lacks Docker-equivalent isolation
+            # and rewires shared paths. Manual/operator execution remains available.
+            error = "WSL does not provide the isolation required for model-directed execution."
+            return ExecutorToolLoopResult(False, "blocked", provider_name, model_name, "",
+                [*steps, ExecutorToolLoopStep(index=index, kind="blocked", tool_request=executor_request.as_dict(), error=error)],
+                tool_request=executor_request.as_dict(), error=error)
 
         if not config.auto_run:
             return ExecutorToolLoopResult(
@@ -261,7 +276,15 @@ def run_executor_tool_loop(
                 tool_request=executor_request.as_dict(),
             )
 
-        executor_result = active_executor.run(executor_request)
+        try:
+            executor_result = active_executor.run(executor_request)
+        except Exception as exc:
+            # The transport may have performed effects before raising. Preserve the
+            # request and previous receipts, do not pretend completion or retry.
+            error = f"Executor outcome unconfirmed: {type(exc).__name__}"
+            return ExecutorToolLoopResult(False, "executor_error", provider_name, model_name, "",
+                [*steps, ExecutorToolLoopStep(index=index, kind="error", tool_request=executor_request.as_dict(), error=error)],
+                tool_request=executor_request.as_dict(), error=error)
         result_payload = _executor_result_for_model(executor_result)
         steps.append(
             ExecutorToolLoopStep(
@@ -272,6 +295,10 @@ def run_executor_tool_loop(
                 error=executor_result.error,
             )
         )
+        if executor_result.timed_out or executor_result.exit_code is None:
+            error = "Executor timed out or did not return a confirmed exit code; automatic continuation refused."
+            return ExecutorToolLoopResult(False, "executor_error", provider_name, model_name, "", steps,
+                tool_request=executor_request.as_dict(), error=error)
         messages.append(ChatMessage(role="assistant", content=model_content))
         messages.append(
             ChatMessage(
@@ -302,58 +329,79 @@ def extract_executor_tool_request(content: str) -> dict[str, Any] | None:
     if not text:
         return None
 
-    candidates = _json_candidates(text)
-    for candidate in candidates:
+    # Never execute an object extracted from inside a rejected enclosing object.
+    # Accept one complete object (raw, fenced or surrounded by prose), not a batch.
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant)
+    objects = []
+    offset = 0
+    while offset < len(text):
+        match = re.search(r"[\[{]", text[offset:])
+        if match is None:
+            break
+        start = offset + match.start()
         try:
-            data = json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(data, dict):
-            continue
-        action = str(data.get("action") or data.get("tool") or "").strip()
-        if action == "docker_exec":
-            data = dict(data)
-            data["action"] = "docker_exec"
-        if action in VALID_TOOL_ACTIONS:
-            return data
-    if _looks_like_tool_json(text):
-        raise ValueError("Model returned malformed executor tool JSON.")
-    return None
+            data, end = decoder.raw_decode(text[start:])
+        except (ValueError, RecursionError) as exc:
+            if _looks_like_tool_json(text):
+                raise ValueError("Model returned malformed executor tool JSON.") from exc
+            return None
+        objects.append(data)
+        offset = start + end
+    if not _looks_like_tool_json(text) and not any(isinstance(obj, dict) and ("action" in obj or "tool" in obj) for obj in objects):
+        return None
+    if len(objects) != 1 or not isinstance(objects[0], dict):
+        raise ValueError("Expected exactly one top-level executor tool object.")
+    data = objects[0]
+    action = data.get("action", data.get("tool"))
+    if not isinstance(action, str) or action not in VALID_TOOL_ACTIONS:
+        raise ValueError("Unsupported executor tool action.")
+    if "action" in data and "tool" in data and data["action"] != data["tool"]:
+        raise ValueError("Conflicting executor tool action aliases.")
+    if "tool" in data:
+        data = dict(data)
+        data.pop("tool")
+        data["action"] = action
+    if action == "final" and (set(data) - {"action", "content", "final"} or
+                             any(not isinstance(data[k], str) for k in ("content", "final") if k in data)):
+        raise ValueError("Invalid final response arguments.")
+    return data
 
 
-def _json_candidates(text: str) -> list[str]:
-    candidates: list[str] = []
-    stripped = text.strip()
-    if stripped.startswith("{") and stripped.endswith("}"):
-        candidates.append(stripped)
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
 
-    for match in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.IGNORECASE | re.DOTALL):
-        candidates.append(match.group(1).strip())
 
-    decoder = json.JSONDecoder()
-    for index, char in enumerate(text):
-        if char != "{":
-            continue
-        try:
-            obj, end = decoder.raw_decode(text[index:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            candidates.append(text[index : index + end])
-    return candidates
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"Non-finite JSON value: {value}")
 
 
 def _looks_like_tool_json(text: str) -> bool:
     lowered = text.lower()
-    return "execute_shell" in lowered or "docker_exec" in lowered or '"action"' in lowered
+    return any(f'"{key}"' in lowered for key in ("action", "tool")) or any(action in lowered for action in ("execute_shell", "docker_exec", "calculator.evaluate"))
 
 
 def _executor_request_mapping(tool_request: dict[str, Any], upload_ids: list[str]) -> dict[str, Any]:
     mapping = dict(tool_request)
     mapping.pop("action", None)
-    mapping.pop("tool", None)
-    if "input_ids" not in mapping and "inputs" not in mapping and upload_ids:
-        mapping["input_ids"] = upload_ids
+    allowed = {"command", "cwd", "timeout_s", "network", "description", "input_ids", "inputs", "artifact_globs", "env"}
+    if set(mapping) - allowed:
+        raise ValueError("Unsupported model-directed executor arguments.")
+    if not isinstance(mapping.get("command"), str):
+        raise ValueError("Executor command must be a string.")
+    if "input_ids" in mapping and "inputs" in mapping:
+        raise ValueError("Specify only one input id field.")
+    if "network" in mapping and not isinstance(mapping["network"], bool):
+        raise ValueError("Model network argument must be a JSON boolean.")
+    selected = normalize_executor_input_ids(mapping.get("input_ids", mapping.get("inputs", upload_ids)))
+    if not set(selected).issubset(upload_ids):
+        raise ValueError("Model requested an upload outside the operator-selected inputs.")
+    mapping.pop("inputs", None)
+    mapping["input_ids"] = selected
     return mapping
 
 
@@ -380,7 +428,4 @@ def _upload_context_text(upload_ids: list[str]) -> str:
 
 
 def _truncate(value: Any, limit: int) -> str:
-    text = str(value or "")
-    if len(text) <= limit:
-        return text
-    return text[:limit] + f"\n[truncated after {limit} characters]"
+    return clip_text(str(value or ""), limit, suffix=f"\n[truncated after {limit} characters]")[0]

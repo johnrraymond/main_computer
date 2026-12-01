@@ -68,7 +68,22 @@ def verify_source(policy: dict, root: Path) -> None:
     Missing required files still fail, and installed lanes retain their pin.
     """
     lane = lane_for(policy, root)
-    observed = file_hashes(root, policy['fingerprint'])
+    files = tuple(policy['fingerprint'])
+    retired = 'main_computer/web/applications/scripts/onlyoffice-app.js'
+    if lane == 'dev' and retired in files and not (root / retired).exists():
+        # MCA05: the old receipt is historical. The dev lane permits changed
+        # bytes, but still requires every surviving file and the replacements.
+        replacements = (
+            'main_computer/mcel_onlyoffice_application.py',
+            'mcel_apps/onlyoffice/application.js', 'mcel_apps/onlyoffice/application.html',
+            'mcel_apps/onlyoffice/mcel.app.json',
+            'main_computer/web/applications/scripts/mcel-onlyoffice-port.js',
+            'main_computer/web/applications/scripts/mcel-onlyoffice-workspace.js',
+            'main_computer/web/applications/scripts/mcel-onlyoffice-programs.js',
+            'main_computer/web/applications/styles/mcel-onlyoffice-workspace.css',
+        )
+        files = tuple(dict.fromkeys((*[name for name in files if name != retired], *replacements)))
+    observed = file_hashes(root, files)
     if lane != 'dev' and observed != policy['fingerprint']:
         raise RuntimeError('DEPLOYMENT_SOURCE_CHANGED_RECERTIFICATION_REQUIRED')
 

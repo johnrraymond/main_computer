@@ -31,14 +31,12 @@ from main_computer.rag_trust_contract_chat import (
     run_trust_contract_chat_request,
 )
 from main_computer.router import MainComputer
-from main_computer.chat_console import attachment_from_payload, build_notebook_ai_messages
-from main_computer.rag_assisted_thinking_v3 import (
+from main_computer.ai.context import attachments_from_payload
+from main_computer.chat_console import build_notebook_ai_messages
+from main_computer.ai.rag.orchestration import (
     RagAssistedThinkingV3Policy,
-    run_rag_assisted_thinking_v3_request,
-)
-from main_computer.rag_assisted_thinking_v4 import (
     RagAssistedThinkingV4Policy,
-    run_rag_assisted_thinking_v4_request,
+    run_rag_assisted_thinking_request,
 )
 
 from main_computer.main_log_hooks import install_main_log_hooks_from_env
@@ -695,7 +693,7 @@ def _worker_live_session_chat_messages_from_command(command: dict[str, Any]) -> 
 
     raw_messages = command.get("messages") if isinstance(command.get("messages"), list) else []
     raw_attachments = command.get("attachments") if isinstance(command.get("attachments"), list) else []
-    default_attachments = [item for item in (attachment_from_payload(payload) for payload in raw_attachments) if item]
+    default_attachments = attachments_from_payload(raw_attachments)
     messages: list[ChatMessage] = []
     for raw in raw_messages:
         if not isinstance(raw, dict):
@@ -707,7 +705,7 @@ def _worker_live_session_chat_messages_from_command(command: dict[str, Any]) -> 
         if not content:
             continue
         raw_message_attachments = raw.get("attachments") if isinstance(raw.get("attachments"), list) else []
-        attachments = [item for item in (attachment_from_payload(payload) for payload in raw_message_attachments) if item]
+        attachments = attachments_from_payload(raw_message_attachments)
         messages.append(ChatMessage(role=role, content=content, attachments=attachments))
 
     if default_attachments:
@@ -1116,8 +1114,8 @@ def _run_rag_assisted_thinking_child(command: dict[str, Any], stdout: WorkerStdo
             append_text_log(log_file, "failed to install RAG worker stream callback", run_id=run_id, error=repr(exc))
     activity = SubprocessActivityProxy(stdout, log_file=log_file, run_id=run_id or "")
     try:
-        runner = run_rag_assisted_thinking_v4_request if is_v4 else run_rag_assisted_thinking_v3_request
-        result = runner(
+        result = run_rag_assisted_thinking_request(
+            mode=mode_label,
             prompt=prompt,
             repo_dir=repo_dir,
             provider=provider,

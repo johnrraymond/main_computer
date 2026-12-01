@@ -2,7 +2,7 @@
 
 The canonical Worker UI now selects this semantic view by default. Marketplace
 signing, wallet/MSK management, and runtime APIs retain the established backend.
-The original Worker SPA remains available through the explicit local rollback.
+The canonical route has no legacy SPA rollback.
 """
 from __future__ import annotations
 
@@ -98,6 +98,7 @@ def render_worker_page(repo: Path = ROOT, *, canonical: bool = False) -> str:
     scripts = "".join(_script(repo, path) for path in ASSETS)
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Worker · MCEL candidate</title><style>{css}
 {wallet_css}
 .mcel-worker-wallet-compat {{ display:none; color:var(--mcel-theme-ink,#e4edf2); --ink:var(--mcel-theme-ink,#e4edf2); --gold:var(--mcel-theme-accent,#f6c75b); --muted:var(--mcel-theme-muted,#b6c6d0); --sky:var(--mcel-theme-accent-2,#8bcff2); width:100%; min-width:0; }}

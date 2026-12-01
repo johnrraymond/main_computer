@@ -72,6 +72,9 @@ def main(argv=None):
     parser.add_argument('--proof-file', type=Path, default=Path.home() / 'AAA_AUTH_MAIN_COMPUTER.json')
     args = parser.parse_args(argv)
     result = run(args.proof_file)
+    result['schema'] = 'mcel.secure-functional-smoke.v1'
+    from tools.release_acceptance import write_json, ROOT
+    write_json(ROOT / 'runtime/reports/mcel-secure-functional-smoke/report.json', result)
     print('MCEL_SECURE_SMOKE SUMMARY ' + json.dumps(result, sort_keys=True), flush=True)
     return 0 if result['status'] == 'PASS' else 1
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from main_computer.ai.context import excerpt_text, fit_evidence_lines, redact_evidence
+
 from dataclasses import dataclass
 from pathlib import Path
 import hashlib
@@ -192,17 +194,6 @@ def clob_text(payload: dict[str, Any] | None) -> str:
     return str(inner.get("text") or "")
 
 
-def excerpt_text(text: str, *, max_chars: int = 1800) -> str:
-    raw = str(text or "")
-    if len(raw) <= max_chars:
-        return raw
-    head_chars = max(200, max_chars // 2)
-    tail_chars = max(200, max_chars - head_chars - 80)
-    head = raw[:head_chars].rstrip()
-    tail = raw[-tail_chars:].lstrip()
-    return f"{head}\n... [middle omitted from compact clob context; total_chars={len(raw)}]\n{tail}"
-
-
 def _terminal_summary_lines(result: dict[str, Any]) -> list[str]:
     lines = [
         "Terminal result from an explicitly executed text-console mount.",
@@ -245,7 +236,7 @@ def build_terminal_result_model_context(
             lines.append(f"- payload_sha256: {clob.get('payload_sha256')}")
             lines.append(f"- text_chars: {clob.get('text_chars')}")
             lines.append(f"- line_count: {clob.get('line_count')}")
-            excerpt = excerpt_text(stream_text, max_chars=inline_excerpt_chars).strip()
+            excerpt = excerpt_text(redact_evidence(stream_text), max_chars=inline_excerpt_chars).strip()
             if excerpt:
                 lines.append(f"- compact_excerpt:\n{excerpt}")
             lines.append("")
@@ -457,27 +448,29 @@ def build_text_console_clob_lookup_context(
                 "grounding_evidence:",
             ]
         )
-        for item in all_results:
-            candidate = (
-                f"- evidence_id={item['evidence_id']} clob_id={item['clob_id']} "
-                f"line={item['line_number']} score={item['score']} text={item['text']}"
-            )
-            if len("\n".join([*lines, candidate])) > max_chars:
-                lines.append(f"- ... [clob lookup evidence truncated at {max_chars} chars]")
-                break
-            lines.append(candidate)
-
-    context = "\n".join(lines).strip()
+    rows = []
+    for item in all_results:
+        clean = dict(item, text=redact_evidence(item["text"]))
+        candidate = (
+            f"- evidence_id={clean['evidence_id']} clob_id={clean['clob_id']} "
+            f"line={clean['line_number']} score={clean['score']} text={clean['text']}"
+        )
+        rows.append((candidate, clean))
+    context, admitted = fit_evidence_lines(
+        lines, rows, max_chars=max_chars,
+        marker=f"- ... [clob lookup evidence truncated at {max_chars} chars]",
+    )
     metadata = {
         "clob_ids_seen": clob_ids,
         "clob_ids_loaded": loaded_ids,
         "query_terms": terms,
-        "result_count": len(all_results),
+        "result_count": len(admitted),
+        "matched_result_count": len(all_results),
         "context_chars": len(context),
         "max_chars": max_chars,
         "full_clob_injected": False,
-        "grounding_required": bool(all_results),
-        "evidence_ids": [str(item.get("evidence_id") or "") for item in all_results if item.get("evidence_id")],
-        "evidence": all_results,
+        "grounding_required": bool(admitted),
+        "evidence_ids": [str(item.get("evidence_id") or "") for item in admitted if item.get("evidence_id")],
+        "evidence": admitted,
     }
     return context, metadata

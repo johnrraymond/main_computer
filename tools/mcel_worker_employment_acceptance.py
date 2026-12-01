@@ -15,7 +15,7 @@ import argparse
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPSConnection
 import json
 import os
 import re
@@ -44,6 +44,15 @@ GATES = ('canonical_mcel_surface', 'resident_org_preflight', 'public_hub_identit
          'org_earning_claim', 'cross_hub_execution', 'worker_withdrawal',
          'disposable_worker_revocation', 'disposable_msk_revocation', 'primary_seh_preserved',
          'canonical_mcel_paid_execution', 'resident_org_paid_execution')
+
+
+FA02_FAILURE_GATES = ('canonical_mcel_surface','resident_org_preflight','public_hub_identity','deployed_seh_preflight',
+    'org_wallet_and_msk','requester_funding','worker_enrollment','seh_worker_connection','public_marketplace_registration',
+    'paid_request_accepted','execution_owner','fa02_failed_accounting','fa02_failure_replay',
+    'worker_withdrawal','disposable_worker_revocation','disposable_msk_revocation','primary_seh_preserved')
+
+FA02_CANCEL_GATES = tuple(k for k in FA02_FAILURE_GATES if k not in
+    ('paid_request_accepted','execution_owner','fa02_failed_accounting','fa02_failure_replay')) + ('fa02_cancelled_offer',)
 
 
 class GateError(RuntimeError):
@@ -265,6 +274,70 @@ def model_preflight(model):
     return {'model': model}
 
 
+
+def probe_cancelled_offer(slot, entry_client, *, payload, owner, cluster, before, read_balance,
+                          read_claim, execution_count, timeout, submit_checkpoint):
+    """Suppress only the disposable slot's preparation ACK, not production code.
+
+    An expired, unaccepted offer must never become a paid session. Deliberately
+    send a late ACK to exercise the existing server fence. No accepted-work
+    requester cancellation API is assumed or introduced by this probe.
+    """
+    from main_computer.stable_hub_worker_sessions import normalize_session_id
+    from tools.slh_seh_lab.run_lab import _wait
+    from main_computer.model_execution_contract import request_contract
+    rid=payload['request_id']; observed=[]; original=slot._handle_work_offer
+    def suppress(offer):
+        require(not observed and offer.get('request_id')==rid and
+                offer.get('execution_authorization_required') is True and
+                offer.get('work',{}).get('execution_authorization_pending') is True and
+                request_contract(offer['work'])==request_contract(payload['work']),
+                'FA02_CANCEL_UNEXPECTED_OFFER')
+        sid=offer['session_id']
+        require(normalize_session_id(sid)==sid and isinstance(offer.get('run_id'),str) and offer['run_id'],
+                'FA02_CANCEL_OFFER_IDENTITY')
+        observed.append({k:offer[k] for k in ('session_id','request_id','run_id')})
+    def http(method,path,body=None):
+        # HubCreditReader has a shorter fixed timeout than the Hub's offer
+        # expiry, and hides refusal bodies. Preserve only verified assertions.
+        conn=HTTPSConnection(entry_client.host,entry_client.port,timeout=max(30,timeout))
+        try:
+            conn.request(method,path,json.dumps(body) if body is not None else None,
+                         {'Content-Type':'application/json','Accept':'application/json','Connection':'close'})
+            response=conn.getresponse(); raw=response.read(1024*1024+1)
+            require(len(raw)<=1024*1024,'FA02_CANCEL_RESPONSE_TOO_LARGE')
+            return response.status,json.loads(raw)
+        finally: conn.close()
+    def absent(sid):
+        status,body=http('GET',f'/api/hub/v1/work/sessions/{sid}/stream')
+        require(status==404 and body.get('error')=='work_session_not_found' and body.get('session_id')==sid
+                and body.get('hub_id')==owner and body.get('cluster_id')==cluster,'FA02_CANCEL_SESSION_EXISTS')
+    slot._handle_work_offer=suppress
+    try:
+        submit_checkpoint()
+        status,row=http('POST','/api/hub/v1/work/requests',payload)
+        require(status==504 and row.get('ok') is False and row.get('error')=='worker_offer_timeout' and
+                row.get('request_id')==rid and row.get('hub_id')==owner and row.get('cluster_id')==cluster and
+                not row.get('session_id') and not row.get('continuation_token') and len(observed)==1,
+                'FA02_CANCEL_EXPIRY_UNVERIFIED')
+        sid=observed[0]['session_id']; absent(sid)
+        require(read_balance()==before and execution_count()==0 and slot.is_alive,'FA02_CANCEL_EXPIRY_ACCOUNTING_CHANGED')
+        with slot._state_lock:
+            slot.last_error=None
+        slot._send_json({'type':'worker.work.accepted',**observed[0]})
+        require(_wait(lambda: 'does not match a pending offer' in str(slot.last_error or ''),seconds=15),
+                'FA02_CANCEL_LATE_ACK_NOT_REFUSED')
+        absent(sid); after=read_balance(); empty=read_claim()
+        require(after==before and execution_count()==0 and not slot.has_active_work and empty,
+                'FA02_CANCEL_LATE_ACK_ACCOUNTING_CHANGED')
+        return {'offer_id':sid,'http_status':504,'reason':'worker_offer_timeout','offer_expired':True,
+                'no_accepted_session':True,'late_ack_refused':True,'no_charge':True,'no_earning':True,
+                'empty_claim':True,'execution_count':0,'before':before,'after':after,
+                'scope':'preacceptance-offer-expiry','ai_inference_performed':False}
+    finally:
+        slot._handle_work_offer=original
+
+
 class RunExecutor:
     """One correlated inference only. Other marketplace offers are refused."""
     def __init__(self, rid, model, capability, prompt, expected, provider, *, deterministic=False):
@@ -315,6 +388,11 @@ class RunExecutor:
                 **({'execution_mode': 'deterministic_test_executor', 'test_offer_count': self.calls,
                     'ai_inference_performed': False} if self.deterministic else {'inference_offer_count': self.calls}),
                 'failure': self.failure, 'result_ready': self.observed is not None}
+
+
+class IntentionalFailureProvider:
+    def chat(self, messages):
+        raise GateError("FA02_INTENTIONAL_EXECUTION_FAILURE")
 
 
 def terminal_diagnostics(terminal, executor):
@@ -387,7 +465,14 @@ def live_lane(args, report, profile, hub, relay):
     n = 11 + secrets.randbelow(80)
     prompt = f'Calculate {n} + 17. Reply with only the decimal integer, no punctuation.'
     model = args.model
-    if cross:
+    negative = getattr(args, "fa02_failed_work", False)
+    cancelled = getattr(args, "fa02_cancelled_offer", False)
+    if negative or cancelled:
+        model = ("fa02-cancel-" if cancelled else "fa02-failure-") + report["run_id"]
+        prompt = "FA02 intentional execution failure: " + rid
+        executor = RunExecutor(rid, model, cap, prompt, "", IntentionalFailureProvider(), deterministic=True)
+        report.update(execution_mode="deterministic_test_executor", test_model=model)
+    elif cross:
         from tools.slh_seh_lab.resident_paid_service import DeterministicClaimProvider
         model = 'r04-claim-fixture-' + report['run_id']
         prompt, expected = 'R04 deterministic paid work: ' + rid, 'r04-verified:' + rid
@@ -571,6 +656,27 @@ def live_lane(args, report, profile, hub, relay):
                         'multisession_key_id':requester_auth['multisession_key_id']},
                        'work':{'model':model,'ring':'ring-2','capabilities':['chat.completions',cap],
                                'messages':[{'role':'user','content':prompt}], 'max_price':{'amount':PRICE,'unit':'compute_credit'}}}
+            if cancelled:
+                def checkpoint():
+                    report['paid_submission_attempted']=True
+                    report['paid_outcome']='SUBMISSION_UNCERTAIN'
+                    save_report(report)
+                def empty_claim():
+                    result=client.request('POST',f'/api/hub/v1/workers/{org_account}/payout/claim',
+                        {'multisession_authorization':auth,'idempotency_key':rid+'-cancelled-empty-claim'})
+                    empty=result.get('claim') or {}
+                    return (result.get('ok') is True and empty.get('worker_id')==org_account and
+                            empty.get('status')=='empty' and empty.get('earning_ids')==[] and
+                            str(empty.get('claimed_credit_wei'))=='0')
+                def cancel():
+                    evidence=probe_cancelled_offer(slot,entry_client,payload=payload,owner=owner,cluster=hub['cluster_id'],
+                        before=before,read_balance=lambda:balance(entry_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']),
+                        read_claim=empty_claim,execution_count=lambda:executor.calls,timeout=args.timeout,submit_checkpoint=checkpoint)
+                    report['paid_outcome']='OFFER_CANCELLED'
+                    report['execution_diagnostics']={'executor':executor.diagnostics()}
+                    return evidence
+                needed(report,'fa02_cancelled_offer',cancel)
+                return
             accepted = None
             started_bytes = adapter.bytes_forwarded
             def submit():
@@ -622,7 +728,17 @@ def live_lane(args, report, profile, hub, relay):
                                                            'before': before, 'after': failed_after}
                     except Exception as exc:
                         report['failed_job_accounting'] = {'status': 'UNVERIFIED', 'error_class': type(exc).__name__}
+                    if negative:
+                        require(terminal.get('status') == 'failed' and executor.calls == 1
+                                and executor.failure == {'stage':'deterministic_execution','error_class':'GateError',
+                                                         'reason':'FA02_INTENTIONAL_EXECUTION_FAILURE'}
+                                and report['failed_job_accounting']['status'] == 'PASS'
+                                and adapter.bytes_forwarded > started_bytes, 'FA02_EXPECTED_FAILURE_NOT_PROVEN')
+                        require(not payout.get('charge_id') and not payout.get('worker_earning_id'), 'FA02_FAILURE_CREATED_ENTITLEMENT')
+                        return {'terminal_status':'failed','intentional_failure':True,'hold_released':True,
+                                'no_charge':True,'no_earning':True,'before':before,'after':failed_after}
                     raise GateError('PAID_EXECUTION_FAILED')
+                require(not negative, 'FA02_INTENTIONAL_FAILURE_UNEXPECTEDLY_SUCCEEDED')
                 response = ((terminal.get('worker_result') or {}).get('result') or {}).get('response') or {}
                 require(executor.calls == 1 and executor.observed == {'request_id':rid,'session_id':sid,'model':model,'content':executor.expected}
                         and response.get('model') == model and str(response.get('content','')).strip() == executor.expected
@@ -631,7 +747,23 @@ def live_lane(args, report, profile, hub, relay):
                     require(response.get('provider') == 'r03c-deterministic-test', 'R04_FIXTURE_PROVIDER_MISMATCH')
                     return {'test_model':model,'test_execution_calls':1,'result_verified':True,'ai_inference_performed':False}
                 return {'model':model,'inference_calls':1,'result_verified':True}
-            needed(report, 'deterministic_paid_result' if cross else 'actual_model_result', result_check)
+            needed(report, 'fa02_failed_accounting' if negative else 'deterministic_paid_result' if cross else 'actual_model_result', result_check)
+            if negative:
+                def negative_replay():
+                    duplicate = entry_client.request('POST','/api/hub/v1/work/requests',payload)
+                    require(continuation(duplicate,args.network,owner,rid)[0] == sid and duplicate.get('idempotent') is True,
+                            'FA02_FAILURE_REPLAY_SESSION_CHANGED')
+                    require(balance(entry_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']) == before
+                            and executor.calls == 1, 'FA02_FAILURE_REPLAY_ACCOUNTING_CHANGED')
+                    result = client.request('POST',f'/api/hub/v1/workers/{org_account}/payout/claim',
+                        {'multisession_authorization':auth,'idempotency_key':rid+'-empty-claim'})
+                    empty = result.get('claim') or {}
+                    require(result.get('ok') is True and empty.get('worker_id') == org_account
+                            and empty.get('status') == 'empty' and empty.get('earning_ids') == []
+                            and str(empty.get('claimed_credit_wei')) == '0', 'FA02_FAILURE_EARNING_NOT_EMPTY')
+                    return {'same_session':True,'balance_unchanged':True,'execution_count':1,'empty_claim':True}
+                needed(report, 'fa02_failure_replay', negative_replay)
+                return
             after = None
             def accounting():
                 nonlocal after
@@ -750,6 +882,15 @@ def run(args):
                   'Authorized Testnet Captain runs may replenish from the bounded reserve; no Mainnet reserve payout or earnings settlement.']}
     resident_lane = getattr(args, 'resident_org', False)
     cross = getattr(args, 'cross_hub', False)
+    negative = getattr(args, 'fa02_failed_work', False)
+    cancelled = getattr(args, 'fa02_cancelled_offer', False)
+    if cancelled:
+        report['scope']='deployed-testnet-preacceptance-offer-cancellation'
+        report['checks']['fa02_cancelled_offer']={'status':'NOT_RUN'}
+        report['limitations'].append('Supported preacceptance offer expiry only; no postacceptance requester-cancel API exercised or introduced.')
+    if negative:
+        report['scope'] = 'deployed-testnet-intentional-worker-failure'
+        report['checks'].update({k:{'status':'NOT_RUN'} for k in ('fa02_failed_accounting','fa02_failure_replay')})
     if cross:
         report['scope'] = 'deployed-mainnet-cross-hub-deterministic-earnings'
         report['checks']['deterministic_paid_result'] = {'status':'NOT_RUN'}
@@ -800,7 +941,7 @@ def run(args):
         return {'scope':'canonical relay and isolated channel capability'}
     outcomes = [gate(report,'canonical_mcel_surface',ui),gate(report,'resident_org_preflight',resident_check),
                 gate(report,'public_hub_identity',hub_check),gate(report,'deployed_seh_preflight',seh)]
-    if not resident_lane and not cross:
+    if not resident_lane and not cross and not negative and not cancelled:
         outcomes.append(gate(report,'local_model_available',lambda:model_preflight(args.model)))
     if all(outcomes) and (args.authorize_worker_offer or args.authorize_paid_work):
         try:
@@ -817,6 +958,10 @@ def run(args):
     lane_error = (report.get('lane_error') or {}).get('status')
     if 'FAIL' in statuses or lane_error == 'FAIL': report['status'] = 'FAIL'
     elif 'BLOCKED' in statuses or lane_error == 'BLOCKED': report['status'] = 'BLOCKED'
+    elif cancelled:
+        report['status']='PASS_FA02_CANCELLED_OFFER_ONLY' if all(report['checks'][name]['status']=='PASS' for name in FA02_CANCEL_GATES) else 'BLOCKED'
+    elif negative:
+        report['status'] = 'PASS_FA02_FAILED_WORK_ONLY' if all(report['checks'][name]['status']=='PASS' for name in FA02_FAILURE_GATES) else 'BLOCKED'
     elif resident_lane:
         report['status'] = ('PASS_RESIDENT_EARNINGS_ONLY' if
             report['checks']['resident_org_paid_execution']['status']=='PASS' and
@@ -864,7 +1009,12 @@ def parse(argv=None):
                    help='R05: current officer-authenticated claim/chain preflight; with --authorize-mainnet-settlement pay the two existing claims')
     p.add_argument('--authorize-mainnet-settlement',action='store_true',help='Authorize native reserve payout for the two exact --settle-earnings claims, with Captain/Beta governance')
     p.add_argument('--model-probe-only',action='store_true',help='Local real inference only; no Hub, enrollment or paid work')
+    p.add_argument('--fa02-failed-work',action='store_true',help='Testnet only: intentional deterministic Worker failure, no AI inference; bounded existing auto-funding')
+    p.add_argument('--fa02-cancelled-offer',action='store_true',help='Testnet only: expire one unacknowledged disposable offer; no inference')
     args = p.parse_args(argv)
+    if args.fa02_failed_work and args.fa02_cancelled_offer: p.error('FA02 failure and cancellation lanes are separate')
+    if (args.fa02_failed_work or args.fa02_cancelled_offer) and (args.network != 'testnet' or not args.authorize_paid_work or args.authorize_worker_offer or args.cross_hub or args.resident_org or args.model_probe_only or args.resident_transport_probe_only or args.restore_resident_marketplace or args.settle_earnings or args.settlement_preflight):
+        p.error('FA02 negative lanes require --network testnet --authorize-paid-work without other lanes')
     if args.authorize_mainnet_settlement and not args.settle_earnings:
         p.error('--authorize-mainnet-settlement requires --settle-earnings')
     if args.settle_earnings and (args.network != 'mainnet' or args.authorize_paid_work or args.authorize_worker_offer

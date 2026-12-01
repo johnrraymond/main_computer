@@ -6,7 +6,7 @@ import hashlib
 import json
 import mimetypes
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -16,7 +16,8 @@ from typing import Any, Callable, BinaryIO
 import uuid
 
 from main_computer.container_runtime import command_display as _container_command_display, legacy_docker_command_override, resolve_container_runtime
-from main_computer.executor_models import ExecutorArtifact, ExecutorRequest, ExecutorResult, build_executor_runtime_command
+from main_computer.executor_backend import collect_executor_artifacts, resolve_executor_artifact, run_executor_process
+from main_computer.executor_models import ExecutorRequest, ExecutorResult, build_executor_runtime_command, normalize_executor_input_ids
 
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -247,9 +248,6 @@ def default_docker_instance_pool() -> DockerInstancePool:
     return _DEFAULT_DOCKER_INSTANCE_POOL
 
 
-_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-_UPLOAD_ID_RE = re.compile(r"^upload_[a-f0-9]{16}$")
-_JOB_ID_RE = re.compile(r"^[a-f0-9]{16}$")
 
 
 @dataclass(frozen=True)
@@ -444,7 +442,16 @@ class DockerExecutor:
             )
 
         self._ensure_roots()
-        _validate_input_ids(request.input_ids)
+        input_ids = normalize_executor_input_ids(request.input_ids)
+        # A model-selected input list is an actual mount boundary, not just metadata.
+        input_paths = []
+        root = self.inputs_root.resolve()
+        for identifier in input_ids:
+            source = root / identifier
+            payload = source / "payload.bin"
+            if source.resolve() != source or payload.resolve() != payload or not payload.is_file():
+                raise ValueError(f"Unavailable executor input: {identifier}")
+            input_paths.append((identifier, source))
 
         job_id = uuid.uuid4().hex[:16]
         job_output = self.outputs_root / job_id
@@ -459,71 +466,15 @@ class DockerExecutor:
             job_id=job_id,
             job_output=job_output,
             job_workspace=job_workspace,
+            input_paths=input_paths,
         )
 
-        started = time.monotonic()
-        try:
-            effective_timeout_s = min(float(request.timeout_s), self.max_timeout_s)
-            completed = self._runner(
-                docker_cmd,
-                cwd=str(self.runtime_root),
-                capture_output=True,
-                text=True,
-                timeout=effective_timeout_s + 5.0,
-                check=False,
-            )
-            duration_ms = int((time.monotonic() - started) * 1000)
-            artifacts = self._collect_artifacts(job_id)
-            runtime_timed_out = completed.returncode == 124
-            return ExecutorResult(
-                ok=completed.returncode == 0,
-                job_id=job_id,
-                command=request.command,
-                cwd=request.cwd,
-                exit_code=completed.returncode,
-                stdout=_truncate(completed.stdout or "", self.max_output_chars),
-                stderr=_truncate(completed.stderr or "", self.max_output_chars),
-                timed_out=runtime_timed_out,
-                duration_ms=duration_ms,
-                artifacts=artifacts,
-                error=f"Command timed out after {effective_timeout_s:g} seconds." if runtime_timed_out else None,
-                backend=self.backend_name,
-            )
-        except subprocess.TimeoutExpired as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            stdout = _decode_timeout_output(exc.stdout)
-            stderr = _decode_timeout_output(exc.stderr)
-            artifacts = self._collect_artifacts(job_id)
-            return ExecutorResult(
-                ok=False,
-                job_id=job_id,
-                command=request.command,
-                cwd=request.cwd,
-                exit_code=None,
-                stdout=_truncate(stdout, self.max_output_chars),
-                stderr=_truncate(stderr, self.max_output_chars),
-                timed_out=True,
-                duration_ms=duration_ms,
-                artifacts=artifacts,
-                error=f"Command timed out after {request.timeout_s:g} seconds.",
-                backend=self.backend_name,
-            )
-        except FileNotFoundError as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            return ExecutorResult(
-                ok=False,
-                job_id=job_id,
-                command=request.command,
-                cwd=request.cwd,
-                exit_code=None,
-                stdout="",
-                stderr=str(exc),
-                timed_out=False,
-                duration_ms=duration_ms,
-                artifacts=[],
-                error=f"{self.docker_command} executable was not found.",
-                backend=self.backend_name,
-            )
+        return run_executor_process(
+            request=request, command=docker_cmd, runner=self._runner, runtime_root=self.runtime_root,
+            job_id=job_id, backend=self.backend_name, max_timeout_s=self.max_timeout_s,
+            max_output_chars=self.max_output_chars, collect_artifacts=lambda job: collect_executor_artifacts(self.outputs_root, job),
+            missing_executable_error=f"{self.docker_command} executable was not found.",
+        )
 
     def _build_docker_command(
         self,
@@ -532,6 +483,7 @@ class DockerExecutor:
         job_id: str,
         job_output: Path,
         job_workspace: Path,
+        input_paths: list[tuple[str, Path]],
     ) -> list[str]:
         command = self.container_runtime.container_args(
             "run",
@@ -551,14 +503,19 @@ class DockerExecutor:
             "--cap-drop",
             "ALL",
             "-v",
-            f"{self.inputs_root}:/inputs:ro",
-            "-v",
             f"{job_output}:/outputs:rw",
             "-v",
             f"{job_workspace}:/workspace:rw",
             "-w",
             "/workspace",
         )
+        if input_paths:
+            for identifier, source in input_paths:
+                command.extend(["-v", f"{source}:/inputs/{identifier}:ro"])
+        else:
+            empty_inputs = job_workspace.parent / "empty-inputs"
+            empty_inputs.mkdir(exist_ok=True)
+            command.extend(["-v", f"{empty_inputs}:/inputs:ro"])
         for key, value in sorted(request.env.items()):
             command.extend(["-e", f"{key}={value}"])
         effective_timeout_s = min(float(request.timeout_s), self.max_timeout_s)
@@ -566,42 +523,8 @@ class DockerExecutor:
         command.extend(build_executor_runtime_command(request, timeout_s=effective_timeout_s))
         return command
 
-    def _collect_artifacts(self, job_id: str) -> list[ExecutorArtifact]:
-        job_root = self._safe_job_root(job_id)
-        artifacts: list[ExecutorArtifact] = []
-        if not job_root.exists():
-            return artifacts
-        for path in sorted(job_root.rglob("*")):
-            if not path.is_file():
-                continue
-            relative = path.relative_to(job_root).as_posix()
-            artifacts.append(
-                ExecutorArtifact(
-                    name=path.name,
-                    relative_path=relative,
-                    size=path.stat().st_size,
-                    download_url=f"/api/executor/artifacts/{job_id}/{relative}",
-                )
-            )
-            if len(artifacts) >= 500:
-                break
-        return artifacts
-
     def artifact_path(self, job_id: str, relative_path: str) -> Path:
-        job_root = self._safe_job_root(job_id)
-        rel = _safe_posix_relative_path(relative_path)
-        target = (job_root / rel).resolve()
-        target.relative_to(job_root)
-        if not target.exists() or not target.is_file():
-            raise FileNotFoundError(relative_path)
-        return target
-
-    def _safe_job_root(self, job_id: str) -> Path:
-        if not _JOB_ID_RE.match(str(job_id or "")):
-            raise ValueError("Invalid job id.")
-        root = (self.outputs_root / job_id).resolve()
-        root.relative_to(self.outputs_root.resolve())
-        return root
+        return resolve_executor_artifact(self.outputs_root, job_id, relative_path)
 
 
 def _safe_filename(filename: str) -> str:
@@ -609,28 +532,6 @@ def _safe_filename(filename: str) -> str:
     name = re.sub(r"[\x00-\x1f\\/:*?\"<>|]+", "_", name)
     name = name.strip(" ._")
     return name[:180] or "upload.bin"
-
-
-def _validate_input_ids(input_ids: list[str]) -> None:
-    for input_id in input_ids:
-        if not _UPLOAD_ID_RE.match(str(input_id or "")):
-            raise ValueError(f"Invalid input id: {input_id!r}")
-
-
-def _safe_posix_relative_path(value: str) -> Path:
-    raw = str(value or "").replace("\\", "/")
-    posix = PurePosixPath(raw)
-    if posix.is_absolute():
-        raise ValueError("Artifact path must be relative.")
-    parts = [part for part in posix.parts if part not in {"", "."}]
-    if not parts or any(part == ".." for part in parts):
-        raise ValueError("Artifact path must not traverse directories.")
-    for part in parts:
-        if not _SAFE_ID_RE.match(part):
-            # Allow ordinary names with spaces, but reject controls/separators.
-            if any(ch in part for ch in "\x00\r\n/\\"):
-                raise ValueError("Artifact path contains an unsafe segment.")
-    return Path(*parts)
 
 
 def _make_host_mount_writable(path: Path) -> None:
@@ -647,9 +548,3 @@ def _truncate(value: str, limit: int) -> str:
     return text[:limit] + f"\n[truncated after {limit} characters]"
 
 
-def _decode_timeout_output(value: str | bytes | None) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value
-    return value.decode("utf-8", errors="replace")

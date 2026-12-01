@@ -1,33 +1,16 @@
-from __future__ import annotations
-
 from pathlib import Path
-
 from main_computer.mcel_dsl_compiler import compile_dsl_application
-from main_computer.mcel_projection_profiles.code_editor_host_bound_v1 import project_code_editor_ir
-
+from main_computer.mcel_semantic_other_apps_host import render_semantic_page
 
 REPO = Path(__file__).resolve().parents[3]
 SOURCE = REPO / "mcel_apps/code-editor/application.js"
 
-
-def test_code_editor_authoritative_dsl_compiles_and_projects_deterministically() -> None:
-    compiled = compile_dsl_application(SOURCE, write_candidate=False)
-    assert compiled.valid is True
-    assert compiled.normalized_ir is not None
-    assert compiled.semantic_fingerprint
-    assert len(compiled.normalized_ir["intents"]) == 8
-    assert len(compiled.normalized_ir["capabilities"]) == 3
-
-    first = project_code_editor_ir(compiled.normalized_ir)
-    second = project_code_editor_ir(compiled.normalized_ir)
-    assert first.files == second.files
-    assert first.file_hashes == second.file_hashes
-    expected = {
-        "contracts/domain.js", "contracts/intents.js", "contracts/adapter.js",
-        "contracts/surface.js", "contracts/layout.js", "contracts/surface-bundle.json",
-        "contracts/observation.js", "contracts/acceptance.js",
-        "generated/mcel.application.normalized.json",
-    }
-    assert set(first.files) == expected
-    assert set(first.file_hashes) == expected
-    assert b'"layoutTree"' in first.files["contracts/layout.js"]
+def test_code_editor_pair_and_canonical_projection_are_deterministic():
+    a = compile_dsl_application(SOURCE, write_candidate=False)
+    b = compile_dsl_application(SOURCE, write_candidate=False)
+    assert a.valid and b.valid
+    assert a.semantic_fingerprint == b.semantic_fingerprint
+    assert a.normalized_ir == b.normalized_ir
+    assert len(a.normalized_ir["intents"]) == 39
+    assert len(a.normalized_ir["capabilities"]) == 13
+    assert render_semantic_page("code-editor", REPO, promoted=True) == render_semantic_page("code-editor", REPO, promoted=True)

@@ -79,7 +79,7 @@ def unpack_native(result):
     return binary,compiler,binary_hash
 
 
-def build(entry,folder,*,project_root=None,bend='bend',wsl=False,timeout=600,show_return=False,gc_threshold=8,deployment="auto"):
+def build(entry,folder,*,project_root=None,bend='bend',wsl=False,timeout=600,show_return=False,gc_threshold=8,deployment="auto",source_only=False):
     entry=Path(entry).resolve();folder=Path(folder);folder.mkdir(parents=True,exist_ok=False)
     report={'schema':'py3-bend2.native-build.v1','entry':str(entry),'status':'INCOMPLETE','semantic_preservation':'NOT_PROVED','kernel':'NOT_RUN','native_execution':'NOT_RUN','production_promotion':False}
     stack=ExitStack()
@@ -130,6 +130,9 @@ def build(entry,folder,*,project_root=None,bend='bend',wsl=False,timeout=600,sho
             report['runtime_contract']='NATIVE_SCALAR_ASCII_BOUNDED_NO_EXCEPTION_UNWINDING'
             report['runtime_dependencies']=['Linux getrandom/clock_gettime', 'OpenSSL libcrypto.so.3 for SHA-256']
         check()
+        if source_only:
+            report['status']='EMITTED_NATIVE_NOT_REQUESTED'
+            return report
         pre=native.preflight(bend,wsl=wsl);report['toolchain']=pre.detail
         if not version_ready(pre,wsl=wsl):report.update(status='NATIVE_UNAVAILABLE',error=pre.detail);return report
         result=compile_native(code,bend,wsl,timeout)

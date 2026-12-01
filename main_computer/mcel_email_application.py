@@ -144,13 +144,31 @@ def render_email_page(repo=ROOT):
    }
    const version=selectionVersion;
    if(d.disposition==='selected'&&name==='choose-message'){
-    void enqueue(async()=>{say('Loading selected message…');await execute('read');if(version!==selectionVersion)return;await execute('attachments');if(version!==selectionVersion)return;await execute('choose-attachment',{key:''});if(version===selectionVersion){await execute('view',{mode:'reader'});ready();}},version);return;
+    const messageId=app.readState('state:message');
+    const current=()=>!disposed&&version===selectionVersion&&app.readState('state:message')===messageId;
+    void enqueue(async()=>{
+     if(!current())return;
+     say('Loading selected message…');await execute('read');if(!current())return;
+     await execute('attachments');if(!current())return;
+     await execute('choose-attachment',{key:''});if(!current())return;
+     // Only a user-selected, successfully loaded message can trigger a write.
+     // The separate writer intent preserves the read-only detail capability.
+     let markError=null;
+     try{await execute('mark-read');}catch(error){markError=error;}
+     if(!current())return;
+     await execute('folder-context');if(!current())return;
+     await execute('view',{mode:'reader'});
+     if(current()){if(markError)say('Message opened; read status not confirmed: '+String(markError.message||markError));else ready();}
+    },version);return;
    }
    if(d.disposition!=='completed'){if(['failed','refused-before-attempt','refused'].includes(d.disposition))say('Email operation unavailable; see operation result');return;}
-   if(['reconnect','enroll','enroll-other','create-atomic'].includes(name))void enqueue(()=>connect(version),version);
+   if(['reconnect','enroll','enroll-other','create-atomic','rfc-managed-enroll-initial','rfc-managed-create','rfc-managed-reset','rfc-managed-enroll-pending'].includes(name))void enqueue(()=>connect(version),version);
    if(!handling&&['list','next','previous','refresh'].includes(name))void enqueue(async()=>{await execute('page');ready();},version);
    if(['compose','reply'].includes(name)){clearAttachments();void enqueue(()=>execute('prepare-draft'),version);}
    if(name==='back')clearAttachments();
+   if(['move-message','trash-message','restore-message','permanent-delete'].includes(name)){
+    void enqueue(async()=>{await execute('view',{mode:'mail'});await execute('refresh');if(version===selectionVersion){await execute('page');ready();}},version);
+   }
    if(name==='send'){
     const draft=port.takeSubmittedDraft(),form=root.querySelector('form[data-intent="intent:send"]');
     if(draft&&form&&Object.entries(draft).every(([key,value])=>form.elements[key]?.value===value))form.reset();

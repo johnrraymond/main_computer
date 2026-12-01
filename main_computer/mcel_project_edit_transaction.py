@@ -614,16 +614,13 @@ def _package_overlay(
     changes: Sequence[NormalizedChange],
     artifact_path: Path,
 ) -> list[dict[str, Any]]:
-    archive_root = repo_root.name
-    if not archive_root:
-        raise ProjectEditTransactionError("artifact_packaging", "Repository root has no archive name")
     replacement_files: list[dict[str, Any]] = []
     temporary = artifact_path.with_name(f".{artifact_path.name}.{os.getpid()}.tmp")
     temporary.unlink(missing_ok=True)
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for change in changes:
-                member = f"{archive_root}/{change.repo_relative_path}"
+                member = change.repo_relative_path
                 archive.writestr(member, change.replacement_bytes)
                 replacement_files.append(
                     {
@@ -644,7 +641,6 @@ def _package_overlay(
 def _inspect_artifact(
     *,
     artifact_path: Path,
-    archive_root: str,
     expected_members: Iterable[str],
 ) -> list[str]:
     expected = sorted(expected_members)
@@ -652,15 +648,12 @@ def _inspect_artifact(
     try:
         with zipfile.ZipFile(artifact_path) as archive:
             for info in archive.infolist():
-                raw = info.filename.replace("\\", "/")
+                raw = info.filename
                 if info.is_dir() or raw.endswith("/"):
                     continue
                 normalized = normalize_relative_path(raw)
-                if not normalized.startswith(f"{archive_root}/"):
-                    raise ProjectEditTransactionError(
-                        "artifact_packaging",
-                        f"Artifact member is outside {archive_root}/: {normalized}",
-                    )
+                if raw != normalized:
+                    raise ProjectEditTransactionError("artifact_packaging", f"Noncanonical artifact member: {raw}")
                 members.append(normalized)
     except zipfile.BadZipFile as exc:
         raise ProjectEditTransactionError("artifact_packaging", "Artifact is not a valid zip") from exc
@@ -842,7 +835,6 @@ def prepare_project_edit_transaction(
         with save_stall_stage('prepare.artifact_inspect'):
             members = _inspect_artifact(
                 artifact_path=artifact_path,
-                archive_root=repo_root.name,
                 expected_members=expected_members,
             )
         with save_stall_stage('prepare.new_patch_dry_run'):
@@ -1042,7 +1034,7 @@ def apply_project_edit_transaction(
         if key in seen:
             raise ProjectEditTransactionError("apply_preflight", f"Duplicate transaction path: {project_relative}")
         seen.add(key)
-        member = f"{repo_root.name}/{repo_relative}"
+        member = repo_relative
         expected_members.append(member)
         parsed.append(
             {
@@ -1057,7 +1049,6 @@ def apply_project_edit_transaction(
 
     _inspect_artifact(
         artifact_path=artifact_path,
-        archive_root=repo_root.name,
         expected_members=expected_members,
     )
 

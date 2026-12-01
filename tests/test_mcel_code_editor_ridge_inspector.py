@@ -47,36 +47,6 @@ def load_inspector_api_script(body: str) -> str:
     )
 
 
-def test_code_editor_status_chip_is_ridge_inspector_trigger() -> None:
-    app = APP_PATH.read_text(encoding="utf-8")
-    applications = APPLICATIONS_HTML.read_text(encoding="utf-8")
-    style = STYLE_PATH.read_text(encoding="utf-8")
-    source = INSPECTOR_SCRIPT.read_text(encoding="utf-8")
-    doc = DOC.read_text(encoding="utf-8")
-
-    assert 'id="code-editor-mcel-surface-status"' in app
-    assert 'data-mcel-ridge-inspector-trigger="code-editor"' in app
-    assert 'aria-haspopup="dialog"' in app
-    assert 'aria-expanded="false"' in app
-    assert 'aria-controls="code-editor-mcel-ridge-inspector"' in app
-    assert 'tabindex="0"' in app
-
-    assert "applications/scripts/mcel-code-editor-ridge-inspector.js" in applications
-    assert applications.index("mcel-code-editor-surface-status.js") < applications.index("mcel-code-editor-ridge-inspector.js")
-
-    assert ".code-editor-mcel-ridge-inspector" in style
-    assert ".code-editor-mcel-ridge-inspector[hidden]" in style
-    assert "position: absolute" in style
-    assert "max-height" in style
-
-    assert "mcel-code-editor-ridge-inspector-v1" in source
-    assert "McelCodeEditorRidgeInspector" in source
-    assert "buildInspectorModel" in source
-    assert "renderInspectorContent" in source
-    assert "toggleInspector" in source
-
-    assert "hidden by default" in doc
-    assert "supporting-diagnostic-surface" in doc
 
 
 def test_ridge_inspector_builds_pass_model_from_surface_pathway() -> None:

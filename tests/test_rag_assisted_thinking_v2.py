@@ -4,14 +4,14 @@ import base64
 import json
 
 from main_computer.models import ChatMessage, ChatResponse
-from main_computer.rag_assisted_thinking_v2 import (
+from main_computer.ai.rag.control import (
     RagAssistedThinkingV2Policy,
     choose_tool_plan,
     classify_request_intent,
     diagnose_malformed_control_payload,
     is_self_contained_recreation_benchmark,
     parse_v2_control_payload,
-    run_rag_assisted_thinking_v2_request,
+    _run_control,
     validate_v2_control_payload,
 )
 
@@ -103,7 +103,7 @@ def test_v2_general_answer_skips_local_rag_context(tmp_path) -> None:
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'sample'\n", encoding="utf-8")
     provider = StaticJsonProvider()
 
-    result = run_rag_assisted_thinking_v2_request(
+    result = _run_control(
         prompt="give me a hello world in python",
         repo_dir=tmp_path,
         provider=provider,
@@ -161,7 +161,7 @@ def test_v2_repairs_malformed_control_json_once(tmp_path) -> None:
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'sample'\n", encoding="utf-8")
     provider = BrokenThenRepairProvider()
 
-    result = run_rag_assisted_thinking_v2_request(
+    result = _run_control(
         prompt="say hello",
         repo_dir=tmp_path,
         provider=provider,
@@ -299,7 +299,7 @@ def test_v2_reports_primary_output_not_extractable_for_file_change(tmp_path) -> 
     target.parent.mkdir(parents=True)
     target.write_text("print('old')\n", encoding="utf-8")
 
-    result = run_rag_assisted_thinking_v2_request(
+    result = _run_control(
         prompt="Fix main_computer/target.py",
         repo_dir=tmp_path,
         provider=AnswerOnlyFileChangeProvider(),
@@ -373,7 +373,7 @@ class ProposeFileProvider:
 def test_v2_quality_gate_does_not_block_self_contained_new_patch_proposal(tmp_path) -> None:
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'sample'\n", encoding="utf-8")
 
-    result = run_rag_assisted_thinking_v2_request(
+    result = _run_control(
         prompt=SELF_CONTAINED_NEW_PATCH_PROMPT,
         repo_dir=tmp_path,
         provider=ProposeFileProvider("new_patch.py", "print('replacement')\n"),
@@ -411,7 +411,7 @@ def test_v2_normal_repo_file_proposal_still_blocked_by_low_retrieval_quality(tmp
     target.parent.mkdir(parents=True)
     target.write_text("def old_target():\n    return 'old'\n", encoding="utf-8")
 
-    result = run_rag_assisted_thinking_v2_request(
+    result = _run_control(
         prompt="Fix main_computer/target.py so old_target returns a new value.",
         repo_dir=tmp_path,
         provider=ProposeFileProvider(
@@ -442,7 +442,7 @@ def test_v2_normal_repo_file_proposal_still_blocked_by_low_retrieval_quality(tmp
 def test_v2_self_contained_benchmark_still_enforces_allowed_paths(tmp_path) -> None:
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'sample'\n", encoding="utf-8")
 
-    result = run_rag_assisted_thinking_v2_request(
+    result = _run_control(
         prompt=SELF_CONTAINED_NEW_PATCH_PROMPT,
         repo_dir=tmp_path,
         provider=ProposeFileProvider("../new_patch.py", "print('unsafe')\n"),

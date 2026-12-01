@@ -25,7 +25,6 @@
     <!-- @include applications/styles/chat-console.css -->
     <!-- @include applications/styles/ai-control.css -->
     <!-- @include applications/styles/email.css -->
-    <!-- @include applications/styles/onlyoffice.css -->
     <!-- @include applications/styles/file-explorer.css -->
     <!-- @include applications/styles/task-manager.css -->
     <!-- @include applications/styles/mcel-tab-workspace.css -->
@@ -38,10 +37,8 @@
     <!-- @include applications/styles/website-builder.css -->
     <!-- @include applications/styles/mcel-lab.css -->
     <!-- @include applications/styles/mcel-semantic-modal-subprogram.css -->
-    <!-- @include applications/styles/worker.css -->
     <!-- @include applications/styles/wallet.css -->
     <!-- @game-bundle styles -->
-    <!-- @include applications/styles/code-editor.css -->
     <!-- @include applications/styles/mcel-semantic-color-diagnostics.css -->
     <!-- @include applications/styles/mcel-diagnostics-counter-widget.css -->
     <!-- @include applications/styles/status-and-responsive.css -->
@@ -57,11 +54,7 @@
 
     body[data-color-trial="royal-shadow"] header,
     body[data-color-trial="royal-shadow"] .launcher::before,
-    body[data-color-trial="royal-shadow"] .app-card,
-    body[data-color-trial="royal-shadow"] .stage-advanced-toggle,
-    body[data-color-trial="royal-shadow"] .stage-advanced-pane,
-    body[data-color-trial="royal-shadow"] .stage-advanced-close,
-    body[data-color-trial="royal-shadow"] .stage-advanced-code {
+    body[data-color-trial="royal-shadow"] .app-card {
       background: #10061d;
     }
 
@@ -184,19 +177,16 @@
           </div>
           <!-- @game-bundle surface -->
           <!-- @include applications/apps/astrometric.html -->
-          <!-- @include applications/apps/document.html -->
           <!-- @include applications/apps/task-manager.html -->
           <!-- @include applications/apps/conductor.html -->
           <!-- @include applications/apps/chat-console.html -->
           <!-- @include applications/apps/ai-control.html -->
           <!-- @include applications/apps/email.html -->
           <!-- @include applications/apps/git-tools.html -->
-          <!-- @include applications/apps/code-editor.html -->
           <!-- @include applications/apps/file-explorer.html -->
           <!-- @include applications/apps/layout-builder.html -->
           <!-- @include applications/apps/website-builder.html -->
           <!-- @include applications/apps/mcel-lab.html -->
-          <!-- @include applications/apps/worker.html -->
           <!-- @include applications/apps/wallet.html -->
           <div class="stub-message" id="stub-message">Select an application tab to open it.</div>
         </div>
@@ -300,22 +290,8 @@
     <!-- @include applications/scripts/email.js -->
     <!-- @include applications/scripts/mcel-file-explorer-surface.js -->
     <!-- @include applications/scripts/file-explorer.js -->
-    <!-- @include applications/scripts/code-editor-file-map.js -->
-    <!-- @include applications/scripts/code-editor-aider-output.js -->
-    <!-- @include applications/scripts/code-editor-aider-context.js -->
-    <!-- @include applications/scripts/code-editor-documentation-viewport.js -->
-    <!-- @include applications/scripts/code-editor-aider-actions.js -->
     <!-- @include applications/scripts/game-editor.js -->
     <!-- @include applications/scripts/mcel-document-engine.js -->
-    <!-- @include applications/scripts/document-store.js -->
-    <!-- @include applications/scripts/document-layout.js -->
-    <!-- @include applications/scripts/document-pagination.js -->
-    <!-- @include applications/scripts/document-objects.js -->
-    <!-- @include applications/scripts/document-scenes.js -->
-    <!-- @include applications/scripts/document-epub.js -->
-    <!-- @include applications/scripts/document-pdf.js -->
-    <!-- @include applications/scripts/document-ai.js -->
-    <!-- @include applications/scripts/document-app.js -->
     <!-- @include applications/scripts/shell-html-escape.js -->
     <!-- @include applications/scripts/task-manager-operations.js -->
     <!-- @include applications/scripts/mcel-file-basket-model.js -->
@@ -397,14 +373,7 @@
     <!-- @include applications/scripts/mcel-scm.js -->
     <!-- @include applications/scripts/mcel-application-runtime.js -->
     <!-- @include applications/scripts/mcel-core.js -->
-    <!-- @include applications/scripts/code-editor-layout-contract.js -->
     <!-- @include applications/scripts/code-editor-scm-manifest.js -->
-    <!-- @include applications/scripts/code-editor-monaco-adapter.js -->
-    <!-- @include applications/scripts/code-editor-mcel-studio.js -->
-    <!-- @include applications/scripts/code-editor-core.js -->
-    <!-- @include applications/scripts/code-editor-view-model.js -->
-    <!-- @include applications/scripts/code-editor-capabilities.js -->
-    <!-- @include applications/scripts/code-editor.js -->
     <!-- @include applications/scripts/task-manager-mcel.js -->
     <!-- @include applications/scripts/mcel-supercut-contracts.js -->
     <!-- @include applications/scripts/mcel-supercut-blackboard.js -->
@@ -445,11 +414,6 @@
     <!-- @include applications/scripts/mcel-app-truth-gate.js -->
     <!-- @include applications/scripts/mcel-self-diagnosis.js -->
     <!-- @include applications/scripts/mcel-diagnostics-counter-widget.js -->
-    <!-- @include applications/scripts/code-editor-browser-smoke.js -->
-    <!-- @include applications/scripts/mcel-code-editor-surface-status.js -->
-    <!-- @include applications/scripts/mcel-code-editor-ridge-inspector.js -->
-    <!-- @include applications/scripts/mcel-code-editor-authoring-status.js -->
-    <!-- @include applications/scripts/mcel-code-editor-preview-host.js -->
     <!-- @include applications/scripts/git-tools-mcel.js -->
     <!-- @include applications/scripts/git-tools-semantic-adapter.js -->
     <!-- @include applications/scripts/git-tools-semantic-panel.js -->
@@ -469,7 +433,6 @@
 <!-- @include applications/scripts/mcel-semantic-modal-subprogram.js -->
     <!-- @include applications/scripts/mcel-modal-subprogram-lab.js -->
 <!-- @include applications/scripts/mcel-lab.js -->
-    <!-- @include applications/scripts/worker.js -->
     <!-- @include applications/scripts/wallet.js -->
     <!-- @include applications/scripts/boot.js -->
   </script>

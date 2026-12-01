@@ -27,10 +27,6 @@ def test_semantic_runtime_emits_content_free_lifecycle():
     assert 'request.arguments' not in source[source.index('function traceOperation'):source.index('function receipt')]
 
 
-def test_production_code_editor_emits_content_free_lifecycle():
-    source=(ROOT/'main_computer/web/applications/scripts/code-editor.js').read_text()
-    assert 'emitParity("dispatch", intentName)' in source
-    assert 'emitParity("state", "editor-state"' in source
 
 
 def make_trace(variant,events,app='code-editor'):

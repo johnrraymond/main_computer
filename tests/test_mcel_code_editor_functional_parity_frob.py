@@ -11,7 +11,7 @@ import json
 from tools import mcel_code_editor_functional_parity_frob as frob
 
 
-def test_incumbent_source_and_candidate_intent_inventory():
+def test_canonical_source_and_intent_inventory():
     record=frob.source_inventory(frob.ROOT)
     assert len(record['features'])==len(frob.FEATURES)==18
     assert {v['status'] for v in record['features'].values()}=={'SOURCE_COVERED'}
@@ -21,26 +21,15 @@ def test_incumbent_source_and_candidate_intent_inventory():
     assert all(len(sha)==64 for sha in record['sourceEvidence']['sha256'].values())
 
 
-def test_missing_original_control_fails_source_inventory():
-    src=(frob.ROOT/frob.LEGACY).read_text('utf8')
-    changed=src.replace('id="file-map-refresh"','id="removed-file-map-refresh"')
-    assert src!=changed
-    dynamic=(frob.ROOT/frob.LEGACY_JS).read_text('utf8')
-    removed_dynamic=dynamic.replace('id="file-map-refresh"', 'id="removed-file-map-refresh"')
-    assert removed_dynamic!=dynamic
-    report=frob.source_inventory(frob.ROOT,{str(frob.LEGACY):changed,str(frob.LEGACY_JS):removed_dynamic})
-    assert report['features']['file-inventory']['status']=='UNVERIFIED'
-    assert report['features']['file-inventory']['incumbent']['missingDomIds']==['file-map-refresh']
-    assert report['features']['explicit-save']['status']=='SOURCE_COVERED'
-
-
-def test_missing_original_save_handler_fails_source_inventory():
-    src=(frob.ROOT/frob.LEGACY_CORE).read_text('utf8')
-    changed=src.replace('applySavedFile(', 'removedSavedFile(')
-    assert src!=changed
-    report=frob.source_inventory(frob.ROOT,{str(frob.LEGACY_CORE):changed})
-    assert report['features']['save-receipt']['status']=='UNVERIFIED'
-    assert report['features']['save-receipt']['incumbent']['missingHandlerSignatures']==['applySavedFile(']
+def test_oracle_is_bound_to_canonical_sources_only():
+    import hashlib
+    record = frob.source_inventory(frob.ROOT)
+    evidence = record['sourceEvidence']['sha256']
+    assert set(evidence) == {str(path) for path in (frob.SOURCE, frob.MARKUP, frob.PORT, frob.RUNTIME)}
+    for path, digest in evidence.items():
+        assert digest == hashlib.sha256((frob.ROOT / path).read_text('utf8').encode()).hexdigest()
+    assert 'mcel_apps/code-editor/application.js' in evidence
+    assert 'mcel_apps/code-editor/application.html' in evidence
 
 
 def test_missing_semantic_save_intent_fails_inventory(monkeypatch):

@@ -28,13 +28,12 @@ def run_node_json(script: str) -> dict:
     return json.loads(completed.stdout)
 
 
-def test_code_editor_browser_smoke_script_is_part_of_browser_bundle() -> None:
+def test_legacy_code_editor_browser_smoke_is_not_part_of_live_bundle() -> None:
     shell = APPLICATIONS_HTML.read_text(encoding="utf-8")
     smoke = SMOKE_SCRIPT.read_text(encoding="utf-8")
 
-    assert "<!-- @include applications/scripts/code-editor-browser-smoke.js -->" in shell
-    assert shell.index("applications/scripts/code-editor.js") < shell.index("applications/scripts/mcel-self-diagnosis.js")
-    assert shell.index("applications/scripts/mcel-diagnostics-counter-widget.js") < shell.index("applications/scripts/code-editor-browser-smoke.js")
+    assert "<!-- @include applications/scripts/code-editor-browser-smoke.js -->" not in shell
+    assert "applications/scripts/code-editor.js" not in shell
     assert "code-editor.browser-smoke.v1" in smoke
     assert "shell-single-column-grid" in smoke
     assert "monaco-primary-surface-usable" in smoke

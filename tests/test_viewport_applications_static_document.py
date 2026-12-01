@@ -186,14 +186,12 @@ class ViewportApplicationsStaticDocumentTests(unittest.TestCase):
             self.assertIn('id="document-insert-paragraph-math"', APPLICATIONS_INDEX_HTML)
             self.assertIn('id="document-toggle-math-layout"', APPLICATIONS_INDEX_HTML)
             self.assertIn('id="document-add-hidden-plugin"', APPLICATIONS_INDEX_HTML)
-            self.assertIn('id="document-insert-game-scene"', APPLICATIONS_INDEX_HTML)
-            self.assertIn('Game Scene Plugin', APPLICATIONS_INDEX_HTML)
-            self.assertIn('game-scene-plugin', APPLICATIONS_INDEX_HTML)
-            self.assertIn("promptAndInsertDocumentGameScenePlugin", APPLICATIONS_INDEX_HTML)
-            self.assertIn("insertDocumentGameScenePlugin", APPLICATIONS_INDEX_HTML)
-            self.assertIn("refreshDocumentGameScenePluginMounts", APPLICATIONS_INDEX_HTML)
-            self.assertIn("/api/applications/game-editor/project/read", APPLICATIONS_INDEX_HTML)
-            self.assertIn("plugin:mount", APPLICATIONS_INDEX_HTML)
+            # Scene capability is not mounted by the canonical Document Editor.
+            # Its reference helpers and fail-closed import are covered by
+            # test_mcel_document_scene_retirement.py.
+            self.assertNotIn('id="document-insert-game-scene"', APPLICATIONS_INDEX_HTML)
+            self.assertNotIn("promptAndInsertDocumentGameScenePlugin", APPLICATIONS_INDEX_HTML)
+            self.assertNotIn("refreshDocumentGameScenePluginMounts", APPLICATIONS_INDEX_HTML)
             self.assertIn('id="document-export-epub"', APPLICATIONS_INDEX_HTML)
             self.assertIn('id="document-export-pdf"', APPLICATIONS_INDEX_HTML)
             self.assertIn('id="document-export-pdf-smoke"', APPLICATIONS_INDEX_HTML)

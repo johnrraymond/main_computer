@@ -76,7 +76,8 @@ def test_wallet_compat_source_retains_legacy_functions_and_mcel_contract():
     assert 'function initWorkerWalletOnly()' in html
     assert 'window.MainComputerWalletLibrary =' in html
     assert 'initWorkerApp();' not in html
-    assert 'workerStartRuntimeSync();' in html  # definition retained, not invoked by bridge
+    assert 'function initWorkerApp(' not in html  # retired entry point removed
+    assert 'workerStartRuntimeSync();' not in html  # no legacy polling startup
     assert html.count('id="worker-connect-wallet"')==1
 
 
@@ -253,5 +254,73 @@ def test_wallet_bridge_refresh_reconciles_button_after_hub_session_changes():
             assert mismatch=='rejected'
             assert page.locator('#worker-connect-wallet').is_disabled()
             assert all(req['method']=='GET' for req in page.evaluate('window.requests'))
+        finally:
+            browser.close()
+
+
+def test_promoted_wallet_clicks_connect_disconnect_and_guard_mismatched_hub():
+    """Use the actual canonical click bindings and wallet state machine.
+
+    The provider and chain preflight are isolated substitutes. No real wallet,
+    signing, permission revocation or financial action is performed.
+    """
+    pw = pytest.importorskip('playwright.sync_api')
+    executable = shutil.which('chromium') or shutil.which('chromium-browser')
+    with pw.sync_playwright() as driver:
+        browser = driver.chromium.launch(headless=True, **({'executable_path': executable} if executable else {}))
+        try:
+            page = browser.new_page(viewport={'width': 1100, 'height': 700})
+            errors = []
+            page.on('pageerror', lambda exc: errors.append(str(exc)))
+            page.evaluate(BACKEND)
+            page.set_content(render_worker_page(ROOT, canonical=True))
+            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet' && workerWalletOnlyContextVerified() && workerWalletHookState==='idle'")
+            page.evaluate('''() => {
+              window.walletRpc=[];
+              const provider={
+                async send(method,params){
+                  window.walletRpc.push({method,params});
+                  if(method==='eth_requestAccounts')return [window.workerState.wallet];
+                  if(method==='wallet_revokePermissions')return null;
+                  throw Error('Unexpected wallet RPC '+method);
+                },
+                async getSigner(){return {getAddress:async()=>window.workerState.wallet}},
+                async getNetwork(){return {chainId:42424241n}}
+              };
+              workerGetWalletProviderContext=async()=>{
+                workerWalletBrowserProvider=provider;
+                return {browserProvider:provider,injectedProvider:{},providerInfo:{name:'isolated provider'}};
+              };
+              workerEnsureDevWalletChain=async(browserProvider)=>({browserProvider});
+              workerFinalizeWalletNetworkAfterAccount=async(browserProvider)=>({browserProvider});
+              // The production click handlers, operation tokens, provider RPC
+              // calls and UI state transitions remain untouched. Balance/MSK
+              // reads use the fake backend defined above.
+            }''')
+            connect = page.locator('#worker-connect-wallet')
+            disconnect = page.locator('#worker-disconnect-wallet')
+            assert connect.is_enabled()
+            assert page.evaluate('window.walletRpc') == []
+            assert page.evaluate('window.requests.every(r=>r.method==="GET")')
+            for cycle in range(2):
+                connect.click()
+                page.wait_for_function("() => workerBridgeState.wallet.connected && workerWalletHookState==='idle' && !workerWalletCreditBalanceInFlight && document.getElementById('worker-connect-wallet').disabled")
+                assert page.evaluate('workerBridgeState.wallet.address') == WALLET
+                assert page.evaluate('workerBridgeState.wallet.chainId') == '0x28757b1'
+                assert connect.is_disabled()
+                disconnect.click()
+                page.wait_for_function("() => !workerBridgeState.wallet.connected && workerWalletHookState==='idle' && !document.getElementById('worker-connect-wallet').disabled")
+                assert page.evaluate('workerWalletBrowserProvider===null')
+                assert page.evaluate('window.walletRpc.map(r=>r.method)') == ['eth_requestAccounts','wallet_revokePermissions'] * (cycle+1)
+            page.evaluate("window.workerState.session='mainnet'")
+            assert page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh().then(()=>'accepted',()=> 'rejected')") == 'rejected'
+            assert connect.is_disabled()
+            # Even forcibly removing the disabled state cannot bypass the
+            # existing capturing session guard on the actual wallet button.
+            page.evaluate("() => {const b=document.getElementById('worker-connect-wallet');b.disabled=false;b.click()}")
+            assert page.evaluate('window.walletRpc.map(r=>r.method)') == ['eth_requestAccounts','wallet_revokePermissions'] * 2
+            assert not page.evaluate('workerBridgeState.wallet.connected')
+            assert not any(r['method']=='POST' and r['address'].endswith(('/network-session','/settings','/multisession-key/request','/multisession-key/revoke','/wallet-funding/complete')) for r in page.evaluate('window.requests'))
+            assert errors == [], errors
         finally:
             browser.close()

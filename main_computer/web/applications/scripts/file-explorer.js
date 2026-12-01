@@ -579,13 +579,3 @@ ${extra ? escapeHtml(extra) : ""}${openWith}
         systemFileExplorerStatus.textContent = error.message;
       });
     }
-    function splitAiderFiles(value) {
-      return String(value || "")
-        .replace(/,/g, "\n")
-        .split(/\n+/)
-        .map((item) => item.trim())
-        .filter(Boolean);
-    }
-    function saveFileMapMarked() {
-      localStorage.setItem("main-computer-aider-map-files-v1", JSON.stringify([...fileMapMarked].sort()));
-    }

@@ -79,7 +79,7 @@ def test_tool_loop_runs_command_output_back_into_model_until_final(tmp_path: Pat
     def fake_runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         calls.append(command)
         output_mount = next(command[index + 1] for index, item in enumerate(command) if item == "-v" and command[index + 1].endswith(":/outputs:rw"))
-        output_dir = Path(output_mount.split(":", 1)[0])
+        output_dir = Path(output_mount.rsplit(":", 2)[0])
         (output_dir / "result.txt").write_text("artifact\n", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, stdout="hello\n", stderr="")
 

@@ -16,9 +16,10 @@ import http.client
 from pathlib import Path
 import secrets
 import time
+import sys
 
 from main_computer.worker_earnings_settlement import (
-    CHAIN, SCHEMA, CONFIRMATIONS, ZERO, ReserveChain, canonical_intent, memo_for, require,
+    CHAIN, CHAINS, SCHEMA, CONFIRMATIONS, ZERO, ReserveChain, SettlementError, canonical_intent, memo_for, require,
 )
 from main_computer.multisession_key_signing import keccak256, sign_personal_message
 from tools import mcel_worker_employment_acceptance as r03
@@ -28,9 +29,9 @@ PATH = '/api/hub/v1/credits/worker-native-settlement'
 STATE = Path('runtime/state/worker-native-settlement')
 
 
-def make_intent(claim, *, cluster, reserve, action, reference='', now=None):
+def make_intent(claim, *, cluster, reserve, action, reference='', now=None, chain_id=CHAIN):
     now = int(time.time()) if now is None else now
-    return dict(schema=SCHEMA, action=action, cluster_id=cluster, chain_id=CHAIN,
+    return dict(schema=SCHEMA, action=action, cluster_id=cluster, chain_id=chain_id,
                 reserve=reserve, claim_id=claim['claim_id'], wallet_address=claim['wallet_address'],
                 credit_wei=claim['claimed_credit_wei'], reference=reference, expires_at=now+120)
 
@@ -39,12 +40,16 @@ class Hubs:
     def __init__(self, profile, chain, wallet):
         self.chain, self.wallet = chain, wallet
         self.clients = {}
-        for hub in r03.MEMBERS['mainnet']:
-            client = r03.reader(r03.hub_url(hub,'mainnet'))
+        network = profile.network_key
+        require(network in CHAINS and profile.chain_id == chain.chain_id == CHAINS[network],
+                'R05_OPERATOR_NETWORK_MISMATCH')
+        for hub in r03.MEMBERS[network]:
+            client = r03.reader(r03.hub_url(hub,network))
             identity = r03.identity(client,profile,hub)
             self.clients[hub] = client
             self.cluster = identity['cluster_id']
-        self.entry, self.other = tuple(self.clients)
+        self.entry = next(iter(self.clients))
+        self.other = next((hub for hub in self.clients if hub != self.entry), None)
 
     def post_signed(self, hub, body):
         # The same concrete HTTPS endpoint whose identity was verified above.
@@ -67,7 +72,7 @@ class Hubs:
             conn.close()
 
     def call(self, hub, claim, action, reference=''):
-        intent = make_intent(claim,cluster=self.cluster,reserve=self.chain.reserve,action=action,reference=reference)
+        intent = make_intent(claim,cluster=self.cluster,reserve=self.chain.reserve,action=action,reference=reference,chain_id=self.chain.chain_id)
         result = self.post_signed(hub,{'intent':intent,
                     'signature':sign_personal_message(canonical_intent(intent),self.wallet.private_key)})
         require(result.get('ok') is True and result.get('hub_id') == hub and result.get('cluster_id') == self.cluster,
@@ -80,8 +85,10 @@ class Hubs:
         return op
 
     def status(self, claim):
-        a = self.call(self.entry,claim,'status'); b = self.call(self.other,claim,'status')
-        require(a == b,'R05_HUB_SETTLEMENT_STATE_DISAGREEMENT')
+        a = self.call(self.entry,claim,'status')
+        for hub in self.clients:
+            if hub != self.entry:
+                require(a == self.call(hub,claim,'status'),'R05_HUB_SETTLEMENT_STATE_DISAGREEMENT')
         return a
 
     def change(self, claim, action, reference=''):
@@ -107,7 +114,7 @@ def sign_proposal(runtime, chain, op):
     gas_price = rpc.gas_price()
     gas = rpc.estimate_gas({'from':signer.address,'to':contract,'value':'0x0','data':data,'gasPrice':hex(gas_price)})
     require(gas > 0 and gas_price >= 0,'R05_PROPOSAL_GAS_INVALID')
-    signed = Account.sign_transaction({'chainId':CHAIN,'nonce':rpc.get_transaction_count(signer.address),
+    signed = Account.sign_transaction({'chainId':chain.chain_id,'nonce':rpc.get_transaction_count(signer.address),
               'to':contract,'value':0,'data':data,'gas':(gas*120+99)//100+10000,'gasPrice':gas_price},runtime.wallet.private_key)
     raw = bytes(signed.raw_transaction)
     return {'raw_transaction':'0x'+raw.hex(),'transaction_hash':'0x'+keccak256(raw).hex()}
@@ -118,7 +125,11 @@ def journal_path(root, op):
     # The claim-derived memo contains only a safe hex digest. Journal is
     # persistent, not a report; never put a signed transaction in a report.
     directory = secure_machine_state_dir(root/STATE)
-    return directory/(op['memo'].split(':')[-1]+'.json')
+    # Never overwrite or reuse the previous signed transaction journal. The
+    # shared ledger selects the generation, including after a lost retire reply.
+    history = op.get('retired_proposals',[])
+    suffix = '-after-'+history[-1]['proposal_tx_hash'][2:] if history else ''
+    return directory/(op['memo'].split(':')[-1]+suffix+'.json')
 
 
 def read_journal(path, op):
@@ -180,11 +191,59 @@ def recover_or_send_proposal(chain, op, path, timeout):
     return wait_receipt(chain,tx_hash,timeout)
 
 
-def settle_one(claim, hubs, chain, runtime, beta, root, timeout):
+def transaction_diagnostic(exc, action, op):
+    # Do not emit raw RPC bodies (may contain a signed transaction or credentials).
+    message = str(exc)
+    stage = re.search(r'failed during ([a-zA-Z ]+):',message)
+    tx = re.search(r'Transaction hash: (0x[0-9a-fA-F]{64})',message)
+    http = re.search(r'HTTP (\d{3})',message)
+    categories = ('nonce too low','nonce too high','already known','insufficient funds',
+                  'replacement transaction underpriced','execution reverted','timed out','timeout')
+    reason = next((x.replace(' ','_') for x in categories if x in message.lower()),'unclassified')
+    return {'action':action,'proposal_id':op['proposal_id'],'error_class':type(exc).__name__,
+            'stage':stage.group(1) if stage else 'unclassified','reason':reason,
+            'http_status':int(http.group(1)) if http else None,
+            'transaction_hash':tx.group(1).lower() if tx else None}
+
+
+def record_transaction_error(exc, action, op, diagnostics):
+    row = transaction_diagnostic(exc,action,op)
+    diagnostics.append(row)
+    print('R05_TRANSACTION_DIAGNOSTIC '+json.dumps(row,sort_keys=True),file=sys.stderr,flush=True)
+
+
+def settle_one(claim, hubs, chain, runtime, beta, root, timeout, *, attempts=3, diagnostics=None):
+    """Bounded automatic resumption using the authoritative shared operation.
+
+    Never retry an authorization/governance refusal or ambiguous proposal hash.
+    Once this authorized operator exits, re-invocation resumes the durable state;
+    the Hub does not possess the two officer signing keys.
+    """
+    diagnostics = [] if diagnostics is None else diagnostics
+    require(type(attempts) is int and 1 <= attempts <= 5,'R05_RETRY_LIMIT_INVALID')
+    for attempt in range(attempts):
+        try:
+            return _settle_once(claim,hubs,chain,runtime,beta,root,timeout,diagnostics)
+        except SettlementError as exc:
+            if str(exc) not in ('R05_PAYOUT_NOT_EXECUTED','R05_BETA_APPROVAL_NOT_VERIFIED',
+                                'R05_RESERVE_PROPOSAL_EXPIRED','reserve_expiry_not_confirmed') or attempt+1 == attempts:
+                raise
+            time.sleep(min(2**attempt,4))
+
+
+def _settle_once(claim, hubs, chain, runtime, beta, root, timeout, diagnostics):
     from main_computer.captain_cli import send_captain_contract_transaction
     op = hubs.status(claim)
     if op['state'] == 'eligible':
         op = hubs.change(claim,'prepare')
+    if op['state'] == 'bound':
+        p = chain.verify_proposal(op,op['proposal_id'])
+        if p['state'] in (1,5) and int(chain.rpc.rpc('eth_blockNumber'),16) > p['expires_block']:
+            # Both operator and Hub independently verify the expired unpaid proof.
+            require(runtime.wallet.address.lower() == chain.office(0) and beta.address.lower() == chain.office(2),
+                    'R05_RESERVE_GOVERNANCE_CHANGED')
+            chain.expired_unpaid(op)
+            op = hubs.change(claim,'retire',op['proposal_tx_hash'])
     path = journal_path(root,op)
     if op['state'] == 'reserved':
         row = read_journal(path,op)
@@ -210,9 +269,9 @@ def settle_one(claim, hubs, chain, runtime, beta, root, timeout):
                     send_captain_contract_transaction(replace(runtime,wallet=beta),contract_address=chain.reserve,
                        private_key=beta.private_key,function_signature='secondPayout(uint256)',
                        function_args=[str(op['proposal_id'])],timeout_s=timeout)
-                except Exception:
+                except Exception as exc:
                     # A response can be lost after submission. Check on-chain.
-                    pass
+                    record_transaction_error(exc,'second',op,diagnostics)
                 p = chain.verify_proposal(op,op['proposal_id'])
             require(p['state'] == 4 or p['seconded_by'] in (chain.office(2),chain.office(3)), 'R05_BETA_APPROVAL_NOT_VERIFIED')
             deadline = time.monotonic()+timeout
@@ -226,8 +285,8 @@ def settle_one(claim, hubs, chain, runtime, beta, root, timeout):
                     send_captain_contract_transaction(runtime,contract_address=chain.reserve,
                        private_key=runtime.wallet.private_key,function_signature='executePayout(uint256)',
                        function_args=[str(op['proposal_id'])],timeout_s=timeout)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    record_transaction_error(exc,'execute',op,diagnostics)
             p = chain.verify_proposal(op,op['proposal_id'])
         require(p['state'] == 4,'R05_PAYOUT_NOT_EXECUTED')
         tx_hash = chain.execution_hash(op)
@@ -248,7 +307,10 @@ def settle_one(claim, hubs, chain, runtime, beta, root, timeout):
     return {'claim_id':claim['claim_id'],'earning_id':claim['earning_id'],'wallet_address':wallet,
             'payout':receipt,'balance_before_wei':str(before),'balance_after_wei':str(after),
             'balance_delta_wei':str(after-before),'balance_delta_exact':after-before==int(claim['claimed_credit_wei']),
-            'both_hubs_agree':True,'finalization_replay_verified':True,'single_proposal_executed':True}
+            **({'both_hubs_agree':True} if len(hubs.clients) == 2 else
+               {'verified_hub_ids':list(hubs.clients)}),
+            'finalization_replay_verified':True,'single_proposal_executed':True,
+            **({'retired_proposals':op['retired_proposals']} if op.get('retired_proposals') else {})}
 
 
 def run(run_ids, *, execute=False, timeout=180, root=None):
@@ -307,7 +369,8 @@ def run(run_ids, *, execute=False, timeout=180, root=None):
     r03.save_report(report)
     for name,claim in zip(('r05_resident_payout','r05_cross_hub_payout'),claims,strict=True):
         def payout():
-            result = settle_one(claim,hubs,chain,runtime,beta,root,timeout)
+            diagnostics = report.setdefault('transaction_diagnostics',{}).setdefault(claim['claim_id'],[])
+            result = settle_one(claim,hubs,chain,runtime,beta,root,timeout,diagnostics=diagnostics)
             report.setdefault('payout_evidence',{})[claim['claim_id']] = result
             r03.require(result['balance_delta_exact'],'R05_RECEIPT_VERIFIED_BALANCE_DELTA_NOT_ISOLATED','BLOCKED')
             return result

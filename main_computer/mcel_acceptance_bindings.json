@@ -36,14 +36,16 @@
       "notes": "Covers disabled-by-default path mounts, configured drive browsing, aliases, root boundaries, and read-only behavior."
     },
     {
-      "id": "code-editor.binding.acceptance.full-semantic-runtime",
+      "id": "code-editor.binding.acceptance.canonical-isolated",
       "appId": "code-editor",
-      "acceptanceContractId": "code-editor.acceptance.full-semantic-runtime",
+      "acceptanceContractId": "code-editor.acceptance.canonical-isolated",
       "runner": "pytest",
       "selectors": [
-        "tests/test_mcel_code_editor_semantic_adapter.py"
+        "tests/test_mcel_code_editor_4b12_unification.py",
+        "tests/test_mcel_code_editor_functional_parity_frob.py",
+        "tests/test_mcel_code_editor_4b3_semantic_workspace.py"
       ],
-      "notes": "Covers the registered source-safe Code Editor domain adapter, executable workspace inspection/open/edit/save/Aider-preview/reviewed-patch intents, explicit preflight and receipts, hidden mutation blocking, recovery coverage, and prohibited runCode."
+      "notes": "Canonical paired-source compiler and browser acceptance against simulated external IO; live Windows source effects, Monaco and Aider remain separately required."
     },
     {
       "id": "git-tools.binding.acceptance.semantic-readiness",
@@ -207,6 +209,45 @@
         "tests/test_viewport_terminal_routes.py"
       ],
       "notes": "Isolated shared surface and route boundary; live Windows lifecycle acceptance remains separate."
+    },
+    {
+      "id": "onlyoffice.binding.acceptance.canonical-workbook",
+      "appId": "onlyoffice",
+      "acceptanceContractId": "onlyoffice.acceptance.canonical-workbook",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_onlyoffice_native.py",
+        "tests/test_onlyoffice_oo06_retirement.py",
+        "tests/test_onlyoffice_oo04_oo05.py"
+      ],
+      "notes": "Isolated canonical frontend, retirement and handoff coverage; live Document Server certification is separate."
+    },
+    {
+      "id": "document.binding.acceptance.canonical-workspace",
+      "appId": "document",
+      "acceptanceContractId": "document.acceptance.canonical-workspace",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_document_candidate.py",
+        "tests/test_mcel_document_surface_element.py",
+        "tests/test_document_editor_mcel_layout_binding.py",
+        "tests/test_mcel_document_purge.py"
+      ],
+      "notes": "Canonical browser, storage and retirement checks; live service evidence separate."
+    },
+    {
+      "id": "worker.binding.acceptance.canonical-surface",
+      "appId": "worker",
+      "acceptanceContractId": "worker.acceptance.canonical-surface",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_worker_canonical_cutover.py",
+        "tests/test_mcel_worker_hub_navigation.py",
+        "tests/test_mcel_worker_wallet_compat.py",
+        "tests/test_mcel_worker_marketplace_parity.py",
+        "tests/test_worker_app_layout_contract.py"
+      ],
+      "notes": "Canonical route and isolated browser controls; live signing and settlement remain separate."
     }
   ]
 }

@@ -329,16 +329,16 @@
         "code-editor": Object.freeze({
           label: "Code Editor",
           route: "/applications/code-editor",
-          rootSelector: "#code-editor-app",
+          rootSelector: "#mcel-workbench",
           sourceHints: Object.freeze([
-            "main_computer/web/applications/apps/code-editor.html",
-            "main_computer/web/applications/scripts/code-editor-mcel-studio.js",
-            "main_computer/web/applications/scripts/mcel-self-diagnosis.js",
-            "main_computer/web/applications/styles/code-editor.css"
+            "mcel_apps/code-editor/application.html",
+            "mcel_apps/code-editor/application.js",
+            "main_computer/mcel_semantic_other_apps_host.py",
+            "main_computer/web/applications/scripts/mcel-semantic-read-ports.js"
           ]),
           testHints: Object.freeze([
-            "tests/test_mcel_code_studio_app.py",
-            "tests/test_flog_code_editor_live_smoke.py"
+            "tests/test_mcel_code_editor_4b12_unification.py",
+            "tests/test_mcel_code_editor_functional_parity_frob.py"
           ]),
           docHints: Object.freeze(["pretty_docs/mcel-code-editor-requirements.md"]),
           riskFamilies: Object.freeze(["source-mutation", "ai-assisted-edit", "runtime-preview-leakage"])
@@ -614,8 +614,8 @@
             }
           },
           sourceHints: [
-            "main_computer/web/applications/apps/document.html",
-            "main_computer/web/applications/scripts/document-editor.js",
+            "mcel_apps/document/application.html",
+            "mcel_apps/document/application.js",
             "main_computer/web/applications/styles/document.css",
             "main_computer/web/applications/scripts/mcel-specimen-planner.js",
             "main_computer/web/applications/scripts/mcel-elements-core.js",

@@ -100,7 +100,6 @@ def route_inventory(repo: Path):
     Unsupported changes to the dispatcher shape are reported, not guessed.
     This is deliberately not a general Python control-flow interpreter.
     """
-    from main_computer.mcel_worker_route_promotion import canonical_worker_mode
     findings = []
     state = tree(repo, STATE)
     routes = literal(state, 'APPLICATION_ROUTE_NAMES')
@@ -164,16 +163,6 @@ def route_inventory(repo: Path):
         imports = renderers.get(target, fallback if target in fallback_targets else [])
         semantic[app_id] = {'target': target, 'source': DISPATCH,
                             'rendererResolved': validate_renderer(app_id, imports), 'active': True}
-    # Worker uses a conditional route instead of the mapping. Detect the actual
-    # selector branch, then consult the existing read-only rollback authority.
-    worker_branch = any(isinstance(n, ast.If) and 'canonical_worker_mode' in names(n)
-                        and any(isinstance(x, ast.Constant) and x.value == 'worker' for x in ast.walk(n.test))
-                        for n in ast.walk(selector))
-    if worker_branch:
-        mode = canonical_worker_mode(repo)
-        semantic['worker'] = {'target': 'worker', 'source': DISPATCH,
-                              'rendererResolved': validate_renderer('worker', renderers.get('worker', [])),
-                              'active': mode == 'promoted', 'routeMode': mode}
     # SLH (and future direct semantic branches) bypasses the promoted selector.
     # Preview routes have reserved mcel-semantic-* names, not canonical IDs.
     # Browser has a separate non-semantic backend host by design.

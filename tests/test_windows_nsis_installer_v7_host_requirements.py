@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -224,7 +225,7 @@ def test_v7_verifies_critical_payload_staging_integrity_before_compile() -> None
     assert compose_order < copy_order < verify_order < wrapper_order < compile_order
 
 
-def test_v7_composes_fresh_main_and_game_exports_before_nsis_staging() -> None:
+def test_v7_composes_fresh_main_game_and_nanojev_exports_before_nsis_staging() -> None:
     text = read_builder()
 
     assert "Invoke-SplitExportComposition" in text
@@ -242,3 +243,31 @@ def test_v7_composes_fresh_main_and_game_exports_before_nsis_staging() -> None:
     assert "MainArchiveSha256" in text
     assert "GameArchiveSha256" in text
 
+
+    assert 'Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-nanojev-*.zip"' in text
+    assert 'Join-Path $composedRepoRoot "nanojev"' in text
+    assert '$nanojevArchives.Count -ne 1' in text
+    assert 'NanoJevArchiveSha256 = $nanojevHash' in text
+    assert 'fileName = [System.IO.Path]::GetFileName($splitComposition.NanoJevArchive)' in text
+    assert 'sha256 = $splitComposition.NanoJevArchiveSha256' in text
+
+
+def test_v7_export_archive_patterns_are_mutually_exclusive() -> None:
+    # Exercise the actual anchored patterns embedded in the PowerShell builder
+    # against the three-component exporter naming contract.
+    text = read_builder()
+    composition = text.split("function Invoke-SplitExportComposition", 1)[1].split(
+        "function Assert-PayloadFileStagedFromRepo", 1
+    )[0]
+    patterns = re.findall(r"\$_\.Name -match '([^']+)'", composition)
+    assert len(patterns) == 3
+    names = [
+        "main_computer_test-20261129-235741.zip",
+        "main_computer_test-game-20261129-235741.zip",
+        "main_computer_test-nanojev-20261129-235741.zip",
+        "main_computer_test-unknown-20261129-235741.zip",
+        "main_computer_test-20261129-235741-backup.zip",
+    ]
+    assert [[name for name in names if re.fullmatch(pattern, name)] for pattern in patterns] == [
+        [names[0]], [names[1]], [names[2]]
+    ]

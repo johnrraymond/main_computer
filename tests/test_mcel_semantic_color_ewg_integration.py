@@ -22,7 +22,8 @@ def test_semantic_markup_and_theme_ownership_not_hardcoded_widget_colors():
         assert f'data-mcel-color-role="{role}"' in widget
         assert f'[data-mcel-color-role="{role}"]' in theme_style
         assert role in projector
-    assert 'data-mcel-color-role' in (WEB / 'apps/code-editor.html').read_text()
+    from main_computer.mcel_semantic_other_apps_host import render_semantic_page
+    assert 'data-mcel-color-role' in render_semantic_page('code-editor', ROOT, promoted=True)
     assert 'styleLaw.resolveColor?.' in projector
     assert '--mcel-theme-error' in projector and '--mcel-theme-warning' in projector and '--mcel-theme-success' in projector
     assert 'semanticColorCss+' in projector

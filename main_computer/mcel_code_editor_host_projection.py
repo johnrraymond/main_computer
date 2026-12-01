@@ -2,7 +2,7 @@
 from __future__ import annotations
 from pathlib import Path
 from main_computer.mcel_dsl_compiler import compile_dsl_application
-from main_computer.mcel_onlyoffice_host_projection import render
+from main_computer.mcel_host_markup import render
 
 REQUIRED = ('id="code-editor-app"', 'id="code-editor-diagnostics-counter"',
             'id="code-studio-save-live-workspace"', 'id="code-studio-bottom-panel"',

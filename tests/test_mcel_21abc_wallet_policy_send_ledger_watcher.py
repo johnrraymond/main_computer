@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -17,9 +20,18 @@ def read_app(name: str) -> str:
     return (APPS / name).read_text(encoding="utf-8")
 
 
+def read_canonical_editor_sources() -> str:
+    # The retired Studio is absent. Inspect the actual editor DSL and the
+    # executing semantic runtime/port instead for forbidden provider calls.
+    files = (ROOT / "mcel_apps/code-editor/application.js",
+             SCRIPTS / "mcel-semantic-operational-runtime.js",
+             SCRIPTS / "mcel-semantic-read-ports.js")
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
 def test_21abc_policy_bound_network_agnostic_send_ledger_and_watcher_exist() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
+    studio = read_canonical_editor_sources()
 
     markers = [
         "mcelNetworkExecutionPolicy.v1",
@@ -101,9 +113,8 @@ def test_21abc_is_ordered_after_20g_and_bound_into_boundary_runtime_and_scm() ->
         assert marker in lab
 
 
-def test_21abc_visible_wallet_board_and_code_studio_alignment_exist() -> None:
+def test_21abc_visible_wallet_board_exist() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     html_markers = [
@@ -136,17 +147,3 @@ def test_21abc_visible_wallet_board_and_code_studio_alignment_exist() -> None:
     for marker in render_markers:
         assert marker in lab
 
-    studio_markers = [
-        "wallet21aPolicyBoundSendGate",
-        "wallet21aPolicyBoundSendStatus",
-        "wallet21aNetworkAgnostic",
-        "wallet21aDevnetOnly",
-        "wallet21bProviderOutcomeLedger",
-        "wallet21bProviderOutcomeStatus",
-        "wallet21cTransactionWatcher",
-        "wallet21cTransactionWatcherStatus",
-        "21A/21B/21C policy-bound network-agnostic send, provider outcome ledger, and transaction watcher are visible in Code Studio.",
-        "21A is not devnet-only; the connected chain must satisfy the MCEL network execution policy.",
-    ]
-    for marker in studio_markers:
-        assert marker in studio

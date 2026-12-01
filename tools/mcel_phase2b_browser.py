@@ -7,6 +7,7 @@ Linux and macOS. This module is test infrastructure, not the MCEL runtime.
 from __future__ import annotations
 
 import os
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,19 @@ def browser_launch_options() -> list[tuple[str, dict[str, Any]]]:
         ("chrome", {"channel": "chrome"}),
     ]
     seen: set[str] = set()
+    # AI10 may isolate LOCALAPPDATA while retaining explicit browser binary paths.
+    raw = os.environ.get('MCEL_PHASE2B_BROWSER_FALLBACK_EXECUTABLES', '')
+    if raw:
+        try:
+            paths = json.loads(raw)
+        except ValueError as exc:
+            raise BrowserUnavailable('Invalid browser fallback path list') from exc
+        if not isinstance(paths,list) or any(not isinstance(p,str) or not Path(p).is_absolute() for p in paths):
+            raise BrowserUnavailable('Browser fallback paths must be absolute')
+        for path in paths:
+            if Path(path).is_file() and path not in seen:
+                seen.add(path)
+                options.append((f'isolated-fixture:{path}', {'executable_path':path}))
     for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "msedge", "chrome"):
         found = shutil.which(name)
         if found and found not in seen:

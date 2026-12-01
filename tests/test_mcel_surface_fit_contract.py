@@ -18,7 +18,6 @@ SELF_DIAGNOSIS_JS = SCRIPTS / "mcel-self-diagnosis.js"
 CONFORMANCE_JS = SCRIPTS / "mcel-app-surface-conformance.js"
 DOCUMENT_SURFACE_JS = SCRIPTS / "mcel-document-editor-surface.js"
 FILE_EXPLORER_SURFACE_JS = SCRIPTS / "mcel-file-explorer-surface.js"
-DOCUMENT_HTML = WEB / "apps" / "document.html"
 DOC = ROOT / "pretty_docs" / "mcel-surface-fit-contract.md"
 
 
@@ -161,15 +160,12 @@ def test_self_diagnosis_delegates_content_fit_policy_to_shared_contract() -> Non
 def test_document_and_file_explorer_surfaces_use_shared_fit_policy_helper() -> None:
     document_surface = DOCUMENT_SURFACE_JS.read_text(encoding="utf-8")
     file_surface = FILE_EXPLORER_SURFACE_JS.read_text(encoding="utf-8")
-    document_html = DOCUMENT_HTML.read_text(encoding="utf-8")
 
     for text in [document_surface, file_surface]:
         assert "McelSurfaceFitContract" in text
         assert "function applyFitPolicy" in text
         assert "fitContractApi.applyFitPolicy" in text
 
-    assert 'data-mcel-fit-role="document-library-header-control"' in document_html
-    assert 'data-mcel-fit-required="true"' in document_html
     assert 'applyFitPolicy(scope.querySelector("#file-explorer-path"), "wrap"' in file_surface
     assert 'applyFitPolicy(scope.querySelector(".file-explorer-roots-panel"), "scroll"' in file_surface
     assert 'applyFitPolicy(decorated, "truncate"' in file_surface

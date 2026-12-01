@@ -29,11 +29,6 @@ _PAGE_FILES = {
 def _expand_includes(text: str, base_dir: Path, seen: tuple[Path, ...] = ()) -> str:
     def replace(match: re.Match[str]) -> str:
         include_name = match.group(1).strip()
-        if include_name == "applications/apps/code-editor.html":
-            # The native Code Editor route now mounts the canonical paired
-            # application. The legacy SPA include is inert shell scaffolding,
-            # never an alternative authored application or runtime authority.
-            return '<div class="code-editor-app mc-app" id="code-editor-app" style="display:none"></div>'
         if include_name == "applications/scripts/mcel-lab-canonical-presentation-source.js":
             from main_computer.mcel_lab_semantic_presentation_source import project
 

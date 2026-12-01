@@ -156,3 +156,99 @@ def test_remove_only_inspection_accepts_verified_empty_fleet_after_finalize(tmp_
     result = inspector.inspect_network(ctx, "mainnet", membership_only=True)
     assert result["status"] == "accepted-empty"
     assert result["empty_topology_verification"]["verified"] is True
+
+
+@pytest.mark.parametrize("case,expected,code", [
+    ("direct", "PASS", None),
+    ("numeric-id", "PASS", None),
+    ("detail-id", "PASS", None),
+    ("uuid", "PASS", None),
+    ("membership", "PASS", None),
+    ("wrong-environment", "UNKNOWN", "HUB_COOLIFY_APP_PLACEMENT_MISMATCH"),
+    ("wrong-project", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+    ("duplicate", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+    ("conflicting-id", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+    ("conflicting-uuid", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+    ("no-placement", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+    ("unavailable", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+    ("paginated", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+    ("wrong-detail-uuid", "UNKNOWN", "HUB_COOLIFY_ENVIRONMENT_UNVERIFIED"),
+])
+@pytest.mark.parametrize("membership_only", [False, True])
+def test_topology_environment_inventory_fallback(tmp_path, monkeypatch, case, expected, code, membership_only):
+    ctx, net = fixture_state(tmp_path)
+    configure_topology(monkeypatch, net)
+    if not membership_only:
+        monkeypatch.setattr(topology, "load_current_fdb_contract", lambda *_: SimpleNamespace(payload={}))
+        monkeypatch.setattr(topology, "load_current_chain_contract", lambda *_: SimpleNamespace(payload={}))
+    app = {"name": "main-computer-" + HUB, "uuid": "app-a",
+           "dockerfile_location": "/Dockerfile.hub.stable"}
+    if case == "direct":
+        app.update(environment_name="mainnet-hubs", project_uuid="p")
+    elif case == "uuid":
+        app["environment"] = {"uuid": "env-hub"}
+    elif case not in {"membership", "no-placement"}:
+        app["environment_id"] = 7
+    if case == "conflicting-uuid":
+        app["environment_uuid"] = "env-other"
+    detail = dict(app)
+    if case == "conflicting-id":
+        detail["environment_id"] = 9
+    if case == "wrong-detail-uuid":
+        detail["uuid"] = "not-app-a"
+    env = {"id": 7, "uuid": "env-hub", "name": "mainnet-hubs", "applications": []}
+    other = {"id": 8, "uuid": "env-other", "name": "other", "applications": []}
+    if case == "wrong-environment":
+        env["name"] = "testnet-hubs"
+    if case == "wrong-project":
+        env["id"] = 10
+    if case == "membership":
+        env["applications"] = [{"uuid": "app-a"}]
+    records = [env, other]
+    if case == "duplicate":
+        records.append({"id": 7, "uuid": "duplicate", "name": "other"})
+    if case == "detail-id":
+        records = [{k: v for k, v in row.items() if k != "id"} for row in records]
+    requests = []
+    runtime_observations = []
+
+    class Client:
+        def request(self, method, path):
+            assert method == "GET"
+            requests.append(path)
+            if path == "/api/v1/applications":
+                body = [app]
+            elif path == "/api/v1/applications/app-a":
+                body = detail
+            elif path == "/api/v1/projects/p/environments":
+                if case == "unavailable":
+                    return SimpleNamespace(ok=False, status=503, body={})
+                body = {"environments": records}
+                if case == "paginated":
+                    body["next_page_url"] = "next"
+            elif path == "/api/v1/projects/p/env-hub":
+                body = env
+            elif path == "/api/v1/projects/p/env-other":
+                body = other
+            else:
+                raise AssertionError(path)
+            return SimpleNamespace(ok=True, status=200, body=body)
+
+    def observer(target, **kwargs):
+        runtime_observations.append(target["application_uuid"])
+        return {"verified": True}
+
+    report = topology.observe_topology(ctx, "mainnet", client_factory=lambda *_: Client(),
+                                       hub_observer=observer, membership_only=membership_only)
+    assert report["status"] == expected, report
+    if case == "direct":
+        assert requests == ["/api/v1/applications", "/api/v1/applications/app-a"]
+    if expected == "PASS":
+        assert report["observed_hubs"][0]["environment_name"] == "mainnet-hubs"
+        assert report["accepted_projection"]["status"] == "current"
+        assert runtime_observations == ([] if membership_only else ["app-a"])
+    else:
+        assert code in [error["code"] for error in report["errors"]]
+        assert report["observed_hubs"] == []
+        assert runtime_observations == []
+        assert "seal_command" not in report

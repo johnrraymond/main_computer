@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from typing import Any
+import math
+import re
 
 
 EXECUTOR_RUNTIME_ENTRYPOINT = "/usr/local/bin/main-computer-exec"
@@ -71,15 +73,17 @@ class ExecutorRequest:
             raise ValueError(f"Command is limited to {max_command_chars} characters.")
 
         cwd = str(data.get("cwd", "/workspace") or "/workspace").strip() or "/workspace"
-        if not cwd.startswith("/workspace"):
+        if cwd != "/workspace" and not cwd.startswith("/workspace/"):
             raise ValueError("cwd must be /workspace or a child path.")
-        if ".." in [part for part in cwd.split("/") if part]:
+        if "\\" in cwd or "\x00" in cwd or ".." in cwd.split("/"):
             raise ValueError("cwd must not contain '..' path segments.")
 
         timeout_s = _coerce_float(data.get("timeout_s", 60.0), default=60.0)
+        if not math.isfinite(timeout_s) or not math.isfinite(float(max_timeout_s)):
+            raise ValueError("Executor timeout must be finite.")
         timeout_s = max(1.0, min(float(max_timeout_s), timeout_s))
 
-        input_ids = _coerce_string_list(data.get("input_ids", data.get("inputs", [])), max_items=64)
+        input_ids = normalize_executor_input_ids(data.get("input_ids", data.get("inputs", [])))
         artifact_globs = _coerce_string_list(data.get("artifact_globs", ["**/*"]), max_items=32) or ["**/*"]
         env = _coerce_env(data.get("env", {}))
 
@@ -181,3 +185,20 @@ def _coerce_env(value: Any) -> dict[str, str]:
         if len(env) >= 64:
             break
     return env
+
+
+def normalize_executor_input_ids(value: Any) -> list[str]:
+    """Normalize the same upload identifier contract for routes and executors."""
+    raw = [] if value is None else value if isinstance(value, (list, tuple, set)) else [value]
+    ids: list[str] = []
+    for item in raw:
+        identifier = str(item or "").strip()
+        if not identifier:
+            continue
+        if not re.fullmatch(r"upload_[a-f0-9]{16}", identifier):
+            raise ValueError(f"Invalid upload id: {identifier!r}")
+        if identifier not in ids:
+            ids.append(identifier)
+        if len(ids) > 64:
+            raise ValueError("At most 64 upload ids are permitted.")
+    return ids

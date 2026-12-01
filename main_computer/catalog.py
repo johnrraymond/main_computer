@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from main_computer.ai.context import clip_text, redact_evidence
+
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -392,9 +394,7 @@ class ProjectCatalog:
             return "[binary or non-UTF-8 file]"
         except OSError as exc:
             return f"[could not read file: {exc}]"
-        if len(content) <= max_chars:
-            return content
-        return content[:max_chars] + "\n[excerpt truncated]"
+        return clip_text(redact_evidence(content), max_chars, suffix="\n[excerpt truncated]")[0]
 
     def _is_manifest_excluded_dir(self, name: str) -> bool:
         lowered = name.lower()

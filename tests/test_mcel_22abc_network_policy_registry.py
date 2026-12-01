@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -107,9 +110,8 @@ def test_22abc_is_ordered_after_21f_and_bound_into_boundary_runtime_and_send_gat
         assert marker in lab
 
 
-def test_22abc_visible_wallet_board_receipt_copy_and_code_studio_alignment_exist() -> None:
+def test_22abc_visible_wallet_board_receipt_copy_exist() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     html_markers = [
@@ -145,19 +147,3 @@ def test_22abc_visible_wallet_board_receipt_copy_and_code_studio_alignment_exist
     for marker in render_markers:
         assert marker in lab
 
-    studio_markers = [
-        "wallet22aNetworkExecutionPolicyRegistry",
-        "wallet22aNetworkExecutionPolicyDecision",
-        "wallet22aNetworkExecutionPolicyStatus",
-        "wallet22aNetworkPolicyMatched",
-        "wallet22aAllowSendByPolicy",
-        "wallet22bPolicyProfileImportSurface",
-        "wallet22bPolicyProfileImportStatus",
-        "wallet22bCanImportProfile",
-        "wallet22cTargetRegistryContractBinding",
-        "wallet22cTargetBindingStatus",
-        "wallet22cTargetAllowed",
-        "22A/22B/22C configurable network policy registry, profile import surface, and target binding are visible in Code Studio.",
-    ]
-    for marker in studio_markers:
-        assert marker in studio

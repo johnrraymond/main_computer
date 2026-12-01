@@ -127,3 +127,110 @@ def test_report_and_no_mutation_retry(tmp_path):
 @pytest.mark.parametrize('argv',[[],['--suite','renewal'],['--suite','outage'],['--suite','all','--authorize-test-mail'],['--suite','core','--authorize-test-mail','--authorize-gofer-restart']])
 def test_explicit_authorization(argv):
     with pytest.raises(SystemExit): f.main(argv)
+
+
+def _token_pair():
+    return [('10','sender',{'slot':'a'*64}),('20','recipient',{'slot':'b'*64})]
+
+
+def _token_rows(exp, digest):
+    return [{key:{'exp':exp,'digest':digest} for key in ('session','capability')} for _ in range(2)]
+
+
+def test_token_meta_reads_clock_and_tokens_in_one_exec(monkeypatch):
+    rows=_token_rows(200,'new'); calls=[]
+    monkeypatch.setattr(f.g,'container_name',lambda record:'gofer')
+    def docker(*args,**kwargs):
+        calls.append((args,kwargs))
+        return json.dumps({'container_unix_seconds':150.125,'rows':rows})
+    monkeypatch.setattr(f.g,'docker',docker)
+    assert f.token_meta({},_token_pair())==(150.125,rows)
+    assert calls==[(('exec','gofer','node','-e',f.TOKEN_META_JS,'a'*64,'b'*64),{'timeout':15})]
+    assert 'Date.now()/1000' in f.TOKEN_META_JS
+
+
+@pytest.mark.parametrize('sample',[{}, {'container_unix_seconds':None}, {'container_unix_seconds':True}, {'container_unix_seconds':'150'}, {'container_unix_seconds':0}, {'container_unix_seconds':float('nan')}, {'container_unix_seconds':float('inf')}])
+def test_token_meta_requires_container_clock(monkeypatch,sample):
+    monkeypatch.setattr(f.g,'container_name',lambda record:'gofer')
+    monkeypatch.setattr(f.g,'docker',lambda *args,**kwargs:json.dumps({'rows':_token_rows(200,'new'),**sample}))
+    with pytest.raises(f.Blocked,match='TOKEN_CONTAINER_TIME_INVALID'):
+        f.token_meta({},_token_pair())
+
+
+@pytest.mark.parametrize('raw',['not json','[]','{"container_unix_seconds":150,"rows":[]}'])
+def test_token_meta_rejects_malformed_sample(monkeypatch,raw):
+    monkeypatch.setattr(f.g,'container_name',lambda record:'gofer')
+    monkeypatch.setattr(f.g,'docker',lambda *args,**kwargs:raw)
+    with pytest.raises(f.Blocked,match='TOKEN_METADATA_INVALID'):
+        f.token_meta({},_token_pair())
+
+
+@pytest.mark.parametrize('host_offsets',[(0,0,0),(-85,-85,-85),(85,85,85),(-300,-300,-300),(300,300,300),(-300,300,-85),(300,-300,85)])
+def test_renewal_uses_container_time_despite_host_skew_and_jumps(monkeypatch,host_offsets):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    # Replacement observed before the old session expires, then an expired
+    # replacement, then a valid replacement. Only the last sample may pass.
+    samples=iter([(80,_token_rows(100,'old')),(99,_token_rows(110,'new')),(111,_token_rows(110,'new')),(112,_token_rows(200,'newer'))])
+    polls=[]; host=[80]; elapsed=[0]; sleeps=[]; stages=[]
+    def snapshot(record,pair):
+        now,rows=next(samples); polls.append(now)
+        host[0]=now+host_offsets[max(0,len(polls)-2)]
+        return now,rows
+    def sleep(seconds):
+        sleeps.append(seconds); elapsed[0]+=seconds
+    monkeypatch.setattr(f,'token_meta',snapshot)
+    monkeypatch.setattr(f,'time',SimpleNamespace(time=lambda:host[0],monotonic=lambda:elapsed[0],sleep=sleep))
+    class StopBeforeSend(Exception): pass
+    class Report:
+        run_id='test'
+        @contextmanager
+        def stage(self,name):
+            stages.append(name)
+            if name=='post-renewal-native-send':raise StopBeforeSend
+            yield
+    with pytest.raises(StopBeforeSend):
+        f.renewal(Report(),None,None,{},_token_pair(),60,30)
+    assert polls==[80,99,111,112]
+    assert sleeps==[15,15]
+    assert stages==['autonomous-session-and-capability-renewal','post-renewal-native-send']
+
+
+@pytest.mark.parametrize('exact',[True,False])
+@pytest.mark.parametrize('state,retry,blocked',[('failed',True,False),('failed',False,True),('ambiguous',True,True),('ambiguous',False,True),('retrying',True,False)])
+def test_outgoing_observer_distinguishes_scheduled_retry(tmp_path,monkeypatch,exact,state,retry,blocked):
+    row={'id':'new','account_id':'a','state':state,'attempts':1,'last_error':'authentication failed'}
+    if exact: row['subject']='target'
+    if retry: row['next_attempt_at']='2026-11-30T23:59:00Z'
+    monkeypatch.setattr(f,'outgoing_snapshot',lambda client,account:{'new':row})
+    report=f.Results(tmp_path,'attachments')
+    observer=f.outgoing_observer(report,'attachments',None,'a','target',{})
+    if blocked:
+        with pytest.raises(f.Blocked,match='OUTGOING_JOB_FAILED' if exact else 'OUTGOING_CANDIDATE_FAILED'):observer()
+    else:observer()
+    evidence=report.data['outgoing_observations']['attachments']
+    assert evidence['jobs'][0]['next_retry_scheduled'] is retry
+    assert evidence['scope']==('exact-subject' if exact else 'new-account-job-candidates')
+
+
+@pytest.mark.parametrize('delivered',[True,False])
+def test_retry_waits_for_actual_delivery_or_bounded_timeout(tmp_path,monkeypatch,delivered):
+    from types import SimpleNamespace
+    elapsed=[0]; observations=[]
+    monkeypatch.setattr(f,'time',SimpleNamespace(monotonic=lambda:elapsed[0]))
+    def poll(*args):
+        observations.append(elapsed[0])
+        return {'rows':1,'uncached':0,'match':('1','mid')} if delivered and elapsed[0]>=10 else {'rows':0,'uncached':0,'match':None}
+    monkeypatch.setattr(f,'local_observation',poll)
+    monkeypatch.setattr(f,'outgoing_snapshot',lambda *args:{'new':{'id':'new','state':'failed','attempts':1,'next_retry_at':'scheduled','last_error':'authentication failed'}})
+    r=f.Results(tmp_path,'attachments')
+    observer=f.outgoing_observer(r,'attachments',None,'a','target',{})
+    def pause(seconds): elapsed[0]+=seconds
+    def run():return f.await_local(None,'b','inbox','sender','recipient','target','body','target',15,pause=pause,outgoing_observer=observer)
+    if delivered:
+        assert run()==(('1','mid'),{'candidate_header_ms':10000,'local_original_ms':10000})
+        assert observations==[0,5,10]
+    else:
+        with pytest.raises(f.Blocked,match='AUTOMATIC_HEADER_SYNC_NOT_OBSERVED'):run()
+        assert observations==[0,5,10,15]
+    assert r.data['outgoing_observations']['attachments']['jobs'][0]['next_retry_scheduled']

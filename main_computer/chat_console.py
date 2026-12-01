@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from main_computer.ai.context import assemble_messages, attachments_from_payload
+
 import hashlib
 import re
 import time
-from pathlib import Path
 from typing import Any
 
 from main_computer.ai_control import ai_control_prompt_text
-from main_computer.models import ChatAttachment, ChatMessage, ChatResponse
+from main_computer.models import ChatMessage, ChatResponse
 from main_computer.output_snippets import parse_fenced_code_snippets
 
 
@@ -114,28 +115,11 @@ def validate_evaluation_cell(cell: dict[str, Any]) -> tuple[str, str]:
     return cell_type, source
 
 
-def attachment_from_payload(payload: dict[str, Any]) -> ChatAttachment | None:
-    if not isinstance(payload, dict):
-        return None
-    data = str(payload.get("data_base64", "") or "")
-    if not data:
-        return None
-    return ChatAttachment(
-        id=str(payload.get("id", "") or ""),
-        filename=Path(str(payload.get("filename", "") or "attachment")).name,
-        mime_type=str(payload.get("mime_type", "") or "application/octet-stream"),
-        data_base64=data,
-        kind=str(payload.get("kind", "") or "file"),
-        metadata=payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {},
-    )
-
-
 def build_notebook_ai_messages(source: str, attachments: list[dict[str, Any]] | None = None) -> list[ChatMessage]:
-    chat_attachments = [item for item in (attachment_from_payload(payload) for payload in attachments or []) if item]
-    return [
-        ChatMessage(role="system", content=ai_control_prompt_text("chat_console.notebook_ai.system", NOTEBOOK_AI_SYSTEM_PROMPT)),
-        ChatMessage(role="user", content=str(source or ""), attachments=chat_attachments),
-    ]
+    return assemble_messages(
+        system_messages=[ai_control_prompt_text("chat_console.notebook_ai.system", NOTEBOOK_AI_SYSTEM_PROMPT)],
+        user_text=str(source or ""), attachments=attachments_from_payload(attachments or []),
+    )
 
 
 def output_part(kind: str, title: str, content: Any, **extra: Any) -> dict[str, Any]:

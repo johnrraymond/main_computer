@@ -20,7 +20,7 @@ The runtime keeps long-running model and tool work observable, cancellable, resu
 ```text
 main_computer/chat_ai_subprocess.py
 main_computer/viewport_routes_rag_assisted_thinking.py
-main_computer/rag_assisted_thinking_v4.py
+main_computer/ai/rag/orchestration.py
 main_computer/rag_code_edit_agent_guidance_smoke.py
 ```
 

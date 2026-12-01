@@ -15,14 +15,14 @@ from main_computer.chat_ai_subprocess import (
     policy_to_payload,
 )
 from main_computer.chat_console import build_output_cell, output_part
-from main_computer.rag_assisted_thinking import (
+from main_computer.ai.rag.artifacts import (
     DEFAULT_VERIFY_COMMAND,
     parse_think,
 )
-from main_computer.rag_assisted_thinking_v4 import (
+from main_computer.ai.rag.orchestration import (
     RagAssistedThinkingV4Policy,
     default_run_id,
-    run_rag_assisted_thinking_v4_request,
+    run_rag_assisted_thinking_request,
 )
 
 
@@ -290,7 +290,7 @@ class ViewportRagAssistedThinkingRoutesMixin:
                     provider_class=f"{provider.__class__.__module__}.{provider.__class__.__name__}",
                     reason="test provider objects cannot be reconstructed safely in a child process",
                 )
-                inline_result = run_rag_assisted_thinking_v4_request(
+                inline_result = run_rag_assisted_thinking_request(
                     prompt=prompt,
                     repo_dir=repo_root,
                     provider=provider,

@@ -13,6 +13,8 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const view=dsl.state.derived('mail-view',t.oneOf(['connecting','add','mail','reader','compose']),{initial:'connecting'});
  const messages=dsl.state.derived('messages',mailRows);
  const selected=dsl.state.rendererLocal('message',t,{initial:''});
+ const folderContextShape=t.oneOf(['none','concrete','trash']);
+ const folderContext=dsl.state.derived('folder-context',folderContextShape,{initial:'none'});
  const detail=dsl.state.derived('message-detail',detailShape);
  const files=dsl.state.derived('attachments',filesShape);
  const file=dsl.state.rendererLocal('attachment',t,{initial:''});
@@ -35,7 +37,9 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const chooseMessage=dsl.intent.selectFromCollection('choose-message',messages,selected);intents.push(chooseMessage);
  const chooseFile=dsl.intent.selectFromCollection('choose-attachment',files,file);intents.push(chooseFile);
  const mode=op(reader,'view', {mode:t.oneOf(['connecting','add','mail','reader','compose'])},t.oneOf(['connecting','add','mail','reader','compose']),view);
- const list=op(reader,'list',{query:t},mailRows,messages,{account,folder});
+ // Search uses the observed mailbox destination, like Refresh. Unified Inbox
+ // has no separate folder selection; do not require a nonempty folder argument.
+ const list=op(reader,'list',{query:t},mailRows,messages,{account});
  const load=op(reader,'load-mailbox',{query:t},mailRows,messages,{account,folder});
  const next=op(reader,'next',{},mailRows,messages);
  const prev=op(reader,'previous',{},mailRows,messages);
@@ -52,7 +56,15 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const prepare=op(reader,'prepare-draft',{},draftShape,draft);
  const sync=op(writer,'sync',{},t,status,{}, {confirmationRequired:false});
  const flag=op(writer,'flag',{kind:t.oneOf(['read','star'])},t,status,{selected},{confirmationRequired:false});
- const setupMode=dsl.state.rendererLocal('account-setup',t.oneOf(['create','advanced']),{initial:'create'});
+ // Opening is an explicit user action; mark-read is not the read/unread toggle.
+ const markRead=op(writer,'mark-read',{},t,status,{selected},{confirmationRequired:false});
+ const context=op(reader,'folder-context',{},folderContextShape,folderContext,{selected});
+ const moveTarget=t.oneOf(['inbox','sent','drafts','spam']);
+ const move=op(writer,'move-message',{target:moveTarget},t,status,{selected},{confirmationRequired:false});
+ const trash=op(writer,'trash-message',{},t,status,{selected},{confirmationRequired:false});
+ const restore=op(writer,'restore-message',{},t,status,{selected},{confirmationRequired:false});
+ const purge=op(writer,'permanent-delete',{confirmation:t},t,status,{selected},{confirmationRequired:true});
+ const setupMode=dsl.state.rendererLocal('account-setup',t.oneOf(['create','advanced','managed']),{initial:'create'});
  const pickSetup=dsl.intent.selectView('choose-setup',setupMode);intents.push(pickSetup);
  const createAtomic=op(writer,'create-atomic',{username:t},t,status,{}, {confirmationRequired:true});
  const provider=t.oneOf(['gmail','yahoo','outlook','other']);
@@ -63,10 +75,28 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const enrollFields={email:t,password:t,username:t,imap_host:t,imap_port:num,imap_tls_mode:tls,smtp_host:t,smtp_port:num,smtp_tls_mode:tls};
  const enroll=op(writer,'enroll',presetFields,t,status,{provider:providerMode}, {confirmationRequired:false});
  const enrollOther=op(writer,'enroll-other',enrollFields,t,status,{}, {confirmationRequired:false});
+ const rfcDiscoverFields={coolify_url:t,password:t,server_uuid:t};
+ const rfcDeployFields={...rfcDiscoverFields,project_uuid:t,environment_uuid:t,domain:t,mail_host:t,email:t};
+ const rfcIdentityFields={server_id:t,email:t};
+ const rfcChangeFields={...rfcIdentityFields,confirmation:t};
+ const rfcHelp=dsl.state.derived('rfc-help',t,{initial:'Managed mail: use a Coolify HTTPS URL and a token authorized for the selected server, including terminal permission. DNS and a valid certificate must already be available. Deploy first, then connect the initial mailbox. Existing external accounts never need a Coolify key.'});
+ const rfcDiscover=op(writer,'rfc-coolify-discover',rfcDiscoverFields,t,status,{}, {confirmationRequired:false});
+ const rfcDeploy=op(writer,'rfc-managed-deploy',rfcDeployFields,t,status,{}, {confirmationRequired:true});
+ const rfcList=op(reader,'rfc-managed-list',{},t,status);
+ const rfcIdentities=op(reader,'rfc-managed-identities',{server_id:t},t,status);
+ const rfcInitial=op(writer,'rfc-managed-enroll-initial',rfcIdentityFields,t,status,{}, {confirmationRequired:false});
+ const rfcCreate=op(writer,'rfc-managed-create',rfcChangeFields,t,status,{}, {confirmationRequired:true});
+ const rfcReset=op(writer,'rfc-managed-reset',rfcChangeFields,t,status,{}, {confirmationRequired:true});
+ const rfcPending=op(writer,'rfc-managed-enroll-pending',rfcIdentityFields,t,status,{}, {confirmationRequired:false});
+ const rfcForget=op(writer,'rfc-managed-forget-authority',{server_id:t,confirmation:t},t,status,{}, {confirmationRequired:true});
+ const rfcRestore=op(writer,'rfc-managed-restore-authority',{server_id:t,password:t},t,status,{}, {confirmationRequired:true});
  const sendFields={from_email:t,to:t,subject:t,body:t,attachment_manifest:t};
  const send=op(writer,'send',sendFields,t,status,{}, {confirmationRequired:true});
  const when=equals=>({state:view,equals});
+ const concreteWhen={all:[when('reader'),{state:folderContext,equals:'concrete'}]};
+ const trashWhen={all:[when('reader'),{state:folderContext,equals:'trash'}]};
  const createWhen={all:[when('add'),{state:setupMode,equals:'create'}]};
+ const managedWhen={all:[when('add'),{state:setupMode,equals:'managed'}]};
  const advancedWhen={all:[when('add'),{state:setupMode,equals:'advanced'}]};
  const navigator=dsl.surface.region('navigation',{role:'navigation',priority:'secondary',prefer:{side:'start'},children:[
   dsl.surface.collection('mailboxes',{state:nav,key:'id',fields:['label'],select:choose,clearable:false}),
@@ -82,6 +112,17 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   dsl.surface.text('outlook-information',{value:outlookHelp,when:{all:[when('add'),{state:setupMode,equals:'advanced'},{state:providerMode,equals:'outlook'}]}}),
   dsl.surface.form('add-account',{label:'Connect existing account',fields:presetFields,defaults:{email:'',password:''},intent:enroll,submitLabel:'Connect account',resetControl:false,when:{all:[when('add'),{state:setupMode,equals:'advanced'},{any:[{state:providerMode,equals:'gmail'},{state:providerMode,equals:'yahoo'}]}]}}),
   dsl.surface.form('add-other-account',{label:'Standard IMAP / SMTP server',fields:enrollFields,defaults:{email:'',password:'',username:'',imap_host:'',imap_port:993,imap_tls_mode:'tls',smtp_host:'',smtp_port:465,smtp_tls_mode:'tls'},intent:enrollOther,submitLabel:'Connect account',resetControl:false,when:{all:[when('add'),{state:setupMode,equals:'advanced'},{state:providerMode,equals:'other'}]}}),
+  dsl.surface.text('rfc-help',{value:rfcHelp,when:managedWhen}),
+  dsl.surface.action('rfc-managed-list',{intent:rfcList,label:'List managed servers',when:managedWhen}),
+  dsl.surface.form('rfc-coolify-discover',{label:'Verify Coolify connection and discover projects (password = API token)',fields:rfcDiscoverFields,intent:rfcDiscover,submitLabel:'Verify authority',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-deploy',{label:'Deploy new mail server (password = Coolify API token)',fields:rfcDeployFields,intent:rfcDeploy,submitLabel:'Deploy mail server',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-identities',{label:'Discover hosted mailboxes',fields:{server_id:t},intent:rfcIdentities,submitLabel:'List mailboxes',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-enroll-initial',{label:'Connect initial mailbox after deployment',fields:rfcIdentityFields,intent:rfcInitial,submitLabel:'Connect initial mailbox',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-create',{label:'Create managed mailbox (repeat exact address to confirm)',fields:rfcChangeFields,intent:rfcCreate,submitLabel:'Create mailbox',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-reset',{label:'Replace existing mailbox password and connect (repeat exact address; old password stops working)',fields:rfcChangeFields,intent:rfcReset,submitLabel:'Replace password',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-enroll-pending',{label:'Resume pending mailbox connection; do not repeat reset',fields:rfcIdentityFields,intent:rfcPending,submitLabel:'Resume connection',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-forget-authority',{label:'Forget server administrative credential (repeat server ID)',fields:{server_id:t,confirmation:t},intent:rfcForget,submitLabel:'Forget authority',resetControl:false,when:managedWhen}),
+  dsl.surface.form('rfc-managed-restore-authority',{label:'Restore server administrative authority (password = API token)',fields:{server_id:t,password:t},intent:rfcRestore,submitLabel:'Restore authority',resetControl:false,when:managedWhen}),
   dsl.surface.form('search-mail',{fields:{query:t},defaults:{query:''},intent:list,submitLabel:'Search mail',resetControl:false,when:when('mail')}),
   dsl.surface.action('compose',{intent:compose,label:'Compose',when:when('mail')}),
   dsl.surface.action('refresh',{intent:refresh,label:'Refresh',when:when('mail')}),
@@ -95,10 +136,14 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   dsl.surface.collection('attachment-list',{state:files,key:'id',fields:['name'],select:chooseFile,clearable:false,when:when('reader')}),
   dsl.surface.action('download',{intent:download,label:'Download selected attachment',when:when('reader')}),
   dsl.surface.form('message-flag',{fields:{kind:t.oneOf(['read','star'])},intent:flag,submitLabel:'Change message flag',when:when('reader')}),
+  dsl.surface.form('move-message',{label:'Move to folder',fields:{target:moveTarget},intent:move,submitLabel:'Move message',when:concreteWhen}),
+  dsl.surface.action('trash-message',{intent:trash,label:'Move to Trash',when:concreteWhen}),
+  dsl.surface.action('restore-message',{intent:restore,label:'Restore to Inbox',when:trashWhen}),
+  dsl.surface.form('permanent-delete',{label:'Permanently delete (type DELETE)',fields:{confirmation:t},defaults:{confirmation:''},intent:purge,submitLabel:'Permanently delete',when:trashWhen}),
   dsl.surface.action('reply',{intent:reply,label:'Reply',when:when('reader')}),
   dsl.surface.action('cancel-compose',{intent:back,label:'Back to mailbox',when:when('compose')}),
   dsl.surface.form('compose-message',{fields:sendFields,defaults:{from_email:'',to:'',subject:'',body:'',attachment_manifest:''},intent:send,submitLabel:'Send message',acceptResult:Object.fromEntries(Object.keys(sendFields).map(k=>[k,{state:draft,pick:k,whenIntent:prepare}])),when:when('compose')})
  ]});
  const surface=dsl.surface.define('email',{purpose:'manage',root:dsl.surface.region('source',{children:[navigator,work]}),relations:[dsl.surface.relate(navigator,'selects',work)]});
- return {states:[nav,folderNav,account,folder,view,messages,selected,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};
+ return {states:[nav,folderNav,account,folder,view,messages,selected,folderContext,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,rfcHelp,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};
 });

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -106,9 +109,8 @@ def test_22def_is_ordered_after_22abc_and_bound_into_boundary_runtime() -> None:
         assert marker in lab
 
 
-def test_22def_visible_wallet_board_receipts_and_code_studio_alignment_exist() -> None:
+def test_22def_visible_wallet_board_receipts_exist() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     html_markers = [
@@ -144,17 +146,3 @@ def test_22def_visible_wallet_board_receipts_and_code_studio_alignment_exist() -
     for marker in render_markers:
         assert marker in lab
 
-    studio_markers = [
-        "wallet22dProductionPolicyHardening",
-        "wallet22dProductionPolicyStatus",
-        "wallet22dProductionReady",
-        "wallet22ePolicyActivationRevocationLifecycle",
-        "wallet22ePolicyActivationStatus",
-        "wallet22ePolicyActive",
-        "wallet22fPolicyBoundExecutionReadinessSurface",
-        "wallet22fExecutionReadinessStatus",
-        "wallet22fReadyFor23a",
-        "22D/22E/22F production hardening, policy activation lifecycle, and final execution readiness are visible in Code Studio.",
-    ]
-    for marker in studio_markers:
-        assert marker in studio

@@ -1,7 +1,7 @@
 """Cumulative general compiler feature tests; native checks are separate."""
 import pytest
 from tools.python3_to_bend2 import translate, TranslationError
-from tools.python3_to_bend2.compiler_semantics_gate import run, compare
+from tools.python3_to_bend2.compiler_semantics_gate import run, compare, CASES
 from tools.python3_to_bend2.module_state import lower
 from tools.python3_to_bend2.project import ProjectLinker
 
@@ -9,7 +9,7 @@ from tools.python3_to_bend2.project import ProjectLinker
 def test_feature_gate_emits_all_without_claiming_native(tmp_path):
     r=run(tmp_path/'features',source_only=True)
     assert r['status']=='SOURCE_EMISSION_PASS_NATIVE_NOT_REQUESTED'
-    assert r['total']==12 and r['native_matches']==0
+    assert r['total']==len(CASES)==23 and r['native_matches']==0
     assert all(c['bend_sha256'] for c in r['cases'])
 
 

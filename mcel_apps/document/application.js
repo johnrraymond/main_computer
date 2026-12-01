@@ -22,8 +22,9 @@ module.exports=mcel.defineApp({id:"document",title:"Document Editor"},dsl=>{
   ai.operation("propose","proposeReplacement",{inputs:{instruction:text,html:text},result:text});
   const apply=dsl.capability.external("document-apply",{risk:"consequential",description:"Explicitly confirmed local revision-checked replacement"});
   apply.operation("apply","applyReplacement",{result:text});
-  const exporter=dsl.capability.external("document-export",{risk:"external-read",description:"Export current supported document pages through incumbent PDF backend"});
+  const exporter=dsl.capability.external("document-export",{risk:"external-read",description:"Export current supported document snapshot as PDF or EPUB"});
   exporter.operation("pdf","exportPdf",{inputs:{html:text},result:text});
+  exporter.operation("epub","exportEpub",{inputs:{html:text},result:text});
   const list=dsl.intent.capabilityRequest("list-documents",reader,{operation:"list",resultTo:docs});
   const choose=dsl.intent.selectFromCollection("select-document",docs,path);
   const open=dsl.intent.capabilityRequest("open-document",reader,{operation:"open",arguments:{path},resultTo:opened});
@@ -35,12 +36,13 @@ module.exports=mcel.defineApp({id:"document",title:"Document Editor"},dsl=>{
   const suggest=dsl.intent.capabilityRequest("request-ai-proposal",ai,{operation:"propose",inputs:{instruction:text},arguments:{html:draft},resultTo:proposal});
   const accept=dsl.intent.capabilityRequest("apply-ai-proposal",apply,{operation:"apply",resultTo:proposal,confirmationRequired:false});
   const pdf=dsl.intent.capabilityRequest("export-pdf",exporter,{operation:"pdf",arguments:{html:draft},resultTo:status});
+  const epub=dsl.intent.capabilityRequest("export-epub",exporter,{operation:"epub",arguments:{html:draft},resultTo:status});
   const surface=dsl.surface.bindHtml("workspace",{bindings:{
     library:[dsl.surface.action("list-documents",{intent:list}),dsl.surface.collection("documents",{key:"path",fields:["title","path"],state:docs,select:choose}),dsl.surface.action("open-document",{intent:open}),dsl.surface.action("open-scratchpad",{intent:scratch})],
-    header:[dsl.surface.text("opened-document",{value:opened}),dsl.surface.action("save-candidate-draft",{intent:save}),dsl.surface.action("export-pdf",{intent:pdf})],
+    header:[dsl.surface.text("opened-document",{value:opened}),dsl.surface.action("save-candidate-draft",{intent:save}),dsl.surface.action("export-pdf",{intent:pdf}),dsl.surface.action("export-epub",{intent:epub})],
     document:[dsl.surface.documentSurface("draft",{value:draft,label:"Document canvas",toolbar:true})],
     companion:[dsl.surface.action("lock-document",{intent:whole}),dsl.surface.action("lock-selection",{intent:lock}),dsl.surface.form("ai-instruction",{fields:{instruction:text},intent:suggest}),dsl.surface.text("proposal",{value:proposal}),dsl.surface.action("apply-ai-proposal",{intent:accept})],
     activity:[dsl.surface.text("activity",{value:status}),dsl.surface.receipt("receipts")]
   }});
-  return {states:[docs,path,draft,opened,status,proposal],capabilities:[reader,writer,ai,apply,exporter],intents:[list,choose,open,scratch,create,save,whole,lock,suggest,accept,pdf],surfaces:[surface]};
+  return {states:[docs,path,draft,opened,status,proposal],capabilities:[reader,writer,ai,apply,exporter],intents:[list,choose,open,scratch,create,save,whole,lock,suggest,accept,pdf,epub],surfaces:[surface]};
 });

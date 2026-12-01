@@ -29,7 +29,7 @@ from main_computer.providers import OllamaProvider
 SCHEMA = "mcel.calculator.live-ollama-ai-smoke.v1"
 EXPRESSION = "3 m + 40 cm"
 EXPECTED_DISPLAY = "3.4 m"
-EXPECTED_INTENT = "intent:calculator.evaluate-expression"
+EXPECTED_INTENT = "intent:evaluate"
 _TOOL_RESULT_PATTERN = re.compile(r"(?<![\w.])3\.4\s*m(?![\w])", re.IGNORECASE)
 
 
@@ -111,6 +111,10 @@ def run_live_calculator_smoke(
     report["model"] = result.model
     report["modelCalls"] = sum(step.kind == "model" for step in result.steps)
     report["toolCalls"] = sum(step.kind == "calculator_result" for step in result.steps)
+    if result.status in {"provider_error", "executor_error"}:
+        report["failureStage"] = "provider_or_tool_loop"
+        report["error"] = result.error or "Tool loop did not complete."
+        return report
     selection = [step for step in result.steps if step.kind == "calculator_result"]
     if len(selection) != 1:
         report["failureStage"] = "model_selection"

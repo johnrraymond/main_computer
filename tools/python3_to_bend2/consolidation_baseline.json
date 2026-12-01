@@ -1,0 +1,407 @@
+{
+  "1_integer_arithmetic": {
+    "source_sha256": "da1b96094faf9b85651aafc6c1c22d6091eae560d637a4fd2ab3ddd4808c1830",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "2_big_integer_literals": {
+    "source_sha256": "50573ad07e49995d76eb108166d222daa538b2eb9aaacb19907a62bfe1e369d2",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "3_float_arithmetic": {
+    "source_sha256": "08def4fe9d1319f76e1e0ed2b46bb293b3faa2b6296040b34ac4c4469d4b231a",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "4_complex_arithmetic": {
+    "source_sha256": "81af78ed11d1161822f17b568487ce3ba184ec54b629706a24f18482ac462be8",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "5_boolean_short_circuit": {
+    "source_sha256": "848010911f53d451aa1768c0021940383ffce22b886c01df99838adeff5d25b6",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "6_if_elif_else": {
+    "source_sha256": "46471bfc80d337f2f4fdc0b2f3158de88951cae173be563f2fb01d0e8053b528",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "7_for_range": {
+    "source_sha256": "8e050d2e0b9290153e2db5ada5588b32ba469590676b76242374d7c6fa781b85",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "8_for_list": {
+    "source_sha256": "01c80cc6f584cd694c2c30e64b1ef5c0cf281dc1042e2fb680ce1728bc23c0ee",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "9_for_enumerate": {
+    "source_sha256": "ba8654e56733cdcfdb0fe2e0c59587fde940278a63122f618bfb46a22bf7167f",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "10_while": {
+    "source_sha256": "c279bb351089261d0a9b955c0f93543da02604b1c247ded93ae9d9122b526418",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "11_for_break_continue": {
+    "source_sha256": "f6c60c87a288bd50803c66666a1b1f7b51c9ff7928add52d74cd3dc1c55d434a",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "12_list_literal": {
+    "source_sha256": "0a6bc65f69fc7da903ca860d041ba49cd99552d83f0dfdd3cee7439d20401364",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "13_list_append": {
+    "source_sha256": "70b0f1d8fb5e10ae983591ae27b693aceb016a23b7813dd779b7588362deda62",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "14_list_slicing": {
+    "source_sha256": "1b83e2282a825079f7a466a6abf5f247960b190039648354d9851a31a1568b64",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "15_negative_index": {
+    "source_sha256": "8f3b6fcdb06302cb4256da58e860f1de75aec4c0c225fbbdeef98be8f8f0889d",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "16_dict_str_key": {
+    "source_sha256": "3731a626aecaca35e0a2963c52cb3f2cde40585bc1b9fc19804a0d7a53a13576",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "17_dict_int_key": {
+    "source_sha256": "c97573e83f05055658c7a55b9035741ad97ce47f1002d7e7c73d23b6aaa759a4",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "18_set_literal": {
+    "source_sha256": "d51230863a58f51177d04e83e0f319b0a917d9f94dda47f9e4f10d7549fec65b",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "19_tuple_literal": {
+    "source_sha256": "60bb6c643de722fcb8394afeaaa660fe2c7cc2ce6f76eb838b2410815ef0c8eb",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "20_list_comprehension": {
+    "source_sha256": "e651bf8081af33ec6c416810279eabb955c8f3b681e721bd5f5f6bcb5b1d5935",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "21_dict_comprehension": {
+    "source_sha256": "6ecb129698879fbb40ba039472b4be046895eb2d10542b785aef9d708bd76ef9",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "22_set_comprehension": {
+    "source_sha256": "6ccdc151183b4f822cb9cb858db77e4832c19454b18ee95dcbb10782f2beb126",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "23_generator_expr": {
+    "source_sha256": "122f72921db41287db19c309e73f05ff37a3f8aefbebc222fa08af1735031c73",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "24_f_string": {
+    "source_sha256": "7d28c7d7a7eb58dfd63150f806895c78ac2a500cf3475caa2ceca7e0a07a6ae8",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "25_bytes_literal": {
+    "source_sha256": "45e8e0efbd4607976d82fe9c32d520dac56191d251849e5684868bfc1aa7f863",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "26_str_methods": {
+    "source_sha256": "9fdd9049aace36e11bcd7ae16a1bf228fe74a6e9c7da30a97a6ed79661bfacce",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "27_lambda": {
+    "source_sha256": "6fbd826a1533147abbb69a25095dc7b22e7b38a48b7642b723b6c39eefcbb4b6",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "28_nested_closure": {
+    "source_sha256": "3e4e9a40787a020bdda5e00b99450174bf99d641ed201f00629eba36f90e23b2",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "29_default_args": {
+    "source_sha256": "8b2dfbb8f6faefbec7d7e3bdbadbd57f350ab7df31ddc4ba7c2902cbba45da25",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "30_keyword_args": {
+    "source_sha256": "e3aff9bc353185cc48ef7a5684134ab2a570b193396b694497699a0f17f4bff0",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "31_varargs": {
+    "source_sha256": "aa955cc8b172cdaf546503579778681c23c3e7c604b5659715903eafccdae3e3",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "32_unpacking": {
+    "source_sha256": "9d4ea8ab424dd2e67de40669f72b95007d22c52e6190af1142e38ce48b029a19",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "33_annotated_functions": {
+    "source_sha256": "6c48be79441b1566869999a9cd8d298b1e650c6e9711819a7e45c782a9e4cf8c",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "34_unannotated_functions": {
+    "source_sha256": "80a617c620a75b44bb82c7d70d508edb224388068bab53cfed206ed799e006ee",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "35_class_attributes": {
+    "source_sha256": "83df78a84a356470762b3d8de4bccc32d95eff62f1114db61cb72347704fd43f",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "36_single_inheritance": {
+    "source_sha256": "06a70866b1086f6eefc37ac94afb8d4687d91a2b4de986b5775cdea0488462d4",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "37_multiple_inheritance": {
+    "source_sha256": "bd078cfd27387db7abe75eb7f2d2c909a8c073ac147d4425c18ab526bd86bf21",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "38_property": {
+    "source_sha256": "96a06f8517fc8fee6ca03162f503ba4a56ce30100de826348762db04e777fb30",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "39_dynamic_setattr": {
+    "source_sha256": "ab292be2081b7ee00e4b6ee8928ecec1a22f65ac985f9ed2d038e3189824aa6f",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "40_context_manager": {
+    "source_sha256": "00e4bd64d1ce1b26994717fd433af43023aa1466e74596233e94d7ef53897317",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "41_exceptions": {
+    "source_sha256": "8c8b0d901d39874d3e5240b74b43ba8b178aba859d207c3012ddb00651571d75",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "42_nested_finally": {
+    "source_sha256": "aeb9aca49a979bb55cd9a7c980a8640ebb8c2d62db2cfdefc4b5c893463dabac",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "43_assert": {
+    "source_sha256": "8eade54e3f4d70b23ab735fbc8624bd223d6f4abf3f8c07ca04d231d349493e4",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "44_function_generator": {
+    "source_sha256": "e706848fa2fbfb43d49d96671d125d3d6ab7770e27f78fddc9b6abaf108ed7b0",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "45_yield_from": {
+    "source_sha256": "be2ba6d959d0a49afc54be5fa6ac484cb3b6b3d2a134fad456edb33e520d132b",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "46_async_await": {
+    "source_sha256": "ce17752a1e915bb8a4e42cae0d01f14b8baa43c87b4baac4391b1741bf223015",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "47_pattern_matching": {
+    "source_sha256": "0f8d4be402c73e5d1062afcca96491ab0f8345d18c0f6c11747ff055df740753",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "48_walrus": {
+    "source_sha256": "0c1fa670ce33c9e5a57bf4794f997a1ff8aa7a7a4970f762834ebbeb4c9f463e",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "49_math_import": {
+    "source_sha256": "e030b96f560cff31aa6292cc4ac05e9a9c5c174ed999258d495f504e1301f380",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "50_json_import": {
+    "source_sha256": "8d24153432653e09f6d1014445895a0100eccec7d8e13f7fe09781f71e34c6a8",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "51_pathlib_import": {
+    "source_sha256": "3f35e6887b244741f19831d7848752aa6333567f24af1a5223fdf60823d2dea7",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "52_regex": {
+    "source_sha256": "84236ef7fcd2ccadd35b5b0e72d375ca3863e951b24a107e810c77313322a667",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "53_global": {
+    "source_sha256": "1f82171b02baefc496a63f755f9f83cd133e41d181a3a6052125d4aa590380b0",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "54_nonlocal": {
+    "source_sha256": "018fedf19734502adb5307b1f624288d8b3b7773e2d530fae955f4fd32270576",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "55_dynamic_import": {
+    "source_sha256": "ebabf32026a1ad1eda7f7fe69032fd97da36035608ad22f247c1e3c233342831",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "56_threading": {
+    "source_sha256": "a774401b23911d4f5b0b25627fbf2432eb45044577f69eb89f1704252305a151",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "57_with_nullcontext": {
+    "source_sha256": "ebe802976dd40b6a3f6d9bbe93e1061b98dd8c357b87f91521ae250a2cfdb340",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "58_decorator_dataclass": {
+    "source_sha256": "d5e1549ad4f126a3712798067216205b872cc116b0e607f64fd3aa2daa8d7787",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "59_str_format": {
+    "source_sha256": "385da03395bc2bf767632548cbe399fa1422f3606dd264fcf9ed3df00fc5674a",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "60_os_environ": {
+    "source_sha256": "4547323e51c9266e298786057b84c111d9c876e1d53b28d7e109126c97e0dac3",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "61_raise_from": {
+    "source_sha256": "31ccddf88211658411e3e027a4ae048da2722af730f2a1b7db29ffd51c23b832",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "62_mro_super": {
+    "source_sha256": "c6dcb0e9c81c4319bcfd49095d223daf7099e4c118ac644917975c1af0d7202e",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "63_exception_group": {
+    "source_sha256": "8fbf02694135a9bf66eccb72fcddd2afe87431fb802638c6904e0c5dfc1207b7",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "64_dictionary_method": {
+    "source_sha256": "d5ce7173e252b687b36a675d5410e45cfb005e6e980fb8ab7765e9e9e8d2c3f7",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "65_slicing_text": {
+    "source_sha256": "a8f52067b87c19f9ed26fdc63fe2a69372fb8f759d6d0dabce647bb38c0df1ff",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "66_print": {
+    "source_sha256": "484619d5c07a28490261f9234a63b86484df1ec18ae90dc6334e231fa6bc7ee7",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "67_try_with_else": {
+    "source_sha256": "8c4519b8d01a0ad05eb9c4c09a85151e6ba96f9a3d015c243e4fbeadc3a6c818",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "68_tuple_unpack": {
+    "source_sha256": "6711d9f4dff6d5aaa2fa0dc0d48575be5c8d3f4e685215f60f41761f92a359c6",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "69_recursive_fib": {
+    "source_sha256": "cd7f985284c2d7fecbbeef627c329c53b29b628d27a46eff3ece89ff52d3dee6",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "70_list_alias": {
+    "source_sha256": "f7e592995127d3684b9e891fab326d8082598d7ca4a46209e0adb4120a5ec784",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "host_env": {
+    "source_sha256": "f7a123b7fbd9fecb74e36bf095319a21f37f34bac7a5857e12a433736d4f9e52",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_sha": {
+    "source_sha256": "0e7e4e0e863e7c6dda27c15415490c7136c2b7ce43f77445bbbdb9a963000b54",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_hmac": {
+    "source_sha256": "18193735403d6db146371ad436832855636f10a5f4e53ab1c9d1d1e56a714d81",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_b64": {
+    "source_sha256": "e27e938ae9dace5631fe73f06580bbc24bd8c8ead729e030dbc72978b7832c1e",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_unb64": {
+    "source_sha256": "ada91a56b9348e7d01156b1c58d48790d67169b16776ab18dd9f904bb4c4eb4d",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_nonce": {
+    "source_sha256": "0c011f6aaa19f0031c4baa30b7b21f70134e066cfc2dc4b5103523f0eba703d2",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_clock": {
+    "source_sha256": "d0781edfa2501f684c3e532336e712fd97344fb56ba1bf01ca8c321640d83eb9",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_path": {
+    "source_sha256": "726d1751c7d5fb2166982833c8c5731966486b472837583e4c23d4251e9e233f",
+    "legacy": "EMITTED",
+    "objects": "EMITTED"
+  },
+  "host_argparse": {
+    "source_sha256": "9656d1e45e0990645d34e83ae3026abb8106757b2518437e7190a372d4f756de",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_queue": {
+    "source_sha256": "75eac897abff306c667a0776f0c2be6dec392c84d1260365aff9b4257968d697",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  },
+  "host_deque": {
+    "source_sha256": "2d9774c10474bfbf6cb1186baa3198df5734e063712ababa0ec4323bce24e649",
+    "legacy": "EMITTED",
+    "objects": "REJECTED"
+  }
+}

@@ -181,10 +181,17 @@ def test_worker_app_keeps_buy_and_sell_concerns_in_one_clear_worker_surface() ->
     assert "WORKER_SETTINGS_POLL_INTERVAL_MS = 2500" in js
     assert "workerRemoteEnabledLastLocalEditAt" in js
     assert "startedAt < workerRemoteEnabledLastLocalEditAt" in js
-    assert 'bindWorkerAutosaveSetting(workerRemoteEnabled, "change", ["remoteEnabled"])' in js
-    assert 'bindWorkerAutosaveSetting(workerRemoteCreditsPerToken, "input", ["remoteCreditsPerToken"])' in js
-    assert 'bindWorkerAutosaveSetting(workerOfferTargetTokens, "input", ["sellerTargetTokens"])' in js
-    assert 'bindWorkerAutosaveSetting(workerOfferCreditsPerToken, "input", ["sellerCreditsPerToken"])' in js
+    # The deployed semantic Worker intentionally replaces implicit autosave
+    # with explicitly confirmed seller/requester forms. Browser tests in
+    # test_mcel_worker_marketplace_parity exercise these actual controls.
+    from main_computer.mcel_worker_application import compile_worker_application
+    ir, _ = compile_worker_application(REPO_ROOT)
+    intents = {intent["id"]: intent for intent in ir["intents"]}
+    for name in ("save-seller", "save-requester"):
+        assert intents["intent:" + name]["confirmationRequired"] is True
+    source = (REPO_ROOT / "mcel_apps/worker/application.js").read_text(encoding="utf-8")
+    assert 'submitLabel:"Save Seller Offer",intent:saveSeller' in source
+    assert 'submitLabel:"Save Requester Limits",intent:saveRequester' in source
     assert "changed_fields" in js
     assert "remoteMaxOutputTokens" in js
     assert "sellerTargetTokens" in js
@@ -632,8 +639,11 @@ def test_worker_wallet_connect_and_disconnect_use_always_disconnect_cycle() -> N
     assert "async function workerGetEthers" in js
     assert "async function workerReadWalletProviderSnapshot" in js
     assert "async function workerEnsureDevWalletChain" in js
-    assert "workerConnectWallet.addEventListener" in js
-    assert "workerDisconnectWallet.addEventListener" in js
+    bridge = js.split("function initWorkerWalletOnly()", 1)[1].split("function workerWalletOnlyContextVerified()", 1)[0]
+    assert 'bind(workerConnectWallet, "click", connectWorkerPrimaryWallet)' in bridge
+    assert 'bind(workerDisconnectWallet, "click", disconnectWorkerPrimaryWallet)' in bridge
+    assert 'node.addEventListener(event, handler)' in bridge
+    assert 'node.dataset.workerWalletBound = "true"' in bridge
     assert "workerWalletNextOperation()" in js
     assert "workerWalletOperationIsCurrent(token)" in js
     assert "connect.ethers.requestAccounts.start" in js
@@ -642,7 +652,7 @@ def test_worker_wallet_connect_and_disconnect_use_always_disconnect_cycle() -> N
     assert "connect.finalized.connected" in js
     assert "async function workerHydrateConnectedWalletFromProvider" in js
     assert "function workerSchedulePassiveWalletHydration" in js
-    assert 'workerSchedulePassiveWalletHydration("page-load")' in js
+    assert 'workerSchedulePassiveWalletHydration("mcel-wallet-page-load")' in bridge
     assert "WORKER_WALLET_PASSIVE_HYDRATION_RETRY_DELAYS_MS" in js
     assert "provider.passiveHydrate.schedule" in js
     assert "provider.passiveHydrate.attempt" in js

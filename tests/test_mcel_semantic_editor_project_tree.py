@@ -56,7 +56,7 @@ def test_editor_retains_sibling_branches_and_reopens_cached_file_parent():
                 setModel:()=>({ok:true}),dispose:()=>({ok:true})
               };
             }''')
-            page.get_by_role('button', name='List Files').click()
+            page.locator('[data-mcel-native-file-tree] [data-record-key="src"]').wait_for()
             page.locator('[data-mcel-tree-branch=""] [data-record-key="src"] button').click()
             page.locator('[data-mcel-tree-branch="src"] [data-record-key="src/nested"]').wait_for()
             page.locator('[data-mcel-tree-branch=""] [data-record-key="docs"] button').click()
@@ -69,8 +69,10 @@ def test_editor_retains_sibling_branches_and_reopens_cached_file_parent():
             assert page.locator('[data-mcel-current-directory]').inner_text() == '/src'
             calls=page.evaluate('''() => window.__editorCalls.filter(c=>c.path.endsWith('/editor/files') && c.body.path==='src').length''')
             assert calls==2  # initial visit plus fresh-parent revalidation
-            page.get_by_role('button', name='Parent directory').click()
-            page.wait_for_function('document.querySelector("[data-mcel-current-directory]")?.textContent === "/"')
+            page.locator('[data-mcel-tree-toggle="src"]').click()
+            assert page.locator('[data-record-key="src/a.js"]').count()==0
+            page.locator('[data-mcel-tree-toggle="src"]').click()
+            assert page.locator('[data-record-key="src/a.js"]').count()==1
             assert page.locator('[data-mcel-tree-branch="docs"] [data-record-key="docs/guide.md"]').count()==1
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         finally:
@@ -213,7 +215,7 @@ def test_closing_inactive_tab_revokes_its_port_document_authority():
                 setModel:()=>({ok:true}),dispose:()=>({ok:true})
               };
             }''')
-            page.get_by_role('button',name='List Files').click()
+            page.get_by_role('button',name='Refresh project files').click()
             page.locator('[data-record-key="README.md"] button').click()
             page.wait_for_function('window.__monacoPath === "README.md"')
             page.locator('[data-record-key="NOTES.md"] button').click()

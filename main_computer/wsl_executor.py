@@ -10,19 +10,16 @@ import re
 import shlex
 import shutil
 import subprocess
-import time
 from typing import Any, BinaryIO, Callable
 import uuid
 
 from main_computer.docker_executor import (
     UploadRecord,
-    _decode_timeout_output,
     _safe_filename,
-    _safe_posix_relative_path,
     _truncate,
-    _validate_input_ids,
 )
-from main_computer.executor_models import ExecutorArtifact, ExecutorRequest, ExecutorResult, build_executor_runtime_command
+from main_computer.executor_backend import collect_executor_artifacts, resolve_executor_artifact, run_executor_process
+from main_computer.executor_models import ExecutorRequest, ExecutorResult, build_executor_runtime_command, normalize_executor_input_ids
 
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -249,7 +246,7 @@ class WslExecutor:
             )
 
         self._ensure_roots()
-        _validate_input_ids(request.input_ids)
+        normalize_executor_input_ids(request.input_ids)
 
         job_id = uuid.uuid4().hex[:16]
         job_output = self.outputs_root / job_id
@@ -265,69 +262,12 @@ class WslExecutor:
             job_workspace=job_workspace,
         )
 
-        started = time.monotonic()
-        try:
-            effective_timeout_s = min(float(request.timeout_s), self.max_timeout_s)
-            completed = self._runner(
-                wsl_cmd,
-                cwd=str(self.runtime_root),
-                capture_output=True,
-                text=True,
-                timeout=effective_timeout_s + 5.0,
-                check=False,
-            )
-            duration_ms = int((time.monotonic() - started) * 1000)
-            artifacts = self._collect_artifacts(job_id)
-            runtime_timed_out = completed.returncode == 124
-            return ExecutorResult(
-                ok=completed.returncode == 0,
-                job_id=job_id,
-                command=request.command,
-                cwd=request.cwd,
-                exit_code=completed.returncode,
-                stdout=_truncate(completed.stdout or "", self.max_output_chars),
-                stderr=_truncate(completed.stderr or "", self.max_output_chars),
-                timed_out=runtime_timed_out,
-                duration_ms=duration_ms,
-                artifacts=artifacts,
-                error=f"Command timed out after {effective_timeout_s:g} seconds." if runtime_timed_out else None,
-                backend=self.backend_name,
-            )
-        except subprocess.TimeoutExpired as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            stdout = _decode_timeout_output(exc.stdout)
-            stderr = _decode_timeout_output(exc.stderr)
-            artifacts = self._collect_artifacts(job_id)
-            return ExecutorResult(
-                ok=False,
-                job_id=job_id,
-                command=request.command,
-                cwd=request.cwd,
-                exit_code=None,
-                stdout=_truncate(stdout, self.max_output_chars),
-                stderr=_truncate(stderr, self.max_output_chars),
-                timed_out=True,
-                duration_ms=duration_ms,
-                artifacts=artifacts,
-                error=f"Command timed out after {request.timeout_s:g} seconds.",
-                backend=self.backend_name,
-            )
-        except FileNotFoundError as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            return ExecutorResult(
-                ok=False,
-                job_id=job_id,
-                command=request.command,
-                cwd=request.cwd,
-                exit_code=None,
-                stdout="",
-                stderr=str(exc),
-                timed_out=False,
-                duration_ms=duration_ms,
-                artifacts=[],
-                error="wsl.exe executable was not found.",
-                backend=self.backend_name,
-            )
+        return run_executor_process(
+            request=request, command=wsl_cmd, runner=self._runner, runtime_root=self.runtime_root,
+            job_id=job_id, backend=self.backend_name, max_timeout_s=self.max_timeout_s,
+            max_output_chars=self.max_output_chars, collect_artifacts=lambda job: collect_executor_artifacts(self.outputs_root, job),
+            missing_executable_error="wsl.exe executable was not found.",
+        )
 
     def _build_wsl_command(
         self,
@@ -363,42 +303,8 @@ class WslExecutor:
             shell_script,
         ]
 
-    def _collect_artifacts(self, job_id: str) -> list[ExecutorArtifact]:
-        job_root = self._safe_job_root(job_id)
-        artifacts: list[ExecutorArtifact] = []
-        if not job_root.exists():
-            return artifacts
-        for path in sorted(job_root.rglob("*")):
-            if not path.is_file():
-                continue
-            relative = path.relative_to(job_root).as_posix()
-            artifacts.append(
-                ExecutorArtifact(
-                    name=path.name,
-                    relative_path=relative,
-                    size=path.stat().st_size,
-                    download_url=f"/api/executor/artifacts/{job_id}/{relative}",
-                )
-            )
-            if len(artifacts) >= 500:
-                break
-        return artifacts
-
     def artifact_path(self, job_id: str, relative_path: str) -> Path:
-        job_root = self._safe_job_root(job_id)
-        rel = _safe_posix_relative_path(relative_path)
-        target = (job_root / rel).resolve()
-        target.relative_to(job_root)
-        if not target.exists() or not target.is_file():
-            raise FileNotFoundError(relative_path)
-        return target
-
-    def _safe_job_root(self, job_id: str) -> Path:
-        if not re.match(r"^[a-f0-9]{16}$", str(job_id or "")):
-            raise ValueError("Invalid job id.")
-        root = (self.outputs_root / job_id).resolve()
-        root.relative_to(self.outputs_root.resolve())
-        return root
+        return resolve_executor_artifact(self.outputs_root, job_id, relative_path)
 
 
 def _host_path_to_wsl(path: Path) -> str:

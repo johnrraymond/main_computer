@@ -239,3 +239,86 @@ def test_rendered_native_marketplace_roles_and_explicit_actions():
             assert errors == [], errors
         finally:
             browser.close()
+
+
+def test_promoted_worker_settings_require_explicit_confirmation_and_preserve_scope():
+    """The canonical forms are not the legacy autosave inputs.
+
+    Exercise actual input/change events and cancellation on the promoted page;
+    backend replies are simulated, not live marketplace settings.
+    """
+    pw = pytest.importorskip('playwright.sync_api')
+    binary = shutil.which('chromium') or shutil.which('chromium-browser')
+    with pw.sync_playwright() as driver:
+        browser = driver.chromium.launch(headless=True, **({'executable_path': binary} if binary else {}))
+        try:
+            page = browser.new_page(viewport={'width': 1120, 'height': 720})
+            errors = []
+            page.on('pageerror', lambda exc: errors.append(str(exc)))
+            approve = [False]
+            prompts = []
+            def confirm(dialog):
+                prompts.append(dialog.message)
+                (dialog.accept if approve[0] else dialog.dismiss)()
+            page.on('dialog', confirm)
+            page.evaluate(BROWSER_BACKEND)
+            page.set_content(render_worker_page(ROOT, canonical=True))
+            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:destinations')?.length===6")
+            posts = lambda: page.evaluate('window.requestLog.filter(r=>r.method==="POST")')
+            nav = '[data-mcel-purpose="navigation"] [data-value="{}"]'
+            page.locator(nav.format('worker')).click()
+            page.wait_for_function("() => window.__mcelWorker.app.readState('state:seller-configuration')?.sellerTargetTokens===1024")
+            page.locator('input[name="sellerTargetTokens"]').fill('2048')
+            page.locator('input[name="sellerCreditsPerToken"]').fill('0.003')
+            page.locator('input[name="sellerCreditsPerToken"]').press('Tab')
+            page.wait_for_timeout(2800)  # cover the retired autosave/poll interval
+            assert posts() == []
+            page.get_by_role('button', name='Save Seller Offer').click()
+            assert len(prompts) == 1 and posts() == []
+            assert page.evaluate('window.mock.settings.sellerTargetTokens') == 1024
+            approve[0] = True
+            page.get_by_role('button', name='Save Seller Offer').click()
+            page.wait_for_function("() => window.mock.settings.sellerTargetTokens===2048 && window.mock.settings.sellerCreditsPerToken==='0.003'")
+            page.wait_for_function("() => window.__mcelWorker.app.readState('state:seller-configuration')?.sellerTargetTokens===2048")
+            page.locator(nav.format('requester')).click()
+            page.wait_for_function("() => window.__mcelWorker.app.readState('state:requester-configuration')?.remoteDailyLimit===100000")
+            page.locator('input[name="remoteEnabled"]').check()
+            page.locator('input[name="remoteCreditsPerToken"]').fill('0.004')
+            page.locator('input[name="remoteDailyLimit"]').fill('25000')
+            page.locator('input[name="remoteDailyLimit"]').press('Tab')
+            page.wait_for_timeout(2800)
+            assert len(posts()) == 1
+            approve[0] = False
+            page.get_by_role('button', name='Save Requester Limits').click()
+            assert len(prompts) == 3 and len(posts()) == 1
+            assert page.evaluate('window.mock.settings.remoteEnabled') is False
+            approve[0] = True
+            page.get_by_role('button', name='Save Requester Limits').click()
+            page.wait_for_function("() => window.mock.settings.remoteEnabled && window.mock.settings.remoteCreditsPerToken==='0.004' && window.mock.settings.remoteDailyLimit===25000")
+            page.wait_for_function("() => window.__mcelWorker.app.readState('state:requester-configuration')?.remoteDailyLimit===25000")
+            writes = posts()
+            assert len(prompts) == 4 and len(writes) == 2
+            assert all(r['path'].endswith('/settings') for r in writes)
+            assert set(writes[0]['body']['changed_fields']) == {'sellerTargetTokens','sellerCreditsPerToken','maxConcurrency','models','capability','executionMode'}
+            assert set(writes[1]['body']['changed_fields']) == {'remoteEnabled','remoteMode','remoteCreditsPerToken','remoteMaxOutputTokens','remoteDailyLimit','remoteAskBeforeSpend','remoteOnlyWhenBusy'}
+            assert set(writes[0]['body']['settings']) == set(writes[0]['body']['changed_fields'])
+            assert set(writes[1]['body']['settings']) == set(writes[1]['body']['changed_fields'])
+            # Fresh document with the persisted simulated backend settings.
+            saved = page.evaluate('window.mock.settings')
+            fresh = browser.new_page(viewport={'width': 1120, 'height': 720})
+            fresh.on('pageerror', lambda exc: errors.append(str(exc)))
+            fresh.evaluate(BROWSER_BACKEND)
+            fresh.evaluate('(settings) => {window.mock.settings=settings}', saved)
+            fresh.set_content(render_worker_page(ROOT, canonical=True))
+            fresh.wait_for_function("() => window.__mcelWorker?.app.readState('state:destinations')?.length===6")
+            fresh.locator(nav.format('worker')).click()
+            fresh.wait_for_function("() => window.__mcelWorker.app.readState('state:seller-configuration')?.sellerTargetTokens===2048")
+            assert fresh.locator('input[name="sellerCreditsPerToken"]').input_value() == '0.003'
+            fresh.locator(nav.format('requester')).click()
+            fresh.wait_for_function("() => window.__mcelWorker.app.readState('state:requester-configuration')?.remoteDailyLimit===25000")
+            assert fresh.locator('input[name="remoteEnabled"]').is_checked()
+            assert fresh.locator('input[name="remoteCreditsPerToken"]').input_value() == '0.004'
+            assert fresh.evaluate('window.requestLog.filter(r=>r.method==="POST")') == []
+            assert errors == [], errors
+        finally:
+            browser.close()

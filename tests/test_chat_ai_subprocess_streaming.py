@@ -11,7 +11,7 @@ from main_computer.chat_ai_subprocess import (
     _worker_stream_callback,
 )
 from main_computer.models import ChatMessage, ChatResponse
-from main_computer.rag_assisted_thinking_v3 import ActivityAwareProvider, UnifiedRagActivityBus
+from main_computer.ai.rag.activity import ActivityAwareProvider, UnifiedRagActivityBus
 
 
 class CaptureStdout:

@@ -46,33 +46,6 @@
         window.history.pushState(state, "", nextPath);
       }
     }
-    const aiderThreadQueryKey = "aider-thread";
-    const aiderInstructionDraftStoragePrefix = "main-computer-aider-instruction-v1";
-    let aiderThreadLoadInFlight = false;
-    function aiderThreadIdFromLocation(search = window.location.search) {
-      try {
-        return (new URLSearchParams(String(search || "")).get(aiderThreadQueryKey) || "").trim();
-      } catch {
-        return "";
-      }
-    }
-    function syncAiderThreadRoute(archiveId, {replace = true} = {}) {
-      if (applicationFromPath(window.location.pathname) !== "code-editor") return;
-      const url = new URL(window.location.href);
-      if (archiveId) {
-        url.searchParams.set(aiderThreadQueryKey, archiveId);
-      } else {
-        url.searchParams.delete(aiderThreadQueryKey);
-      }
-      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-      if (`${window.location.pathname}${window.location.search}${window.location.hash}` === nextUrl) return;
-      const state = {app: "code-editor", aiderThread: archiveId || ""};
-      if (replace) {
-        window.history.replaceState(state, "", nextUrl);
-      } else {
-        window.history.pushState(state, "", nextUrl);
-      }
-    }
     function syncTaskManagerTabRoute(tabName, {replace = false} = {}) {
       if (applicationFromPath(window.location.pathname) !== "task-manager") return;
       const activeTab = normalizedTaskNotebookTab(tabName);
@@ -86,46 +59,10 @@
         window.history.pushState(state, "", routeTarget);
       }
     }
-    function aiderInstructionDraftKey(threadId = "") {
-      const clean = String(threadId || "").trim();
-      return clean ? `${aiderInstructionDraftStoragePrefix}:${clean}` : "";
-    }
-    function loadAiderInstructionDraft(threadId = "") {
-      const key = aiderInstructionDraftKey(threadId);
-      if (!key) return "";
-      try {
-        return String(localStorage.getItem(key) || "");
-      } catch {
-        return "";
-      }
-    }
-    function saveAiderInstructionDraft(threadId, value) {
-      const key = aiderInstructionDraftKey(threadId);
-      if (!key) return;
-      try {
-        const text = String(value || "");
-        if (text.trim()) {
-          localStorage.setItem(key, text);
-        } else {
-          localStorage.removeItem(key);
-        }
-      } catch {
-        // best-effort only
-      }
-    }
-    function clearAiderInstructionDraft(threadId) {
-      const key = aiderInstructionDraftKey(threadId);
-      if (!key) return;
-      try {
-        localStorage.removeItem(key);
-      } catch {
-        // best-effort only
-      }
-    }
     // The four accepted semantic apps are canonical standalone routes.
     // A desktop-icon click must navigate there, rather than rendering the
     // incumbent panel inside the already-loaded legacy application shell.
-    const semanticCanonicalApps = new Set(["calculator", "file-explorer", "task-manager", "code-editor", "chat-console", "onlyoffice", "terminal"]);
+    const semanticCanonicalApps = new Set(["calculator", "file-explorer", "task-manager", "code-editor", "chat-console", "onlyoffice", "terminal", "document", "worker"]);
     function setActiveApp(appName, options = {}) {
       const normalizedApp = routeableApps.has(appName) ? appName : "desktop";
       if (semanticCanonicalApps.has(normalizedApp)) {
@@ -150,19 +87,16 @@
       const isDesktop = normalizedApp === "desktop";
       const isWebgl = normalizedApp === "webgl";
       const isAstrometric = normalizedApp === "astrometric";
-      const isDocument = normalizedApp === "document";
       const isTaskManager = normalizedApp === "task-manager";
       const isConductor = normalizedApp === "conductor";
       const isChatConsole = normalizedApp === "chat-console";
       const isAiControl = normalizedApp === "ai-control";
       const isEmail = normalizedApp === "email";
       const isGitTools = normalizedApp === "git-tools";
-      const isCodeEditor = normalizedApp === "code-editor";
       const isFileExplorer = normalizedApp === "file-explorer";
       const isGameEditor = normalizedApp === "game-editor";
       const isWebsiteBuilder = normalizedApp === "website-builder";
       const isMcelLab = normalizedApp === "mcel-lab";
-      const isWorker = normalizedApp === "worker";
       const isWallet = normalizedApp === "wallet";
       if (previousApp === "task-manager" && normalizedApp !== "task-manager") {
         window.McelTaskManagerNotebookLab?.unmount(taskManagerApp);
@@ -180,21 +114,18 @@
       canvas.style.display = isWebgl ? "block" : "none";
       if (desktopOverlay) desktopOverlay.style.display = isDesktop ? "grid" : "none";
       if (astrometricApp) astrometricApp.style.display = isAstrometric ? "grid" : "none";
-      documentApp.style.display = isDocument ? "grid" : "none";
       taskManagerApp.style.display = isTaskManager ? "grid" : "none";
       if (conductorApp) conductorApp.style.display = isConductor ? "grid" : "none";
       chatConsoleApp.style.display = isChatConsole ? "grid" : "none";
       if (aiControlApp) aiControlApp.style.display = isAiControl ? "grid" : "none";
       if (emailApp) emailApp.style.display = isEmail ? "grid" : "none";
       gitToolsApp.style.display = isGitTools ? "grid" : "none";
-      codeEditorApp.style.display = isCodeEditor ? "grid" : "none";
       systemFileExplorerApp.style.display = isFileExplorer ? "grid" : "none";
       gameEditorApp.style.display = isGameEditor ? "grid" : "none";
       if (websiteBuilderApp) websiteBuilderApp.style.display = isWebsiteBuilder ? "grid" : "none";
       if (mcelLabApp) mcelLabApp.style.display = isMcelLab ? "grid" : "none";
-      if (workerApp) workerApp.style.display = isWorker ? "grid" : "none";
       if (walletApp) walletApp.style.display = isWallet ? "grid" : "none";
-      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isDocument || isOnlyOffice || isTaskManager || isConductor || isChatConsole || isAiControl || isEmail || isGitTools || isCodeEditor || isFileExplorer || isGameEditor || isWebsiteBuilder || isMcelLab || isWorker || isWallet ? "none" : "grid";
+      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isTaskManager || isConductor || isChatConsole || isAiControl || isEmail || isGitTools || isFileExplorer || isGameEditor || isWebsiteBuilder || isMcelLab || isWallet ? "none" : "grid";
       demoControls.style.display = isWebgl ? "grid" : "none";
       layoutDesktopIcons(normalizedApp);
       if (isDesktop) {
@@ -208,11 +139,6 @@
         running = false;
         glStatus.textContent = "astrometric renderer ready";
         initAstrometricApp();
-      } else if (isDocument) {
-        running = false;
-        glStatus.textContent = "document ready";
-        initDocumentApp();
-        documentEditor.focus();
       } else if (isTaskManager) {
         running = false;
         glStatus.textContent = "task manager ready";
@@ -239,20 +165,6 @@
         running = false;
         glStatus.textContent = "git tools ready";
         initGitToolsApp();
-      } else if (isCodeEditor) {
-        running = false;
-        glStatus.textContent = "aider dock ready";
-        // Mount only after the Code Editor route is visible. Keep its runtime
-        // and Monaco initialization out of unrelated application lifecycles.
-        if (codeEditorApp && codeEditorApp.dataset.codeEditorRuntime !== "dsl-native") {
-          window.MainComputerCodeEditorRuntime?.mount(codeEditorApp);
-        }
-        aiderInstruction.focus();
-        loadAiderContext().catch(() => {});
-        if (!fileExplorerAutoLoaded) {
-          fileExplorerAutoLoaded = true;
-          loadFileMap();
-        }
       } else if (isFileExplorer) {
         running = false;
         glStatus.textContent = "file explorer read-only";
@@ -271,10 +183,6 @@
         running = false;
         glStatus.textContent = "MCEL Lab ready";
         initMcelLabApp();
-      } else if (isWorker) {
-        running = false;
-        glStatus.textContent = "worker configuration ready";
-        initWorkerApp();
       } else if (isWallet) {
         running = false;
         glStatus.textContent = "wallet workbench ready";

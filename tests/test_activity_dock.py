@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 
 from main_computer.activity import ActivityBus
 from main_computer.docker_executor import DockerInstancePool
-from main_computer.rag_assisted_thinking import run_docker_verification
+from main_computer.ai.rag.artifacts import run_docker_verification
 from main_computer.config import MainComputerConfig
 from main_computer.models import ChatResponse
 from main_computer.viewport import APPLICATIONS_INDEX_HTML, ViewportServer
@@ -73,7 +73,7 @@ class ActivityBusTests(unittest.TestCase):
         def fake_run(command, *args, **kwargs):
             return subprocess.CompletedProcess(command, 0, stdout="ok\n", stderr="")
 
-        with patch("main_computer.rag_assisted_thinking.subprocess.run", side_effect=fake_run):
+        with patch("main_computer.ai.rag.artifacts.subprocess.run", side_effect=fake_run):
             result = run_docker_verification(
                 repo_dir=Path.cwd(),
                 run_id="run-docker-verification",

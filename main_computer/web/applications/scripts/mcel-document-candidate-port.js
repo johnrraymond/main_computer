@@ -13,7 +13,8 @@
     'lock-selection':['document-ai','lock','lockSelection','external-read',[]],
     'request-ai-proposal':['document-ai','propose','proposeReplacement','external-read',['html','instruction']],
     'apply-ai-proposal':['document-apply','apply','applyReplacement','consequential',[]],
-    'export-pdf':['document-export','pdf','exportPdf','external-read',['html']]
+    'export-pdf':['document-export','pdf','exportPdf','external-read',['html']],
+    'export-epub':['document-export','epub','exportEpub','external-read',['html']]
   });
   function create(getApp, {fetcher=global.fetch.bind(global),confirm=global.confirm.bind(global)}={}){
     let active=null, saved=null, locked=null, proposal=null, busy=false, known=new Map(), closed=false;
@@ -154,6 +155,15 @@
             }
             if(!confirm('Apply the displayed replacement to the locked selection?'))throw Error('Apply cancelled');
             s.mutate({operation:'replace-selection',expectedRevision:proposal.anchor.revision,anchor:proposal.anchor,text:proposal.text});proposal=null;locked=null;return 'Replacement applied; save the draft explicitly.';
+          }
+          case 'exportEpub':{
+            const s=surface(), state=ensureCurrent(a.html);
+            const html=s.validateImport(state.html);
+            if(s.getState().revision!==state.revision)throw Error('Export snapshot changed');
+            const {filename,blob}=McelDocumentEpub.buildEpubBlob(html,metadata);
+            const url=URL.createObjectURL(blob),link=document.createElement('a');
+            link.href=url;link.download=filename;link.rel='noopener';link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),1500);return 'EPUB exported';
           }
           case 'exportPdf':{
             const s=surface(),state=ensureCurrent(a.html);if(state.layout.view.mode!=='paged')throw Error('Switch to paged mode before PDF export');

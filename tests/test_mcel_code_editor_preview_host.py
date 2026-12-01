@@ -67,31 +67,12 @@ def test_code_editor_preview_host_files_are_wired() -> None:
 
     app_shell = APP_SHELL.read_text(encoding="utf-8")
     assert "mcel-surface-preview-contract.js" in app_shell
-    assert "mcel-code-editor-authoring-status.js" in app_shell
-    assert "mcel-code-editor-preview-host.js" in app_shell
-
-    preview_idx = app_shell.index("mcel-surface-preview-contract.js")
-    host_idx = app_shell.index("mcel-code-editor-preview-host.js")
-    assert preview_idx < host_idx
+    assert "mcel-code-editor-authoring-status.js" not in app_shell
+    assert "mcel-code-editor-preview-host.js" not in app_shell
 
 
-def test_code_editor_preview_status_chip_is_hidden_by_default() -> None:
-    html = HTML.read_text(encoding="utf-8")
-    assert 'id="code-editor-mcel-preview-status"' in html
-    assert 'hidden aria-live="polite"' in html
-    assert 'data-mcel-preview-status="selected-file"' in html
-    assert 'data-mcel-node-id="code-editor.node.mcel-preview-status-chip"' in html
-    assert 'data-mcel-provenance="patch:mcel-safe-16-preview-host"' in html
 
 
-def test_code_editor_preview_css_is_bounded_and_lazy_opened() -> None:
-    css = CSS.read_text(encoding="utf-8")
-    assert ".code-editor-mcel-preview-status[hidden]" in css
-    assert "display: none !important" in css
-    assert ".code-editor-mcel-preview-popover" in css
-    assert "width: min(520px, calc(100vw - 32px))" in css
-    assert "max-height: min(540px, calc(100vh - 96px))" in css
-    assert ".code-editor-mcel-preview-popover__frame" in css
 
 
 def test_code_editor_preview_host_uses_reusable_mcel_preview_contract() -> None:

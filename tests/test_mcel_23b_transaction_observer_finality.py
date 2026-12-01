@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -68,7 +71,6 @@ def test_23b_transaction_observer_finality_contracts_states_and_read_only_marker
 
 def test_23b_is_visible_beside_23a_and_does_not_block_pre_send_route_readiness() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     boundary_markers = [
@@ -118,12 +120,3 @@ def test_23b_is_visible_beside_23a_and_does_not_block_pre_send_route_readiness()
     for marker in html_markers:
         assert marker in app
 
-    studio_markers = [
-        "wallet23bTransactionObserver",
-        "wallet23bTransactionObserverStatus",
-        "wallet23bFinalitySatisfied",
-        "wallet23bTxHashAloneIsSuccess",
-        "transactionFinalityObserverActive",
-    ]
-    for marker in studio_markers:
-        assert marker in studio

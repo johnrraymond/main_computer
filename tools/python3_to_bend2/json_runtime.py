@@ -140,9 +140,30 @@ class JsonSource(ast.NodeTransformer):
         options = {'sort_keys': False, 'ensure_ascii': True, 'separators': (', ', ': ')}
         seen = set()
         for kw in node.keywords:
-            if kw.arg not in options or kw.arg in seen:
-                self.fail(kw, 'unsupported JSON encoder option')
+            if kw.arg in seen:
+                self.fail(kw, 'duplicate JSON encoder option')
             seen.add(kw.arg)
+            # The reviewed renderer accepts JSON trees, not arbitrary objects
+            # or floats. These options are unobservable on that domain. A
+            # custom default is still refused; default=str is not object repr.
+            if kw.arg == 'allow_nan':
+                if not isinstance(kw.value,ast.Constant) or type(kw.value.value) is not bool:
+                    self.fail(kw,'allow_nan must be a static Boolean')
+                continue
+            if kw.arg == 'default':
+                if not isinstance(node.args[0],(ast.Dict,ast.List)):
+                    self.fail(kw,'default=str requires fresh JSON literals')
+                if not isinstance(kw.value,ast.Name) or kw.value.id!='str':
+                    self.fail(kw,'unsupported JSON default callback')
+                for n in ast.walk(self.tree):
+                    if ((isinstance(n,ast.Name) and n.id=='str' and not isinstance(n.ctx,ast.Load)) or
+                        (isinstance(n,ast.arg) and n.arg=='str') or
+                        (isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.ExceptHandler)) and n.name=='str') or
+                        (isinstance(n,(ast.Import,ast.ImportFrom)) and any((a.asname or a.name.split('.')[0])=='str' for a in n.names))):
+                        self.fail(kw,'shadowed JSON default callback')
+                continue
+            if kw.arg not in options:
+                self.fail(kw, 'unsupported JSON encoder option')
             try:
                 value = ast.literal_eval(kw.value)
             except (ValueError, TypeError):

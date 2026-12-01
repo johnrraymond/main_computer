@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -17,9 +20,18 @@ def read_app(name: str) -> str:
     return (APPS / name).read_text(encoding="utf-8")
 
 
+def read_canonical_editor_sources() -> str:
+    # The retired Studio is absent. Inspect the actual editor DSL and the
+    # executing semantic runtime/port instead for forbidden provider calls.
+    files = (ROOT / "mcel_apps/code-editor/application.js",
+             SCRIPTS / "mcel-semantic-operational-runtime.js",
+             SCRIPTS / "mcel-semantic-read-ports.js")
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
 def test_20g_provider_intent_hardening_layer_exists_without_transaction_send() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
+    studio = read_canonical_editor_sources()
 
     markers = [
         "mcelWallet20gOutcomeFlags",
@@ -141,18 +153,3 @@ def test_20g_visible_wallet_board_and_render_surfaces_are_present() -> None:
         assert marker in lab
 
 
-def test_20g_code_studio_summary_receives_matching_fields() -> None:
-    studio = read_script("code-editor-mcel-studio.js")
-
-    markers = [
-        "wallet20gProviderIntentHardening",
-        "wallet20gProviderIntentHardeningStatus",
-        "wallet20gProviderIntentHardeningStage",
-        "wallet20gProviderIntentHardeningBlockers",
-        "wallet20gProviderOutcomeObserved",
-        "providerIntentHardenedCurrent",
-        "20G provider intent hardening is visible in Code Studio before transaction send.",
-        "20D/20E/20F/20G",
-    ]
-    for marker in markers:
-        assert marker in studio

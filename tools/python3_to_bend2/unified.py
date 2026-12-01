@@ -15,12 +15,13 @@ from .json_decode import DECODE_RUNTIME, IMPORTS, LOADS, is_json_call
 from .declaration_order import reorder_bend_declarations
 from .syntax import TranslationError
 from . import native_scalar as scalar
+from . import path_locals
 
 PAIR = 'PyHeap & PyValue'
 READ = '__pyhost_read_text'
 ENV = '__pyhost_environment_size'
 HOST = {'PyHost.read_text', 'PyHost.environment_size', 'PyHost.decode', 'PyHost.render'} | scalar.HOST_NAMES
-_RESERVED = {READ, ENV, LOADS, _DUMPS, 'JsonValue', 'JsonDict', 'JsonList', scalar.FOREIGN, scalar.collections.OUTCOME_OK, scalar.collections.OUTCOME_PAYLOAD}
+_RESERVED = {READ, ENV, LOADS, _DUMPS, 'JsonValue', 'JsonDict', 'JsonList', scalar.FOREIGN, scalar.collections.OUTCOME_OK, scalar.collections.OUTCOME_PAYLOAD, path_locals.PATH_OK, path_locals.PATH_PAYLOAD}
 
 
 def multiple_decodes(tree):
@@ -70,6 +71,7 @@ class HostSource(ast.NodeTransformer):
 
     def lower(self):
         scalar.collections.normalize(self.tree,self.fail)
+        scalar.normalize_paths(self.tree,self.fail)
         for stmt in self.tree.body:
             if isinstance(stmt, ast.Import):
                 for a in stmt.names:
@@ -82,7 +84,7 @@ class HostSource(ast.NodeTransformer):
         # rebound, stored, reflected on or passed to another component.
         for n in ast.walk(self.tree):
             name = n.id if isinstance(n, ast.Name) else n.arg if isinstance(n, ast.arg) else n.name if isinstance(n,(ast.FunctionDef,ast.ClassDef)) else None
-            if name in _RESERVED or (name and name.startswith(('pyhost_result_','__pyhost_arg_','__pyhost_queue_result_'))):
+            if name in _RESERVED or (name and name.startswith(('pyhost_result_','__pyhost_arg_','__pyhost_queue_result_',path_locals.RESULT_PREFIX))):
                 self.fail(n, 'reserved internal name')
             if name in self.aliases or name in ('open','len','print'):
                 if not isinstance(n,ast.Name) or not isinstance(n.ctx,ast.Load):
@@ -98,7 +100,7 @@ class HostSource(ast.NodeTransformer):
                     binding=a.asname or a.name.split('.')[0]
                     if binding in self.aliases and not (isinstance(n,ast.Import) and a.name==self.aliases[binding]):
                         self.fail(n,'host import binding collision')
-                    if binding in ('open','len','print') or binding in _RESERVED or binding.startswith(('pyhost_result_','__pyhost_arg_','__pyhost_queue_result_')):
+                    if binding in ('open','len','print') or binding in _RESERVED or binding.startswith(('pyhost_result_','__pyhost_arg_','__pyhost_queue_result_',path_locals.RESULT_PREFIX)):
                         self.fail(n,'host builtin import collision')
             if isinstance(n,ast.ImportFrom) and n.module in ('os','json','threading','weakref','gc'):
                 self.fail(n,'unsupported host import form')
@@ -106,6 +108,8 @@ class HostSource(ast.NodeTransformer):
                 self.fail(n,'shared host concurrency/finalizer contracts not implemented')
             if isinstance(n,ast.Name) and n.id == 'print':
                 self.fail(n,'interleaved output requires the host output ordering contract')
+        path_locals.lower(self.tree,self.aliases,self.fail)
+        path_locals.lower_missing_file(self.tree,self.aliases,self.fail,self.features)
         scalar.collections.lower(self.tree,self.aliases,self.fail,self.features)
         scalar.lower_argparse(self.tree,self.aliases,self.fail,self.features)
         body=[]
@@ -174,7 +178,30 @@ class HostSource(ast.NodeTransformer):
         body.value=self.call(READ,[self.visit(op.args[0])],read)
         return body
 
+    def visit_Attribute(self,node):
+        if 'pathlib' in self.aliases.values():
+            def emit(op,args,origin):
+                self.features.add('scalar');return self.call(scalar.FOREIGN,[ast.Constant(op),*args],origin)
+            lowered=scalar.path_terminal(node,self.aliases,self.visit,emit)
+            if lowered is not None:return lowered
+        return self.generic_visit(node)
+
     def visit_Call(self,node):
+        if 'pathlib' in self.aliases.values():
+            def emit(op,args,origin):
+                self.features.add('scalar')
+                if op in (35,36):self.features.add('path_io')
+                return self.call(scalar.FOREIGN,[ast.Constant(op),*args],origin)
+            lowered=scalar.path_terminal(node,self.aliases,self.visit,emit)
+            if lowered is not None:return lowered
+        if 'pathlib' in self.aliases.values() and isinstance(node.func,ast.Name) and node.func.id=='str' and len(node.args)==1 and not node.keywords:
+            for n in ast.walk(self.tree):
+                if (isinstance(n,ast.Name) and n.id=='str' and not isinstance(n.ctx,ast.Load)) or (isinstance(n,ast.arg) and n.arg=='str') or (isinstance(n,(ast.FunctionDef,ast.ClassDef,ast.ExceptHandler)) and n.name=='str') or (isinstance(n,(ast.Import,ast.ImportFrom)) and any((a.asname or a.name.split('.')[0])=='str' for a in n.names)):
+                    self.fail(n,'Path conversion builtin shadowed')
+            def emit(op,args,origin):
+                self.features.add('scalar');return self.call(scalar.FOREIGN,[ast.Constant(op),*args],origin)
+            lowered=scalar.path_chain(node.args[0],self.aliases,self.visit,emit)
+            if lowered is not None:return lowered
         recognized=scalar.recognize(node,self.aliases)
         if recognized:
             op,args=recognized
@@ -190,6 +217,8 @@ class HostSource(ast.NodeTransformer):
                 if len(node.args)!=1 or node.keywords:self.fail(node,'json.loads requires one positional string')
                 self.features.add('decode');return self.call(LOADS,[self.visit(node.args[0])],node)
             if fn.attr=='dumps':
+                if 'str' in self.aliases and any(k.arg=='default' for k in node.keywords):
+                    self.fail(node,'shadowed JSON default callback')
                 # Reuse the reviewed option validation, but let the heap
                 # frontend process its argument in the normal expression path.
                 class Options(JsonSource):
@@ -329,7 +358,36 @@ class UnifiedCompiler(HeapCompiler):
         self.host=HostSource(tree,source_name); source=self.host.lower()
         super().__init__(source,source_name,**kwargs)
 
+    def json_tree(self,node,env,heap,lines,*,nested=False):
+        # Only fresh literal containers constructed for this render. Do not
+        # admit arbitrary mutable heap objects, cycles or object repr fallback.
+        if isinstance(node,ast.Dict):
+            heap,ref=self.pair(f'PyHeap.new_dict({heap})',lines)
+            for k,v in zip(node.keys,node.values):
+                if k is None:self.fail('JSON dictionary unpacking not lowered',node)
+                heap,key,kt=self.expr(k,env,heap,lines)
+                if kt!='str':self.fail('JSON dictionary key must be str',k)
+                heap,value,vt=self.json_tree(v,env,heap,lines,nested=True)
+                heap=self.modify(f'PyHeap.dict_set({heap}, {ref}, {key}, {value})',lines)
+            return heap,ref,'JsonDict'
+        if isinstance(node,ast.List):
+            items=[]
+            for n in node.elts:
+                heap,value,vt=self.json_tree(n,env,heap,lines,nested=True);items.append(value)
+            literal='['+', '.join(items)+']' if items else 'Nil{}'
+            heap,ref=self.pair(f'PyHeap.new_list({heap}, {literal})',lines)
+            return heap,ref,'JsonList'
+        heap,value,typ=self.expr(node,env,heap,lines)
+        if typ not in ('str','int','bool','None') and not (typ=='JsonValue' and not nested):
+            self.fail('host JSON rendering requires decoded JSON, fresh JSON literals or scalars',node)
+        return heap,value,typ
+
     def expr(self,node,env,heap,lines):
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in (path_locals.PATH_OK,path_locals.PATH_PAYLOAD):
+            heap,value,typ=self.expr(node.args[0],env,heap,lines)
+            if typ!='str':self.fail('invalid path outcome',node)
+            is_ok=node.func.id==path_locals.PATH_OK
+            return heap,self.bind(f'PyNative.path_outcome_{"ok" if is_ok else "payload"}({value})',lines),'bool' if is_ok else 'str'
         if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in (scalar.collections.OUTCOME_OK,scalar.collections.OUTCOME_PAYLOAD):
             heap,value,typ=self.expr(node.args[0],env,heap,lines)
             if typ!='str':self.fail('invalid collection outcome',node)
@@ -349,9 +407,11 @@ class UnifiedCompiler(HeapCompiler):
             elif op==21:expression=f'PyHost.collection_try_put({heap}, {args[0]}, {args[1]})'
             elif op==17:expression=f'PyHost.collection_count({heap}, {args[0]})'
             elif op in (18,19):expression=f'PyHost.collection_query({heap}, {op}, {args[0]})'
+            elif op==35:expression=f'PyHost.path_bool({heap}, {args[0]})'
+            elif op==36:expression=f'PyHost.path_write({heap}, {args[0]}, {args[1]})'
             elif op==10:expression=f'PyHost.scalar_arg_int({heap}, {args[0]}, {args[1]})'
             else:
-                if len(args)==1:args.append('VStr{""}')
+                while len(args)<2:args.append('VStr{""}')
                 expression=f'PyHost.scalar_text({heap}, {op}, {args[0]}, {args[1]})'
             heap,val=self.pair(expression,lines);return heap,val,typ
         if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in (READ,ENV,LOADS,_DUMPS):
@@ -365,10 +425,7 @@ class UnifiedCompiler(HeapCompiler):
                 heap,val=self.pair(f'PyHost.{method}({heap}, {arg})',lines)
                 return heap,val,'str' if name==READ else 'JsonValue'
             value,sort,ascii_flag,comma,colon=node.args
-            heap,arg,typ=self.expr(value,env,heap,lines)
-            # JSON decoding produces an acyclic heap tree. Do not serialize
-            # general mutable user objects until cycle/error contracts exist.
-            if typ not in ('JsonValue','str','int','bool','None'):self.fail('host JSON rendering requires decoded JSON or scalar',node)
+            heap,arg,typ=self.json_tree(value,env,heap,lines)
             flags=lambda v:'True{}' if v.value else 'False{}'
             heap,val=self.pair(f'PyHost.render({heap}, {arg}, {flags(sort)}, {flags(ascii_flag)}, "{comma.value}", "{colon.value}")',lines)
             return heap,val,'str'
@@ -384,6 +441,8 @@ class UnifiedCompiler(HeapCompiler):
         if 'render' in features:runtime.append(JSON_RUNTIME)
         if 'scalar' in features:runtime.extend([scalar.INT_PARSE,scalar.RUNTIME])
         if 'collection' in features:runtime.append(scalar.COLLECTION_RUNTIME)
+        if 'path_io' in features:runtime.append(scalar.PATH_RUNTIME)
+        if 'path_outcome' in features:runtime.append(path_locals.OUTCOME_RUNTIME)
         if 'decode' in features:
             source=source.replace('import Base\n','import Base\n'+IMPORTS,1)
             runtime.append(DECODE_RUNTIME)

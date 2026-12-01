@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -77,9 +80,8 @@ def test_23c_safe_recovery_planner_contracts_outcomes_and_no_retry_boundary_exis
     assert not re.search(r"\.sendTransaction\s*\(", lab)
 
 
-def test_23c_is_after_23b_and_bound_into_runtime_lab_and_code_studio() -> None:
+def test_23c_is_after_23b_and_bound_into_runtime_lab() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     app = read_app("mcel-lab.html")
 
     idx_23b = lab.index("function mcelWallet23bTransactionObserver")
@@ -123,16 +125,6 @@ def test_23c_is_after_23b_and_bound_into_runtime_lab_and_code_studio() -> None:
     for marker in html_markers:
         assert marker in app
 
-    studio_markers = [
-        "wallet23cSafeRecoveryPlanner",
-        "wallet23cRecoveryPlannerStatus",
-        "wallet23cSameEnvelopeRetryBlocked",
-        "wallet23cCanRetryAutomatically",
-        "safeRecoveryPlannerActive",
-        "23A/23B/23C/23D route, finality, recovery, and audit proof",
-    ]
-    for marker in studio_markers:
-        assert marker in studio
 
     recovery_defs = lab[
         lab.index("function mcelWallet23cSafeRecoveryPlanner") : lab.index("function mcelWalletToolCommitBoundary")

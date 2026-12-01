@@ -690,9 +690,9 @@
           ],
           layoutZones: genericInspectableLayoutZones(),
           sourceHints: isDocument ? [
-            "main_computer/web/applications/apps/document.html",
-            "main_computer/web/applications/scripts/document-editor.js",
-            "main_computer/web/applications/styles/document-editor.css",
+            "mcel_apps/document/application.html",
+            "mcel_apps/document/application.js",
+            "main_computer/web/applications/styles/mcel-document-workspace.css",
             "main_computer/web/applications/scripts/mcel-specimen-planner.js"
           ] : [
             "main_computer/web/applications/apps/mcel-lab.html",

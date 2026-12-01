@@ -18,7 +18,7 @@ from pathlib import Path
 from .syntax import TranslationError
 
 PREFIX='pyproj_'
-from .native_scalar import MODULES as SCALAR_MODULES
+from .native_scalar import MODULES as SCALAR_MODULES, scalar_initializer_type
 HOST={'json','os','threading','re','math','operator'} | SCALAR_MODULES
 PASSTHROUGH={'typing','dataclasses'}
 
@@ -92,6 +92,7 @@ class Module:
     imports:dict=field(default_factory=dict)
     constants:dict=field(default_factory=dict)
     runtime_globals:dict=field(default_factory=dict)
+    runtime_types:dict=field(default_factory=dict)
     passthrough:list=field(default_factory=list)
 
 
@@ -166,19 +167,35 @@ class ProjectLinker:
                     if value is not None and key not in mutable:
                         m.constants[key]=value
                     else:
-                        # Defer only side-effect-free, ordered scalar/list
-                        # expressions. The shared module state pass typechecks
-                        # and allocates them once before main. No calls, lookup
-                        # through dynamic module objects or forward references.
+                        # Preserve execution order. Only typed scalar host
+                        # calls or the existing ordered scalar/list subset
+                        # may enter module storage; no arbitrary import-time
+                        # evaluation, source import or effect elision.
                         allowed=(ast.Constant,ast.Name,ast.Load,ast.List,ast.BinOp,ast.Add,ast.Sub,ast.Mult,ast.UnaryOp,ast.UAdd,ast.USub)
-                        if value is None and any(not isinstance(x,allowed) or isinstance(x,ast.Name) and x.id not in set(bound)|set(m.runtime_globals) for x in ast.walk(n.value)):
-                            self.fail(m,n,'module initializer requires unsupported executable expression')
+                        simple=value is not None or all(isinstance(x,allowed) and (not isinstance(x,ast.Name) or x.id in set(bound)|set(m.runtime_globals)) for x in ast.walk(n.value))
                         if value is None:
                             class Init(ast.NodeTransformer):
                                 def visit_Name(inner,x):
                                     if x.id in bound:return copy.deepcopy(bound[x.id])
-                                    return ast.copy_location(ast.Name(id=self.target(m,x.id),ctx=ast.Load()),x)
+                                    if x.id in m.runtime_globals:return ast.copy_location(ast.Name(id=self.target(m,x.id),ctx=ast.Load()),x)
+                                    if x.id in m.imports and m.imports[x.id][0] in ('host','host_member'):
+                                        return ast.copy_location(self.reference(m,x.id,x),x)
+                                    return x
                             value=Init().visit(copy.deepcopy(n.value))
+                        types={self.target(m,k):t for k,t in m.runtime_types.items()}
+                        aliases={alias:mod for mod,alias in self.host_imports.items()}
+                        def kind(x):
+                            if isinstance(x,ast.Constant) and type(x.value) in (str,int,bool):return type(x.value).__name__
+                            if isinstance(x,ast.Name):return types.get(x.id)
+                            if isinstance(x,ast.BinOp) and isinstance(x.op,(ast.Add,ast.Sub,ast.Mult)):
+                                a,b=kind(x.left),kind(x.right)
+                                if a==b=='int' or a==b=='str' and isinstance(x.op,ast.Add):return a
+                            if isinstance(x,ast.UnaryOp) and isinstance(x.op,(ast.UAdd,ast.USub)) and kind(x.operand)=='int':return 'int'
+                            return scalar_initializer_type(x,aliases,kind)
+                        typ=kind(value)
+                        if not simple and (typ is None or 'str' in set(m.declarations)|set(m.constants)|set(m.runtime_globals)|set(m.imports)):
+                            self.fail(m,n,'module initializer requires unsupported executable expression')
+                        if typ is not None:m.runtime_types[key]=typ
                         m.runtime_globals[key]=value
                 elif isinstance(n,ast.Import):
                     for a in n.names:
@@ -193,12 +210,12 @@ class ProjectLinker:
                             self.load(a.name);self.put(m,a.asname or a.name,('module',a.name),n)
                 elif isinstance(n,ast.ImportFrom):
                     if n.module=='__future__' and not n.level and all(a.name=='annotations' and a.asname is None for a in n.names):continue
-                    if n.module in ('collections','queue') and not n.level:
+                    if n.module in ('collections','queue','pathlib') and not n.level:
                         if (self.root/(n.module+'.py')).exists() or (self.root/n.module/'__init__.py').exists():self.fail(m,n,'ambiguous host module '+n.module)
                         alias=PREFIX+'host_'+n.module
                         self.host_imports[n.module]=alias
                         for a in n.names:
-                            if a.name!=('deque' if n.module=='collections' else 'Queue'):self.fail(m,n,'unbound native collection member '+a.name)
+                            if a.name not in {'collections':('deque',),'queue':('Queue',),'pathlib':('Path','PurePosixPath')}[n.module]:self.fail(m,n,'unbound native host member '+a.name)
                             self.put(m,a.asname or a.name,('host_member',alias,a.name),n)
                         continue
                     if n.module in PASSTHROUGH and not n.level:
@@ -250,7 +267,7 @@ class ProjectLinker:
                 if key not in seen:out.append(copy.deepcopy(stmt));seen.add(key)
         for module,alias in sorted(self.host_imports.items()):out.append(ast.Import(names=[ast.alias(name=module,asname=alias)]))
         if any(m.runtime_globals for m in self.modules.values()):
-            if self.host_imports or any(m.passthrough for m in self.modules.values()) or any(isinstance(n,ast.ClassDef) for m in self.modules.values() for n in m.declarations.values()):
+            if set(self.host_imports)-{'os','pathlib','hashlib'} or any(m.passthrough for m in self.modules.values()) or any(isinstance(n,ast.ClassDef) for m in self.modules.values() for n in m.declarations.values()):
                 self.fail(root,root.tree,'runtime module state with foreign imports or classes needs shared initialization/effect lowering')
             for module in self.order:
                 m=self.modules[module]

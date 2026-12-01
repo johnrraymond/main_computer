@@ -1912,6 +1912,7 @@ _SEMANTIC_CANONICAL_APPLICATIONS = {
     "terminal": "terminal",
     "onlyoffice": "onlyoffice",
     "email": "email",
+    "worker": "worker",
 }
 _SEMANTIC_TASK_TABS = {
     "server-processes": "server-processes",
@@ -1926,11 +1927,6 @@ def _semantic_canonical_route(path: str) -> tuple[str, str | None] | None:
     parts = [part for part in urlsplit(path).path.rstrip("/").split("/") if part]
     if len(parts) < 2 or parts[0] not in {"applications", "apps", "app"}:
         return None
-    if parts[1] == "worker":
-        from main_computer.mcel_worker_route_promotion import canonical_worker_mode
-        # This only replaces the canonical child; the original SPA is retained
-        # for immediate rollback, and the preview URL remains independent.
-        return ("worker", None) if len(parts) == 2 and canonical_worker_mode() == "promoted" else None
     semantic = _SEMANTIC_CANONICAL_APPLICATIONS.get(parts[1])
     if semantic is None:
         return None
@@ -2170,10 +2166,16 @@ def dispatch_get(self) -> None:
         self.server.signal("route-mcel-canonical", path=route_path, app=name)
         self._send_text(page, "text/html; charset=utf-8")
         return
+    if route_path == "/applications/mcel-semantic-code-editor":
+        if not _hard_halt_client_is_local(self):
+            self._send_json({"ok": False, "error": "Semantic applications are local-only."}, HTTPStatus.FORBIDDEN)
+            return
+        from main_computer.mcel_semantic_other_apps_host import render_semantic_page
+        self._send_text(render_semantic_page("code-editor", promoted=True), "text/html; charset=utf-8")
+        return
     if route_path in (
         "/applications/mcel-semantic-file-manager",
         "/applications/mcel-semantic-task-manager",
-        "/applications/mcel-semantic-code-editor",
     ):
         # Opt-in, local-only semantic workbench candidates. Production apps untouched.
         if not _hard_halt_client_is_local(self):

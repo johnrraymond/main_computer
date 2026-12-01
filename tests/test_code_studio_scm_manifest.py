@@ -80,12 +80,11 @@ def test_code_studio_scm_manifest_is_loaded_after_mcel_core() -> None:
         "applications/scripts/mcel-scm.js",
         "applications/scripts/mcel-core.js",
         "applications/scripts/code-editor-scm-manifest.js",
-        "applications/scripts/code-editor-monaco-adapter.js",
-        "applications/scripts/code-editor-mcel-studio.js",
     ]
     positions = [markup.index(include) for include in include_order]
 
     assert positions == sorted(positions)
+    assert "applications/scripts/code-editor-mcel-studio.js" not in markup
 
 
 def test_code_studio_scm_manifest_registers_through_core_facade(tmp_path: Path) -> None:

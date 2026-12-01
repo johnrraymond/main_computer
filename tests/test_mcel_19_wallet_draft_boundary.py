@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -17,9 +20,18 @@ def read_app(name: str) -> str:
     return (APPS / name).read_text(encoding="utf-8")
 
 
+def read_canonical_editor_sources() -> str:
+    # The retired Studio is absent. Inspect the actual editor DSL and the
+    # executing semantic runtime/port instead for forbidden provider calls.
+    files = (ROOT / "mcel_apps/code-editor/application.js",
+             SCRIPTS / "mcel-semantic-operational-runtime.js",
+             SCRIPTS / "mcel-semantic-read-ports.js")
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
 def test_19a_wallet_smoke_guard_freezes_18n_no_mutation_baseline() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
+    studio = read_canonical_editor_sources()
 
     markers = [
         "mcelWallet19aSmokeRegressionGuard",
@@ -209,9 +221,8 @@ def test_19abc_visible_wallet_board_surfaces_guard_identity_and_validity() -> No
     assert "...txDraftInvalidationReasons" in render_block
 
 
-def test_19d_proof_surface_alignment_unifies_wallet_receipt_and_code_studio() -> None:
+def test_19d_proof_surface_alignment_verifies_wallet_receipt() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     html = read_app("mcel-lab.html")
 
     html_markers = [
@@ -244,18 +255,6 @@ def test_19d_proof_surface_alignment_unifies_wallet_receipt_and_code_studio() ->
     for marker in lab_markers:
         assert marker in lab
 
-    studio_markers = [
-        "txDraftIdentityEnvelope",
-        "txDraftValidityEnvelope",
-        "txDraftValidityStatus",
-        "txDraftInvalidationReasons",
-        "wallet19dProofSurfaceAlignment",
-        "wallet19dProofSurfaceAlignmentStatus",
-        "proofSurfaceAlignment",
-        "19D carries txDraft identity/validity into Code Studio proof dock summaries.",
-    ]
-    for marker in studio_markers:
-        assert marker in studio
 
     preflight_index = lab.index("function mcelWalletPreflightReport")
     preflight_block = lab[preflight_index:preflight_index + 3000]
@@ -272,7 +271,7 @@ def test_19d_proof_surface_alignment_unifies_wallet_receipt_and_code_studio() ->
 def test_19e_negative_path_regression_covers_stale_contexts_without_unlocking_mutation() -> None:
     lab = read_script("mcel-lab.js")
     html = read_app("mcel-lab.html")
-    studio = read_script("code-editor-mcel-studio.js")
+    studio = read_canonical_editor_sources()
 
     html_markers = [
         'id="mcel-19e-wallet-negative-path-visible-status"',
@@ -313,8 +312,6 @@ def test_19e_negative_path_regression_covers_stale_contexts_without_unlocking_mu
     ]:
         assert invalidation in lab
 
-    assert "wallet19eNegativePathRegressionStatus" in studio
-    assert "19E negative-path regression remains locked and no-mutation." in studio
 
     regression_index = lab.index("function mcelWallet19eNegativePathRegression")
     regression_block = lab[regression_index:regression_index + 9000]

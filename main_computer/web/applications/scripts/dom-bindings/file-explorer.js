@@ -1,4 +1,3 @@
-    const codeEditorApp = document.querySelector("#code-editor-app");
     const systemFileExplorerApp = document.querySelector("#file-explorer-app");
     const systemFileExplorerRoots = document.querySelector("#file-explorer-roots");
     const systemFileExplorerPath = document.querySelector("#file-explorer-path");

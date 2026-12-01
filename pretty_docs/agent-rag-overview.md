@@ -46,7 +46,7 @@ A filename ending in `_smoke.py` does not by itself establish status. Some smoke
 
 ## Mounted and shared surfaces
 
-- RAG-assisted thinking is mounted through `main_computer/viewport_routes_rag_assisted_thinking.py` and uses V4.
+- RAG-assisted thinking is mounted through `main_computer/viewport_routes_rag_assisted_thinking.py` and uses the canonical `main_computer/ai/rag/orchestration.py` (V4 wire mode).
 - Website Builder generated editing is mounted through `main_computer/viewport_routes_applications.py` and `main_computer/website_builder_generated_editor_pipeline.py`.
 - Data god mode is exposed by `main_computer/cli.py` and delegates to the Byzantine code-agent reference path.
 - Aider actions are mounted through `main_computer/viewport_routes_aider.py`.

@@ -167,7 +167,6 @@ class RebuildFeatureDocsTests(unittest.TestCase):
         components = scan["components"]
 
         expected_widgets = {
-            "document-library-refresh": "main_computer/web/applications/apps/document.html",
             "file-explorer-search-run": "main_computer/web/applications/apps/file-explorer.html",
             "task-refresh": "main_computer/web/applications/apps/task-manager.html",
         }
@@ -177,7 +176,7 @@ class RebuildFeatureDocsTests(unittest.TestCase):
                 self.assertIn(source_file, components[widget_id]["source_files"])
                 self.assertIn(widget_id, components[widget_id]["dom_ids"])
 
-        self.assertEqual(components["document-library-refresh"]["kind"], "action")
+        self.assertNotIn("document-library-refresh", components)  # retired SPA control
         self.assertNotIn("terminal-ai-suggest", components)
         self.assertGreater(len(components), 184)
         self.assertNotIn("chat-console-js-worker-source", components)

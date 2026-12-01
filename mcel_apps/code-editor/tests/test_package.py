@@ -1,20 +1,17 @@
-from __future__ import annotations
-
-import json
 from pathlib import Path
-
+import json
+from main_computer.mcel_application_packages import build_application_package_catalog
 
 PACKAGE = Path(__file__).resolve().parents[1]
+REPO = PACKAGE.parents[1]
 
-
-def test_code_editor_authoritative_package_contains_authored_source_only() -> None:
-    manifest = json.loads((PACKAGE / "mcel.app.json").read_text(encoding="utf-8"))
+def test_code_editor_has_only_canonical_paired_authority():
+    manifest = json.loads((PACKAGE / "mcel.app.json").read_text())
     assert manifest["appId"] == "code-editor"
-    assert manifest["authoring"]["status"] == "dsl-authoritative"
-    assert manifest["projection"]["presentationAuthority"] == "existing-host-html"
-    assert manifest["projection"]["profile"] == "mcel.code-editor.host-bound-projection.v1"
-    assert manifest["projection"]["legacySemanticAdapterRetired"] is False
-    assert not (PACKAGE / "contracts").exists()
-    assert not (PACKAGE / "generated").exists()
-    assert not (PACKAGE / "mcel.generated.json").exists()
-    assert not (PACKAGE / "src").exists()
+    assert manifest["authoring"] == {"format":"mcel.paired-html-js.v1", "html":"application.html", "script":"application.js"}
+    assert manifest["nativeRoute"] == "/applications/code-editor"
+    for name in ("blueprint.json", "contracts", "generated", "mcel.generated.json", "src"):
+        assert not (PACKAGE / name).exists()
+    catalog = build_application_package_catalog(REPO)
+    assert catalog.ok
+    assert len([p for p in catalog.packages if p.app_id == "code-editor" and p.valid]) == 1

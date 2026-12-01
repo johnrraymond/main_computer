@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# MCA04B: retired Code Studio dock display is no longer a Wallet obligation.
+# Lab authority, receipt, and provider-mutation assertions remain applicable.
+
 import re
 from pathlib import Path
 
@@ -17,9 +20,18 @@ def read_app(name: str) -> str:
     return (APPS / name).read_text(encoding="utf-8")
 
 
+def read_canonical_editor_sources() -> str:
+    # The retired Studio is absent. Inspect the actual editor DSL and the
+    # executing semantic runtime/port instead for forbidden provider calls.
+    files = (ROOT / "mcel_apps/code-editor/application.js",
+             SCRIPTS / "mcel-semantic-operational-runtime.js",
+             SCRIPTS / "mcel-semantic-read-ports.js")
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
 def test_20c_signature_request_preflight_is_armed_without_provider_prompt() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
+    studio = read_canonical_editor_sources()
 
     markers = [
         "mcelWallet20cSignatureRequestPreflight",
@@ -126,9 +138,8 @@ def test_20c_signature_preflight_runtime_fields_are_scm_owned() -> None:
     assert '"runtime.walletSignatureRequestPreflight"' in lab
 
 
-def test_20c_signature_preflight_is_visible_on_wallet_board_and_code_studio() -> None:
+def test_20c_signature_preflight_is_visible_on_wallet_board() -> None:
     lab = read_script("mcel-lab.js")
-    studio = read_script("code-editor-mcel-studio.js")
     html = read_app("mcel-lab.html")
 
     html_markers = [
@@ -159,19 +170,3 @@ def test_20c_signature_preflight_is_visible_on_wallet_board_and_code_studio() ->
     for marker in lab_markers:
         assert marker in lab
 
-    studio_markers = [
-        "wallet20cSignatureRequestPreflight",
-        "wallet20cSignaturePreflightStatus",
-        "wallet20cSignaturePreflightStage",
-        "wallet20cAllowedCapabilities",
-        "wallet20cLockedCapabilities",
-        "wallet20cCanArmSignatureRequest",
-        "wallet20cProviderPromptBound",
-        "wallet20cProviderSignatureRequested",
-        "canArmSignatureRequest",
-        "canRequestProviderSignature",
-        "20A staged unlock contract, 20B signed-intent gate, 20C signature-request preflight, 20D off-chain provider intent signature, 20E signed-intent verification, and 20F pre-send review are visible in Code Studio",
-        "transaction send and broadcast remain locked",
-    ]
-    for marker in studio_markers:
-        assert marker in studio

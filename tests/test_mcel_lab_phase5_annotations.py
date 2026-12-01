@@ -64,7 +64,7 @@ def _annotation(intent: str = "rework") -> dict:
         "forbiddenFixes": ["Remove the identity region"],
         "dependencyChecks": REQUIRED_CHECKS,
         "dependencyCheckNotes": "Verify title selectors and screenshot tests.",
-        "sourceHints": ["main_computer/web/applications/apps/document.html"],
+        "sourceHints": ["mcel_apps/document/application.html"],
         "testExpectations": ["Document Editor identity remains visible"],
         "priority": "high",
         "userReasoning": "The copy needs rework.",

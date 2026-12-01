@@ -157,10 +157,10 @@
         minHeight: 240
       },
       requiredRegions: [
-        {id: "onlyoffice.region.root", selector: "#onlyoffice-app", label: "ONLYOFFICE app root"},
-        {id: "onlyoffice.region.library", selector: ".onlyoffice-library", label: "Workbook library"},
-        {id: "onlyoffice.region.workspace", selector: ".onlyoffice-workspace", label: "Workbook workspace"},
-        {id: "onlyoffice.region.toolbar", selector: ".onlyoffice-toolbar", label: "Workbook controls"},
+        {id: "onlyoffice.region.root", selector: "#mcel-onlyoffice-root", label: "ONLYOFFICE app root"},
+        {id: "onlyoffice.region.library", selector: '[data-mcel-region="interface-region:onlyoffice.library"]' , label: "Workbook library"},
+        {id: "onlyoffice.region.workspace", selector: '[data-mcel-region="interface-region:onlyoffice.editor"]' , label: "Workbook workspace"},
+        {id: "onlyoffice.region.toolbar", selector: '[data-mcel-region="interface-region:onlyoffice.header"]' , label: "Workbook controls"},
         {id: "onlyoffice.region.editor-host", selector: "#onlyoffice-editor-host", label: "Editor host"}
       ],
       forbiddenRegions: [],

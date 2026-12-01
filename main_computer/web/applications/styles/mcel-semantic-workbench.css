@@ -1518,21 +1518,23 @@ body.mcel-workbench-page:has([data-mcel-document-workbench]) > #mcel-workbench-s
 [data-mcel-embedded-navigation]>[data-mcel-embedded-nav-rail]>button{flex:0 0 auto!important;width:100%!important;min-height:28px!important;padding:4px 8px!important;margin:0!important}
 [data-mcel-embedded-navigation]>[data-mcel-embedded-nav-rail]>[hidden]{display:none!important}
 
-/* Native compact directory navigation: one scroll owner, no overlay. */
-.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-document-explorer]:has(> [data-mcel-native-file-tree]){display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden!important}
+/* Native compact directory navigation: the folder tree is the sole scroll
+ * owner. Its non-scrolling explorer and collection wrappers reserve no gutter. */
+.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-document-explorer]:has(> [data-mcel-native-file-tree]){display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden!important;scrollbar-gutter:auto}
 .mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-native-file-tree]{display:flex!important;flex-direction:column!important;flex:1 1 0!important;height:100%!important;min-height:0!important;min-width:0!important;overflow:hidden!important;padding:4px!important;gap:2px!important}
 [data-mcel-native-file-tree] > [data-mcel-file-tree-superseded]{display:none!important}
 [data-mcel-native-file-tree] > [data-mcel-node]:has([data-collection]){display:flex!important;flex-direction:column!important;flex:1 1 0!important;min-height:0!important;min-width:0!important;overflow:hidden!important}
-[data-mcel-native-file-tree] [data-collection]{display:flex!important;flex-direction:column!important;flex:1 1 0!important;min-height:0!important;max-height:none!important;overflow:hidden!important;padding:0!important}
+[data-mcel-native-file-tree] [data-collection]{display:flex!important;flex-direction:column!important;flex:1 1 0!important;min-height:0!important;max-height:none!important;overflow:hidden!important;padding:0!important;scrollbar-gutter:auto}
 [data-mcel-file-tree-header]{display:flex!important;align-items:center;gap:4px;flex:0 0 auto;padding:2px 4px;text-transform:uppercase;font-size:11px;font-weight:600}
 [data-mcel-file-tree-header] > span{flex:1;min-width:0}
-[data-mcel-file-tree-header] > button{min-height:22px!important;padding:1px 6px!important;margin:0!important}
+[data-mcel-file-tree-header] > [data-mcel-node]{flex:0 0 auto!important;margin:0!important;padding:0!important;min-width:0!important}
+[data-mcel-file-tree-header] button{min-height:22px!important;padding:1px 6px!important;margin:0!important}
 [data-mcel-file-tree-status]{font-size:11px;overflow-wrap:anywhere;flex:0 0 auto}
 [data-mcel-file-tree-status]:empty{display:none!important}
 [data-mcel-native-file-tree] [data-mcel-folder-tree]{display:block!important;flex:1 1 0!important;min-height:0!important;max-height:none!important;overflow:auto!important;padding:2px 3px!important}
 [data-mcel-native-file-tree] [data-mcel-tree-branch]{display:block!important;padding-left:13px!important;border:0!important}
 [data-mcel-native-file-tree] [data-mcel-tree-branch=""]{padding-left:0!important}
-[data-mcel-native-file-tree] [role="treeitem"]{display:flex!important;align-items:center!important;gap:4px!important;min-height:24px!important;padding:0 2px!important;border:1px solid transparent;border-radius:3px;min-width:0}
+[data-mcel-native-file-tree] [role="treeitem"]{display:flex!important;align-items:center!important;gap:4px!important;flex-wrap:nowrap!important;min-height:24px!important;padding:0 2px!important;border:1px solid transparent;border-radius:3px;min-width:0}
 [data-mcel-native-file-tree] [role="treeitem"]:hover{background:rgba(220,185,100,.09)}
 [data-mcel-native-file-tree] [role="treeitem"][aria-selected="true"]{background:rgba(220,185,100,.17);border-color:rgba(220,185,100,.55)}
 [data-mcel-native-file-tree] [data-mcel-tree-name-cell]{display:flex!important;flex:1 1 0!important;min-width:0!important;overflow:hidden!important}
