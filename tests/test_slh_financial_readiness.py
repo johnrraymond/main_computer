@@ -224,3 +224,69 @@ def test_existing_bound_wallet_missing_legacy_key_never_rotates(lab, monkeypatch
     assert c.financial_readiness['reason'] == 'ORG_SIGNER_RECOVERY_REQUIRED'
     assert load_authorization(c.state_dir)['multisession_key_id'] == msk
     assert len(_keys_for_wallet(store, owner.address)) == 1
+
+
+def test_real_cross_hub_maintenance_and_renewal(lab, monkeypatch):
+    # Real HTTP listeners sharing MSK authority; simulated entry routing.
+    from tests.test_stable_hub_worker_live_session import _start_server
+    from main_computer.stable_hub_worker_sessions import InMemoryStableWorkerSessionStore
+    c, store, owner, _ = lab
+    c.reconcile()
+    original_key = assert_ready(c, store, owner)
+    before = c.wallet_service.status()['binding']
+    settings = read_settings(c.state_dir)
+    peer, thread = _start_server('dev-hub1', store, InMemoryStableWorkerSessionStore())
+    real = HubCreditReader.request
+    peer_reader = HubCreditReader(f'http://127.0.0.1:{peer.server_port}')
+    observed = []
+    switched = False
+    def route(self, method, path, *args, **kwargs):
+        # Issue on the original Hub; validate on the peer. Later discovery
+        # moves to the peer too, without changing any persistent binding.
+        original = path.endswith('/multisession-keys/request') or (path.endswith('/hub-identity') and not switched)
+        result = real(self if original else peer_reader,
+                      method, path, *args, **kwargs)
+        observed.append((path, result.get('hub_id')))
+        return result
+    try:
+        monkeypatch.setattr(HubCreditReader, 'request', route)
+        c.reconcile()
+        assert assert_ready(c, store, owner) == original_key
+        assert c.wallet_service.status()['binding'] == before
+        assert read_settings(c.state_dir) == settings
+        assert len(_keys_for_wallet(store, owner.address)) == 1
+        assert ('/api/hub/v1/hub-identity', 'dev-hub3') in observed
+        assert ('/api/hub/v1/credits/multisession-keys/validate', 'dev-hub1') in observed
+        switched = True
+        c.reconcile()
+        assert assert_ready(c, store, owner) == original_key
+        assert c.wallet_service.status()['binding'] == before
+        assert ('/api/hub/v1/hub-identity', 'dev-hub1') in observed
+        doc = store.load()
+        doc['keys'][original_key]['key_expires_at'] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        store.save(doc)
+        c.reconcile()
+        assert assert_ready(c, store, owner) != original_key
+        assert len(_keys_for_wallet(store, owner.address)) == 2
+        assert c.wallet_service.status()['binding']['wallet_address'] == before['wallet_address']
+        assert c.wallet_service.status()['binding']['hub_url'] == before['hub_url']
+    finally:
+        peer.shutdown(); peer.server_close(); thread.join(timeout=3)
+
+
+@pytest.mark.parametrize('field,value', [('cluster_id','foreign'),('chain_id','999'),('hub_id','')])
+def test_validation_identity_mismatch_never_rotates(lab, monkeypatch, field, value):
+    c, store, owner, _ = lab
+    c.reconcile()
+    key = assert_ready(c, store, owner)
+    real = HubCreditReader.request
+    def altered(self, method, path, *args, **kwargs):
+        result = real(self, method, path, *args, **kwargs)
+        if path.endswith('/multisession-keys/validate'):
+            result[field] = value
+        return result
+    monkeypatch.setattr(HubCreditReader,'request',altered)
+    c.reconcile()
+    assert c.financial_readiness['state'] == 'BLOCKED'
+    assert load_authorization(c.state_dir)['multisession_key_id'] == key
+    assert len(_keys_for_wallet(store, owner.address)) == 1

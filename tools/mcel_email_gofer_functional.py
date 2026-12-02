@@ -258,7 +258,7 @@ def observe_delivery(report, lane, client, account, folder, sender, recipient, s
     return match
 
 
-def core(report, browser, client, pair, timeout, ui_timeout):
+def core(report, browser, client, pair, timeout, ui_timeout, *, continue_after_live_update_failure=False):
     (a, ae, _), (b, be, _) = pair
     tag = report.run_id
     sub = 'MCEL functional '+tag; body = 'MCEL disposable '+tag+' forward'
@@ -304,18 +304,105 @@ def core(report, browser, client, pair, timeout, ui_timeout):
                     if bool(obs['match'])==expected and not obs['uncached']: break
                     require(time.monotonic()<deadline,'STAR_STATE_NOT_OBSERVED')
                     ui.page.wait_for_timeout(1000)
-    # A separate message tests live projection without pressing Refresh or reselecting.
+    live_update(report,browser,client,pair,sub,timeout,ui_timeout,
+                continue_after_live_update_failure=continue_after_live_update_failure)
+
+
+def live_update_browser_failure(report,phase,exc):
+    """Classify a browser error without exporting exception text or mail data."""
+    import traceback
+    from pathlib import Path
+    frames = [{'file':Path(f.filename).name,'function':f.name,'line':f.lineno}
+              for f in traceback.extract_tb(exc.__traceback__)
+              if Path(f.filename).name in ('mcel_email_gofer_functional.py',
+                                           'mcel_email_full_functional_acceptance.py')]
+    text=str(exc).lower()
+    categories=[name for name,markers in (
+        ('TARGET_CLOSED',('target page, context or browser has been closed','target closed','browser has been closed')),
+        ('FRAME_DETACHED',('frame was detached','frame has been detached','frame detached')),
+        ('EXECUTION_CONTEXT_LOST',('execution context was destroyed','cannot find context with specified id')),
+        ('TIMEOUT',('timeout','timed out')),
+        ('STRICT_LOCATOR',('strict mode violation',)),
+        ('NAVIGATION_TRANSPORT',('net::err_',)),
+        ('JAVASCRIPT',('referenceerror','typeerror','syntaxerror')),
+    ) if any(marker in text for marker in markers)]
+    facts={'phase':phase,'error':safe_error(exc),'categories':categories or ['UNCLASSIFIED_BROWSER_ERROR'],
+           'mutation':report.data['mutations'].get('live-update','NOT_ATTEMPTED'),
+           'harness_frames':frames[-8:]}
+    report.data.setdefault('live_update_browser_failures',[]).append(facts);report.save()
+    say('live-update-browser-failure',json.dumps(facts,sort_keys=True))
+
+
+def live_update(report,browser,client,pair,original_subject,timeout,ui_timeout,*,continue_after_live_update_failure=False):
+    """Keep the independent live projection lane isolated from other RFC checks.
+
+    Never replay a send, even if its browser acknowledgement is uncertain.
+    A browser error after submission cannot substitute for delivery evidence.
+    """
+    from playwright.sync_api import Error as BrowserError
+    (a,ae,_),(b,be,_)=pair
+    tag=report.run_id
     sub2='MCEL live update '+tag; body2='MCEL disposable '+tag+' update'
-    with native(browser,pair) as receiver:
-        receiver.folder(b,'inbox')
-        receiver.frame.wait_for_function('''(sub)=>{const a=window.__mcelEmail.app;return a.readState('state:mail-view')==='mail' && a.readState('state:messages')?.some(r=>r.subject===sub);}''',arg=sub,timeout=60000)
-        with report.stage('live-update-submission'):
-            with native(browser,pair) as sender:
-                sender.send(report,'live-update',a,ae,be,sub2,body2)
-        # The production timer intentionally pauses when the document is hidden.
-        # Activate the existing receiver tab, without reloading or selecting anything.
-        receiver.page.bring_to_front()
-        update=observe_delivery(report,'live-update-local-delivery',client,b,'inbox',ae,be,sub2,body2,tag,timeout)
+    phase='receiver-ready'
+    try:
+        with native(browser,pair) as receiver:
+            with report.stage('live-update-receiver-ready'):
+                receiver.folder(b,'inbox')
+                receiver.frame.wait_for_function('''(sub)=>{const a=window.__mcelEmail.app;return a.readState('state:mail-view')==='mail' && a.readState('state:messages')?.some(r=>r.subject===sub);}''',arg=original_subject,timeout=60000)
+                receiver.completed_searches=[]
+            baseline=outgoing_snapshot(client,a)
+            phase='sender-open'
+            try:
+                with report.stage('live-update-submission'):
+                    with native(browser,pair) as sender:
+                        phase='sender-send'
+                        sender.send(report,'live-update',a,ae,be,sub2,body2)
+                        phase='sender-close'
+            except BrowserError as exc:
+                live_update_browser_failure(report,phase,exc)
+                if not continue_after_live_update_failure: raise
+                if 'live-update' not in report.data['mutations']:
+                    report.check('live-update-local-delivery','BLOCKED',error='LIVE_UPDATE_NOT_SUBMITTED')
+                    report.check('open-inbox-autonomous-ui-update','BLOCKED',error='LIVE_UPDATE_NOT_SUBMITTED')
+                    return
+                # An attempted or acknowledged mutation might already have committed.
+                # Continue read-only observation, not another send.
+            phase='receiver-focus'
+            focused=True
+            try:
+                with report.stage('live-update-receiver-focus'):
+                    receiver.page.bring_to_front()
+            except BrowserError as exc:
+                live_update_browser_failure(report,phase,exc)
+                if not continue_after_live_update_failure: raise
+                focused=False
+            phase='local-delivery'
+            try:
+                update=observe_delivery(report,'live-update-local-delivery',client,b,'inbox',ae,be,sub2,body2,tag,timeout,
+                                        outgoing=outgoing_observer(report,'live-update',client,a,sub2,baseline))
+            except Blocked as exc:
+                if not continue_after_live_update_failure or str(exc) not in (
+                    'AUTOMATIC_ORIGINAL_HYDRATION_NOT_OBSERVED','AUTOMATIC_HEADER_SYNC_NOT_OBSERVED',
+                    'OUTGOING_JOB_FAILED','OUTGOING_CANDIDATE_FAILED'): raise
+                report.check('open-inbox-autonomous-ui-update','BLOCKED',error='LIVE_UPDATE_DELIVERY_UNVERIFIED')
+                return
+            if not focused:
+                report.check('open-inbox-autonomous-ui-update','BLOCKED',error='LIVE_UPDATE_RECEIVER_FOCUS_FAILED')
+                return
+            phase='receiver-projection'
+            wait_open_inbox_update(report,receiver,b,update[0],sub2,ui_timeout,continue_after_live_update_failure=continue_after_live_update_failure)
+            phase='receiver-close'
+    except BrowserError as exc:
+        # Opening or closing the dedicated receiver context may also fail.
+        # Keep the failure visible; independent later RFC tests get new contexts.
+        if not continue_after_live_update_failure: raise
+        live_update_browser_failure(report,phase,exc)
+        report.check('live-update-browser-lifecycle','FAIL',error=safe_error(exc))
+
+
+def wait_open_inbox_update(report,receiver,account,message_id,subject,ui_timeout,*,continue_after_live_update_failure=False):
+    from playwright.sync_api import Error as BrowserError
+    try:
         with report.stage('open-inbox-autonomous-ui-update'):
             receiver.frame.wait_for_function('''([account,folder,id,sub])=>{
                 const a=window.__mcelEmail.app;
@@ -324,7 +411,34 @@ def core(report, browser, client, pair, timeout, ui_timeout):
                     a.readState('state:messages')?.some(r=>String(r.id)===id && r.subject===sub) &&
                     [...document.querySelectorAll('[data-mcel-node="surface-node:email.message-list"] [data-record-key]')]
                        .some(r=>r.getAttribute('data-record-key')===id && r.getClientRects().length>0 && (r.checkVisibility?.()??true));
-            }''',arg=['account:'+b,'folder:'+json.dumps([b,'inbox'],separators=(',',':')),update[0],sub2],timeout=ui_timeout*1000)
+            }''',arg=['account:'+account,'folder:'+json.dumps([account,'inbox'],separators=(',',':')),message_id,subject],polling=250,timeout=ui_timeout*1000)
+    except BrowserError as exc:
+        live_update_browser_failure(report,'receiver-projection',exc)
+        record_live_update_timeout(report,receiver,account,message_id,subject)
+        if not continue_after_live_update_failure: raise
+
+
+def record_live_update_timeout(report,receiver,account,message_id,subject):
+    """Read-only, sanitized evidence; no refresh, navigation or message content."""
+    account_key='account:'+account
+    folder_key='folder:'+json.dumps([account,'inbox'],separators=(',',':'))
+    facts={'scope':'open inbox only','completed_inbox_snapshots':0,'snapshot_contains_exact_message':False}
+    try:
+        snapshots=[result for q,result in receiver.completed_searches
+                   if q.get('account')==account and q.get('folder')=='inbox' and q.get('query')=='']
+        facts['completed_inbox_snapshots']=len(snapshots)
+        facts['snapshot_contains_exact_message']=any(str(r.get('id'))==message_id and r.get('subject')==subject for result in snapshots for r in result.get('messages',[]))
+        facts['browser']=receiver.frame.evaluate('''([account,folder,id,sub])=>{
+            const a=window.__mcelEmail.app;
+            const rows=a.readState('state:messages')||[];
+            const elements=[...document.querySelectorAll('[data-mcel-node="surface-node:email.message-list"] [data-record-key]')].filter(r=>r.getAttribute('data-record-key')===id);
+            const refresh=a.receipts().filter(r=>r.intentId==='intent:refresh');
+            return {visible_document:!document.hidden,mail_view:a.readState('state:mail-view')==='mail',expected_account:a.readState('state:selected-account')===account,expected_folder:a.readState('state:selected-folder')===folder,state_exact_match:rows.some(r=>String(r.id)===id&&r.subject===sub),dom_exact_match:elements.length>0,dom_visible:elements.some(r=>r.getClientRects().length>0&&(r.checkVisibility?.()??true)),refresh_receipts:refresh.length,completed_refresh_receipts:refresh.filter(r=>r.disposition==='completed').length};
+        }''',[account_key,folder_key,message_id,subject])
+    except Exception as exc:
+        facts['diagnostic_error']=safe_error(exc)
+    report.data['open_inbox_update_timeout']=facts;report.save()
+    say('open-inbox-update-diagnostic',json.dumps(facts,sort_keys=True))
 
 
 def verify_attachment_parts(msg, fixtures):
@@ -577,7 +691,10 @@ def run(args):
 def run_locked(args,root,report):
     try:
         with report.stage('gofer-only-preflight'):
-            require(g.local_store_mode(root),'GOFER_ONLY_CUTOVER_REQUIRED'); gofer_witness(root)
+            require(g.local_store_mode(root),'GOFER_ONLY_CUTOVER_REQUIRED')
+            if args.authorize_gofer_restart:
+                report.data['gofer_preflight_recovery']=g.recover_published_endpoint(root);report.save()
+            gofer_witness(root)
             path,record=g.state(root)
             from tools.mcel_email_gofer_migrate import require_blob_image
             require_blob_image(record)
@@ -663,7 +780,6 @@ def main(argv=None):
         if not (args.authorize_test_folder_mutations and args.authorize_test_permanent_delete and args.authorize_cli_restart and args.authorize_gofer_restart): p.error('folders requires explicit folder mutation, permanent delete, and both restart authorizations')
         if args.authorize_atomic_auth_denial: p.error('folders must not deny provider authentication')
     elif args.authorize_test_folder_mutations or args.authorize_test_permanent_delete: p.error('folder options require --suite folders')
-    if args.authorize_gofer_restart and args.suite not in ('outage','all','flags','folders'): p.error('Gofer restart requires outage or flags suite')
     if not (30<=args.timeout<=1800 and 10<=args.ui_timeout<=600 and 60<=args.renewal_timeout<=7200): p.error('invalid timeout')
     return run(args)
 

@@ -546,7 +546,7 @@
       function buildReadinessReport() {
         const specimen = buildFileBasketModel({
           candidate_groups: {
-            selected_by_default: [{path: "main_computer/web/applications/scripts/task-manager.js", status: "modified", classifications: ["source"], modified: "today"}],
+            selected_by_default: [{path: "mcel_apps/task-manager/application.js", status: "modified", classifications: ["source"], modified: "today"}],
             review_before_selecting: [{path: "tests/test_task_manager.py", status: "untracked", risk: "review", reason: "new proof"}],
             blocked_possible_secrets: [{path: "runtime/secrets.env", status: "untracked", risk: "blocked", reason: "secret-looking runtime file"}],
             excluded_generated_runtime: [{path: "runtime/cache/app.tmp", status: "untracked", reason: "generated runtime"}]

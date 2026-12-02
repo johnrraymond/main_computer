@@ -14,7 +14,7 @@ RENEW_BEFORE_SECONDS = 3600
 def maintain(controller):
     from .marketplace_auto import read_settings, load_authorization
     from .pinky_sweep import load_organization_signer
-    from .organization_wallet import HubCreditReader
+    from .organization_wallet import HubCreditReader, discover_financial_network, verify_hub_scope
     from main_computer.hub_networks import load_hub_network_registry
 
     wallet = controller.wallet_service
@@ -37,29 +37,14 @@ def maintain(controller):
     if binding and (binding['hub_url'] != url or binding['wallet_address'] != signer):
         raise SLHError('WALLET_MIGRATION_REQUIRED', 409)
     reader = HubCreditReader(url, pin)
-    identity = reader.request('GET', '/api/hub/v1/hub-identity')
-    network = identity.get('network') or {}
-    chain = str(network.get('chain_id') or '')
-    profile = registry.networks.get(network.get('network_key'))
-    lab = (reader.trust_mode == 'LAB_ONLY' and profile is not None
-           and profile.network_key == 'dev' and network.get('network_kind') == 'dev')
-    if (identity.get('service') != 'main_computer.stable_hub' or not identity.get('hub_id')
-            or not identity.get('cluster_id') or profile is None or str(profile.chain_id) != chain
-            or (not lab and (reader.trust_mode == 'LAB_ONLY' or
-                             profile.hub_url.rstrip('/') != url.rstrip('/')))):
-        raise SLHError('HUB_NETWORK_NOT_CONFIGURED', 409)
-    hub, cluster = identity['hub_id'], identity['cluster_id']
-    if binding and (hub, cluster, chain) != (binding['hub_id'], binding['cluster_id'], binding['chain_id']):
-        raise SLHError('HUB_IDENTITY_MISMATCH', 409)
+    _, profile, hub, cluster, chain = discover_financial_network(reader, url, binding, registry=registry)
 
     auth = load_authorization(controller.state_dir)
     renew = auth is None
     if auth:
         result = reader.request('POST', '/api/hub/v1/credits/multisession-keys/validate',
                                 {'multisession_authorization': auth})
-        if ((result.get('hub_id'), result.get('cluster_id')) != (hub, cluster) or
-                (result.get('chain_id') is not None and str(result['chain_id']) != chain)):
-            raise SLHError('HUB_IDENTITY_MISMATCH', 409)
+        verify_hub_scope(result, cluster_id=cluster, chain_id=chain, require_chain=False)
         if result.get('multisession_key_id') != auth['multisession_key_id']:
             raise SLHError('HUB_MSK_INVALID', 409)
         if result.get('ok') is not True:
@@ -87,7 +72,7 @@ def maintain(controller):
         # drained. issue_authorization validates the replacement before saving.
         controller.issue_authorization()
     # Rebind after initial issuance or interrupted rotation, but only against
-    # the same signer, Hub, chain and cluster already checked above.
+    # the same signer, network, chain and cluster already checked above.
     with wallet._lock, wallet._db() as db:
         binding = wallet._binding(db)
     status = wallet.status()

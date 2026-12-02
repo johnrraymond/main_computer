@@ -1,18 +1,14 @@
     <!-- @include applications/scripts/dom-bindings/surface.js -->
     <!-- @include applications/scripts/dom-bindings/astrometric.js -->
-    <!-- @include applications/scripts/dom-bindings/task-manager.js -->
     <!-- @include applications/scripts/dom-bindings/conductor.js -->
     <!-- @include applications/scripts/dom-bindings/chat-console.js -->
     <!-- @include applications/scripts/dom-bindings/ai-control.js -->
     <!-- @include applications/scripts/dom-bindings/email.js -->
     <!-- @include applications/scripts/dom-bindings/git-tools.js -->
-    <!-- @include applications/scripts/dom-bindings/file-explorer.js -->
     <!-- @include applications/scripts/dom-bindings/game-editor.js -->
     <!-- @include applications/scripts/dom-bindings/websites.js -->
     <!-- @include applications/scripts/dom-bindings/mcel-lab.js -->
-    <!-- @include applications/scripts/dom-bindings/wallet.js -->
     <!-- @include applications/scripts/dom-bindings/navigation.js -->
     <!-- @include applications/scripts/dom-bindings/runtime-state.js -->
-    <!-- @include applications/scripts/dom-bindings/file-explorer-state.js -->
     <!-- @include applications/scripts/dom-bindings/game-editor-state.js -->
     <!-- @include applications/scripts/dom-bindings/git-task-state.js -->

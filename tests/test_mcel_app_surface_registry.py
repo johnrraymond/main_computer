@@ -328,7 +328,7 @@ def test_git_tools_semantic_runtime_policy_can_pass_with_runtime_layers_only() -
 
 
 def test_file_explorer_full_policy_requires_all_five_layers() -> None:
-    html = (WEB / "apps" / "file-explorer.html").read_text(encoding="utf-8")
+    html = (ROOT / "tools/fixtures/mcel_file_explorer_retired/apps/file-explorer.html").read_text(encoding="utf-8")
     report = healthy_runtime_report("file-explorer", "file-explorer.surface.primary", ".file-explorer-main")
     script = load_conformance_stack(
         f"""

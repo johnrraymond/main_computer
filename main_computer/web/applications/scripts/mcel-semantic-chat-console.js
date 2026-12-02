@@ -83,7 +83,7 @@
     if(!host || typeof host.querySelector!=="function") return {status:"refused",reason:"layout-host-missing"};
     unmountCanonical(host);
     const tree=ir?.layouts?.find(layout=>layout?.layoutTree)?.layoutTree;
-    if(ir?.application?.appId!=="semantic-chat-console" || tree?.schema!==LAYOUT_SCHEMA ||
+    if(ir?.application?.appId!=="chat-console" || tree?.schema!==LAYOUT_SCHEMA ||
         tree?.root?.selector!==".chat-console-shell")
       return refusal(host,"authored-chat-layout-tree-unavailable");
     const engine=root.McelSemanticLayoutInference;

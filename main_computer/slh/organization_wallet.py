@@ -48,6 +48,64 @@ def _identity(value, field):
     return value.strip()
 
 
+# Persistent financial authority. A Hub ID is only provenance; the trusted
+# canonical origin serves the shared cluster ledger, not a particular process.
+NETWORK_BINDING_FIELDS = ('hub_url', 'cluster_id', 'chain_id')
+ACCOUNT_BINDING_FIELDS = NETWORK_BINDING_FIELDS + ('account_id',)
+WALLET_BINDING_FIELDS = ACCOUNT_BINDING_FIELDS + ('wallet_address',)
+
+
+def same_financial_binding(left, right, *, fields=WALLET_BINDING_FIELDS):
+    return all(left[k] == right[k] for k in fields)
+
+
+def verify_hub_scope(response, *, cluster_id, chain_id, require_chain=True):
+    """Validate a response from the already trusted Hub origin, not its node ID.
+
+    Invalid MSK replies and work receipts may omit the chain by protocol;
+    a successful MSK proof and discovery must always supply it.
+    """
+    hub = _identity(response.get('hub_id'), 'hub_id')
+    cluster = _identity(response.get('cluster_id'), 'cluster_id')
+    raw_chain = response.get('chain_id')
+    if (cluster != cluster_id or
+            ((require_chain or raw_chain is not None) and str(raw_chain or '') != chain_id)):
+        raise SLHError('HUB_IDENTITY_MISMATCH', 409)
+    return hub
+
+
+def discover_financial_network(reader, url, binding=None, *, registry=None):
+    """Resolve the network through the canonical registry and trusted origin.
+
+    The origin authenticates the service; its cluster is pinned on first bind.
+    Concrete peer membership is checked separately when routing to an owner.
+    """
+    from main_computer.hub_networks import load_hub_network_registry
+    registry = registry if registry is not None else load_hub_network_registry()
+    identity = reader.request('GET', '/api/hub/v1/hub-identity')
+    network = identity.get('network')
+    if not isinstance(network, dict):
+        raise SLHError('HUB_NETWORK_NOT_CONFIGURED', 409)
+    chain = str(network.get('chain_id') or '')
+    profile = registry.networks.get(network.get('network_key'))
+    lab = (reader.trust_mode == 'LAB_ONLY' and profile is not None
+           and profile.network_key == 'dev' and network.get('network_kind') == 'dev')
+    if (identity.get('ok') is not True or identity.get('service') != 'main_computer.stable_hub' or profile is None
+            or str(profile.chain_id) != chain or not chain.isdecimal()
+            or (not lab and (reader.trust_mode == 'LAB_ONLY' or
+                             profile.hub_url.rstrip('/') != url.rstrip('/')))):
+        raise SLHError('HUB_NETWORK_NOT_CONFIGURED', 409)
+    hub = _identity(identity.get('hub_id'), 'hub_id')
+    cluster = _identity(identity.get('cluster_id'), 'cluster_id')
+    if binding:
+        if not same_financial_binding(binding, {'hub_url': url, 'cluster_id': cluster,
+                                              'chain_id': chain}, fields=NETWORK_BINDING_FIELDS):
+            raise SLHError('HUB_IDENTITY_MISMATCH', 409)
+        if reader.trust_mode != binding['trust_mode']:
+            raise SLHError('HUB_TRUST_CHANGED', 409)
+    return identity, profile, hub, cluster, chain
+
+
 def _digest_key(key):
     if not isinstance(key, str) or not key or len(key) > 4096:
         raise SLHError('INVALID_MARKETPLACE_AUTHORIZATION', 409)
@@ -187,19 +245,15 @@ class OrganizationWallet:
             raise SLHError('ORG_WALLET_AUTHORIZATION_REQUIRED', 409)
         return settings['hub_url'], auth['multisession_key_id']
 
-    def _validate(self, reader, key_id, *, hub_id=None, cluster_id=None, chain_id=None):
+    def _validate(self, reader, key_id, *, cluster_id, chain_id):
         result = reader.request('POST', '/api/hub/v1/credits/multisession-keys/validate', {
             'multisession_authorization': {'kind': 'multisession_key', 'multisession_key_id': key_id},
         })
         if result.get('ok') is not True or result.get('valid') is not True or result.get('ready') is not True:
             raise SLHError('HUB_MSK_INVALID', 409)
-        actual_hub = _identity(result.get('hub_id'), 'hub_id')
-        actual_cluster = _identity(result.get('cluster_id'), 'cluster_id')
-        actual_chain = _identity(str(result.get('chain_id') or ''), 'chain_id')
-        if ((hub_id is not None and actual_hub != hub_id) or
-                (cluster_id is not None and actual_cluster != cluster_id) or
-                (chain_id is not None and actual_chain != chain_id) or
-                result.get('multisession_key_id') != key_id):
+        actual_hub = verify_hub_scope(result, cluster_id=cluster_id, chain_id=chain_id)
+        actual_cluster, actual_chain = cluster_id, chain_id
+        if result.get('multisession_key_id') != key_id:
             raise SLHError('HUB_IDENTITY_MISMATCH', 409)
         try:
             wallet = normalize_address(result['wallet_address'])
@@ -244,7 +298,7 @@ class OrganizationWallet:
         if hub_url != binding['hub_url']:
             raise SLHError('WALLET_MIGRATION_REQUIRED', 409)
         reader = self.reader_factory(binding['hub_url'], binding['tls_sha256'])
-        proof = self._validate(reader, key_id, hub_id=binding['hub_id'],
+        proof = self._validate(reader, key_id,
                                cluster_id=binding['cluster_id'], chain_id=binding['chain_id'])
         if proof['wallet_address'] != binding['wallet_address'] or proof['account_id'] != binding['account_id']:
             raise SLHError('HUB_WALLET_MISMATCH', 409)
@@ -253,23 +307,28 @@ class OrganizationWallet:
              expected_chain_id: str, tls_sha256: str | None = None):
         if type(expected_revision) is not int or expected_revision < 0:
             raise SLHError('WALLET_REVISION_REQUIRED', 400)
-        expected_hub_id = _identity(expected_hub_id, 'hub_id')
+        # Legacy API field: validate its shape, never pin the serving node.
+        _identity(expected_hub_id, 'hub_id')
         expected_cluster_id = _identity(expected_cluster_id, 'cluster_id')
         expected_chain_id = _identity(expected_chain_id, 'chain_id')
         with self._lock:
             hub_url, key = self._settings()
             reader = self.reader_factory(hub_url, tls_sha256)
-            proof = self._validate(reader, key, hub_id=expected_hub_id,
+            # Explicit production binds use the same canonical discovery as
+            # startup. Keep the existing disposable loopback lab contract.
+            if reader.trust_mode != 'LAB_ONLY':
+                _, _, _, cluster, chain = discover_financial_network(reader, hub_url)
+                if (cluster, chain) != (expected_cluster_id, expected_chain_id):
+                    raise SLHError('HUB_IDENTITY_MISMATCH', 409)
+            proof = self._validate(reader, key,
                                    cluster_id=expected_cluster_id, chain_id=expected_chain_id)
-            # Refuse a different wallet or Hub *before* accepting its balance;
-            # P3/P4 must supply a debt-preserving migration contract.
+            candidate = {'hub_url': hub_url, 'cluster_id': expected_cluster_id,
+                         'chain_id': expected_chain_id, 'wallet_address': proof['wallet_address'],
+                         'account_id': proof['account_id']}
+            # Refuse a different financial authority before accepting its balance.
             with self._db() as db:
                 prior = self._binding(db)
-                if prior and any(prior[k] != v for k, v in (
-                        ('hub_url', hub_url),
-                        ('hub_id', expected_hub_id), ('cluster_id', expected_cluster_id),
-                        ('chain_id', expected_chain_id), ('wallet_address', proof['wallet_address']),
-                        ('account_id', proof['account_id']))):
+                if prior and not same_financial_binding(prior, candidate):
                     raise SLHError('WALLET_MIGRATION_REQUIRED', 409)
             quantities, digest = self._balance(reader, proof['wallet_address'], proof['account_id'], key)
             now = int(self.clock())
@@ -278,16 +337,12 @@ class OrganizationWallet:
                 revision = current['revision'] if current else 0
                 if revision != expected_revision:
                     raise SLHError('WALLET_REVISION_CONFLICT', 409)
-                if current and any(current[key] != new for key, new in (
-                        ('hub_url', hub_url),
-                        ('hub_id', expected_hub_id), ('cluster_id', expected_cluster_id),
-                        ('chain_id', expected_chain_id), ('wallet_address', proof['wallet_address']),
-                        ('account_id', proof['account_id']))):
+                if current and not same_financial_binding(current, candidate):
                     # No unproved wallet rotation while obligations could exist.
                     raise SLHError('WALLET_MIGRATION_REQUIRED', 409)
                 new_revision = revision + 1
                 db.execute('INSERT OR REPLACE INTO binding VALUES(1,?,?,?,?,?,?,?,?,?,?,?)',
-                           (hub_url, expected_cluster_id, expected_hub_id,
+                           (hub_url, expected_cluster_id, current['hub_id'] if current else proof['hub_id'],
                             expected_chain_id, proof['wallet_address'], proof['account_id'],
                             _digest_key(key), tls_sha256, reader.trust_mode, new_revision, now))
                 self._save_observation(db, new_revision, now, quantities, digest)
@@ -318,7 +373,7 @@ class OrganizationWallet:
                 reader = self.reader_factory(hub_url, binding['tls_sha256'])
                 if reader.trust_mode != binding['trust_mode']:
                     raise SLHError('HUB_TRUST_CHANGED', 409)
-                proof = self._validate(reader, key, hub_id=binding['hub_id'],
+                proof = self._validate(reader, key,
                                        cluster_id=binding['cluster_id'], chain_id=binding['chain_id'])
                 if proof['wallet_address'] != binding['wallet_address'] or proof['account_id'] != binding['account_id']:
                     raise SLHError('HUB_WALLET_MISMATCH', 409)
@@ -415,7 +470,7 @@ class OrganizationWallet:
             reader = self.reader_factory(url, binding['tls_sha256'])
             if reader.trust_mode != binding['trust_mode']:
                 raise SLHError('HUB_TRUST_CHANGED', 409)
-            proof = self._validate(reader, key, hub_id=binding['hub_id'],
+            proof = self._validate(reader, key,
                                    cluster_id=binding['cluster_id'], chain_id=binding['chain_id'])
             if proof['wallet_address'] != binding['wallet_address'] or proof['account_id'] != binding['account_id']:
                 raise SLHError('HUB_WALLET_MISMATCH', 409)

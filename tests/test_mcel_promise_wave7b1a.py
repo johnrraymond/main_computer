@@ -21,7 +21,7 @@ def fixture(path):
 
 def generated_ir():
     """Read generated artifact as evidence, NOT recover missing authoring source."""
-    p = ROOT / 'main_computer/web/applications/scripts/mcel-file-explorer-candidate-ir.js'
+    p = ROOT / 'tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-candidate-ir.js'
     text = p.read_text(encoding='utf8')
     match = re.search(r'\bir\s*:\s*(\{)', text)
     if not match:

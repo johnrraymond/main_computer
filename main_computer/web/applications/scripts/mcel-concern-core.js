@@ -669,6 +669,8 @@
         };
       }
 
+      // Inline diagnostic excerpts, not a filesystem inventory. Retired source labels
+      // explicitly identify synthetic specimens; do not resolve them as live paths.
       function projectSpecimenFiles() {
         return [
           {
@@ -688,7 +690,7 @@
             `
           },
           {
-            path: "main_computer/web/applications/scripts/file-explorer.js",
+            path: "specimens/retired/file-explorer.js",
             text: `
               function systemFileExplorerEntryMeta(entry = {}) { return {path: entry.path, kind: entry.kind}; }
               function systemFileExplorerTreeSource(entries = []) { return entries.map(systemFileExplorerEntryToTreeNode); }
@@ -728,7 +730,7 @@
             `
           },
           {
-            path: "main_computer/web/applications/apps/terminal.html",
+            path: "specimens/retired/terminal.html",
             text: `
               <div id="terminal-app" data-mcel-app="terminal">
                 <div class="terminal-analysis-panel" id="terminal-analysis">No terminal failure yet.</div>
@@ -741,7 +743,7 @@
             `
           },
           {
-            path: "main_computer/web/applications/scripts/terminal.js",
+            path: "specimens/retired/terminal.js",
             text: `
               let terminalXterm = null;
               let terminalBuffer = "";
@@ -760,7 +762,7 @@
             `
           },
           {
-            path: "main_computer/web/applications/apps/task-manager.html",
+            path: "specimens/retired/task-manager.html",
             text: `
               <div class="task-pane task-notebook" data-widget-label="Task Data Notebook">
                 <div class="task-notebook-tabs" id="task-notebook-tabs" role="tablist" aria-label="Task manager data views">

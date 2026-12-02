@@ -43,6 +43,41 @@ DEFAULT_REPORT = Path('runtime/reports/mcel-worker-live-functional/report.json')
 GATES = ('wallet-msk', 'offer-registration', 'work-cycle', 'requester-enforcement')
 SCHEMA = 'mcel.worker.live-functional.v1'
 MAX_CREDIT_CEILING = 2
+# The campaign exercises the existing real browser work-cycle once. These
+# isolated witnesses complement the live withdrawal and authorization probes;
+# they cannot stand in for the actual browser/Hub work or its cleanup.
+CAMPAIGN_TESTS = (
+    'tests/test_worker_multisession_selected_chain.py::test_rejects_wrong_network_without_signing_or_switching',
+    'tests/test_worker_multisession_selected_chain.py::test_network_change_during_signature_discards_authorization',
+    'tests/test_worker_offer_authenticated_p54h.py::test_wrong_posted_network_is_rejected_before_authentication',
+    'tests/test_worker_offer_authenticated_p54h.py::test_explicit_wrong_msk_id_does_not_fallback_to_another_cached_key',
+    'tests/test_worker_offer_authenticated_p54h.py::test_wrong_chain_private_msk_does_not_authorize_offer',
+    'tests/test_stable_hub_worker_live_session.py::test_graceful_worker_close_ack_waits_for_durable_cleanup',
+    'tests/test_stable_hub_worker_market.py::test_market_directory_excludes_closed_over_budget_missing_capability_and_full_workers',
+)
+CAMPAIGN_MARKS = ('freshMskIssued', 'testnetMskValidated', 'wrongChainMskRefused',
+                  'hubMskRevoked', 'revokedMskRefused', 'workerWithdrawn',
+                  'workOverrideCleared', 'sellerPolicyRestored', 'destinationRestored',
+                  'withdrawalSustained')
+
+
+def valid_campaign_tests(row):
+    from tools.fa04_seh_acceptance import tests_valid
+    return tests_valid(row, CAMPAIGN_TESTS, {t.split('::')[1] for t in CAMPAIGN_TESTS})
+
+
+def verify_marketplace_campaign(row):
+    if not verify_evidence(row, 'work-cycle', require_canonical=True)[0]:
+        return False
+    if (row.get('marketplaceCampaign') != 'FA05-v1' or row.get('campaignCleanup') != 'VERIFIED'
+            or row.get('campaignSpendAttempted') is not True
+            or row.get('campaignPaidSubmissionAttempted') is not True
+            or not isinstance(row.get('captainFundingPreflight'), dict)
+            or row['captainFundingPreflight'].get('verified') is not True
+            or not valid_campaign_tests(row.get('campaignGuardTests'))):
+        return False
+    marks = row.get('proofs', {})
+    return all(marks.get(k) is True for k in (*CAMPAIGN_MARKS, 'walletConnected'))
 
 
 def valid_native_url(value: str) -> str:
@@ -71,8 +106,8 @@ def fingerprint() -> str:
                 'tools/worker_captain_funding_preflight.py',
                 'tools/worker_captain_reserve_siphon.py',
                 'tools/worker_browser_acceptance/worker_wallet_approvals.mjs',
-                'main_computer/web/applications/scripts/wallet.js',
-                'main_computer/web/applications/scripts/worker.js',
+                'main_computer/web/applications/scripts/mcel-wallet-msk-signing.js',
+                'main_computer/web/applications/scripts/mcel-marketplace-worker.js',
                 'main_computer/web/applications/scripts/mcel-semantic-worker-ports.js',
                 'main_computer/requester_spend_guard.py',
                 'main_computer/mcel_worker_enrollment.py',
@@ -81,7 +116,9 @@ def fingerprint() -> str:
                 'main_computer/viewport_routes_energy.py',
                 'main_computer/viewport_route_dispatch.py',
                 'main_computer/web/applications/scripts/chat-console.js',
-                'mcel_apps/worker/application.js' ):
+                'mcel_apps/worker/application.js',
+                'tools/fa04_seh_acceptance.py',
+                *(t.split('::')[0] for t in CAMPAIGN_TESTS)):
         digest.update(rel.encode() + b'\0')
         item = ROOT / rel
         digest.update(hashlib.sha256(item.read_bytes()).digest() if item.exists() else b'MISSING')
@@ -175,7 +212,9 @@ def provision_fresh_live_wallet(*, node: str, node_dir: Path, extension_dir: Pat
         raise ValueError('Refusing symlinked isolated live wallet directory')
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder = Path(tempfile.mkdtemp(prefix='wallet-msk-', dir=root))
-    wallet_file = folder / 'wallet.json'
+    # The authoritative Node factory accepts only a wallet.json destination.
+    # Isolation is supplied by the unique parent, not a different basename.
+    wallet_file = folder / legacy.WALLET_FILE.name
     profile_dir = folder / 'chromium-profile'
     marker_file = folder / 'profile-wallet-address.txt'
     base_env = {**os.environ,
@@ -285,7 +324,8 @@ def safe_node_missing_module(stderr: str) -> str:
 def invoke_node(gate: str, report_path: Path, timeout: int, url: str,
                 *, authorize_signing: bool, authorize_offer: bool,
                 authorize_spend: bool, authorize_settings: bool,
-                fresh_disposable_wallet: bool = False) -> tuple[int | None, str]:
+                fresh_disposable_wallet: bool = False,
+                marketplace_campaign: bool = False) -> tuple[int | None, str]:
     executable = legacy.shutil.which('node')
     if not executable:
         return None, 'Node.js missing'
@@ -354,7 +394,20 @@ def invoke_node(gate: str, report_path: Path, timeout: int, url: str,
                 return None, 'Cached browser profile and disposable wallet do not match'
     else:
         extension_dir = ''
+    # Only public profile markers are used to distinguish an older disposable
+    # acceptance wallet from a user's real wallet. Never log addresses or keys.
+    disposable = []
+    if marketplace_campaign:
+        for marker in (legacy.PROFILE_MARKER, *(legacy.WALLET_STATE / 'isolated-live-msk').glob('*/profile-wallet-address.txt')):
+            try:
+                address = marker.read_text(encoding='utf-8').strip().lower()
+                if re.fullmatch(r'0x[0-9a-f]{40}', address):
+                    disposable.append(address)
+            except OSError:
+                pass
     env = {**os.environ,
+           'MC_WORKER_LIVE_CAMPAIGN': 'yes' if marketplace_campaign else 'no',
+           'MC_WORKER_TEST_DISPOSABLE_ADDRESSES': json.dumps(disposable),
            'MC_WORKER_TEST_URL': url, 'MC_WORKER_TEST_WALLET_FILE': str(wallet_file),
            'MC_WORKER_TEST_PROFILE_DIR': str(profile_dir) if gate != 'requester-enforcement' else '',
            'MC_WORKER_TEST_PROFILE_MARKER': str(marker_file),
@@ -370,7 +423,7 @@ def invoke_node(gate: str, report_path: Path, timeout: int, url: str,
            # target, never a claim about the current machine's idle state.
            # Set only when the caller explicitly authorized settings changes.
            'MC_WORKER_TEST_SELLER_ORIGINAL_MODE': 'totally_idle' if
-               authorize_settings and gate in ('offer-registration','work-cycle') else '',
+               authorize_settings and not marketplace_campaign and gate in ('offer-registration','work-cycle') else '',
            'MC_WORKER_TEST_PYTHON': sys.executable,
            'MC_WORKER_TEST_ROOT': str(ROOT),
            'PYTHONDONTWRITEBYTECODE': '1'}
@@ -484,7 +537,8 @@ def prior_verified_gates(target: Path, current: dict) -> dict:
             evidence = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
-        if verify_evidence(evidence, gate, require_canonical=True)[0]:
+        if (verify_evidence(evidence, gate, require_canonical=True)[0]
+                and (evidence.get('marketplaceCampaign') != 'FA05-v1' or verify_marketplace_campaign(evidence))):
             retained[gate] = prior
     return retained
 
@@ -495,6 +549,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--action', choices=('plan', 'run'), default='plan')
     parser.add_argument('--gate', choices=GATES,
                         help='One gate per run; no implicit credit-bearing work chain')
+    parser.add_argument('--marketplace-campaign', action='store_true',
+                        help='FA05: one work-cycle with fresh MSK, refusal and withdrawal proofs')
     parser.add_argument('--url', default=DEFAULT_URL)
     parser.add_argument('--timeout', type=int, default=1200)
     parser.add_argument('--authorize-wallet-signing', action='store_true')
@@ -511,6 +567,8 @@ def main(argv: list[str] | None = None) -> int:
         args.url = valid_native_url(args.url)
     except (ValueError, TypeError) as exc:
         parser.error(str(exc))
+    if args.marketplace_campaign and (args.action != 'run' or args.gate != 'work-cycle'):
+        parser.error('--marketplace-campaign requires --action run --gate work-cycle')
     if args.fresh_disposable_wallet and (args.action != 'run' or args.gate not in
                                          ('wallet-msk', 'offer-registration', 'work-cycle')):
         parser.error('--fresh-disposable-wallet applies only to live wallet/MSK gates')
@@ -553,6 +611,37 @@ def main(argv: list[str] | None = None) -> int:
         save(report, target)
         print('WORKER_LIVE_REFUSED local-native-route-not-verified', flush=True)
         return 2
+    campaign_tests = None
+    if args.marketplace_campaign:
+        # An interrupted paid campaign is evidence to reconcile, never a
+        # reason to automatically buy a second result. Preserve the receipt.
+        prior_path = target.parent / 'live-work-cycle-evidence.json'
+        if prior_path.is_file():
+            try:
+                prior = json.loads(prior_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                print('FA05 REFUSED previous work-cycle evidence unreadable', flush=True)
+                return 2
+            if (isinstance(prior, dict) and prior.get('marketplaceCampaign') == 'FA05-v1'
+                    and prior.get('campaignSpendAttempted') is True
+                    and (prior.get('ok') is not True or prior.get('cleanupOk') is not True
+                         or prior.get('campaignCleanup') != 'VERIFIED')):
+                print('FA05 REFUSED prior funding/work outcome or cleanup requires reconciliation', flush=True)
+                return 2
+        # Refuse before provisioning or spending if the existing guard tests
+        # are incomplete. Reuse FA04's exact JUnit witness reader.
+        from tools.fa04_seh_acceptance import run_tests
+        try:
+            campaign_tests = run_tests(CAMPAIGN_TESTS)
+        except Exception as exc:
+            campaign_tests = {'errorClass': type(exc).__name__}
+        report['campaignGuardTests'] = campaign_tests
+        if not valid_campaign_tests(campaign_tests):
+            report['gates'][args.gate] = {'status': 'REFUSED', 'reason': 'campaign-guard-tests-unverified'}
+            save(report, target)
+            print('FA05 GUARDS FAIL; no browser or paid work started', flush=True)
+            return 2
+        print('FA05 GUARDS PASS', flush=True)
     detail_path = target.parent / ('live-' + args.gate + '-evidence.json')
     # Migrate evidence of a leaked policy from the previous version before
     # unlinking that evidence. Require explicit settings authorization; the
@@ -567,12 +656,18 @@ def main(argv: list[str] | None = None) -> int:
                     authorize_offer=args.authorize_worker_offer,
                     authorize_spend=args.authorize_captain_spend,
                     authorize_settings=args.authorize_settings_change,
-                    fresh_disposable_wallet=(args.gate in ('wallet-msk', 'offer-registration', 'work-cycle')))
+                    fresh_disposable_wallet=(args.gate in ('wallet-msk', 'offer-registration', 'work-cycle')),
+                    **({'marketplace_campaign': True} if args.marketplace_campaign else {}))
     try:
         evidence = json.loads(detail_path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         evidence = None
+    if args.marketplace_campaign and isinstance(evidence, dict):
+        evidence['campaignGuardTests'] = campaign_tests
+        save(evidence, detail_path)
     accepted, reason = verify_evidence(evidence, args.gate, require_canonical=True)
+    if args.marketplace_campaign and accepted and not verify_marketplace_campaign(evidence):
+        accepted, reason = False, 'campaign-postconditions-unverified'
     status = 'PASS' if code == 0 and accepted else 'UNVERIFIED'
     if evidence is None:
         # Never report a browser-state/schema failure when Node did not write
@@ -615,6 +710,29 @@ def main(argv: list[str] | None = None) -> int:
               if evidence and evidence.get('errorClass') in ('Error','TimeoutError','AssertionError','TypeError','UnknownError')
               else 'NOT_AVAILABLE'),
           'process=' + explanation, flush=True)
+    if isinstance(evidence, dict):
+        diagnostic = evidence.get('gatewayAuthentication')
+        if isinstance(diagnostic, dict) and diagnostic.get('version') == 'gateway-auth-v1':
+            checkpoint = diagnostic.get('checkpoint')
+            if checkpoint not in ('disposable-context','authentication-page','trusted-https',
+                    'anonymous-denied','challenge','proof-signature','authenticate',
+                    'secure-cookie','authenticated-session'):
+                checkpoint = 'unclassified'
+            result = diagnostic.get('result')
+            if result not in ('verified','context-not-disposable','trusted-https-failed',
+                    'anonymous-denied-failed','challenge-failed','invalid-challenge',
+                    'invalid-proof-size','invalid-proof','invalid-proof-length','authenticate-failed',
+                    'secure-cookie-failed','authenticated-session-failed','timeout','invalid-json',
+                    'ENOENT','EACCES','EPERM','ERR_CERT_AUTHORITY_INVALID',
+                    'ERR_CERT_COMMON_NAME_INVALID','ERR_CERT_DATE_INVALID','ERR_CONNECTION_REFUSED',
+                    'ERR_CONNECTION_RESET','ERR_NAME_NOT_RESOLVED','ERR_SSL_PROTOCOL_ERROR',
+                    'ERR_ABORTED','ERR_TIMED_OUT'):
+                result = 'unclassified'
+            http = diagnostic.get('httpStatus')
+            if type(http) is not int or not 100 <= http <= 599:
+                http = 'none'
+            print('WORKER_LIVE_GATEWAY_AUTH', 'checkpoint=' + checkpoint,
+                  'result=' + result, 'http=' + str(http), flush=True)
     if args.gate == 'requester-enforcement' and isinstance(evidence, dict):
         for kind, evidence_field, version, allowed_results in (
             ('POLICY_READ', 'requesterPolicyReadDiagnostic', 'requester-policy-read-v1',
@@ -794,7 +912,12 @@ def main(argv: list[str] | None = None) -> int:
     # without printing arbitrary backend/provider text or wallet identifiers.
     if args.gate in ('offer-registration','work-cycle') and status != 'PASS':
         offer = evidence.get('offerRegistration') if isinstance(evidence, dict) else None
-        if not isinstance(offer, dict) or offer.get('version') != 'offer-registration-v3':
+        if evidence is None:
+            print('WORKER_LIVE_OFFER_DIAGNOSTIC status=not-produced reason=no-node-evidence',
+                  flush=True)
+        elif offer is None and safe_stage(evidence) in ('BROWSER_LAUNCH','GATEWAY_AUTHENTICATION','NATIVE_ROUTE_LOAD','NATIVE_MCEL_MOUNTED','FA05_IDLE_BASELINE','EXTENSION_DISCOVERY'):
+            print('WORKER_LIVE_OFFER_DIAGNOSTIC status=not-produced reason=offer-stage-not-reached', flush=True)
+        elif not isinstance(offer, dict) or offer.get('version') != 'offer-registration-v3':
             print('WORKER_LIVE_OFFER_DIAGNOSTIC_VERSION_MISMATCH',
                   'expected=offer-registration-v3',
                   'actual=' + (offer.get('version') if isinstance(offer, dict) and

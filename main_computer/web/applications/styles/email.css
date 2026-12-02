@@ -46,3 +46,28 @@
  .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.search-mail"] form label{gap:2px;flex:1 1 0;}
  .mcel-email-page #mcel-workbench [data-mcel-node="surface-node:email.search-mail"] form :is(input,button){min-height:28px;padding:4px 8px;}
 }
+
+/* CM03: additional semantic workarea, not an overlay of ordinary mail. */
+.mcel-email-page [data-mcel-node="surface-node:email.managed-servers-host"] > output,
+.mcel-email-page [data-mcel-node="surface-node:email.managed-connect-host"] > output {display:none;}
+.mcel-email-page .cm03-workarea {display:flex;flex-direction:column;gap:12px;min-width:0;color:inherit;}
+.mcel-email-page .cm03-workarea h2 {font-size:18px;margin:0;}
+.mcel-email-page .cm03-workarea h3 {font-size:13px;margin:0 0 10px;}
+.mcel-email-page .cm03-grid {display:flex;gap:12px;align-items:flex-start;}
+.mcel-email-page .cm03-grid > div:first-child {flex:0 1 28%;min-width:160px;}
+.mcel-email-page .cm03-details {flex:1 1 0;display:flex;flex-direction:column;gap:10px;min-width:0;}
+.mcel-email-page .cm03-panel {border:1px solid var(--edge);border-radius:5px;padding:12px;min-width:0;overflow-wrap:anywhere;}
+.mcel-email-page .cm03-row,.mcel-email-page .cm03-tabs {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.mcel-email-page .cm03-spacer {flex:1;}
+.mcel-email-page .cm03-workarea label,.mcel-email-page .cm03-connect label {display:flex;flex-direction:column;gap:5px;margin:8px 0;font-size:12px;}
+.mcel-email-page .cm03-workarea :is(input,select),.mcel-email-page .cm03-connect input {min-width:0;width:100%;box-sizing:border-box;}
+.mcel-email-page .cm03-server {display:flex;flex-direction:column;align-items:flex-start;width:100%;gap:4px;text-align:left;margin-bottom:6px;white-space:normal;}
+.mcel-email-page .cm03-workarea [aria-pressed="true"] {border-color:currentColor;}
+.mcel-email-page .cm03-pair {display:flex;gap:8px;padding:7px 0;border-bottom:1px solid var(--edge);font-size:12px;}
+.mcel-email-page .cm03-pair>span:first-child {opacity:.75;flex:0 1 38%;min-width:90px;}
+.mcel-email-page .cm03-pair>span:last-child {flex:1 1 0;min-width:0;}
+.mcel-email-page .cm03-mailbox {padding:9px 0;border-bottom:1px solid var(--edge);}
+.mcel-email-page .cm03-context {padding:10px;border-left:3px solid currentColor;}
+.mcel-email-page .cm03-console,.mcel-email-page .cm03-workarea pre {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;}
+.mcel-email-page .cm03-setup-link,.mcel-email-page .cm03-return {margin-top:10px;}
+@media (max-width:700px) {.mcel-email-page .cm03-grid {flex-direction:column;} .mcel-email-page .cm03-grid>div {width:100%;flex:auto;}}

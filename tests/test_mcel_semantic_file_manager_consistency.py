@@ -90,7 +90,7 @@ def test_late_nested_read_does_not_replace_latest_file_capability_evidence():
                   {relative_path:'src/current.js',name:'current.js',kind:'file',suggested_app:'code-editor'}]});
                 throw Error('unexpected path');
               };
-              const port=McelSemanticReadPorts.create({appId:'semantic-file-manager',fetcher,
+              const port=McelSemanticReadPorts.create({appId:'file-explorer',fetcher,
                 navigate:route=>{navigations.push(route);return true;}});
               const spec={
                 'load-roots':['filesystem-read','roots','listRoots'],
@@ -99,7 +99,7 @@ def test_late_nested_read_does_not_replace_latest_file_capability_evidence():
                 'open-with':['application-navigation','open','openSuggestedApp']};
               const req=(name,args)=>{
                 const [cap,op,method]=spec[name];
-                return {appId:'semantic-file-manager',intentId:'intent:'+name,
+                return {appId:'file-explorer',intentId:'intent:'+name,
                   effectId:'effect:'+name+'.request',capabilityId:'capability:'+cap,
                   operation:op,runtimeMethod:method,risk:'external-read',arguments:args};
               };

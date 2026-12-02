@@ -1,0 +1,71 @@
+{
+  "handlerSignatures": [
+    "async function askTaskManagerAi(",
+    "async function createTaskSchedule(",
+    "async function deleteTaskSchedule(",
+    "async function runTaskAction(",
+    "data-task-run",
+    "expected_created_at",
+    "include_all: false",
+    "include_all: true",
+    "kill_pid",
+    "refreshTaskManager",
+    "renderTaskConnections",
+    "renderTaskHardware",
+    "requestBase",
+    "runTaskManagerRefresh",
+    "scheduleTaskManagerAutoRefresh",
+    "server_restart",
+    "server_shutdown",
+    "server_start",
+    "server_status",
+    "setTaskNotebookTab",
+    "taskManagerRequest",
+    "terminate_pid"
+  ],
+  "historicalHostInventory": {
+    "errors": [],
+    "implementation": {
+      "guardedLabHostHook": true,
+      "legacyTabController": true,
+      "legacyTabListeners": true,
+      "notebookAfterOperatorControls": true,
+      "operatorControlsPresent": true,
+      "passiveSemanticAdapter": true,
+      "phase3GeneratedMountInAdapter": false,
+      "phase3GeneratedMountInHostEntry": false
+    },
+    "operationControls": [
+      "task-server-shutdown",
+      "task-server-start",
+      "task-server-restart",
+      "task-schedule-create",
+      "task-ai-analyze"
+    ],
+    "scope": "Static existing-app structure only; no host JavaScript executed or live operation proven",
+    "sha256": {
+      "main_computer/web/applications/apps/task-manager.html": "1c913c6af81a4f0e32edd3ee699de244d6598226320bb2b0bb9723b287e735b5",
+      "main_computer/web/applications/scripts/dom-bindings/task-manager.js": "d6d2c28a0a838acc6da6a5f924bf0c9234db5b05a3929e62c69e1c011675c379",
+      "main_computer/web/applications/scripts/task-manager-mcel.js": "9e9865fb3dc0b6b16067a6f892c266d7abdb2dfebe5ae31b53f324ae9bd40bf1",
+      "main_computer/web/applications/scripts/task-manager-operations.js": "879b420d52b7e33e484d8de07954f49151ff94e5846c9d9ecd3faf6bd95acd63",
+      "main_computer/web/applications/scripts/task-manager.js": "caebce6e56f89e1cf5b580a08c5196f1b3223f0a3a8aaef186a582147eb0510c",
+      "main_computer/web/applications/styles/task-manager.css": "54fba534bd24d3f9831e226e57ec412bd7d6d7a608ded6d18a91d2dac2ba2150"
+    },
+    "status": "PASS",
+    "tabs": [
+      "server-processes",
+      "all-processes",
+      "connections",
+      "hardware"
+    ]
+  },
+  "schema": "mcel.retired-task-manager-contract.v1",
+  "scope": "Historical source inventory only; no executable controller, no live parity or promotion authority",
+  "sourceHashes": {
+    "main_computer/web/applications/apps/task-manager.html": "1c913c6af81a4f0e32edd3ee699de244d6598226320bb2b0bb9723b287e735b5",
+    "main_computer/web/applications/scripts/dom-bindings/task-manager.js": "d6d2c28a0a838acc6da6a5f924bf0c9234db5b05a3929e62c69e1c011675c379",
+    "main_computer/web/applications/scripts/task-manager-operations.js": "879b420d52b7e33e484d8de07954f49151ff94e5846c9d9ecd3faf6bd95acd63",
+    "main_computer/web/applications/scripts/task-manager.js": "caebce6e56f89e1cf5b580a08c5196f1b3223f0a3a8aaef186a582147eb0510c",
+    "main_computer/web/applications/styles/task-manager.css": "54fba534bd24d3f9831e226e57ec412bd7d6d7a608ded6d18a91d2dac2ba2150"
+  }
+}

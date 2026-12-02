@@ -20,7 +20,7 @@ def test_relocated_design_pair_is_complete_and_cross_referenced():
 def test_catalog_stays_valid_even_with_design_fixture_present():
     catalog = build_application_package_catalog(ROOT)
     assert catalog.ok
-    assert "task-manager" not in {record.directory_name for record in catalog.packages}
+    assert "task-manager" in {record.directory_name for record in catalog.packages}
 
 
 def test_export_includes_new_fixture_tree_without_old_root_dependency():

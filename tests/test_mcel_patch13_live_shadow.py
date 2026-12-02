@@ -135,7 +135,7 @@ class LiveStage3Tests(unittest.TestCase):
     def test_browser_shadow_is_read_only_and_does_not_claim_continuity(self):
         # A static code assertion here is supplemented by the executable
         # Chromium consumer Frob. It is not a substitute for a hosted browser.
-        js=(ROOT/'main_computer/web/applications/scripts/mcel-task-manager-semantic-shadow.js').read_text()
+        js=(ROOT/'tools/fixtures/mcel_task_manager_retired_shadow/mcel-task-manager-semantic-shadow.js').read_text()
         self.assertIn('mcel_semantic_shadow',js)
         self.assertIn("S.mount(",js)
         self.assertIn('gated-unverified',js)

@@ -25,7 +25,7 @@ SOURCES = {
     'task-manager': ('tools/fixtures/mcel_candidates/task-manager-notebook/application.js',
                      'main_computer/web/applications/scripts/mcel-task-manager-notebook-candidate-ir.js'),
     'file-explorer': ('tools/fixtures/mcel_candidates/file-explorer-candidate/application.js',
-                      'main_computer/web/applications/scripts/mcel-file-explorer-candidate-ir.js'),
+                      'tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-candidate-ir.js'),
 }
 SHARED_CORE = ('main_computer/web/applications/scripts/mcel-semantic-application-shell.js',
                'main_computer/web/applications/scripts/mcel-intent-effect-runtime.js',

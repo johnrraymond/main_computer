@@ -291,6 +291,21 @@ def attach_inert_presentation(page: str, repo: Path, app_id: str, root_id: str, 
     marker = "</body></html>"
     if page.count(marker) != 1:
         raise CandidateHostError("MCEL presentation page boundary invalid")
+    # Mouse acquisition is a common host facility, independent of the
+    # presentation rollout and the particular application's runtime.
+    if app_id in SEMANTIC_APPS:
+        try:
+            mouse_source = (repo / "main_computer/web/applications/scripts/mcel-mouse-buffer.js").read_text(encoding="utf-8")
+            if "</script" in mouse_source.lower():
+                raise CandidateHostError("Unsafe MCEL mouse buffer asset")
+            mouse_call = json.dumps({"appId": app_id, "rootId": root_id}, separators=(",", ":")).replace("<", "\\u003c")
+            mouse_hook = ('<script>\n' + mouse_source + '\n</script>'
+                          '<script>(function(){try{const config=' + mouse_call + ';'
+                          'window.McelMouseBuffer.install(document.getElementById(config.rootId),config.appId);'
+                          '}catch(e){console.warn("MCEL mouse buffer unavailable",e);}})();</script>')
+            page = page.replace(marker, mouse_hook + marker)
+        except (OSError, CandidateHostError) as error:
+            LOGGER.warning("MCEL mouse buffer unavailable for %s: %s", app_id, error)
     # MCEL normally injects all core presentation laws. A damaged or missing
     # optional asset may degrade presentation but never stop the operation host.
     try:

@@ -16,8 +16,8 @@ from main_computer.mcel_applications_registry import attach_inert_presentation
 from main_computer.mcel_dsl_compiler import compile_dsl_application
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
 
-SOURCE = Path("tools/fixtures/mcel_semantic_chat_console/application.js")
-TEMPLATE = Path("main_computer/web/applications/apps/chat-console.html")
+SOURCE = Path("mcel_apps/chat-console/application.js")
+TEMPLATE = Path("mcel_apps/chat-console/notebook.html")
 STYLES = (
     "main_computer/web/applications/styles/base.css",
     "main_computer/web/applications/styles/chat-console.css",
@@ -60,7 +60,7 @@ def compile_chat_console(repo: Path = ROOT) -> dict:
     if not result.valid or result.normalized_ir is None:
         raise CandidateHostError(f"Chat Console semantic source invalid: {result.diagnostics}")
     ir = result.normalized_ir
-    if ir.get("application", {}).get("appId") != "semantic-chat-console":
+    if ir.get("application", {}).get("appId") != "chat-console":
         raise CandidateHostError("Chat Console identity changed")
     # P3 authors the layout; P4 will mount it. Reject unrelated layouts and
     # any attempt to grant new notebook execution authority from the source.
@@ -134,7 +134,7 @@ body.mcel-chat-page #chat-console-app .chat-console-shell {{min-height:0;}}
  const status=document.getElementById("mcel-chat-canonical-status");
  try {{
    const ir=JSON.parse(document.getElementById("mcel-chat-canonical-ir").textContent);
-   if(ir.application.appId!=="semantic-chat-console")throw Error("semantic-app-identity-mismatch");
+   if(ir.application.appId!=="chat-console")throw Error("semantic-app-identity-mismatch");
    document.body.dataset.mcelShellEmbedded=window.frameElement?.id==="mcel-shell-frame"?"true":"false";
    initChatConsoleApp();
    const host=document.getElementById("chat-console-app");

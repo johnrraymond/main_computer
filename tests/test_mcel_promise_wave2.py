@@ -87,7 +87,7 @@ def test_no_mutation_backend_or_unconditional_authority_was_added():
     app=(ROOT/'main_computer/web/applications.html').read_text(encoding='utf-8')
     bridge=(ROOT/'main_computer/web/applications/scripts/mcel-task-manager-notebook-bridge.js').read_text(encoding='utf-8')
     assert app.index('mcel-intent-effect-runtime.js') < app.index('mcel-tab-workspace.js')
-    assert app.index('mcel-task-manager-notebook-bridge.js') < app.index('applications/scripts/task-manager.js')
+    assert '@include applications/scripts/task-manager.js' not in app
     assert 'requestTaskAction(' not in bridge and 'fetch(' not in bridge
     assert 'server_shutdown' not in bridge and 'localStorage' not in bridge
     assert 'requestedMode === "lab"' in bridge and 'lab-operational-authority-refused' in bridge

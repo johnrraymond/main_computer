@@ -43,6 +43,16 @@
       return;
     }
     gitToolsInitialized = true;
+    const nextStepNode = typeof gitProjectNextStep === "undefined" ? null : gitProjectNextStep;
+    if (nextStepNode) {
+      nextStepNode.addEventListener("click", (event) => {
+        const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+        const button = target?.closest("button[data-git-repo-boundary-action='open']");
+        if (!button) return;
+        event.preventDefault();
+        openGitProjectRepoBoundaryModal(gitProjectLastInspection);
+      });
+    }
     bindGitToolsControl(gitStatusRefresh, "click", refreshGitStatus);
     bindGitToolsControl(gitPatchesRefresh, "click", refreshGitPatches);
     bindGitToolsControl(gitProjectAdd, "click", addGitProjectFromInput);

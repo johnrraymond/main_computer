@@ -49,8 +49,8 @@ MONACO_LOCAL_LOADER_PATH = "/applications/vendor/monaco-editor/min/vs/loader.js"
 MONACO_CDN_LOADER_PATH = MONACO_CDN_PATH + "loader.js"
 
 APP_IDS = {
-    "file-manager": "semantic-file-manager",
-    "task-manager": "semantic-task-manager",
+    "file-manager": "file-explorer",
+    "task-manager": "task-manager",
     "code-editor": "code-editor",
     "calculator": "calculator",
 }

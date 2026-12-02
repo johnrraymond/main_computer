@@ -11,7 +11,7 @@ SOURCE = Path('mcel_apps/email/application.js')
 WEB = Path('main_computer/web/applications')
 SCRIPTS = ('mcel-diagnostic-early-bootstrap.js', 'mcel-semantic-layout-inference.js',
            'mcel-semantic-value-updaters.js', 'mcel-semantic-operational-runtime.js',
-           'mcel-semantic-email-ports.js')
+           'mcel-semantic-email-ports.js', 'mcel-email-managed-servers.js')
 
 
 def compile_email_application(repo=ROOT):
@@ -69,6 +69,7 @@ def render_email_page(repo=ROOT):
   }
   const execute=async(name,args)=>{const id=stamp();if(profile)trace('mcel.dispatch',{operation:name},id);const receipt=await app.execute('intent:'+name,args);if(profile){trace('mcel.settled',{operation:name,disposition:receipt.disposition},id);if(['load-mailbox','refresh','view','page'].includes(name))projected(id,name);}if(receipt.disposition==='superseded'||receipt.reason==='Mail read superseded')throw new SupersededRead();if(!['completed','selected'].includes(receipt.disposition))throw Error(receipt.reason||receipt.disposition);return receipt;};
   function enqueue(task,version=null){const id=stamp();if(profile)trace("queue.enter",{},id);queue=queue.then(async()=>{if(disposed||version!==null&&version!==selectionVersion)return;if(profile)trace("queue.begin",{},id);handling=true;try{await task();}catch(error){if((version===null||version===selectionVersion)&&!(error instanceof SupersededRead))say('Email: '+String(error.message||error));}finally{handling=false;}});return queue;}
+  let managedOrigin=null;
   const selectedAccount=()=>app.readState('state:selected-account');
   const selectedFolder=()=>app.readState('state:selected-folder');
   async function selectHost(name,key){hostSelection=true;try{await execute(name,{key});}finally{hostSelection=false;}}
@@ -82,11 +83,17 @@ def render_email_page(repo=ROOT):
    if(selectedFolder()!==folder)await selectHost('choose-folder',folder);
    if(!current())return;
    const destination=port.setLocation(account,folder);
+   if(account==='servers'){await execute('view',{mode:'servers'});if(current())managed.enter(managedOrigin);managedOrigin=null;say('Mail server management');return;}
+   managed.leave();
    if(destination.account===null){await execute('view',{mode:'add'});ready();return;}
    say('Loading selected mailbox…');
    try{await execute('load-mailbox',{query:''});if(!current())return;await execute('page');if(!current())return;await execute('view',{mode:'mail'});if(current())ready();}
    catch(error){if(current()&&!(error instanceof SupersededRead)){await execute('view',{mode:'mail'});say('Mailbox unavailable: '+String(error.message||error)+'. Refresh to retry.');}}
   }
+  const managed=McelEmailManagedServers.mount(root,{call:port.managedCall,
+   open:origin=>{managedOrigin=origin;const v=++selectionVersion;port.cancelRead();void enqueue(async()=>{while(port.isBusy()&&!disposed&&v===selectionVersion)await new Promise(r=>setTimeout(r,25));if(v!==selectionVersion)return;await selectHost('choose-account','servers');await switchMailbox('servers',null,v);},v);},
+   returnToSetup:()=>{const v=++selectionVersion;port.cancelRead();void enqueue(async()=>{await selectHost('choose-account','add');await switchMailbox('add',null,v);if(v===selectionVersion&&selectedAccount()==='add')managed.restore();},v);},
+   enrolled:()=>{const v=++selectionVersion;void enqueue(async()=>{await connect(v);},v);}});
   async function reconcile(version=selectionVersion){
    if(version!==selectionVersion)return;
    const prior=selectedAccount(),key=port.preferred(prior);
@@ -137,7 +144,7 @@ def render_email_page(repo=ROOT):
     const account=selectedAccount(),folder=name==='choose-folder'?selectedFolder():null;
     // A click on a stale folder from a prior account must never route mail there.
     if(folder!==null&&!port.validFolder(account,folder))return;
-    const version=++selectionVersion;
+    const version=++selectionVersion;managedOrigin=null;
     if(profile)trace('ui.selection',{operation:name});
     clearAttachments();port.cancelRead();say(account==='add'?'Opening account setup…':'Loading selected mailbox…');
     void enqueue(async()=>{while(port.isBusy()&&!disposed&&version===selectionVersion)await new Promise(r=>setTimeout(r,25));if(version===selectionVersion)await switchMailbox(account,folder,version);},version);return;
@@ -179,7 +186,7 @@ def render_email_page(repo=ROOT):
   const poll=()=>{
    if(disposed||document.hidden||handling||composeQueued||port.isBusy()||Date.now()<nextPoll)return;
    const version=selectionVersion,current=app.readState('state:mail-view');
-   if(['add','compose','reader'].includes(current))return;
+   if(['add','compose','reader','servers'].includes(current))return;
    if(!connected){if(Date.now()>=nextPoll)void enqueue(()=>connect(version),version);return;}
    if(current==='connecting')return;
    void enqueue(async()=>{
@@ -195,7 +202,7 @@ def render_email_page(repo=ROOT):
    if(port.inventoryPollDue()&&(!port.mailPollDue()||inventoryTurn)){inventoryTurn=false;poll();}
    else if(port.mailPollDue()){if(profile)trace('poll.dispatch');inventoryTurn=true;void enqueue(async()=>{await execute('refresh');if(version===selectionVersion){await execute('page');ready();}},version);}
   },1000);
-  window.addEventListener('pagehide',()=>{disposed=true;port.cancelRead();clearInterval(timer);clearInterval(progressTimer);app.unmount();},{once:true});
+  window.addEventListener('pagehide',()=>{disposed=true;port.cancelRead();clearInterval(timer);clearInterval(progressTimer);managed.dispose();app.unmount();},{once:true});
  }catch(error){notice.textContent='MCEL Email unavailable: '+String(error.message||error);}
 })();</script></body></html>'''
     return attach_inert_presentation(page, repo, 'email', 'mcel-workbench', promoted=True)

@@ -284,33 +284,12 @@ class TaskManagerServiceTests(unittest.TestCase):
             powershell_rows.assert_called_once()
 
     def test_applications_surface_and_routes(self) -> None:
-        self.assertIn("/api/applications/task/overview", APPLICATIONS_INDEX_HTML)
-        self.assertIn("/api/applications/task/action", APPLICATIONS_INDEX_HTML)
-        self.assertIn("/api/applications/task/schedule/create", APPLICATIONS_INDEX_HTML)
-        self.assertIn("/api/applications/task/ai", APPLICATIONS_INDEX_HTML)
-        self.assertIn("Server Processes", APPLICATIONS_INDEX_HTML)
-        self.assertIn("All Processes", APPLICATIONS_INDEX_HTML)
-        self.assertIn("Connections", APPLICATIONS_INDEX_HTML)
-        self.assertIn("CPU + GPU", APPLICATIONS_INDEX_HTML)
-        self.assertIn("task-hardware-table", APPLICATIONS_INDEX_HTML)
-        self.assertIn("renderTaskHardware", APPLICATIONS_INDEX_HTML)
-        self.assertIn("Ask AI", APPLICATIONS_INDEX_HTML)
-        self.assertNotIn('id="task-include-all"', APPLICATIONS_INDEX_HTML)
-        self.assertIn("taskHeartbeatRequest", APPLICATIONS_INDEX_HTML)
-        self.assertIn("/api/heartbeat/control", APPLICATIONS_INDEX_HTML)
-        self.assertNotIn("Terminate Server", APPLICATIONS_INDEX_HTML)
-        self.assertNotIn("task-overview-card app-widget", APPLICATIONS_INDEX_HTML)
-        self.assertNotIn("task-notebook app-widget", APPLICATIONS_INDEX_HTML)
-
-        task_manager_css = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "styles" / "task-manager.css").read_text(encoding="utf-8")
-        self.assertIn(".task-manager-app .fullscreen-control", task_manager_css)
-        self.assertIn("#task-process-table .task-table", task_manager_css)
-        self.assertIn("table-layout: fixed", task_manager_css)
-        self.assertIn("grid-template-columns: 300px minmax(0, 1fr);", task_manager_css)
-        self.assertIn("width: 300px;", task_manager_css)
-        self.assertIn("flex-direction: column;", task_manager_css)
-        self.assertIn("grid-template-columns: 92px minmax(0, 1fr);", task_manager_css)
-        self.assertNotIn("minmax(300px, 380px) minmax(0, 1fr)", task_manager_css)
+        from main_computer.mcel_semantic_other_apps_host import render_semantic_page
+        page = render_semantic_page('task-manager', promoted=True)
+        for intent in ('refresh', 'refresh-all', 'refresh-connections', 'refresh-hardware', 'task-ai', 'create-schedule'):
+            self.assertIn('intent:' + intent, page)
+        self.assertNotIn('id="task-manager-app"', APPLICATIONS_INDEX_HTML)
+        self.assertIn('Semantic application ready', page)
 
         config = MainComputerConfig(model="fake-model", workspace=Path.cwd(), ollama_timeout_s=30)
         server = ViewportServer(("127.0.0.1", 0), config, verbose=False)
@@ -450,40 +429,19 @@ class HeartbeatStatusPayloadTests(unittest.TestCase):
         self.assertFalse(payload["heartbeat"]["ready"])
 
 
-def test_task_manager_mcel_adapter_is_default_on_with_query_disable_for_regular_app() -> None:
-    script = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "scripts" / "task-manager.js").read_text(encoding="utf-8")
-
-    assert "function taskManagerMcelFlagValue(search = window.location.search)" in script
-    assert 'new URLSearchParams(String(search || "")).get("mcel")' in script
-    assert 'const taskManagerMcelEnableValues = new Set(["1", "true", "on", "yes", "enabled"])' in script
-    assert 'const taskManagerMcelDisableValues = new Set(["0", "false", "off", "no", "disabled"])' in script
-    assert "if (taskManagerMcelDisableValues.has(queryValue))" in script
-    assert "return false;" in script[script.index("function taskManagerMcelAppEnabled"):script.index("function applyTaskManagerMcelAppSemantics")]
-    assert "return true;" in script[script.index("function taskManagerMcelAppEnabled"):script.index("function applyTaskManagerMcelAppSemantics")]
-    assert 'localStorage.getItem(key)' in script
-    assert '"taskManagerMcelDisabled"' in script
-    assert '"taskManagerMcelEnabled"' not in script[script.index("function taskManagerMcelAppEnabled"):script.index("function applyTaskManagerMcelAppSemantics")]
-
-
-def test_task_manager_mcel_app_enrichment_is_passive_and_scheduled() -> None:
-    script = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "scripts" / "task-manager.js").read_text(encoding="utf-8")
-    terminal = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "scripts" / "task-manager-operations.js").read_text(encoding="utf-8")
-
-    assert "function applyTaskManagerMcelAppSemantics(reason = \"app-refresh\")" in script
-    assert "adapter.applyTaskManagerMcelSemantics({" in script
-    assert 'mode: "app"' in script
-    assert 'report: false' in script
-    assert 'taskManagerApp?.setAttribute?.("data-task-manager-mcel-mode", "passive")' in script
-    assert "window.taskManagerMcelStatus = function taskManagerMcelStatus()" in script
-    assert 'scheduleTaskManagerMcelAppSemantics("init")' in script
-    assert 'scheduleTaskManagerMcelAppSemantics(firstLoad ? "first-snapshot" : "refresh")' in terminal
-    assert 'scheduleTaskManagerMcelAppSemantics("refresh-error")' in terminal
-    assert ".click(" not in script[script.index("function applyTaskManagerMcelAppSemantics"):script.index("function initTaskManagerApp")]
-    assert "addEventListener" not in script[script.index("function applyTaskManagerMcelAppSemantics"):script.index("function initTaskManagerApp")]
+def test_task_manager_legacy_adapter_is_not_an_application_authority() -> None:
+    root = Path(__file__).resolve().parents[1]
+    web = root / "main_computer/web/applications"
+    assert not (web / "scripts/task-manager.js").exists()
+    assert not (web / "scripts/task-manager-operations.js").exists()
+    from main_computer.mcel_semantic_other_apps_host import compile_semantic_app
+    ir = compile_semantic_app("task-manager", root)
+    assert ir["application"]["appId"] == "task-manager"
+    assert {"intent:refresh", "intent:terminate-process", "intent:kill-process"} <= {i["id"] for i in ir["intents"]}
 
 
 def test_task_manager_refresh_hold_overlay_does_not_expose_scrollbars() -> None:
-    css = (Path(__file__).resolve().parents[1] / "main_computer" / "web" / "applications" / "styles" / "task-manager.css").read_text(encoding="utf-8")
+    css = (Path(__file__).resolve().parents[1] / "tools/fixtures/mcel_task_manager_retired_dom/specimen.css").read_text(encoding="utf-8")
 
     hold_block_start = css.index(".task-process-refresh-hold {")
     hold_block_end = css.index("}", hold_block_start)

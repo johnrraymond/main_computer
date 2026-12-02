@@ -195,6 +195,7 @@ def main(argv=None):
     p.add_argument('--summary',action='store_true',help='Compare saved pair results; no network calls'); p.add_argument('--list',action='store_true'); p.add_argument('--a',choices=PROVIDERS); p.add_argument('--b',choices=PROVIDERS)
     p.add_argument('--authorize-test-mail',action='store_true'); p.add_argument('--authorize-enrollment',action='store_true')
     p.add_argument('--timeout',type=int,default=300,help='Delivery polling budget per direction, seconds')
+    p.add_argument('--authorize-gofer-restart',action='store_true',help='Allow one verified Gofer forwarding recovery before mail tests')
     args=p.parse_args(argv)
     if args.summary:
         print(json.dumps(summarize(Path('runtime/reports/mcel_email_provider_bakein')),indent=2))
@@ -225,6 +226,9 @@ def main(argv=None):
         report['checks'][stage]=status; save(); print('MCEL_EMAIL_PROVIDER',stage,status,flush=True)
     save()
     try:
+        if args.authorize_gofer_restart:
+            from main_computer import gofer_service as g
+            report['gofer_preflight_recovery']=g.recover_published_endpoint(Path.cwd().resolve());save()
         from tools.mcel_functional_auth import ORIGIN, authenticated_request
         with authenticated_request(ORIGIN) as request:
             response=request.get(ORIGIN+'/applications/email?mcel-shell-child=1',timeout=90000)

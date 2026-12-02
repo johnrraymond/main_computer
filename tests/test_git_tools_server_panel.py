@@ -66,13 +66,12 @@ console.log(JSON.stringify({{
 
 def test_git_tools_server_panel_loads_between_status_api_and_legacy_bridge() -> None:
     html = (WEB_ROOT / "applications.html").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     git_tools = (SCRIPTS / "git-tools.js").read_text(encoding="utf-8")
     server_panel = (SCRIPTS / "git-tools-server-panel.js").read_text(encoding="utf-8")
 
     assert "<!-- @include applications/scripts/git-tools-server-panel.js -->" in html
     assert html.index("git-tools-status-api.js") < html.index("git-tools-server-panel.js")
-    assert html.index("git-tools-server-panel.js") < html.index("task-manager.js")
     assert html.index("git-tools-server-panel.js") < html.index("git-tools.js")
 
     assert "global.GitToolsServerPanel" in server_panel
@@ -82,10 +81,6 @@ def test_git_tools_server_panel_loads_between_status_api_and_legacy_bridge() -> 
     assert "async function runGitServerAction" in server_panel
     assert "async function runGitServerOperationRequest" in server_panel
 
-    assert "function renderGitServerStatus" not in task_manager
-    assert "async function refreshGitServerStatus" not in task_manager
-    assert "async function runGitServerAction" not in task_manager
-    assert "async function runGitServerOperationRequest" not in task_manager
 
     assert "GitToolsServerPanel" in git_tools
     assert "serverPanel" in git_tools

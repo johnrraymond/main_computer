@@ -124,7 +124,7 @@ status.textContent='P2 generated monitor ready';
 
 # P3 uses the same generic source→IR→composition→renderer path as P2.
 # Unlike P2, it explicitly admits reviewed consequential capability declarations.
-P3_SOURCE = Path("mcel_apps/task-manager/application.js")
+P3_SOURCE = Path("tools/fixtures/mcel_task_manager_generated_p3/application.js")
 P3_APP_ID = "semantic-task-manager-generated-p3"
 
 

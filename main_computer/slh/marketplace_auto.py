@@ -284,7 +284,7 @@ class AutomaticMarketplace:
     def issue_authorization(self):
         """Administrator-only caller; obtain an MSK without exposing its ID."""
         from .pinky_sweep import load_organization_signer
-        from .organization_wallet import HubCreditReader
+        from .organization_wallet import HubCreditReader, discover_financial_network
         from main_computer.hub_cli_live_session import issue_cli_multisession_authorization
         from types import SimpleNamespace
         with self._lock:
@@ -301,41 +301,20 @@ class AutomaticMarketplace:
                 raise SLHError('WALLET_MIGRATION_REQUIRED', 409)
             pin = binding['tls_sha256'] if binding else None
             reader = HubCreditReader(url, pin)
-            identity = reader.request('GET', '/api/hub/v1/hub-identity')
-            chain = str((identity.get('network') or {}).get('chain_id') or '')
-            if (identity.get('service') != 'main_computer.stable_hub' or not chain.isdecimal()
-                    or not identity.get('hub_id') or not identity.get('cluster_id')):
-                raise SLHError('INVALID_HUB_IDENTITY', 502)
-            if binding and (identity['hub_id'], identity['cluster_id'], chain) != (
-                    binding['hub_id'], binding['cluster_id'], binding['chain_id']):
-                raise SLHError('HUB_IDENTITY_MISMATCH', 409)
-            if not binding:
-                from main_computer.hub_networks import load_hub_network_registry
-                profiles = load_hub_network_registry().networks
-                network = identity['network']
-                profile = profiles.get(network.get('network_key'))
-                # Ephemeral dev fixtures use an arbitrary loopback port; a
-                # purported production Hub must never get a signature over HTTP.
-                lab = (reader.trust_mode == 'LAB_ONLY' and profile is not None
-                       and profile.network_key == 'dev' and network.get('network_kind') == 'dev')
-                if (profile is None or str(profile.chain_id) != chain or
-                    (not lab and (reader.trust_mode == 'LAB_ONLY' or
-                                  profile.hub_url.rstrip('/') != url.rstrip('/')))):
-                    raise SLHError('HUB_NETWORK_NOT_CONFIGURED', 409)
+            identity, _, hub, cluster, chain = discover_financial_network(reader, url, binding)
             auth = issue_cli_multisession_authorization(url,
                 wallet=SimpleNamespace(address=signer, private_key=secret), stable_identity=identity,
                 post_json=lambda path, body: reader.request('POST', path, body), origin='org-slh')
             kid = auth['multisession_key_id']
-            proof = self.wallet_service._validate(reader, kid, hub_id=identity['hub_id'],
-                        cluster_id=identity['cluster_id'], chain_id=chain)
+            proof = self.wallet_service._validate(reader, kid, cluster_id=cluster, chain_id=chain)
             if proof['wallet_address'] != signer:
                 raise SLHError('HUB_WALLET_MISMATCH', 409)
             self.authorize({'kind':'multisession_key', 'multisession_key_id':kid})
             # First binding remains an explicit administrator action. Existing
-            # binding can be reverified for the same wallet/Hub after rotation.
+            # binding can be reverified for the same wallet/network after rotation.
             if binding:
                 self.wallet_service.bind(expected_revision=binding['revision'],
-                    expected_hub_id=binding['hub_id'], expected_cluster_id=binding['cluster_id'],
+                    expected_hub_id=hub, expected_cluster_id=cluster,
                     expected_chain_id=binding['chain_id'], tls_sha256=pin)
             return {'authorization_present': True, 'wallet_address': signer,
                     'hub_id': identity['hub_id'], 'chain_id': chain}

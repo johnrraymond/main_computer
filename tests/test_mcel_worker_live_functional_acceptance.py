@@ -207,6 +207,9 @@ def test_fresh_disposable_wallet_preparation_never_rotates_existing_test_account
     def pretend_run(command, *, cwd, env, stdout, stderr, check, timeout):
         assert env['MC_WORKER_TEST_ACTION'] == 'cache-wallet'
         assert env['MC_WORKER_TEST_WALLET_FILE'].startswith(str(wallet.WALLET_STATE))
+        # Mirror the real create_wallet.mjs destination guard, rather than
+        # silently accepting a filename the authoritative factory rejects.
+        assert Path(env['MC_WORKER_TEST_WALLET_FILE']).name == 'wallet.json'
         assert command[1].startswith(str(node_dir))
         assert '--rotate' not in command
         assert stdout == subprocess.DEVNULL and stderr == subprocess.DEVNULL
@@ -222,6 +225,7 @@ def test_fresh_disposable_wallet_preparation_never_rotates_existing_test_account
     wallet_file, profile_dir, marker = live.provision_fresh_live_wallet(
         node='node', node_dir=node_dir, extension_dir=tmp_path / 'pinned-extension')
     assert calls == ['create_wallet.mjs','native_acceptance.mjs']
+    assert wallet_file.name == wallet.WALLET_FILE.name == 'wallet.json'
     assert wallet_file.is_file() and profile_dir.is_dir()
     assert marker.read_text() == address
     assert wallet_file.parent == profile_dir.parent
@@ -701,7 +705,8 @@ def test_offer_diagnostic_schema_matches_node_on_normal_and_early_preflight_path
     assert 'expected=offer-registration-v3' in python
 
 
-def test_missing_node_evidence_reports_safe_startup_cause(tmp_path,monkeypatch,capsys):
+@pytest.mark.parametrize('cause', ['node-module-not-found', 'fresh-disposable-wallet-generation-failed'])
+def test_missing_node_evidence_reports_safe_startup_cause(tmp_path,monkeypatch,capsys,cause):
     output=tmp_path/'report.json'
     class Response:
         status=200
@@ -710,15 +715,16 @@ def test_missing_node_evidence_reports_safe_startup_cause(tmp_path,monkeypatch,c
         def read(self,*args):return b'<html data-mcel-shell-canonical-promoted="true"></html>'
     def fake_invoke(gate,report_path,timeout,url,**kwargs):
         assert not report_path.exists()
-        return 1,'node-module-not-found'
+        return None,cause
     monkeypatch.setattr(live, 'authenticated_request', lambda base: nullcontext(SimpleNamespace(get=lambda *a, **k: SimpleNamespace(status=Response().status, body=lambda: Response().read()))))
     monkeypatch.setattr(live,'invoke_node',fake_invoke)
     assert live.main(['--action','run','--gate','offer-registration',
       '--authorize-wallet-signing','--authorize-worker-offer','--report',str(output)])==1
     printed=capsys.readouterr().out
-    assert 'WORKER_LIVE_GATE offer-registration UNVERIFIED reason=node-module-not-found stage=NOT_AVAILABLE' in printed
-    assert 'WORKER_LIVE_NODE_EVIDENCE status=not-written cause=node-module-not-found' in printed
-    assert 'WORKER_LIVE_OFFER_DIAGNOSTIC_VERSION_MISMATCH expected=offer-registration-v3' in printed
+    assert f'WORKER_LIVE_GATE offer-registration UNVERIFIED reason={cause} stage=NOT_AVAILABLE' in printed
+    assert f'WORKER_LIVE_NODE_EVIDENCE status=not-written cause={cause}' in printed
+    assert 'WORKER_LIVE_OFFER_DIAGNOSTIC status=not-produced reason=no-node-evidence' in printed
+    assert 'WORKER_LIVE_OFFER_DIAGNOSTIC_VERSION_MISMATCH' not in printed
     assert 'WORKER_LIVE_FUNCTIONAL INCOMPLETE' in printed
 
 
@@ -968,3 +974,102 @@ def test_canonical_receipt_requires_real_shell_and_exact_promoted_child():
     assert live.verify_evidence(row,'requester-enforcement',require_canonical=True)[0]
     row['canonicalRoute']['phase']='candidate'
     assert not live.verify_evidence(row,'requester-enforcement',require_canonical=True)[0]
+
+
+def campaign_fixture():
+    return dict(schema='mcel.worker.native-live-evidence.v1', gate='work-cycle',
+                surface='native-mcel', network='testnet', ok=True, cleanupOk=True,
+                verifiedAt=datetime.now(timezone.utc).isoformat(),
+                canonicalRoute={'url': live.DEFAULT_URL,
+                    'childUrl': live.DEFAULT_URL+'?mcel-shell-child=1',
+                    'phase':'promoted','mounted':True},
+                gatewayAuthenticated=True, gatewaySessionRevoked=True,
+                marketplaceCampaign='FA05-v1', campaignCleanup='VERIFIED',
+                campaignSpendAttempted=True, campaignPaidSubmissionAttempted=True,
+                captainFundingPreflight={'verified':True},
+                campaignGuardTests={'targets':list(live.CAMPAIGN_TESTS), 'returncode':0,
+                    'cases':[{'module':'tests.'+Path(t.split('::')[0]).stem,
+                              'name':t.split('::')[1], 'outcome':'passed'} for t in live.CAMPAIGN_TESTS]},
+                proofs=dict.fromkeys((*live.CAMPAIGN_MARKS,'walletConnected','realExtension',
+                    'testnetChain','hubMskVerified','hubOfferAccepted','hubSessionLive',
+                    'captainCompleted','workerDelivered'),True))
+
+
+def test_fa05_one_real_cycle_can_witness_three_subgates():
+    row=campaign_fixture()
+    assert live.verify_marketplace_campaign(row)
+    for name in live.CAMPAIGN_MARKS:
+        row['proofs'][name]=False
+        assert not live.verify_marketplace_campaign(row), name
+        row['proofs'][name]=True
+
+
+@pytest.mark.parametrize('key,value',[('campaignCleanup','UNVERIFIED'),('cleanupOk',False),
+    ('campaignSpendAttempted',False),('campaignPaidSubmissionAttempted',False),
+    ('captainFundingPreflight',None),('campaignGuardTests',None),
+    ('gatewaySessionRevoked',False),('canonicalRoute',{}),('marketplaceCampaign','wrong')])
+def test_fa05_refuses_incomplete_receipt(key,value):
+    assert not live.verify_marketplace_campaign({**campaign_fixture(),key:value})
+
+
+def test_fa05_refuses_missing_guard_witness_and_stale_receipt():
+    row=campaign_fixture()
+    row['campaignGuardTests']['cases'].pop()
+    assert not live.verify_marketplace_campaign(row)
+    row=campaign_fixture()
+    row['verifiedAt']=(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()
+    assert not live.verify_marketplace_campaign(row)
+
+
+def test_fa05_requires_every_mutation_permission():
+    flags=['--authorize-wallet-signing','--authorize-worker-offer',
+           '--authorize-captain-spend','--authorize-settings-change']
+    for flag in flags:
+        with pytest.raises(SystemExit) as exc:
+            live.main(['--action','run','--gate','work-cycle','--marketplace-campaign',
+                       *[x for x in flags if x!=flag]])
+        assert exc.value.code != 0
+
+
+def test_fa05_release_inventory_uses_actual_work_cycle_receipt(tmp_path,monkeypatch):
+    from tools import release_acceptance as release
+    from tools import worker_consolidated_acceptance as consolidated
+    monkeypatch.setattr(consolidated,'discover',lambda root: ({},[]))
+    monkeypatch.setattr(live,'fingerprint',lambda:'current')
+    target=tmp_path/'runtime/reports/mcel-worker-live-functional/report.json'
+    report=live.new_report(live.DEFAULT_URL,'run','work-cycle')
+    report['gates']['work-cycle']={'status':'PASS'}
+    live.save(report,target)
+    detail=target.parent/'live-work-cycle-evidence.json'
+    row=campaign_fixture()
+    live.save(row,detail)
+    found,rejected=release.historical(tmp_path,include_release=False)
+    keys=('browser-work-cycle','fa05-wallet-msk','fa05-offer-registration')
+    assert all(k in found for k in keys)
+    assert all(found[k]['detail_path']==found[keys[0]]['detail_path'] for k in keys)
+    result=release.evaluate_functional(tmp_path,observations=(found,rejected))
+    assert result['gates']['P0-10']['status']=='PASS'
+    row['proofs']['revokedMskRefused']=False
+    live.save(row,detail)
+    found,rejected=release.historical(tmp_path,include_release=False)
+    assert not any(k in found for k in keys)
+    assert all(any(x['key']==k for x in rejected) for k in keys)
+
+
+def test_gateway_failure_reports_safe_checkpoint_not_offer_version_mismatch(tmp_path, monkeypatch, capsys):
+    output = tmp_path / 'report.json'
+    def fake_invoke(gate, report_path, timeout, url, **kwargs):
+        report_path.write_text(json.dumps({'schema':'mcel.worker.native-live-evidence.v1',
+            'gate':'offer-registration','surface':'native-mcel','network':'testnet',
+            'ok':False,'cleanupOk':False,'stage':'GATEWAY_AUTHENTICATION','errorClass':'Error',
+            'gatewayAuthentication':{'version':'gateway-auth-v1','checkpoint':'authenticate',
+                'result':'authenticate-failed','httpStatus':401,'secret':'must-not-print'}}),encoding='utf-8')
+        return 1,'exited-1'
+    monkeypatch.setattr(live,'authenticated_request',lambda base: nullcontext(SimpleNamespace(get=lambda *a,**k: SimpleNamespace(status=200,body=lambda:b'<html data-mcel-shell-canonical-promoted="true"></html>'))))
+    monkeypatch.setattr(live,'invoke_node',fake_invoke)
+    assert live.main(['--action','run','--gate','offer-registration','--authorize-wallet-signing','--authorize-worker-offer','--report',str(output)]) == 1
+    printed = capsys.readouterr().out
+    assert 'WORKER_LIVE_GATEWAY_AUTH checkpoint=authenticate result=authenticate-failed http=401' in printed
+    assert 'WORKER_LIVE_OFFER_DIAGNOSTIC status=not-produced reason=offer-stage-not-reached' in printed
+    assert 'WORKER_LIVE_OFFER_DIAGNOSTIC_VERSION_MISMATCH' not in printed
+    assert 'must-not-print' not in printed

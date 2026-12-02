@@ -493,8 +493,6 @@
           await widget.requestFullscreen();
         }
       } catch (error) {
-        if (taskManagerStatus && currentApp === "task-manager") {
-          taskManagerStatus.textContent = `Fullscreen failed: ${String(error.message || error)}`;
-        }
+        console.warn("Application widget fullscreen failed:", error);
       }
     }

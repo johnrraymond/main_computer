@@ -5,7 +5,7 @@ from tools import mcel_task_manager_functional_shadow as shadow
 
 
 def _plugin(**overrides):
-    app={'appId':'semantic-task-manager','notifications':4,'consumers':1,
+    app={'appId':'task-manager','notifications':4,'consumers':1,
          'mutationSupported':True,
          'stats':{'executions':8,'contradictions':0,'predictedSkips':4,
                   'unverified':2,'unknownBatches':0},

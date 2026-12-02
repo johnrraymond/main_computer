@@ -2527,6 +2527,10 @@ def _chat_console_native_execution_allowed(self) -> bool:
 
 
 def dispatch_post(self) -> None:
+    if urlsplit(self.path).path == "/api/applications/worker/enrollment":
+        from main_computer.mcel_worker_enrollment import handle_worker_enrollment
+        handle_worker_enrollment(self)
+        return
     if urlsplit(self.path).path == "/api/applications/browser/control":
         from main_computer.mcel_backend_browser_route import handle_browser_post
         handle_browser_post(self)

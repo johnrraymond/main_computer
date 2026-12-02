@@ -127,7 +127,7 @@ def source_fingerprint() -> str:
              'main_computer/mcel_worker_application.py',
              'main_computer/mcel_worker_enrollment.py',
              'main_computer/web/applications/scripts/mcel-semantic-worker-ports.js',
-             'main_computer/web/applications/scripts/worker.js',
+             'main_computer/web/applications/scripts/mcel-marketplace-worker.js',
              'main_computer/viewport_routes_energy.py',
              'main_computer/viewport_route_dispatch.py',
              'main_computer/mcel_applications_registry.py',

@@ -56,11 +56,11 @@ def _run_file_basket_node() -> dict:
         SCRIPTS / "git-tools-file-basket.js",
         SCRIPTS / "git-tools-commit-workbench.js",
         SCRIPTS / "git-tools-legacy-ui-bridge.js",
-        SCRIPTS / "task-manager.js",
-        SCRIPTS / "file-explorer.js",
+        ROOT / "mcel_apps/task-manager/application.js",
+        ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/file-explorer.js",
         SCRIPTS / "website-builder.js",
         SCRIPTS / "chat-console.js",
-        SCRIPTS / "worker.js",
+        SCRIPTS / "mcel-marketplace-worker.js",
     ]
     node_script = f"""
 const fs = require("fs");
@@ -246,7 +246,7 @@ console.log(JSON.stringify({{
 def test_mcel_file_basket_model_is_loaded_before_task_manager_and_workbench() -> None:
     html = (ROOT / "main_computer" / "web" / "applications.html").read_text(encoding="utf-8")
     model = (SCRIPTS / "mcel-file-basket-model.js").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     legacy_bridge = (SCRIPTS / "git-tools-legacy-ui-bridge.js").read_text(encoding="utf-8")
     commit_workbench = (SCRIPTS / "git-tools-commit-workbench.js").read_text(encoding="utf-8")
     git_file_basket = (SCRIPTS / "git-tools-file-basket.js").read_text(encoding="utf-8")
@@ -259,7 +259,7 @@ def test_mcel_file_basket_model_is_loaded_before_task_manager_and_workbench() ->
     assert "<!-- @include applications/scripts/git-tools-project-workflow.js -->" in html
     assert "<!-- @include applications/scripts/git-tools-file-basket.js -->" in html
     assert "<!-- @include applications/scripts/git-tools-file-basket-contract-view.js -->" in html
-    assert html.index("mcel-file-basket-model.js") < html.index("git-tools-project-workflow.js") < html.index("git-tools-file-basket.js") < html.index("git-tools-file-basket-contract-view.js") < html.index("git-tools-commit-workbench.js") < html.index("git-tools-legacy-ui-bridge.js") < html.index("task-manager.js")
+    assert html.index("mcel-file-basket-model.js") < html.index("git-tools-project-workflow.js") < html.index("git-tools-file-basket.js") < html.index("git-tools-file-basket-contract-view.js") < html.index("git-tools-commit-workbench.js") < html.index("git-tools-legacy-ui-bridge.js") < html.index("git-tools.js")
     assert html.index("mcel-file-basket-model.js") < html.index("mcel-project-concern-workbench.js")
 
     assert "global.McelFileBasketModel" in model
@@ -279,7 +279,6 @@ def test_mcel_file_basket_model_is_loaded_before_task_manager_and_workbench() ->
     assert "initializeContractTreegrid" in contract_view
     assert "function gitProjectCommitFileBasketModel" in commit_workbench
     assert "GitToolsFileBasket" in commit_workbench
-    assert "adapter.buildFileBasketModel" not in task_manager
     assert "adapter.buildFileBasketModel" not in legacy_bridge
     assert "adapter.buildFileBasketModel" not in commit_workbench
     assert "function gitProjectCommitTreeSourceFromModel" in commit_workbench

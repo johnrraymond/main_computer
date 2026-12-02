@@ -25,8 +25,6 @@
     <!-- @include applications/styles/chat-console.css -->
     <!-- @include applications/styles/ai-control.css -->
     <!-- @include applications/styles/email.css -->
-    <!-- @include applications/styles/file-explorer.css -->
-    <!-- @include applications/styles/task-manager.css -->
     <!-- @include applications/styles/mcel-tab-workspace.css -->
     <!-- @include applications/styles/mcel-semantic-application-shell.css -->
     <!-- @include applications/styles/mcel-semantic-collection-workspace.css -->
@@ -37,7 +35,6 @@
     <!-- @include applications/styles/website-builder.css -->
     <!-- @include applications/styles/mcel-lab.css -->
     <!-- @include applications/styles/mcel-semantic-modal-subprogram.css -->
-    <!-- @include applications/styles/wallet.css -->
     <!-- @game-bundle styles -->
     <!-- @include applications/styles/mcel-semantic-color-diagnostics.css -->
     <!-- @include applications/styles/mcel-diagnostics-counter-widget.css -->
@@ -177,17 +174,25 @@
           </div>
           <!-- @game-bundle surface -->
           <!-- @include applications/apps/astrometric.html -->
-          <!-- @include applications/apps/task-manager.html -->
           <!-- @include applications/apps/conductor.html -->
-          <!-- @include applications/apps/chat-console.html -->
+          <!-- Shared code-cell workers for embedded notebooks; standalone Chat Console is served by its canonical host. -->
+          <script type="text/plain" id="chat-console-js-worker-source">
+<!-- @include applications/scripts/chat-console-js-worker.js -->
+            </script>
+<script type="text/plain" id="chat-console-python-worker-source">
+<!-- @include applications/scripts/chat-console-python-worker.js -->
+            </script>
+<script type="text/plain" id="chat-console-basic-worker-source">
+<!-- @include applications/scripts/chat-console-basic-worker.js -->
+            </script>
           <!-- @include applications/apps/ai-control.html -->
           <!-- @include applications/apps/email.html -->
           <!-- @include applications/apps/git-tools.html -->
-          <!-- @include applications/apps/file-explorer.html -->
           <!-- @include applications/apps/layout-builder.html -->
           <!-- @include applications/apps/website-builder.html -->
           <!-- @include applications/apps/mcel-lab.html -->
-          <!-- @include applications/apps/wallet.html -->
+          <!-- Shared ethers dependency for MCEL Lab; not a Wallet mount. -->
+          <script src="https://cdn.jsdelivr.net/npm/ethers@6.16.0/dist/ethers.umd.min.js" data-mc-component-id="wallet.ethers-loader" data-mc-component-kind="dependency" data-mc-component-label="ethers.js BrowserProvider"></script>
           <div class="stub-message" id="stub-message">Select an application tab to open it.</div>
         </div>
         <!-- @game-bundle controls -->
@@ -288,12 +293,9 @@
     <!-- @include applications/scripts/chat-console.js -->
     <!-- @include applications/scripts/ai-control.js -->
     <!-- @include applications/scripts/email.js -->
-    <!-- @include applications/scripts/mcel-file-explorer-surface.js -->
-    <!-- @include applications/scripts/file-explorer.js -->
     <!-- @include applications/scripts/game-editor.js -->
     <!-- @include applications/scripts/mcel-document-engine.js -->
     <!-- @include applications/scripts/shell-html-escape.js -->
-    <!-- @include applications/scripts/task-manager-operations.js -->
     <!-- @include applications/scripts/mcel-file-basket-model.js -->
     <!-- @include applications/scripts/mcel-file-basket-controller.js -->
     <!-- @include applications/scripts/git-tools-project-workflow.js -->
@@ -329,8 +331,6 @@
     <!-- @include applications/scripts/mcel-task-manager-tab-witness.js -->
     <!-- @include applications/scripts/mcel-task-manager-notebook-candidate-ir.js -->
     <!-- @include applications/scripts/mcel-task-manager-notebook-bridge.js -->
-    <!-- @include applications/scripts/mcel-task-manager-semantic-shadow.js -->
-    <!-- @include applications/scripts/task-manager.js -->
     <!-- @include applications/scripts/conductor.js -->
     <!-- @include applications/scripts/git-tools.js -->
     <!-- @include applications/scripts/git-tools-layout-contract.js -->
@@ -388,8 +388,6 @@
     <!-- @include applications/scripts/mcel-domain-adapter-registry.js -->
     <!-- @include applications/scripts/mcel-semantic-adapter-toolkit.js -->
     <!-- @include applications/scripts/file-explorer-semantic-adapter.js -->
-    <!-- @include applications/scripts/mcel-file-explorer-candidate-ir.js -->
-    <!-- @include applications/scripts/mcel-file-explorer-candidate-bridge.js -->
     <!-- @include applications/scripts/website-builder-semantic-adapter.js -->
     <!-- @include applications/scripts/mcel-lab-semantic-adapter.js -->
     <!-- @include applications/scripts/mcel-epistemic-status.js -->
@@ -433,7 +431,7 @@
 <!-- @include applications/scripts/mcel-semantic-modal-subprogram.js -->
     <!-- @include applications/scripts/mcel-modal-subprogram-lab.js -->
 <!-- @include applications/scripts/mcel-lab.js -->
-    <!-- @include applications/scripts/wallet.js -->
+    <!-- @include applications/scripts/mcel-wallet-msk-signing.js -->
     <!-- @include applications/scripts/boot.js -->
   </script>
 </body>

@@ -1,4 +1,4 @@
-"""Native MCEL Worker with existing marketplace wallet compatibility.
+"""Canonical MCEL Worker with retained marketplace wallet operations.
 
 The canonical Worker UI now selects this semantic view by default. Marketplace
 signing, wallet/MSK management, and runtime APIs retain the established backend.
@@ -24,10 +24,9 @@ ASSETS = (
     "main_computer/web/applications/scripts/mcel-semantic-value-updaters.js",
     "main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js",
     "main_computer/web/applications/scripts/mcel-semantic-worker-ports.js",
-    "main_computer/web/applications/scripts/dom-bindings/worker.js",
-    "main_computer/web/applications/scripts/worker.js",
-    "main_computer/web/applications/scripts/dom-bindings/wallet.js",
-    "main_computer/web/applications/scripts/wallet.js",
+    "main_computer/web/applications/scripts/dom-bindings/mcel-worker-wallet-bindings.js",
+    "main_computer/web/applications/scripts/mcel-marketplace-worker.js",
+    "main_computer/web/applications/scripts/mcel-wallet-msk-signing.js",
 )
 
 
@@ -86,13 +85,12 @@ def render_worker_page(repo: Path = ROOT, *, canonical: bool = False) -> str:
     css = (repo / STYLE).read_text(encoding="utf-8")
     if "</style" in css.lower():
         raise WorkerSemanticApplicationError("Unsafe Worker stylesheet")
-    # Reuse the existing Wallet, MSK, recovery, faucet and bridge controls
-    # verbatim. Their click handlers are the accepted legacy implementation;
-    # the full legacy Worker initialization never runs in this route.
+    # Keep the established wallet controls and their operational authority.
+    # MCEL owns the Worker and Requester presentation and lifecycle.
     wallet_html = (repo / "main_computer/web/applications/apps/worker-wallet-compat.html").read_text(encoding="utf-8")
     if "</template" in wallet_html.lower() or "<script" in wallet_html.lower():
         raise WorkerSemanticApplicationError("Wallet compatibility template must be inert")
-    wallet_css = (repo / "main_computer/web/applications/styles/worker.css").read_text(encoding="utf-8")
+    wallet_css = (repo / "main_computer/web/applications/styles/mcel-worker-wallet.css").read_text(encoding="utf-8")
     if "</style" in wallet_css.lower():
         raise WorkerSemanticApplicationError("Unsafe Wallet compatibility stylesheet")
     scripts = "".join(_script(repo, path) for path in ASSETS)

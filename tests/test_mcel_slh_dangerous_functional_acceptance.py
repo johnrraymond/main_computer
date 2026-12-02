@@ -30,6 +30,7 @@ def test_real_http_mutation_disposable_including_admin_and_local_authenticator(t
     identities = data['groups']['identities']
     assert identities['status'] == 'PASS'
     assert identities['cleanup'] == 'VERIFIED_REMOVED'
+    assert set(identities['proved']) == dangerous.AUTHORITY_PROOFS
     assert len(identities['created']) == 5
     assert {'worker_enroll_revoke_reactivate_session_invalidation',
             'requester_enroll_and_authorization',

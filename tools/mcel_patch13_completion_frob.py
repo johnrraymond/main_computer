@@ -72,7 +72,7 @@ def _browser(snap, scope, *, host_url=None, expect_sample=True):
                             if(k==='mcel_semantic_presentation')return 'compat';
                             return prior.call(this,k);
                           };}''')
-                        page.add_script_tag(path=str(ROOT/'main_computer/web/applications/scripts/mcel-task-manager-semantic-shadow.js'))
+                        page.add_script_tag(path=str(ROOT/'tools/fixtures/mcel_task_manager_retired_shadow/mcel-task-manager-semantic-shadow.js'))
                     optIn=page.evaluate('''() => ({enabled:window.McelTaskManagerSemanticShadow?.enabled===true,
                       compatibility:window.McelTaskManagerSemanticShadow?.compatibility===true})''')
                     before=page.evaluate('''() => ({controls:[...document.querySelectorAll(
@@ -183,28 +183,7 @@ def run(*, hosted_url=None):
         report['offlineBrowser']={'status':'BLOCKED','reason':f'{type(ex).__name__}: {ex}'}
     report['hosted']={'status':'NOT_RUN','reason':'No --host-url provided'}
     if hosted_url:
-        try:
-            served=_host_snapshot(hosted_url)
-            snap={'processes':served.get('processes',[])}
-            if not snap['processes']:
-                raise ValueError('No hosted process records; source observation cannot certify')
-            col,parity=_project(snap,{'query':'','limit':24,'include_all':False})
-            served_observation=served.get('_mcel_semantic_shadow',{}).get('observations',{}).get('task-manager.processes',{})
-            served_projection=served_observation.get('collection',{})
-            served_compat=(served_observation.get('status')=='shadow-only' and
-                           served_projection.get('presentationCompatibility',{}).get('status')=='explicit-application-overlay' and
-                           served_observation.get('parity',{}).get('ok') is True)
-            host_browser=_browser(snap,{'query':'','limit':24,'include_all':False},host_url=hosted_url,
-                                  expect_sample=False)
-            host_checks=host_browser.get('checks',{})
-            result=all(host_checks.values()) and bool(parity['ok']) and served_compat
-            report['hosted']={'status':'PASS' if result else 'FAIL','sourceCount':len(snap['processes']),
-                              'sameResponseParity':bool(parity['ok']),
-                              'servedCompatibilityOverlay':bool(served_compat),
-                              'browser':host_browser,'hostIndependentChecks':host_checks,
-                              'note':'Read-only test injection into hosted page; not production UI promotion'}
-        except Exception as exc:
-            report['hosted']={'status':'INCOMPLETE','reason':f'{type(exc).__name__}: {exc}'}
+        report['hosted']={'status':'RETIRED','reason':'MCA14E: hosted semantic shadow retired; offline fixture only.'}
     # Offline completed is PASS even though optional host gate is unrun; host
     # failure never gets silently turned into PASS when --host-url is supplied.
     report['status']=('PASS' if report['unitTests']=='PASS' and

@@ -110,7 +110,7 @@ def test_revoked_msk_and_hub_outage_leave_stale_not_spendable(tmp_path):
 
 
 @pytest.mark.parametrize('alteration',[
-    {'hub_id':'hub-b'}, {'cluster_id':'cluster-b'}, {'chain_id':'wrong'},
+    {'hub_id':''}, {'cluster_id':'cluster-b'}, {'chain_id':'wrong'},
     {'wallet':'0x'+'b'*40}, {'account':'0x'+'b'*40},
     {'balance_wallet':'0x'+'b'*40}, {'balance_account':'0x'+'b'*40},
     {'owner':'0x'+'b'*40},
@@ -293,3 +293,49 @@ def test_bound_wallet_blocks_cross_account_reauthorization_and_hub_switch(tmp_pa
     assert load_authorization(tmp_path)['multisession_key_id']=='same-wallet-new-msk'
     assert wallet.bind(expected_revision=1,expected_hub_id='hub-a',
                        expected_cluster_id='cluster-a',expected_chain_id='42424242')['state']=='CURRENT'
+
+
+def test_hub_change_is_not_wallet_migration(tmp_path):
+    wallet, state = setup(tmp_path)
+    first = bind(wallet)['binding']
+    state['hub_id'] = 'hub-b'
+    assert wallet.reconcile()['binding'] == first
+    wallet.validate_new_authorization(first['hub_url'], 'same-wallet-new-msk')
+    save_authorization(tmp_path, {'kind':'multisession_key','multisession_key_id':'new-msk'})
+    after = wallet.bind(expected_revision=first['revision'], expected_hub_id='hub-b',
+                       expected_cluster_id=first['cluster_id'], expected_chain_id=first['chain_id'])
+    assert after['state'] == 'CURRENT'
+    assert after['binding']['hub_id'] == 'hub-a'
+    assert after['binding']['wallet_address'] == first['wallet_address']
+    assert after['binding']['revision'] == first['revision'] + 1
+
+
+@pytest.mark.parametrize('url,cluster,chain,allowed', [
+    ('https://mainnet-hub.greatlibrary.io','cluster-a','42424240',True),
+    ('https://concrete-hub.example','cluster-a','42424240',False),
+    ('https://mainnet-hub.greatlibrary.io','foreign','42424240',False),
+    ('https://mainnet-hub.greatlibrary.io','cluster-a','999',False),
+])
+def test_production_explicit_bind_uses_canonical_network(tmp_path,url,cluster,chain,allowed):
+    class NetworkHub(FakeHub):
+        def __init__(self,url,pin,state):
+            super().__init__(url,pin,state)
+            self.trust_mode = 'SYSTEM_TLS'
+        def request(self,method,path,*args,**kwargs):
+            if path.endswith('/hub-identity'):
+                return {'ok':True,'service':'main_computer.stable_hub','hub_id':'hub-a',
+                        'cluster_id':cluster,'network':{'network_key':'mainnet','chain_id':chain}}
+            return super().request(method,path,*args,**kwargs)
+    state = {'validations':0,'reads':0,'chain_id':'42424240','hub_id':'hub-b'}
+    update_settings(tmp_path, {'hub_url':url},0)
+    save_authorization(tmp_path, {'kind':'multisession_key','multisession_key_id':'secret-msk'})
+    wallet = OrganizationWallet(tmp_path,reader_factory=lambda url,pin:NetworkHub(url,pin,state))
+    def do_bind():
+        return wallet.bind(expected_revision=0,expected_hub_id='hub-a',
+                           expected_cluster_id='cluster-a',expected_chain_id='42424240')
+    if allowed:
+        assert do_bind()['binding']['hub_id']=='hub-b'
+    else:
+        with pytest.raises(SLHError):do_bind()
+        assert state['validations']==0 and state['reads']==0
+        assert wallet.status()['state']=='UNBOUND'

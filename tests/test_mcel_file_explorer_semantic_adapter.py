@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "main_computer" / "web" / "applications" / "scripts"
 REGISTRY = SCRIPTS / "mcel-domain-adapter-registry.js"
 ADAPTER = SCRIPTS / "file-explorer-semantic-adapter.js"
-FILE_EXPLORER = SCRIPTS / "file-explorer.js"
+FILE_EXPLORER = ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/file-explorer.js"
 SHELL = ROOT / "main_computer" / "web" / "applications.html"
 
 

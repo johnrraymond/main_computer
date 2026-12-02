@@ -58,7 +58,7 @@ def test_calculator_embedded_child_uses_own_width_and_tree(browser):
     page=page_with_storage(browser,render_expanded_page(promoted=True))
     try:
         assert page.locator('#mcel-expanded-diagnostic').inner_text()=='Semantic Calculator ready'
-        assert 'semantic-chat-console' in page.locator('#mcel-chat-embedded-ir').text_content()
+        assert 'chat-console' in page.locator('#mcel-chat-embedded-ir').text_content()
         page.locator('[data-mcel-mode-tabs] button[data-value="help"]').click()
         host=page.locator('[data-chat-console-embed="calculator"]')
         host.evaluate('el=>{el.style.width="500px";el.style.maxWidth="500px"}')

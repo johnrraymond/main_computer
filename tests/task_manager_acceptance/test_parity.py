@@ -8,7 +8,7 @@ from tools.mcel_task_manager_acceptance.evidence import ROWS,source_ledger
 ROOT=Path(__file__).resolve().parents[2]
 
 def test_canonical_source_and_generated_identity_preserved():
-    assert P3_SOURCE.as_posix()=='mcel_apps/task-manager/application.js'
+    assert P3_SOURCE.as_posix()=='tools/fixtures/mcel_task_manager_generated_p3/application.js'
     ir,_=compile_p3_generated_candidate()
     assert ir['application']['appId']==P3_APP_ID=='semantic-task-manager-generated-p3'
     assert not (ROOT/'tools/fixtures/mcel_p3_task_manager/application.js').exists()

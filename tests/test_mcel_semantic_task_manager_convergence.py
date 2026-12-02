@@ -52,9 +52,9 @@ def test_paired_semantic_contract_matches_p3_except_source_provenance():
     hierarchy = paired['surfaces'][0]['interfaceIntent']['hierarchy']
     assert hierarchy
     html = render_semantic_page('task-manager')
-    source = (Path(__file__).resolve().parents[1] / 'tools/fixtures/mcel_semantic_other_apps/task-manager/application.html').read_text()
+    source = (Path(__file__).resolve().parents[1] / 'mcel_apps/task-manager/application.html').read_text()
     assert 'data-mcel-presentation="expert"' not in source
-    assert 'semantic-task-manager' in html
+    assert 'task-manager' in html
 
 
 def _page(browser, lab, width=1100):
@@ -94,7 +94,8 @@ def _observe_and_select(page, intent='refresh'):
     page.locator(f'form[data-intent="intent:{intent}"] button[type=submit]').click()
     key = f'{_INTEGRATION_PID}:{_INTEGRATION_BIRTH}'
     row = page.locator(f'[data-record-key="{key}"]:visible').first
-    row.locator('button[data-select-key]').click()
+    assert row.get_attribute('data-mcel-row-selectable') is not None
+    row.click()
     assert page.evaluate('window.__mcelWorkbench.app.readState("state:selected")') == key
 
 
@@ -152,8 +153,8 @@ def test_paired_real_http_schedule_selected_revision(browser, isolated_task_http
     try:
         # Direct unobserved schedule invocation is not authorized by the port.
         before = page.evaluate('''async()=>{
-          const p=McelSemanticReadPorts.create({appId:'semantic-task-manager'});
-          return p.authorize({appId:'semantic-task-manager',intentId:'intent:run-schedule',
+          const p=McelSemanticReadPorts.create({appId:'task-manager'});
+          return p.authorize({appId:'task-manager',intentId:'intent:run-schedule',
             effectId:'effect:run-schedule.request',capabilityId:'capability:task-scheduling',
             operation:'run',runtimeMethod:'runScheduledAction',risk:'consequential',
             arguments:{scheduleId:'forged'}});

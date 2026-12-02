@@ -384,7 +384,7 @@ def test_mcel_lab_task_manager_enrichment_is_role_based_before_render() -> None:
 
 
 def test_mcel_task_manager_notebook_uses_canonical_tabbed_workspace() -> None:
-    task_html = (WEB_APP / "apps" / "task-manager.html").read_text(encoding="utf-8")
+    task_html = (WEB_APP.parents[2] / "tools/fixtures/mcel_task_manager_retired_dom/specimen.html").read_text(encoding="utf-8")
     adapter = (WEB_APP / "scripts" / "task-manager-mcel.js").read_text(encoding="utf-8")
     elements = (WEB_APP / "scripts" / "mcel-elements-core.js").read_text(encoding="utf-8")
     toolkit = (WEB_APP / "scripts" / "mcel-toolkit-core.js").read_text(encoding="utf-8")
@@ -393,7 +393,7 @@ def test_mcel_task_manager_notebook_uses_canonical_tabbed_workspace() -> None:
     assert 'role="tablist"' in task_html
     assert 'role="tab"' in task_html
     assert 'role="tabpanel"' in task_html
-    assert "setTaskNotebookTab" in (WEB_APP / "scripts" / "task-manager.js").read_text(encoding="utf-8")
+    assert not (WEB_APP / "scripts" / "task-manager.js").exists()
 
     for element_id in [
         "element.toolkit.tabbed-workspace",
@@ -431,7 +431,7 @@ def test_mcel_task_manager_notebook_uses_canonical_tabbed_workspace() -> None:
 
 
 def test_task_manager_notebook_css_uses_connected_tabs_not_action_buttons() -> None:
-    css = (WEB_APP / "styles" / "task-manager.css").read_text(encoding="utf-8")
+    css = (WEB_APP.parents[2] / "tools/fixtures/mcel_task_manager_retired_dom/specimen.css").read_text(encoding="utf-8")
 
     assert "\n.task-tab-button {\n" not in css
 
@@ -1731,7 +1731,7 @@ def test_mcel_lab_turns_on_planner_specimens_in_dropdown() -> None:
         "chat-console": "#chat-console-app",
         "email": "#email-app",
         "code-editor": "#code-editor-app",
-        "file-explorer": "#file-explorer-app",
+        "file-explorer": "#mcel-workbench",
         "website-builder": "#website-builder-app",
         "worker": "#worker-app",
         "wallet": "#wallet-app",

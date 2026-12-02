@@ -1,169 +1,76 @@
+"""Canonical Wallet routing and surviving shared signing/backend contracts."""
 from pathlib import Path
-
+from main_computer.mcel_wallet_application import compile_wallet_application, render_wallet_page
+from main_computer.mcel_worker_application import render_worker_page
 ROOT = Path(__file__).resolve().parents[1]
-APPLICATIONS_HTML = ROOT / "main_computer" / "web" / "applications.html"
-WALLET_HTML = ROOT / "main_computer" / "web" / "applications" / "apps" / "wallet.html"
-WALLET_CSS = ROOT / "main_computer" / "web" / "applications" / "styles" / "wallet.css"
-WALLET_JS = ROOT / "main_computer" / "web" / "applications" / "scripts" / "wallet.js"
-WALLET_BINDINGS_JS = ROOT / "main_computer" / "web" / "applications" / "scripts" / "dom-bindings" / "wallet.js"
-NAVIGATION_JS = ROOT / "main_computer" / "web" / "applications" / "scripts" / "dom-bindings" / "navigation.js"
-APP_ROUTING_JS = ROOT / "main_computer" / "web" / "applications" / "scripts" / "app-routing.js"
-DOM_BINDINGS_JS = ROOT / "main_computer" / "web" / "applications" / "scripts" / "dom-bindings.js"
-VIEWPORT_ROUTE_DISPATCH = ROOT / "main_computer" / "viewport_route_dispatch.py"
-VIEWPORT_ROUTES_ENERGY = ROOT / "main_computer" / "viewport_routes_energy.py"
+WEB = ROOT / "main_computer/web/applications"
+VIEWPORT_ROUTE_DISPATCH = ROOT / "main_computer/viewport_route_dispatch.py"
+VIEWPORT_ROUTES_ENERGY = ROOT / "main_computer/viewport_routes_energy.py"
 
 
-def test_wallet_app_is_registered_as_a_standalone_application() -> None:
-    html = APPLICATIONS_HTML.read_text(encoding="utf-8")
-    navigation = NAVIGATION_JS.read_text(encoding="utf-8")
-    routing = APP_ROUTING_JS.read_text(encoding="utf-8")
-    dom_bindings = DOM_BINDINGS_JS.read_text(encoding="utf-8")
-
-    assert 'href="/applications/wallet" data-app="wallet"' in html
-    assert "<!-- @include applications/apps/wallet.html -->" in html
-    assert "<!-- @include applications/styles/wallet.css -->" in html
-    assert "<!-- @include applications/scripts/wallet.js -->" in html
-    assert "<!-- @include applications/scripts/dom-bindings/wallet.js -->" in dom_bindings
-
-    assert 'wallet: ["Wallet"' in navigation
-    assert '{app: "wallet", glyph: "W", title: "Wallet", summary: "connect hooks"}' in navigation
-    assert 'const isWallet = normalizedApp === "wallet";' in routing
-    assert 'walletApp.style.display = isWallet ? "grid" : "none"' in routing
-    assert "initWalletApp();" in routing
+def test_wallet_app_is_registered_as_a_standalone_application():
+    shell = (WEB.parent / "applications.html").read_text(encoding="utf-8")
+    routing = (WEB / "scripts/app-routing.js").read_text(encoding="utf-8")
+    bindings = (WEB / "scripts/dom-bindings.js").read_text(encoding="utf-8")
+    assert 'href="/applications/wallet" data-app="wallet"' in shell
+    assert '"wallet"' in routing.split('const semanticCanonicalApps = new Set(', 1)[1].split(');', 1)[0]
+    assert 'window.location.assign(applicationPath(normalizedApp))' in routing
+    assert 'initWalletApp' not in routing and 'walletApp.style' not in routing
+    for retired in ('apps/wallet.html', 'styles/wallet.css', 'scripts/wallet.js', 'scripts/dom-bindings/wallet.js'):
+        assert not (WEB / retired).exists(), retired
+        assert '@include applications/' + retired not in shell + bindings
+    assert shell.count('ethers@6.16.0/dist/ethers.umd.min.js') == 1  # MCEL Lab dependency
 
 
-def test_wallet_ui_has_buttons_status_surfaces_and_ethers_loader() -> None:
-    html = WALLET_HTML.read_text(encoding="utf-8")
-    bindings = WALLET_BINDINGS_JS.read_text(encoding="utf-8")
-    css = WALLET_CSS.read_text(encoding="utf-8")
-
-    expected_ids = [
-        'id="wallet-app"',
-        'id="wallet-status-pill"',
-        'id="wallet-connect-button"',
-        'id="wallet-disconnect-button"',
-        'id="wallet-reset-log-button"',
-        'id="wallet-hook-state"',
-        'id="wallet-provider-state"',
-        'id="wallet-last-action"',
-        'id="wallet-event-log"',
-        'id="wallet-agent-credit-form"',
-        'id="wallet-agent-credit-hub-url"',
-        'id="wallet-agent-credit-recipient"',
-        'id="wallet-agent-credit-amount"',
-        'id="wallet-agent-credit-memo"',
-        'id="wallet-agent-credit-grant-button"',
-        'id="wallet-agent-credit-status"',
-        'id="wallet-agent-credit-last-grant"',
-        'id="wallet-agent-credit-list"',
-        'id="wallet-dns-control-form"',
-        'id="wallet-dns-control-mode"',
-        'id="wallet-dns-control-zone"',
-        'id="wallet-dns-control-record-name"',
-        'id="wallet-dns-control-record-type"',
-        'id="wallet-dns-control-record-value"',
-        'id="wallet-dns-control-ttl"',
-        'id="wallet-dns-control-proxied"',
-        'id="wallet-dns-control-nameserver"',
-        'id="wallet-dns-control-admin-url"',
-        'id="wallet-dns-control-save-button"',
-        'id="wallet-dns-control-refresh-button"',
-        'id="wallet-dns-control-status"',
-        'id="wallet-dns-control-last-profile"',
-        'id="wallet-dns-control-list"',
-    ]
-    for expected_id in expected_ids:
-        assert expected_id in html
-
-    assert "ethers@6.16.0/dist/ethers.umd.min.js" in html
-    assert "ethers BrowserProvider" in html
-    assert "stable signer/network reads" in html
-    assert "Agent Helper Credits" in html
-    assert "small Compute Credit balance" in html
-    assert "DNS Control Plane" in html
-    assert "Cloudflare-managed DNS" in html
-    assert "Run my own authoritative DNS" in html
-    assert "const walletApp = document.querySelector" in bindings
-    assert "const walletConnectButton = document.querySelector" in bindings
-    assert "const walletDisconnectButton = document.querySelector" in bindings
-    assert "const walletAgentCreditForm = document.querySelector" in bindings
-    assert "const walletAgentCreditGrantButton = document.querySelector" in bindings
-    assert "const walletDnsControlForm = document.querySelector" in bindings
-    assert "const walletDnsControlSaveButton = document.querySelector" in bindings
-    assert ".wallet-app" in css
-    assert ".wallet-actions" in css
-    assert ".wallet-agent-credit-form" in css
-    assert ".wallet-agent-credit-list" in css
-    assert ".wallet-dns-control-form" in css
-    assert ".wallet-dns-control-list" in css
+def test_desktop_wallet_selection_navigates_without_legacy_mount():
+    import shutil
+    import subprocess
+    import pytest
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node is required to exercise the desktop navigation')
+    scripts = WEB / 'scripts'
+    probe = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('node:assert/strict');
+const path = require('path');
+const routes = fs.readFileSync(path.join(process.argv[1], 'app-routing.js'), 'utf8');
+const nav = fs.readFileSync(path.join(process.argv[1], 'dom-bindings/navigation.js'), 'utf8');
+const targets = [];
+const context = vm.createContext({document:{querySelector:()=>null}, window:{location:{pathname:'/applications', assign:p=>targets.push(p)}}});
+// Run the real navigation and setActiveApp definitions, but not the unrelated shell startup.
+const end = routes.indexOf('    ensureApplicationWidgets();', routes.indexOf('function setActiveApp('));
+assert.ok(end > 0);
+vm.runInContext(nav, context);
+vm.runInContext(routes.slice(0,end) + '\nsetActiveApp("wallet");', context);
+assert.deepEqual(targets,['/applications/wallet']);
+"""
+    completed = subprocess.run([node, '-e', probe, str(scripts)], capture_output=True, text=True, timeout=15)
+    assert completed.returncode == 0, completed.stderr
 
 
-def test_wallet_app_uses_ethers_for_connect_disconnect_and_chain_policy() -> None:
-    js = WALLET_JS.read_text(encoding="utf-8")
-    html = WALLET_HTML.read_text(encoding="utf-8")
+def test_wallet_ui_is_canonical_treasury_without_retired_admin_panels():
+    ir, _ = compile_wallet_application(ROOT)
+    assert ir['application']['appId'] == 'wallet'
+    page = render_wallet_page(ROOT)
+    assert 'McelSemanticWalletPorts.create' in page
+    assert 'wallet-agent-credit-form' not in page and 'wallet-dns-control-form' not in page
+    assert 'function initWalletApp(' not in page
+    assert 'walletAppState' not in page
+    assert next(s for s in ir['states'] if s['id'] == 'state:view')['schema']['enum'] == [
+        'portfolio', 'wallet-details', 'transfer', 'organization-slh', 'history']
 
-    assert "function initWalletApp()" in js
-    assert "async function requestWalletConnectHook" in js
-    assert "async function requestWalletDisconnectHook" in js
-    assert "async function walletWaitForStableProvider" in js
-    assert "async function walletProviderSnapshot" in js
-    assert "async function walletEnsureExpectedChain" in js
-    assert "async function walletRefreshProviderStateAfterEvent" in js
-    assert "function walletBrowserProvider()" in js
-    assert "new ethersLib.BrowserProvider" in js
-    assert ".getSigner()" in js
-    assert ".getNetwork()" in js
-    assert ".listAccounts()" in js
-    assert '.send("wallet_switchEthereumChain"' in js
-    assert '.send("wallet_addEthereumChain"' in js
-    assert '.send("wallet_revokePermissions"' in js
-    assert 'const WALLET_DEV_CHAIN_ID_HEX = "0x28757b2";' in js
-    assert "walletChainMatchesExpected" in js
-    assert "walletConnectButton.addEventListener" in js
-    assert "walletDisconnectButton.addEventListener" in js
-    assert "walletNextOperation()" in js
-    assert "walletOperationIsCurrent(token)" in js
-    assert "connect.ethers.getSigner.start" in js
-    assert "connect.ethers.getSigner.resolved" in js
-    assert "ethers.sample.after-connect" in js
-    assert "connect.finalized.connected" in js
-    assert "disconnect.ethers.revokePermissions.start" in js
-    assert "disconnect.done" in js
-    assert 'const WALLET_AGENT_CREDIT_GRANT_ENDPOINT = "/api/applications/wallet/agent-credit-grants";' in js
-    assert 'const WALLET_DNS_CONTROL_ENDPOINT = "/api/applications/wallet/dns-control";' in js
-    assert "async function hydrateWalletAgentCreditGrants" in js
-    assert "async function requestWalletAgentCreditGrant" in js
-    assert "async function hydrateWalletDnsControlProfiles" in js
-    assert "async function requestWalletDnsControlSave" in js
-    assert "walletAgentCreditForm.addEventListener" in js
-    assert "walletDnsControlForm.addEventListener" in js
-    assert "agent-credit-grant.issued" in js
-    assert "dns-control-profile.saved" in js
-    assert "hydrateAgentCreditGrants" in js
-    assert "requestAgentCreditGrant" in js
-    assert "hydrateDnsControlProfiles" in js
-    assert "requestDnsControlSave" in js
-    assert "wallet.accountsChanged.observed" in js
-    assert "wallet.chainChanged.observed" in js
-    assert "Force Disconnect / Reset" in js
-    assert "Local state cleared. If the wallet still has a pending popup, close it manually." in js
-    assert "Connect uses ethers BrowserProvider" in html
 
-    forbidden = [
-        "window.ethereum.request",
-        ".request({",
-        "eth_requestAccounts",
-        "eth_chainId",
-        "provider.accountsChanged.observed-only",
-        "provider.chainChanged.observed-only",
-        "MetaMask",
-        "Verify / Finalize",
-        "document.hasFocus",
-        "window.addEventListener(\"focus\"",
-        "window.addEventListener(\"blur\"",
-    ]
-    for token in forbidden:
-        assert token not in js
+def test_worker_uses_dom_independent_signing_library():
+    source = (WEB / 'scripts/mcel-wallet-msk-signing.js').read_text(encoding='utf-8')
+    assert 'window.MainComputerWalletLibrary =' in source
+    assert 'requestMultiSessionKeySignature' in source and 'revokeMultiSessionKeySignature' in source
+    for forbidden in ('document.', 'fetch(', 'wallet_switchEthereumChain', 'wallet_addEthereumChain',
+                      'wallet_revokePermissions', 'initWalletApp', 'walletAppState', 'walletAgentCredit', 'walletDnsControl'):
+        assert forbidden not in source
+    page = render_worker_page(ROOT, canonical=True)
+    assert source.strip() in page
+    assert 'function initWorkerWalletOnly()' in page
+    assert 'function initWalletApp(' not in page
 
 
 def test_wallet_agent_credit_grant_api_contract_is_routed_to_hub_admin_issue() -> None:

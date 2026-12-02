@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from urllib.error import URLError
 from main_computer import gofer_service as g, mcel_email_public_accounts as public
 from main_computer import mcel_email_gofer_atomic as migration
 from main_computer.auth_bootstrap import _replace_private
@@ -27,6 +28,8 @@ ATOMIC_SEND_LABEL='com.main-computer.gofer.atomic-structured-send'
 ATOMIC_SEND_VERSION='2'
 ATOMIC_RECEIVE_LABEL='com.main-computer.gofer.atomic-receive'
 ATOMIC_RECEIVE_VERSION='2'
+RFC_RECEIVE_LABEL='com.main-computer.gofer.rfc-receive'
+RFC_RECEIVE_VERSION='1'
 
 
 def command(args, cwd=None, timeout=1800):
@@ -203,7 +206,7 @@ def patch_atomic_personal_receive(source, root):
     # depend on adjacent log wording or on blank lines between statements.
     text=in_function(text,r'^func \(o \*SyncOrchestrator\) runAccountWorker\(ctx context.Context, accountID string, worker \*accountWorker\)[ \t]*\{',
         lambda body:replace_one(body,r'^([ \t]+)<-ctx\.Done\(\)[ \t]*$',
-            lambda m:m[1]+'o.mcAtomicPersonalReceive(ctx, accountID)\n'+m[0],'worker-wait'),'worker')
+            lambda m:m[1]+'o.mcRFCPersonalReceive(ctx, accountID)\n'+m[1]+'o.mcAtomicPersonalReceive(ctx, accountID)\n'+m[0],'worker-wait'),'worker')
     # The constructor registration is uniquely identifiable by its existing
     # callback registration; tolerate formatting but require a single match.
     h=replace_one(h,r'^([ \t]+)syncer\.SetMutationWake\(h\.signalMessageMutationWorker\)[ \t]*$',
@@ -346,7 +349,7 @@ def build(root, sdk_version):
         log=report/'build.log'
         print('MC_GOFER_ATOMIC BUILD LOG',log,flush=True)
         with log.open('w',encoding='utf-8') as out:
-            proc=subprocess.run(['docker','build','--label','com.main-computer.gofer.base='+g.IMAGE,'--label','com.main-computer.gofer.atomic-sdk='+sdk_version,'--label',LOCAL_SOURCE_LABEL+'='+LOCAL_SOURCE_VERSION,'--label',ATOMIC_BLOB_LABEL+'='+ATOMIC_BLOB_VERSION,'--label',ATOMIC_IDENTITY_LABEL+'='+ATOMIC_IDENTITY_VERSION,'--label',ATOMIC_UPLOAD_LABEL+'='+ATOMIC_UPLOAD_VERSION,'--label',ATOMIC_SEND_LABEL+'='+ATOMIC_SEND_VERSION,'--label',ATOMIC_RECEIVE_LABEL+'='+ATOMIC_RECEIVE_VERSION,'--tag',tag,str(source)],stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,timeout=3600)
+            proc=subprocess.run(['docker','build','--label','com.main-computer.gofer.base='+g.IMAGE,'--label','com.main-computer.gofer.atomic-sdk='+sdk_version,'--label',LOCAL_SOURCE_LABEL+'='+LOCAL_SOURCE_VERSION,'--label',ATOMIC_BLOB_LABEL+'='+ATOMIC_BLOB_VERSION,'--label',ATOMIC_IDENTITY_LABEL+'='+ATOMIC_IDENTITY_VERSION,'--label',ATOMIC_UPLOAD_LABEL+'='+ATOMIC_UPLOAD_VERSION,'--label',ATOMIC_SEND_LABEL+'='+ATOMIC_SEND_VERSION,'--label',ATOMIC_RECEIVE_LABEL+'='+ATOMIC_RECEIVE_VERSION,'--label',RFC_RECEIVE_LABEL+'='+RFC_RECEIVE_VERSION,'--tag',tag,str(source)],stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,timeout=3600)
         if proc.returncode: raise g.GoferError('GOFER_ATOMIC_BUILD_FAILED')
         built=json.loads(g.docker('image','inspect',tag))[0]['Id']
         g.configured_image({'image':built})
@@ -378,15 +381,33 @@ def verify_cutover_store(root, record, path):
     print('MC_GOFER_ATOMIC existing cutover local samples verified',flush=True)
 
 
+def verify_upgrade_store(root, record, path):
+    # activate() holds the lifecycle lock and requires explicit replacement
+    # authorization. Never restart from the standalone read-only verifier.
+    outcome = g._recover_published_endpoint(record)
+    try:
+        verify_cutover_store(root, record, path)
+    except (TimeoutError, URLError):
+        if outcome == 'RESTARTED':
+            raise
+        # The read-only persistence witness may hit a forwarding failure
+        # after the health check. Recheck once, never replay an install.
+        g._recover_published_endpoint(record)
+        verify_cutover_store(root, record, path)
+
+
 def activate(root, image, *, authorize_post_cutover=False):
     with g._lifecycle_lock(root):
         path, record=g.state(root)
         require_local_image({'image':image})
         cutover=(path.parent/'atomic-cutover.json').exists()
         if g.configured_image(record)==image:
+            existing = g.inspect(record)
+            if existing and existing['State']['Running']:
+                g._recover_published_endpoint(record)
             g._start(root)
             if cutover:
-                verify_cutover_store(root,record,path)
+                verify_upgrade_store(root,record,path)
             return
         previous=g.configured_image(record)
         obj=g.inspect(record); name=g.container_name(record)
@@ -411,7 +432,7 @@ def activate(root, image, *, authorize_post_cutover=False):
                     raise g.GoferError('GOFER_ATOMIC_SEND_IMAGE_UPGRADE_REQUIRED')
                 if candidate.get(ATOMIC_RECEIVE_LABEL)!=ATOMIC_RECEIVE_VERSION:
                     raise g.GoferError('GOFER_ATOMIC_RECEIVE_IMAGE_UPGRADE_REQUIRED')
-                verify_cutover_store(root,record,path)
+                verify_upgrade_store(root,record,path)
                 retain_image(root,previous)
                 print('MC_GOFER_ATOMIC WARNING existing outgoing jobs may resume after upgrade',flush=True)
         suffix='-pre-atomic' if previous==g.IMAGE else '-pre-local-source-'+previous.split(':',1)[1][:12]
@@ -441,7 +462,7 @@ def activate(root, image, *, authorize_post_cutover=False):
             g._start(root)
             if cutover:
                 new_path,new_record=g.state(root)
-                verify_cutover_store(root,new_record,new_path)
+                verify_upgrade_store(root,new_record,new_path)
         finally:
             for k,v in saved.items():
                 if v is None: os.environ.pop(k,None)

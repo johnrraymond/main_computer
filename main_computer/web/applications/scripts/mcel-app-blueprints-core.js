@@ -346,11 +346,11 @@
         "file-explorer": Object.freeze({
           label: "File Explorer",
           route: "/applications/file-explorer",
-          rootSelector: "#file-explorer-app",
+          rootSelector: "#mcel-workbench",
           sourceHints: Object.freeze([
-            "main_computer/web/applications/apps/file-explorer.html",
-            "main_computer/web/applications/scripts/file-explorer.js",
-            "main_computer/web/applications/styles/file-explorer.css"
+            "mcel_apps/file-explorer/application.html",
+            "mcel_apps/file-explorer/application.js",
+            "main_computer/web/applications/scripts/mcel-semantic-read-ports.js"
           ]),
           testHints: Object.freeze(["tests/test_mcel_requirements_registry.py"]),
           docHints: Object.freeze(["pretty_docs/mcel-file-explorer-requirements.md"]),

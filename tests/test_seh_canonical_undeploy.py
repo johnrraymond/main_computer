@@ -206,8 +206,18 @@ def test_slh_manager_accepts_guarded_undeploy_but_not_relay_or_legacy_deploy(tmp
         mgr.harness({**body, 'execute':True, 'expected_generation':999,
                      'confirm':'UNDEPLOY_SEH'})
     generation = mgr.inspect({})['generation']
-    assert mgr.harness({**body, 'execute':True, 'expected_generation':generation,
-                        'confirm':'UNDEPLOY_SEH'})['status']=='PLAN_ONLY'
+    result = mgr.harness({**body, 'execute':True, 'expected_generation':generation,
+                          'confirm':'UNDEPLOY_SEH'})
+    assert result['status']=='ACCEPTED'
+    import time
+    deadline = time.monotonic() + 3
+    while mgr.operation_status(result['operation_id'])['phase'] not in ('RECORDED','RECOVERY_REQUIRED') and time.monotonic() < deadline:
+        time.sleep(.01)
+    receipt = mgr.operation_status(result['operation_id'])
+    assert receipt['phase']=='RECORDED'
+    assert receipt['result']['status']=='PLAN_ONLY'
+    assert receipt['result']['remote_mutation'] is False
+    assert len(captured)==2
     assert captured[-1].operation=='undeploy-seh'
     assert captured[-1].execute_mutations is True
     assert captured[-1].slh_state_dir == (tmp_path / 'slh').resolve()

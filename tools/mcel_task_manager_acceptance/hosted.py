@@ -878,8 +878,8 @@ def live_readonly_parity(host_url: str, output: Path):
           for r in ledger['rows']}
     result={'schema':'mcel.task-manager-live-parity.v2','host':host,
        'evaluatedAt':datetime.now(timezone.utc).isoformat(),
-       'sourceHashes':{'legacyMarkup':digest(root/'main_computer/web/applications/apps/task-manager.html'),
-          'semanticApplication':digest(root/'mcel_apps/task-manager/application.js'),
+       'sourceHashes':{'legacyMarkup':digest(root/'tools/fixtures/mcel_task_manager_retired_dom/specimen.html'),
+          'semanticApplication':digest(root/'tools/fixtures/mcel_task_manager_generated_p3/application.js'),
           'generatedHost':digest(root/'main_computer/mcel_semantic_generated_host.py'),
           'sharedRenderer':digest(root/'main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js')},
        'network':'Real Playwright page.goto and HTTP requests, never mocked',

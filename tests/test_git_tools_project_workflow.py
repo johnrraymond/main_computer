@@ -97,14 +97,14 @@ console.log(JSON.stringify({{
 
 def test_git_tools_project_workflow_module_is_loaded_before_legacy_task_manager() -> None:
     html = (ROOT / "main_computer" / "web" / "applications.html").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     legacy_bridge = (SCRIPTS / "git-tools-legacy-ui-bridge.js").read_text(encoding="utf-8")
     project_shared = (SCRIPTS / "git-tools-project-shared.js").read_text(encoding="utf-8")
     project_wizard = (SCRIPTS / "git-tools-project-wizard-rendering.js").read_text(encoding="utf-8")
     workflow = (SCRIPTS / "git-tools-project-workflow.js").read_text(encoding="utf-8")
 
     assert "<!-- @include applications/scripts/git-tools-project-workflow.js -->" in html
-    assert html.index("git-tools-project-workflow.js") < html.index("git-tools-legacy-ui-bridge.js") < html.index("task-manager.js")
+    assert html.index("git-tools-project-workflow.js") < html.index("git-tools-legacy-ui-bridge.js") < html.index("git-tools.js")
     assert html.index("git-tools-project-workflow.js") < html.index("git-tools.js")
 
     assert "global.GitToolsProjectWorkflow" in workflow
@@ -116,9 +116,6 @@ def test_git_tools_project_workflow_module_is_loaded_before_legacy_task_manager(
     assert "GitToolsProjectWorkflow" in project_shared
     assert "wizardDisplayActions(actions" in workflow
     assert "classifyWizardStep(step" in workflow
-    assert "const GIT_PROJECT_WIZARD_HIDDEN_ACTION_IDS" not in task_manager
-    assert "const GIT_PROJECT_EVIDENCE_STEP_IDS" not in task_manager
-    assert "const GIT_PROJECT_USER_ACTION_KINDS" not in task_manager
     assert "const GIT_PROJECT_WIZARD_HIDDEN_ACTION_IDS" not in legacy_bridge
     assert "const GIT_PROJECT_EVIDENCE_STEP_IDS" not in legacy_bridge
     assert "const GIT_PROJECT_USER_ACTION_KINDS" not in legacy_bridge

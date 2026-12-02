@@ -14,7 +14,7 @@ from main_computer.mcel_application_ir import validate_application_ir
 from main_computer.mcel_dsl_compiler import compile_dsl_application
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / 'mcel_apps/task-manager/application.js'
+APP = ROOT / 'tools/fixtures/mcel_task_manager_generated_p3/application.js'
 ICON_CORE = ROOT / 'main_computer/web/applications/scripts/mcel-semantic-icon-core.js'
 RESTART_REQUEST = 'operation:"restart",resultTo:operationResult'
 

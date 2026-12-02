@@ -21,7 +21,7 @@ from collections.abc import Mapping
 
 APP_ENV = {
     "slh": "MCEL_SIGNAL_SCHEDULER_SLH",
-    "semantic-task-manager": "MCEL_SIGNAL_SCHEDULER_TASK_MANAGER",
+    "task-manager": "MCEL_SIGNAL_SCHEDULER_TASK_MANAGER",
     "code-editor": "MCEL_SIGNAL_SCHEDULER_CODE_EDITOR",
 }
 KILL_SWITCH = "MCEL_SIGNAL_SCHEDULER_DISABLE"

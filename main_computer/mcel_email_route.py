@@ -45,7 +45,14 @@ def handle_email(handler):
             if not owner:
                 handler._send_json({'ok':False,'error':'EMAIL_REQUIRES_AUTHENTICATED_HTTPS_GATEWAY'},HTTPStatus.FORBIDDEN)
                 return
-            result=mcel_email_rfc.operation(handler.server.debug_root,payload,owner)
+            if action.startswith('rfc-cm03-'):
+                from main_computer import mcel_email_managed_servers as managed
+                try:
+                    result=managed.operation(handler.server.debug_root,payload,owner)
+                except Exception as exc:
+                    raise gofer_service.GoferError(managed.safe_error(exc)) from None
+            else:
+                result=mcel_email_rfc.operation(handler.server.debug_root,payload,owner)
         else:
             result=mcel_email_public_accounts.operation(handler.server.debug_root,payload)
         # Only routine, successful polls with no provider failure are quiet.

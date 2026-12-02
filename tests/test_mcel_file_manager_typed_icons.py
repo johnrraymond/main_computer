@@ -30,7 +30,7 @@ OPERATIONS = {
 def test_file_manager_uses_validated_typed_operations_with_original_execution_bindings():
     ir = compile_semantic_app("file-manager")
     intents = {i["id"].removeprefix("intent:"): i for i in ir["intents"]}
-    source = (ROOT / "tools/fixtures/mcel_semantic_other_apps/file-manager/application.js").read_text()
+    source = (ROOT / "mcel_apps/file-explorer/application.js").read_text()
     assert "action." not in source and "navigation." not in source and "resource." not in source
     for name, (binding, kind, target, method) in OPERATIONS.items():
         i = intents[name]
@@ -48,7 +48,7 @@ def test_file_manager_icons_match_oracle_in_real_chromium_and_do_not_change_exec
     from playwright.sync_api import sync_playwright
 
     expectations = ORACLE["applications"]["file-manager"]
-    assert expectations["source"] == "tools/fixtures/mcel_semantic_other_apps/file-manager/application.js"
+    assert expectations["source"] == "mcel_apps/file-explorer/application.js"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=shutil.which("chromium") or None)
         page = browser.new_page(viewport={"width": 1200, "height": 850})

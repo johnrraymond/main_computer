@@ -130,43 +130,76 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(error_event["partial_content_chars"], 5)
         self.assertEqual(error_event["partial_thinking_chars"], 3)
 
+    def _assert_watchdog_with_controlled_clock(self, *, thinking_only: bool) -> None:
+        # Windows monotonic clocks need not resolve a real 10 ms sleep.
+        # Advance only the provider's clock between actual stream events.
+        for elapsed, expected in ((0.5, "provider_stream_incomplete"),
+                                  (1.0, "provider_stream_incomplete"),
+                                  (2.0, "thinking_only_watchdog" if thinking_only else "content_stall_watchdog")):
+            with self.subTest(elapsed=elapsed, expected=expected):
+                clock = SimpleNamespace(now=100.0)
+                first = {"thinking": "x" * 1000} if thinking_only else {"content": "hello"}
+
+                class ControlledResponse(self.FakeStreamingResponse):
+                    def __iter__(self):
+                        yield json.dumps({"message": first}).encode("utf-8")
+                        clock.now += elapsed
+                        yield json.dumps({"message": {"thinking": "more"}}).encode("utf-8")
+
+                provider = OllamaProvider(
+                    model="gemma4",
+                    thinking_only_watchdog_s=1.0 if thinking_only else 0.0,
+                    content_stall_watchdog_s=0.0 if thinking_only else 1.0,
+                    stream_heartbeat_interval_s=0.0,
+                )
+                with patch("main_computer.providers.ollama.urlopen", return_value=ControlledResponse([])), \
+                     patch("main_computer.providers.ollama.time", SimpleNamespace(monotonic=lambda: clock.now)):
+                    with self.assertRaises(OllamaStreamTerminalError) as caught:
+                        provider.chat([ChatMessage("user", "hi")])
+
+                error = caught.exception
+                self.assertEqual(error.terminal_fault_type, expected)
+                self.assertEqual(error.partial_content_chars, 0 if thinking_only else 5)
+                self.assertEqual(error.partial_thinking_chars, 1004 if thinking_only else 4)
+                if expected == "thinking_only_watchdog":
+                    self.assertIn("produced 0 final content chars", error.terminal_fault_message)
+
     def test_ollama_provider_thinking_only_watchdog_is_terminal(self) -> None:
-        class SlowThinkingResponse(self.FakeStreamingResponse):
-            def __iter__(self):
-                yield json.dumps({"message": {"thinking": "x" * 1000}}).encode("utf-8")
-                time.sleep(0.01)
-                yield json.dumps({"message": {"thinking": "more"}}).encode("utf-8")
-
-        def fake_urlopen(request, timeout):
-            return SlowThinkingResponse([])
-
-        provider = OllamaProvider(model="gemma4", thinking_only_watchdog_s=0.001)
-
-        with patch("main_computer.providers.ollama.urlopen", fake_urlopen):
-            with self.assertRaises(OllamaStreamTerminalError) as caught:
-                provider.chat([ChatMessage("user", "hi")])
-
-        self.assertEqual(caught.exception.terminal_fault_type, "thinking_only_watchdog")
-        self.assertIn("produced 0 final content chars", caught.exception.terminal_fault_message)
+        self._assert_watchdog_with_controlled_clock(thinking_only=True)
 
     def test_ollama_provider_content_stall_watchdog_is_terminal(self) -> None:
-        class SlowStreamingResponse(self.FakeStreamingResponse):
-            def __iter__(self):
-                yield json.dumps({"message": {"content": "hello"}}).encode("utf-8")
-                time.sleep(0.01)
-                yield json.dumps({"message": {"thinking": "waiting"}}).encode("utf-8")
+        self._assert_watchdog_with_controlled_clock(thinking_only=False)
 
-        def fake_urlopen(request, timeout):
-            return SlowStreamingResponse([])
+    def test_ollama_diagnostic_byte_budget_survives_windows_newline_default(self) -> None:
+        # Reproduce Windows text-mode defaults even on Linux. Explicit LF
+        # must win over the simulated platform default in both log writers.
+        original_open = Path.open
 
-        provider = OllamaProvider(model="gemma4", content_stall_watchdog_s=0.001)
+        def windows_default_open(path, mode="r", *args, **kwargs):
+            if mode == "a" and kwargs.get("newline") is None:
+                kwargs["newline"] = "\r\n"
+            return original_open(path, mode, *args, **kwargs)
 
-        with patch("main_computer.providers.ollama.urlopen", fake_urlopen):
-            with self.assertRaises(OllamaStreamTerminalError) as caught:
-                provider.chat([ChatMessage("user", "hi")])
-
-        self.assertEqual(caught.exception.terminal_fault_type, "content_stall_watchdog")
-        self.assertEqual(caught.exception.partial_content_chars, 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = OllamaProvider(model="gemma4")
+            log = Path(tmp) / "diagnostic.log"
+            provider.diagnostic_log_file = str(log)
+            with patch.object(Path, "open", windows_default_open):
+                provider._diagnostic_model_io_log("ollama model test", "START-" + "x" * 10000 + "-END")
+            raw = log.read_bytes()
+            self.assertEqual(len(raw), 4096)
+            self.assertNotIn(b"\r", raw)
+            self.assertTrue(raw.endswith(b"\n"))
+            self.assertIn(b"START-", raw)
+            self.assertIn(b"-END", raw)
+            log.unlink()
+            with patch.object(Path, "open", windows_default_open):
+                provider._diagnostic_log("human test", body="START-" + "y" * 10000 + "-END")
+            raw = log.read_bytes()
+            self.assertEqual(len(raw), 4096)
+            self.assertNotIn(b"\r", raw)
+            self.assertIn(b"START-", raw)
+            self.assertIn(b"-END", raw)
 
     def test_ollama_provider_limits_model_io_diagnostic_records(self) -> None:
         long_prompt = "PROMPT-START-" + ("åß∂ƒ🙂" * 1800) + "-PROMPT-END"

@@ -8,7 +8,7 @@
  */
 (function(global){
   const allow=Object.freeze({
-    "semantic-file-manager":Object.freeze({
+    "file-explorer":Object.freeze({
       "intent:load-roots":["filesystem-read","roots","listRoots",[]],
       "intent:browse":["filesystem-read","list","listDirectory",["rootId"]],
       "intent:preview-entry":["filesystem-read","preview","readPreview",["rootId","relativePath"]],
@@ -23,7 +23,7 @@
       "intent:refresh-connections":["monitor","connections","observeConnections",["query"]],
       "intent:refresh-hardware":["monitor","hardware","observeHardware",["query"]]
     }),
-    "semantic-task-manager":Object.freeze({
+    "task-manager":Object.freeze({
       "intent:server-status":["monitor","server-status","readServerStatus",[]],
       "intent:refresh":["monitor","observe","observeProcesses",["query","limit","includeConnections"]],
       "intent:refresh-all":["monitor","all","observeAllProcesses",["query","limit","includeConnections"]],
@@ -107,7 +107,7 @@
     const consequential=new Set(["intent:terminate-process","intent:kill-process","intent:start-server",
       "intent:restart-server","intent:shutdown-server","intent:create-schedule","intent:delete-schedule","intent:run-schedule",
       "intent:run-aider","intent:archive-aider-context","intent:reset-aider-context","intent:load-aider-archive"]);
-    const expectedRisk=(["semantic-task-manager","semantic-task-manager-generated-p3","semantic-code-editor","code-editor"].includes(req.appId)) && consequential.has(req.intentId)?"consequential":
+    const expectedRisk=(["task-manager","semantic-task-manager-generated-p3","semantic-code-editor","code-editor"].includes(req.appId)) && consequential.has(req.intentId)?"consequential":
       ["semantic-code-editor","code-editor"].includes(req.appId) && ["intent:save-source","intent:apply-reviewed-change"].includes(req.intentId)?"source-write":"external-read";
     if(!plain(req) || req.risk!==expectedRisk)return false;
     const spec=allowedFor(req.appId)?.[req.intentId];
@@ -384,7 +384,7 @@
     function invalidateTaskEvidence(domain){
       taskEvidenceRuns.set(domain,{sequence:taskEvidenceRuns.get(domain)?.sequence});
     }
-    const taskReceipt=(outcome,message,requestId="")=>["semantic-task-manager","semantic-task-manager-generated-p3"].includes(appId)
+    const taskReceipt=(outcome,message,requestId="")=>["task-manager","semantic-task-manager-generated-p3"].includes(appId)
       ? {outcome,message:String(message),requestId:String(requestId)} : String(message);
 
     let monitorQuery="", monitoredLimit=100, monitorConnections=true;
@@ -663,14 +663,14 @@
           const publishProcesses=processRead?claimTaskEvidence("processes",settlement):null;
           const publishMonitor=claimTaskEvidence("monitor-options",settlement);
           let limit=100,includeConnections=needConnections;
-          if(["semantic-task-manager","semantic-task-manager-generated-p3"].includes(appId)){
+          if(["task-manager","semantic-task-manager-generated-p3"].includes(appId)){
             if(!/^(?:[5-9]|[1-9][0-9]|100)$/.test(a.limit) ||
                 !["true","false"].includes(a.includeConnections))err("monitor-options-invalid");
             limit=Number(a.limit);includeConnections=a.includeConnections==="true";
           }
           const payload=await post("/api/applications/task/overview",{query:a.query,limit,include_all:all||needConnections,include_connections:includeConnections});
           const commitMonitor=()=>publishMonitor(()=>{
-            if(["semantic-task-manager","semantic-task-manager-generated-p3"].includes(appId)){
+            if(["task-manager","semantic-task-manager-generated-p3"].includes(appId)){
               monitoredLimit=limit;monitorConnections=includeConnections;
             }
             if(a.query.trim() || processRead)monitorQuery=a.query;
@@ -750,7 +750,7 @@
           if(!a.instruction.trim() || a.instruction.length>2000)err("ai-instruction-required");
           const query=a.query.trim()||monitorQuery;
           const payload=await post("/api/applications/task/ai",{instruction:a.instruction,query,limit:monitoredLimit,
-            include_all:a.view==="all-processes",include_connections:["semantic-task-manager","semantic-task-manager-generated-p3"].includes(appId)?monitorConnections:(a.view==="connections" || a.view==="server-processes")});
+            include_all:a.view==="all-processes",include_connections:["task-manager","semantic-task-manager-generated-p3"].includes(appId)?monitorConnections:(a.view==="connections" || a.view==="server-processes")});
           if(typeof payload.content!=="string" || payload.content.length>100000)err("ai-response-invalid");
           return payload.content;
         }

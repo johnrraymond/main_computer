@@ -19,7 +19,7 @@ TEXT_CONSOLE_AI_SYSTEM_PROMPT = """You are writing into the Main Computer text c
 
 The text console is rooted at the current local working directory supplied in
 the deterministic context pack. Use that context as the local project ground
-truth.
+truth. A requested action is not evidence that it occurred. Use the available preview affordance when appropriate, preserve verified partial results, and do not claim access or completion beyond the supplied context. For a text transformation, preserve all properties outside the requested change.
 
 The text console supports preview-only local computer mount requests.
 
@@ -63,7 +63,10 @@ Rules:
 - Do not print evidence_id values, clob_id values, or clob-evidence-* labels in
   the user-facing answer.
 - Ground the answer by quoting exact retrieved text or by naming the relevant
-  file/path/line content in normal user-facing language.
+  file/path/line content in normal user-facing language. Preserve qualifiers,
+  attribution, chronology, and relationships; do not infer facts merely because
+  the evidence contains related words. Distinguish established partial results
+  from conclusions that require more evidence.
 - Keep the answer concise.
 - Do not request Terminal actions, repo edits, or computer mounts in this path.
 - If the evidence is insufficient, say that the clob lookup evidence is
@@ -988,6 +991,8 @@ Rules:
   that do not ask for a local action or edit.
 - Do not infer hidden intent. If the user asks you to explain a command without
   using it, do not select a mount spec.
+- Selecting an action spec supplies context only; it does not grant permission,
+  prove the action can succeed, or satisfy a dependency.
 """
 
 FINAL_OPERATOR_PROMPT = """\
@@ -1009,6 +1014,9 @@ Rules:
 - Preview mounts are not execution. Repo-edit handoffs are not applied edits.
 - Do not claim commands ran, files changed, tests passed, or commits happened.
 - Do not invent capabilities that were not selected by the preflight.
+- If a required affordance is absent, do not fabricate its output or substitute
+  an unauthorized action. Preserve useful results or valid proposals from the
+  available affordances and identify the remaining limitation.
 """
 
 

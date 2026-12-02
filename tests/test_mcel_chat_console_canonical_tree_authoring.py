@@ -17,7 +17,7 @@ from main_computer.mcel_chat_console_host import compile_chat_console, render_ch
 from main_computer.mcel_dsl_compiler import compile_dsl_application
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "tools/fixtures/mcel_semantic_chat_console/application.js"
+SOURCE = ROOT / "mcel_apps/chat-console/application.js"
 HTML = SOURCE.with_name("application.html")
 
 
@@ -204,7 +204,7 @@ def test_same_authored_tree_is_consumable_inside_calculator_style_500px_embed():
             {layout:'compact',activeApp:'calculator',showThreadRail:false,showCurrentThreadBar:false});
           const shell=host.querySelector('.chat-console-shell');
           if(!shell)return {status:'missing-shell',mounted:!!embedded};
-          const mounted=MainComputerMCELChatConsole.mountCanonical(host,{application:{appId:"semantic-chat-console"},layouts:[{layoutTree:tree}]});
+          const mounted=MainComputerMCELChatConsole.mountCanonical(host,{application:{appId:"chat-console"},layouts:[{layoutTree:tree}]});
           const rail=host.querySelector('.chat-thread-rail');
           const result={status:mounted.status,mounted:!!embedded,
             railHidden:!!rail?.hidden,

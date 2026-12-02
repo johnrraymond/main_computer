@@ -19,7 +19,8 @@ from urllib.parse import urlsplit
 from main_computer.stable_hub_worker_sessions import normalize_request_market_constraints
 from .authority import SLHError
 from .marketplace_auto import load_authorization, read_settings
-from .organization_wallet import HubCreditReader
+from .organization_wallet import (HubCreditReader, ACCOUNT_BINDING_FIELDS,
+                                  same_financial_binding, verify_hub_scope)
 from .storage import secure_private_state_file
 
 PATH = '/v1/marketplace/work/requests'
@@ -121,7 +122,7 @@ class PublicRequests:
 
     @staticmethod
     def _same_binding(row, binding):
-        return all(row[k] == binding[k] for k in ('hub_url','hub_id','cluster_id','chain_id','account_id'))
+        return same_financial_binding(row, binding, fields=ACCOUNT_BINDING_FIELDS)
 
     @staticmethod
     def _reader(binding):
@@ -129,31 +130,42 @@ class PublicRequests:
 
     def _owner_reader(self, binding, owner_id, owner_url):
         entry = self._reader(binding)
-        # A local fixture may advertise its production-shaped URL but bind an
-        # ephemeral loopback port. Same owner always uses the configured entry.
-        if owner_id == binding['hub_id'] and (entry.trust_mode != 'SYSTEM_TLS' or
-                owner_url.rstrip('/') == binding['hub_url'].rstrip('/')):
-            return entry
+        # The configured origin may be the actual execution owner (including
+        # an ephemeral lab listener). Verify its present identity, not stored
+        # wallet provenance, before routing a continuation there.
+        if entry.trust_mode != 'SYSTEM_TLS' or owner_url.rstrip('/') == binding['hub_url'].rstrip('/'):
+            identity = entry.request('GET', '/api/hub/v1/hub-identity')
+            if self._is_owner(identity, binding, owner_id):
+                return entry
+            raise SLHError('PUBLIC_CONTINUATION_PEER_NOT_TRUSTED', 502)
         # Cross-Hub routing is permitted only to a CA-trusted, verified peer
         # advertised by the already trusted entry Hub. Never forward credentials
         # to caller-controlled URLs or downgrade TLS.
-        if entry.trust_mode != 'SYSTEM_TLS':
-            raise SLHError('PUBLIC_CONTINUATION_PEER_NOT_TRUSTED', 502)
         parsed = urlsplit(owner_url)
         if parsed.scheme != 'https':
             raise SLHError('PUBLIC_CONTINUATION_PEER_NOT_TRUSTED', 502)
-        topology = entry.request('GET','/api/hub/v1/topology').get('topology') or {}
+        discovery = entry.request('GET','/api/hub/v1/topology')
+        topology = discovery.get('topology') or {}
+        if (discovery.get('ok') is not True or discovery.get('service') != 'main_computer.stable_hub'):
+            raise SLHError('PUBLIC_CONTINUATION_PEER_NOT_TRUSTED', 502)
         if topology.get('cluster_id') != binding['cluster_id'] or not any(
                 p.get('hub_id') == owner_id and owner_url in (p.get('hub_url'),p.get('public_url'))
                 for p in topology.get('hubs', []) if isinstance(p, dict)):
             raise SLHError('PUBLIC_CONTINUATION_PEER_NOT_TRUSTED', 502)
         peer = HubCreditReader(owner_url)
         identity = peer.request('GET','/api/hub/v1/hub-identity')
-        if (identity.get('service') != 'main_computer.stable_hub' or
-                identity.get('hub_id') != owner_id or identity.get('cluster_id') != binding['cluster_id'] or
-                str((identity.get('network') or {}).get('chain_id')) != binding['chain_id']):
+        if not self._is_owner(identity, binding, owner_id):
             raise SLHError('PUBLIC_CONTINUATION_PEER_NOT_TRUSTED', 502)
         return peer
+
+    @staticmethod
+    def _is_owner(identity, binding, owner_id):
+        try:
+            return (identity.get('ok') is True and identity.get('service') == 'main_computer.stable_hub'
+                    and verify_hub_scope({**identity, 'chain_id': (identity.get('network') or {}).get('chain_id')},
+                                         cluster_id=binding['cluster_id'], chain_id=binding['chain_id']) == owner_id)
+        except (SLHError, AttributeError, TypeError):
+            return False
 
     def submit(self, identity, body):
         device = self._device(identity)
@@ -219,10 +231,13 @@ class PublicRequests:
             owner = reply.get('execution_hub') or {}
             owner_id, owner_url = owner.get('hub_id'),owner.get('hub_url')
             if (reply.get('ok') is not True or reply.get('accepted') is not True or reply.get('request_id') != req
-                    or reply.get('cluster_id') != binding['cluster_id'] or reply.get('hub_id') != binding['hub_id']
                     or not isinstance(sid,str) or not REQUEST_ID.fullmatch(sid)
                     or not isinstance(token,str) or not 1 <= len(token) <= 4096 or not isinstance(owner_id,str) or not isinstance(owner_url,str)):
                 raise SLHError('INVALID_PUBLIC_HUB_RECEIPT',502)
+            try:
+                verify_hub_scope(reply, cluster_id=binding['cluster_id'], chain_id=binding['chain_id'], require_chain=False)
+            except SLHError as exc:
+                raise SLHError('INVALID_PUBLIC_HUB_RECEIPT', 502) from exc
             self._owner_reader(binding,owner_id,owner_url)
             with self._db() as db:
                 db.execute('UPDATE admissions SET session_id=?,owner_id=?,owner_url=?,continuation=? WHERE request_id=?',

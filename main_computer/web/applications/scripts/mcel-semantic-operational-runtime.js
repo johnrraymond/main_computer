@@ -1039,8 +1039,8 @@
       ?options.signalCandidateTestKinds.filter(kind=>experimentalKinds.includes(kind))
       :experimentalKinds;
     const integratedAllowed=!isolatedSignalTest && options.signalSchedulerIntegration===true &&
-      (ir.application.appId==="slh"||ir.application.appId==="semantic-task-manager"||
-       ir.application.appId==="semantic-file-manager"||
+      (ir.application.appId==="slh"||ir.application.appId==="task-manager"||
+       ir.application.appId==="file-explorer"||
        ir.application.appId==="code-editor"||
        (ir.application.appId==="calculator" &&
         global.__MCEL_CALCULATOR_SIGNAL_ACCEPTANCE__===true));

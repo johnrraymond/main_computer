@@ -145,14 +145,13 @@ vm.runInContext(fs.readFileSync({json.dumps(str(project_panel))}, "utf8"), conte
 
 def test_project_panel_module_load_order_and_static_boundary() -> None:
     html = (WEB_ROOT / "applications.html").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     project_panel = (SCRIPTS / "git-tools-project-panel.js").read_text(encoding="utf-8")
     git_tools = (SCRIPTS / "git-tools.js").read_text(encoding="utf-8")
 
     assert "<!-- @include applications/scripts/git-tools-project-panel.js -->" in html
     assert html.index("git-tools-status-api.js") < html.index("git-tools-project-panel.js")
     assert html.index("git-tools-server-panel.js") < html.index("git-tools-project-panel.js")
-    assert html.index("git-tools-project-panel.js") < html.index("task-manager.js")
     assert html.index("git-tools-project-panel.js") < html.index("git-tools.js")
 
     assert "global.GitToolsProjectPanel" in project_panel
@@ -164,11 +163,6 @@ def test_project_panel_module_load_order_and_static_boundary() -> None:
     assert "function renderGitProjectCommandBox(" in project_panel
     assert "async function runGitProjectAction(" in project_panel
 
-    assert "function loadGitProjects()" not in task_manager
-    assert "function renderGitProjectList(" not in task_manager
-    assert "async function handleGitProjectAction(" not in task_manager
-    assert "async function inspectSelectedGitProject(" not in task_manager
-    assert "async function runGitProjectAction(" not in task_manager
 
     assert "GitToolsProjectPanel" in git_tools
 

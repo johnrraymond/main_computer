@@ -3,6 +3,7 @@
 from playwright.sync_api import sync_playwright
 
 from tests.test_mcel_semantic_chrome_universal_material import _page
+from tests.test_mcel_tng_holographic_mouse import atlas
 from tools.mcel_patch14_7_capability_negotiation_frob import _chrome
 
 
@@ -30,17 +31,23 @@ def test_generic_aria_pressed_toggle_looks_depressed_and_hover_does_not_override
               return {status:applied.status,material:document.getElementById('latch').getAttribute('data-mcel-chrome-material')};
             }''')
             assert result == {'status': 'applied', 'material': 'raised-control'}, result
+            holograms = atlas()
             def paint(btn):
-                return btn.evaluate('''el=>{
+                # Compare the native actuator material, not the independent
+                # optical ornament. Strip only a known shipped atlas layer.
+                return btn.evaluate('''(el, holograms)=>{
                   const cs=getComputedStyle(el);
                   const wear=el.querySelector(':scope > [data-mcel-tng-wear-surface="button"]');
                   const glint=wear?.querySelector('[data-mcel-tng-wear-glint]');
-                  return {image:cs.backgroundImage,shadow:cs.boxShadow,
+                  let image=cs.backgroundImage;
+                  const first=holograms.find(url=>image.startsWith(`url("${url}"), `));
+                  if(first) image=image.slice(`url("${first}"), `.length);
+                  return {image,shadow:cs.boxShadow,
                     wearMask:wear?getComputedStyle(wear).maskImage:null,
                     wearOpacity:wear?getComputedStyle(wear).opacity:null,
                     glintMask:glint?getComputedStyle(glint).maskImage:null,
                     glintOpacity:glint?getComputedStyle(glint).opacity:null};
-                }''')
+                }''', holograms)
             latch=page.locator('#latch')
             momentary=page.locator('#momentary')
             ordinary=page.locator('#ordinary')

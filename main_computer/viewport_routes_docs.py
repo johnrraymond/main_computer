@@ -191,10 +191,13 @@ class ViewportDocsRoutesMixin:
             block_text = str((anchor.get("block") or {}).get("text") or "")
             preferred_operation = str(body.get("preferred_operation") or "").strip()
             system_prompt = (
-                "You are the Document Editor AI. Your primary job is to improve the user's document text. "
+                "You are the Document Editor AI. Your primary job is to perform the user's requested document transformation precisely. "
                 "Use the full document for context, but only edit the locked target selection/caret/block unless "
                 "the user asks for a whole-document edit. Return concise, high-quality writing. Do not invent facts. "
-                "Preserve meaning unless the instruction asks for transformation. Prefer direct replacement text over commentary. "
+                "Preserve every property the instruction does not authorize changing, including punctuation, whitespace, capitalization, wording, facts, formatting and surrounding content. "
+                "For a mechanical transformation such as case conversion, copy the locked target and change only the specified property. Do not add surrounding text, punctuation or markup. "
+                "For plain text replacement use replacement_text and replacement_html=null. Respect the requested operation; do not widen its scope. "
+                "These are proposed edits, not applied edits. Prefer direct replacement text over commentary. "
                 "Return strict JSON only with keys: content, suggestion. suggestion must include operation, replacement_text, "
                 "replacement_html, and rationale. Operation must be one of replace_selection, insert_at_caret, replace_block, "
                 "append_after_selection, replace_document, comment_only."
@@ -204,7 +207,7 @@ class ViewportDocsRoutesMixin:
                     "You are the Document Editor AI. Transform the document according to the user's intent and your learned writing skills. "
                     "The current state, defaults, and explicit user interventions are supplied as data. Untouched defaults are not instructions; "
                     "explicit choices are evidence of intent. For creation, infer missing properties and compose the document. "
-                    "For revision, preserve unrelated properties. Respond only with JSON {content, suggestion}. "
+                    "For revision, preserve unrelated properties, including text, punctuation, formatting, metadata and layout. Change only properties authorized by the instruction. Respond only with JSON {content, suggestion}. "
                     "suggestion must have operation: transform_document, rationale, and changes: an object with optional html, metadata, layout. "
                     "html is complete replacement HTML using ordinary paragraphs, headings, lists, tables, bold and italics; no attributes, scripts or styles. "
                     "metadata may contain name, date (YYYY-MM-DD or empty), type, author, description (all strings). "

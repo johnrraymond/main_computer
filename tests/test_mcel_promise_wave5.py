@@ -44,12 +44,14 @@ def test_file_explorer_cannot_implicitly_admit_delete():
     assert delete['authority']=='not-admitted' and delete['intent'] is None
     assert not any('delete' in c['sourceName'].lower() for c in ir['capabilities'])
 
-def test_candidate_is_explicitly_opt_in_and_original_is_preserved():
-    app=(ROOT/'main_computer/web/applications/scripts/file-explorer.js').read_text(encoding='utf-8')
-    bridge=(ROOT/'main_computer/web/applications/scripts/mcel-file-explorer-candidate-bridge.js').read_text(encoding='utf-8')
+def test_retired_candidate_remains_available_only_to_independent_proof():
+    app=(ROOT/'tools/fixtures/mcel_file_explorer_retired/scripts/file-explorer.js').read_text(encoding='utf-8')
+    bridge=(ROOT/'tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-candidate-bridge.js').read_text(encoding='utf-8')
     html=(ROOT/'main_computer/web/applications.html').read_text(encoding='utf-8')
     assert "mode === 'candidate'" in app
     assert 'McelFileExplorerCandidate.destroy()' in app
     assert "legacy.setAttribute('hidden','')" in bridge
     assert "s.legacy.removeAttribute('hidden')" in bridge
-    assert html.index('applications/scripts/file-explorer-semantic-adapter.js') < html.index('applications/scripts/mcel-file-explorer-candidate-bridge.js')
+    assert '@include applications/scripts/file-explorer-semantic-adapter.js' in html
+    assert '@include applications/scripts/mcel-file-explorer-candidate-bridge.js' not in html
+    assert '@include applications/scripts/mcel-file-explorer-candidate-ir.js' not in html

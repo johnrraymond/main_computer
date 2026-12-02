@@ -46,8 +46,8 @@ def test_missing_source_fails_closed(tmp_path:Path):
 def test_removing_dev_test_rest_denial_fails_closed(tmp_path:Path):
     source=Path(__file__).resolve().parents[1]
     needed=('main_computer/viewport_routes_energy.py',
-            'main_computer/web/applications/scripts/worker.js',
-            'main_computer/web/applications/apps/worker.html',
+            'main_computer/web/applications/scripts/mcel-marketplace-worker.js',
+            'mcel_apps/worker/application.js',
             'main_computer/viewport_route_dispatch.py',
             'main_computer/exp_fdb_hub.py',
             'main_computer/stable_hub.py',

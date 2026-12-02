@@ -18,6 +18,20 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
     },
+    "chat-console": {
+      "app": "chat-console",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
     "code-editor": {
       "app": "code-editor",
       "current_runtime_status": "scope-limited-semantic-runtime",
@@ -102,8 +116,36 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
     },
+    "task-manager": {
+      "app": "task-manager",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
     "terminal": {
       "app": "terminal",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
+    "wallet": {
+      "app": "wallet",
       "current_runtime_status": "scope-limited-semantic-runtime",
       "declared_form_primitive_count": 0,
       "mutation_intent_count": 0,
@@ -392,6 +434,43 @@
           "status": "draft"
         }
       ]
+    },
+    "chat-console": {
+      "adapter_status_counts": {},
+      "app": "chat-console",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Conversation threads and notebook cells",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "chat-console",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Compose, save and evaluate notebook cells and manage conversation threads.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-chat-console-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Chat Console",
+      "use_cases": []
     },
     "code-editor": {
       "adapter_status_counts": {},
@@ -1604,6 +1683,43 @@
       "title": "ONLYOFFICE",
       "use_cases": []
     },
+    "task-manager": {
+      "adapter_status_counts": {},
+      "app": "task-manager",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Observed process, service and schedule identities",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "task-manager",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe processes, connections and hardware and explicitly authorize bounded process, server and scheduling operations.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-task-manager-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Task Manager",
+      "use_cases": []
+    },
     "terminal": {
       "adapter_status_counts": {},
       "app": "terminal",
@@ -1639,6 +1755,43 @@
       },
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "Terminal",
+      "use_cases": []
+    },
+    "wallet": {
+      "adapter_status_counts": {},
+      "app": "wallet",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "WalletPortfolio",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "wallet",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe scoped native funds and Hub Compute Credits and explicitly authorize transfers across the registered networks.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 23,
+        "file": "pretty_docs/mcel-wallet-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Wallet",
       "use_cases": []
     },
     "website-builder": {
@@ -2192,6 +2345,43 @@
     },
     {
       "adapter_status_counts": {},
+      "app": "chat-console",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Conversation threads and notebook cells",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "chat-console",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Compose, save and evaluate notebook cells and manage conversation threads.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-chat-console-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Chat Console",
+      "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
       "app": "code-editor",
       "block_type_counts": {
         "mcel-acceptance": 2,
@@ -3403,6 +3593,43 @@
     },
     {
       "adapter_status_counts": {},
+      "app": "task-manager",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Observed process, service and schedule identities",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "task-manager",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe processes, connections and hardware and explicitly authorize bounded process, server and scheduling operations.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-task-manager-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Task Manager",
+      "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
       "app": "terminal",
       "block_type_counts": {
         "mcel-acceptance": 1,
@@ -3436,6 +3663,43 @@
       },
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "Terminal",
+      "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "wallet",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "WalletPortfolio",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "wallet",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe scoped native funds and Hub Compute Credits and explicitly authorize transfers across the registered networks.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 23,
+        "file": "pretty_docs/mcel-wallet-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Wallet",
       "use_cases": []
     },
     {
@@ -5340,31 +5604,37 @@
   "summary": {
     "app_contracts": [
       "calculator",
+      "chat-console",
       "code-editor",
       "document",
       "file-explorer",
       "git-tools",
       "mcel-lab",
       "onlyoffice",
+      "task-manager",
       "terminal",
+      "wallet",
       "website-builder",
       "worker"
     ],
     "app_counts": {
       "calculator": 48,
+      "chat-console": 1,
       "code-editor": 45,
       "document": 1,
       "file-explorer": 44,
       "git-tools": 51,
       "mcel-lab": 38,
       "onlyoffice": 1,
+      "task-manager": 1,
       "terminal": 1,
+      "wallet": 1,
       "website-builder": 54,
       "worker": 1
     },
     "block_type_counts": {
-      "mcel-acceptance": 23,
-      "mcel-app": 10,
+      "mcel-acceptance": 26,
+      "mcel-app": 13,
       "mcel-finding": 18,
       "mcel-form-primitive": 40,
       "mcel-grammar": 18,
@@ -5380,11 +5650,11 @@
     "error_count": 0,
     "pretty_docs_root": "pretty_docs",
     "registry_version": "mcel-requirements-registry-v1",
-    "repo_root": "/tmp/mca07",
+    "repo_root": "/tmp/mca13",
     "strict_schema_ready": false,
-    "total_blocks": 313,
+    "total_blocks": 319,
     "valid": true,
-    "warning_count": 20
+    "warning_count": 35
   },
   "truth_gate": "requirements describe the contract; adapters and tests prove implementation",
   "valid": true

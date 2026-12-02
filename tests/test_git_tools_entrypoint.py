@@ -158,11 +158,10 @@ def test_git_tools_entrypoint_owns_only_git_startup_boundary() -> None:
     assert html.index("git-tools-legacy-ui-bridge.js") < html.index("git-tools.js")
     assert html.index("git-tools-server-panel.js") < html.index("git-tools-project-panel.js")
     assert html.index("git-tools-project-panel.js") < html.index("git-tools-patch-inventory.js")
-    assert html.index("git-tools-patch-inventory.js") < html.index("task-manager.js")
-    assert html.index("git-tools-project-panel.js") < html.index("git-tools.js")
     assert html.index("git-tools-patch-inventory.js") < html.index("git-tools.js")
+    assert html.index("git-tools-project-panel.js") < html.index("git-tools.js")
     assert html.index("git-tools-server-panel.js") < html.index("git-tools.js")
-    assert html.index("task-manager.js") < html.index("git-tools.js")
+    assert "applications/scripts/task-manager.js" not in html
     assert html.index("git-tools.js") < html.index("boot.js")
 
     assert "global.GitToolsEntrypoint" in git_tools

@@ -17,11 +17,11 @@ def _run_project_workbench_on_real_files() -> dict:
     files = [
         SCRIPTS / "git-tools-project-workflow.js",
         SCRIPTS / "git-tools-file-basket.js",
-        SCRIPTS / "task-manager.js",
-        SCRIPTS / "file-explorer.js",
+        ROOT / "mcel_apps/task-manager/application.js",
+        ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/file-explorer.js",
         SCRIPTS / "website-builder.js",
         SCRIPTS / "chat-console.js",
-        SCRIPTS / "worker.js",
+        SCRIPTS / "mcel-marketplace-worker.js",
     ]
     node_script = f"""
 const fs = require("fs");

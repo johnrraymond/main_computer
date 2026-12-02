@@ -16,6 +16,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs
 from urllib.parse import urlsplit
 import imaplib
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -26,9 +27,8 @@ import time
 from main_computer import gofer_service as g, mcel_email_rfc as r
 from main_computer.auth_bootstrap import _private_folder, _replace_private, _load_json
 from tools.mcel_email_gofer_functional import (Results, NativeUI, native, core, attachments, attachment_fixtures, verify_attachment_parts, observe_delivery, outgoing_snapshot, outgoing_observer, safe_error)
-from tools.mcel_email_full_functional_acceptance import require, gofer_witness, restart_cli
+from tools.mcel_email_full_functional_acceptance import Blocked, require, gofer_witness, restart_cli, message_matches
 from tools.mcel_email_gofer_flags_acceptance import restart_gofer
-from tools.mcel_email_gofer_folders_acceptance import wait_local, visible_source_absent
 from tools.mcel_functional_auth import ORIGIN, new_context
 from tools.mcel_phase2b_browser import launch_semantic_browser
 
@@ -36,7 +36,7 @@ class Report(Results):
     def __init__(self, root, suite, tag=None):
         self.run_id=tag or secrets.token_hex(12)
         self.path=root/'runtime'/'reports'/'mcel_email_rfc_functional'/self.run_id/'report.json'
-        self.data={'schema':'mcel.email.rfc-functional.v1','run_id':self.run_id,'suite':suite,'status':'RUNNING','checks':{},'mutations':{},'manual_sync':False,'manual_prefetch':False,'scope':'RFC SMTP/IMAP only; no Atomic interoperability','coverage_limits':{'managed-deploy-native-ui-live':'NOT_CERTIFIED','external-password-replacement-enrolled-account':'NOT_CERTIFIED','network-interruption-recovery':'NOT_CERTIFIED','invalid-tls-gofer-rejection':'NOT_CERTIFIED','authority-withdrawal-live':'NOT_CERTIFIED'}}
+        self.data={'schema':'mcel.email.rfc-functional.v1','run_id':self.run_id,'suite':suite,'status':'RUNNING','checks':{},'mutations':{},'manual_sync':False,'manual_prefetch':False,'scope':'RFC SMTP/IMAP only; no Atomic interoperability','coverage_limits':{'managed-deploy-native-ui-live':'NOT_CERTIFIED','external-password-replacement-enrolled-account':'NOT_CERTIFIED','network-interruption-recovery':'NOT_CERTIFIED','invalid-tls-gofer-rejection':'NOT_CERTIFIED','authority-withdrawal-live':'NOT_CERTIFIED','rfc-cli-restart-persistence':'NOT_REQUESTED','rfc-gofer-restart-persistence':'NOT_REQUESTED','rfc-folder-provider-and-local':'NOT_CERTIFIED','move-delete-native-mcel':'NOT_CERTIFIED','read-unread-flag-independent-witness':'NOT_CERTIFIED','attachment-roundtrip':'NOT_CERTIFIED'}}
         self.save()
 
 class Journal:
@@ -144,17 +144,20 @@ def eventually(fn,timeout,code):
         except (OSError,imaplib.IMAP4.error,smtplib.SMTPException):pass
         require(time.monotonic()<deadline,code); time.sleep(3)
 
-def certificate(folder,host):
+def certificate(folder,host,fixture_ip=None):
     from cryptography import x509
     from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
-    import ipaddress
     now=datetime.now(timezone.utc); ca=rsa.generate_private_key(public_exponent=65537,key_size=2048); key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
     issuer=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'MC RFC disposable '+host)])
     base=lambda subject,pub: x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(pub).serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(days=2)).not_valid_after(now+timedelta(days=2))
-    cacert=base(issuer,ca.public_key()).add_extension(x509.BasicConstraints(ca=True,path_length=0),True).add_extension(x509.NameConstraints(permitted_subtrees=[x509.DNSName(host),x509.DNSName('localhost'),x509.IPAddress(ipaddress.ip_network('127.0.0.1/32'))],excluded_subtrees=None),True).sign(ca,hashes.SHA256())
-    cert=base(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,host)]),key.public_key()).add_extension(x509.SubjectAlternativeName([x509.DNSName(host),x509.DNSName('localhost'),x509.IPAddress(ipaddress.ip_address('127.0.0.1'))]),False).add_extension(x509.BasicConstraints(ca=False,path_length=None),True).add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),False).sign(ca,hashes.SHA256())
+    names=[x509.DNSName(host),x509.DNSName('localhost'),x509.IPAddress(ipaddress.ip_address('127.0.0.1'))]
+    constraints=[x509.DNSName(host),x509.DNSName('localhost'),x509.IPAddress(ipaddress.ip_network('127.0.0.1/32'))]
+    if fixture_ip is not None:
+        addr=private_bridge_ip(fixture_ip);names.append(x509.IPAddress(addr));constraints.append(x509.IPAddress(ipaddress.ip_network(str(addr)+'/32')))
+    cacert=base(issuer,ca.public_key()).add_extension(x509.BasicConstraints(ca=True,path_length=0),True).add_extension(x509.NameConstraints(permitted_subtrees=constraints,excluded_subtrees=None),True).sign(ca,hashes.SHA256())
+    cert=base(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,host)]),key.public_key()).add_extension(x509.SubjectAlternativeName(names),False).add_extension(x509.BasicConstraints(ca=False,path_length=None),True).add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),False).sign(ca,hashes.SHA256())
     pem=serialization.Encoding.PEM
     _replace_private(folder/'ca.crt',cacert.public_bytes(pem)); _replace_private(folder/'cert.pem',cert.public_bytes(pem)+cacert.public_bytes(pem)); _replace_private(folder/'key.pem',key.private_bytes(pem,serialization.PrivateFormat.TraditionalOpenSSL,serialization.NoEncryption()))
 
@@ -249,24 +252,88 @@ def verify_security_redirect(code,headers):
 def run_owned_private_host(j):
     tag=j.data['tag'];host=j.data['host']
     require(j.data['suite']=='docker' and re.fullmatch('[a-f0-9]{24}',tag) and host=='mail.rfc-'+tag+'.test' and j.data['marker']=='mc-rfc-'+tag,'RFC_GOFER_PRIVATE_TARGET_NOT_RUN_OWNED')
+    if j.data.get('transport')=='existing-bridge-v1':
+        require(j.data.get('fixture_id') and j.data.get('bridge_id') and j.data.get('gofer_id'),'RFC_GOFER_PRIVATE_FIXTURE_NOT_BOUND')
+        return str(private_bridge_ip(j.data.get('fixture_ip')))
     return host
 
 
-def approve_private_targets(c,j):
+def private_write_evidence(code,headers):
+    # Never log the Location value, response body, CSRF token or query values.
+    loc=urlsplit(headers.get('Location',''))
+    q=parse_qs(loc.query)
+    local=not loc.scheme and not loc.netloc
+    return {'http':code,'location_kind':('absent' if not headers.get('Location') else
+            'external' if not local else 'security' if loc.path==_SECURITY else
+            'authentication' if loc.path.startswith(('/auth/','/login')) else 'other'),
+            'notice': 'mail_notice' in q,'error': 'mail_error' in q,
+            'verification': bool(set(q)&{'verify','step_up','step-up','reauth'})}
+
+
+def approve_private_targets(c,j,report=None,*,resume=False):
     host=run_owned_private_host(j)
-    require(not j.data.get('private_grants'),'RFC_GOFER_PRIVATE_APPROVAL_ALREADY_ATTEMPTED')
-    for protocol,port in (('imap',993),('smtp',465),('smtp',587)):
-        before=private_removals(security_forms(c))
-        require(not any(matches_private_target(row,host,protocol,port) for row in before.values()),'RFC_GOFER_PRIVATE_TARGET_ALREADY_PRESENT')
-        grants=list(j.data.get('private_grants',[]));grant={'protocol':protocol,'port':port,'before':sorted(before)};grants.append(grant);j.set(private_grants=grants)
-        code,headers,_=c.call(_PRIVATE,'POST',form={'protocol':protocol,'host':host,'port':port,'acknowledge':'yes'})
-        verify_security_redirect(code,headers)
+    targets=(('imap',993),('smtp',465),('smtp',587))
+    grants=list(j.data.get('private_grants',[]))
+    require(not grants or resume,'RFC_GOFER_PRIVATE_APPROVAL_ALREADY_ATTEMPTED')
+    require(len(grants)<=len(targets),'RFC_GOFER_PRIVATE_APPROVAL_JOURNAL_INVALID')
+    for idx,(protocol,port) in enumerate(targets):
+        current=private_removals(security_forms(c))
+        if idx<len(grants):
+            grant=grants[idx]
+            require((grant.get('protocol'),grant.get('port'))==(protocol,port),'RFC_GOFER_PRIVATE_APPROVAL_JOURNAL_INVALID')
+            baseline=set(grant['before'])
+            require(baseline<=set(current),'RFC_GOFER_PRIVATE_BASELINE_CHANGED')
+            matches=[k for k in set(current)-baseline if matches_private_target(current[k],host,protocol,port)]
+            if grant.get('action'):
+                require(matches==[grant['action']],'RFC_GOFER_PRIVATE_APPROVAL_TARGET_UNVERIFIED')
+                continue
+            # Only the last journal entry can be unfinished. An ambiguous
+            # response may have committed: independently reconcile before retry.
+            require(idx==len(grants)-1,'RFC_GOFER_PRIVATE_APPROVAL_JOURNAL_INVALID')
+            if len(matches)==1 and set(current)==baseline|set(matches):
+                grant['action']=matches[0];j.set(private_grants=grants)
+                continue
+            require(not matches and set(current)==baseline and not grant.get('acknowledged'),'RFC_GOFER_PRIVATE_APPROVAL_NOT_INDEPENDENTLY_OBSERVED')
+            require(grant.get('retryable') is True,'RFC_GOFER_PRIVATE_SECURITY_WRITE_UNVERIFIED')
+            grant['retryable']=False;j.set(private_grants=grants)
+        else:
+            require(not any(matches_private_target(row,host,protocol,port) for row in current.values()),'RFC_GOFER_PRIVATE_TARGET_ALREADY_PRESENT')
+            grant={'protocol':protocol,'port':port,'before':sorted(current)}
+            grants.append(grant);j.set(private_grants=grants)
+        # Explicit full-page form submission, matching the redirect contract.
+        code,headers,_=c.call(_PRIVATE,'POST',form={'protocol':protocol,'host':host,'port':port,'acknowledge':'yes'},page=_SECURITY)
+        evidence=dict(private_write_evidence(code,headers),protocol=protocol,port=port,attempt=2 if resume else 1)
+        print('MCEL_EMAIL_RFC_PRIVATE_WRITE '+json.dumps(evidence,sort_keys=True),flush=True)
+        if report is not None:
+            report.data.setdefault('gofer_private_target_writes',[]).append(evidence);report.save()
+        try:
+            verify_security_redirect(code,headers)
+        except Exception:
+            # A single renewed session may retry only after checking that the
+            # original write did not commit. Never retry rate limits, foreign
+            # redirects, unexpected server failures, or malformed requests.
+            grant['retryable']=not resume and code in (200,302,303,401,403) and evidence['location_kind'] in ('absent','security','authentication')
+            j.set(private_grants=grants)
+            raise
         grant['acknowledged']=True;j.set(private_grants=grants)
-        after=private_removals(security_forms(c));new=set(after)-set(before)
-        require(set(before)<=set(after) and len(new)==1,'RFC_GOFER_PRIVATE_APPROVAL_NOT_INDEPENDENTLY_OBSERVED')
+        after=private_removals(security_forms(c));new=set(after)-set(current)
+        require(set(current)<=set(after) and len(new)==1,'RFC_GOFER_PRIVATE_APPROVAL_NOT_INDEPENDENTLY_OBSERVED')
         key=next(iter(new))
         require(matches_private_target(after[key],host,protocol,port),'RFC_GOFER_PRIVATE_APPROVAL_TARGET_UNVERIFIED')
         grant['action']=key;j.set(private_grants=grants)
+
+
+def approve_private_targets_fresh(root,j,report):
+    try:
+        with g.fresh_private_target_admin(root) as admin:
+            approve_private_targets(admin,j,report)
+    except Exception as exc:
+        grants=j.data.get('private_grants',[])
+        if safe_error(exc)!='RFC_GOFER_PRIVATE_SECURITY_WRITE_UNVERIFIED' or not grants or not grants[-1].get('retryable'):
+            raise
+        print('MCEL_EMAIL_RFC_PRIVATE_WRITE_RECONCILE fresh-session',flush=True)
+        with g.fresh_private_target_admin(root) as admin:
+            approve_private_targets(admin,j,report,resume=True)
 
 
 def revoke_private_targets(c,j):
@@ -288,69 +355,115 @@ def revoke_private_targets(c,j):
         if key in current:
             row=current[key]
             c.forms.forms[row['action']]=row['fields']
-            code,headers,_=c.call(row['action'],'POST',form=row['fields'])
+            code,headers,_=c.call(row['action'],'POST',form=row['fields'],page=_SECURITY)
             verify_security_redirect(code,headers)
             remaining=private_removals(security_forms(c))
             require(set(remaining)==set(current)-{key},'RFC_GOFER_PRIVATE_REVOCATION_NOT_VERIFIED')
         grants.pop();j.set(private_grants=grants)
 
 
+def private_bridge_ip(value):
+    require(isinstance(value,str),'RFC_BRIDGE_IP_INVALID')
+    try: addr=ipaddress.IPv4Address(value)
+    except (TypeError,ValueError):raise r.RFCError('RFC_BRIDGE_IP_INVALID') from None
+    require(any(addr in ipaddress.IPv4Network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')),'RFC_BRIDGE_IP_NOT_PRIVATE')
+    return addr
+
+
+def network_membership(obj):
+    rows=obj.get('NetworkSettings',{}).get('Networks') or {}
+    return {name:net.get('NetworkID') for name,net in rows.items()}
+
+
+def isolated_fixture_compose(spec):
+    # Gofer remains on its original network. Compose owns only the fixture;
+    # even a failed or interrupted compose down cannot delete the built-in bridge.
+    svc=spec['services']['mailserver'];svc.pop('networks',None);svc['network_mode']='bridge'
+    return spec
+
+
 class Local:
     def __init__(self,j,record):self.j,self.record=j,record;self.marker=j.data['marker'];self.file=j.path.parent/'compose.json';self.cname=g.container_name(record)
     def command(self,*args): return g.docker('compose','-p',self.marker,'-f',str(self.file),*args,timeout=300)
+    def gofer_bridge(self):
+        obj=g.inspect(self.record,require_running=True);nets=network_membership(obj)
+        require(set(nets)=={'bridge'} and bool(nets['bridge']),'RFC_GOFER_EXPECTED_STABLE_BRIDGE_REQUIRED')
+        return obj,nets['bridge']
+    def fixture_endpoint(self):
+        ids=self.command('ps','-q','mailserver').splitlines();require(len(ids)==1,'RFC_FIXTURE_CONTAINER_AMBIGUOUS')
+        obj=json.loads(g.docker('container','inspect',ids[0]))[0]
+        require(obj.get('State',{}).get('Running') and obj.get('Config',{}).get('Labels',{}).get(r.LABEL)==self.marker,'RFC_FIXTURE_CONTAINER_NOT_RUN_OWNED')
+        require(network_membership(obj)=={'bridge':self.j.data['bridge_id']},'RFC_FIXTURE_BRIDGE_MISMATCH')
+        ip=str(private_bridge_ip(obj['NetworkSettings']['Networks']['bridge']['IPAddress']))
+        return obj['Id'],ip
+    def verify_binding(self):
+        obj,bridge=self.gofer_bridge()
+        require(obj['Id']==self.j.data.get('gofer_id') and bridge==self.j.data.get('bridge_id'),'RFC_GOFER_BRIDGE_CHANGED')
+        require(self.fixture_endpoint()==(self.j.data.get('fixture_id'),self.j.data.get('fixture_ip')),'RFC_FIXTURE_ENDPOINT_CHANGED')
+        require(obj['NetworkSettings']['Networks']['bridge']['IPAddress']!=self.j.data['fixture_ip'],'RFC_FIXTURE_ENDPOINT_IS_GOFER')
     def setup(self,target,email,pw):
+        obj,bridge=self.gofer_bridge()
+        self.j.set(transport='existing-bridge-v1',gofer_id=obj['Id'],bridge_id=bridge)
         folder=_private_folder(self.j.path.parent/'tls');certificate(folder,target.host)
-        _replace_private(self.file,json.dumps(r.compose(target,self.marker,local=True,cert_dir=folder,initial_email=email,initial_hash=r.password_hash(pw))).encode())
+        spec=isolated_fixture_compose(r.compose(target,self.marker,local=True,cert_dir=folder,initial_email=email,initial_hash=r.password_hash(pw)))
+        _replace_private(self.file,json.dumps(spec).encode())
         self.j.set(local_attempted=True);self.command('up','-d')
-        self.j.set(gofer_id=g.inspect(self.record,require_running=True)['Id'])
-        self.j.set(network_attempted=True);g.docker('network','connect',self.marker+'_default',self.cname)
+        fid,ip=self.fixture_endpoint();self.j.set(fixture_id=fid,fixture_ip=ip)
+        # DMS obtains a dynamic bridge address. Reissue only the disposable
+        # certificate for that exact IP before any Gofer approval or enrollment.
+        certificate(folder,target.host,ip)
+        self.command('restart','mailserver')
+        self.verify_binding()
         self.j.set(ca_attempted=True);g.docker('cp',str(folder/'ca.crt'),self.cname+':/usr/local/share/ca-certificates/'+self.marker+'.crt')
         g.docker('exec','-u','0',self.cname,'update-ca-certificates')
         restart_gofer(self.j.path_root,self.record,120)
+        self.verify_binding()
         ports={p:int(self.command('port','mailserver',str(p)).strip().rsplit(':',1)[1]) for p in (465,587,993)}
         return Witness('127.0.0.1','127.0.0.1',ports[993],{'tls':ports[465],'starttls':ports[587]},ssl.create_default_context(cafile=str(folder/'ca.crt')))
     def admin(self,target):return r.MailAdmin(target,lambda args:self.command('exec','-T','mailserver',*args))
     def cleanup(self):
-        errors=[]
+        # Fail closed, retaining the stack and journal until dependent Gofer
+        # accounts, security records, CA and legacy network references are gone.
         if self.j.data.get('private_grants'):
-            try:
-                require(g.inspect(self.record,require_running=True)['Id']==self.j.data.get('gofer_id'),'RFC_CLEANUP_GOFER_CONTAINER_CHANGED')
-                with g.fresh_private_target_admin(self.j.path_root) as admin_client:
-                    revoke_private_targets(admin_client,self.j)
-                print('MCEL_EMAIL_RFC_PRIVATE_CLEANUP PASS',flush=True)
-            except Exception as exc:
-                errors.append(safe_error(exc))
-                print('MCEL_EMAIL_RFC_PRIVATE_CLEANUP FAIL '+safe_error(exc),flush=True)
-        if self.j.data.get('ca_attempted'):
-            try:
-                require(g.inspect(self.record,require_running=True)['Id']==self.j.data.get('gofer_id'),'RFC_CLEANUP_GOFER_CONTAINER_CHANGED')
-                cert='/usr/local/share/ca-certificates/'+self.marker+'.crt'
-                g.docker('exec','-u','0',self.cname,'rm','-f',cert)
-                g.docker('exec','-u','0',self.cname,'test','!','-e',cert)
-                g.docker('exec','-u','0',self.cname,'update-ca-certificates')
-                restart_gofer(self.j.path_root,self.record,120);self.j.set(ca_attempted=False)
-            except Exception as exc:errors.append(safe_error(exc))
+            require(g.inspect(self.record,require_running=True)['Id']==self.j.data.get('gofer_id'),'RFC_CLEANUP_GOFER_CONTAINER_CHANGED')
+            with g.fresh_private_target_admin(self.j.path_root) as admin_client:
+                revoke_private_targets(admin_client,self.j)
+            print('MCEL_EMAIL_RFC_PRIVATE_CLEANUP PASS',flush=True)
         if self.j.data.get('network_attempted'):
-            try:
-                nets=g.docker('network','ls','--filter','name=^'+self.marker+'_default$','--format','{{.Name}}').splitlines()
-                if self.marker+'_default' in nets:
-                    info=json.loads(g.docker('network','inspect',self.marker+'_default'))[0]
-                    require(info.get('Labels',{}).get(r.LABEL)==self.marker,'RFC_CLEANUP_NETWORK_OWNERSHIP_UNVERIFIED')
-                    if any(x.get('Name')==self.cname for x in (info.get('Containers') or {}).values()):g.docker('network','disconnect',self.marker+'_default',self.cname)
-                self.j.set(network_attempted=False)
-            except Exception as exc:errors.append(safe_error(exc))
+            # Backward-compatible recovery of pre-RFC12 journals. Inspect the
+            # container itself, not only the network list (stale associations
+            # survive removal of the Docker network object).
+            name=self.marker+'_default';obj=g.inspect(self.record)
+            require(obj and obj['Id']==self.j.data.get('gofer_id'),'RFC_CLEANUP_GOFER_CONTAINER_CHANGED')
+            if name in network_membership(obj):
+                nets=g.docker('network','ls','--filter','name=^'+name+'$','--format','{{.Name}}').splitlines()
+                if name in nets:
+                    info=json.loads(g.docker('network','inspect',name))[0]
+                    require(info.get('Labels',{}).get(r.LABEL)==self.marker and info['Id']==network_membership(obj)[name],'RFC_CLEANUP_NETWORK_OWNERSHIP_UNVERIFIED')
+                g.docker('network','disconnect','--force',name,self.cname)
+            require(name not in network_membership(g.inspect(self.record)),'RFC_CLEANUP_NETWORK_STILL_ATTACHED')
+            self.j.set(network_attempted=False)
+        if self.j.data.get('ca_attempted'):
+            require(g.inspect(self.record,require_running=True)['Id']==self.j.data.get('gofer_id'),'RFC_CLEANUP_GOFER_CONTAINER_CHANGED')
+            cert='/usr/local/share/ca-certificates/'+self.marker+'.crt'
+            g.docker('exec','-u','0',self.cname,'rm','-f',cert)
+            g.docker('exec','-u','0',self.cname,'test','!','-e',cert)
+            g.docker('exec','-u','0',self.cname,'update-ca-certificates')
+            restart_gofer(self.j.path_root,self.record,120);self.j.set(ca_attempted=False)
         if self.j.data.get('local_attempted'):
-            try:
-                self.command('down','--volumes','--remove-orphans')
-                for args in [('ps','-aq'),('volume','ls','-q'),('network','ls','-q')]:
-                    for label in (self.marker,self.marker+'-bootstrap'):
-                        require(not g.docker(*args,'--filter','label='+r.LABEL+'='+label).strip(),'RFC_LOCAL_RESOURCE_REMAINS')
-                self.j.set(local_attempted=False)
-            except Exception as exc:errors.append(safe_error(exc))
-        # Keep the exact compose spec for interrupted cleanup recovery.
+            obj=g.inspect(self.record,require_running=True)
+            require(self.marker+'_default' not in network_membership(obj),'RFC_CLEANUP_NETWORK_STILL_ATTACHED')
+            if self.j.data.get('transport')=='existing-bridge-v1':
+                require(network_membership(obj)=={'bridge':self.j.data.get('bridge_id')},'RFC_GOFER_BRIDGE_CHANGED')
+            self.command('down','--volumes','--remove-orphans')
+            for args in [('ps','-aq'),('volume','ls','-q'),('network','ls','-q')]:
+                for label in (self.marker,self.marker+'-bootstrap'):
+                    require(not g.docker(*args,'--filter','label='+r.LABEL+'='+label).strip(),'RFC_LOCAL_RESOURCE_REMAINS')
+            after=g.inspect(self.record,require_running=True)
+            require(after['Id']==obj['Id'] and network_membership(after)==network_membership(obj),'RFC_CLEANUP_GOFER_NETWORK_CHANGED')
+            self.j.set(local_attempted=False)
         if not self.j.data.get('local_attempted'):
             for file in (self.file,*(self.j.path.parent/'tls'/x for x in ('ca.crt','cert.pem','key.pem'))): file.unlink(missing_ok=True)
-        require(not errors,'RFC_LOCAL_CLEANUP_INCOMPLETE')
 
 class Remote:
     def __init__(self,j,token): self.j=j;d=j.data;self.c=r.Coolify(d['url'],token,d['server']);self.marker=d['marker']
@@ -376,6 +489,13 @@ class Remote:
                     if self.c.terminal(['docker',*args,'--filter','label='+r.LABEL+'='+marker]).strip():return False
             return True
         eventually(absent,180,'RFC_REMOTE_RESOURCES_REMAIN');self.j.set(remote_attempted=False)
+
+def enrollment_payload(target,email,pw,j):
+    payload=target.enrollment(email,pw)
+    if j.data.get('transport')=='existing-bridge-v1':
+        host=run_owned_private_host(j);payload.update(imap_host=host,smtp_host=host)
+    return payload
+
 
 def client(root):
     path,record=g.state(root);return g.authenticated(root,record,path)
@@ -448,6 +568,32 @@ def enrollment_preflight_diagnostic(root,payload):
         return {'error':safe_error(exc)}
 
 
+def wait_enrollment_projection(ui,email,aid,timeout=90,*,evidence=None):
+    """Wait for the native status observer AND visible navigation to converge.
+
+    Enrollment receipts settle before the post-enrollment inventory refresh.
+    Do not treat a pre-enrollment snapshot as a failed account creation, and
+    never substitute the backend inventory for the browser's own witness.
+    """
+    deadline=time.monotonic()+timeout
+    facts=evidence if evidence is not None else {}
+    nav=ui.nav('account:'+aid)
+    while True:
+        matches=[key for key,value in (ui.inventory or {}).items()
+                 if value.casefold()==email.casefold()]
+        facts.update(ui_exact_match_count=len(matches),
+                     ui_expected_id_observed=aid in matches,
+                     ui_expected_nav_visible=nav.is_visible())
+        require(len(matches)<=1,'RFC_NATIVE_ACCOUNT_PROJECTION_AMBIGUOUS')
+        require(not matches or matches[0]==aid,'RFC_NATIVE_ACCOUNT_PROJECTION_ID_MISMATCH')
+        if facts['ui_expected_id_observed'] and facts['ui_expected_nav_visible']:
+            return aid
+        remaining=deadline-time.monotonic()
+        require(remaining>0,'RFC_NATIVE_ACCOUNT_PROJECTION_TIMEOUT')
+        # Playwright must pump browser response callbacks during the wait.
+        ui.page.wait_for_timeout(min(250,max(1,int(remaining*1000))))
+
+
 def enroll(browser,root,j,payload,report=None):
     email=payload['email'];before=client(root).sending_accounts();require(not any(x['email'].casefold()==email.casefold() for x in before.values()),'RFC_ACCOUNT_ALREADY_ENROLLED')
     j.data['enrollment_attempts'].append(email);j.save()
@@ -496,7 +642,20 @@ def enroll(browser,root,j,payload,report=None):
             ui.page.remove_listener('request',observe_request);ui.page.remove_listener('response',observe)
         def enrolled():
             rows=client(root).sending_accounts();matches=[aid for aid,x in rows.items() if x['email']==email and aid not in before];require(len(matches)<=1,'RFC_ENROLLMENT_AMBIGUOUS');return matches[0] if matches else None
-        aid=eventually(enrolled,90,'RFC_NATIVE_ENROLLMENT_NOT_OBSERVED');require(ui.account_id(email)==aid,'RFC_NATIVE_ACCOUNT_NOT_PROJECTED');return aid,email,{}
+        facts={'smtp_mode':payload['smtp_tls_mode'],'backend_account_observed':False,'projection':'pending'}
+        try:
+            aid=eventually(enrolled,90,'RFC_NATIVE_ENROLLMENT_NOT_OBSERVED')
+            facts['backend_account_observed']=True
+            wait_enrollment_projection(ui,email,aid,evidence=facts)
+            facts['projection']='verified'
+            return aid,email,{}
+        except Exception as exc:
+            facts.update(projection='failed',error=safe_error(exc))
+            raise
+        finally:
+            if report is not None:
+                report.data.setdefault('enrollment_projection',[]).append(facts);report.save()
+            print('MCEL_EMAIL_RFC_ENROLLMENT_PROJECTION '+json.dumps(facts,sort_keys=True),flush=True)
     finally:ctx.close()
 
 def independent(w,email,pw,tag,subject,role,sender,recipient,timeout,attachments_expected=False):
@@ -507,7 +666,161 @@ def independent(w,email,pw,tag,subject,role,sender,recipient,timeout,attachments
         return hits[0] if hits else None
     return eventually(check,timeout,'RFC_PROVIDER_MESSAGE_NOT_OBSERVED')
 
-def folder_flags(report,browser,c,pair,w,pws,timeout):
+def record_forward_delivery_on_failure(report,w,pws,sender,recipient):
+    """Independent read-only witness before fixture cleanup, even when local
+    hydration failed. Do not change the original failure or expose message data."""
+    if report.data['mutations'].get('forward')!='UI_ACKNOWLEDGED': return
+    tag=report.run_id;subject='MCEL functional '+tag;body='MCEL disposable '+tag+' forward'
+    record_exact_delivery_witness(report,w,pws,sender,recipient,subject,body,'forward_delivery_failure_witness','MCEL_EMAIL_RFC_FORWARD_WITNESS')
+
+def record_live_update_delivery_witness(report,w,pws,sender,recipient):
+    # Even an unacknowledged attempted send may already have committed.
+    # Only inspect the exact disposable message, never resend it.
+    if 'live-update' not in report.data['mutations']: return
+    tag=report.run_id
+    record_exact_delivery_witness(report,w,pws,sender,recipient,'MCEL live update '+tag,'MCEL disposable '+tag+' update','live_update_delivery_witness','MCEL_EMAIL_RFC_LIVE_UPDATE_WITNESS')
+
+def record_exact_delivery_witness(report,w,pws,sender,recipient,subject,body,field,prefix):
+    tag=report.run_id
+    facts={'status':'UNAVAILABLE','scope':'independent recipient IMAP BODY.PEEK'}
+    try:
+        hits=[x for x in w.matches(recipient,pws[recipient],tag,subject=subject) if x[0]=='inbox']
+        facts['exact_subject_count']=len(hits)
+        matches=[x for x in hits if message_matches({'subject':str(x[3].get('Subject','')),'from':str(x[3].get('From','')),'to':str(x[3].get('To','')),'body':g.body_text(x[3])},sender,recipient,subject,body)]
+        facts['exact_envelope_body_count']=len(matches)
+        facts['status']='VERIFIED' if len(hits)==len(matches)==1 else ('ABSENT' if not hits else 'AMBIGUOUS_OR_MISMATCH')
+    except Exception as exc:
+        facts['error']=safe_error(exc)
+    report.data[field]=facts;report.save()
+    print(prefix+' '+json.dumps(facts,sort_keys=True),flush=True)
+
+def folder_snapshot_ids(request, result, account, source, tag, subject, old_id):
+    """Complete scoped response proving absence, not an optimistic empty UI.
+
+    A normal autonomous reload may be unfiltered. Only accept that alternative
+    if the entire folder is represented, not merely its first page.
+    """
+    if (request.get('account') != account or request.get('folder') != source
+            or request.get('query') not in (tag, '') or request.get('offset', 0) != 0):
+        return None
+    rows=result.get('messages')
+    if (not isinstance(rows,list) or result.get('truncated') is not False
+            or result.get('total') != len(rows) or result.get('available') != len(rows)):
+        return None
+    if any(not isinstance(x,dict) or str(x.get('account'))!=account
+           or not x.get('id') or x.get('unavailable') or not isinstance(x.get('subject'),str)
+           or str(x['id'])==str(old_id) or x['subject']==subject for x in rows):
+        return None
+    ids=[str(x['id']) for x in rows]
+    if len(set(ids))!=len(ids):return None
+    # The run tag may also match other legitimate run-owned messages.
+    # The exact ID and exact subject checks above prove fixture absence.
+    return ids
+
+
+def record_folder_ui(report,lane,facts):
+    report.data.setdefault('folder_ui_observations',{})[lane]=facts;report.save()
+    print('MCEL_EMAIL_RFC_FOLDER_UI '+json.dumps({'stage':lane,**facts},sort_keys=True),flush=True)
+
+
+def observe_folder_ui(report,lane,ui,account,source,subject,tag,old_id,after,timeout=90):
+    """Witness the autonomous response and rendered source without navigation,
+    Search, sync, prefetch, or another mutation. Record sanitized failure facts.
+    """
+    key='folder:'+json.dumps([account,source],separators=(',',':'))
+    deadline=time.monotonic()+timeout
+    facts={'scope':'autonomous source projection','completed_scoped_snapshots':0,
+           'complete_absence_snapshot':False,'browser':{}}
+    try:
+        while True:
+            snapshots=[(q,r) for q,r in ui.completed_searches
+                       if q.get('account')==account and q.get('folder')==source]
+            facts['completed_scoped_snapshots']=len(snapshots)
+            facts['queries']={'fixture':sum(q.get('query')==tag for q,_ in snapshots),
+                              'unfiltered':sum(q.get('query')=='' for q,_ in snapshots),
+                              'other':sum(q.get('query') not in (tag,'') for q,_ in snapshots)}
+            # Only the newest completed scoped snapshot may witness the UI.
+            # Never select an earlier empty result after a newer stale result.
+            ids=None
+            if snapshots:
+                q,r=snapshots[-1];ids=folder_snapshot_ids(q,r,account,source,tag,subject,old_id)
+                facts['latest_snapshot']={'total':r.get('total'),'available':r.get('available'),
+                    'truncated':r.get('truncated'),'rows':len(r.get('messages',[])),
+                    'fixture_present':any(str(x.get('id'))==str(old_id) or x.get('subject')==subject for x in r.get('messages',[]))}
+            facts['complete_absence_snapshot']=ids is not None
+            facts['browser']=ui.frame.evaluate('''([account,folder,oldId,subject,ids,after])=>{
+                const a=window.__mcelEmail.app,rows=a.readState('state:messages');
+                const holder=document.querySelector('[data-collection="surface-node:email.message-list"]');
+                const keys=holder?[...holder.querySelectorAll('[data-record-key]')].map(x=>x.getAttribute('data-record-key')):[];
+                const rowIds=Array.isArray(rows)?rows.map(x=>String(x.id)):null;
+                const refresh=a.receipts().filter(x=>x.sequence>after&&x.intentId==='intent:refresh');
+                return {visible_document:!document.hidden,mail_view:a.readState('state:mail-view')==='mail',
+                    expected_account:a.readState('state:selected-account')===account,
+                    expected_folder:a.readState('state:selected-folder')===folder,
+                    list_visible:!!holder?.getClientRects().length&&(holder?.checkVisibility?.()??true),
+                    list_box:holder?{width:Math.round(holder.getBoundingClientRect().width),height:Math.round(holder.getBoundingClientRect().height),display:getComputedStyle(holder).display,visibility:getComputedStyle(holder).visibility,hidden_ancestor:!!holder.closest('[hidden]')}:null,
+                    state_fixture_present:Array.isArray(rows)?rows.some(x=>String(x.id)===oldId||x.subject===subject):null,
+                    dom_fixture_present:keys.includes(oldId),state_rows:rowIds?.length??null,dom_rows:keys.length,
+                    refresh_receipts:refresh.length,completed_refresh_receipts:refresh.filter(x=>x.disposition==='completed').length,
+                    state_matches_snapshot:ids!==null&&JSON.stringify(rowIds)===JSON.stringify(ids),
+                    dom_matches_snapshot:ids!==null&&JSON.stringify(keys)===JSON.stringify(ids)};
+            }''',["account:"+account,key,str(old_id),subject,ids,after])
+            b=facts['browser']
+            if (ids is not None and all(b.get(k) is True for k in ('visible_document','mail_view','expected_account','expected_folder','list_visible','state_matches_snapshot','dom_matches_snapshot'))
+                    and b.get('state_fixture_present') is False and b.get('dom_fixture_present') is False
+                    and b.get('completed_refresh_receipts',0)>0):
+                facts['status']='VERIFIED';return
+            require(time.monotonic()<deadline,'FOLDER_AUTONOMOUS_UI_REFRESH_NOT_OBSERVED')
+            ui.page.wait_for_timeout(250)
+    except Exception as exc:
+        facts['status']='UNVERIFIED';facts['error']=safe_error(exc);raise
+    finally:
+        record_folder_ui(report,lane,facts)
+
+
+def rfc_local_membership(c,account,ae,be,subject,body,tag,mid,expected,source):
+    from tools.mcel_email_gofer_functional import local_observation
+    # local_observation examines all matching cached originals, and rejects a
+    # content mismatch or duplicate exact subject. A different message with
+    # the same campaign tag is not the fixture. An uncached candidate cannot
+    # prove absence, so wait for autonomous hydration rather than fetching it.
+    if source:
+        obs=local_observation(c,account,source,ae,be,subject,body,tag)
+        if obs['uncached'] or obs['match']:return None
+    obs=local_observation(c,account,expected or 'all',ae,be,subject,body,tag)
+    if expected is None:
+        return True if not obs['uncached'] and not obs['match'] else None
+    if obs['match']:
+        require(obs['match'][1]==mid,'FOLDER_LOCAL_MESSAGE_ID_CHANGED')
+        return obs['match'][0]
+    return None
+
+
+def wait_local(c,*args,timeout):
+    deadline=time.monotonic()+timeout
+    while True:
+        result=rfc_local_membership(c,*args)
+        if result:return result
+        require(time.monotonic()<deadline,'LOCAL_FOLDER_MEMBERSHIP_NOT_OBSERVED')
+        time.sleep(min(2,max(0,deadline-time.monotonic())))
+
+
+def observe_membership_with_recovery(report,lane,c,args,timeout,root):
+    # Never replay a mutation. Reconnect at most once, and only on a read
+    # transport exception using the existing identity-checked recovery gate.
+    deadline=time.monotonic()+timeout
+    try:return c,wait_local(c,*args,timeout=timeout)
+    except OSError:
+        if root is None:raise
+        recovery=recover_gofer(root)
+        report.data.setdefault('folder_read_recovery',{})[lane]=recovery;report.save()
+        c=client(root)
+        require(time.monotonic()<deadline,'LOCAL_FOLDER_MEMBERSHIP_NOT_OBSERVED')
+        return c,wait_local(c,*args,timeout=max(0,deadline-time.monotonic()))
+
+
+def folder_flags(report,browser,c,pair,w,pws,timeout,*,root=None):
+    from playwright.sync_api import Error as BrowserError
     (a,ae,_),(b,be,_)=pair;tag=report.run_id;subject='MCEL RFC folder '+tag;body='MCEL disposable '+tag+' folders'
     with report.stage('rfc-folder-fixture-send'):
         baseline=outgoing_snapshot(c,a)
@@ -515,31 +828,102 @@ def folder_flags(report,browser,c,pair,w,pws,timeout):
     lid,mid=observe_delivery(report,'rfc-folder-fixture-receive',c,b,'inbox',ae,be,subject,body,tag,timeout,outgoing=outgoing_observer(report,'folder-fixture',c,a,subject,baseline))
     def rolecheck(role,seen=None):
         def witness():
-            rows=[x for x in w.matches(be,pws[be],tag,subject=subject) if x[0]!='all']
-            if role is None:return not rows
+            hits=w.matches(be,pws[be],tag,subject=subject)
+            if role is None:return not hits
+            rows=[x for x in hits if x[0]!='all']
             return len(rows)==1 and rows[0][0]==role and str(rows[0][3].get('Message-ID','')).strip('<>')==mid and (seen is None or rows[0][4]==seen)
         eventually(witness,timeout,'RFC_PROVIDER_FOLDER_OR_FLAG_NOT_OBSERVED')
     with report.stage('rfc-independent-read-unread'):
         rolecheck('inbox',False)
         with native(browser,pair) as ui:
-            ui.find(b,'inbox',ae,be,subject,body,tag,timeout);rolecheck('inbox',True)
+            row=ui.find(b,'inbox',ae,be,subject,body,tag,timeout);require(row and str(row['id'])==str(lid),'RFC_WRONG_LOCAL_MESSAGE');rolecheck('inbox',True)
             form=ui.form('flag');form.locator('[name=kind]').select_option('read');ui.act('flag',form.locator('button[type=submit]').click);rolecheck('inbox',False)
-    for step,(source,dest,role,intent) in enumerate([('inbox','spam','junk','move-message'),('spam','inbox','inbox','move-message'),('inbox','trash','trash','trash-message'),('trash','inbox','inbox','restore-message'),('inbox','trash','trash','trash-message'),('trash',None,None,'permanent-delete')]):
-        with report.stage('rfc-folder-'+str(step)+'-'+source+'-'+str(dest)):
-            with native(browser,pair) as ui:
-                row=ui.find(b,source,ae,be,subject,body,tag,timeout);require(str(row['id'])==str(lid),'RFC_WRONG_LOCAL_MESSAGE');ui.completed_searches=[]
+    report.data['coverage_limits']['read-unread-flag-independent-witness']='PASS_TESTED_FIXTURE';report.save()
+    operations=[('inbox','spam','junk','move-message'),('spam','inbox','inbox','move-message'),('inbox','trash','trash','trash-message'),('trash','inbox','inbox','restore-message'),('inbox','trash','trash','trash-message'),('trash',None,None,'permanent-delete')]
+    for step,(source,dest,role,intent) in enumerate(operations):
+        lane='rfc-folder-'+str(step)+'-'+source+'-'+str(dest)
+        # One mutation attempt only. If UI admission fails, don't guess its
+        # result or repeat the operation. Cleanup still runs on failure.
+        with native(browser,pair) as ui:
+            with report.stage(lane+'-submission'):
+                row=ui.find(b,source,ae,be,subject,body,tag,timeout);require(row and str(row['id'])==str(lid),'RFC_WRONG_LOCAL_MESSAGE')
                 if intent=='move-message':
                     form=ui.form(intent);form.locator('[name=target]').select_option(dest);click=form.locator('button[type=submit]').click
                 elif intent=='permanent-delete':
                     form=ui.form(intent);form.locator('[name=confirmation]').fill('DELETE');click=form.locator('button[type=submit]').click
                 else:click=ui.frame.locator('button[data-intent="intent:'+intent+'"]:visible').click
-                ui.act(intent,click,confirm=intent=='permanent-delete');visible_source_absent(ui,b,source,subject,tag,lid)
-            lid=wait_local(c,b,ae,be,subject,body,tag,mid,dest,source,timeout=timeout);rolecheck(role)
+                ui.page.bring_to_front();after=ui.sequence();ui.completed_searches=[];ui.search_jobs.clear()
+                report.attempt(lane);ui.act(intent,click,confirm=intent=='permanent-delete');report.confirmed(lane)
+            old_id=lid
+            with report.stage(lane+'-independent-provider'):
+                rolecheck(role)
+            with report.stage(lane+'-local-membership'):
+                c,lid=observe_membership_with_recovery(report,lane,c,(b,ae,be,subject,body,tag,mid,dest,source),timeout,root)
+            try:
+                with report.stage(lane+'-autonomous-ui'):
+                    observe_folder_ui(report,lane,ui,b,source,subject,tag,old_id,after)
+            except (Blocked,BrowserError) as exc:
+                if isinstance(exc,Blocked) and str(exc)!='FOLDER_AUTONOMOUS_UI_REFRESH_NOT_OBSERVED':raise
+                # Keep the failed stage. Only local + remote verification can
+                # authorize moving to the next operation on this identity.
+                pass
+    with report.stage('rfc-folder-final-deletion-and-sender-copy'):
+        from tools.mcel_email_gofer_functional import local_observation
+        rolecheck(None)
+        require(local_observation(c,a,'sent',ae,be,subject,body,tag)['match'],'RFC_FOLDER_SENDER_COPY_MISSING')
+        with native(browser,pair) as ui:
+            require(ui.search(b,'trash',subject,tag)==[],'RFC_DELETED_MESSAGE_RENDERED_IN_TRASH')
+    # Keep transport and UI coverage distinct. A UI failure is never a PASS.
+    report.data['coverage_limits']['rfc-folder-provider-and-local']='PASS_TESTED_FIXTURE'
+    report.data['coverage_limits']['move-delete-native-mcel']=('PASS_TESTED_FIXTURE' if all(report.data['checks']['rfc-folder-'+str(i)+'-'+src+'-'+str(dst)+'-autonomous-ui']['status']=='PASS' for i,(src,dst,_,_) in enumerate(operations)) else 'INCOMPLETE_UI_PROJECTION');report.save()
+
+
+def persistence_checks(args,root,report,browser,record,pair,emails):
+    """Authorization is not a request to interrupt the user's workspace."""
+    from tools.mcel_email_gofer_functional import local_observation
+    def witness():
+        with native(browser,pair):pass
+        tag=report.run_id
+        require(local_observation(client(root),pair[1][0],'inbox',emails[0],emails[1],'MCEL attachment '+tag,'MCEL disposable attachment '+tag,tag)['match'],'RFC_PERSISTENCE_ATTACHMENT_MISSING')
+    with report.stage('rfc-fresh-browser-persistence'):
+        witness()
+    for name,requested,authorized,operation in (
+        ('cli',args.test_cli_restart_persistence,args.authorize_cli_restart,lambda:restart_cli(root,args.timeout)),
+        ('gofer',args.test_gofer_restart_persistence,args.authorize_gofer_restart,lambda:restart_gofer(root,record,args.timeout)),
+    ):
+        key='rfc-'+name+'-restart-persistence'
+        if not requested: continue
+        require(authorized,'RFC_RESTART_NOT_AUTHORIZED')
+        with report.stage(key):
+            operation();witness()
+        report.data['coverage_limits'][key]='PASS_TESTED_FIXTURE';report.save()
+
+
+def recover_gofer(root):
+    # Detect a partial patch installation before any fixture mutation. Do not
+    # silently skip the authorized recovery or restart through a fallback.
+    recovery = getattr(g, 'recover_published_endpoint', None)
+    require(callable(recovery), 'RFC_GOFER_RECOVERY_PATCH_REQUIRED')
+    return recovery(root)
+
+
+def preflight(root,report):
+    with report.stage('rfc-preflight-installed-cutover'):
+        require(g.local_store_mode(root),'RFC_INSTALLED_GOFER_CUTOVER_REQUIRED')
+    with report.stage('rfc-preflight-published-endpoint'):
+        report.data['gofer_preflight_recovery']=recover_gofer(root);report.save()
+    with report.stage('rfc-preflight-container-health'):
+        _,record=g.state(root);gofer_witness(root)
+    with report.stage('rfc-preflight-owner-session'):
+        c=client(root)
+    return record,c
 
 
 def run(args,root,report):
-    path,record=g.state(root);gofer_witness(root);require(g.local_store_mode(root),'RFC_INSTALLED_GOFER_CUTOVER_REQUIRED')
-    c=client(root);tag=report.run_id;marker='mc-rfc-'+tag;token=None;adapter=None;w=None;pws={};j=None
+    if getattr(args,'only_folders',False):
+        report.data['scope']='RFC SMTP/IMAP folder and flag phase only; no Atomic interoperability';report.save()
+    record,c=preflight(root,report)
+    tag=report.run_id;marker='mc-rfc-'+tag;token=None;adapter=None;w=None;pws={};j=None
     try:
         if args.suite=='yahoo':
             emails=[input('Dedicated Yahoo test mailbox '+x+': ').strip().lower() for x in ('A','B')]
@@ -577,14 +961,14 @@ def run(args,root,report):
             with report.stage('rfc-gofer-private-target-approval'):
                 # Host witness is not a Gofer policy witness. Exercise the
                 # same native security workflow used by the earlier bakeoff.
-                require(g.inspect(record,require_running=True)['Id']==j.data.get('gofer_id') and j.data.get('network_attempted') and j.data.get('ca_attempted'),'RFC_GOFER_PRIVATE_FIXTURE_NOT_BOUND')
-                probe_payloads=[r.Target(domain,host,smtp_port=port,smtp_mode=mode).enrollment(email,pws[email]) for email,port,mode in zip(emails,(465,587),('tls','starttls'))]
+                require(j.data.get('ca_attempted'),'RFC_GOFER_PRIVATE_FIXTURE_NOT_BOUND');adapter.verify_binding()
+                probe_payloads=[enrollment_payload(r.Target(domain,host,smtp_port=port,smtp_mode=mode),email,pws[email],j) for email,port,mode in zip(emails,(465,587),('tls','starttls'))]
                 before=[enrollment_preflight_diagnostic(root,payload) for payload in probe_payloads]
                 report.data['gofer_private_target_preflight_before']=before;report.save()
                 if not all(x.get('verdict')=='ok' for x in before):
                     require(all(x.get('http')==200 and x.get('verdict') in ('ok','failed') for x in before),'RFC_GOFER_NATIVE_TEST_UNAVAILABLE')
-                    with g.fresh_private_target_admin(root) as admin_client:
-                        approve_private_targets(admin_client,j)
+                    approve_private_targets_fresh(root,j,report)
+                adapter.verify_binding()
                 after=[enrollment_preflight_diagnostic(root,payload) for payload in probe_payloads]
                 report.data['gofer_private_target_preflight_after']=after;report.save()
                 print('MCEL_EMAIL_RFC_PRIVATE_TARGET '+json.dumps({'before':before,'after':after},sort_keys=True),flush=True)
@@ -596,20 +980,28 @@ def run(args,root,report):
                 with report.stage('rfc-native-enrollment-two-smtp-modes'):
                     pair=[]
                     for idx,email in enumerate(emails[:2]):
+                        if args.suite=='docker':adapter.verify_binding()
                         mode=('tls','starttls')[idx];port=(465,587)[idx]
                         if args.suite=='yahoo':payload=dict(action='enroll',provider='other',email=email,password=pws[email],username=email,imap_host=w.ih,imap_port=993,imap_tls_mode='tls',smtp_host=w.sh,smtp_port=port,smtp_tls_mode=mode)
-                        else:payload=r.Target(domain,host,smtp_port=port,smtp_mode=mode).enrollment(email,pws[email])
+                        else:payload=enrollment_payload(r.Target(domain,host,smtp_port=port,smtp_mode=mode),email,pws[email],j)
                         pair.append(enroll(browser,root,j,payload,report))
-                c=client(root);core(report,browser,c,pair,args.timeout,90);attachments(report,browser,c,pair,args.timeout)
-                with report.stage('rfc-independent-delivery-and-attachment-witnesses'):
-                    for subject,sender,recipient in [('MCEL functional '+tag,emails[0],emails[1]),('Re: MCEL functional '+tag,emails[1],emails[0]),('MCEL attachment '+tag,emails[0],emails[1])]:
-                        independent(w,recipient,pws[recipient],tag,subject,'inbox',sender,recipient,args.timeout,subject.startswith('MCEL attachment'))
-                folder_flags(report,browser,c,pair,w,pws,args.timeout)
-                with report.stage('rfc-cli-gofer-restart-persistence'):
-                    restart_cli(root,args.timeout);restart_gofer(root,record,args.timeout)
-                    with native(browser,pair):pass
-                    from tools.mcel_email_gofer_functional import local_observation
-                    require(local_observation(client(root),pair[1][0],'inbox',emails[0],emails[1],'MCEL attachment '+tag,'MCEL disposable attachment '+tag,tag)['match'],'RFC_RESTART_ATTACHMENT_MISSING')
+                c=client(root)
+                if getattr(args,'only_folders',False):
+                    folder_flags(report,browser,c,pair,w,pws,args.timeout,root=root)
+                else:
+                    try:
+                        core(report,browser,c,pair,args.timeout,90,continue_after_live_update_failure=True)
+                    except Exception:
+                        record_forward_delivery_on_failure(report,w,pws,emails[0],emails[1])
+                        raise
+                    finally:
+                        record_live_update_delivery_witness(report,w,pws,emails[0],emails[1])
+                    attachments(report,browser,c,pair,args.timeout)
+                    with report.stage('rfc-independent-delivery-and-attachment-witnesses'):
+                        for subject,sender,recipient in [('MCEL functional '+tag,emails[0],emails[1]),('Re: MCEL functional '+tag,emails[1],emails[0]),('MCEL attachment '+tag,emails[0],emails[1])]:
+                            independent(w,recipient,pws[recipient],tag,subject,'inbox',sender,recipient,args.timeout,subject.startswith('MCEL attachment'))
+                    folder_flags(report,browser,c,pair,w,pws,args.timeout,root=root)
+                    persistence_checks(args,root,report,browser,record,pair,emails)
             finally:browser.close()
     except BaseException as exc:report.check('campaign','FAIL',error=safe_error(exc))
     finally:
@@ -620,10 +1012,13 @@ def run(args,root,report):
 def cleanup(root,report,j,adapter,w,pws):
     ok=True
     try:
-        with report.stage('cleanup-gofer-enrollments'):remove_accounts(root,j)
+        with report.stage('cleanup-gofer-enrollments'):
+            report.data['gofer_cleanup_recovery']=recover_gofer(root);report.save()
+            remove_accounts(root,j)
     except BaseException:ok=False
     try:
         with report.stage('cleanup-provider-resources'):
+            require(ok,'RFC_PROVIDER_CLEANUP_DEFERRED_GOFER_ENROLLMENTS_UNVERIFIED')
             if j.data['suite']=='yahoo':
                 for email in j.data['emails']:w.cleanup(email,pws[email],j.data['tag'],j.data['emails'])
             elif adapter:adapter.cleanup()
@@ -632,8 +1027,11 @@ def cleanup(root,report,j,adapter,w,pws):
     j.set(cleanup_verified=ok)
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--suite',choices=('docker','coolify','yahoo'),default='docker');p.add_argument('--authorize-disposable-writes',action='store_true');p.add_argument('--authorize-cli-restart',action='store_true');p.add_argument('--authorize-gofer-restart',action='store_true');p.add_argument('--cleanup');p.add_argument('--timeout',type=int,default=300);a=p.parse_args(argv)
-    if not (a.authorize_disposable_writes and a.authorize_cli_restart and a.authorize_gofer_restart):p.error('explicit disposable writes and CLI/Gofer restart authorization required')
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--suite',choices=('docker','coolify','yahoo'),default='docker');p.add_argument('--authorize-disposable-writes',action='store_true');p.add_argument('--authorize-cli-restart',action='store_true');p.add_argument('--authorize-gofer-restart',action='store_true');p.add_argument('--test-cli-restart-persistence',action='store_true',help='Explicitly request a disruptive Main Computer restart test');p.add_argument('--test-gofer-restart-persistence',action='store_true',help='Explicitly request a deliberate Gofer restart test');p.add_argument('--only-folders',action='store_true',help='Provision/enroll fresh identities and run only the RFC flag/folder phase');p.add_argument('--cleanup');p.add_argument('--timeout',type=int,default=300);a=p.parse_args(argv)
+    if not (a.authorize_disposable_writes and a.authorize_gofer_restart):p.error('explicit disposable writes and Gofer restart authorization required for fixture setup, cleanup and bounded recovery')
+    if a.test_cli_restart_persistence and not a.authorize_cli_restart:p.error('CLI restart test requires explicit CLI restart authorization')
+    if a.cleanup and (a.test_cli_restart_persistence or a.test_gofer_restart_persistence or a.only_folders):p.error('cleanup does not execute functional tests')
+    if a.only_folders and (a.test_cli_restart_persistence or a.test_gofer_restart_persistence):p.error('folder-only phase does not execute restart persistence tests')
     root=Path.cwd().resolve()
     with g._auth_lock(_private_folder(g.private_state(root).parent/'functional-acceptance-lock')/'lock'):
         if a.cleanup:

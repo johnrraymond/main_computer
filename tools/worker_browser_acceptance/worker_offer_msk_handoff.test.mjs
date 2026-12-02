@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
 
-const source=readFileSync(new URL('../../main_computer/web/applications/scripts/worker.js',import.meta.url),'utf8')
+const source=readFileSync(new URL('../../main_computer/web/applications/scripts/mcel-marketplace-worker.js',import.meta.url),'utf8')
 const functionBody=source.split('    function buildWorkerNetworkRegistrationPayload(',2)[1]
   ?.split('    function workerNetworkRegistrationReadyForSelected(',1)[0]
 assert.ok(functionBody,'the production Worker registration payload builder must exist')

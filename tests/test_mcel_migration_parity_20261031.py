@@ -60,7 +60,7 @@ console.log('PASS document-tabs');
 
 
 def test_file_hierarchy_uses_scoped_adapter_and_never_mutates() -> None:
-    bridge = (SCRIPTS / "mcel-file-explorer-candidate-bridge.js").read_text(encoding="utf-8")
+    bridge = (ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-candidate-bridge.js").read_text(encoding="utf-8")
     assert "renderHierarchy" in bridge
     assert 'setAttribute("role","tree")' in bridge
     assert 'setAttribute("aria-expanded"' in bridge
@@ -72,16 +72,13 @@ def test_file_hierarchy_uses_scoped_adapter_and_never_mutates() -> None:
 
 def test_task_manager_reuses_host_guarded_operations_and_existing_auto_refresh() -> None:
     bridge = (SCRIPTS / "mcel-task-manager-notebook-bridge.js").read_text(encoding="utf-8")
-    task = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
-    host = (SCRIPTS / "task-manager-operations.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
+    assert not (SCRIPTS / "task-manager-operations.js").exists()
     assert "installOperationsPanel" in bridge
     assert "global.runTaskAction(action" in bridge
     assert 'observed.has(pid)' in bridge
     assert 'global.confirm(message)' in bridge
     assert '"auto-refresh": root.querySelector("#task-auto-refresh")' in bridge
-    assert 'taskAutoRefresh.addEventListener("change", scheduleTaskManagerAutoRefresh)' in task
-    assert 'window.setInterval(() =>' in host
-    assert '}, 5000);' in host
     for name in ("server_start", "server_shutdown", "server_restart", "terminate_pid", "kill_pid"):
         assert name in bridge
 

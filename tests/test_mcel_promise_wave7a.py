@@ -28,7 +28,7 @@ def test_candidate_is_explicit_and_app_neutral():
     assert 'data-mcel-planner="task-aware"' in CSS.read_text()
     assert 'file-explorer-candidate' not in js and 'task-manager-notebook' not in js
     task=(ROOT/'main_computer/web/applications/scripts/mcel-task-manager-notebook-bridge.js').read_text()
-    file=(ROOT/'main_computer/web/applications/scripts/mcel-file-explorer-candidate-bridge.js').read_text()
+    file=(ROOT/'tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-candidate-bridge.js').read_text()
     assert 'mcel_planner' in task and 'planner=\"legacy\"' in file
 
 

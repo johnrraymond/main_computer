@@ -1,5 +1,7 @@
 """Real canonical Worker -> SLH Pending -> Accept -> signed login -> revocation.
 
+FA04 optionally uses the already-paired canonical SEH for Worker enrollment.
+
 Explicit opt-in creates one new ordinary LMS identity. Only that identity's
 organization records may be changed. No Worker serving, marketplace or SEH
 lifecycle changes. LMS has no identity deletion API, so the local key remains.
@@ -18,7 +20,7 @@ ENROLLMENT = '/api/applications/worker/enrollment'
 NOTEBOOK = '/api/applications/slh/identity-notebook'
 
 
-def permitted(url, method, body_text, *, device, label, admin, requests):
+def permitted(url, method, body_text, *, device, label, admin, requests, transport="local", endpoint=""):
     from tools.mcel_worker_identity_live_acceptance import allow_read
     p = urlsplit(url)
     if (p.scheme,p.netloc)!=('https',urlsplit(ORIGIN).netloc) or p.fragment or p.username or p.password:
@@ -32,7 +34,7 @@ def permitted(url, method, body_text, *, device, label, admin, requests):
     except (ValueError,TypeError):
         return False
     if p.path==ENROLLMENT:
-        return body in ({'action':action,'arguments':{'deviceId':device,'transport':'local','endpoint':''}}
+        return body in ({'action':action,'arguments':{'deviceId':device,'transport':transport,'endpoint':endpoint}}
                         for action in ('request','status'))
     if p.path==NOTEBOOK:
         if not isinstance(body,dict) or set(body)!={'target','operation','arguments','sessionTicket'} or body['target']!='local' or body['sessionTicket']!='':
@@ -47,14 +49,16 @@ def permitted(url, method, body_text, *, device, label, admin, requests):
     return request_decision(ORIGIN,url,method,body_text,protected_reads=True).startswith('allow-')
 
 
-def run_approval():
+def run_approval(*, transport="local", endpoint=""):
+    if (transport, endpoint) != ("local", "") and (transport != "seh" or not endpoint.startswith("wss://")):
+        raise ValueError("Unsupported approval transport")
     from playwright.sync_api import sync_playwright
     from tools.mcel_worker_identity_live_acceptance import ProbeFailure, verify_canonical_surface, verify_enrollment_entry
     from main_computer.mcel_worker_enrollment import RID
     from main_computer.slh.ports import DEFAULT_SLH_API_PORT
     from tools.slh_authenticator_cli import _request as lms_request
     result={'schema':'mcel.worker.identity-live.v1','status':'UNVERIFIED','stage':'gateway-authentication',
-            'scope':'canonical-worker-local-slh-disposable-approval','checks':{},'blockedRequests':0,
+            'scope':('canonical-worker-local-slh-disposable-approval' if transport=='local' else 'canonical-worker-remote-seh-disposable-approval'),'checks':{},'blockedRequests':0,
             'localTestIdentityRetained':False,'organizationCleanup':'NOT_REQUIRED'}
     checks=result['checks']
     device='worker-e2e-'+secrets.token_hex(12)
@@ -68,7 +72,7 @@ def run_approval():
             ctx=new_context(browser,ORIGIN,service_workers='block')
             ctx.add_init_script(_ANONYMOUS_INIT_SCRIPT)
             def guard(route, req):
-                if permitted(req.url,req.method,req.post_data,device=device,label=label,admin=admin,requests=requests):
+                if permitted(req.url,req.method,req.post_data,device=device,label=label,admin=admin,requests=requests,transport=transport,endpoint=endpoint):
                     route.continue_()
                 else:
                     result['blockedRequests']+=1; route.abort()
@@ -104,7 +108,11 @@ def run_approval():
             slh.on('dialog',dialog)
             worker=ctx.new_page(); worker.set_default_timeout(20000); worker.on('dialog',dialog)
             frame=verify_canonical_surface(worker,result)
-            verify_enrollment_entry(json.loads(frame.locator('#mcel-generated-data').text_content())['ir'],result)
+            ir = json.loads(frame.locator('#mcel-generated-data').text_content())['ir']
+            verify_enrollment_entry(ir,result)
+            if transport == 'seh':
+                from tools.fa04_seh_acceptance import remote_surface_scope
+                result['remoteSurfaceScope'] = remote_surface_scope(ir)
             result['stage']='disposable-lms-identity-create'
             # Fixture provisioning uses the existing LMS IPC, not the separate
             # viewport user-store API. All browser operations remain on HTTPS.
@@ -114,6 +122,8 @@ def run_approval():
             if out.get('device_id')!=device or out.get('usable') is not True:raise ProbeFailure('disposable-identity-create-failed')
             result['localTestIdentityRetained']=True
             frame=verify_canonical_surface(worker,result)
+            if transport == 'seh':
+                result['remoteSurfaceScope'] = remote_surface_scope(json.loads(frame.locator('#mcel-generated-data').text_content())['ir'])
             result['stage']='worker-select-disposable-identity'
             frame.wait_for_function("id => window.__mcelWorker?.app.readState('state:local-identities')?.some(r=>r.deviceId===id)",arg=device,timeout=45000)
             frame.locator('[data-mcel-node="surface-node:worker.worker-local-identities"] button[data-select-key="'+device+'"]').click()
@@ -121,8 +131,15 @@ def run_approval():
             checks['disposableIdentitySelected']=True
             def worker_action(action, expected):
                 intent='request-enrollment' if action=='request' else 'observe-enrollment'
-                with worker.expect_response(lambda r:urlsplit(r.url).path==ENROLLMENT and r.request.method=='POST',timeout=35000) as response:
-                    frame.locator('form[data-intent="intent:'+intent+'"] button[type="submit"]').click()
+                form = frame.locator('form[data-intent="intent:'+intent+'"]')
+                if transport == 'seh':
+                    form.locator('select[name="transport"]').select_option(transport)
+                    form.locator('input[name="endpoint"]').fill(endpoint)
+                def matches(r):
+                    return (urlsplit(r.url).path==ENROLLMENT and r.request.method=='POST' and
+                            r.request.post_data_json=={'action':action,'arguments':{'deviceId':device,'transport':transport,'endpoint':endpoint}})
+                with worker.expect_response(matches,timeout=35000) as response:
+                    form.locator('button[type="submit"]').click()
                 reply=response.value
                 data=reply.json()
                 if reply.status!=200 or data.get('ok') is not True:
@@ -131,8 +148,8 @@ def run_approval():
                     if not isinstance(reason,str) or not re.fullmatch('[A-Z_]{3,80}',reason):reason='WORKER_ENROLLMENT_HTTP_FAILED'
                     raise ProbeFailure(reason)
                 row=data.get('enrollment',{})
-                if row.get('deviceId')!=device or row.get('status')!=expected or row.get('transport')!='local':raise ProbeFailure('worker-enrollment-state-unexpected')
-                frame.wait_for_function("r => {const v=window.__mcelWorker.app.readState('state:worker-enrollment');return v?.deviceId===r.deviceId&&v?.status===r.status&&v?.requestId===r.requestId}",arg=row)
+                if row.get('deviceId')!=device or row.get('status')!=expected or row.get('transport')!=transport or row.get('endpoint')!=endpoint:raise ProbeFailure('worker-enrollment-state-unexpected')
+                frame.wait_for_function("r => {const v=window.__mcelWorker.app.readState('state:worker-enrollment');return v?.deviceId===r.deviceId&&v?.status===r.status&&v?.requestId===r.requestId&&v?.transport===r.transport&&v?.endpoint===r.endpoint}",arg=row)
                 return row
             def read_tab(tab):
                 slh.locator(notebook+' [data-mcel-notebook-tab="'+tab+'"]').click()
@@ -180,6 +197,10 @@ def run_approval():
                 notebook_action(record('trash',device,'Remove'),'remove',device,'REMOVED')
                 slh.locator(notebook+' [data-record-key="'+device+'"]').wait_for(state='detached',timeout=25000)
                 result['organizationCleanup']='REMOVED';checks['organizationRecordRemoved']=True
+                if transport == 'seh':
+                    result['remoteTransport'] = transport
+                    result['remoteEndpoint'] = endpoint
+                    checks['remoteFormRoundTripVerified'] = True
                 result['stage']='complete';result['status']='PASS'
             finally:
                 if request_attempted and result['organizationCleanup']!='REMOVED':

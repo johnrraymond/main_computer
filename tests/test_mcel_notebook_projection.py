@@ -16,8 +16,8 @@ from main_computer.mcel_notebook_projection import (
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "tools/fixtures/mcel_candidates/task-manager-notebook/application.js"
 SAMPLE = ROOT / "tools/fixtures/mcel_candidates/task-manager-notebook/read-only-sample.json"
-HOST = ROOT / "main_computer/web/applications/apps/task-manager.html"
-HOST_SCRIPT = ROOT / "main_computer/web/applications/scripts/task-manager.js"
+HOST = ROOT / "mcel_apps/task-manager/application.html"
+HOST_SCRIPT = ROOT / "mcel_apps/task-manager/application.js"
 
 
 def canonical_ir():

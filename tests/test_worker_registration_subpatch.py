@@ -23,8 +23,8 @@ def _routes(tmp_path, monkeypatch):
 
 
 def test_removed_worker_fields_do_not_block_form():
-    html = (APP/'apps/worker.html').read_text(encoding='utf-8')
-    js = (APP/'scripts/worker.js').read_text(encoding='utf-8')
+    html = (APP/'apps/worker-wallet-compat.html').read_text(encoding='utf-8')
+    js = (APP/'scripts/mcel-marketplace-worker.js').read_text(encoding='utf-8')
     segment = js.split('function buildWorkerOfferRegistrationPayload()', 1)[1].split('async function workerGetJson(', 1)[0]
     assert 'id="worker-node-id"' not in html
     assert 'id="worker-endpoint"' not in html
@@ -35,7 +35,7 @@ def test_removed_worker_fields_do_not_block_form():
 
 
 def test_finish_does_not_require_registration_form():
-    js = (APP/'scripts/worker.js').read_text(encoding='utf-8')
+    js = (APP/'scripts/mcel-marketplace-worker.js').read_text(encoding='utf-8')
     segment = js.split('function buildWorkerNetworkWorkNowPayload(', 1)[1].split('async function workerSubmitNetworkWorkNow(', 1)[0]
     assert 'action === "finish"' in segment
     assert 'buildWorkerNetworkRegistrationPayload' in segment
@@ -90,14 +90,16 @@ def test_chromium_real_page_payload_and_finish_action():
             pytest.skip(f'Chromium not installed: {exc}')
         try:
             page = browser.new_page()
-            page.set_content((APP/'apps/worker.html').read_text(encoding='utf-8'))
-            page.add_script_tag(content=(APP/'scripts/dom-bindings/worker.js').read_text(encoding='utf-8'))
-            page.add_script_tag(content=(APP/'scripts/worker.js').read_text(encoding='utf-8'))
+            page.set_content((APP/'apps/worker-wallet-compat.html').read_text(encoding='utf-8'))
+            page.add_script_tag(content=(APP/'scripts/dom-bindings/mcel-worker-wallet-bindings.js').read_text(encoding='utf-8'))
+            page.add_script_tag(content=(APP/'scripts/mcel-marketplace-worker.js').read_text(encoding='utf-8'))
             result = page.evaluate('''() => {
                 workerNetworkSession.selected_network = 'testnet';
                 workerNetworkSession.profile = {hub_url: 'https://testnet-hub.greatlibrary.io', chain_id: '42424241'};
                 workerNetworkSession.connected_hub_url = 'https://testnet-hub.greatlibrary.io';
-                document.querySelector('#worker-auto-hub-testnet').checked = true;
+                window.__mcelWorker = {app:{readState:()=> 'testnet'}};
+                workerNativeMarketplaceConfig = {sellerEnabled:true,rentalEnabled:true,
+                  models:'gemma4:26b-a4b-it-q4_K_M', executionMode:'worker_pull_v0'};
                 return {offer: buildWorkerOfferRegistrationPayload(), finish: buildWorkerNetworkWorkNowPayload({action:'finish'})};
             }''')
             assert result['offer']['hub_url'] == 'https://testnet-hub.greatlibrary.io'

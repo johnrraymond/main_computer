@@ -72,11 +72,11 @@ def _run_contract_treegrid_node() -> dict:
         SCRIPTS / "mcel-git-file-basket-treegrid-lab.js",
         SCRIPTS / "git-tools-commit-workbench.js",
         SCRIPTS / "git-tools-legacy-ui-bridge.js",
-        SCRIPTS / "task-manager.js",
-        SCRIPTS / "file-explorer.js",
+        ROOT / "mcel_apps/task-manager/application.js",
+        ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/file-explorer.js",
         SCRIPTS / "website-builder.js",
         SCRIPTS / "chat-console.js",
-        SCRIPTS / "worker.js",
+        SCRIPTS / "mcel-marketplace-worker.js",
     ]
     node_script = f"""
 const fs = require("fs");

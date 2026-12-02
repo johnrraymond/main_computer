@@ -17,7 +17,7 @@ VIEWPORT_ROUTES_GIT = (PROJECT_ROOT / "main_computer/viewport_routes_git.py").re
 GIT_TOOLS_PY = (PROJECT_ROOT / "main_computer/git_tools.py").read_text(encoding="utf-8")
 GIT_DIRTY_PY = (PROJECT_ROOT / "git_dirty.py").read_text(encoding="utf-8")
 GIT_TOOLS_SCRIPT_DIR = PROJECT_ROOT / "main_computer/web/applications/scripts"
-TASK_MANAGER_JS = (GIT_TOOLS_SCRIPT_DIR / "task-manager.js").read_text(encoding="utf-8")
+RETIRED_TASK_MANAGER_JS = GIT_TOOLS_SCRIPT_DIR / "task-manager.js"
 GIT_TOOLS_MODULE_JS = "\n".join(
     (GIT_TOOLS_SCRIPT_DIR / name).read_text(encoding="utf-8")
     for name in (
@@ -1045,7 +1045,7 @@ class GitPageWizardWorkflowTests(unittest.TestCase):
         for snippet in removed_snippets:
             with self.subTest(removed_snippet=snippet):
                 self.assertNotIn(snippet, GIT_TOOLS_APP_HTML)
-                self.assertNotIn(snippet, TASK_MANAGER_JS)
+                self.assertFalse(RETIRED_TASK_MANAGER_JS.exists())
 
 
     def test_git_operation_progress_has_single_output_writer(self) -> None:

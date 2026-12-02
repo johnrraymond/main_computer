@@ -48,7 +48,7 @@ def _payload(html):
 
 def test_semantic_source_declares_complete_host_without_new_authority():
     ir = compile_chat_console()
-    assert ir["application"]["appId"] == "semantic-chat-console"
+    assert ir["application"]["appId"] == "chat-console"
     assert len(ir["layouts"]) == 1
     assert ir["layouts"][0]["layoutTree"]["schema"] == "mcel.layout-tree.v1"
     assert ir["layouts"][0]["layoutTree"]["root"]["selector"] == ".chat-console-shell"
@@ -73,7 +73,7 @@ def test_canonical_and_diagnostic_source_agree(local_host):
     assert 'id="chat-console-notebook"' in canonical
     assert 'id="mcel-chat-canonical-status"' in canonical
     for region in ("application", "shell", "header", "status", "thread-layout", "threads", "workspace", "notebook"):
-        assert canonical.count(f'data-mcel-region-id="interface-region:semantic-chat-console.{region}"') == 1
+        assert canonical.count(f'data-mcel-region-id="interface-region:chat-console.{region}"') == 1
     assert 'MainComputerMCELChatConsole?.compose' in canonical
     assert 'window.MainComputerChatConsole' in canonical
     assert 'const chatConsoleStorageKey = "main-computer-chat-console-v1"' in canonical
@@ -85,7 +85,11 @@ def test_canonical_and_diagnostic_source_agree(local_host):
 def test_desktop_and_existing_semantic_apps_unchanged(local_host):
     desktop = _html(local_host, "/applications?mcel-shell-child=1")
     assert "Main Computer Applications</title>" in desktop
-    assert '"chat-console"]);' in desktop  # desktop-icon navigation now uses canonical URL
+    canonical_apps = re.search(r'const semanticCanonicalApps = new Set\((\[.*?\])\);', desktop)
+    assert canonical_apps and 'chat-console' in json.loads(canonical_apps.group(1))
+    assert 'id="chat-console-app"' not in desktop
+    for lang in ('js', 'python', 'basic'):
+        assert desktop.count(f'id="chat-console-{lang}-worker-source"') == 1
     assert 'window.location.assign(applicationPath(normalizedApp))' in desktop
     assert 'id="mcel-workbench-ir"' in _html(local_host, "/applications/code-editor?mcel-shell-child=1")
     assert 'id="mcel-expanded-ir"' in _html(local_host, "/applications/calculator?mcel-shell-child=1")

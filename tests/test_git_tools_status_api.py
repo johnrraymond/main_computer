@@ -94,7 +94,7 @@ const api = globalThis.GitToolsStatusApi;
 
 def test_git_tools_status_api_module_loads_before_legacy_task_manager() -> None:
     html = (WEB_ROOT / "applications.html").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     legacy_bridge = (SCRIPTS / "git-tools-legacy-ui-bridge.js").read_text(encoding="utf-8")
     project_shared = (SCRIPTS / "git-tools-project-shared.js").read_text(encoding="utf-8")
     status_refresh_bridge = (SCRIPTS / "git-tools-status-refresh-bridge.js").read_text(encoding="utf-8")
@@ -105,7 +105,7 @@ def test_git_tools_status_api_module_loads_before_legacy_task_manager() -> None:
     assert html.index("git-tools-file-basket.js") < html.index("git-tools-status-api.js")
     assert html.index("git-tools-status-api.js") < html.index("git-tools-project-shared.js")
     assert html.index("git-tools-project-shared.js") < html.index("git-tools-legacy-ui-bridge.js")
-    assert html.index("git-tools-legacy-ui-bridge.js") < html.index("task-manager.js")
+    assert html.index("git-tools-legacy-ui-bridge.js") < html.index("git-tools.js")
     assert html.index("git-tools-status-api.js") < html.index("git-tools.js")
 
     assert "global.GitToolsStatusApi" in status_api
@@ -175,7 +175,7 @@ def test_git_tools_status_api_request_contract_and_helpers() -> None:
 
 
 def test_task_manager_delegates_git_api_boundary_to_status_api() -> None:
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     legacy_bridge = (SCRIPTS / "git-tools-legacy-ui-bridge.js").read_text(encoding="utf-8")
     project_shared = (SCRIPTS / "git-tools-project-shared.js").read_text(encoding="utf-8")
     status_refresh_bridge = (SCRIPTS / "git-tools-status-refresh-bridge.js").read_text(encoding="utf-8")
@@ -185,7 +185,6 @@ def test_task_manager_delegates_git_api_boundary_to_status_api() -> None:
 
     assert "function gitToolsRequest(path, payload = {})" in project_shared
     assert "return gitToolsStatusApi().request(path, payload);" in project_shared
-    assert "return fetch(path" not in task_manager
     assert "return fetch(path" not in legacy_bridge
     assert "return fetch(path" not in project_shared
     assert "gitToolsStatusApi().fetchStatus({repoDir})" in status_refresh_bridge
@@ -195,9 +194,6 @@ def test_task_manager_delegates_git_api_boundary_to_status_api() -> None:
     assert "gitToolsStatusApi().fetchServerStatus()" in server_panel
     assert "gitToolsStatusApi().endpoints.serverAction" in server_panel
 
-    assert '"/api/applications/git/status"' not in task_manager
-    assert '"/api/applications/git/patches"' not in task_manager
-    assert '"/api/applications/git/server/status"' not in task_manager
 
     assert '"/api/applications/git/status"' in status_api
     assert '"/api/applications/git/patches"' in status_api

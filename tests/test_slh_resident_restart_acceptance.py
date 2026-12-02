@@ -82,3 +82,15 @@ def test_policy_projection_ignores_accounting_counters_and_unknown_fields():
     observed=lane.policy_evidence(c,p)
     assert 'secret' not in str(observed) and 'reserved_ceiling' not in str(observed)
     assert observed==lane.policy_evidence(c,{**p,'reserved_ceiling_credit_wei':'8'})
+
+
+def test_historical_hub_provenance_is_not_restart_authority(monkeypatch):
+    before, after = report(), report(202,1050.,1070.)
+    monkeypatch.setattr(lane,'old_process_gone',lambda _:True)
+    before['restart_evidence']['binding']['hub_id']='old-hub'
+    after['restart_evidence']['binding']['hub_id']='new-hub'
+    assert lane.compare(before,after)['status']=='PASS_RESTART'
+    for field in ('hub_url','chain_id','account_id','trust_mode'):
+        bad=deepcopy(after)
+        bad['restart_evidence']['binding'][field]='different'
+        assert lane.compare(before,bad)['status']=='BLOCKED'

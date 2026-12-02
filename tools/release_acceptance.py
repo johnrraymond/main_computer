@@ -47,6 +47,7 @@ WORKER = 'python -m tools.mcel_worker_live_functional_acceptance --action run --
 SIGN = ' --authorize-wallet-signing'
 OFFER = SIGN + ' --authorize-worker-offer'
 CYCLE = OFFER + ' --authorize-captain-spend --authorize-settings-change'
+FA05 = WORKER+'work-cycle'+CYCLE+' --marketplace-campaign'
 R06 = 'python -m tools.worker_consolidated_acceptance'
 TITLES = dict(zip((f'P0-{i:02}' for i in range(1,15)), (
     'Chain integrity', 'Stable Hub availability and routing', 'Credits, paid work and settlement',
@@ -91,9 +92,9 @@ SPECS = {
  'P0-09': [
  ('dual-employment','deployed-seh-synthetic','All required dual-employment checks, same Worker/generation, exclusive public/private reservations, correct fixture obligations, replay, privacy and primary postflight.',[DUAL],['dual'])],
  'P0-10': [
- ('wallet-msk','live-testnet-browser','Canonical disposable wallet and fresh MSK, wrong/stale network or authorization refused.',[WORKER+'wallet-msk'+SIGN],['browser-wallet-msk']),
- ('offer-registration','live-testnet-browser','Canonical acknowledged offer, live connection, withdrawal and cleanup.',[WORKER+'offer-registration'+OFFER],['browser-offer-registration']),
- ('work-cycle','live-testnet-browser','Current canonical build executes bounded actual supported model work with verified delivery, restoration and cleanup.',[WORKER+'work-cycle'+CYCLE],['R03B','browser-work-cycle'])],
+ ('wallet-msk','live-testnet-browser','Canonical disposable wallet and fresh MSK, wrong/stale network or authorization refused.',[FA05,WORKER+'wallet-msk'+SIGN],['browser-wallet-msk','fa05-wallet-msk']),
+ ('offer-registration','live-testnet-browser','Canonical acknowledged offer, live connection, withdrawal and cleanup.',[FA05,WORKER+'offer-registration'+OFFER],['browser-offer-registration','fa05-offer-registration']),
+ ('work-cycle','live-testnet-browser','Current canonical build executes bounded actual supported model work with verified delivery, restoration and cleanup.',[FA05,WORKER+'work-cycle'+CYCLE],['R03B','browser-work-cycle'])],
  'P0-11': [
  ('enforcement','live-and-isolated-requester','Backend policy denials, ceilings, cumulative/concurrent holds, forged/replay, ask/local policy and durable uncertain-spend reconciliation.',[WORKER+'requester-enforcement --authorize-settings-change','python -m pytest -q tests/test_requester_spend_enforcement.py'],['browser-requester-enforcement']),
  ('positive','live-testnet-requester','Authorized positive request through the same actual requester enforcement boundary with correlated debit/hold/reconciliation.',[],['R03A','R03B'])],
@@ -224,6 +225,16 @@ def historical(root, *, include_release=True):
     load('secure-gateway',p/'mcel-secure-functional-smoke/report.json',lambda r:
          r.get('schema')=='mcel.secure-functional-smoke.v1' and r.get('status')=='PASS' and r.get('stage')=='complete' and
          all(r.get('checks',{}).get(k) is True for k in ('trusted-https','anonymous-denied','challenge','authenticate','secure-cookie','authenticated-session','protected-worker-shell','protected-api','disposable-session-revoked')))
+    from tools.mcel_auth_persistence_acceptance import REPORT as AUTH_PERSISTENCE_REPORT, valid_report as valid_auth_persistence
+    load('auth-persistence', AUTH_PERSISTENCE_REPORT, valid_auth_persistence)
+    from tools.mcel_slh_dangerous_functional_acceptance import AUTHORITY_REPORT, valid_resident_authority
+    from tools.slh_seh_lab.resident_restart import LIFECYCLE_REPORT, valid_lifecycle
+    load('slh-resident-authority', AUTHORITY_REPORT, valid_resident_authority)
+    load('slh-resident-lifecycle', LIFECYCLE_REPORT, valid_lifecycle)
+    load('slh-protected-ui', p/'mcel-functional-live-acceptance/report.json', lambda r:
+         r.get('schema') == 'mcel.functional-live-acceptance.v1' and r.get('protected_reads') is True and
+         r.get('apps', {}).get('slh', {}).get('status') == 'PASS_LIVE_READ_ONLY' and
+         r.get('apps', {}).get('slh', {}).get('protected_reads') == 'PASS')
     # This report establishes the isolated UI/adapter/service cases, not live deployment.
     load('slh-isolated-lifecycle',p/'mcel-slh-full-functional/report.json',lambda r:
          r.get('schema')=='mcel.slh.full-functional.v1' and r.get('mode')=='isolated' and
@@ -235,6 +246,10 @@ def historical(root, *, include_release=True):
          r.get('safety',{}).get('production_mutations')=='NEVER_DISPATCHED' and
          {'seh-deploy-canonical-disposable-execution','seh-undeploy-state-isolated','seh-connection-startstoprestart-http-isolated','seh-connection-startstoprestart-ui-execution'} <=
          {c['id'] for c in r.get('cases',[]) if c.get('result',{}).get('status')=='PASS'})
+
+    from tools.fa04_seh_acceptance import LIFECYCLE, REMOTE, valid_lifecycle as valid_seh_lifecycle, valid_remote
+    load('fa04-seh-lifecycle', LIFECYCLE, valid_seh_lifecycle)
+    load('fa04-remote-ui', REMOTE, valid_remote)
 
     # Revalidate source reports directly using the existing R06 validator; do
     # not trust its aggregate PASS string or call its optional live runner.
@@ -258,6 +273,17 @@ def historical(root, *, include_release=True):
                     detail=obj(root/detail_path)
                     check(browser.get('schema')==live.SCHEMA and browser.get('source_fingerprint')==live.fingerprint() and browser.get('target')==live.DEFAULT_URL and live.verify_evidence(detail,gate,require_canonical=True)[0],'BROWSER_EVIDENCE_STALE_OR_INVALID')
                     found['browser-'+gate]={'path':browser_path.as_posix(),'sha256':sha(root/browser_path),'detail_path':detail_path.as_posix(),'detail_sha256':sha(root/detail_path),'disposition':'NATIVE_FRESH_SCOPED_ONLY'}
+                    # One actual browser run may witness several functional
+                    # criteria; retain the genuine work-cycle gate identity.
+                    if gate == 'work-cycle' and detail.get('marketplaceCampaign') == 'FA05-v1':
+                        if live.verify_marketplace_campaign(detail):
+                            for key in ('fa05-wallet-msk','fa05-offer-registration'):
+                                found[key] = dict(found['browser-'+gate])
+                        else:
+                            found.pop('browser-'+gate, None)
+                            rejected.append({'key':'browser-'+gate,'reason':'FA05_CAMPAIGN_POSTCONDITIONS_UNVERIFIED'})
+                            for key in ('fa05-wallet-msk','fa05-offer-registration'):
+                                rejected.append({'key':key,'reason':'FA05_CAMPAIGN_POSTCONDITIONS_UNVERIFIED'})
                 except Exception:
                     rejected.append({'key':'browser-'+gate,'reason':'BROWSER_EVIDENCE_STALE_OR_INVALID'})
         except Exception as exc:
@@ -294,6 +320,14 @@ def historical(root, *, include_release=True):
                 seen.add(key)
                 if len(seen)==len(negative_lanes): break
         load('fa02-testnet-settlement',FA02_BASE/'testnet-settlement.json',lambda r:valid_testnet_settlement(root,r))
+        from tools import fa06_fa08_acceptance as final_campaign
+        for lane, key in (('requester','fa06-requester-isolated'), ('pinky','fa07-pinky-policy'),
+                          ('maintenance','fa07-org-maintenance')):
+            load(key, final_campaign.BASE / (lane + '.json'),
+                 lambda r,lane=lane:final_campaign.valid_isolated(root,lane,r))
+        load('fa07-testnet-readiness', final_campaign.BASE/'testnet-readiness.json',
+             lambda r:final_campaign.valid_readiness(root,r))
+
     return found,rejected
 
 
@@ -441,11 +475,22 @@ FUNCTIONAL_PROOFS = {
     'P0-03/mainnet-canary': ('R03C','R04','R05'),
     'P0-04/owner-death': ('crash',),
     'P0-05/gateway': ('secure-gateway','worker-identity'),
+    'P0-05/persistence': ('auth-persistence',),
+    'P0-06/authority': ('slh-protected-ui','approval','slh-resident-authority'),
+    'P0-06/lifecycle': ('slh-isolated-lifecycle','slh-resident-lifecycle'),
     'P0-07/primary-and-relay': ('dual','R03C'),
+    'P0-07/lifecycle': ('seh-isolated-lifecycle','fa04-seh-lifecycle'),
+    'P0-08/remote-ui': ('fa04-remote-ui',),
     'P0-08/canonical-approval': ('approval',),
     'P0-08/relay-bank': ('dual','R03A','R03C'),
     'P0-09/dual-employment': ('dual',),
+    'P0-10/wallet-msk': ('fa05-wallet-msk',),
+    'P0-10/offer-registration': ('fa05-offer-registration',),
     'P0-10/work-cycle': ('browser-work-cycle',),
+    'P0-11/enforcement': ('browser-requester-enforcement','fa06-requester-isolated'),
+    'P0-12/pinky-policy': ('fa07-pinky-policy',),
+    'P0-13/maintenance': ('fa07-org-maintenance',),
+    'P0-13/testnet': ('fa07-testnet-readiness',),
     'P0-12/ownership': ('R03C','R05'),
     'P0-13/resident': ('resident','restart'),
     'P0-14/passthrough': ('passthrough',),
@@ -486,6 +531,11 @@ FUNCTIONAL_EXTRA_KEYS = {
     'P0-07/lifecycle': ('seh-isolated-lifecycle','R03C','dual'),
 }
 FUNCTIONAL_COMMANDS = {
+    'P0-11/enforcement': ('python -m tools.fa06_fa08_acceptance --action run --suite fa06',),
+    'P0-12/pinky-policy': ('python -m tools.fa06_fa08_acceptance --action run --suite fa07',),
+    'P0-13/maintenance': ('python -m tools.fa06_fa08_acceptance --action run --suite fa07',),
+    'P0-13/testnet': ('python -m tools.fa06_fa08_acceptance --action run --suite fa07 --authorize-testnet-org-signing',),
+    'P0-05/persistence': ('python -m tools.mcel_auth_persistence_acceptance --authorize-mc-restart',),
     'P0-01/public-mainnet': ('python -m tools.chain_hub_functional_acceptance --suite live',),
     'P0-01/public-testnet': ('python -m tools.chain_hub_functional_acceptance --suite live',),
     'P0-01/topology-finality': ('python -m tools.chain_hub_functional_acceptance --suite live',),
@@ -496,8 +546,10 @@ FUNCTIONAL_COMMANDS = {
     'P0-03/testnet-settlement': ('python -m tools.fa02_financial_acceptance --suite testnet-settlement --source-run <existing-success-run> --funding-run <existing-funding-run>',),
     'P0-04/owner-death': ('python -m tools.fa02_financial_acceptance',),
     'P0-04/durability': ('python -m tools.fa02_financial_acceptance',),
-    'P0-07/lifecycle': ('python -m tools.mcel_slh_full_functional_acceptance --mode isolated',),
-    'P0-06/authority': ('python -m tools.mcel_slh_dangerous_functional_acceptance --mode isolated',),
+    'P0-07/lifecycle': ('python -m tools.mcel_slh_full_functional_acceptance --mode isolated','python -m tools.fa04_seh_acceptance --suite lifecycle'),
+    'P0-08/remote-ui': ('python -m tools.fa04_seh_acceptance --suite remote-ui --authorize-disposable-enrollment',),
+    'P0-06/authority': ('python -m tools.mcel_slh_dangerous_functional_acceptance --mode live --scope identities --execute-mutations --acknowledge-real-mutations',),
+    'P0-06/lifecycle': ('python -m tools.slh_seh_lab.resident_restart --authorize-resident-stop-start',),
 }
 
 

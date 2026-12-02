@@ -280,8 +280,8 @@ def verify(output: Path = OUTPUT, *, screenshots: bool = True) -> dict:
     report={
         'schema':SCHEMA,'generatedUtc':datetime.now(timezone.utc).isoformat(),
         'engineeringStatus':'FAIL','promiseVerdict':'NOT_ESTABLISHED',
-        'profile':PROFILE,'source':'Existing Task Manager HTML + registered MCEL components + synthetic fixture',
-        'taskManagerHtml':'main_computer/web/applications/apps/task-manager.html',
+        'profile':PROFILE,'source':'Retired Task Manager DOM specimen + registered MCEL components + synthetic fixture',
+        'taskManagerHtml':'tools/fixtures/mcel_task_manager_retired_dom/specimen.html',
         'fixture':'tools/fixtures/mcel_computer_knowledge/'+FIXTURE.name,
         'fixtureSha256':sha(FIXTURE.read_bytes()),
         'preregistration':{'arms':['semantic','blind-order'],'states':list(STATES),

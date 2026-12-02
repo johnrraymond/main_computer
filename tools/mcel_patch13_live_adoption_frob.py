@@ -28,7 +28,7 @@ from tools.mcel_task_manager_notebook_lab_acceptance import html_fixture
 
 ROOT=Path(__file__).resolve().parents[1]
 DEFAULT=ROOT/'runtime/reports/mcel-patch13-live-adoption.json'
-SHADOW_SCRIPT=ROOT/'main_computer/web/applications/scripts/mcel-task-manager-semantic-shadow.js'
+SHADOW_SCRIPT=ROOT/'tools/fixtures/mcel_task_manager_retired_shadow/mcel-task-manager-semantic-shadow.js'
 
 
 def _chrome(playwright, specified):
@@ -99,79 +99,8 @@ def _request(base, path, data=None):
         return json.load(response)
 
 
-def hosted(host_url,chromium_path=None):
-    from playwright.sync_api import sync_playwright
-    host_url=secure_target(host_url)
-    parsed=urlsplit(host_url)
-    if parsed.scheme not in ('http','https') or not parsed.netloc:
-        raise ValueError('--host-url must be a valid hosted Task Manager page URL')
-    base=f'{parsed.scheme}://{parsed.netloc}'
-    checks={}; evidence={}
-    response=_request(base,'/api/applications/task/overview',
-                      {'query':'','limit':24,'include_all':False,'include_connections':True,'mcel_semantic_shadow':True})
-    shadow=response.get('_mcel_semantic_shadow')
-    p=shadow.get('observations',{}).get('task-manager.processes',{}) if isinstance(shadow,dict) else {}
-    checks['host-real-task-same-response-parity']=(shadow is not None and shadow.get('ok') is True and
-        p.get('parity',{}).get('ok') is True and p['parity']['sourceRecords']==len(response.get('processes',[])))
-    evidence['task']={'count':len(response.get('processes',[])),'shadow':p.get('status'),
-                      'accepted':p.get('parity',{}).get('accepted'),'quarantined':p.get('parity',{}).get('quarantined')}
-    try:
-        roots=_request(base,'/api/applications/file-explorer/roots',{})
-        picked=next((r['id'] for r in roots.get('roots',[]) if r.get('id')),None)
-        listing=_request(base,'/api/applications/file-explorer/list',{'root_id':picked,'relative_path':''}) if picked else {}
-        result=build_live_shadow(listing,profile='file-explorer')
-        obs=result['observations']['file-explorer.entries']
-        checks['host-real-file-explorer-list-parity']=(bool(listing.get('ok')) and result['ok'] and
-            obs['status']=='shadow-only' and obs['parity']['ok'])
-        evidence['fileExplorer']={'count':listing.get('count'),'rootId':picked,'status':obs['status']}
-    except Exception as exc:
-        checks['host-real-file-explorer-list-parity']=False
-        evidence['fileExplorer']={'status':'BLOCKED','reason':str(exc)[:300]}
-    try:
-        runtime=_request(base,'/api/applications/worker/runtime-status')
-        result=build_live_shadow(runtime,profile='worker')
-        obs=result['observations']['worker.runtime']
-        checks['host-real-worker-runtime-resolved']=(result['ok'] and obs['status']=='canonical-only')
-        evidence['worker']={'status':obs['status']}
-    except Exception as exc:
-        checks['host-real-worker-runtime-resolved']=False
-        evidence['worker']={'status':'BLOCKED','reason':str(exc)[:300]}
-    params=dict(parse_qsl(parsed.query,keep_blank_values=True));params['mcel_semantic_shadow']='lab';params['mcel_task_notebook']='lab'
-    url=urlunsplit((parsed.scheme,parsed.netloc,parsed.path,urlencode(params),''))
-    try:
-        with sync_playwright() as pw:
-            browser=_chrome(pw,chromium_path)
-            try:
-                ctx=new_context(browser,base,viewport={'width':1100,'height':800});page=ctx.new_page();errors=[]
-                page.on('pageerror',lambda err:errors.append(str(err)))
-                page.goto(url,wait_until='domcontentloaded',timeout=20000)
-                page.wait_for_function('''() => window.McelTaskManagerSemanticShadow?.status()?.mounted===true''',timeout=18000)
-                result=page.evaluate('''async () => {
-                  const first=McelTaskManagerSemanticShadow.status();
-                  const controls=document.querySelectorAll('#task-server-shutdown,#task-server-start,#task-server-restart,#task-schedule-create,#task-ai-analyze').length;
-                  await refreshTaskManager();
-                  const second=McelTaskManagerSemanticShadow.status();
-                  const legacy=McelTaskManagerNotebookLab.status();
-                  return {first,second,legacy,controls,rows:document.querySelectorAll('.mcel-task-semantic-shadow mcel-row').length};
-                }''')
-                checks['host-browser-second-refresh-shadow']=(result['first']['status']=='shadow-only' and
-                    result['second']['status']=='shadow-only' and result['controls']==5 and
-                    result['second']['accepted']==result['rows'] and not errors)
-                checks['host-legacy-patch10-lab-continues']=(result['legacy']['mounted'] and
-                     result['legacy']['lastReceipt'].get('ok') is True)
-                evidence['browser']={'count':result['rows'],'continuity':result['second']['continuity'],
-                     'legacyVersion':result['legacy']['version'],'pageErrors':errors}
-            finally:
-                try:
-                    if 'ctx' in locals(): ctx.close()
-                finally: browser.close()
-    except Exception as exc:
-        checks['host-browser-second-refresh-shadow']=False
-        checks['host-legacy-patch10-lab-continues']=False
-        evidence['browser']={'status':'BLOCKED','reason':str(exc)[:300]}
-    return {'status':'PASS' if all(checks.values()) else 'INCOMPLETE',
-            'checks':checks,'evidence':evidence,
-            'note':'Hosted parity does not certify canonical DOM continuity; promotion remains gated'}
+def hosted(host_url, chromium_path=None):
+    return {'status': 'RETIRED', 'reason': 'MCA14E: hosted semantic shadow retired; offline fixture only.'}
 
 
 def evaluate(host_url=None,chromium_path=None):

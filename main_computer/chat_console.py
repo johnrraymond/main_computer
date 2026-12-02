@@ -61,7 +61,7 @@ For Mathics/Wolfram snippets:
 - Do not use lowercase function names such as sin[x], cos[x], tan[x].
 - Do not put prose, Markdown, LaTeX dollar math, or comments inside mathics code fences.
 - Put explanation outside the code fence.
-- If the user asks for a mathematical computation, include the runnable Mathics expression as a fenced mathics block when useful.
+- For mathematical computations that need exact evaluation, prefer a runnable Mathics expression when the operation is supported. A snippet is a proposal for a cell; do not claim a numerical or symbolic result was evaluated without a corresponding observed result. If the user asks only for a particular snippet, return that snippet in the requested form.
 
 JavaScript, Python, and BASIC snippets should be complete standalone code
 cells. When a value must survive across code-cell languages, store it in the

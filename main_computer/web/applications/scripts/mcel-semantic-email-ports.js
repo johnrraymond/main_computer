@@ -98,7 +98,7 @@
   function navRows(){const result=[];
    if(accountOrder.length>1)result.push({id:'unified',label:'Unified Inbox'});
    for(const id of accountOrder)result.push({id:'account:'+id,label:accountLabel(id)});
-   result.push({id:'add',label:'Add Account'});return result;
+   result.push({id:'add',label:'Add Account'},{id:'servers',label:'My Mail Servers'});return result;
   }
   const accountId=key=>typeof key==='string'&&key.startsWith('account:')&&Object.hasOwn(senders,key.slice(8))?key.slice(8):null;
   const folderKey=(id,folder)=>'folder:'+JSON.stringify([id,folder]);
@@ -110,9 +110,9 @@
    accountOrder=[...retained,...Object.keys(data).filter(id=>!known.has(id)).sort()];
    if(accountOrder.some(id=>!senders[id]||senders[id].email!==data[id]?.email)||Object.keys(senders).some(id=>!Object.hasOwn(data,id)))mailboxCache.clear();
    senders=Object.fromEntries(Object.entries(data));inventoryKnown=true;for(const id of rememberedFolders.keys())if(!Object.hasOwn(senders,id))rememberedFolders.delete(id);return navRows();}
-  function preferred(current){if(!inventoryKnown)return '';if(!accountOrder.length)return 'add';if(current&&current!=='add'&&navRows().some(row=>row.id===current))return current;if(current==='add'&&location==='add')return current;return accountOrder.length>1?'unified':'account:'+accountOrder[0];}
+  function preferred(current){if(current==='servers')return current;if(!inventoryKnown)return '';if(!accountOrder.length)return 'add';if(current&&current!=='add'&&navRows().some(row=>row.id===current))return current;if(current==='add'&&location==='add')return current;return accountOrder.length>1?'unified':'account:'+accountOrder[0];}
   function setLocation(account,folder){let d,key;
-   if(account==='add'&&!folder){d={account:null,folder:null};key='add';}
+   if(['add','servers'].includes(account)&&!folder){d={account:null,folder:null};key=account;}
    else if(account==='unified'&&!folder&&accountOrder.length>1){d={account:'',folder:'inbox'};key='unified';}
    else {const id=accountId(account);if(id===null||!validFolder(account,folder))throw Error('Select an observed account and folder');const name=JSON.parse(folder.slice(7))[1];d={account:id,folder:name};key=folder;rememberedFolders.set(id,name);}
    if(key!==location){location=key;query='';offset=0;resetMailbox();mailJob=null;nextMailboxRefresh=0;mailNotice='';}destination=d;return d;
@@ -178,7 +178,7 @@
   async function invoke(r){if(!admitted(r)||busy)throw Error('Mail operation not admitted');busy=true;const a=r.arguments;const controller=writes.has(r.operation)?null:new AbortController();if(controller)activeRead=controller;const signal=controller?.signal;try{switch(r.operation){
    case 'inventory':case 'reconnect':return await loadInventory(signal);
    case 'navigation':return folderRows(a.account);
-   case 'view':if(!['connecting','add','mail','reader','compose'].includes(a.mode))throw Error('Invalid view');return a.mode;
+   case 'view':if(!['connecting','add','mail','reader','compose','servers'].includes(a.mode))throw Error('Invalid view');return a.mode;
    case 'load-mailbox':case 'list':case 'next':case 'previous':case 'refresh':return await list(a,r.operation,signal);
    case 'page':if(!mailObserved)return mailJob?'Loading messages…':mailNotice?'Mailbox unavailable · Refresh to retry':'No mailbox loaded';if(mailCached)return mailJob?'Last loaded mailbox · Refreshing':'Last loaded mailbox · Refresh to retry';return available?`${offset+1}–${Math.min(offset+rows.length,available)} of ${truncated?available+'+':total}${mailNotice?' (responding sources)':''}`:mailNotice?'No messages in responding sources':'No messages';
    case 'read':{const row=rows.find(x=>x.id===a.selected);if(!row)throw Error('Select an observed message');const d=(await snapshot({action:'detail',id:a.selected},null,signal)).result;assertCurrent(signal);message={...d,id:a.selected,accountId:row.accountId,sourceFolder:destination?.folder,sourceAccount:destination?.account};return {subject:text(d.subject),from:text(d.sender),to:text(d.to),date:text(d.date),body:text(d.body)};}
@@ -204,7 +204,9 @@
    case 'send':{const [account_id,sender]=senderFor(a.from_email);if(reply&&message&&account_id!==message.accountId)throw Error('Reply must use the original account');if(attachmentInvalid||a.attachment_manifest!==attachmentManifest)throw Error('Attachment selection changed; remove or reselect attachments');const {attachment_manifest,...fields}=a;const files=attachmentFiles.slice();const attachments=await Promise.all(files.map(encodeAttachment));await api('send',{...fields,from_email:sender.email,account_id,in_reply_to:reply?text(message?.message_id):'',references:reply?text(message?.message_id):'',...(attachments.length?{attachments}:{})});mailboxCache.clear();submittedDraft={...a};reply=false;return 'Submitted; delivery not independently verified';}
    default:throw Error('Mail operation not admitted');
   }}finally{if(activeRead===controller)activeRead=null;busy=false;}}
-  return Object.freeze({chooseAttachments,profileProjection:()=>projectionId,authorize:async r=>admitted(r)&&!busy,invoke,preferred,preferredFolder,validFolder,navRows,setLocation,isBusy:()=>busy,cancelRead,hasPending:()=>!!mailJob,hasInventoryPending:()=>!!inventoryJob,mailPollDue:()=>mailJob?Date.now()>=(mailJob.due||0):destination?.account!=null&&nextMailboxRefresh>0&&Date.now()>=nextMailboxRefresh,inventoryPollDue:()=>!!inventoryJob&&Date.now()>=(inventoryJob.due||0),mailNotice:()=>mailNotice,emptyMessage:()=>!mailObserved?(mailJob?'Loading messages…':mailNotice?'Mailbox unavailable — refresh to retry':'Mailbox not yet loaded'):mailNotice?'No messages in responding sources':'No messages to display',inventoryNotice:()=>inventoryNotice,takeSubmittedDraft:()=>{const draft=submittedDraft;submittedDraft=null;return draft;}});
+  const managedActions=new Set(['list','controllers','register','discover','prepare','status','identities','deploy','recover','diagnostics','undeploy','withdraw','create-mailbox','reset-mailbox','recover-mailbox','enroll']);
+  async function managedCall(action,args={}){if(!managedActions.has(action))throw Error('Managed mail operation not admitted');const result=await api('rfc-cm03-'+action,args);if(action==='enroll'){inventoryJob=null;location='';destination=null;}return result;}
+  return Object.freeze({managedCall,chooseAttachments,profileProjection:()=>projectionId,authorize:async r=>admitted(r)&&!busy,invoke,preferred,preferredFolder,validFolder,navRows,setLocation,isBusy:()=>busy,cancelRead,hasPending:()=>!!mailJob,hasInventoryPending:()=>!!inventoryJob,mailPollDue:()=>mailJob?Date.now()>=(mailJob.due||0):destination?.account!=null&&nextMailboxRefresh>0&&Date.now()>=nextMailboxRefresh,inventoryPollDue:()=>!!inventoryJob&&Date.now()>=(inventoryJob.due||0),mailNotice:()=>mailNotice,emptyMessage:()=>!mailObserved?(mailJob?'Loading messages…':mailNotice?'Mailbox unavailable — refresh to retry':'Mailbox not yet loaded'):mailNotice?'No messages in responding sources':'No messages to display',inventoryNotice:()=>inventoryNotice,takeSubmittedDraft:()=>{const draft=submittedDraft;submittedDraft=null;return draft;}});
  }
  global.McelSemanticEmailPorts=Object.freeze({create,admitted});
 })(typeof window==='undefined'?globalThis:window);

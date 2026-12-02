@@ -15,7 +15,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "main_computer/web/applications/scripts"
-CHAT_TEMPLATE = ROOT / "main_computer/web/applications/apps/chat-console.html"
+CHAT_TEMPLATE = ROOT / "mcel_apps/chat-console/notebook.html"
 SEMANTIC_SOURCE = SCRIPTS / "mcel-semantic-chat-console.js"
 REPORT = ROOT / "runtime/reports/mcel-chat-console-functional-parity/report.json"
 FEATURES = (

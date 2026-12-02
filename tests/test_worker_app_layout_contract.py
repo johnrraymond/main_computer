@@ -4,205 +4,35 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WORKER_HTML = REPO_ROOT / "main_computer" / "web" / "applications" / "apps" / "worker.html"
-WORKER_CSS = REPO_ROOT / "main_computer" / "web" / "applications" / "styles" / "worker.css"
-WORKER_JS = REPO_ROOT / "main_computer" / "web" / "applications" / "scripts" / "worker.js"
-WORKER_BINDINGS_JS = REPO_ROOT / "main_computer" / "web" / "applications" / "scripts" / "dom-bindings" / "worker.js"
+WORKER_HTML = REPO_ROOT / "main_computer" / "web" / "applications" / "apps" / "worker-wallet-compat.html"
+WORKER_CSS = REPO_ROOT / "main_computer" / "web" / "applications" / "styles" / "mcel-worker-wallet.css"
+WORKER_JS = REPO_ROOT / "main_computer" / "web" / "applications" / "scripts" / "mcel-marketplace-worker.js"
+WORKER_BINDINGS_JS = REPO_ROOT / "main_computer" / "web" / "applications" / "scripts" / "dom-bindings" / "mcel-worker-wallet-bindings.js"
 VIEWPORT_ROUTES = REPO_ROOT / "main_computer" / "viewport_route_dispatch.py"
 VIEWPORT_ENERGY_ROUTES = REPO_ROOT / "main_computer" / "viewport_routes_energy.py"
 
 
 def test_worker_app_keeps_buy_and_sell_concerns_in_one_clear_worker_surface() -> None:
-    html = WORKER_HTML.read_text(encoding="utf-8")
-    css = WORKER_CSS.read_text(encoding="utf-8")
-    js = WORKER_JS.read_text(encoding="utf-8")
-    bindings = WORKER_BINDINGS_JS.read_text(encoding="utf-8")
-
-    assert 'class="worker-market-tabs"' not in html
-    assert 'class="worker-market-tab"' not in html
-    assert 'href="#worker-sell-work"' not in html
-    assert 'href="#worker-use-remote-workers"' not in html
-    assert "Sell Work" in html
-    assert "How others pay me" in html
-    assert "Use Remote Workers" in html
-    assert "How I pay others" in html
-    assert html.index('id="worker-sell-work"') < html.index('id="worker-use-remote-workers"')
-
-    # The Worker surface owns both marketplace policies, but the labels make it
-    # clear which side pays and which side gets paid.
-    assert '<main class="worker-pane worker-seller' not in html
-    assert '<section class="worker-pane worker-seller' in html
-    assert 'class="worker-pane worker-buyer' in html
-    assert 'class="worker-pane worker-hubs' not in html
-    assert 'id="worker-add-hub-form"' not in html
-    assert 'id="worker-hub-list"' not in html
-    assert 'id="worker-test-hubs"' not in html
-    assert "workerDefaultHubs" not in js
-    assert "workerHubs" not in js
-    assert "renderWorkerHubs" not in js
-    assert "workerAddHubForm" not in bindings
-    assert "workerHubList" not in bindings
-    assert "workerTestHubs" not in bindings
-    assert "Configure how other hub users pay this machine" in html
-    assert "Configure how this machine is allowed to pay other workers" in html
-    assert "Enable paid overflow" in html
-    assert "Max ETH per estimated token" in html
-    assert 'id="worker-remote-credits-per-token" type="number" min="0.000000000000000001" step="0.000000000000000001" value="0.001"' in html
-    assert "Approximation only: the UI shows ETH while request budgets are carried as exact wei strings." in html
-    assert "Approximation only: used with the prompt estimate to compute the maximum remote request budget." in html
-    assert "Busy-local overflow flow" not in html
-    assert "Show the count to the user, not the workers' private minimum prices." not in html
-
-    # Remote overflow is a privacy-preserving availability check, not a lowest-price browser.
-    assert "Lowest compatible offer" not in html
-    assert "lowest price" not in html.lower()
-    assert "future/requester concern" not in html
-
-    assert "Advanced seller availability ideas" not in html
-    assert "Idle windows, resource limits, model warmth, and future work types" not in html
-    assert "Future seller pricing ideas" not in html
-    assert "Future allowed work" not in html
-    assert "Normal usage hours" not in html
-    assert "Lock AI model when working" not in html
-    assert "worker-lock-ai-model" not in html
-    assert "worker-rental-window" not in html
-    assert "lockAiModel" not in js
-    assert "workerLockAiModel" not in js
-    assert "workerLockAiModel" not in bindings
-
-    # The sell pane must not be a nested <main>: the application shell applies
-    # taskbar-reserved padding to main elements, which would shove the seller
-    # content to the right and starve the form for width.
-    assert html.count("<main") == 0
-
-    seller_section = html[html.index('id="worker-sell-work"') : html.index('id="worker-use-remote-workers"')]
-    assert 'class="worker-drawer"' not in seller_section
-    network_surface = html[html.index('class="worker-network-surface"') : html.index('id="worker-sell-work"')]
-    primary_offer = seller_section[
-        seller_section.index('class="worker-card worker-field-grid worker-primary-offer"') :
-    ]
-    assert 'class="worker-card worker-start-working-card"' not in seller_section
-    assert 'class="worker-start-working-card worker-wide" aria-label="Worker setup"' in primary_offer
-    assert "Signed Worker Connection" not in html
-    assert "Choose a ring, then sign a connection/account-balance order" not in html
-    assert "Signed Worker Connection" not in network_surface
-    assert primary_offer.index("How others pay me") < primary_offer.index('class="worker-start-working-card worker-wide"')
-    assert primary_offer.index('id="worker-offer-credits-per-token"') < primary_offer.index('id="worker-network-ring"')
-    assert "Registration hub" not in seller_section
-    assert 'id="worker-registration-hub-status"' not in seller_section
-    assert 'id="worker-registration-hub"' not in seller_section
-    assert 'class="worker-card worker-registration-card"' not in seller_section
-    assert 'aria-label="Worker offer registration result"' not in seller_section
-    assert "Registration status" not in seller_section
-    assert 'id="worker-registration-summary"' not in seller_section
-    assert 'id="worker-registered-hub"' not in seller_section
-    assert 'id="worker-registered-offer-id"' not in seller_section
-    assert 'id="worker-registered-price"' not in seller_section
-    assert 'id="worker-registered-model"' not in seller_section
-    assert 'id="worker-node-id"' not in seller_section
-    assert 'id="worker-endpoint"' not in seller_section
-    assert 'id="worker-offer-capability"' not in seller_section
-    assert 'id="worker-max-concurrency"' not in seller_section
-    assert 'id="worker-execution-mode"' not in seller_section
-    assert "Target output tokens per request" in seller_section
-    assert 'id="worker-offer-target-tokens" type="number" min="1" step="1" value="1024"' in seller_section
-    assert "Matches the requester default max output-token authorization" in seller_section
-    assert 'id="worker-offer-models" type="text" value="gemma4:26b-a4b-it-q4_K_M" autocomplete="off" disabled aria-disabled="true"' in seller_section
-    assert "Minimum ETH per estimated token" in seller_section
-    assert 'id="worker-offer-credits-per-token" type="number" min="0.000000000000000001" step="0.000000000000000001" value="0.001"' in seller_section
-    assert "Displayed as ETH decimals; worker registration stores exact wei strings behind the scenes." in seller_section
-    assert 'class="worker-card worker-contract-summary"' not in seller_section
-    assert "Seller offer contract this UI registers" not in html
-    assert "deterministic worker-pull test path" not in html
-    assert ".worker-contract-summary" not in css
-    assert ".worker-registration-card" not in css
-    assert 'id="worker-rental-enabled"' in network_surface
-    assert 'Accept paid jobs' in network_surface
-    assert 'name="worker-seller-availability-mode"' in network_surface
-    assert 'id="worker-seller-availability-mode-totally-idle" value="totally_idle" checked' in network_surface
-    assert 'Only when totally idle' in network_surface
-    assert 'id="worker-seller-availability-mode-ai-idle" value="ai_idle"' in network_surface
-    assert 'When AI is idle' in network_surface
-    assert network_surface.index('id="worker-rental-enabled"') < network_surface.index('id="worker-seller-availability-mode-totally-idle"')
-    assert network_surface.index('id="worker-auto-hub-mainnet"') < network_surface.index('class="worker-card worker-network-card"')
-    assert 'id="worker-rental-enabled"' not in seller_section
-    assert "workerSellerAvailabilityModes" in js
-    assert "sellerAvailabilityMode" in js
-    assert "sellerOnlyWhenIdle" in js
-    assert "rentalOnlyWhenIdle" in js
-    assert 'const workerSellerAvailabilityModes = Array.from(document.querySelectorAll(\'input[name="worker-seller-availability-mode"]\'));' in bindings
-    assert ".worker-auto-hub-card" in css
-    assert ".worker-auto-hub-network-mode" in css
-    assert ".worker-primary-offer > .worker-start-working-card" in css
-    assert "grid-column: 1 / -1;" in css
-
-    assert '<option value="2">Ring 2 - Public</option>' in html
-    assert '<option value="2" selected>Ring 2' not in html
-    assert '<option value="3" selected>Ring 3 - Public untrusted</option>' in html
-    assert '<dd id="worker-network-requested-ring">Ring 3 - Public untrusted</dd>' in html
-    assert 'const WORKER_DEFAULT_RING = "3";' in js
-    assert '"3": "Ring 3 - Public untrusted"' in js
-    assert '"2": "Ring 2 - Public"' in js
-    energy_routes = VIEWPORT_ENERGY_ROUTES.read_text(encoding="utf-8")
+    from main_computer.mcel_worker_application import compile_worker_application, render_worker_page
+    ir, _ = compile_worker_application(REPO_ROOT)
+    intents = {intent['id']: intent for intent in ir['intents']}
+    assert {'intent:save-seller', 'intent:save-requester', 'intent:register-offer',
+            'intent:choose-network', 'intent:save-policy'} <= intents.keys()
+    for name in ('save-seller', 'save-requester', 'register-offer', 'save-policy'):
+        assert intents['intent:' + name]['confirmationRequired'] is True
+    html = render_worker_page(REPO_ROOT, canonical=True)
+    assert 'id="worker-app"' not in html
+    assert 'id="worker-sell-work"' not in html
+    assert 'id="worker-use-remote-workers"' not in html
+    assert 'data-mcel-worker-phase="promoted"' in html
+    js = WORKER_JS.read_text(encoding='utf-8')
+    assert 'function bindWorkerAutosaveSetting(' not in js
+    assert 'function workerStartSettingsPolling(' not in js
+    assert 'function renderWorkerNetworkSurface(' not in js
+    energy_routes = VIEWPORT_ENERGY_ROUTES.read_text(encoding='utf-8')
     assert "collect_windows_user_activity" in energy_routes
     assert "_worker_local_ai_capacity_snapshot" in energy_routes
     assert "Only when totally idle is selected" in energy_routes
-    # The layout presents selling first, then buying remote work below it,
-    # because a worker must be sell-ready before it can safely use others.
-    assert "grid-template-columns: minmax(0, 1fr);" in css
-    assert '        "seller"\n        "buyer";' in css
-    assert '"hubs"' not in css
-    assert '"seller buyer"' not in css
-    assert '"tabs tabs"' not in css
-    assert '"hubs hubs"' not in css
-    assert '"seller seller"' not in css
-    assert '"hubs buyer"' not in css
-    assert css.index('"seller"') < css.index('"buyer"')
-    assert ".worker-market-tabs" not in css
-    assert ".worker-market-tab-remote" not in css
-    assert ".worker-seller > .worker-pane-head" in css
-    assert "grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));" in css
-    assert ".worker-remote-policy" in css
-    assert ".worker-remote-flow" not in css
-    assert "container-type: inline-size" in css
-    assert "@container (max-width: 1150px)" in css
-
-    # The remote payment policy is saved to the local backend so Chat Console
-    # readiness does not rely on browser localStorage as credit/key truth.
-    assert '"/api/applications/worker/settings"' in js
-    assert "workerLoadSettingsFromBackend" in js
-    assert "applyWorkerSettings" in js
-    assert "remoteCreditsPerToken" in js
-    assert 'workerPositiveDecimalString(workerElementValue(workerRemoteCreditsPerToken, "0.001"), "0.001")' in js
-    assert "hubs:" not in js
-    assert "parsed.hubs" not in js
-    assert "workerApplyRemoteEnabledFromBackend(parsed.remoteEnabled, {requestStartedAt})" in js
-    assert "workerPollRemoteEnabledFromBackend" in js
-    assert "WORKER_SETTINGS_POLL_INTERVAL_MS = 2500" in js
-    assert "workerRemoteEnabledLastLocalEditAt" in js
-    assert "startedAt < workerRemoteEnabledLastLocalEditAt" in js
-    # The deployed semantic Worker intentionally replaces implicit autosave
-    # with explicitly confirmed seller/requester forms. Browser tests in
-    # test_mcel_worker_marketplace_parity exercise these actual controls.
-    from main_computer.mcel_worker_application import compile_worker_application
-    ir, _ = compile_worker_application(REPO_ROOT)
-    intents = {intent["id"]: intent for intent in ir["intents"]}
-    for name in ("save-seller", "save-requester"):
-        assert intents["intent:" + name]["confirmationRequired"] is True
-    source = (REPO_ROOT / "mcel_apps/worker/application.js").read_text(encoding="utf-8")
-    assert 'submitLabel:"Save Seller Offer",intent:saveSeller' in source
-    assert 'submitLabel:"Save Requester Limits",intent:saveRequester' in source
-    assert "changed_fields" in js
-    assert "remoteMaxOutputTokens" in js
-    assert "sellerTargetTokens" in js
-    assert "sellerCreditsPerToken" in js
-    assert "target_output_tokens: targetOutputTokens" in js
-    assert "remoteAskBeforeSpend" in js
-    assert "workerRemoteCreditsPerToken" in bindings
-    assert "workerRemoteMaxOutputTokens" in bindings
-    assert "workerOfferTargetTokens" in bindings
-    assert "workerOfferCreditsPerToken" in bindings
-    assert "workerRemoteAskBeforeSpend" in bindings
 
 
 def test_worker_offer_registration_ui_posts_through_local_proxy() -> None:
@@ -220,7 +50,7 @@ def test_worker_offer_registration_ui_posts_through_local_proxy() -> None:
     assert 'id="worker-offer-capability"' not in html
     assert 'id="worker-max-concurrency"' not in html
     assert 'id="worker-execution-mode"' not in html
-    assert 'id="worker-register-offer"' in html
+    assert '"register-offer"' in (REPO_ROOT / "mcel_apps/worker/application.js").read_text(encoding="utf-8")
     assert 'id="worker-registration-summary"' not in html
     assert 'id="worker-registered-offer-id"' not in html
     assert 'id="worker-registered-price"' not in html
@@ -251,9 +81,6 @@ def test_worker_offer_registration_ui_posts_through_local_proxy() -> None:
 
     assert "workerRegistrationHub" not in bindings
     assert "workerRegistrationHubStatus" not in bindings
-    assert "workerOfferTargetTokens" in bindings
-    assert "workerOfferCreditsPerToken" in bindings
-    assert "workerRegisterOffer" in bindings
     assert "workerRegistrationSummary" not in bindings
     assert "workerRegisteredOfferId" not in bindings
     assert "workerRegisteredPrice" not in bindings
@@ -333,8 +160,7 @@ def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys
     assert "Hub Wallet Credit" not in html
     assert "Fund Hub Wallet Credit" not in html
     assert "Fund Hub Wallet Credit" not in js
-    assert html.index('id="worker-hub-credit-card"') < html.index('class="worker-card worker-field-grid worker-remote-policy"')
-    bridge_card_end = html.index('class="worker-card worker-field-grid worker-remote-policy"')
+    bridge_card_end = len(html)
     bridge_card_start = html.index('id="worker-hub-credit-card"')
     bridge_slice = html[bridge_card_start:bridge_card_end]
     assert "Recovery Methods" not in bridge_slice
@@ -343,7 +169,6 @@ def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys
     assert "Request Faucet Funds" in html
     assert "verified ethers wallet state" in html
     assert '"/api/xlag/dev/faucet"' in js
-    assert "WORKER_DEV_CHAIN_ID_DECIMAL = 42424242" in js
     assert 'WORKER_DEV_CHAIN_ID_HEX = "0x28757b2"' in js
     assert 'WORKER_DEV_CHAIN_RPC_URL = "http://127.0.0.1:18545"' in js
     assert 'WORKER_DEV_CHAIN_NAME = "Main Computer Dev Chain"' in js
@@ -420,171 +245,37 @@ def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys
 
 
 def test_worker_network_tabs_drive_selected_network_session() -> None:
-    html = WORKER_HTML.read_text(encoding="utf-8")
-    css = WORKER_CSS.read_text(encoding="utf-8")
-    js = WORKER_JS.read_text(encoding="utf-8")
-    bindings = WORKER_BINDINGS_JS.read_text(encoding="utf-8")
-    dispatch = VIEWPORT_ROUTES.read_text(encoding="utf-8")
-    energy_routes = VIEWPORT_ENERGY_ROUTES.read_text(encoding="utf-8")
-
-    assert 'class="worker-card worker-auto-hub-card"' in html
-    assert 'name="worker-auto-connect-network"' in html
-    assert 'id="worker-auto-hub-status"' in html
-    assert 'data-worker-network="mainnet"' in html
-    assert 'data-worker-network="testnet"' in html
-    assert 'data-worker-network="test"' in html
-    assert 'data-worker-network="dev"' in html
-    assert 'data-worker-network="none"' not in html
-    assert html.index('id="worker-auto-hub-mainnet"') < html.index('id="worker-auto-hub-testnet"') < html.index('id="worker-auto-hub-test"') < html.index('id="worker-auto-hub-dev"')
-    assert html.index('class="worker-card worker-auto-hub-card"') < html.index('class="worker-card worker-network-card"')
-    assert 'id="worker-network-ring"' in html
-    assert 'id="worker-network-work-now"' in html
-    assert 'id="worker-work-now-dialog"' in html
-    assert 'id="worker-work-now-finish"' in html
-    assert 'id="worker-work-now-custom-minutes"' in html
-    assert 'id="worker-runtime-activate"' not in html
-    assert 'id="worker-runtime-stop"' not in html
-    assert 'id="worker-runtime-accept-paid-jobs"' in html
-    assert 'id="worker-runtime-availability-mode"' in html
-    assert 'id="worker-runtime-policy"' in html
-    assert 'id="worker-runtime-policy-reason"' in html
-    assert 'id="worker-runtime-hub-availability"' in html
-    assert 'id="worker-runtime-active-jobs"' in html
-    assert 'id="worker-runtime-last-update"' in html
-    assert 'id="worker-runtime-last-heartbeat"' in html
-    assert 'id="worker-runtime-last-error"' in html
-    assert 'id="worker-runtime-primary-status"' in html
-    assert 'id="worker-runtime-primary-reason"' in html
-    assert 'id="worker-runtime-primary-next"' in html
-    assert 'id="worker-network-connect-wallet"' not in html
-    assert "Network selection handles wallet connection" not in html
-    assert 'id="worker-network-disconnect"' in html
-    assert "Clear auto hub / Disconnect" in html
-    assert "The automatic hub above is the only worker/requester target that auto-connects" in html
-    assert 'id="worker-runtime-state-card"' in html
-    assert 'id="worker-runtime-state-center"' in html
-    assert html.index('class="worker-card worker-fleet-card"') < html.index('id="worker-runtime-state-card"')
-    assert ".worker-runtime-state-card" in css
-    assert ".worker-runtime-state-corner" in css
-    assert "grid-column: 3;" in css
-    assert "width: 322px;" in css
-    assert "min-width: 322px;" in css
-    assert "border: 0;" in css
-    assert "workerRuntimeStateVisualModel" in js
-    assert "workerRenderRuntimeStateCard" in js
-
-    assert "workerAutoHubStatus" in bindings
-    assert "workerAutoHubNetworkModes" in bindings
-    assert "workerNetworkTabs" in bindings
-    assert "workerNetworkRing" in bindings
-    assert "workerNetworkWorkNow" in bindings
-    assert "workerWorkNowDialog" in bindings
-    assert "workerWorkNowFinish" in bindings
-    assert "workerRuntimeActivate" not in bindings
-    assert "workerRuntimeStop" not in bindings
-    assert "workerRuntimeAcceptPaidJobs" in bindings
-    assert "workerRuntimeAvailabilityMode" in bindings
-    assert "workerRuntimePolicy" in bindings
-    assert "workerRuntimePolicyReason" in bindings
-    assert "workerRuntimeHubAvailability" in bindings
-    assert "workerRuntimeActiveJobs" in bindings
-    assert "workerRuntimeLastUpdate" in bindings
-    assert "workerRuntimeLastHeartbeat" in bindings
-    assert "workerRuntimeLastError" in bindings
-    assert "workerRuntimePrimaryStatus" in bindings
-    assert "workerRuntimePrimaryReason" in bindings
-    assert "workerRuntimePrimaryNext" in bindings
-    assert "workerRuntimeStateCard" in bindings
-    assert "workerRuntimeStateCenter" in bindings
-    assert "workerRuntimeStateFoot" in bindings
-    assert "workerNetworkConnectWallet" not in bindings
-    assert "workerFleetMainnet" in bindings
-
-    assert ".worker-network-surface" in css
-    assert ".worker-auto-hub-card" in css
-    assert ".worker-auto-hub-network-mode" in css
-    assert ".worker-auto-hub-card .worker-switch.is-selected" in css
-    assert ".worker-network-tab" not in css
-
-    assert "WORKER_NETWORK_ORDER = [\"mainnet\", \"testnet\", \"test\", \"dev\"]" in js
+    from main_computer.mcel_worker_application import compile_worker_application
+    ir, _ = compile_worker_application(REPO_ROOT)
+    ids = {item['id'] for item in ir['intents']}
+    assert {'intent:choose-network', 'intent:commit-hub-choice', 'intent:select-destination',
+            'intent:disconnect', 'intent:work-now', 'intent:finish-work-now'} <= ids
+    js = WORKER_JS.read_text(encoding='utf-8')
+    css = WORKER_CSS.read_text(encoding='utf-8')
+    dispatch = VIEWPORT_ROUTES.read_text(encoding='utf-8')
+    energy_routes = VIEWPORT_ENERGY_ROUTES.read_text(encoding='utf-8')
+    assert 'function workerSelectNetworkAndConnectWallet(' not in js
+    assert 'function workerStartRuntimeSync(' not in js
+    assert 'function workerRenderDestinationMode(' not in js
+    assert 'WORKER_NETWORK_ORDER = ["mainnet", "testnet", "test", "dev"]' in js
     assert 'WORKER_NETWORK_NONE = "none"' in js
-    assert '"/api/applications/worker/network-session"' in js
-    assert '"/api/applications/worker/work-now"' in js
-    assert '"/api/applications/worker/runtime-status"' in js
-    assert '"/api/applications/worker/runtime-sync"' in js
-    assert "workerLoadNetworkSessionFromBackend" in js
-    assert "workerSyncRuntime" in js
-    assert "workerRuntimePhaseLabel" in js
-    assert "workerRuntimePrimaryDisplay" in js
-    assert "workerRuntimePolicyPayload" in js
-    assert "workerRuntimeSupervisorFoot" in js
-    assert "workerRuntimeSupervisorPayload" in js
-    assert "Backend heartbeat active" in js
-    assert "Backend heartbeat stale." in js
-    assert "supervisor: data.supervisor" in js
-    assert "Worker registration has not been submitted to the Hub." in js
-    assert "Work now" in js
-    assert "Retry Hub Registration" not in js
-    assert "Submitted saved" not in js
-    assert "const retryingHubRegistration" not in js
-    assert "Worker has not been registered with the Hub." in js
-    assert "workerSelectNetwork" in js
-    assert "workerAutoConnectNetworkFromForm" in js
-    assert "workerSetAutoConnectNetwork" in js
-    assert "openWorkerWorkNowDialog" in js
-    assert "buildWorkerNetworkRegistrationPayload" in js
-    assert "WORKER_CONNECT_ORDER_FAR_FUTURE_EXPIRES_AT" not in js
-    assert "main_computer_worker_connect_order" not in js
-    assert "signer.signMessage(message)" not in js
-    assert "Date.now() + 10 * 60 * 1000" not in js
-    assert "workerSelectedWalletChainIdHex" in js
-    assert "workerSelectedWalletRpcUrl" in js
-    assert "workerNetworkWalletConnectedToSelected" in js
-    assert "workerSelectNetworkAndConnectWallet" in js
-    assert "workerDisconnectSelectedNetworkAndWallet" in js
-    assert "Hub reachable · wallet required" in js
-    assert "Hub reachable · wallet ready" in js
-    assert "Hub session offline" in js
-    assert "Reaching hub" in js
-    assert "Hub unreachable" in js
-    assert "Retry Hub" in js
-    assert "Worker setup incomplete" in js
-    assert "Worker runtime connected" in js
-    assert "Active Hub Session" in html
-    assert "Hub session" in html
-    assert "Connect your wallet or load an active saved worker multi-session key before completing Worker setup." in js
-    assert "workerNetworkConnectWallet" not in js
-    assert "workerNetworkWorkNow.disabled = workerNetworkWorkNowInFlight || workerMultisessionInFlight || (!workerWorkNowOverrideActive() && !workerNetworkCanWorkNow())" in js
-    assert "Work now" in js
-    assert "Working now ·" in js
-    assert "Finish after current request" in html
-    assert "work-now-no-active-key" in js
-    assert "No active multi-session key is loaded for this Hub. Signing a fresh key request before worker registration…" in js
-    assert "function workerNetworkAuthorizedWalletAddress" in js
-    assert "allowSelectedHubFallback: true" in js
-    assert "workerNetworkBrowserWalletConnectedToSelected" in js
-    assert "work-now-cached-key" in js
-    assert "Connect the matching wallet or load an active saved worker multi-session key before using Work now." in js
-    can_start_body = js[js.index("function workerNetworkCanWorkNow()"):js.index("function workerNetworkSetText", js.index("function workerNetworkCanWorkNow()"))]
-    assert "Boolean(workerActiveMultisessionKey())" not in can_start_body
-    assert "workerNetworkAuthorizedWalletAddress()" in can_start_body
-    assert "!workerMultisessionInFlight" in can_start_body
-    assert "workerRuntimeActivate" not in js
-    assert "workerRuntimeStop" not in js
-    assert "The backend supervisor keeps the worker runtime connected while Accept Paid Jobs and local policy allow it." in js
-    assert "workerRuntimeShouldSync" in js
-    assert "workerNetworkWalletConnectedToSelected()" in js
-
-    assert "WORKER_STATUS_MESSAGE_MAX_LENGTH = 260" in js
-    assert "function workerSetSaveStatus" in js
-    assert "function workerUserFacingWalletErrorMessage" in js
-    assert "Wallet signature request was rejected." in js
-    assert "Worker connect order signing failed: ${error.message || error}" not in js
-    assert "#worker-save-status" in css
-    assert "Keep wallet/provider errors from widening the worker surface." in css
-    assert "overflow-wrap: anywhere" in css
-    assert "word-break: break-word" in css
-
+    assert 'function workerNetworkAuthorizedWalletAddress' in js
+    assert 'allowSelectedHubFallback: true' in js
+    assert 'workerNetworkBrowserWalletConnectedToSelected' in js
+    assert 'work-now-cached-key' in js
+    assert 'work-now-no-active-key' in js
+    assert 'workerNetworkWalletConnectedToSelected()' in js
+    assert 'WORKER_STATUS_MESSAGE_MAX_LENGTH = 260' in js
+    assert 'function workerSetSaveStatus' in js
+    assert 'function workerUserFacingWalletErrorMessage' in js
+    assert 'Wallet signature request was rejected.' in js
+    assert '#worker-save-status' in css
+    assert 'overflow-wrap: anywhere' in css
+    assert 'word-break: break-word' in css
+    can_start_body = js[js.index('function workerNetworkCanWorkNow()'):js.index('function workerApplyNetworkPayload', js.index('function workerNetworkCanWorkNow()'))]
+    assert 'Boolean(workerActiveMultisessionKey())' not in can_start_body
+    assert 'workerNetworkAuthorizedWalletAddress()' in can_start_body
+    assert '!workerMultisessionInFlight' in can_start_body
     assert '"/api/applications/worker/network-session"' in dispatch
     assert "self._handle_worker_network_session_load()" in dispatch
     assert "self._handle_worker_network_session_select()" in dispatch

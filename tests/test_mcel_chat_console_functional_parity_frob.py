@@ -49,7 +49,7 @@ class ChatConsoleFunctionalParityTests(unittest.TestCase):
     def test_source_fingerprints_cover_actual_renderer_runtime_and_worker(self):
         source=self.result['source_sha256']
         for path in (
-            'main_computer/web/applications/apps/chat-console.html',
+            'mcel_apps/chat-console/notebook.html',
             'main_computer/web/applications/scripts/chat-console-state.js',
             'main_computer/web/applications/scripts/chat-console.js',
             'main_computer/web/applications/scripts/mcel-semantic-chat-console.js',

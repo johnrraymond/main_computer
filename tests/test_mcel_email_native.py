@@ -72,7 +72,7 @@ def nav(page):
 
 def test_empty_enrollment_and_first_account(page):
     page.set_content(render_email_page());wait_view(page,'add')
-    assert nav(page)==['Add Account']
+    assert nav(page)==['Add Account','My Mail Servers']
     assert page.get_by_role('button',name='Reconnect',exact=True).count()==0
     assert 'Measurements and results' not in page.locator('#mcel-workbench').inner_text()
     assert 'No observation loaded' not in page.locator('#mcel-workbench').inner_text()
@@ -96,7 +96,7 @@ def test_empty_enrollment_and_first_account(page):
 def test_multiple_accounts_message_and_reply(page):
     page.evaluate("()=>{window.testMail.senders={alpha:{email:'alpha@example.test',default_identity:''},beta:{email:'beta@example.test',default_identity:''}}}")
     page.set_content(render_email_page());wait_view(page,'mail')
-    assert nav(page)==['Unified Inbox','alpha@example.test','beta@example.test','Add Account']
+    assert nav(page)==['Unified Inbox','alpha@example.test','beta@example.test','Add Account','My Mail Servers']
     page.locator('[data-select-key="account:alpha"]').click()
     page.wait_for_function('()=>document.querySelector("[data-mcel-navigation-list] button[data-select-key^=folder]")!==null')
     wait_view(page,'mail')
@@ -119,7 +119,7 @@ def test_failed_inventory_is_not_empty_inventory(page):
     page.evaluate("()=>{window.fetch=async()=>({ok:false,json:async()=>({ok:false,error:'GOFER_AUTH_RATE_LIMITED'})})}")
     page.set_content(render_email_page())
     page.wait_for_function("document.getElementById('mcel-workbench-status').textContent.includes('GOFER_AUTH_RATE_LIMITED')")
-    assert nav(page)==[]
+    assert nav(page)==['My Mail Servers']
     assert not page.locator('form[data-intent="intent:enroll"]').is_visible()
     assert 'No observation loaded' not in page.locator('#mcel-workbench').inner_text()
 

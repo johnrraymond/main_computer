@@ -551,7 +551,7 @@ def make_digest_contract(spec: AgentRunSpec) -> DigestJobContract:
         file_hints = (
             "micro_agent_canvas.py",
             "main_computer/viewport_routes_energy.py",
-            "main_computer/web/applications/scripts/worker.js",
+            "main_computer/web/applications/scripts/mcel-marketplace-worker.js",
             "tests/test_micro_agent_canvas.py",
             "tests/test_worker_idle_availability.py",
         )

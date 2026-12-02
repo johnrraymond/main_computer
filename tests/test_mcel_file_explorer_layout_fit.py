@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CSS = ROOT / "main_computer" / "web" / "applications" / "styles" / "file-explorer.css"
-SURFACE_JS = ROOT / "main_computer" / "web" / "applications" / "scripts" / "mcel-file-explorer-surface.js"
+CSS = ROOT / "tools/fixtures/mcel_file_explorer_retired/styles/file-explorer.css"
+SURFACE_JS = ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-surface.js"
 SELF_DIAGNOSIS_JS = ROOT / "main_computer" / "web" / "applications" / "scripts" / "mcel-self-diagnosis.js"
 DOC = ROOT / "pretty_docs" / "mcel-file-explorer-layout-fit.md"
 

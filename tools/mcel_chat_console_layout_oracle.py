@@ -688,7 +688,7 @@ def causal_authority(browser, *, repo: Path = ROOT) -> dict:
             'reference_controls':controls,'application_cases':cases,
             'fingerprints':{str(path.relative_to(repo)):hashlib.sha256(path.read_bytes()).hexdigest()
                             for path in [repo/'main_computer/mcel_chat_console_host.py',
-                                         repo/'tools/fixtures/mcel_semantic_chat_console/application.js',
+                                         repo/'mcel_apps/chat-console/application.js',
                                          repo/'main_computer/web/applications/scripts/mcel-semantic-layout-inference.js']},
             'notes':['The original layout/functional Frobs are separate and unchanged',
                      'The reference is an engine-driven positive control, not an accepted Chat Console design',
@@ -750,7 +750,7 @@ def main(argv=None) -> int:
     status='FAIL' if counts['FAIL'] else 'INCOMPLETE' if counts['INCOMPLETE'] else 'PASS'
     fingerprint_paths=(STYLESHEET,CALCULATOR_STYLESHEET,MCEL_BACKGROUND_STYLESHEET,SEMANTIC_CSS,SEMANTIC_RUNTIME,
         ROOT/'main_computer/web/applications.html',
-        ROOT/'main_computer/web/applications/apps/chat-console.html',
+        ROOT/'mcel_apps/chat-console/notebook.html',
         ROOT/'main_computer/web/applications/scripts/chat-console.js',
         ROOT/'mcel_apps/calculator/application.js')
     source_fingerprints={str(path.relative_to(ROOT)).replace('\\','/'):hashlib.sha256(path.read_bytes()).hexdigest()

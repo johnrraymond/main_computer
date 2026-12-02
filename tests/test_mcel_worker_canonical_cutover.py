@@ -42,13 +42,17 @@ def test_legacy_worker_mount_physically_retired():
     shell = (web / 'applications.html').read_text(encoding='utf-8')
     bindings = (web / 'applications/scripts/dom-bindings.js').read_text(encoding='utf-8')
     routing = (web / 'applications/scripts/app-routing.js').read_text(encoding='utf-8')
-    controller = (web / 'applications/scripts/worker.js').read_text(encoding='utf-8')
+    controller = (web / 'applications/scripts/mcel-marketplace-worker.js').read_text(encoding='utf-8')
     for asset in ('apps/worker.html', 'scripts/worker.js', 'styles/worker.css'):
         assert '@include applications/' + asset not in shell
     assert '@include applications/scripts/dom-bindings/worker.js' not in bindings
     assert 'initWorkerApp' not in routing and 'function initWorkerApp(' not in controller
     assert '"worker"' in routing.split('const semanticCanonicalApps = new Set(', 1)[1].split(');', 1)[0]
     assert not (ROOT / 'main_computer/mcel_worker_route_promotion.py').exists()
+    for asset in ('apps/worker.html', 'scripts/worker.js', 'styles/worker.css', 'scripts/dom-bindings/worker.js'):
+        assert not (web / 'applications' / asset).exists(), asset
+    for symbol in ('function renderWorkerNetworkSurface(', 'function bindWorkerAutosaveSetting(', 'function workerStartSettingsPolling(', 'function workerStartRuntimeSync('):
+        assert symbol not in controller
 
 
 def test_canonical_http_shell_and_worker_child_are_distinct(monkeypatch):

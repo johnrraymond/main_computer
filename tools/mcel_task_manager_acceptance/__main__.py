@@ -67,7 +67,7 @@ def bounded_main(argv=None):
             'intents':sorted(i['id'] for i in p3['intents']),
             'capabilities':{c['id']:c['risk'] for c in p3['capabilities']},
             'sourceHashes':{str(path.relative_to(ROOT)):digest(path) for path in (
-                ROOT/'mcel_apps/task-manager/application.js',
+                ROOT/'tools/fixtures/mcel_task_manager_generated_p3/application.js',
                 ROOT/'main_computer/mcel_knowledge/semantic_composition.py',
                 ROOT/'main_computer/task_manager.py',
                 ROOT/'main_computer/heartbeat.py')},
@@ -142,7 +142,7 @@ from .lab import isolated_schedule_store,disposable_process_effects
 
 ROOT=Path(__file__).resolve().parents[2]
 DEFAULT=ROOT/'runtime/reports/mcel-task-manager-acceptance'
-SOURCES=('mcel_apps/task-manager/application.js',
+SOURCES=('tools/fixtures/mcel_task_manager_generated_p3/application.js',
  'main_computer/mcel_semantic_generated_host.py','main_computer/mcel_knowledge/semantic_composition.py',
  'main_computer/task_http_authority.py','main_computer/task_manager.py','main_computer/heartbeat.py',
  'main_computer/viewport_route_dispatch.py','main_computer/web/applications/scripts/mcel-semantic-read-ports.js',
@@ -483,7 +483,7 @@ def integration_main(argv=None):
                 'tests/test_mcel_p3_operational.py',
                 'main_computer/task_manager.py','main_computer/viewport_routes_task.py',
                 'main_computer/task_http_authority.py',
-                'mcel_apps/task-manager/application.js',
+                'tools/fixtures/mcel_task_manager_generated_p3/application.js',
                 'main_computer/web/applications/scripts/mcel-semantic-read-ports.js',
                 'main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js')},
             'pytestOutputSha256':digest(output/'pytest-output.txt')}

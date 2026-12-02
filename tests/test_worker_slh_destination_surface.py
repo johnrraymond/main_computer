@@ -17,9 +17,7 @@ import pytest
 from main_computer.viewport_routes_energy import ViewportEnergyRoutesMixin
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = (ROOT / 'main_computer/web/applications/apps/worker.html').read_text(encoding='utf-8')
-JS = (ROOT / 'main_computer/web/applications/scripts/worker.js').read_text(encoding='utf-8')
-CSS = (ROOT / 'main_computer/web/applications/styles/worker.css').read_text(encoding='utf-8')
+JS = (ROOT / 'main_computer/web/applications/scripts/mcel-marketplace-worker.js').read_text(encoding='utf-8')
 
 
 class WorkerViewport(ViewportEnergyRoutesMixin):
@@ -111,63 +109,17 @@ def test_existing_marketplace_profiles_and_wallet_selection_remain_unchanged(tmp
     assert view._worker_network_profile_hub_url('slh') == ''
 
 
-def test_markup_has_one_radio_group_and_a_real_slh_conditional_surface():
-    assert 'id="worker-auto-hub-slh" value="slh" data-worker-network="slh"' in HTML
-    for network in ['mainnet', 'testnet', 'test', 'dev', 'slh']:
-        assert re.search(r'<input[^>]+name="worker-auto-connect-network"[^>]+value="' + network + r'"', HTML)
-    assert 'id="worker-slh-panel"' in HTML
-    assert 'id="worker-marketplace-workspace"' in HTML
-    assert 'data-worker-marketplace' in HTML
-    assert 'id="worker-slh-enrollment-status">Check SLH Worker Bank' in HTML
-    assert 'worker-app [hidden]' in CSS and 'display: none !important' in CSS
-    assert 'id="worker-network-work-now"' in HTML  # kept for marketplace
-    assert 'id="worker-register-offer" data-worker-marketplace' in HTML
-    assert 'id="worker-save-settings"' in HTML  # remains available in either mode
-    assert 'id="worker-remote-enabled"' in HTML  # preferences not deleted
-
-
-def test_slh_selection_never_launches_metamask():
-    fn_start = JS.index('async function workerSelectNetworkAndConnectWallet(')
-    fn_end = JS.index('async function workerDisconnectSelectedNetworkAndWallet(', fn_start)
-    fn = JS[fn_start:fn_end]
-    assert 'if (selected === "slh") return;' in fn
-    assert fn.index('if (selected === "slh") return;') < fn.index('connectWorkerPrimaryWallet(event)')
+def test_canonical_slh_destination_is_separate_from_wallet_controls():
+    from main_computer.mcel_worker_application import compile_worker_application, render_worker_page
+    ir, _ = compile_worker_application(ROOT)
+    ids = {item['id'] for item in ir['intents']}
+    assert {'intent:choose-network', 'intent:save-slh-target', 'intent:request-enrollment'} <= ids
+    html = render_worker_page(ROOT, canonical=True)
+    assert 'id="worker-slh-panel"' not in html
+    assert 'function workerSelectNetworkAndConnectWallet(' not in JS
+    assert 'function workerRenderDestinationMode(' not in JS
     assert 'const WORKER_DESTINATIONS = [...WORKER_NETWORK_ORDER, "slh"];' in JS
-    assert 'workerRenderDestinationMode(selected);' in JS
-
-
-def test_conditional_rendering_runs_for_slh_and_marketplace_without_deleting_form_data():
-    node = shutil.which('node')
-    if not node:
-        pytest.skip('Node.js unavailable')
-    start = JS.index('    function workerRenderDestinationMode(selected) {')
-    end = JS.index('    function renderWorkerNetworkSurface() {', start)
-    function_source = JS[start:end]
-    script = '''
-const vm = require('node:vm');
-const source = %s;
-const assert = require('node:assert/strict');
-const hiddenElements = Array.from({length: 9}, () => ({hidden: false, value: 'preserved'}));
-const elements = new Map();
-for (const key of ['worker-slh-panel','worker-connection-title','worker-slh-selection','worker-slh-runtime-status','worker-slh-models','worker-slh-active-jobs']) elements.set('#'+key,{hidden:true,textContent:''});
-const ctx = {
-  workerApp:{dataset:{},querySelectorAll:()=>hiddenElements},
-  document:{querySelector:(q)=>elements.get(q)},
-  workerNetworkSetText:(el,txt)=>{if(el)el.textContent=String(txt);},
-  workerRuntimeStatus:{runtime:{state:'SETUP'},phase:'not_accepting',active_jobs:0},
-  workerOfferModels:{value:'gemma4:26b'}
-};
-const run = vm.runInNewContext('('+source.trim()+')',ctx);
-run('slh');
-assert.equal(ctx.workerApp.dataset.workerDestination,'slh');
-assert.equal(elements.get('#worker-slh-panel').hidden,false);
-assert.equal(elements.get('#worker-slh-runtime-status').textContent,'SETUP');
-assert.equal(elements.get('#worker-slh-models').textContent,'gemma4:26b');
-assert.ok(hiddenElements.every(x=>x.hidden && x.value==='preserved'));
-run('mainnet');
-assert.equal(ctx.workerApp.dataset.workerDestination,'marketplace');
-assert.equal(elements.get('#worker-slh-panel').hidden,true);
-assert.ok(hiddenElements.every(x=>!x.hidden && x.value==='preserved'));
-''' % json.dumps(function_source)
-    result = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=15)
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert '["mainnet","testnet","test","dev"].includes(choice)' in html
+    # Actual radio selection, no wallet launch, and conditional visibility are
+    # exercised through the canonical UI in test_mcel_worker_hub_navigation.py
+    # and test_mcel_worker_wallet_compat.py, not a synthetic retired SPA.

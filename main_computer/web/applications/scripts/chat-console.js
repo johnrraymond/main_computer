@@ -4086,7 +4086,7 @@
       if (!variables || !Object.keys(variables).length) {
         throw new Error("No shared variables are available to export.");
       }
-      chatConsoleSaveStatus.textContent = "exporting shared variables...";
+      chatConsoleSetStatus("exporting shared variables...");
       const response = await fetch("/api/applications/chat-console/shared-variables/export", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -4111,7 +4111,7 @@
         throw new Error("Spreadsheet import URL was not returned.");
       }
       window.open(data.spreadsheet_url, "_blank", "noopener");
-      chatConsoleSaveStatus.textContent = `shared variables exported (${data.count || Object.keys(variables).length})`;
+      chatConsoleSetStatus(`shared variables exported (${data.count || Object.keys(variables).length})`);
       return data;
     }
 
@@ -5114,7 +5114,7 @@
       source.selected_output_variant_index = targetIndex;
       saveChatConsoleState("result selected");
       renderChatConsoleNotebook();
-      chatConsoleNotebook.querySelector(`[data-cell-id="${variants[targetIndex].id}"]`)?.scrollIntoView({block: "center"});
+      activeChatConsoleNotebook()?.querySelector(`[data-cell-id="${variants[targetIndex].id}"]`)?.scrollIntoView({block: "center"});
     }
     function chatConsoleMountRequestPayload(part) {
       return part?.content && typeof part.content === "object" && !Array.isArray(part.content) ? part.content : {};

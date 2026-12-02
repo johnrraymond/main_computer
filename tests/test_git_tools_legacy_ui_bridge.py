@@ -34,14 +34,13 @@ console.log(JSON.stringify({{
 
 def test_git_tools_legacy_ui_bridge_load_order_and_task_manager_boundary() -> None:
     html = (WEB_ROOT / "applications.html").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     legacy_bridge = (SCRIPTS / "git-tools-legacy-ui-bridge.js").read_text(encoding="utf-8")
     git_tools = (SCRIPTS / "git-tools.js").read_text(encoding="utf-8")
 
     assert "<!-- @include applications/scripts/git-tools-legacy-ui-bridge.js -->" in html
     assert html.index("git-tools-status-api.js") < html.index("git-tools-legacy-ui-bridge.js")
     assert html.index("git-tools-legacy-ui-bridge.js") < html.index("git-tools-server-panel.js")
-    assert html.index("git-tools-legacy-ui-bridge.js") < html.index("task-manager.js")
     assert html.index("git-tools-legacy-ui-bridge.js") < html.index("git-tools.js")
 
     assert "git-tools.legacy-ui-bridge" in legacy_bridge
@@ -52,11 +51,6 @@ def test_git_tools_legacy_ui_bridge_load_order_and_task_manager_boundary() -> No
     assert "async function refreshGitStatus(" in legacy_bridge
     assert "async function refreshGitShims(" in legacy_bridge
 
-    assert "function gitProjectCommitWorkbenchHtml(" not in task_manager
-    assert "function renderGitProjectWizard(" not in task_manager
-    assert "async function refreshGitTools(" not in task_manager
-    assert "async function refreshGitStatus(" not in task_manager
-    assert "async function refreshGitShims(" not in task_manager
 
     assert "legacyUiBridge" in git_tools
     assert "GitToolsLegacyUiBridge" in git_tools

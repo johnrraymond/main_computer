@@ -61,11 +61,11 @@ def package_image(report, build_dir, docker_exe, timeout):
     return row
 
 
-def run(root,folder,*,bend='bend',wsl=False,timeout=600,source_only=False,docker='docker',toolchain_image=None,skip_docker=False):
+def run(root,folder,*,bend='bend',wsl=False,timeout=600,source_only=False,docker='docker',toolchain_image=None,skip_docker=False,services_only=False):
     root=Path(root).resolve();folder=Path(folder).resolve();folder.mkdir(parents=True,exist_ok=False)
     report={'schema':SCHEMA,'status':'INCOMPLETE','production_promotion':False,'backend':'general',
             'source_integrity':'NOT_CHECKED','stages':{},'service_functional_equivalence':'NOT_ESTABLISHED',
-            'services':{},'external_connections':'NO_LIVE_SERVICE_CONNECTIONS'}
+            'services':{},'external_connections':'NO_LIVE_SERVICE_CONNECTIONS','services_only':services_only}
     def save():
         p=folder/'report.json.tmp';p.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n',encoding='utf-8');p.replace(folder/'report.json')
     def stage(name, action):
@@ -88,10 +88,14 @@ def run(root,folder,*,bend='bend',wsl=False,timeout=600,source_only=False,docker
     except Exception as exc:report['inventory_error']=f'{type(exc).__name__}: {exc}'
     opts=dict(bend=bend,wsl=wsl,timeout=timeout,source_only=source_only)
     try:
-        stage('compiler_features',lambda:compiler_semantics_gate.run(folder/'compiler_features',**opts))
-        stage('value_iteration',lambda:value_iteration_gate.run(folder/'value_iteration',**opts))
-        from . import consolidation_acceptance
-        stage('compiler_consolidation',lambda:consolidation_acceptance.run(root,folder/'compiler_consolidation',**opts))
+        if not services_only:
+            stage('compiler_features',lambda:compiler_semantics_gate.run(folder/'compiler_features',**opts))
+            stage('value_iteration',lambda:value_iteration_gate.run(folder/'value_iteration',**opts))
+            from . import consolidation_acceptance
+            stage('compiler_consolidation',lambda:consolidation_acceptance.run(root,folder/'compiler_consolidation',**opts))
+        else:
+            for name in ('compiler_features','value_iteration','compiler_consolidation'):
+                stage(name,lambda:{'status':'NOT_RUN_SERVICES_ONLY'})
         for name in ('seh','stable_hub'):
             built=stage(name+'_compile',lambda name=name:stable_hub_compile.run(root,folder/name,service_name=name,**opts))
             whole=built.get('whole_service',{})
@@ -106,23 +110,27 @@ def run(root,folder,*,bend='bend',wsl=False,timeout=600,source_only=False,docker
             save()
         # Probe the real source with the new integrated runtime, never substitute
         # a class slice for full-service compilation or a deployable binary.
+        from . import service_binding_gate
+        stage('service_bindings',lambda:service_binding_gate.run(root,folder/'service_bindings',**opts))
         from . import service_objects_gate
         from .deployment import stage_seh, SEH_ENTRY
         from .stable_hub_compile import ENTRY
-        stage('seh_object_budget',lambda:service_objects_gate.run_module(root/service_objects_gate.STREAM,service_objects_gate.STREAM,folder/'seh_object_budget',**opts))
-        stage('seh_object_authenticator',lambda:service_objects_gate.run_module(root/service_objects_gate.AUTH,service_objects_gate.AUTH,folder/'seh_object_authenticator',**opts))
+        if not services_only:
+            stage('seh_object_budget',lambda:service_objects_gate.run_module(root/service_objects_gate.STREAM,service_objects_gate.STREAM,folder/'seh_object_budget',**opts))
+            stage('seh_object_authenticator',lambda:service_objects_gate.run_module(root/service_objects_gate.AUTH,service_objects_gate.AUTH,folder/'seh_object_authenticator',**opts))
         def seh_objects_project():
             with stage_seh(root) as (staged,manifest,check):
-                result=service_objects_gate.project_attempt(staged,SEH_ENTRY,folder/'seh_object_project')
+                result=service_objects_gate.project_attempt(staged,SEH_ENTRY,folder/'seh_object_project',**opts)
                 check();result['deployment_namespace']=manifest;return result
         stage('seh_object_project',seh_objects_project)
-        stage('stable_hub_object_project',lambda:service_objects_gate.project_attempt(root,ENTRY,folder/'stable_hub_object_project'))
+        stage('stable_hub_object_project',lambda:service_objects_gate.project_attempt(root,ENTRY,folder/'stable_hub_object_project',**opts))
         # Do not run Docker at all in source-only mode. Otherwise independent
         # packaging and slice tests cannot mask failed general linking.
         for name in ('seh','stable_hub'):
             whole=report['stages'][name+'_compile'].get('result',{}).get('whole_service',{})
             stage(name+'_image',lambda name=name,whole=whole: {'status':'NOT_REQUESTED'} if source_only or skip_docker else package_image(whole,folder/name/'whole_service',docker,timeout))
         def lab():
+            if services_only:return {'status':'NOT_RUN_SERVICES_ONLY'}
             if source_only or skip_docker:return {'status':'NOT_REQUESTED'}
             if not shutil.which(docker):return {'status':'DOCKER_UNAVAILABLE'}
             args=['all','--repo',str(root),'--docker',docker,'--timeout',str(timeout)]
@@ -149,12 +157,12 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--project-root',type=Path,default=ROOT);p.add_argument('--bend',default='bend');p.add_argument('--wsl',action='store_true')
     p.add_argument('--timeout',type=int,default=600);p.add_argument('--source-only',action='store_true')
-    p.add_argument('--docker',default='docker');p.add_argument('--toolchain-image');p.add_argument('--skip-docker',action='store_true')
+    p.add_argument('--services-only',action='store_true',help='Skip independent corpus and laboratory reruns; never certifies service equivalence');p.add_argument('--docker',default='docker');p.add_argument('--toolchain-image');p.add_argument('--skip-docker',action='store_true')
     a=p.parse_args(argv)
     if a.timeout<1:p.error('positive timeout required')
     root=a.project_root.resolve()
     folder=root/'runtime/reports/python3_to_bend2_dual_service'/f'{time.time_ns()}-{uuid.uuid4().hex[:8]}'
-    run(root,folder,bend=a.bend,wsl=a.wsl,timeout=a.timeout,source_only=a.source_only,docker=a.docker,toolchain_image=a.toolchain_image,skip_docker=a.skip_docker)
+    run(root,folder,bend=a.bend,wsl=a.wsl,timeout=a.timeout,source_only=a.source_only,docker=a.docker,toolchain_image=a.toolchain_image,skip_docker=a.skip_docker,services_only=a.services_only)
     # No complete service functional acceptance gate exists yet. Never return
     # zero for a successful listener, an emitted library, or an unexecuted ELF.
     return 2

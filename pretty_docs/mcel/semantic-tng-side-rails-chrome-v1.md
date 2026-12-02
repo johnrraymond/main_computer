@@ -127,3 +127,27 @@ and clean rail highlights,
 mode and Activity geometry preservation, desktop centering, no overflow at phone
 sizes, profile reversibility, theme-supplied colors, and unchanged Evaluate
 behavior. The standalone Calculator has no Chrome script or paint activation.
+
+## Gold holographic pointer ornament
+
+TNG owns a mouse-shaped optical ornament on an independent, viewport-fixed
+decorative surface in the mounted application document. Its 64 CSS-pixel image (animal approximately
+36 pixels tall) is anchored to the projected nose. Horizontal viewport position
+selects one of 33 five-degree angular channels, +80 degrees at the left edge,
+zero at the center, and -80 degrees at the right edge. The accepted pigment
+is RGB (255, 208, 105), brightness 0.35, gamma 0.72.
+
+The checked-in atlas is generated from the approved ellipsoid-based 3D mouse,
+with occlusion, four 12-bit phase-shifted exposures per 256x256 virtual plate,
+and numerical Fresnel propagation and reconstruction. Each perspective has its
+own virtual recording; this is not a single physical multiplexed plate. To
+regenerate: `python -m tools.build_tng_holographic_mouse_atlas`.
+
+The native pointer-glow lifecycle owns the ornament; there is no runtime FFT,
+PNG encoding, new pointermove listener or independent animation loop. One transparent, non-interactive 64-pixel surface moves with the existing pointer
+frame, using the same atlas and nose projection. It is composited above the
+controls, rather than injected into their backgrounds, so it crosses button and
+scrollport boundaries within the application viewport. Native cursor behavior,
+control backgrounds, style/class attributes, and hit testing are unchanged.
+Profile removal removes the surface; blur and pointer departure hide it.
+The original 17-layer localized glitter and its parameters remain unchanged.

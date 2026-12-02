@@ -35,6 +35,9 @@ def assets(code):
     # the previously accepted immutable/scalar binaries.
     if 'def Service.raw(' in code:
         template=template.replace('/* PY3_SERVICE_OBJECTS */',(ROOT/'service_objects.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_websocket.h"',(ROOT/'service_websocket.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_datetime.h"',(ROOT/'service_datetime.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_foundationdb.h"',(ROOT/'service_foundationdb.h').read_text(encoding='utf8'))
         template=template.replace('#include "native_crypto.c"',(ROOT/'native_crypto.c').read_text(encoding='utf8'))
     else:
         template=template.replace('\n/* PY3_SERVICE_OBJECTS */','').replace('((u32)f[0]==100?py3_service_objects(a,(size_t)n,b,(size_t)m,&r,&len):py3_scalar((u32)f[0],a,(size_t)n,b,(size_t)m,&r,&len))','py3_scalar((u32)f[0],a,(size_t)n,b,(size_t)m,&r,&len)')

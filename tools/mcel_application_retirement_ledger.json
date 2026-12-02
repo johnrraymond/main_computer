@@ -1,0 +1,1466 @@
+{
+  "schema": "mcel.application-retirement-ledger.v1",
+  "completed": [
+    "calculator",
+    "chat-console",
+    "code-editor",
+    "document",
+    "file-explorer",
+    "onlyoffice",
+    "task-manager",
+    "terminal",
+    "wallet",
+    "worker"
+  ],
+  "deferred": [
+    "email",
+    "slh"
+  ],
+  "retired": [
+    {
+      "path": "main_computer/mcel_onlyoffice_host_projection.py",
+      "appId": "onlyoffice",
+      "retirementSources": [
+        {
+          "bundle": "MCA05-onlyoffice-purge.zip",
+          "script": "MCA05-purge-onlyoffice.ps1",
+          "scriptSha256": "0a441f44544e58902bf60d81377de93eb5bc0709f4ed5eebb5f8c2fd66f65d7c"
+        }
+      ],
+      "originalSha256": [
+        "6fb48d67fc648208e241347af47dde14669af275e35541e9d384b9ba46de3239"
+      ],
+      "originalBytes": 2450,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/mcel_worker_route_promotion.py",
+      "appId": "worker",
+      "retirementSources": [
+        {
+          "bundle": "MCA07A2-worker-permanent-cutover.zip",
+          "script": "MCA07A2-purge-worker.ps1",
+          "scriptSha256": "de62746283c8b5bdcfe94315eceb0b4c6e7ee24429c675b44b7c820cc7b11a12"
+        }
+      ],
+      "originalSha256": [
+        "169cf11c6f14d1ab92ba8c49415e1aade0cc148f985d6628b44d72e5bd242d46"
+      ],
+      "originalBytes": 2150,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/chat-console.html",
+      "appId": "chat-console",
+      "retirementSources": [
+        {
+          "bundle": "MCA13-chat-console-final-purge.zip",
+          "script": "MCA13-purge-chat-console.ps1",
+          "scriptSha256": "5d4bca8c38054868f50d2416e3f3472261d18585720c518cc8a8ba988d0922d6"
+        }
+      ],
+      "originalSha256": [
+        "2be50e1e4ce1778e10d0ac82f20dbe2837a366e21b00ae97ff29289a88b84900"
+      ],
+      "originalBytes": 3128,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/code-editor.html",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "e9c9f6bf0a8c025bd47f7ee659b12c8bbd0dff211c928561245d46a2f4442dba"
+      ],
+      "originalBytes": 67740,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/document.html",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06B-document-layout-purge.zip",
+          "script": "MCA06B-purge-document.ps1",
+          "scriptSha256": "a1ea5a62b32f649d012cad7b77f96097abbcfc1634e18c7013de888895e0c412"
+        }
+      ],
+      "originalSha256": [
+        "0b85d8dc593ebac4156d882c46019a435f6444467b4c4afc58b4c4480824a408"
+      ],
+      "originalBytes": 35719,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/file-explorer.html",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "3302b6c57ed9316ba9a980b1850652847363c0531f40aa9cb4ff5918fb4c90f9"
+      ],
+      "originalBytes": 11294,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/task-manager.html",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10C-task-manager-final-purge.zip",
+          "script": "MCA10C-purge-task-manager.ps1",
+          "scriptSha256": "a142ec3a009fc54595403e2b14b0647997a182da025af2e2aa9ba7f00dd3ec7e"
+        }
+      ],
+      "originalSha256": [
+        "1c913c6af81a4f0e32edd3ee699de244d6598226320bb2b0bb9723b287e735b5"
+      ],
+      "originalBytes": 5836,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/terminal.html",
+      "appId": "terminal",
+      "retirementSources": [
+        {
+          "bundle": "MCA03-terminal-purge.zip",
+          "script": "MCA03-purge-terminal.ps1",
+          "scriptSha256": "49858cb549267e124bd4e5d03592f9088227a957f53c8cf006edc6ff8486bf95"
+        }
+      ],
+      "originalSha256": [
+        "89094ed51e9d984f845560a2d9656c3fdb3bcded0695adf0174a21f6a697be30"
+      ],
+      "originalBytes": 2277,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/wallet.html",
+      "appId": "wallet",
+      "retirementSources": [
+        {
+          "bundle": "MCA09B-wallet-physical-purge.zip",
+          "script": "MCA09B-purge-wallet.ps1",
+          "scriptSha256": "873a5d97ce6c26840715eb4881a3cde13be4a9d1d47a89e86f606c3910e0033b"
+        }
+      ],
+      "originalSha256": [
+        "bcef2ae2efc2376c2173a640516b7858acc2715dcd6b4cb87767ab96beb18043"
+      ],
+      "originalBytes": 11540,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/worker.html",
+      "appId": "worker",
+      "retirementSources": [
+        {
+          "bundle": "MCA07B-worker-physical-purge.zip",
+          "script": "MCA07B-purge-worker.ps1",
+          "scriptSha256": "53f93290ec05fbe433d78914010a292355bf91a9993bf28d602cba8500187513"
+        }
+      ],
+      "originalSha256": [
+        "f0ff87dfaace9691a7fa971f9cbd9b761e4855e44cdd7119be6496aaca9d0ad0"
+      ],
+      "originalBytes": 26242,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/layouts/onlyoffice.application.js",
+      "appId": "onlyoffice",
+      "retirementSources": [
+        {
+          "bundle": "MCA05-onlyoffice-purge.zip",
+          "script": "MCA05-purge-onlyoffice.ps1",
+          "scriptSha256": "0a441f44544e58902bf60d81377de93eb5bc0709f4ed5eebb5f8c2fd66f65d7c"
+        }
+      ],
+      "originalSha256": [
+        "42e57ac48deca994434c7c59a2cbb2c2e6bfc1839f8d9e4e75ce319a43923959"
+      ],
+      "originalBytes": 12251,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/calculator.js",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "750c087340ea4f4bddc76f3579a7be5c888932bf4d1636f013e8504872149cd8"
+      ],
+      "originalBytes": 36179,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/code-editor-aider-actions.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "af2bff51101604345088b5314822384d499f8715fa6319d49b0bcafd9baa41d3"
+      ],
+      "originalBytes": 4449,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/code-editor-file-map.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "2900f3e2b8134e0810007e701e28ba14ba57c9970eb82805d3d32f09e8048342"
+      ],
+      "originalBytes": 13464,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/code-editor-mcel-studio.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04B-code-studio-purge.zip",
+          "script": "MCA04B-purge-code-editor.ps1",
+          "scriptSha256": "71e78b08646de21774e11ce490f4ce83b79c60492fd2350b68a16cf7239beaf2"
+        },
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "f55d1168ceb19c01ad6950ee6ab7ae33fa312d16b70340815ae96ba54c8d1336"
+      ],
+      "originalBytes": 389559,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/code-editor-semantic-adapter.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04A-code-editor-cutover.zip",
+          "script": "MCA04A-purge-code-editor.ps1",
+          "scriptSha256": "2012b383e8a6b4099df1b792470c3a8bbc3e7398246168ab2a9fd096f7b9f2c6"
+        }
+      ],
+      "originalSha256": [
+        "04610e06d277180c7989ad8e0c95b37c9d27d4df2d904b7d7bccd19d9be0dfa2"
+      ],
+      "originalBytes": 734,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/code-editor-view-model.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "9f938772b0b776a0383758d6c4ef18299de31034dbca52f8269326cabc398a60"
+      ],
+      "originalBytes": 7720,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/code-editor.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "b9aa5abc8e1f6aa784b03309a07cd5d9d0e83c980162e061697d9d3d941d2c2a"
+      ],
+      "originalBytes": 59932,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-ai.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06A-document-editor-cutover.zip",
+          "script": "MCA06A-purge-document.ps1",
+          "scriptSha256": "2002e5bd53ea52a96843616be93f7ce2454ee348b2a9b597bb9db3d9cbc1bd41"
+        }
+      ],
+      "originalSha256": [
+        "8dc435765a52a8a33db81a5fae3b76a4c1c52f2f6a6085648a769ef5253a4ff3"
+      ],
+      "originalBytes": 18793,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-app.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06A-document-editor-cutover.zip",
+          "script": "MCA06A-purge-document.ps1",
+          "scriptSha256": "2002e5bd53ea52a96843616be93f7ce2454ee348b2a9b597bb9db3d9cbc1bd41"
+        }
+      ],
+      "originalSha256": [
+        "bea0e0741fcccb59df86c3938a0f477e28320c45ddec28d758cf2bb71b903463"
+      ],
+      "originalBytes": 16859,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-epub.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06C1-document-export-assertion-fix.zip",
+          "script": "MCA06C-purge-document.ps1",
+          "scriptSha256": "e8ebcfab6c2f8023ab8cd5f0ba471fe0099cae130a37551f3915202eb59274bc"
+        }
+      ],
+      "originalSha256": [
+        "3f5afffd13e54ecfaaa5f526cf1c4a9012a26e93929b29a06c9329ec205b032a"
+      ],
+      "originalBytes": 12550,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-layout.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06B-document-layout-purge.zip",
+          "script": "MCA06B-purge-document.ps1",
+          "scriptSha256": "a1ea5a62b32f649d012cad7b77f96097abbcfc1634e18c7013de888895e0c412"
+        }
+      ],
+      "originalSha256": [
+        "00b1ec8c174c9b47e3d92c62ccc900f39fe414fb5e5de697b646ac59c7276f12"
+      ],
+      "originalBytes": 6244,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-objects.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06A-document-editor-cutover.zip",
+          "script": "MCA06A-purge-document.ps1",
+          "scriptSha256": "2002e5bd53ea52a96843616be93f7ce2454ee348b2a9b597bb9db3d9cbc1bd41"
+        }
+      ],
+      "originalSha256": [
+        "05b37eb8c7d1aa8661ac8bcfd7042839192168bf9591212bac21bb5a82687adb"
+      ],
+      "originalBytes": 1123,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-pagination.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06A-document-editor-cutover.zip",
+          "script": "MCA06A-purge-document.ps1",
+          "scriptSha256": "2002e5bd53ea52a96843616be93f7ce2454ee348b2a9b597bb9db3d9cbc1bd41"
+        }
+      ],
+      "originalSha256": [
+        "28b663a6abb1a8cdc42d185d74bddaf9772e6052db42ec25e10b67b4e3608b3a"
+      ],
+      "originalBytes": 4577,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-pdf.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06C1-document-export-assertion-fix.zip",
+          "script": "MCA06C-purge-document.ps1",
+          "scriptSha256": "e8ebcfab6c2f8023ab8cd5f0ba471fe0099cae130a37551f3915202eb59274bc"
+        }
+      ],
+      "originalSha256": [
+        "f990ba69a0d319644f4ae8da19a76bd28d2d76bc6355736f2ed841c95b933f78"
+      ],
+      "originalBytes": 25426,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-scenes.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06D-document-scene-retirement.zip",
+          "script": "MCA06D-purge-document.ps1",
+          "scriptSha256": "4913ab7dc7cbbbfcfd193b0a8d1f3663029cab71a8f9edbe211951108958e6fb"
+        }
+      ],
+      "originalSha256": [
+        "a8694058025a4a8350e4bf98d31c5e933d9f1687515289915946fb1ef3a5ace0"
+      ],
+      "originalBytes": 20684,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/document-store.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06A-document-editor-cutover.zip",
+          "script": "MCA06A-purge-document.ps1",
+          "scriptSha256": "2002e5bd53ea52a96843616be93f7ce2454ee348b2a9b597bb9db3d9cbc1bd41"
+        }
+      ],
+      "originalSha256": [
+        "5757e6a66b54359d1a46a21f2ee6b8b310e8d355116dfa155d6e99d87b7aefbc"
+      ],
+      "originalBytes": 9386,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/aider-state.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04A-code-editor-cutover.zip",
+          "script": "MCA04A-purge-code-editor.ps1",
+          "scriptSha256": "2012b383e8a6b4099df1b792470c3a8bbc3e7398246168ab2a9fd096f7b9f2c6"
+        }
+      ],
+      "originalSha256": [
+        "9f36b517b52967b22424815ab53867514b5b60e003b4a960a30035327afae881"
+      ],
+      "originalBytes": 399,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/aider.js",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04A-code-editor-cutover.zip",
+          "script": "MCA04A-purge-code-editor.ps1",
+          "scriptSha256": "2012b383e8a6b4099df1b792470c3a8bbc3e7398246168ab2a9fd096f7b9f2c6"
+        }
+      ],
+      "originalSha256": [
+        "55a9344a0f85c254a016315bc5b265423354e09a569667daee84f6ed64d6b55e"
+      ],
+      "originalBytes": 1486,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/calculator.js",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "d07b37f98285a9d031d7018b94afed14c87268e7be9fc8419733180cad29263b"
+      ],
+      "originalBytes": 3285,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/document-spreadsheet-state.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06A-document-editor-cutover.zip",
+          "script": "MCA06A-purge-document.ps1",
+          "scriptSha256": "2002e5bd53ea52a96843616be93f7ce2454ee348b2a9b597bb9db3d9cbc1bd41"
+        }
+      ],
+      "originalSha256": [
+        "3d97ab7dd327998f772a762f6e065165010699174bf7dc68bd51ea23ade6ea46"
+      ],
+      "originalBytes": 146,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/document.js",
+      "appId": "document",
+      "retirementSources": [
+        {
+          "bundle": "MCA06A-document-editor-cutover.zip",
+          "script": "MCA06A-purge-document.ps1",
+          "scriptSha256": "2002e5bd53ea52a96843616be93f7ce2454ee348b2a9b597bb9db3d9cbc1bd41"
+        }
+      ],
+      "originalSha256": [
+        "121701c6b50f8ad3f8531f3c56c040e116611ecc066d2f434cd1ec4bc08affac"
+      ],
+      "originalBytes": 5452,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/file-explorer-state.js",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "af59c653b8be866c2a90eff756d1c58f495ad3e75c6430185a90f6e19638cbcf"
+      ],
+      "originalBytes": 334,
+      "originalSizeSource": "main_computer_test-20261130-113932.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/file-explorer.js",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "8e69bd2a14ae96c5cf25f8017049f7f3038bb96ba349d295d3ce691ee40e3a88"
+      ],
+      "originalBytes": 758,
+      "originalSizeSource": "main_computer_test-20261130-113932.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/onlyoffice.js",
+      "appId": "onlyoffice",
+      "retirementSources": [
+        {
+          "bundle": "MCA05-onlyoffice-purge.zip",
+          "script": "MCA05-purge-onlyoffice.ps1",
+          "scriptSha256": "0a441f44544e58902bf60d81377de93eb5bc0709f4ed5eebb5f8c2fd66f65d7c"
+        }
+      ],
+      "originalSha256": [
+        "410e401c0139eb5bbae84763d749057d5682012b9212bf8e37ee082f79898f53"
+      ],
+      "originalBytes": 1979,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/task-manager.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10C-task-manager-final-purge.zip",
+          "script": "MCA10C-purge-task-manager.ps1",
+          "scriptSha256": "a142ec3a009fc54595403e2b14b0647997a182da025af2e2aa9ba7f00dd3ec7e"
+        }
+      ],
+      "originalSha256": [
+        "d6d2c28a0a838acc6da6a5f924bf0c9234db5b05a3929e62c69e1c011675c379"
+      ],
+      "originalBytes": 2379,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/terminal.js",
+      "appId": "terminal",
+      "retirementSources": [
+        {
+          "bundle": "MCA03-terminal-purge.zip",
+          "script": "MCA03-purge-terminal.ps1",
+          "scriptSha256": "49858cb549267e124bd4e5d03592f9088227a957f53c8cf006edc6ff8486bf95"
+        }
+      ],
+      "originalSha256": [
+        "f6d34a49f35c734d75239b5845f204a4446d8b9bdc3b0b1a8b6d280c057c94f1"
+      ],
+      "originalBytes": 501,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/wallet.js",
+      "appId": "wallet",
+      "retirementSources": [
+        {
+          "bundle": "MCA09B-wallet-physical-purge.zip",
+          "script": "MCA09B-purge-wallet.ps1",
+          "scriptSha256": "873a5d97ce6c26840715eb4881a3cde13be4a9d1d47a89e86f606c3910e0033b"
+        }
+      ],
+      "originalSha256": [
+        "0ee32ee9b76490ef0b5d434a60c9a57e3ed6630571434ecf26afbeece44acebc"
+      ],
+      "originalBytes": 2921,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/worker.js",
+      "appId": "worker",
+      "retirementSources": [
+        {
+          "bundle": "MCA07B-worker-physical-purge.zip",
+          "script": "MCA07B-purge-worker.ps1",
+          "scriptSha256": "53f93290ec05fbe433d78914010a292355bf91a9993bf28d602cba8500187513"
+        }
+      ],
+      "originalSha256": [
+        "bffacc68d920ce3e6210806f7946e94acc4816148158a7780e2d61212d8c80fd"
+      ],
+      "originalBytes": 11275,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/file-explorer.js",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "995182e83ca751d6e75daf859dac7f41b2a277baca5073bcce2112f58f7a3afd"
+      ],
+      "originalBytes": 28031,
+      "originalSizeSource": "main_computer_test-20261130-113932.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-file-explorer-candidate-bridge.js",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "5f4d5a6ddecbaccffef20cbf8ebb353f8a6303a92b4d529034d77121dd40bb2d"
+      ],
+      "originalBytes": 11123,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-file-explorer-candidate-ir.js",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "4714df4cee04229e66521b4b25e0089dad05214eb2cd56ac81fbfe3501653034"
+      ],
+      "originalBytes": 34256,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-file-explorer-surface.js",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "275d4d1a72ccdbfdecc5a702f34500428fd99d25a75bdded86bc51a1c7a75f1a"
+      ],
+      "originalBytes": 16355,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/onlyoffice-app.js",
+      "appId": "onlyoffice",
+      "retirementSources": [
+        {
+          "bundle": "MCA05-onlyoffice-purge.zip",
+          "script": "MCA05-purge-onlyoffice.ps1",
+          "scriptSha256": "0a441f44544e58902bf60d81377de93eb5bc0709f4ed5eebb5f8c2fd66f65d7c"
+        }
+      ],
+      "originalSha256": [
+        "0b3e8fb7d5fcbf1fd7f02f1758d3550d9dde12e4bdf643e56150ea0809731fd7"
+      ],
+      "originalBytes": 31240,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/task-manager-operations.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10C-task-manager-final-purge.zip",
+          "script": "MCA10C-purge-task-manager.ps1",
+          "scriptSha256": "a142ec3a009fc54595403e2b14b0647997a182da025af2e2aa9ba7f00dd3ec7e"
+        }
+      ],
+      "originalSha256": [
+        "879b420d52b7e33e484d8de07954f49151ff94e5846c9d9ecd3faf6bd95acd63"
+      ],
+      "originalBytes": 37159,
+      "originalSizeSource": "main_computer_test-20261130-113932.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/task-manager.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10C-task-manager-final-purge.zip",
+          "script": "MCA10C-purge-task-manager.ps1",
+          "scriptSha256": "a142ec3a009fc54595403e2b14b0647997a182da025af2e2aa9ba7f00dd3ec7e"
+        }
+      ],
+      "originalSha256": [
+        "caebce6e56f89e1cf5b580a08c5196f1b3223f0a3a8aaef186a582147eb0510c"
+      ],
+      "originalBytes": 6720,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/terminal-mcel.js",
+      "appId": "terminal",
+      "retirementSources": [
+        {
+          "bundle": "MCA03-terminal-purge.zip",
+          "script": "MCA03-purge-terminal.ps1",
+          "scriptSha256": "49858cb549267e124bd4e5d03592f9088227a957f53c8cf006edc6ff8486bf95"
+        }
+      ],
+      "originalSha256": [
+        "1bf8324b59698e48e298f26ceee7fcbd812da5651ddb474038cc3ce4c1f9acb6"
+      ],
+      "originalBytes": 29081,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/terminal.js",
+      "appId": "terminal",
+      "retirementSources": [
+        {
+          "bundle": "MCA03-terminal-purge.zip",
+          "script": "MCA03-purge-terminal.ps1",
+          "scriptSha256": "49858cb549267e124bd4e5d03592f9088227a957f53c8cf006edc6ff8486bf95"
+        }
+      ],
+      "originalSha256": [
+        "16601657581b837a78a08d466b281dc263b7d63921fac7a304b96aa8d3e908c0"
+      ],
+      "originalBytes": 48618,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/wallet.js",
+      "appId": "wallet",
+      "retirementSources": [
+        {
+          "bundle": "MCA09B-wallet-physical-purge.zip",
+          "script": "MCA09B-purge-wallet.ps1",
+          "scriptSha256": "873a5d97ce6c26840715eb4881a3cde13be4a9d1d47a89e86f606c3910e0033b"
+        }
+      ],
+      "originalSha256": [
+        "509c072b653f3d65d446b4eec85bdbac928668092146d513f104f152c4df7659"
+      ],
+      "originalBytes": 56822,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/worker.js",
+      "appId": "worker",
+      "retirementSources": [
+        {
+          "bundle": "MCA07B-worker-physical-purge.zip",
+          "script": "MCA07B-purge-worker.ps1",
+          "scriptSha256": "53f93290ec05fbe433d78914010a292355bf91a9993bf28d602cba8500187513"
+        }
+      ],
+      "originalSha256": [
+        "59232784f652b37be55a61ddbaa56cff165c89822a3a465c7629d853fba1a992"
+      ],
+      "originalBytes": 251934,
+      "originalSizeSource": "main_computer_test-20261201-095408.zip"
+    },
+    {
+      "path": "main_computer/web/applications/styles/code-editor.css",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "c3c8f73ef272ac3ed4dbf8242da527405b786e319b4bdb322c234b4958b0899e"
+      ],
+      "originalBytes": 187708,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/styles/file-explorer.css",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "dfd45d76c01ea4c94f9d3120c0c7c5c0815671c102596cc634d1f1a3f5cd59c0"
+      ],
+      "originalBytes": 8223,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/styles/onlyoffice.css",
+      "appId": "onlyoffice",
+      "retirementSources": [
+        {
+          "bundle": "MCA05-onlyoffice-purge.zip",
+          "script": "MCA05-purge-onlyoffice.ps1",
+          "scriptSha256": "0a441f44544e58902bf60d81377de93eb5bc0709f4ed5eebb5f8c2fd66f65d7c"
+        }
+      ],
+      "originalSha256": [
+        "ce209a15a211c57a3b98db483e3aa4b093c0b7fe886bbf78e542321dbab4f4f1"
+      ],
+      "originalBytes": 6246,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/styles/task-manager.css",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10C-task-manager-final-purge.zip",
+          "script": "MCA10C-purge-task-manager.ps1",
+          "scriptSha256": "a142ec3a009fc54595403e2b14b0647997a182da025af2e2aa9ba7f00dd3ec7e"
+        }
+      ],
+      "originalSha256": [
+        "54fba534bd24d3f9831e226e57ec412bd7d6d7a608ded6d18a91d2dac2ba2150"
+      ],
+      "originalBytes": 13877,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/styles/terminal.css",
+      "appId": "terminal",
+      "retirementSources": [
+        {
+          "bundle": "MCA03-terminal-purge.zip",
+          "script": "MCA03-purge-terminal.ps1",
+          "scriptSha256": "49858cb549267e124bd4e5d03592f9088227a957f53c8cf006edc6ff8486bf95"
+        }
+      ],
+      "originalSha256": [
+        "9b1d25ee0fe4d6d924a347be224c53ac03465f5f57f2812d52f4d8bde1860a83"
+      ],
+      "originalBytes": 5524,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/styles/wallet.css",
+      "appId": "wallet",
+      "retirementSources": [
+        {
+          "bundle": "MCA09B-wallet-physical-purge.zip",
+          "script": "MCA09B-purge-wallet.ps1",
+          "scriptSha256": "873a5d97ce6c26840715eb4881a3cde13be4a9d1d47a89e86f606c3910e0033b"
+        }
+      ],
+      "originalSha256": [
+        "cc3b9e8adde720c98de85cfd91c190ee59f181cb5d6d0d23beff25d2a1d8f279"
+      ],
+      "originalBytes": 5348,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/styles/worker.css",
+      "appId": "worker",
+      "retirementSources": [
+        {
+          "bundle": "MCA07B-worker-physical-purge.zip",
+          "script": "MCA07B-purge-worker.ps1",
+          "scriptSha256": "53f93290ec05fbe433d78914010a292355bf91a9993bf28d602cba8500187513"
+        }
+      ],
+      "originalSha256": [
+        "6c9022b8a6865fec17ec5666f9a8604027790a099a45321e32c4429ca2b29a9e"
+      ],
+      "originalBytes": 23605,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/blueprint.json",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "951959c0f15b1e7f01eeb987b67bebe11f691307e68ab6daa08bf42b3751b5b8"
+      ],
+      "originalBytes": 1432,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/tests/mcel_acceptance_bindings.json",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "8bc2233c026bb6fa8b11576bef0f1a0f706e06221f6e74b30280b58b7df54966"
+      ],
+      "originalBytes": 533,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/tests/test_acceptance.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "af632d4083eae01a8ca1bc088b4b98940a9760efe40d701bfaca7911d9c7f823"
+      ],
+      "originalBytes": 2470,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/tests/test_browser.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "8fa8d6f7a201ee8bff5d0433b7f78b52cdc99cc44e660cc6abb24893a17a476a"
+      ],
+      "originalBytes": 1890,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/tests/test_operations.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "dc7c537338283dce460783c312144daf5b240314daff0f20564b2081b1a1f96a"
+      ],
+      "originalBytes": 1743,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/tests/test_package.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "4ad6be2a2f3b71b329b0c1154ce34461c2275ac6f304fa10de17b11040dfcef0"
+      ],
+      "originalBytes": 753,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/tests/test_surface.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "e5b52ada403679017e36293eda8853a3bb64b5bda5d0474438d6e05d0d6b0bb1"
+      ],
+      "originalBytes": 6605,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/calculator/tests/test_truth.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "9294959d8b8c688d20048fd795b7b983d9766b68cac609e78101e5d1d9f505d2"
+      ],
+      "originalBytes": 939,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/blueprint.json",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "bd1dcabfc2d4383a96d77bf3c920e293415bf4291d725cf00398b1ef2e917c4b"
+      ],
+      "originalBytes": 967,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/contracts/acceptance.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "f512379e84c577de15e775d9cde67c1dde3f79154ad4304f92232ca3193d97f4"
+      ],
+      "originalBytes": 1247,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/contracts/adapter.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "bbafa1a2e268984e38a925ad02fb2be6cef7e5c348387488ce90ba6b7e8c413f"
+      ],
+      "originalBytes": 1411,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/contracts/domain.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "bfc5fab5000a8ed1138e4a99d6ff2ee73e6e8863aaac33ad14ae6800f25ce53d"
+      ],
+      "originalBytes": 643,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/contracts/intents.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "e9166f4dcf39ba3c5648a1de3f0672cc20bd4b68c7e5384d5e27d55a0e9a0694"
+      ],
+      "originalBytes": 830,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/contracts/layout.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "431502a69bfb1914f50738af80e5f9502c57c1f5d5d2c369fe5c942c71f0a498"
+      ],
+      "originalBytes": 1229,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/contracts/observation.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "be21aff1c5506baa4813fa3d2afebc42d044a75d54421c8076378e26cc2ee0d4"
+      ],
+      "originalBytes": 890,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/contracts/surface.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "886a2c36bbffad514fafc91203cbc51d55cef390fa4b76c9bcddec9cd3f037c5"
+      ],
+      "originalBytes": 1061,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "mcel_apps/task-manager/tests/mcel_acceptance_bindings.json",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "9058b280336d3b153d23ddc3c35f4b6a6197c890e8a76f313956ba87155cbb34"
+      ],
+      "originalBytes": 475,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tests/test_mcel_calculator_governed_ui_authority.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "32842b26ff76d1cfbce795280c8bd7d59f2ebb5a041b5d196d79aac72afc0276"
+      ],
+      "originalBytes": 10557,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tests/test_mcel_calculator_production_baseline_diagnostic.py",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "f58e8f263d42813285f0009679e7f992124b0d6a9269947c2de6e66a3684fd40"
+      ],
+      "originalBytes": 8109,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tests/test_mcel_code_editor_generated_adapter_browser_binding.py",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "2fc584bcf81877aecaecdae3906c4f86234d7a7c571a7abed086a7a74927cc1d"
+      ],
+      "originalBytes": 5504,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tests/test_mcel_code_editor_ui_behavior_proof.py",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "e4d5e18aa261de3b514ecbc56042ada2455fd5c8596f873e8b16523d78752dd3"
+      ],
+      "originalBytes": 9390,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tests/test_mcel_monaco_route_isolation.py",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA04C-code-editor-final-purge.zip",
+          "script": "MCA04C-purge-code-editor.ps1",
+          "scriptSha256": "404503947051f148afadb8e19152f8c161d82c399e8d644bd648c14442293579"
+        }
+      ],
+      "originalSha256": [
+        "e11fa1d648b6988ddc80f047a1f8f295448fdd32fe4face7655fafbb6d58ed8a"
+      ],
+      "originalBytes": 4428,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_calculator_expanded/application.html",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "e9cf29d9c4db2d7f7dabfd79486f2585d64cc14db0de2227f17d1a32ff7b56a2"
+      ],
+      "originalBytes": 3036,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_calculator_expanded/application.js",
+      "appId": "calculator",
+      "retirementSources": [
+        {
+          "bundle": "MCA02-calculator-purge.zip",
+          "script": "MCA02-purge-calculator.ps1",
+          "scriptSha256": "92b4d11266adcdf045becf5432541e3c029b7413e1cf127d0e45b34fdf9c6519"
+        }
+      ],
+      "originalSha256": [
+        "9bf0b21c99761c485c803beb2368ed3fd320da645e498e969681237a38c15503"
+      ],
+      "originalBytes": 6213,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_semantic_chat_console/application.html",
+      "appId": "chat-console",
+      "retirementSources": [
+        {
+          "bundle": "MCA13-chat-console-final-purge.zip",
+          "script": "MCA13-purge-chat-console.ps1",
+          "scriptSha256": "5d4bca8c38054868f50d2416e3f3472261d18585720c518cc8a8ba988d0922d6"
+        }
+      ],
+      "originalSha256": [
+        "432da47ec23ad33ede0e1c261f8f7c9553485e17e2a3302078a478f76215d265"
+      ],
+      "originalBytes": 673,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_semantic_chat_console/application.js",
+      "appId": "chat-console",
+      "retirementSources": [
+        {
+          "bundle": "MCA13-chat-console-final-purge.zip",
+          "script": "MCA13-purge-chat-console.ps1",
+          "scriptSha256": "5d4bca8c38054868f50d2416e3f3472261d18585720c518cc8a8ba988d0922d6"
+        }
+      ],
+      "originalSha256": [
+        "0f2d5b3a5f29af0a3bade95a1f6d24241738094136a8d99d02140c50262890e0"
+      ],
+      "originalBytes": 3167,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_semantic_other_apps/file-manager/application.html",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "1de6320e407177ff0773494ef8ae7fd31439e2f2e3a506c70c4d4d07356c9e37"
+      ],
+      "originalBytes": 657,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_semantic_other_apps/file-manager/application.js",
+      "appId": "file-explorer",
+      "retirementSources": [
+        {
+          "bundle": "MCA12B-file-explorer-final-purge.zip",
+          "script": "MCA12B-purge-file-explorer.ps1",
+          "scriptSha256": "b58eabef0e39413c0af06ca838162dbb01453708a23faf9555cc2298faf4fe6c"
+        }
+      ],
+      "originalSha256": [
+        "360685d8cd872f2b326652fedf82475326110d3c0dcd64c6c3ae52687dd3b426"
+      ],
+      "originalBytes": 4263,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_semantic_other_apps/task-manager/application.html",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "1eaca6b6153f40fe21252bad1abe81437269897c714d4af47bfe3b113a22937c"
+      ],
+      "originalBytes": 2063,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "tools/fixtures/mcel_semantic_other_apps/task-manager/application.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA10B-task-manager-consolidation-reviewed.zip",
+          "script": "MCA10B-purge-task-manager.ps1",
+          "scriptSha256": "db3cb69cf89c26362f2525816ef84bbc2027748e9dbe8897f7575e86faf6a754"
+        }
+      ],
+      "originalSha256": [
+        "3e47a5d992010d6b0a3e31c759b4d19213e52f44e040b3936b91e8df2f43511c"
+      ],
+      "originalBytes": 10678,
+      "originalSizeSource": "main_computer_test-20261129-175040.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-task-manager-semantic-shadow.js",
+      "appId": "task-manager",
+      "retirementSources": [
+        {
+          "bundle": "MCA14E-transition-production-purge.zip",
+          "script": "MCA14E-purge-transition.ps1"
+        }
+      ],
+      "originalSha256": [
+        "1a32be87cec69f759f63e45dde8cd9442b9684b359665198fcd573c2c5a67d44"
+      ],
+      "originalBytes": 6764,
+      "originalSizeSource": "Reconstructed source; normalized checksum matched local MCA14B/MCA14D report",
+      "relocatedTo": "tools/fixtures/mcel_task_manager_retired_shadow/mcel-task-manager-semantic-shadow.js"
+    },
+    {
+      "path": "main_computer/mcel_source_authority_shadow.py",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA14E-transition-production-purge.zip",
+          "script": "MCA14E-purge-transition.ps1"
+        }
+      ],
+      "originalSha256": [
+        "c43f5f4f6458080e5e1eb35b95f79eafa175d223d1d3e4dcfd80dad0b82f1cfe"
+      ],
+      "originalBytes": 7388,
+      "originalSizeSource": "Reconstructed source; normalized checksum matched local MCA14B/MCA14D report",
+      "relocatedTo": "tools/historical_mcel_source_authority.py"
+    },
+    {
+      "path": "main_computer/mcel_code_editor_reconciliation_audit.py",
+      "appId": "code-editor",
+      "retirementSources": [
+        {
+          "bundle": "MCA14E-transition-production-purge.zip",
+          "script": "MCA14E-purge-transition.ps1"
+        }
+      ],
+      "originalSha256": [
+        "de7e7fec4a1f9a7cb77343cab8c09d272ddc0e89e36d0a253e9d46304102e3fb"
+      ],
+      "originalBytes": 17657,
+      "originalSizeSource": "Reconstructed source; normalized checksum matched local MCA14B/MCA14D report",
+      "relocatedTo": "tools/historical_mcel_code_editor_reconciliation.py"
+    }
+  ]
+}

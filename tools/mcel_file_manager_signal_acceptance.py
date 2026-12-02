@@ -209,7 +209,7 @@ def signal_differential(repo: Path=ROOT, *, profile: str='full',certified_kinds=
           for role,page in pages.items():
             authorization[role]=page.evaluate('''async()=>{
               const port=window.__fmMountedPort;
-              const req=p=>({appId:'semantic-file-manager',intentId:'intent:preview-entry',
+              const req=p=>({appId:'file-explorer',intentId:'intent:preview-entry',
                 effectId:'effect:preview-entry.request',capabilityId:'capability:filesystem-read',
                 operation:'preview',runtimeMethod:'readPreview',risk:'external-read',
                 arguments:{rootId:'scratch',relativePath:p}});
@@ -373,7 +373,7 @@ def accept(repo:Path=ROOT,*,profile:str='full',include_legacy:bool=True)->dict:
                     'failures':[type(exc).__name__+': '+str(exc)[:1000]]})
         if any(c['status']=='BLOCKED' for c in classes):failures.append('CLASS_CERTIFICATION_NOT_PASS')
     source=repo/'main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js'
-    adapter=repo/'tools/fixtures/mcel_semantic_other_apps/file-manager/application.js'
+    adapter=repo/'mcel_apps/file-explorer/application.js'
     return {'schema':'mcel.file-manager-full-functional.v1',
         'generatedAt':datetime.now(timezone.utc).isoformat(),'profile':profile,
         'status':'PASS_ISOLATED_FUNCTIONAL_WITH_SIGNALS' if not failures else 'BLOCKED',

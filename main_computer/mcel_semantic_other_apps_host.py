@@ -17,9 +17,9 @@ from main_computer.mcel_knowledge.semantic_template_pipeline import plan_semanti
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
 
 APPS = {
-    "file-manager": ("semantic-file-manager", {"load-roots", "choose-root", "browse", "enter-directory", "search", "choose-entry", "preview-entry", "open-with"},
+    "file-manager": ("file-explorer", {"load-roots", "choose-root", "browse", "enter-directory", "search", "choose-entry", "preview-entry", "open-with"},
                      {"filesystem-read", "application-navigation"}),
-    "task-manager": ("semantic-task-manager", {"refresh", "choose-process", "choose-all-process", "choose-schedule", "server-status", "switch-view", "refresh-all", "refresh-connections", "refresh-hardware", "list-schedules", "task-ai", "terminate-process", "kill-process", "start-server", "restart-server", "shutdown-server", "create-schedule", "delete-schedule", "run-schedule"}, {"monitor", "task-control", "task-scheduling"}),
+    "task-manager": ("task-manager", {"refresh", "choose-process", "choose-all-process", "choose-schedule", "server-status", "switch-view", "refresh-all", "refresh-connections", "refresh-hardware", "list-schedules", "task-ai", "terminate-process", "kill-process", "start-server", "restart-server", "shutdown-server", "create-schedule", "delete-schedule", "run-schedule"}, {"monitor", "task-control", "task-scheduling"}),
     "code-editor": ("code-editor", {"list-files", "select-file", "open-source", "browse-directory", "save-source", "prepare-reviewed-change", "apply-reviewed-change", "preview-aider-plan", "aider-context", "aider-jobs", "run-aider", "archive-aider-context", "reset-aider-context", "load-aider-archive", "list-component-docs", "choose-component-doc", "read-component-doc", "read-component-doc-viewport-config", "run-component-doc-script", "inspect-scm-component-contract", "inspect-scm-route-contract", "check-studio-draft", "preview-studio-serialization", "studio-runtime-mount", "studio-runtime-validate", "studio-runtime-serialize", "studio-runtime-repair", "studio-runtime-stage", "studio-runtime-commit", "studio-runtime-route-enter", "studio-runtime-route-leave", "studio-runtime-evidence", "studio-runtime-replay", "studio-proof-list", "studio-proof-select", "studio-proof-inspect", "studio-proof-export", "studio-regression-run", "studio-repair-packet"}, {"source-reader", "source-writer", "reviewer", "review-applier", "aider-preview", "aider-context", "aider-control", "component-docs", "sandboxed-viewport", "scm-definition", "studio-source-tools", "scm-runtime", "scm-proof"}),
 }
 ROUTE_PREFIX = "/applications/mcel-semantic-"
@@ -48,10 +48,8 @@ def compile_semantic_app(name: str, repo: Path = ROOT) -> dict:
     if name not in APPS:
         raise CandidateHostError("Unknown semantic application")
     app_id, expected_intents, expected_caps = APPS[name]
-    # A single canonical package owns the Code Editor.  The older paired
-    # semantic fixture is not consulted by the live host.
-    source = (repo / "mcel_apps/code-editor/application.js" if name == "code-editor"
-              else repo / SOURCE_ROOT / name / "application.js")
+    # Each live host reads its canonical paired package; no legacy fixture fallback.
+    source = repo / "mcel_apps" / ("file-explorer" if name == "file-manager" else name) / "application.js"
     report = compile_dsl_application(source)
     if not report.valid or report.normalized_ir is None:
         raise CandidateHostError(f"Invalid paired source for {name}: {report.diagnostics}")
@@ -171,7 +169,7 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     terminalPort:window.McelTerminalPort?.create(),
     navigationContextLabel:"{context_label}",navigationRoutes:{navigation_routes_payload},
     signalSchedulerIntegration:{str(name == "task-manager" or (name == "code-editor" and promoted)).lower()},
-    signalSchedulerStartEnabled:{str(promoted and ((name == "task-manager" and start_certified("semantic-task-manager")) or (name == "code-editor" and start_certified("code-editor")))).lower()}}});
+    signalSchedulerStartEnabled:{str(promoted and ((name == "task-manager" and start_certified("task-manager")) or (name == "code-editor" and start_certified("code-editor")))).lower()}}});
  window.__mcelWorkbench=Object.freeze({{app,appId:ir.application.appId}});
  const initialView={initial_view_payload};
  if(initialView && initialView!=="server-processes") app.execute("intent:switch-view",{{choice:initialView}}).catch(e=>{{status.dataset.error="true";status.textContent="Initial view refused: "+String(e?.message||e);}});

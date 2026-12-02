@@ -53,11 +53,14 @@ FINGERPRINT_SOURCES = (
     'main_computer/web/applications/scripts/mcel-semantic-form-presentation-law.js',
     'main_computer/web/applications/scripts/mcel-semantic-chrome-presentation-law.js',
     'tools/mcel_task_manager_functional_parity_frob.py',
+    'tools/fixtures/mcel_task_manager_retired_dom/specimen.html',
+    'tools/fixtures/mcel_task_manager_retired_dom/contract.json',
     'main_computer/mcel_semantic_other_apps_host.py',
     'main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js',
     'main_computer/web/applications/scripts/mcel-reactivity-shadow-plugin.js',
+    'tools/fixtures/mcel_task_manager_generated_p3/application.js',
     'mcel_apps/task-manager/application.js',
-    'tools/fixtures/mcel_semantic_other_apps/task-manager/application.js',
+    'mcel_apps/task-manager/application.html',
 )
 
 

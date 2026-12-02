@@ -2,7 +2,7 @@
 // provider mocks, extension-store edits, seed import or blanket approvals.
 // The official MetaMask disposable profile is created by the established tool.
 import {chromium, expect} from '@playwright/test'
-import {existsSync, readFileSync, mkdirSync, writeFileSync} from 'node:fs'
+import {existsSync, readFileSync, mkdirSync, writeFileSync, renameSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import {ensureDisposableMetaMaskUnlocked} from './metamask_cached_unlock.mjs'
 import {inspectMetaMaskActiveUrl, requireVerifiedMetaMaskUrl, waitForVerifiedMetaMaskPreconnect} from './metamask_active_url.mjs'
@@ -32,6 +32,7 @@ import {ORIGIN,authenticateContext,revokeContext} from './secure_functional_auth
 import {mountCanonicalWorkerSurface} from './canonical_worker_surface.mjs'
 
 const gate = process.env.MC_WORKER_LIVE_GATE
+const campaign=process.env.MC_WORKER_LIVE_CAMPAIGN==='yes'
 const allowed = new Set(['wallet-msk','offer-registration','work-cycle','requester-enforcement'])
 const url = process.env.MC_WORKER_TEST_URL
 const expectedUrl = ORIGIN + '/applications/worker'
@@ -45,7 +46,7 @@ const auth = name => process.env['MC_WORKER_LIVE_AUTHORIZE_' + name] === 'yes'
 const needed = gate === 'work-cycle' ? ['WALLET','OFFER','SPEND','SETTINGS'] :
   gate === 'offer-registration' ? ['WALLET','OFFER'] :
   gate === 'wallet-msk' ? ['WALLET'] : ['SETTINGS']
-if (!allowed.has(gate) || url !== expectedUrl || !reportPath ||
+if ((campaign && gate!=='work-cycle') || !allowed.has(gate) || url !== expectedUrl || !reportPath ||
     needed.some(name => !auth(name))) throw Error('Unauthorized native Testnet live gate')
 const walletGate = gate !== 'requester-enforcement'
 let publicWallet = null
@@ -74,8 +75,19 @@ if (walletGate) {
 const proof = {schema:'mcel.worker.native-live-evidence.v1', gate,
   diagnosticVersion:'wallet-connect-v3',mskSigningDiagnosticVersion:'msk-signing-v1',surface:'native-mcel',network:'testnet',ok:false,cleanupOk:false,proofs:{},
   stage:'PREFLIGHT',errorClass:null}
+if(campaign)proof.marketplaceCampaign='FA05-v1'
 const mark = key => {proof.proofs[key] = true; proof.stage = key}
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms))
+function checkpointCampaign(){
+  if(!campaign)return
+  // Retain uncertainty before a funding/spending effect; a killed browser
+  // must not silently look like a clean run. Never serialize promises.
+  const {mskMomentTasks,offerMomentTasks,...receipt}=proof
+  mkdirSync(dirname(reportPath),{recursive:true})
+  const temp=reportPath+'.checkpoint'
+  writeFileSync(temp,JSON.stringify(receipt,null,2)+'\n',{mode:0o600})
+  renameSync(temp,reportPath)
+}
 async function getJSON(page, path) {
   const result = await page.evaluate(async path => {
     const res = await fetch(path,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
@@ -191,7 +203,80 @@ async function testRequester(page) {
   if(!guardVerified)throw Error('Backend requester guard verification failed')
   for(const check of checks) mark(check)
 }
+// Acceptance-only use of the existing read-only Hub validation endpoint.
+// Do not send a bearer to any URL derived from a response or follow redirects.
+// Only booleans reach evidence; the wallet/key/response stay in memory.
+const TESTNET_HUB='https://testnet-hub.greatlibrary.io'
+const TESTNET_CHAIN='42424241'
+async function probeCampaignMsk(keyId,chain){
+  if(process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw Error('FA05_TLS_VERIFICATION_REQUIRED')
+  const response=await fetch(TESTNET_HUB+'/api/hub/v1/credits/multisession-keys/validate',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+    headers:{'Content-Type':'application/json','Accept':'application/json'},
+    body:JSON.stringify({multisession_authorization:{kind:'multisession_key',
+      multisession_key_id:keyId,wallet_address:publicWallet.address,chain_id:chain}})})
+  const result=await response.json().catch(()=>null)
+  if(response.status!==200 || result?.ok!==true || result.multisession_key_id!==keyId ||
+     typeof result.cluster_id!=='string' || !result.cluster_id ||
+     typeof result.hub_id!=='string' || !result.hub_id)
+    throw Error('FA05_HUB_VALIDATION_UNVERIFIED')
+  return result
+}
+async function campaignBaseline(page){
+  const settings=await readSellerPolicy(page)
+  const runtime=await readWorkerLiveStatus(page)
+  const r=runtime.runtime||{}
+  const exp=runtime.workNowOverride?.expiresAt||r.workNowOverride?.expiresAt
+  const networks=['none','testnet']
+  const previousWallet=String(settings.signedWorkerConnection?.wallet_address||
+    settings.signedWorkerConnection?.credit_wallet||'').toLowerCase()
+  const disposable=JSON.parse(process.env.MC_WORKER_TEST_DISPOSABLE_ADDRESSES||'[]')
+  if(!networks.includes(settings.selectedNetwork) || !networks.includes(settings.workerAutoConnectNetwork) ||
+     settings.selectedNetwork!==settings.workerAutoConnectNetwork ||
+     !['0','1','2','3'].includes(String(settings.workerRequestedRing)) ||
+     !['none','testnet','test','dev','mainnet','slh'].includes(settings.mcelHubChoice) ||
+     (previousWallet && !disposable.includes(previousWallet)) ||
+     r.active_jobs!==0 || r.allowed_to_accept!==false ||
+     r.heartbeat_result?.live_session?.alive===true ||
+     (exp && Date.parse(exp)>Date.now()))
+    throw Error('FA05_PREEXISTING_WORKER_STATE_NOT_DISPOSABLE_OR_IDLE')
+  return {seller:sellerPolicyReceipt(settings),network:settings.selectedNetwork,
+    ring:String(settings.workerRequestedRing),hubChoice:settings.mcelHubChoice}
+}
+async function campaignDestination(page,baseline){
+  const write=async(path,body)=>page.evaluate(async({path,body})=>{
+    const res=await fetch(path,{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body)})
+    const result=await res.json().catch(()=>null)
+    return res.status===200 && result?.ok===true
+  },{path,body})
+  // Restore the selected destination using the existing network operation.
+  // Revoked registration metadata may remain; never inject old credentials.
+  if(!await write('/api/applications/worker/network-session',{network:'none',requested_ring:baseline.ring}))
+    throw Error('FA05_DISCONNECT_UNVERIFIED')
+  if(baseline.network!=='none' && !await write('/api/applications/worker/network-session',{
+    network:baseline.network,requested_ring:baseline.ring}))throw Error('FA05_DESTINATION_RESTORE_UNVERIFIED')
+  if(!await write('/api/applications/worker/settings',{mcelHubChoice:baseline.hubChoice,changed_fields:['mcelHubChoice']}))
+    throw Error('FA05_HUB_CHOICE_RESTORE_UNVERIFIED')
+  await waitFor(page,async()=>{
+    const s=await readSellerPolicy(page)
+    return s.selectedNetwork===baseline.network && s.workerAutoConnectNetwork===baseline.network &&
+      String(s.workerRequestedRing)===baseline.ring && s.mcelHubChoice===baseline.hubChoice
+  },'FA05_DESTINATION_RESTORE_UNVERIFIED')
+}
+async function campaignStopped(page){
+  const status=await readWorkerLiveStatus(page),r=status.runtime
+  const exp=status.workNowOverride?.expiresAt||r?.workNowOverride?.expiresAt
+  return status.ok===true && r?.active_jobs===0 && r.allowed_to_accept===false &&
+    r.phase==='not_accepting' && r.heartbeat_result?.live_session?.alive!==true &&
+    (!exp || Date.parse(exp)<=Date.now())
+}
 async function testMarketplace(page,context,extensionId){
+  let baseline=null
+  if(campaign){
+    proof.stage='FA05_IDLE_BASELINE'
+    baseline=await campaignBaseline(page)
+  }
   proof.stage='HUB_CHOICE'
   await page.waitForFunction(()=>window.__mcelWorker?.app?.readState('state:destinations')?.length===6)
   if(await page.locator('[data-mcel-radio-choices] input[value="testnet"]').count())
@@ -381,7 +466,7 @@ async function testMarketplace(page,context,extensionId){
     throw Error('Native MCEL MSK state is not verifiably readable')
   }
   const active=disposition==='PREEXISTING_ACTIVE'
-  if(active && gate==='wallet-msk'){
+  if(active && (gate==='wallet-msk'||campaign)){
     proof.stage='MSK_PREEXISTING_ACTIVE'
     throw Error('A prior MSK is active. Refusing fresh-signing certification without a fresh disposable wallet; no existing key was revoked.')
   }
@@ -415,7 +500,7 @@ async function testMarketplace(page,context,extensionId){
     throw Error('Hub multi-session key has no active server state')
   mskSigning.hubVerified=true
   mark('hubMskVerified')
-  if(gate==='wallet-msk'){
+  async function revokeKey(){
     // Real server-side revocation is a separate life-cycle acceptance check.
     // We revoke only a newly issued key from the disposable test profile.
     const revocation={version:'msk-revocation-v1',click:false,approval:false,
@@ -488,7 +573,31 @@ async function testMarketplace(page,context,extensionId){
       page.off('request',observedRequest)
       page.off('requestfailed',failedRequest)
     }
+  }
+  if(gate==='wallet-msk'){
+    await revokeKey()
     return
+  }
+  let campaignCluster=null
+  // A single newly signed key is held for registration and delivery. Clean it
+  // up even if a later stage fails; never revoke a key from a prior profile.
+  try {
+  if(campaign){
+    if(!mskSigning.clicked || !mskSigning.approved || active || !/^msk[-_][A-Za-z0-9_-]{1,128}$/.test(keyId))throw Error('FA05_FRESH_MSK_UNVERIFIED')
+    mark('freshMskIssued')
+    proof.stage='FA05_HUB_MSK_VALIDATE'
+    const valid=await probeCampaignMsk(keyId,TESTNET_CHAIN)
+    if(valid.valid!==true || valid.ready!==true || valid.reason_code!=='active' ||
+       String(valid.chain_id)!==TESTNET_CHAIN || String(valid.wallet_address).toLowerCase()!==publicWallet.address)
+      throw Error('FA05_FRESH_MSK_HUB_UNVERIFIED')
+    campaignCluster=valid.cluster_id
+    mark('testnetMskValidated')
+    proof.stage='FA05_WRONG_CHAIN_REFUSAL'
+    const wrong=await probeCampaignMsk(keyId,'42424240')
+    if(wrong.cluster_id!==campaignCluster || wrong.valid!==false || wrong.ready!==false ||
+       wrong.reason_code!=='unsupported_chain_id' || String(wrong.expected_chain_id)!==TESTNET_CHAIN)
+      throw Error('FA05_WRONG_CHAIN_NOT_REFUSED')
+    mark('wrongChainMskRefused')
   }
   await navigate(page,'worker')
   const offer={version:'offer-registration-v3',settingsAuthorized:auth('SETTINGS'),
@@ -566,7 +675,7 @@ async function testMarketplace(page,context,extensionId){
       ?Math.min(Number(sellerBefore.sellerTargetTokens||0),512):null
     const plannedPrice=gate==='work-cycle'
       ?boundedSmokeOfferRate(sellerBefore.sellerCreditsPerToken).testRate:null
-    if(availability.requiresChange || baselineCorrection || (gate==='work-cycle' &&
+    if(campaign || availability.requiresChange || baselineCorrection || (gate==='work-cycle' &&
         (plannedTokens!==Number(sellerBefore.sellerTargetTokens) ||
          plannedPrice!==String(sellerBefore.sellerCreditsPerToken)))){
       if(!auth('SETTINGS'))throw Error('OFFER_POLICY_SETTINGS_AUTH_REQUIRED')
@@ -878,6 +987,7 @@ async function testMarketplace(page,context,extensionId){
     // ledger preflight must not leave an unnecessary runtime work override.
     proof.stage='CAPTAIN_FUNDING_PREFLIGHT'
     if(!auth('WALLET') || !auth('SPEND'))throw Error('CAPTAIN_WALLET_SIGNING_AUTH_REQUIRED')
+    if(campaign){proof.campaignSpendAttempted=true;checkpointCampaign()}
     const {funding,replenishment,priceCeilingCredits}=ensureCaptainWorkCycleFunding({
       python:process.env.MC_WORKER_TEST_PYTHON||'python',cwd:process.env.MC_WORKER_TEST_ROOT,
       price,authorizeSigning:auth('WALLET'),authorizeSpend:auth('SPEND'),
@@ -903,6 +1013,7 @@ async function testMarketplace(page,context,extensionId){
     mark('hubSessionLive')
     // Never refill the treasury or run a second price retry implicitly.
     proof.stage='CAPTAIN_EXECUTION'
+    if(campaign){proof.campaignPaidSubmissionAttempted=true;checkpointCampaign()}
     const receipt=await executeCaptainWithPriceRetry({
       python:process.env.MC_WORKER_TEST_PYTHON||'python',cwd:process.env.MC_WORKER_TEST_ROOT,
       model:String(saved.models||'').split(',')[0].trim(),
@@ -913,6 +1024,7 @@ async function testMarketplace(page,context,extensionId){
     mark('captainCompleted')
     await waitForDeliveredWork({page,workerId,captain:receipt,timeoutMs:60000})
     mark('workerDelivered')
+    checkpointCampaign()
   } catch(error){
     // Resolve the observed local offer-sync rejection before browser cleanup.
     // Only store a categorical reason, never raw Hub text or signed payloads.
@@ -962,6 +1074,7 @@ async function testMarketplace(page,context,extensionId){
         },'Work Now cleanup postcondition missing',60000)
       }catch{cleanupFailure='finish-unverified'}
     }
+    if(!campaign){
     if(changedSeller && sellerBefore){
       // Restore independently of UI navigation/dialogs, including on failure.
       // This is the same settings endpoint used by native MCEL save-policy;
@@ -1008,7 +1121,56 @@ async function testMarketplace(page,context,extensionId){
         catch{cleanupFailure='seller-policy-recovery-receipt-not-cleared'}
       }
     }
+    }
     if(cleanupFailure)throw Error(cleanupFailure)
+  }
+  } finally {
+    if(campaign){
+      const operationStage=proof.stage
+      let cleanupComplete=false
+      proof.campaignOperationStage=operationStage
+      try{
+        // Retain the exact pretest policy on disk until safe restoration.
+        // If the paid result is ambiguous, do not initiate another request.
+        proof.stage='FA05_WITHDRAW_WORKER'
+        writeSellerPolicyReceipt(policyRecoveryPath,baseline.seller)
+        await restoreSellerPolicy(page,{...baseline.seller,sellerEnabled:false})
+        await waitFor(page,()=>campaignStopped(page),'FA05_WITHDRAWAL_UNVERIFIED',60000)
+        mark('workOverrideCleared')
+        mark('workerWithdrawn')
+        proof.stage='FA05_REVOKE_DISPOSABLE_MSK'
+        await navigate(page,'hub-choice')
+        await ensureDisposableMetaMaskUnlocked({context,extensionId,expectedAddress:publicWallet.address,password:publicWallet.password})
+        await revokeKey()
+        proof.stage='FA05_REVOKED_MSK_VALIDATE'
+        const revoked=await probeCampaignMsk(keyId,TESTNET_CHAIN)
+        if(!campaignCluster || revoked.cluster_id!==campaignCluster || revoked.valid!==false ||
+           revoked.ready!==false || revoked.reason_code!=='key_not_active' || String(revoked.chain_id)!==TESTNET_CHAIN)
+          throw Error('FA05_REVOKED_MSK_STILL_VALID_OR_UNVERIFIED')
+        mark('revokedMskRefused')
+        proof.stage='FA05_RESTORE_DESTINATION'
+        await campaignDestination(page,baseline)
+        mark('destinationRestored')
+        proof.stage='FA05_RESTORE_SELLER'
+        await restoreSellerPolicy(page,baseline.seller)
+        mark('sellerPolicyRestored')
+        // Do not interpret a single absent socket as persistent withdrawal.
+        // The deployed MSK is now invalid; the isolated Hub tests establish
+        // durable market removal/close semantics, not a live close receipt.
+        proof.stage='FA05_WITHDRAWAL_POSTFLIGHT'
+        await waitFor(page,()=>campaignStopped(page),'FA05_WITHDRAWAL_POSTFLIGHT_UNVERIFIED',30000)
+        for(let i=0;i<5;i++){
+          await sleep(1000)
+          if(!await campaignStopped(page))throw Error('FA05_WORKER_RESURRECTED')
+        }
+        mark('withdrawalSustained')
+        clearSellerPolicyReceipt(policyRecoveryPath)
+        cleanupComplete=true
+      }finally{
+        proof.campaignCleanup=cleanupComplete?'VERIFIED':'UNVERIFIED'
+        if(cleanupComplete)proof.stage=operationStage
+      }
+    }
   }
 }
 async function captureBackendSession(page){
@@ -1060,9 +1222,12 @@ async function main(){
       viewport:{width:1440,height:920},ignoreHTTPSErrors:false,serviceWorkers:'block'})
     proof.stage='GATEWAY_AUTHENTICATION'
     // Never revoke a pre-existing session: fresh disposable profiles only.
-    if((await context.cookies(ORIGIN)).some(c=>c.name==='__Host-MC-Session'))throw Error('context-not-disposable')
+    if((await context.cookies(ORIGIN)).some(c=>c.name==='__Host-MC-Session')){
+      proof.gatewayAuthentication={version:'gateway-auth-v1',checkpoint:'disposable-context',result:'context-not-disposable',httpStatus:null}
+      throw Error('context-not-disposable')
+    }
     authStarted=true
-    await authenticateContext(context)
+    await authenticateContext(context,diagnostic=>{proof.gatewayAuthentication=diagnostic})
     proof.gatewayAuthenticated=true
     let page=await context.newPage()
     workerPage=page
@@ -1114,6 +1279,7 @@ async function main(){
     proof.canonicalRoute=mounted.proof
     proof.stage='NATIVE_MCEL_MOUNTED'
     // Repair a previously interrupted policy edit BEFORE wallet signing or offer submission.
+    if(campaign){proof.stage='FA05_IDLE_BASELINE';await campaignBaseline(page)}
     if(gate==='offer-registration'||gate==='work-cycle')await recoverInterruptedSellerPolicy(page)
     if(gate==='requester-enforcement') await testRequester(page)
     else{
@@ -1325,7 +1491,8 @@ async function main(){
     try {await context?.close();proof.cleanupOk=revoked} catch {proof.cleanupOk=false}
     proof.gatewaySessionRevoked=revoked
     mkdirSync(dirname(reportPath),{recursive:true})
-    writeFileSync(reportPath,JSON.stringify(proof,null,2)+'\n',{mode:0o600})
+    if(campaign)checkpointCampaign()
+    else writeFileSync(reportPath,JSON.stringify(proof,null,2)+'\n',{mode:0o600})
   }
   if (!proof.ok || !proof.cleanupOk)process.exitCode=1
 }

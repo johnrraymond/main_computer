@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import shutil
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from tools.mcel_promise_wave5_frob import HTML, SCRIPTS, TRANSPORT
+from tools.mcel_promise_wave5_frob import HTML, SCRIPTS, TRANSPORT, fixture_script
 from tools.mcel_task_manager_notebook_lab_acceptance import html_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,7 +144,7 @@ def run(output=OUT,task_manager_url=None,file_explorer_url=None):
                             if app=='file-explorer':
                                 page.set_content(HTML)
                                 page.add_style_tag(content=STYLE.read_text(encoding='utf-8'))
-                                for name in SCRIPTS:page.add_script_tag(content=(JS_ROOT/name).read_text(encoding='utf-8'))
+                                for name in SCRIPTS:page.add_script_tag(content=fixture_script(name).read_text(encoding='utf-8'))
                                 page.evaluate(TRANSPORT)
                                 page.evaluate(MANY_ENTRIES)
                                 data=page.evaluate(FILE_CASE,{'profile':profile,'planner':planner})
@@ -181,6 +181,9 @@ def run(output=OUT,task_manager_url=None,file_explorer_url=None):
                 report['hosted']='PASS'
                 for app,url in [('task-manager',task_manager_url),('file-explorer',file_explorer_url)]:
                     if not url:continue
+                    if app=='file-explorer':
+                        report['hostCases'].append({'app':app,'status':'RETIRED','reason':'Historical File Explorer candidate is no longer hosted.'})
+                        continue
                     for profile in PROFILES:
                         page=browser.new_page(viewport={'width':1100,'height':820})
                         errors=[];page.on('pageerror',lambda error:errors.append(str(error)))

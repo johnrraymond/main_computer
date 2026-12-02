@@ -239,7 +239,7 @@ async function runWorkerAcceptance({context, page, metamask, extensionId}) {
     await page.goto(process.env.MC_WORKER_TEST_URL || 'http://127.0.0.1:8765/applications/worker', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('#worker-app')).toBeVisible()
     // The viewport snapshots embedded scripts when its Python module loads.
-    // Detect a stale served wallet.js before rotating through approval dialogs
+    // Detect a stale served mcel-wallet-msk-signing.js before rotating through approval dialogs
     // and submitting another signed request the Stable Hub must reject.
     await assertServedWorkerMskContract(page)
     stages.push('served-msk-contract-verified')

@@ -324,3 +324,66 @@ def test_promoted_wallet_clicks_connect_disconnect_and_guard_mismatched_hub():
             assert errors == [], errors
         finally:
             browser.close()
+
+
+def test_purged_worker_preserves_wallet_geometry_and_marketplace_payload():
+    """Canonical presentation and exact pricing contract survive SPA removal."""
+    pw = pytest.importorskip('playwright.sync_api')
+    executable = shutil.which('chromium') or shutil.which('chromium-browser')
+    with pw.sync_playwright() as driver:
+        browser = driver.chromium.launch(headless=True, **({'executable_path': executable} if executable else {}))
+        try:
+            page = browser.new_page(viewport={'width': 1050, 'height': 800})
+            errors = []
+            page.on('pageerror', lambda exc: errors.append(str(exc)))
+            page.evaluate(BACKEND)
+            page.set_content(render_worker_page(ROOT, canonical=True))
+            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
+            page.wait_for_function("() => document.getElementById('worker-wallet-session-context')?.textContent.includes('verified')")
+            page.wait_for_function("() => workerWalletHookState==='idle'")
+            assert page.locator('#worker-app').count() == 0
+            assert page.locator('#worker-slh-panel').count() == 0
+            assert page.locator('.mcel-worker-wallet-compat .worker-card').count() == 5
+            page.locator('#worker-recovery-email-input').fill('example@example.com')
+            page.locator('#worker-add-recovery-email-form button').click()
+            assert page.locator('#worker-recovery-email-list .worker-token').count() == 1
+            for width in (760, 1050, 1440):
+                page.set_viewport_size({'width': width, 'height': 800})
+                page.wait_for_timeout(100)
+                geometry = page.evaluate('''() => {
+                    const panel=document.querySelector('.mcel-worker-wallet-compat');
+                    const bounds=panel.getBoundingClientRect();
+                    const cards=Array.from(panel.querySelectorAll('.worker-card'));
+                    return {width:bounds.width, cardCount:cards.length,
+                      cardsFit:cards.every(c=>{const r=c.getBoundingClientRect();return r.left>=bounds.left-1 && r.right<=bounds.right+1}),
+                      cardStyles:cards.map(c=>[getComputedStyle(c).display,getComputedStyle(c).padding]),
+                      tokenDisplay:getComputedStyle(panel.querySelector('.worker-token')).display};
+                }''')
+                assert geometry['width'] > 0 and geometry['cardsFit'], geometry
+                assert geometry['cardStyles'] == [['grid', '12px']] * 5, geometry
+                assert geometry['tokenDisplay'] in ('flex', 'inline-flex'), geometry
+            payload = page.evaluate('''() => {
+              const defaults=readWorkerFormSettings();
+              window.McelWorkerLegacyMarketplace.setSeller({sellerTargetTokens:2048,sellerCreditsPerToken:'0.003',
+                models:'local-test',capability:'chat.completions',maxConcurrency:2,executionMode:'worker_pull_v0'},
+                {sellerEnabled:true,sellerAvailabilityMode:'ai_idle',nodeId:'node-1',endpoint:'http://127.0.0.1:8771'});
+              return {defaults,seller:readWorkerFormSettings(),offer:buildWorkerOfferRegistrationPayload(),
+                finish:buildWorkerNetworkWorkNowPayload({action:'finish'})};
+            }''')
+            assert payload['defaults']['sellerEnabled'] is False
+            assert payload['defaults']['remoteCreditsPerToken'] == '0.001'
+            assert payload['defaults']['workerRequestedRing'] == '3'
+            assert payload['seller']['nodeId'] == 'node-1'
+            assert payload['seller']['endpoint'] == 'http://127.0.0.1:8771'
+            assert payload['offer']['hub_url'] == 'https://test-hub.example'
+            offer = payload['offer']['worker']
+            assert offer['pricing']['credits_per_token_wei'] == '3000000000000000'
+            assert offer['pricing']['estimated_credits_per_request_wei'] == '6144000000000000000'
+            assert offer['execution'] == {'mode': 'worker_pull_v0', 'max_concurrency': 2}
+            assert offer['availability']['availability_mode'] == 'ai_idle'
+            assert 'node_id' not in offer and 'endpoint' not in offer
+            assert payload['finish'] == {'network':'testnet','action':'finish','active_jobs':0}
+            assert all(req['method'] == 'GET' for req in page.evaluate('window.requests'))
+            assert not errors, errors
+        finally:
+            browser.close()
