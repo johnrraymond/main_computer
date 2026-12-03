@@ -27,7 +27,6 @@ def hosts():
     if uncovered:
         raise ValueError('MCEL viewport frob lacks package host: '+', '.join(sorted(uncovered)))
     from main_computer.mcel_slh_application import render_slh_page
-    from main_computer.mcel_slh_network_host import render_network_slh_page
     from main_computer.mcel_semantic_other_apps_host import render_semantic_page
     from main_computer.mcel_calculator_expanded_host import render_expanded_page
     from main_computer.mcel_semantic_generated_host import render_generated_page
@@ -35,7 +34,7 @@ def hosts():
     from main_computer.mcel_chat_console_host import render_chat_console_page
     return {
         'slh-local': render_slh_page(),
-        'slh-network': render_network_slh_page(),
+        'slh-network': render_slh_page('network'),
         'file-manager': render_semantic_page('file-manager'),
         'task-manager': render_semantic_page('task-manager'),
         'code-editor': render_semantic_page('code-editor'),

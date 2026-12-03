@@ -11,6 +11,7 @@ from main_computer.mcel_calculator_candidate_projection import (
     DEFAULT_PACKAGE_ROOT,
     project_calculator_candidate,
 )
+from main_computer.mcel_calculator_host_bound_profile import LEGACY_PROOF_RETIRED
 from main_computer.mcel_calculator_host_bound_profile import (
     APP_ID,
     DEFAULT_CANDIDATE_EVIDENCE_REPORT_ROOT as DEFAULT_REPORT_ROOT,
@@ -52,16 +53,4 @@ def run_calculator_candidate_evidence(
     node_probe_runner: Any = None,
     browser_probe_runner: Any = None,
 ) -> CalculatorCandidateEvidenceResult:
-    return run_host_bound_candidate_evidence(
-        CALCULATOR_CANDIDATE_EVIDENCE_PROFILE,
-        repo_root=repo_root,
-        dsl_source_path=dsl_source_path,
-        fixture_ir_path=fixture_ir_path,
-        candidate_root=candidate_root,
-        report_root=report_root,
-        headed=headed,
-        write_report=write_report,
-        command_runner=command_runner,
-        node_probe_runner=node_probe_runner,
-        browser_probe_runner=browser_probe_runner,
-    )
+    raise CalculatorCandidateEvidenceError(LEGACY_PROOF_RETIRED)

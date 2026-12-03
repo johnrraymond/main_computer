@@ -12,7 +12,7 @@ import json
 from pathlib import Path, PureWindowsPath
 
 from main_computer.mcel_dsl_compiler import compile_dsl_application
-from main_computer.mcel_navigation_contract import make_destination
+from main_computer.mcel_navigation_contract import make_destination, task_manager_navigation_routes
 from main_computer.mcel_icon import render_icon
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
 import re
@@ -335,6 +335,7 @@ def render_applications_shell_candidate(
     if extensions:
         registry = dict(registry)
         registry["apps"] = [*registry["apps"], *extensions]
+    registry = {**registry, "viewRoutes": {"task-manager": task_manager_navigation_routes()}}
     markup = _markup(ir, reference, extensions=extensions)
     payload = json.dumps(ir, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     apps_json = json.dumps(registry, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")

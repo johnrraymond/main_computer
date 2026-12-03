@@ -46,15 +46,12 @@ PROMOTED_TRUTH_STATUS = "semantic-runtime-proven"
 
 HOST_HTML_PATH = Path("main_computer/web/applications/apps/calculator.html")
 CSS_PATH = Path("main_computer/web/applications/styles/calculator.css")
-SCRIPT_PATHS = (
-    Path("main_computer/web/applications/scripts/dom-bindings/calculator.js"),
-    Path("main_computer/web/applications/scripts/mcel-semantic-adapter-toolkit.js"),
-    Path("main_computer/web/applications/scripts/calculator-core.js"),
-    Path("main_computer/web/applications/scripts/calculator-view-model.js"),
-    Path("main_computer/web/applications/scripts/calculator-capabilities.js"),
-    Path("main_computer/web/applications/scripts/mcel-semantic-layout-inference.js"),
-    Path("main_computer/web/applications/scripts/calculator.js"),
-)
+# The historical eleven-intent observer is not the canonical paired runtime.
+# Keep its metadata importable for historical diagnostics, but no legacy inputs
+# may be loaded and no new proof may be issued through it.
+LEGACY_PROOF_RETIRED = "CALCULATOR_LEGACY_PROOF_RETIRED: use python -m tools.mcel_calculator_functional_parity_frob"
+SCRIPT_PATHS: tuple[Path, ...] = ()
+
 MODULE_EXPORTS = (
     HostBoundModuleExport("domain", "applications/mcel-packages/calculator/contracts/domain.js", "CalculatorDomain"),
     HostBoundModuleExport("intents", "applications/mcel-packages/calculator/contracts/intents.js", "CalculatorIntents"),
@@ -346,6 +343,7 @@ def build_calculator_browser_observation_profile() -> HostBoundBrowserObservatio
         host_markup_projector=_canonical_calculator_host_markup,
         css_path=CSS_PATH,
         script_paths=SCRIPT_PATHS,
+        retired_reason=LEGACY_PROOF_RETIRED,
         module_exports=MODULE_EXPORTS,
         adapter_route="applications/mcel-packages/calculator/contracts/adapter.js",
         adapter_export="CalculatorAdapter",

@@ -12,7 +12,7 @@ from .runtime_semantics import RuntimeSemanticPass
 from .scopes_async import ScopeAsyncPass
 
 
-def normalize(tree, path):
+def normalize(tree, path, *, preserve_single_inheritance=False):
     def fail(n, reason):
         raise TranslationError('object normalization: '+reason, n, path)
 
@@ -227,7 +227,7 @@ if not isinstance(self.cursor,int) or not isinstance(self.stop,int):
     # objects are never observed as data. External/exception inheritance
     # stays on the original path; never flatten away executable class bodies.
     classes={n.name:n for n in tree.body if isinstance(n,ast.ClassDef)}
-    if classes and any(n.bases for n in classes.values()) and all(not n.decorator_list and not n.keywords and all(isinstance(b,ast.Name) and b.id in classes for b in n.bases) for n in classes.values()):
+    if classes and not (preserve_single_inheritance and all(len(n.bases)<=1 for n in classes.values())) and any(n.bases for n in classes.values()) and all(not n.decorator_list and not n.keywords and all(isinstance(b,ast.Name) and b.id in classes for b in n.bases) for n in classes.values()):
         if all(all(isinstance(s,(ast.FunctionDef,ast.Pass)) or isinstance(s,ast.AnnAssign) and isinstance(s.target,ast.Name) and s.value is None or isinstance(s,ast.Expr) and isinstance(s.value,ast.Constant) and isinstance(s.value.value,str) for s in cls.body) for cls in classes.values()):
             seen=set()
             for cls in [n for n in tree.body if isinstance(n,ast.ClassDef)]:

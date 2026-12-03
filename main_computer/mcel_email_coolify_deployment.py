@@ -300,7 +300,7 @@ def spec_for(j):
     # Dedicated authenticated test endpoints; do not take over an incumbent mail
     # server, public MX, or port 25. Same DMS image, volumes and TLS policy.
     ports = p['ports']
-    spec['services']['mailserver']['ports'] = [*(['25:25'] if p.get('managed') else []), f"{ports['tls']}:465", f"{ports['starttls']}:587", f"{ports['imap']}:993"]
+    spec['services']['mailserver']['ports'] = [*(['25:25'] if p.get('mx_port') else []), f"{ports['tls']}:465", f"{ports['starttls']}:587", f"{ports['imap']}:993"]
     # Avoid mounting all host certificates into a disposable service.
     svc = spec['services']['mailserver']
     svc['volumes'].remove('/etc/letsencrypt:/etc/letsencrypt:ro')
@@ -314,13 +314,18 @@ def spec_for(j):
         bootstrap['entrypoint'][2]+='; printf \"%s\" \"$$2\" | base64 -d > /mc-tls/cert.pem; printf \"%s\" \"$$3\" | base64 -d > /mc-tls/key.pem'
         bootstrap['entrypoint'] += [base64.b64encode(tls[k].encode()).decode() for k in ('cert','key')]
         if p.get('admin_port'):
-            external, created = admin_addresses(p)
-            # Seed an independent identity through bootstrap, not the admin API.
-            bootstrap['entrypoint'][4] += '\n' + (external+'|'+r.password_hash(j.data['external_old'],salt=p['operation_id'][8:24])).replace('$','$$')
+            # CM04 native disposable mode uses the same domain-scoped sidecar
+            # as persistent CM03; retain CM02B's original three-identity fixture.
+            if p.get('managed'):
+                admin_env={'MC_INITIAL':p['initial_email'],'MC_DOMAIN':p['domain']}
+            else:
+                external, created = admin_addresses(p)
+                bootstrap['entrypoint'][4] += '\n' + (external+'|'+r.password_hash(j.data['external_old'],salt=p['operation_id'][8:24])).replace('$','$$')
+                admin_env={'MC_INITIAL':p['initial_email'],'MC_EXTERNAL':external,'MC_CREATED':created}
             code=base64.b64encode(Path(__file__).with_name('mcel_email_mailbox_admin_service.py').read_bytes()).decode('ascii')
             spec['services']['mail-admin'] = {
                 'image':'python:3.12-slim', 'entrypoint':['python','-B','-c','import base64;exec(compile(base64.b64decode(\"'+code+'\"),\"mailbox_admin\",\"exec\"))'],
-                'environment':{'MC_INITIAL':p['initial_email'],'MC_EXTERNAL':external,'MC_CREATED':created,'MC_TOKEN_SHA256':hashlib.sha256(j.data['admin_token'].encode()).hexdigest()},
+                'environment':{**admin_env,'MC_TOKEN_SHA256':hashlib.sha256(j.data['admin_token'].encode()).hexdigest()},
                 'volumes':['config:/tmp/docker-mailserver','fixture-tls:/mc-tls:ro'],
                 'ports':[str(p['admin_port'])+':8443'], 'labels':{r.LABEL:p['marker']+'-admin'},
                 'depends_on':{'bootstrap':{'condition':'service_completed_successfully'}},

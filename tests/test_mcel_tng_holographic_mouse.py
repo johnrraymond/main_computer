@@ -21,6 +21,36 @@ def atlas():
     return json.loads(re.search(r'const holographicMouseAtlas = Object.freeze\((\[.*?\])\);', source, re.S)[1])
 
 
+def assert_gaze_gap(matrix, angle, x, y, width):
+    # Independent geometric projection of the nose support point.
+    r = math.radians(angle)
+    pitch = math.radians(35 + 35*math.cos(r))
+    c, sn, cp, sp = math.cos(r), math.sin(r), math.cos(pitch), math.sin(pitch)
+    heading = math.atan2(sp*c, sn)
+    u = (math.cos(heading), math.sin(heading))
+    right, down = (c, 0, sn), (-sp*sn, -cp, sp*c)
+    direction = tuple(u[0]*a + u[1]*b for a, b in zip(right, down))
+    radii = (.065, .052, .048)
+    support = math.sqrt(sum((a*b)**2 for a, b in zip(direction, radii)))
+    nose = tuple(a + d*b*b/support for a, d, b in zip((0,.06,.815), direction, radii))
+    nx, ny = [64*.43*sum(a*b for a,b in zip(nose, row)) for row in (right, down)]
+    m = [float(v) for v in matrix.split(',')]
+    px, py = 32+m[12]+m[0]*nx+m[4]*ny, 32+m[13]+m[1]*nx+m[5]*ny
+    dx, dy = x-px, y-py
+    assert 4 <= math.hypot(dx, dy) <= 5
+    gx, gy = m[0]*u[0]+m[4]*u[1], m[1]*u[0]+m[5]*u[1]
+    assert abs(dx*gy-dy*gx) < .01 and dx*gx+dy*gy > 0
+    target = math.radians(max(-1,min(1,2*x/width-1))*80)
+    heading_target = math.atan2(math.sin(math.radians(35+35*math.cos(target)))*math.cos(target),math.sin(target))
+    assert abs(gx-math.cos(heading_target)) < .001 and abs(gy-math.sin(heading_target)) < .001
+    # The actual nose is on the inward side of the pointer, not outside it.
+    if x < width/2-1:
+        assert px > x and gx < 0
+    elif x > width/2+1:
+        assert px < x and gx > 0
+    assert py < y and gy > 0
+
+
 def test_baked_optical_atlas_and_shared_pointer_authority():
     images = atlas()
     assert len(images) == len(set(images)) == 33
@@ -68,13 +98,14 @@ def test_native_monitoring_unclipped_angles_and_cleanup():
                 page.wait_for_selector(f'[{MARK}]', state='visible')
                 # Wait for the pointer frame to settle before sampling.
                 page.wait_for_timeout(90)
-                angle = max(-80, min(80, math.floor((1-2*x/1280)*16+.5)*5))
+                angle = max(-80, min(80, math.floor((2*x/1280-1)*16+.5)*5))
                 result = button.evaluate("""(el,image)=>{
                   const surface=document.querySelector('[data-mcel-tng-holographic-mouse-surface]');
                   const s=getComputedStyle(surface);
                   return {correct:s.backgroundImage===`url("${image}")`,
                     preserved:!getComputedStyle(el).backgroundImage.includes(image),
                     size:s.backgroundSize,rect:surface.getBoundingClientRect().toJSON(),
+                    matrix:new DOMMatrix(s.transform).toFloat64Array().join(","),
                     count:document.querySelectorAll('[data-mcel-tng-holographic-mouse-surface]').length,
                     fixed:s.position==='fixed',noninteractive:s.pointerEvents==='none'&&surface.inert,
                     independent:surface.parentElement===document.body};
@@ -82,23 +113,21 @@ def test_native_monitoring_unclipped_angles_and_cleanup():
                 assert result['correct'] and result['preserved'], (label,result)
                 assert result['fixed'] and result['noninteractive'] and result['independent']
                 assert result['size']=='64px 64px' and result['count']==1
-                nx = .5 + .43*.67*math.sin(math.radians(angle))
-                ny = .5 - .43*.11
-                assert abs(result['rect']['left'] + nx*64 - x) <= 1
-                assert abs(result['rect']['top'] + ny*64 - y) <= 1
+                assert_gaze_gap(result['matrix'], angle, x, y, 1280)
                 assert page.evaluate("([x,y])=>!!document.elementFromPoint(x,y)?.closest('button')", [x,y])
                 y = bounds['y'] + 2
                 page.mouse.move(x,y)
                 page.wait_for_timeout(90)
                 assert page.locator(f'[{MARK}]').bounding_box()['y'] < bounds['y']
             # Verify pointer motion on an existing button does not mutate
-            # its semantic style/class attributes; existing glitter is intact.
+            # its semantic style/class attributes; idle glitter stays unallocated.
             page.evaluate('holoMutations.length=0')
             for d in range(-12, 13, 3):
                 page.mouse.move(x+d, y)
                 page.wait_for_timeout(25)
             assert page.evaluate('holoMutations') == []
-            assert page.locator('[data-mcel-tng-oil-layer]').count() == 17
+            assert page.locator('[data-mcel-tng-oil-layer]').count() == 0
+            assert not page.locator('[data-mcel-tng-localized-glitter]').is_visible()
             # Leaving the page clears the hologram; no sticky background.
             page.evaluate("window.dispatchEvent(new Event('blur'))")
             assert not page.locator(f'[{MARK}]').is_visible()

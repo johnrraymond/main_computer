@@ -1914,13 +1914,9 @@ _SEMANTIC_CANONICAL_APPLICATIONS = {
     "email": "email",
     "worker": "worker",
 }
-_SEMANTIC_TASK_TABS = {
-    "server-processes": "server-processes",
-    "all-processes": "all-processes",
-    "connections": "connections",
-    "hardware": "cpu-gpu",
-    "operations": "operations",
-}
+from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
+
+_SEMANTIC_TASK_TABS = TASK_MANAGER_VIEW_TABS
 
 
 def _semantic_canonical_route(path: str) -> tuple[str, str | None] | None:

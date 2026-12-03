@@ -24,7 +24,7 @@ def test_scoped_report_registered(tmp_path):
     out = r.evaluate_functional(tmp_path, observations=(found, bad))
     assert out['gates']['P0-05']['subgates']['persistence']['status'] == 'PASS'
     assert out['gates']['P0-05']['status'] != 'PASS'
-    assert out['subgates_total'] == 36
+    assert out['subgates_total'] == 39
     found.update({'secure-gateway': {}, 'worker-identity': {}})
     out = r.evaluate_functional(tmp_path, observations=(found, bad))
     assert out['gates']['P0-05']['status'] == 'PASS'

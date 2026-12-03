@@ -41,7 +41,7 @@ export function captainCommand({ python = 'python', nonce = randomUUID(), model,
       '--max-credits', twoCredits ? '2' : '1',
       ...(bridge ? ['--bridge-balance-target', '2', '--no-stipend'] : ['--no-bridge', '--no-stipend']),
       '--poll-seconds', '360', '--timeout-s', '30', '--model', model,
-      '--smoke-id', `worker-browser-${nonce}`, '--yes', '--json'],
+      '--smoke-id', `worker-browser-${nonce}`, '--idempotency-key', `worker-browser-${nonce}`, '--yes', '--json'],
     nonce,
   }
 }
@@ -56,9 +56,9 @@ export function shouldRetryCaptainAtTwoCredits(error) {
 
 export async function executeCaptainWithPriceRetry({
   python = 'python', model, cwd, execute = executeCaptain,
-  makeCommand = captainCommand, onRetry = () => {}, priceCeilingCredits = null, bridgeFundingRequired = null,
+  makeCommand = captainCommand, onRetry = () => {}, priceCeilingCredits = null, bridgeFundingRequired = null, nonce,
 } = {}) {
-  const initial = makeCommand({python, model, priceCeilingCredits, bridgeFundingRequired})
+  const initial = makeCommand({python, model, priceCeilingCredits, bridgeFundingRequired,...(nonce?{nonce}:{})})
   try {
     return await execute(initial, {cwd})
   } catch (error) {

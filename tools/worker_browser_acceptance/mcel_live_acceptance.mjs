@@ -1,9 +1,12 @@
+import {observeContext,stage,event,risk,finish,correlation,enabled as observed} from './fa12_observer.mjs'
+import {observedFunding} from './fa12_funding.mjs'
 // Real native MCEL Worker Testnet gate. No fixture routes, RPC interception,
 // provider mocks, extension-store edits, seed import or blanket approvals.
 // The official MetaMask disposable profile is created by the established tool.
 import {chromium, expect} from '@playwright/test'
 import {existsSync, readFileSync, mkdirSync, writeFileSync, renameSync} from 'node:fs'
 import {dirname,join} from 'node:path'
+import {randomUUID} from 'node:crypto'
 import {ensureDisposableMetaMaskUnlocked} from './metamask_cached_unlock.mjs'
 import {inspectMetaMaskActiveUrl, requireVerifiedMetaMaskUrl, waitForVerifiedMetaMaskPreconnect} from './metamask_active_url.mjs'
 import {clickMcelConfirmed} from './mcel_live_confirmations.mjs'
@@ -57,6 +60,7 @@ const browserNetworkFailures = []
 const progress = phase => {
   const safe=safeWalletProgress(phase)
   if(safe && (walletProgress.length===0 || walletProgress.at(-1)!==safe)){
+    event('checkpoint','worker',safe)
     walletProgress.push(safe);if(walletProgress.length>64)walletProgress.shift()
   }
 }
@@ -72,11 +76,12 @@ if (walletGate) {
   if (readFileSync(markerPath,'utf8').trim().toLowerCase() !== publicWallet.address)
     throw Error('MetaMask profile has a different disposable account')
 }
-const proof = {schema:'mcel.worker.native-live-evidence.v1', gate,
+const proof = new Proxy({schema:'mcel.worker.native-live-evidence.v1', gate,
   diagnosticVersion:'wallet-connect-v3',mskSigningDiagnosticVersion:'msk-signing-v1',surface:'native-mcel',network:'testnet',ok:false,cleanupOk:false,proofs:{},
-  stage:'PREFLIGHT',errorClass:null}
+  stage:'PREFLIGHT',errorClass:null},{set(target,key,value){if(key==='stage')stage(value);target[key]=value;return true}})
+stage('PREFLIGHT')
 if(campaign)proof.marketplaceCampaign='FA05-v1'
-const mark = key => {proof.proofs[key] = true; proof.stage = key}
+const mark = key => {proof.proofs[key] = true; event('checkpoint','worker',key,{verified:true});proof.stage = key}
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms))
 function checkpointCampaign(){
   if(!campaign)return
@@ -988,7 +993,8 @@ async function testMarketplace(page,context,extensionId){
     proof.stage='CAPTAIN_FUNDING_PREFLIGHT'
     if(!auth('WALLET') || !auth('SPEND'))throw Error('CAPTAIN_WALLET_SIGNING_AUTH_REQUIRED')
     if(campaign){proof.campaignSpendAttempted=true;checkpointCampaign()}
-    const {funding,replenishment,priceCeilingCredits}=ensureCaptainWorkCycleFunding({
+    risk('captain-funding')
+    const {funding,replenishment,priceCeilingCredits}=await observedFunding({
       python:process.env.MC_WORKER_TEST_PYTHON||'python',cwd:process.env.MC_WORKER_TEST_ROOT,
       price,authorizeSigning:auth('WALLET'),authorizeSpend:auth('SPEND'),
       onEvidence:({funding,replenishment})=>{
@@ -1014,15 +1020,19 @@ async function testMarketplace(page,context,extensionId){
     // Never refill the treasury or run a second price retry implicitly.
     proof.stage='CAPTAIN_EXECUTION'
     if(campaign){proof.campaignPaidSubmissionAttempted=true;checkpointCampaign()}
+    const nonce=randomUUID()
+    event('risk','harness','captain-paid-submission',{request:'worker-browser-'+nonce})
     const receipt=await executeCaptainWithPriceRetry({
       python:process.env.MC_WORKER_TEST_PYTHON||'python',cwd:process.env.MC_WORKER_TEST_ROOT,
       model:String(saved.models||'').split(',')[0].trim(),
-      priceCeilingCredits,
+      priceCeilingCredits,nonce,
       bridgeFundingRequired:funding.bridgeFundingRequired,
     })
     if(receipt.state!=='completed')throw Error('Testnet Captain request did not complete')
+    event('ledger','hub','captain-completed',{request:correlation(receipt.requestId),session:correlation(receipt.sessionId),status:'completed'})
     mark('captainCompleted')
     await waitForDeliveredWork({page,workerId,captain:receipt,timeoutMs:60000})
+    event('ledger','worker','delivery-correlated',{request:correlation(receipt.requestId),session:correlation(receipt.sessionId),matched:true})
     mark('workerDelivered')
     checkpointCampaign()
   } catch(error){
@@ -1213,13 +1223,14 @@ async function captureConnectDiagnostics(page) {
   } catch {return safeWalletConnectState()}
 }
 async function main(){
-  let context=null, workerPage=null, authStarted=false
+  let context=null, workerPage=null, walletPage=null, observer=null, authStarted=false
   try{
     proof.stage='BROWSER_LAUNCH'
     context=await chromium.launchPersistentContext(profile||'',{
       channel:'chromium',headless:false,
       args:walletGate?[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]:[],
       viewport:{width:1440,height:920},ignoreHTTPSErrors:false,serviceWorkers:'block'})
+    observer=await observeContext(context,{expectedAddress:publicWallet?.address||''})
     proof.stage='GATEWAY_AUTHENTICATION'
     // Never revoke a pre-existing session: fresh disposable profiles only.
     if((await context.cookies(ORIGIN)).some(c=>c.name==='__Host-MC-Session')){
@@ -1227,7 +1238,7 @@ async function main(){
       throw Error('context-not-disposable')
     }
     authStarted=true
-    await authenticateContext(context,diagnostic=>{proof.gatewayAuthentication=diagnostic})
+    await authenticateContext(context,diagnostic=>{proof.gatewayAuthentication=diagnostic;event('checkpoint','gateway',diagnostic.checkpoint,{status:diagnostic.result,observed:diagnostic.httpStatus})})
     proof.gatewayAuthenticated=true
     let page=await context.newPage()
     workerPage=page
@@ -1278,10 +1289,29 @@ async function main(){
     workerPage=page
     proof.canonicalRoute=mounted.proof
     proof.stage='NATIVE_MCEL_MOUNTED'
+    // Observe the shipped Wallet independently in the same isolated session.
+    // No provider-connect, signing, wallet-selection or transfer action here.
+    if(observed){
+      proof.stage='WALLET_OBSERVER_MOUNT'
+      walletPage=await context.newPage()
+      await walletPage.goto(ORIGIN+'/applications/wallet',{waitUntil:'domcontentloaded',timeout:20000})
+      const until=Date.now()+45000
+      let mountedWallet=false
+      while(Date.now()<until&&!mountedWallet){
+        for(const frame of walletPage.frames()){
+          try{if(await frame.evaluate(()=>!!window.__mcelWallet?.app)){mountedWallet=true;break}}catch{}
+        }
+        if(!mountedWallet)await sleep(500)
+      }
+      if(!mountedWallet)throw Error('FA12_WALLET_OBSERVER_NOT_MOUNTED')
+      await observer.sample();observer.requireCoverage('worker','wallet')
+      await page.bringToFront()
+    }
+    proof.stage='NATIVE_MCEL_MOUNTED'
     // Repair a previously interrupted policy edit BEFORE wallet signing or offer submission.
-    if(campaign){proof.stage='FA05_IDLE_BASELINE';await campaignBaseline(page)}
-    if(gate==='offer-registration'||gate==='work-cycle')await recoverInterruptedSellerPolicy(page)
-    if(gate==='requester-enforcement') await testRequester(page)
+    if(campaign){risk('campaign-baseline');proof.stage='FA05_IDLE_BASELINE';await campaignBaseline(page)}
+    if(gate==='offer-registration'||gate==='work-cycle'){risk('seller-policy-recovery');await recoverInterruptedSellerPolicy(page)}
+    if(gate==='requester-enforcement'){risk('requester-policy-change');await testRequester(page)}
     else{
       proof.stage='EXTENSION_DISCOVERY'
       const workers=context.serviceWorkers()
@@ -1350,8 +1380,11 @@ async function main(){
         throw Error('WORKER_ACTIVE_URL_UNVERIFIED')
       proof.stage='METAMASK_PRECONNECT_UNLOCKED'
       await page.evaluate(address=>{window.__mcelExpectedWallet=address},publicWallet.address)
+      await observer.sample();observer.requireCoverage('worker','wallet','metamask')
+      risk('marketplace-operation')
       await testMarketplace(page,context,extensionId)
     }
+    await observer.sample();observer.requireCoverage('worker','wallet',...(walletGate?['metamask']:[]))
     proof.ok=true
     proof.verifiedAt = new Date().toISOString()
   }catch(error){
@@ -1486,14 +1519,19 @@ async function main(){
     if(Array.isArray(proof.offerMomentTasks))await Promise.allSettled(proof.offerMomentTasks)
     delete proof.mskMomentTasks
     delete proof.offerMomentTasks
+    stage('CLEANUP')
+    observer?.releaseCoverage()
+    try{await walletPage?.close()}catch{}
     let revoked=false
     try {if(authStarted)revoked=await revokeContext(context)} catch {}
-    try {await context?.close();proof.cleanupOk=revoked} catch {proof.cleanupOk=false}
+    try {await observer?.stop();await context?.close();proof.cleanupOk=revoked} catch {proof.cleanupOk=false}
+    event('checkpoint','gateway','revocation',{verified:revoked})
     proof.gatewaySessionRevoked=revoked
     mkdirSync(dirname(reportPath),{recursive:true})
     if(campaign)checkpointCampaign()
     else writeFileSync(reportPath,JSON.stringify(proof,null,2)+'\n',{mode:0o600})
   }
+  finish(proof.ok&&proof.cleanupOk)
   if (!proof.ok || !proof.cleanupOk)process.exitCode=1
 }
 main().catch(error=>{

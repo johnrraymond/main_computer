@@ -107,7 +107,7 @@ def render_wallet_page(repo=ROOT):
    const eth=window.ethereum;eth?.on?.("accountsChanged",providerChanged);eth?.on?.("chainChanged",providerChanged);
    root.addEventListener("input",event=>{if(event.target.closest('[data-mcel-node="surface-node:wallet.transfer-funds"]'))port.invalidateReview();});
    root.addEventListener("mcel:collection-selection",event=>{if(["intent:choose-wallet","intent:choose-recipient","intent:choose-wallet-hub"].includes(event.detail.intentId))port.invalidateReview();});
-   window.addEventListener("pagehide",()=>{closed=true;clearInterval(timer);eth?.removeListener?.("accountsChanged",providerChanged);eth?.removeListener?.("chainChanged",providerChanged);},{once:true});
+   app.onDispose(()=>{closed=true;clearInterval(timer);eth?.removeListener?.("accountsChanged",providerChanged);eth?.removeListener?.("chainChanged",providerChanged);});
  }catch(error){status.textContent="MCEL Wallet mount refused: "+String(error?.message||error);}
 })();</script></body></html>'''
     return attach_inert_presentation(page,repo,'wallet','mcel-workbench',promoted=True)

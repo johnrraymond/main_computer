@@ -10,6 +10,14 @@ from tools import mcel_worker_full_functional_acceptance as runner
 from tools import mcel_worker_live_functional_acceptance as live
 
 
+@pytest.fixture(autouse=True)
+def isolated_supervisor_for_mocked_browser_tests(tmp_path,monkeypatch):
+    from tools import fa12_harness_preflight as preflight
+    from tools.fa12_supervisor import Attempt
+    monkeypatch.setattr(preflight,'preflight_valid',lambda root:True)
+    monkeypatch.setattr(live,'Attempt',lambda root,gate:Attempt(tmp_path/'fa12',gate))
+
+
 def test_live_is_exact_local_canonical_worker_only():
     assert live.valid_native_url(live.DEFAULT_URL) == live.DEFAULT_URL
     for url in ('http://localhost:8765/applications/mcel-semantic-worker',
@@ -212,7 +220,7 @@ def test_fresh_disposable_wallet_preparation_never_rotates_existing_test_account
         assert Path(env['MC_WORKER_TEST_WALLET_FILE']).name == 'wallet.json'
         assert command[1].startswith(str(node_dir))
         assert '--rotate' not in command
-        assert stdout == subprocess.DEVNULL and stderr == subprocess.DEVNULL
+        assert stdout == subprocess.PIPE and stderr == subprocess.PIPE
         calls.append(Path(command[1]).name)
         if len(calls) == 1:
             Path(env['MC_WORKER_TEST_WALLET_FILE']).write_text(
@@ -1048,7 +1056,10 @@ def test_fa05_release_inventory_uses_actual_work_cycle_receipt(tmp_path,monkeypa
     assert all(k in found for k in keys)
     assert all(found[k]['detail_path']==found[keys[0]]['detail_path'] for k in keys)
     result=release.evaluate_functional(tmp_path,observations=(found,rejected))
-    assert result['gates']['P0-10']['status']=='PASS'
+    assert all(result['gates']['P0-15']['subgates'][k]['status']=='PASS' for k in ('wallet-msk','offer-registration','work-cycle'))
+    assert result['gates']['P0-15']['subgates']['requester-policy']['status']!='PASS'
+    assert result['gates']['P0-15']['status']!='PASS'
+    assert result['gates']['P0-10']['status']!='PASS'
     row['proofs']['revokedMskRefused']=False
     live.save(row,detail)
     found,rejected=release.historical(tmp_path,include_release=False)
@@ -1073,3 +1084,15 @@ def test_gateway_failure_reports_safe_checkpoint_not_offer_version_mismatch(tmp_
     assert 'WORKER_LIVE_OFFER_DIAGNOSTIC status=not-produced reason=offer-stage-not-reached' in printed
     assert 'WORKER_LIVE_OFFER_DIAGNOSTIC_VERSION_MISMATCH' not in printed
     assert 'must-not-print' not in printed
+
+
+def test_fa12_missing_readiness_preserves_prior_report(tmp_path,monkeypatch,capsys):
+    from tools import fa12_harness_preflight as preflight
+    monkeypatch.setattr(preflight,'preflight_valid',lambda root:False)
+    def forbidden(*a,**kw):raise AssertionError('must not invoke browser or gateway')
+    monkeypatch.setattr(live,'invoke_node',forbidden)
+    monkeypatch.setattr(live,'authenticated_request',forbidden)
+    target=tmp_path/'report.json';target.write_text('prior-evidence',encoding='utf-8')
+    assert live.main(['--action','run','--gate','wallet-msk','--authorize-wallet-signing','--report',str(target)])==2
+    assert target.read_text(encoding='utf-8')=='prior-evidence'
+    assert 'FA12 REFUSED' in capsys.readouterr().out

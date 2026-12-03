@@ -411,11 +411,11 @@ try{{
       .catch(()=>{{}}).finally(()=>{{marketplaceReadBusy=false;}});
   }};
   const marketplaceMonitor=setInterval(monitorMarketplace,5000);
-  window.addEventListener("pagehide",()=>{{
+  app.onDispose(()=>{{
     clearInterval(marketplaceMonitor);identityLeaving=true;
     if(identityRetryTimer!==null)clearTimeout(identityRetryTimer);
     identityRetryTimer=null;
-  }},{{once:true}});
+  }});
   // Run after the semantic mount has committed its DOM and state bindings.
   // Do not chain the Hub observation behind identity initialization: either
   // reader can fail independently and both retain their own recovery path.

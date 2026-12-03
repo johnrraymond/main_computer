@@ -893,9 +893,64 @@
     workspace.setAttribute("data-mcel-embedded-nav-content", "");
     return side;
   }
+  // One ownership boundary for every operational application, regardless of
+  // host or composition policy. The renderer remains the existing authority.
+  const mountOwners = new WeakMap();
+  let mountGeneration = 0;
+  function inspectMount(root) {
+    const owner = mountOwners.get(root);
+    return owner ? Object.freeze({...owner}) : null;
+  }
   function mount(root, ir, options = {}) {
     assert(root && root.nodeType === 1, "missing-root");
-    assert(!root.hasAttribute("data-mcel-semantic-operational"), "already-mounted");
+    assert(!mountOwners.has(root) && !root.hasAttribute("data-mcel-semantic-operational"), "already-mounted");
+    const appId = ir?.application?.appId;
+    if(options.expectedAppId !== undefined)
+      assert(typeof appId === "string" && appId === options.expectedAppId,"mount-application-identity");
+    const owner = {schema:"mcel.operational-mount.v1", appId,
+      generation:++mountGeneration, status:"mounting", composition:null};
+    const before = Array.from(root.childNodes);
+    mountOwners.set(root,owner);
+    let api;
+    try {
+      api = mountOperational(root,ir,options,owner);
+      owner.status="mounted";
+    } catch(error) {
+      // A rejected pre-mount contract leaves the root reusable. A partial
+      // render is not certified as cleaned up: refuse reuse of that root.
+      const same = before.length === root.childNodes.length &&
+        before.every((node,i)=>node===root.childNodes[i]);
+      if(owner.status==="mounting" && same && !root.hasAttribute("data-mcel-semantic-operational"))
+        mountOwners.delete(root);
+      else owner.status="mount-refused";
+      throw error;
+    }
+    // Permanent page exit and explicit unmount share one lifecycle owner.
+    // A persisted pagehide freezes the page; it does not dispose the mount.
+    const disposers=new Set();
+    const onPageExit=event=>{if(!event.persisted)unmount();};
+    function onDispose(callback){
+      assert(mountOwners.get(root)===owner && owner.status==="mounted","mount-not-active");
+      assert(typeof callback==="function","invalid-disposer");
+      disposers.add(callback);
+      return ()=>disposers.delete(callback);
+    }
+    function unmount(){
+      // A stale handle must never unmount a replacement application.
+      if(mountOwners.get(root)!==owner || owner.status!=="mounted")return;
+      owner.status="disposing";
+      global.removeEventListener?.("pagehide",onPageExit);
+      const errors=[];
+      const callbacks=[...disposers];disposers.clear();
+      for(const dispose of callbacks){try{dispose();}catch(error){errors.push(error);}}
+      try { api.unmount(); } catch(error) { errors.push(error); }
+      if(errors.length){owner.status="dispose-refused";throw new AggregateError(errors,"MCEL mount disposal failed");}
+      mountOwners.delete(root);
+    }
+    global.addEventListener?.("pagehide",onPageExit);
+    return Object.freeze({...api,onDispose,unmount});
+  }
+  function mountOperational(root, ir, options, owner) {
     const c = contract(ir, options.composition); // Refuse before modifying DOM.
     // Optional host-declared local collection contexts. Keep selection and
     // dependent invalidation in the runtime's atomic selection transition,
@@ -971,6 +1026,7 @@
           colorPlan.status!=="valid" ? "semantic-color-"+colorPlan.reason : "semantic-color-theme-palette-missing"};
     }
     const workspacePlan = workspaceContract(ir, c, options.workspacePlan);
+    owner.composition = workspacePlan ? "verified-workspace" : c.generated ? "generated" : "authored";
     if (workspacePlan) assert(global.McelSemanticLayoutInference?.mountWorkspacePlan,
       "workspace-layout-engine-missing");
     if(c.generated) assert(global.McelSemanticLayoutInference?.inferWorkspaceLayout &&
@@ -989,6 +1045,16 @@
     const navigationRoots = [];
     const guardedFormButtons = [];
     const navigationHistoryListeners = [];
+    const navigationReleases = [];
+    function embeddedNavigationShell(){
+      try {
+        if(global.parent && global.parent!==global){
+          const shell=global.parent.__mcelApplicationsShell;
+          if(typeof shell?.navigateView==="function" && typeof shell?.registerViewNavigation==="function")return shell;
+        }
+      }catch(_){} // Standalone or isolated cross-origin preview.
+      return null;
+    }
     const refreshers = [];
     const taskRefreshPeriodMs = 5000;
     const collectionHosts = new Map(), plotHosts = new Map(), documentHosts = new Map(), actionButtons = [], regionHosts = new Map(), receiptHosts = [], tabSwitchers = [], current = new Map(), targetRuns = new Map(), plotVersions = new WeakMap(), actionLabelStates = new WeakMap();
@@ -3135,6 +3201,11 @@
                   if(event.defaultPrevented || event.button!==0 || event.metaKey || event.ctrlKey ||
                      event.shiftKey || event.altKey)return;
                   event.preventDefault();
+                  const parentShell=embeddedNavigationShell();
+                  if(parentShell){
+                    parentShell.navigateView(global,route);
+                    return;
+                  }
                   if(global.location?.protocol?.startsWith("http") && global.history?.pushState &&
                      global.location.pathname!==route)global.history.pushState(null,"",route);
                 }
@@ -3155,16 +3226,26 @@
             holder.append(bar);tabSwitchers.push({stateId:ref(intent.viewTransition.target),
               select:item.input,buttons,subtitle:n.navigationSubtitle||null});
             if(options.navigationRoutes && global.addEventListener) {
-              const syncHistory=()=>{
-                const value=Object.keys(options.navigationRoutes).find(key=>
-                  options.navigationRoutes[key]===global.location?.pathname);
+              const syncView=path=>{
+                const routes=options.navigationRoutes;
+                const base=Object.values(routes)[0]?.split("/").slice(0,-1).join("/");
+                const value=Object.keys(routes).find(key=>routes[key]===path) ||
+                  (path===base ? params[0].schema.enum[0] : null);
                 if(value && item.input.value!==value) {
                   item.input.value=value;
                   item.input.dispatchEvent(new Event("change",{bubbles:true}));
                 }
               };
-              global.addEventListener("popstate",syncHistory);
-              navigationHistoryListeners.push(syncHistory);
+              const parentShell=embeddedNavigationShell();
+              if(parentShell){
+                const release=parentShell.registerViewNavigation(global,syncView);
+                assert(typeof release==="function","shell-view-registration-refused");
+                navigationReleases.push(release);
+              }else{
+                const syncHistory=()=>syncView(global.location?.pathname);
+                global.addEventListener("popstate",syncHistory);
+                navigationHistoryListeners.push(syncHistory);
+              }
             }
           }
         } else {
@@ -4272,6 +4353,9 @@
           const inputs=rememberedInputs.get(intent.id)||Object.fromEntries((intent.input||[]).map(p=>
             [p.sourceName,String(defaults[p.sourceName]??"")]));
           const result=await execute(intent.id,inputs,"monitor-poll");
+          // An in-flight read can settle after disposal, pause or a view change.
+          // Its status must not write to the departed presentation surface.
+          if(disposed||!refreshEnabled||selectedMonitorIntent()?.id!==intent.id)return;
           traceOperation("monitor.auto-refresh","settled",result.disposition);
           let pollRevision=null;
           try{pollRevision=global.MCELReactivityShadowOracle?.revisionForReceipt?.(root,result.sequence)||null;}catch(_){}
@@ -4347,6 +4431,9 @@
       workAreaHosts={state:descriptor.state,views:viewHosts};
       tree.setAttribute("data-mcel-workarea-layout", "");
     }
+    // Region construction can register listeners even before DOM attachment.
+    // Fail closed if construction fails; no automatic retry is authorized.
+    owner.status="constructing";
     const tree=renderRegion(c.rootId);
     // A document workbench's file collection is a compact, single-owner tree.
     // Prove the relationship from the authored navigation region, selection
@@ -4685,6 +4772,9 @@
         global.addEventListener("resize",generatedResizeListener);
       }
     }
+    // Compose the complete monitoring surface before presentation attaches.
+    // The initial read is scheduled asynchronously, as before.
+    installMonitorRefresh();
     // The presentation controller is part of the operational MCEL runtime.
     // Apply only after semantic DOM and layout have mounted. A presentation
     // refusal is diagnostic, never an operational application exception.
@@ -4699,7 +4789,6 @@
         global.__mcelPresentationReport = {status:"refused", reason:String(error)};
       }
     }
-    installMonitorRefresh();
     // The incumbent automatically discovers and lists its preferred root.
     // Equivalent read-only startup is safe only with one unambiguous,
     // source-declared navigation chain; all requests pass the same port gates.
@@ -4723,10 +4812,12 @@
         try {global.MCELReactivityShadowOracle?.release?.(root);}catch (_) {}
         signalCandidate?.release();
         for(const session of operationNotebooks.values())session.semanticUpdater?.dispose();
-        if(usingController)
-          colorLaw.releaseOperationalColor(root);
-        else colorPresentation?.unmount();
+        // Presentation and mouse acquisition have root-local lifetimes.
+        // The shared controller releases all of its visual laws exactly once.
+        try {global.McelMouseBuffer?.release?.(root);}catch(error){global.console?.warn?.("MCEL mouse release failed",error);}
+        if(!usingController) colorPresentation?.unmount();
         global.McelUnifiedPresentationController?.release(root);
+        global.McelApplicationPresentationRegistry?.release?.(root);
         if(refreshTimer!==null)global.clearInterval?.(refreshTimer);
         if(initialRefreshTimer!==null)global.clearTimeout?.(initialRefreshTimer);
         plannedLayout?.unmount();
@@ -4734,6 +4825,7 @@
         if(generatedResizeListener)global.removeEventListener?.("resize",generatedResizeListener);
         for(const listener of navigationHistoryListeners)
           global.removeEventListener?.("popstate",listener);
+        for(const release of navigationReleases)release();
         if(inferredLayout)global.McelSemanticLayoutInference?.clearWorkspaceLayout?.(root,inferredLayout);
         current.clear();targetRuns.clear();
         port.closeDocument?.();
@@ -4744,5 +4836,5 @@
         if(documentHosts.size) global.MainComputerMonacoAdapter?.dispose?.("semantic-unmount");
         root.replaceChildren();root.removeAttribute("data-mcel-semantic-operational");}});
   }
-  global.McelSemanticOperationalRuntime = Object.freeze({mount,checkSchema,contract,createSignalCandidate,composeEmbeddedNavigation});
+  global.McelSemanticOperationalRuntime = Object.freeze({mount,inspectMount,checkSchema,contract,createSignalCandidate,composeEmbeddedNavigation});
 })(typeof globalThis !== "undefined" ? globalThis : this);

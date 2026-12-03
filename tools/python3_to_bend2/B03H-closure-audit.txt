@@ -1,0 +1,33 @@
+B03H -- read-only compiler-wide closure inventory
+
+From repository root:
+  python -m tools.python3_to_bend2.b03_closure_audit --without-temporal
+
+Writes a unique folder under runtime/reports/python3_to_bend2_b03_closure/:
+  report.json: strict actual entry status; diagnostic groups with source sites;
+               declared vs compiler-enrolled modules; hashes and integrity.
+  source-census.json: original source calls, definitions, imports, conditional
+                      contexts; explicit observation coverage at source sites.
+  compiler-observations.json: independent lowering attempts, compiler-observed
+                              bindings, candidate dispatch, native commands and
+                              generated function references.
+  dependency-map.json: per-module totals, cross-module observed edges and
+                       entry-rooted reference witnesses.
+
+This adds two diagnostic modules and tests. It does not replace the existing
+compiler or modify application source, acceptance criteria or proof gates.
+The diagnostic compiler refuses whole-program emission; failed blocks are not
+substituted with dummy semantics. It continues across independent units and
+sibling statements, but a rejection inside a compound expression or statement
+may still prevent observation of additional sites. Source census preserves such
+unobserved sites; absence of a reference is not evidence of dead code.
+
+--native --wsl optionally checks the strict production build if source emission
+succeeds and the pinned toolchain is available. No binary is retained or run.
+Runtime differential testing is not performed by this audit. To attach prior
+acceptance results (historical, not current certification), run:
+  python -m tools.python3_to_bend2.b03_closure_map <report_folder> --prior-report <acceptance_report.json>
+
+An AUDIT_INCOMPLETE result retains the inventory and may indicate missing
+packaging inputs even if linker enumeration and unit probing succeeded.
+No result enables production promotion.

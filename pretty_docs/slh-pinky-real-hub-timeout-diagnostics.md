@@ -1,5 +1,7 @@
 # SLH/SEH real-Hub Pinky Promise timeout diagnostics
 
+> **Historical phase/laboratory scope:** Pricing, fixture amounts, signer/configuration prerequisites and acceptance status below describe the original test scope, not current production policy or a required production recipient identity. See the [current governing Pinky Promise specification](slh-pinky-promise-economy.md) for V2, automatic protected signer authority and live release criteria. Do not reinterpret historical results as live settlement.
+
 This document describes an **instrumentation-only** change. It does not increase credit, change the 0.1-credit assessment, retry paid execution, alter FoundationDB transaction settings, or mark a failed laboratory run as accepted.
 
 ## Reproduce

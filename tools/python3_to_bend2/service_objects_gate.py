@@ -174,7 +174,7 @@ def run_module(path,rel,folder,*,bend='bend',wsl=False,timeout=600,source_only=F
     return row
 
 
-def project_attempt(root,rel,folder,*,bend='bend',wsl=False,timeout=600,source_only=True,service_entry=False):
+def project_attempt(root,rel,folder,*,bend='bend',wsl=False,timeout=600,source_only=True,service_entry=False,without_temporal=False):
     """Link the actual source closure; retain a fingerprinted ELF if possible.
 
     Entry mode is explicit. Neither the probe nor the service-entry ELF is
@@ -183,7 +183,8 @@ def project_attempt(root,rel,folder,*,bend='bend',wsl=False,timeout=600,source_o
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);root=Path(root);p=root/rel
     row={'status':'REJECTED','backend':'service_objects','production_promotion':False,'entry_abi':'service-none-return-v1' if service_entry else 'differential-probe-v1'}
     try:
-        compiler=Compiler(p.read_text(encoding='utf-8-sig'),rel,project_root=root)
+        if without_temporal:row.update(profile='STABLE_HUB_WITHOUT_TEMPORAL',excluded_optional_subsystem='Temporal; configured runtime refuses startup')
+        compiler=Compiler(p.read_text(encoding='utf-8-sig'),rel,project_root=root,without_temporal=without_temporal)
         code=compiler.compile(entry=not service_entry,service_entry=service_entry);data=code.encode('utf-8')
         source_hashes={}
         for m in compiler.modules.values():

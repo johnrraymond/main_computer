@@ -25,6 +25,11 @@ GENERATED_SOURCE_EXCLUSIONS = {'tools/patching/reports'}
 REPARSE = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
 INCLUDE = re.compile(r'@include\s+([^\s<>]+)')
 CANDIDATE = re.compile(r'(?:^|[-_])(?:candidate|shadow|rollback|promotion)(?:[-_.]|$)', re.I)
+# Unique former SLH entry points can also be referenced via short imports.
+SLH_RETIRED_SYMBOLS = {
+    'main_computer/mcel_slh_network_host.py': ('mcel_slh_network_host', 'compile_network_slh_application', 'render_network_slh_page'),
+    'tools/mcel_slh_target_tabs_patch_builder.py': ('mcel_slh_target_tabs_patch_builder', 'tools.mcel_slh_target_tabs_patch_builder'),
+}
 APP_MARKERS = {'file-explorer': ('file-explorer', 'file-manager'), 'chat-console': ('chat-console',), 'task-manager': ('task-manager',)}
 
 
@@ -108,6 +113,8 @@ def reference_patterns(rows):
         for variant in variants:
             if '/' in variant or '.' in variant and variant.startswith('main_computer.'):
                 alternatives.setdefault(variant, set()).add(rel)
+        for variant in SLH_RETIRED_SYMBOLS.get(rel, ()):
+            alternatives.setdefault(variant, set()).add(rel)
     expr = '|'.join(re.escape(k) for k in sorted(alternatives, key=len, reverse=True))
     if not expr:
         return None, alternatives
@@ -181,6 +188,10 @@ def scan(root, rows, completed, *, progress=None):
     last_notice = time.monotonic()
     references, candidates, includes = [], [], []
     retired = {r['path'] for r in rows}
+    # Match package-relative paths only inside SLH; generic contracts/src paths
+    # are legitimate in other applications and must not be globally flagged.
+    slh_relative = {p.removeprefix('mcel_apps/slh/'): p for p in retired if p.startswith('mcel_apps/slh/')}
+    slh_package_pattern = re.compile(r'(?<![\w./-])(?:\./)?(' + '|'.join(re.escape(p) for p in sorted(slh_relative, key=len, reverse=True)) + r')(?![\w./-])') if slh_relative else None
     for index, path in enumerate(files, 1):
         rel = path.relative_to(root).as_posix()
         if progress and (index == 1 or index % 250 == 0 or time.monotonic() - last_notice >= 5):
@@ -204,6 +215,8 @@ def scan(root, rows, completed, *, progress=None):
             if pattern and any(prefix in normalized for prefix in prefixes):
                 for m in pattern.finditer(normalized):
                     hits.update(alternatives[m.group()])
+            if slh_package_pattern and rel.startswith('mcel_apps/slh/'):
+                hits.update(slh_relative[m.group(1)] for m in slh_package_pattern.finditer(normalized))
             include_targets = set()
             if path.suffix == '.html' and scope == 'production-tree':
                 for m in INCLUDE.finditer(normalized):

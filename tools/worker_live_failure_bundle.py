@@ -153,6 +153,39 @@ def build_failure_bundle(*, gate: str, evidence_path: Path, report_path: Path,
             manifest['missing'].append({'file': 'evidence/live-run-report.json',
                                         'reason': 'report-missing-or-unreadable'})
 
+        # The live supervisor persists even before Node's final proof exists.
+        # Validate the fixed invocation pointer and only package its files.
+        observation_pointer=evidence_path.parent/('live-'+gate+'-observation.json')
+        try:
+            if not observation_pointer.is_file():raise FileNotFoundError
+            pointer=json.loads(observation_pointer.read_text(encoding='utf-8'))
+            run_id=pointer['run_id']
+            if not isinstance(run_id,str) or not re.fullmatch(r'[a-f0-9]{32}',run_id):raise ValueError('run-id')
+            base=Path(__file__).resolve().parents[1]/'runtime/reports/mcel-worker-live-functional/fa12'
+            folder=base/run_id
+            if folder.is_symlink() or not folder.is_dir():raise ValueError('run-folder')
+            from tools.fa12_supervisor import Journal,MAX_JOURNAL
+            for phase in ('generation','onboarding','live'):
+                summary=folder/(phase+'-supervisor.json')
+                if summary.is_file() and not summary.is_symlink():
+                    add('observations/'+summary.name,summary.read_bytes(),category='supervision')
+                journal=folder/(phase+'.jsonl')
+                if journal.is_file() and not journal.is_symlink() and journal.stat().st_size<=MAX_JOURNAL:
+                    # Only validated complete lines are exported; a torn tail
+                    # remains on disk and is identified by the supervisor.
+                    j=Journal(journal)
+                    try:j.poll()
+                    except (ValueError,TypeError,KeyError,UnicodeError):
+                        manifest['missing'].append({'file':'observations/'+journal.name,'reason':'invalid-tail-withheld'})
+                    if j.valid_bytes:
+                        with journal.open('rb') as stream:data=stream.read(j.valid_bytes)
+                        add('observations/'+journal.name,data,category='live-event-journal')
+            for name in ('attempt-result.json','effect-intent.json'):
+                path=folder/name
+                if path.is_file() and not path.is_symlink():add('observations/'+name,path.read_bytes(),category='recovery')
+        except (OSError,ValueError,TypeError,KeyError):
+            if observation_pointer.exists():manifest['missing'].append({'file':'observations','reason':'no-validated-current-attempt-journal'})
+
         for relative, candidate in _images_from_evidence(evidence, gate, evidence_path.parent):
             archive_name = 'screenshots/' + relative
             try:

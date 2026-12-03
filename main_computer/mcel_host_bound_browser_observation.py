@@ -69,6 +69,7 @@ class HostBoundBrowserObservationProfile:
     host_runtime_script_path: Path = Path("main_computer/web/applications/scripts/mcel-host-bound-application-runtime.js")
     # Prefer canonical generated host markup over a retired checked-in HTML snapshot.
     host_markup_projector: Callable[[Path], str] | None = None
+    retired_reason: str | None = None
 
     @property
     def capability_intents(self) -> frozenset[str]:
@@ -103,6 +104,8 @@ def run_host_bound_browser_observation(
 ) -> HostBoundBrowserObservationResult:
     """Run a fresh generated-adapter observation for a host-bound MCEL app."""
 
+    if profile.retired_reason:
+        raise HostBoundBrowserObservationError(profile.retired_reason)
     repo = Path(repo_root).resolve()
     diagnostics: list[Mapping[str, Any]] = []
     runtime_build_before = (repo / "runtime/build/mcel").exists()

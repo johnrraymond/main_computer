@@ -46,7 +46,7 @@ def test_project_ordered_package_init(tmp_path):
 
 @pytest.mark.parametrize('source',[
     'import unknown_sdk\ndef main():\n    return 0\n',
-    'def f():\n    return lambda x:x\n',
+    'def f():\n    x=1\n    return lambda y=x:y\n',
     'import json\ndef f():\n    return json.dumps({},indent=0)\n',
 ])
 def test_unsupported_domain_refused(source):
@@ -516,7 +516,7 @@ def test_service_binding_source_gate(tmp_path):
 
 def test_callback_and_frozen_record_unsupported_protocols_fail_closed():
     for source in (
-        'from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass(frozen=True)\nclass C:\n    x: int\n    def __post_init__(self):pass\ndef main():return C(1).x\n',
+        'from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass(frozen=True)\nclass C:\n    x: int\n    def __post_init__(self, extra):pass\ndef main():return C(1).x\n',
         'def main():\n    def f():\n        def g():return 1\n        return g\n    return f()\n',
         'def main():\n    def f(x=1):return x\n    return f\n',
     ):
@@ -952,3 +952,153 @@ def test_unbound_peer_against_actual_python_reference(tmp_path):
         assert r.returncode==0,r.stderr
         assert json.loads(r.stdout)=={'health':True,'readiness':True,'unbound_refusals':True,'close_handshake':True,'continuity':True,'endurance_requests':2}
         check()
+
+
+def test_actual_max_frame_encoding_json_roundtrip(native_store):
+    """The application pipeline, not simply a large WebSocket echo."""
+    import base64, hashlib
+    c=native_store
+    def v(cmd,*args):return c(cmd,','.join(args))
+    payload=bytes(range(256))*4096
+    raw=c('bytes',payload.hex())
+    encoded=v('b64encode',raw)
+    ascii_value=v('decode',encoded)
+    assert ascii_value.startswith('v'),ascii_value
+    assert v('probe',v('len',ascii_value))=='OK:I1398104;'
+    data=c('dict');key=c('text','data');v('itemset',data,key,ascii_value)
+    wire=v('jsondumps',data,c('integer','0'),c('true'),c('true'))
+    parsed=v('jsonloads',wire)
+    returned=v('b64decode_strict',v('index',parsed,key))
+    assert v('probe',v('eq',returned,raw))=='OK:B1;'
+    probe=v('probe',returned)
+    assert probe.startswith('OK:Y1048576:')
+    assert hashlib.sha256(bytes.fromhex(probe.split(':',2)[2])).digest()==hashlib.sha256(payload).digest()
+
+
+def test_registered_continuation_roots_and_active_rendezvous(native_store):
+    c=native_store
+    def v(cmd,*args):return c(cmd,','.join(args))
+    root=c('frame');assert v('gc_enable',root)=='1'
+    frame=v('frame',root);value=c('text','caller value survives nested wait')
+    scope=v('gc_pin',frame,value)
+    thread=v('thread:worker',root);v('thread_begin',thread)
+    waiting=c('text','suspended task temporary')
+    garbage=c('text','unreachable')
+    for _ in range(8300):c('none')
+    main=v('gc_park',frame)
+    assert v('gc_resume',main)=='n'  # active worker has not parked
+    assert v('probe',garbage)=='OK:S11:unreachable'
+    worker=v('gc_park',thread,waiting)
+    with pytest.raises(AssertionError):v('probe',garbage)
+    assert v('probe',value)=='OK:S33:caller value survives nested wait'
+    assert v('probe',waiting)=='OK:S24:suspended task temporary'
+    assert v('gc_resume',worker)=='1'
+    assert v('gc_resume',main)=='1'
+    # Keep the thread and caller scope alive through more allocations than
+    # the entire arena can hold. Neither scope nor object IDs are recycled.
+    for _ in range(9):
+        for _ in range(8500):c('none')
+        main=v('gc_park',frame);worker=v('gc_park',thread,waiting)
+        assert v('gc_resume',worker)=='1' and v('gc_resume',main)=='1'
+        assert v('probe',waiting)=='OK:S24:suspended task temporary'
+    v('thread_done',thread,c('none'));assert v('gc_unpin',scope)=='1'
+    for _ in range(8500):c('none')
+    main=v('gc_park',root);assert v('gc_resume',main)=='1'
+    with pytest.raises(AssertionError):v('probe',value)
+    with pytest.raises(AssertionError):v('gc_resume',main)
+
+
+def test_seh_continuation_safepoints_emitted():
+    from tools.python3_to_bend2.deployment import stage_seh,SEH_ENTRY
+    with stage_seh(ROOT) as (staged,manifest,check):
+        code=Compiler((staged/SEH_ENTRY).read_text(encoding='utf-8-sig'),SEH_ENTRY,project_root=staged).compile(service_entry=True)
+        # The only explicit scheduler yield in the admitted service now
+        # belongs to the rendezvous wait, not an unrooted continuation.
+        assert code.count('Chan.try_recv(')==1
+        assert code.count('"gc_enable"')==1
+        assert code.count('"gc_park"')==3
+        assert 'SOAsync.poll_decide(pending: Bool,cmd: String,+payload: String' in code
+        assert 'SOWs.poll_decide(pending: Bool,cmd: String,+payload: String' in code
+        assert 'SOQueue.decide(pending: Bool,+q: String,+deadline: String' in code
+        assert code.count('"gc_pin"')==code.count('"gc_unpin"')>0
+        assert 'Service.gc_flow_ref(prior' in code
+        assert 'Service.raw("gc_resume",ticket)' in code
+        check()
+
+
+@pytest.mark.parametrize('name,root_expr,params', [
+    ('SOJoin.decide','target',('target',)),
+    ('SOQueue.decide','q ++ "," ++ deadline',('q','deadline')),
+    ('SOWs.poll_decide','payload',('payload',)),
+    ('SOAsync.poll_decide','payload',('payload',)),
+    ('SOFdb.wait_choose','future',('future',)),
+])
+def test_gc_poll_roots_explicitly_duplicable(name,root_expr,params):
+    from tools.python3_to_bend2.service_continuation_gc import instrument
+    args=', '.join(v+': String' for v in params)
+    source=f"""@unsafe def {name}(pending: Bool,{args},+pause: Chan(Unit),result: String) -> IO(String):
+  match pending:
+    case True{{}}:
+      do IO<String>:
+        tick : Poll<&1,&1,Maybe<&1,Unit>,Unit> <- Chan.try_recv(Unit,pause,1)
+        retry({', '.join(params)},pause)
+    case False{{}}:
+      IO.pure(String,result)
+
+def main() -> IO(Unit):
+  do IO<Unit>:
+    +frame : String <- Service.raw("frame","")
+    IO.pure(Unit,Unit{{}})
+"""
+    code=instrument(source)
+    header=code.splitlines()[0]
+    for v in params:
+        assert '+'+v+': String' in header
+        assert '++'+v+': String' not in header
+    assert 'Service.raw("gc_park",'+root_expr+')' in code
+    assert f'retry({", ".join(params)},pause)' in code
+    assert 'Chan.try_recv(' not in code.split('def main()')[0]
+
+
+
+def test_service_queue_capacity_and_active_reclamation(native_store):
+    """Full SEH writer population + diagnostics and retired-writer churn.
+
+    Trigger the real rendezvous via queue pressure, not artificial object
+    or byte pressure; keep live queued payloads rooted through each cycle.
+    """
+    c=native_store
+    def v(cmd,*args):return c(cmd,','.join(args))
+    root=c('frame'); assert v('gc_enable',root)=='1'
+    diagnostic=v('deque',c('integer','2048'));v('put:diagnostic',root,diagnostic)
+    marker=c('text','diagnostic');v('append',diagnostic,marker)
+    worker=v('thread:worker',root);v('thread_begin',worker)
+    for cycle in range(6):
+        live=c('list');v('put:live',root,live)
+        queues=[]
+        for i in range(64):
+            q=v('queue',c('integer','64')); queues.append(q);v('append',live,q)
+            v('put_nowait',q,c('integer',str(cycle*64+i)))
+        # Queue pressure alone requests collection at 128 allocated queues.
+        for _ in range(64):garbage=v('queue',c('integer','64'))
+        main=v('gc_park',root)
+        assert v('gc_resume',main)=='n'
+        other=v('gc_park',worker)
+        assert v('gc_resume',other)=='1' and v('gc_resume',main)=='1'
+        with pytest.raises(AssertionError):v('probe',garbage)
+        for i,q in enumerate(queues):
+            assert v('probe',v('get_nowait',q))==f'OK:I{cycle*64+i};'
+        v('put:live',root,c('none'))
+    assert v('probe',v('popleft',diagnostic))=='OK:S10:diagnostic'
+    v('thread_done',worker,c('none'))
+
+
+def test_service_queue_hard_bound_and_legacy_isolation(native_store):
+    c=native_store;root=c('frame');cap=c('integer','1')
+    for _ in range(256):c('queue',cap)
+    with pytest.raises(AssertionError):c('queue',cap)
+    assert c('probe',c('collect_quiescent',root))=='OK:B1;'
+    cap=c('integer','1')
+    for _ in range(256):c('queue',cap)
+    with pytest.raises(AssertionError):c('queue',cap)
+    assert '#define PY3_QUEUE_SLOTS 64u' in (ROOT/'tools/python3_to_bend2/native_queue_bridge.h').read_text()

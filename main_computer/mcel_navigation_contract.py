@@ -88,3 +88,21 @@ def make_destination(identifier: str, href: str, *, access: str = "public") -> d
              "openModes": list(OPEN_MODES), "access": access}
     validate_destination(value)
     return value
+
+
+# Route suffix -> semantic view. All admission, dispatch, and browser route
+# projections consume this declaration; no independently authored tab sets.
+TASK_MANAGER_VIEW_TABS = {
+    "server-processes": "server-processes",
+    "all-processes": "all-processes",
+    "connections": "connections",
+    "hardware": "cpu-gpu",
+    "operations": "operations",
+}
+
+
+def task_manager_navigation_routes() -> dict[str, str]:
+    return {view: resolve_destination(make_destination(
+        "applications.task-manager." + suffix,
+        "/applications/task-manager/" + suffix))
+        for suffix, view in TASK_MANAGER_VIEW_TABS.items()}

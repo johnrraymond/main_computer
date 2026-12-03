@@ -17,7 +17,8 @@ def test_native_email_route_and_presentation():
     names = {'_SEMANTIC_CANONICAL_APPLICATIONS', '_SEMANTIC_TASK_TABS'}
     nodes = [n for n in tree.body if (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets)) or (isinstance(n, ast.FunctionDef) and n.name == '_semantic_canonical_route')]
     from urllib.parse import urlsplit
-    ns = {'urlsplit':urlsplit}
+    from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
+    ns = {'urlsplit':urlsplit,'TASK_MANAGER_VIEW_TABS':TASK_MANAGER_VIEW_TABS}
     exec(compile(ast.Module(body=nodes,type_ignores=[]),'<route>', 'exec'),ns)
     assert all(ns['_semantic_canonical_route']('/'+p+'/email') == ('email',None) for p in ('applications','app','apps'))
     ir, composition = compile_email_application()

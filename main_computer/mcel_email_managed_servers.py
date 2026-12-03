@@ -90,6 +90,7 @@ def public(root, j):
         task['state'] = 'INTERRUPTED'
     return {'id': p['operation_id'], 'name': p.get('display_name',p['domain']), 'domain': p['domain'], 'host': p['host'],
             'controller': p['controller'], 'network': p['network'], 'placement': p['placement'], 'ports': p['ports'], 'admin_port': p['admin_port'], 'mx_port': p.get('mx_port'),
+            'tls_mode': p['tls_mode'], 'connection_host': d.connection_host(p),
             'state': data['state'], 'checks': dict(data['checks']), 'task': task,
             'bootstrap_email': p['initial_email'], 'authority': bool(data.get('admin_token')),
             'pending': {email: val['state'] for email,val in data.get('managed_mailboxes',{}).items()},
@@ -118,7 +119,17 @@ def prepare(root,p,owner):
     require(isinstance(endpoint,str) and bool(endpoint),'SERVER_ENDPOINT_UNKNOWN')
     ip=d.resolved_ipv4(endpoint)
     ports={'imap':993,'tls':465,'starttls':587}
-    plan=d.make_plan(secrets.token_hex(12),p['controller'],net,gen,c.url,place,target.domain,target.host,ip,ports,managed=True)
+    mode=p.get('tls_mode','host-letsencrypt')
+    require(mode in ('host-letsencrypt','fixture-ca'),'TLS_MODE_INVALID')
+    if mode=='fixture-ca':
+        # Explicit UI-only test choice; never reinterpret a production domain.
+        match=re.fullmatch(r'cm02-([0-9a-f]{24})\.test',domain)
+        require(match is not None and host=='mail.'+domain,'FIXTURE_DOMAIN_REQUIRED')
+        plan=d.make_fixture_plan(c,match.group(1),p['controller'],net,gen,place,d.DEFAULT_PORTS)
+        require(plan['domain']==domain and plan['host']==host and plan['target_ip']==ip,'FIXTURE_ENDPOINT_MISMATCH')
+        plan.update(managed=True,scope='native disposable authenticated SMTP/IMAP; no public MX or port 25')
+    else:
+        plan=d.make_plan(secrets.token_hex(12),p['controller'],net,gen,c.url,place,target.domain,target.host,ip,ports,managed=True)
     plan['display_name']=name
     d.dns_preflight(plan);d.external_ports_free(plan);c.services()
     with g._auth_lock(_private_folder(g.private_state(root).parent/'cm02-lifecycle-lock')/'lock'):
@@ -186,7 +197,9 @@ def enroll(root,j,email,password):
     # if a transport failure leaves its outcome uncertain.
     records[email]={'state':'ENROLL_INTENT','password':pw,'prior_ids':list(observed)};j.set(managed_mailboxes=records)
     target=r.Target(p['domain'],p['host'],imap_port=p['ports']['imap'],smtp_port=p['ports']['tls'])
-    result=g.operation(root,target.enrollment(email,pw),local_only=True)
+    payload=target.enrollment(email,pw)
+    payload.update(imap_host=d.connection_host(p),smtp_host=d.connection_host(p))
+    result=g.operation(root,payload,local_only=True)
     require(result.get('ok') is True and bool(result.get('account')),'ENROLLMENT_UNVERIFIED')
     records[email]={'state':'ENROLLED'};j.set(managed_mailboxes=records)
     return {'ok':True,'account':result['account']}
@@ -251,6 +264,7 @@ def operation(root,p,owner):
     with LOCK:
         require(not any(k[0]==key[0] for k in ACTIVE),'OPERATION_RUNNING')
         j=journal(root,uid)
+        require(not j.data.get('credential_change'),'CREDENTIAL_RECOVERY_REQUIRED')
         if action=='enroll':
             # Synchronous enrollment, serialized against deployment/mailbox mutations.
             with g._auth_lock(_private_folder(g.private_state(root).parent/'cm02-lifecycle-lock')/'lock'):

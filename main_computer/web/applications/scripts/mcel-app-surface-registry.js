@@ -138,6 +138,13 @@ var McelAppSurfaceRegistry = (() => {
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Canonical generated Wallet treasury. Live evidence and legacy desktop retirement remain independently required."
     },
+    slh: {
+      appId: "slh", label: "Secure Local Hub", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:slh.slh", contractId: "slh.contract.default.app-health",
+      requiredLayerIds: RUNTIME_LAYER_IDS,
+      notes: "Canonical generated SLH administration. Isolated and live authorization, lifecycle and deployment evidence remain separate."
+    },
     worker: {
       appId: "worker", label: "Worker", state: "surface-aware",
       conformanceRequired: true, maturity: "runtime-baseline",

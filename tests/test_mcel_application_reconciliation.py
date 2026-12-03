@@ -35,9 +35,9 @@ class TestMCA14(unittest.TestCase):
     def test_real_ledger(self):
         ledger = json.loads(LEDGER.read_text())
         validate_ledger(ledger)
-        self.assertEqual(len(ledger['retired']), 90)
-        self.assertEqual(len(ledger['completed']), 10)
-        self.assertEqual(sum(r['originalBytes'] for r in ledger['retired']), 1766756)
+        self.assertEqual(len(ledger['retired']), 104)
+        self.assertEqual(len(ledger['completed']), 11)
+        self.assertEqual(sum(r['originalBytes'] for r in ledger['retired']), 1779313)
 
     def test_absence_and_deferred_failure(self):
         report = self.audit()
@@ -148,3 +148,24 @@ class TestMCA14(unittest.TestCase):
         self.assertTrue(any('source scan BEGIN' in msg for msg in messages))
         self.assertTrue(any('MCA01 authority BEGIN' in msg for msg in messages))
         self.assertTrue(any('MCA01 authority END' in msg for msg in messages))
+
+    def test_slh_retired_package_relative_path(self):
+        target = 'mcel_apps/slh/network/application.js'
+        self.write('mcel_apps/slh/application.js', 'load("./network/application.js")')
+        report = scan(self.root, [self.row(target)], ['slh'])
+        self.assertEqual([(r['source'], r['target']) for r in report['references']], [('mcel_apps/slh/application.js', target)])
+
+    def test_slh_retired_renderer_symbol_and_short_import(self):
+        target = 'main_computer/mcel_slh_network_host.py'
+        self.write('main_computer/consumer.py', 'from main_computer import mcel_slh_network_host\nrender_network_slh_page()')
+        report = scan(self.root, [self.row(target)], ['slh'])
+        self.assertEqual([r['target'] for r in report['references']], [target, target])
+        self.assertTrue(all(r['scope'] == 'production-tree' for r in report['references']))
+
+    def test_slh_contract_names_do_not_match_other_apps(self):
+        target = 'mcel_apps/slh/contracts/domain.js'
+        self.write('mcel_apps/worker/mcel.app.json', '{"domain":"contracts/domain.js"}')
+        self.write('mcel_apps/slh/tests/test_example.py', 'path = "contracts/domain.js"')
+        report = scan(self.root, [self.row(target)], ['slh'])
+        self.assertEqual(len(report['references']), 1)
+        self.assertEqual(report['references'][0]['scope'], 'test-or-fixture')

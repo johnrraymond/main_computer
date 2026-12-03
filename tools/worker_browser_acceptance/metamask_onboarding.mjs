@@ -1,3 +1,4 @@
+import {event} from './fa12_observer.mjs'
 // MetaMask 13.x onboarding using the actual extension UI, not Synpress's
 // legacy '#metametrics-opt-in' flow. Only for the harness's disposable wallet.
 // Never record or print secret recovery phrases, passwords, input values,
@@ -6,7 +7,7 @@
 const NAME = {
   existing: /^(i have an existing wallet|import an existing wallet|import wallet|i already have a wallet)$/i,
   phrase: /(secret recovery phrase|recovery phrase|use.*srp)/i,
-  declineMetrics: /^(no thanks|i do not agree|not now|skip)$/i,
+  declineMetrics: /^(no,? thanks|i do not agree|not now|skip|decline|do not share|don't share|do not send data|don't send data|no,? do not send data|no,? don't send data)$/i,
   submitPhrase: /^(confirm secret recovery phrase|confirm|import (my )?wallet|continue)$/i,
   submitPassword: /^(import (my )?wallet|create (a )?password|continue)$/i,
   finish: /^(open (my )?wallet|go to (my )?wallet|done|got it|all done)$/i,
@@ -225,7 +226,7 @@ export async function screenLabel(page) {
       await visible(page.getByRole('button', {name: NAME.phrase}).first())) return 'import-method-selection'
   if (await findVisible(page, selectors.existing) ||
       await visible(page.getByRole('button', {name: NAME.existing}).first())) return 'welcome'
-  if (await findVisible(page, selectors.metrics)) return 'analytics-consent'
+  if (await metricsPrompt(page)) return 'analytics-consent'
   if (await findVisible(page, selectors.finish)) return 'onboarding-completion'
   if (await findVisible(page, selectors.ready) || await hasWalletTabs(page)) return 'wallet-home' 
   return 'unrecognized-extension-screen'
@@ -367,6 +368,7 @@ async function declineOptionalDataSharing(page, extensionId) {
       !await isOptionalDataSharing(page)) return false
   for (const setting of DATA_SHARING) {
     const before = await consentState(page, setting)
+    event('checkpoint','metamask-home',setting.name==='Gather basic usage data'?'basic-usage-before':'product-updates-before',{checked:before.checked})
     if (before.checked === null) {
       throw new Error(`MetaMask data-sharing opt-out refused: ${setting.name} state unavailable; no wallet profile certified`)
     }
@@ -375,6 +377,7 @@ async function declineOptionalDataSharing(page, extensionId) {
       else await page.getByText(setting.pattern).first().click({timeout: 5_000})
     }
     const after = await consentState(page, setting)
+    event('checkpoint','metamask-home',setting.name==='Gather basic usage data'?'basic-usage-after':'product-updates-after',{checked:after.checked})
     if (after.checked !== false) {
       throw new Error(`MetaMask data-sharing opt-out refused: ${setting.name} was not verified off; no wallet profile certified`)
     }
@@ -546,10 +549,29 @@ async function fillPassword(page, password, extensionId) {
   }
 }
 
+// Recognize consent by explicit known opt-out control OR a consent-specific
+// heading and an unambiguous enabled opt-out button. Never click a generic Skip
+// on an unrelated signing or recovery screen.
+async function metricsPrompt(page) {
+  if (await findVisible(page,selectors.metrics)) return true
+  if (!page.url().startsWith('chrome-extension://')) return false
+  return (await fixedTextVisible(page,/^(?:help (?:us )?improve metamask|help us improve your experience|help improve your experience|metametrics|share (?:your )?(?:usage |analytics )?data|send (?:anonymous |usage )?data)$/i)) &&
+    await visible(page.getByRole('button',{name:NAME.declineMetrics}).first())
+}
+export async function declineMetrics(page) {
+  if (!await metricsPrompt(page))return false
+  const control=await findVisible(page,selectors.metrics)||page.getByRole('button',{name:NAME.declineMetrics}).first()
+  if (!await visible(control)||!await control.isEnabled().catch(()=>false))return false
+  event('action','metamask-home','analytics-opt-out-attempt')
+  await control.click({timeout:5000})
+  event('action','metamask-home','analytics-opt-out-clicked')
+  return true
+}
 async function onboardingStep(page, words, password, extensionId) {
   if (await deferOptionalWindowsHello(page, extensionId)) return 'windows-hello-deferred'
   if (await declineOptionalDataSharing(page, extensionId)) return 'data-sharing-declined'
   if (await acceptTermsDialog(page)) return 'terms-dialog-accepted'
+  if (await declineMetrics(page)) return 'analytics-declined'
   if (await findVisible(page, selectors.ready) || await hasWalletTabs(page)) return 'ready'
   if (await findVisible(page, selectors.password)) {
     await fillPassword(page, password, extensionId)
@@ -569,8 +591,6 @@ async function onboardingStep(page, words, password, extensionId) {
       await roleClick(page, NAME.phrase)) return 'srp-selected'
   // MetaMetrics choice is optional. In newer versions it may be absent or
   // occur later in onboarding, unlike Synpress's unconditional click.
-  if (await clickIfVisible(page, selectors.metrics, 'analytics-declined') ||
-      await roleClick(page, NAME.declineMetrics)) return 'analytics-declined'
   if (await clickEnabledIfVisible(page, selectors.finish, 'wallet-opened') ||
       await roleClickEnabled(page, NAME.finish)) return 'completion-clicked'
   return null
@@ -593,6 +613,7 @@ export async function importDisposableWallet(page, mnemonic, password, {
   let repeats = 0
   let idle = 0
   let phraseSubmitted = false
+  let pendingTransition = null
   while (Date.now() < until) {
     // Once this run has submitted the disposable phrase, a separate live
     // wallet-home tab outranks an old completion tab, whose Done control may
@@ -611,7 +632,28 @@ export async function importDisposableWallet(page, mnemonic, password, {
       const next = await bestLivePage(context, extensionId, {fresh: true})
       if (next) { activePage = next; idle = 0; previous = null }
     }
-    const action = await step(activePage, words, password, extensionId)
+    const observed=await screenLabel(activePage)
+    event('stage','metamask-home',observed)
+    // Do not re-click a completed privacy or secret-import action while the
+    // extension is still acknowledging it. A replacement tab or changed
+    // route/screen clears the pending transition; otherwise fail precisely.
+    if(pendingTransition){
+      if(pendingTransition.page!==activePage||pendingTransition.screen!==observed||pendingTransition.url!==activePage.url()){
+        event('checkpoint','metamask-home','onboarding-transition',{verified:true});pendingTransition=null
+      }else{
+        if(Date.now()>=pendingTransition.deadline){event('fault','metamask-home','onboarding-transition-stalled',{status:observed,operation:pendingTransition.action});throw Error('MetaMask onboarding transition stalled: '+observed)}
+        await activePage.waitForTimeout(450);continue
+      }
+    }
+    const beforeUrl=activePage.url()
+    let action
+    try { action=await step(activePage, words, password, extensionId) }
+    catch(error){event('fault','metamask-home','onboarding-step-failed',{status:observed});throw error}
+    if(action)event('action','metamask-home',action)
+    if(step===onboardingStep&&['analytics-declined','phrase-submitted','password-submitted'].includes(action)){
+      pendingTransition={page:activePage,screen:observed,url:beforeUrl,action,deadline:Date.now()+20000}
+    }
+
     if (action === 'ready') {
       if (!phraseSubmitted) throw new Error('MetaMask onboarding refused: wallet home appeared before disposable recovery phrase was imported; no wallet profile certified')
       return activePage
@@ -638,6 +680,7 @@ export async function importDisposableWallet(page, mnemonic, password, {
     await activePage.waitForTimeout(450)
   }
   const detail = await safeScreenDiagnostics(activePage)
+  event('fault','metamask-home','onboarding-incomplete',{status:detail.screen})
   const tabs = context && extensionId
     ? await safeExtensionTabsDiagnostics(context, extensionId, activePage) : null
   const tabSummary = tabs ? `, extensionTabs=${tabs.extensionTabs}, recognizedTabs=${tabs.recognizedTabs}, welcomeTabs=${tabs.welcomeTabs}, selectedTab=${tabs.selectedTab}, selectedClosed=${tabs.selectedClosed}` : ''

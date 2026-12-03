@@ -2,6 +2,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -39,7 +42,7 @@ def test_create_once_and_reload_across_wallet_instances(wallet):
 
 
 def test_concurrent_first_start_serialized(wallet):
-    # Distinct DB connections/locks; not just a single controller mutex.
+    # Distinct wallet instances and DB connections; SQLite remains the cross-process authority.
     def initialize(_):
         return signer.resolve_organization_signer(OrganizationWallet(wallet.path.parent), provision=True)
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -152,3 +155,42 @@ def test_generated_signer_windows_acl(wallet):
     signer.resolve_organization_signer(wallet, provision=True)
     result = signer_acl(wallet.path.parent)
     assert result == {'platform':'WINDOWS','directory_private':True,'file_private':True}
+
+
+
+def test_slow_writer_queues_wallet_instances(wallet, monkeypatch):
+    from main_computer.slh import organization_wallet as store
+    monkeypatch.setattr(store, 'DB_BUSY_TIMEOUT_SECONDS', .05)
+    entered = threading.Event()
+    original = store._DBContext.__enter__
+    def observed(context):
+        entered.set()
+        return original(context)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with wallet._db():
+            monkeypatch.setattr(store._DBContext, '__enter__', observed)
+            future = pool.submit(OrganizationWallet, wallet.path.parent)
+            assert entered.wait(5)
+            time.sleep(.2)
+            assert not future.done()
+        assert future.result(timeout=5).path == wallet.path
+
+
+def test_failed_begin_releases_admission_and_closes_connection(wallet, monkeypatch):
+    from main_computer.slh import organization_wallet as store
+    monkeypatch.setattr(store, 'DB_BUSY_TIMEOUT_SECONDS', .01)
+    other = sqlite3.connect(wallet.path)
+    try:
+        other.execute('BEGIN IMMEDIATE')
+        context = wallet._db()
+        with pytest.raises(sqlite3.OperationalError, match='locked'):
+            with context:
+                pytest.fail('unexpected admission')
+        with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+            context.db.execute('SELECT 1')
+        assert wallet._db_admission.acquire(blocking=False)
+        wallet._db_admission.release()
+    finally:
+        other.close()
+    with wallet._db() as db:
+        assert db.execute('SELECT 1').fetchone()[0] == 1

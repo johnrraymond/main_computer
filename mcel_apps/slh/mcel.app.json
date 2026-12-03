@@ -3,20 +3,12 @@
   "appId": "slh",
   "title": "Secure Local Hub",
   "template": {
-    "id": "mcel.canonical-application-template",
-    "version": "1.0.0"
+    "id": "mcel.host-bound-authoritative-application",
+    "version": "0.2.0"
   },
   "requirements": "requirements.md",
   "blueprint": "blueprint.json",
-  "contracts": {
-    "domain": "contracts/domain.js",
-    "intents": "contracts/intents.js",
-    "adapter": "contracts/adapter.js",
-    "surface": "contracts/surface.js",
-    "layout": "contracts/layout.js",
-    "observation": "contracts/observation.js",
-    "acceptance": "contracts/acceptance.js"
-  },
+  "contracts": {},
   "runtime": {},
   "tests": {
     "root": "tests",
@@ -26,12 +18,10 @@
     "currentMode": "structural-only",
     "targetMode": "semantic-runtime-proven",
     "missingBridges": [
-      "authenticated-worker-inventory",
-      "administrator-actions",
-      "hosted-live-backend-acceptance",
-      "applications-shell-launcher-promotion"
+      "live-target-scoped-administration-acceptance",
+      "live-seh-deployment-and-connection-acceptance"
     ],
-    "scope": "read-only-service-observation-first-slice"
+    "scope": "canonical generated P3 SLH administration for local, network SLH and remote SEH; isolated evidence is not live certification"
   },
   "authoring": {
     "schema": "mcel.application-authoring.v1",
@@ -44,5 +34,6 @@
     "hostBoundRuntimeActive": true,
     "liveRuntimeChanged": true,
     "generatedArtifactsAreDerived": true
-  }
+  },
+  "nativeRoute": "/applications/slh"
 }

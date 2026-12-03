@@ -1,5 +1,7 @@
 # SLH P4 — Periodic Reserve Sweep Verification
 
+> **Historical phase/laboratory scope:** Pricing, fixture amounts, signer/configuration prerequisites and acceptance status below describe the original test scope, not current production policy or a required production recipient identity. See the [current governing Pinky Promise specification](slh-pinky-promise-economy.md) for V2, automatic protected signer authority and live release criteria. Do not reinterpret historical results as live settlement.
+
 **Scope:** A periodic, aggregate, wallet-signed credit transfer using the existing Stable Hub payout ledger, not one payment per internal request. The signing file is never copied to a Worker. No request body, prompt or response is sent with an accounting sweep.
 
 ## Implementation and configuration

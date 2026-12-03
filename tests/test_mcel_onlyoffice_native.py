@@ -16,7 +16,8 @@ def test_native_route_and_package():
     assert next(x for x in read_registry(ROOT)['apps'] if x['id']=='onlyoffice')['mount']=='semantic'
     tree=ast.parse((ROOT/'main_computer/viewport_route_dispatch.py').read_text(encoding='utf-8'))
     nodes=[n for n in tree.body if (isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in {'_SEMANTIC_CANONICAL_APPLICATIONS','_SEMANTIC_TASK_TABS'} for t in n.targets)) or (isinstance(n,ast.FunctionDef) and n.name=='_semantic_canonical_route')]
-    ns={'urlsplit':urlsplit};exec(compile(ast.Module(body=nodes,type_ignores=[]),'route-selection','exec'),ns)
+    from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
+    ns={'urlsplit':urlsplit,'TASK_MANAGER_VIEW_TABS':TASK_MANAGER_VIEW_TABS};exec(compile(ast.Module(body=nodes,type_ignores=[]),'route-selection','exec'),ns)
     for prefix in ('applications','app','apps'):
         assert ns['_semantic_canonical_route']('/'+prefix+'/onlyoffice')==('onlyoffice',None)
     page=render_onlyoffice_page(ROOT)

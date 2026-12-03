@@ -1,4 +1,4 @@
-"""Regression for the native Chrome-owned horizontal LCD and pointer-local escaping glitter."""
+"""Regression for the native Chrome-owned horizontal LCD and secondary acquisition glitter."""
 from pathlib import Path
 import shutil
 import pytest
@@ -14,7 +14,7 @@ GLITTER = '[data-mcel-tng-localized-glitter]'
 
 
 @pytest.mark.parametrize('dpr', [1, 2])
-def test_worker_horizontal_lcd_and_localized_glitter(dpr):
+def test_worker_horizontal_lcd_and_acquisition_glitter(dpr):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             headless=True,
@@ -79,17 +79,35 @@ def test_worker_horizontal_lcd_and_localized_glitter(dpr):
                 'testOpticalRaster===document.querySelector("[data-mcel-tng-optical-lcd]")'
             )
 
-            # Strike the bottom edge so the localized field crosses it.
-            button.hover(position={'x': bounds['width'] * .5, 'y': bounds['height'] - 2})
+            assert not glitter.is_visible()
+            assert glitter.locator('[data-mcel-tng-oil-layer]').count() == 0
+            assert page.evaluate('testOilParticles.length') == 0
+            # Ordinary text inside the real canonical application root.
+            chrome.evaluate("""root=>{
+              const el=document.createElement('div');el.id='oil-text-witness';
+              el.textContent='Alpha bravo charlie delta echo foxtrot';
+              el.style.cssText='position:fixed;top:180px;left:180px;z-index:10000;'+
+                'font:22px monospace;background:#222;color:white;user-select:text';
+              root.append(el);
+            }""")
+            rect = page.locator('#oil-text-witness').bounding_box()
+            x, y = rect['x']+2, rect['y']+rect['height']/2
+            page.mouse.move(x,y)
+            page.mouse.down()
+            assert chrome.get_attribute('data-mcel-mouse-buffer') == 'acquiring'
+            assert not glitter.is_visible()
+            page.mouse.move(x+2,y)
+            assert not glitter.is_visible()
+            page.mouse.move(x+120,y,steps=12)
             page.wait_for_selector(GLITTER)
-            assert glitter.evaluate('''e=>{
+            assert chrome.get_attribute('data-mcel-mouse-buffer-dragging') == 'true'
+            assert glitter.evaluate("""e=>{
               const r=e.getBoundingClientRect();
-              const g=document.querySelector('[data-mcel-tng-pointer-glow]').getBoundingClientRect();
               const root=document.querySelector('[data-mcel-semantic-chrome="chrome-tng-side-rails"]').getBoundingClientRect();
-              return r.width<=56.01 && r.height<=56.01 && r.bottom>g.bottom &&
+              return r.width<=56.01 && r.height<=56.01 &&
                 r.left>=Math.max(0,root.left)-.01 && r.right<=Math.min(innerWidth,root.right)+.01 &&
                 r.top>=Math.max(0,root.top)-.01 && r.bottom<=Math.min(innerHeight,root.bottom)+.01;
-            }''')
+            }""")
             assert glitter.get_attribute('data-mcel-tng-oil-density') == '20'
             assert glitter.locator('[data-mcel-tng-oil-layer]').count() == 17
             assert glitter.evaluate('e=>e.getAnimations({subtree:true}).length') == 33
@@ -130,6 +148,28 @@ def test_worker_horizontal_lcd_and_localized_glitter(dpr):
             assert glitter.is_visible()
             page.emulate_media(reduced_motion='no-preference')
             page.wait_for_function('document.querySelector("[data-mcel-tng-localized-glitter]").getAnimations({subtree:true}).length===33')
+            page.mouse.up()
+            page.wait_for_selector(GLITTER,state='hidden')
+            assert chrome.get_attribute('data-mcel-mouse-buffer') == 'ready'
+            assert chrome.get_attribute('data-mcel-mouse-buffer-dragging') is None
+            assert page.evaluate('McelMouseBuffer.get().inspect().populated')
+            assert glitter.evaluate('e=>e.getAnimations({subtree:true}).every(a=>a.playState==="paused")')
+            page.keyboard.press('Control+c')
+            assert not glitter.is_visible()
+            button.hover()
+            assert not glitter.is_visible()
+            page.mouse.down()
+            page.mouse.move(bounds['x']+bounds['width']*.6,bounds['y']+bounds['height']*.5)
+            page.mouse.up()
+            assert not glitter.is_visible()
+            page.mouse.move(x,y)
+            page.mouse.down()
+            page.mouse.move(x+100,y,steps=10)
+            page.wait_for_selector(GLITTER)
+            page.keyboard.press('Escape')
+            page.wait_for_selector(GLITTER,state='hidden')
+            page.mouse.up()
+            button.hover()
             button.evaluate('e=>e.disabled=true')
             page.wait_for_function(
                 'document.querySelector("[data-mcel-tng-optical-lcd-host]").style.display==="none"'

@@ -87,4 +87,40 @@ def test_release_requires_both_requester_proofs(tmp_path):
         return r.evaluate_functional(tmp_path,observations=(found,[]))['gates']['P0-11']['subgates']['enforcement']['status']
     assert status({'browser-requester-enforcement':{}})=='NOT_RUN'
     assert status({'fa06-requester-isolated':{}})=='NOT_RUN'
-    assert status({'browser-requester-enforcement':{},'fa06-requester-isolated':{}})=='PASS'
+    assert status({'browser-requester-enforcement':{},'fa06-requester-isolated':{}})=='NOT_RUN'
+    assert status({'fa11-native-requester':{},'fa06-requester-isolated':{}})=='PASS'
+
+
+@pytest.mark.parametrize('platform', ['nt', 'posix'])
+def test_maintenance_platform_skips_are_exact(platform):
+    signer_module = 'tests.test_slh_organization_signer'
+    cases = [{'module': signer_module, 'name': n, 'outcome': 'passed'}
+             for n in sorted(fa.WITNESSES['maintenance'])]
+    cases.append({'module':'tests.test_slh_financial_readiness', 'name':'readiness', 'outcome':'passed'})
+    skips = fa.POSIX_ONLY if platform == 'nt' else {fa.WINDOWS_ONLY}
+    for n in fa.POSIX_ONLY | {fa.WINDOWS_ONLY}:
+        cases.append({'module': signer_module, 'name':n, 'outcome':'skipped' if n in skips else 'passed'})
+    result = {'targets':list(fa.SUITES['maintenance']), 'returncode':0, 'cases':cases}
+    assert fa.cases_valid(result,'maintenance',platform)
+    cases[0]['outcome']='skipped'
+    assert not fa.cases_valid(result,'maintenance',platform)
+    cases[0]['outcome']='passed'
+    cases[:] = [c for c in cases if c['name'] not in skips]
+    assert not fa.cases_valid(result,'maintenance',platform)
+
+
+
+def test_readiness_generation_never_replays_uncertain_state(tmp_path):
+    old, new = 'a'*64, 'b'*64
+    row = {'schema':fa.SCHEMA,'lane':'testnet-readiness','scope':'separate-testnet-financial-controller',
+           'status':'PASS','source_fingerprint':old,'network':'testnet','chain_id':'42424241',
+           'cluster_id':'main-computer-testnet-hubs',
+           'checks':dict.fromkeys(('fresh_signer','auto_ready','same_wallet_restart','same_msk_restart',
+                                  'hub_balance_verified','employment_disabled','no_payment',
+                                  'revocation_verified','resident_untouched'),True)}
+    original = tmp_path / fa.STATE
+    assert fa.readiness_state(tmp_path,None,new) == original
+    assert fa.readiness_state(tmp_path,row,new) == original.with_name(original.name+'-'+new)
+    assert fa.readiness_state(tmp_path,row,old) is None
+    row['checks']['revocation_verified'] = False
+    assert fa.readiness_state(tmp_path,row,new) is None

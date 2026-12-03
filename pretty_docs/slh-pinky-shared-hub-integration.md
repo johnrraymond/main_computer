@@ -1,5 +1,7 @@
 # SLH / SEH — Shared-Hub Pinky Promise Integration Laboratory
 
+> **Historical phase/laboratory scope:** Pricing, fixture amounts, signer/configuration prerequisites and acceptance status below describe the original test scope, not current production policy or a required production recipient identity. See the [current governing Pinky Promise specification](slh-pinky-promise-economy.md) for V2, automatic protected signer authority and live release criteria. Do not reinterpret historical results as live settlement.
+
 **Status:** Executable `run --pinky-integrated` lane. This is not the legacy `verify-local` in-memory laboratory and does not waive the other full laboratory-exit blockers.
 
 ## Objective and authority

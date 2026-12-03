@@ -116,6 +116,20 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
     },
+    "slh": {
+      "app": "slh",
+      "current_runtime_status": "structural-only",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 1,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 2,
+      "required_region_count": 1,
+      "required_use_case_count": 1,
+      "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "scope-limited-semantic-runtime"
+    },
     "task-manager": {
       "app": "task-manager",
       "current_runtime_status": "scope-limited-semantic-runtime",
@@ -1682,6 +1696,67 @@
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "ONLYOFFICE",
       "use_cases": []
+    },
+    "slh": {
+      "adapter_status_counts": {},
+      "app": "slh",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 2,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "structural-only",
+      "dominant_object": "Target-scoped organization identities and SLH/SEH lifecycle",
+      "first_regions": [
+        {
+          "id": "slh.region.generated",
+          "region": "Generated workspace",
+          "responsibility": "Compose identity selection, target controls, identity administration, SEH lifecycle and evidence without authored HTML layout.",
+          "role": "generated-application-surface",
+          "status": "implemented"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "slh",
+      "intent_count": 2,
+      "intent_risk_counts": {
+        "read-only": 1,
+        "security-sensitive": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 2,
+      "primary_user_goal": "Inspect and administer explicitly selected local or remote services using authorized identities.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 19,
+        "file": "pretty_docs/mcel-slh-requirements.md",
+        "start_line": 7
+      },
+      "status": "implemented",
+      "status_counts": {
+        "implemented": 6,
+        "open": 1,
+        "specified": 1
+      },
+      "target_runtime_status": "scope-limited-semantic-runtime",
+      "title": "Secure Local Hub",
+      "use_cases": [
+        {
+          "goal": "Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.",
+          "id": "slh.use-case.manage-target",
+          "status": "implemented"
+        }
+      ]
     },
     "task-manager": {
       "adapter_status_counts": {},
@@ -3590,6 +3665,67 @@
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "ONLYOFFICE",
       "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "slh",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 2,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "structural-only",
+      "dominant_object": "Target-scoped organization identities and SLH/SEH lifecycle",
+      "first_regions": [
+        {
+          "id": "slh.region.generated",
+          "region": "Generated workspace",
+          "responsibility": "Compose identity selection, target controls, identity administration, SEH lifecycle and evidence without authored HTML layout.",
+          "role": "generated-application-surface",
+          "status": "implemented"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "slh",
+      "intent_count": 2,
+      "intent_risk_counts": {
+        "read-only": 1,
+        "security-sensitive": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 2,
+      "primary_user_goal": "Inspect and administer explicitly selected local or remote services using authorized identities.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 19,
+        "file": "pretty_docs/mcel-slh-requirements.md",
+        "start_line": 7
+      },
+      "status": "implemented",
+      "status_counts": {
+        "implemented": 6,
+        "open": 1,
+        "specified": 1
+      },
+      "target_runtime_status": "scope-limited-semantic-runtime",
+      "title": "Secure Local Hub",
+      "use_cases": [
+        {
+          "goal": "Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.",
+          "id": "slh.use-case.manage-target",
+          "status": "implemented"
+        }
+      ]
     },
     {
       "adapter_status_counts": {},
@@ -5611,6 +5747,7 @@
       "git-tools",
       "mcel-lab",
       "onlyoffice",
+      "slh",
       "task-manager",
       "terminal",
       "wallet",
@@ -5626,6 +5763,7 @@
       "git-tools": 51,
       "mcel-lab": 38,
       "onlyoffice": 1,
+      "slh": 8,
       "task-manager": 1,
       "terminal": 1,
       "wallet": 1,
@@ -5633,26 +5771,26 @@
       "worker": 1
     },
     "block_type_counts": {
-      "mcel-acceptance": 26,
-      "mcel-app": 13,
-      "mcel-finding": 18,
+      "mcel-acceptance": 27,
+      "mcel-app": 14,
+      "mcel-finding": 19,
       "mcel-form-primitive": 40,
       "mcel-grammar": 18,
-      "mcel-intent": 58,
+      "mcel-intent": 60,
       "mcel-layout-pattern": 1,
-      "mcel-region": 50,
-      "mcel-requirement": 55,
+      "mcel-region": 51,
+      "mcel-requirement": 57,
       "mcel-runtime-check": 21,
       "mcel-source-binding": 2,
       "mcel-test-binding": 2,
-      "mcel-use-case": 15
+      "mcel-use-case": 16
     },
     "error_count": 0,
     "pretty_docs_root": "pretty_docs",
     "registry_version": "mcel-requirements-registry-v1",
     "repo_root": "/tmp/mca13",
     "strict_schema_ready": false,
-    "total_blocks": 319,
+    "total_blocks": 328,
     "valid": true,
     "warning_count": 35
   },

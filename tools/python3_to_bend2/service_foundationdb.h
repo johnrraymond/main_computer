@@ -1,7 +1,8 @@
 /* FoundationDB 7.4 native C ABI. No CPython, fallback database or automatic
  * application retry. Pending futures are polled outside the Bend continuation;
  * transaction completion remains an explicit application decision.
- * Direct ABI subset, not yet Stable Hub transactional-decorator parity. */
+ * Direct ABI and closed lexical callback driver; dynamic SDK/module
+ * attributes and complete Stable Hub store parity are separate gates. */
 #ifndef PY3_SERVICE_FOUNDATIONDB_H
 #define PY3_SERVICE_FOUNDATIONDB_H
 #include <dlfcn.h>
@@ -141,9 +142,27 @@ static inline SORef so_fdb_future_result(SOValue *v,int *pending){
 static inline SORef so_fdb_dispatch(const char *cmd,SORef *args,size_t n,int *handled,int *pending){
     *handled=1;*pending=0;SOValue *x=n?so_get(args[0]):NULL,*y=n>1?so_get(args[1]):NULL,*z=n>2?so_get(args[2]):NULL;
     #define FC(s) (!strcmp(cmd,s))
+    /* Module tokens are identity-bearing native objects, not interpreter
+     * modules. Weak cached refs may be reclaimed when no source object owns
+     * them. No Python code is executed by an import or a decorator. */
+    if(FC("fdb_module")&&!n){static SORef module=0;if(!so_get(module))module=so_new(PY3_SOBJ_FDB_MODULE);return module;}
+    if(FC("fdb_require_module")&&n==1)return x&&x->kind==PY3_SOBJ_FDB_MODULE?so_new(PY3_SOBJ_NONE):so_err("TypeError","expected native FDB module decorator receiver");
+    if(FC("attr:tuple")&&n==1&&x->kind==PY3_SOBJ_FDB_MODULE){static SORef tuple=0;if(!so_get(tuple))tuple=so_new(PY3_SOBJ_FDB_TUPLE_MODULE);return tuple;}
+    if(FC("fdb_module_api_version")&&n==2)return x->kind==PY3_SOBJ_FDB_MODULE?so_fdb_start(y):so_err("TypeError","expected native FDB module");
+    if(FC("fdb_module_open")&&n==2){if(x->kind!=PY3_SOBJ_FDB_MODULE)return so_err("TypeError","expected native FDB module");return so_fdb_dispatch("fdb_open",args+1,1,handled,pending);}
+    if((FC("fdb_module_pack")||FC("fdb_module_range"))&&n==2)return x->kind==PY3_SOBJ_FDB_TUPLE_MODULE?so_fdb_tuple(y,FC("fdb_module_range")):so_err("TypeError","expected native FDB tuple module");
     if(FC("fdb_tuple_pack")&&n==1)return so_fdb_tuple(x,0);
     if(FC("fdb_tuple_range")&&n==1)return so_fdb_tuple(x,1);
     if(FC("fdb_api_version")&&n==1)return so_fdb_start(x);
+    if(FC("callable")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_CALLBACK||x->kind==PY3_SOBJ_FDB_METHOD);
+    if(FC("is_fdb_method")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_FDB_METHOD);
+    if(FC("fdb_bound_call")&&n==2){
+        if(x->kind!=PY3_SOBJ_FDB_METHOD||x->count!=1||x->num<1||x->num>2)return so_err("TypeError","invalid FDB option method");
+        SORef bound[]={x->items[0].v,args[1]};return so_fdb_dispatch(x->num==1?"fdb_timeout":"fdb_retry_limit",bound,2,handled,pending);
+    }
+    if(FC("is_fdb_error")&&n==1)return so_num(PY3_SOBJ_BOOL,x&&x->kind==PY3_SOBJ_ERROR&&x->tag&&!strcmp(x->tag,"FDBError")&&x->num>0&&x->num<=INT_MAX);
+    if(FC("fdb_error_code")&&n==1){if(!x||x->kind!=PY3_SOBJ_ERROR||!x->tag||strcmp(x->tag,"FDBError")||x->num<=0||x->num>INT_MAX)return so_err("TypeError","native FDB error required");return so_num(PY3_SOBJ_INT,x->num);}
+    if(FC("fdb_require_transaction")&&n==1){if(!x||x->kind!=PY3_SOBJ_FDB_TRANSACTION||!x->fdb_handle)return so_err("TypeError","expected active FDB database or transaction");return so_new(PY3_SOBJ_NONE);}
     if(FC("is_fdb_database")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_FDB_DATABASE);
     if(FC("is_fdb_transaction")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_FDB_TRANSACTION);
     if(FC("is_fdb_future")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_FDB_FUTURE);
@@ -152,6 +171,8 @@ static inline SORef so_fdb_dispatch(const char *cmd,SORef *args,size_t n,int *ha
     if(FC("fdb_future_poll")&&n==1&&x->kind==PY3_SOBJ_FDB_FUTURE)return so_fdb_future_result(x,pending);
     if(x&&x->kind==PY3_SOBJ_FDB_TRANSACTION){
         if(FC("attr:options")&&n==1)return args[0];
+        if((FC("attr:set_timeout")||FC("attr:set_retry_limit"))&&n==1){SORef r=so_num(PY3_SOBJ_FDB_METHOD,FC("attr:set_timeout")?1:2);SOValue *v=so_get(r);return v&&so_add(v,0,args[0])?r:0;}
+
         if((FC("fdb_timeout")||FC("fdb_retry_limit"))&&n==2&&x->fdb_handle){if(y->kind!=PY3_SOBJ_INT||y->num<(FC("fdb_timeout")?1:0)||y->num>86400000)return so_err("ValueError","FDB transaction requires bounded options");uint8_t le[8];uint64_t value=(uint64_t)y->num;for(unsigned i=0;i<8;i++)le[i]=(uint8_t)(value>>(i*8));int e=so_fdb.option(x->fdb_handle,FC("fdb_timeout")?SO_FDB_OPTION_TIMEOUT:SO_FDB_OPTION_RETRY_LIMIT,le,8);if(e)return so_fdb_error(e);x->fdb_options|=FC("fdb_timeout")?1u:2u;return so_new(PY3_SOBJ_NONE);}
         /* Native transaction methods share the actual C transaction. Neither
          * a failed commit nor an unknown result silently re-executes a body. */

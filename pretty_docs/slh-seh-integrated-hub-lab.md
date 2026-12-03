@@ -265,7 +265,7 @@ registration has been tested.
 
 ## Pinky Promise economy: P2–P4 focused implementation, outside current paid-work lab
 
-The integrated lab proves real managed Worker pass-through and **synthetic** public paid-work accounting. It does not prove local secure model-access execution, durable Pinky Promise obligations, spending from a funded organization wallet, or a delayed payment to the Main Computer Reserve. In the intended product, the organization earns wallet credits by allowing eligible idle Workers to sell compute; each **successfully fulfilled qualifying local secure model request** then incurs a separate **0.1-credit** Reserve obligation (10% of a fixed **1-credit public-request reference / 1,000 reference output tokens**). No live quote is needed for v1, and one request is not multiplied by its output-token count. See [Pinky Promise economic contract](slh-pinky-promise-economy.md) and its required independent [laboratory-exit gate](slh-seh-laboratory-exit.md). Do not treat a public earnings event as the reserve-payment trigger.
+The integrated lab proves real managed Worker pass-through and **synthetic** public paid-work accounting. It does not prove local secure model-access execution, durable Pinky Promise obligations, spending from a funded organization wallet, or a delayed payment to the Main Computer Reserve. In the intended product, the organization earns wallet credits by allowing eligible idle Workers to sell compute; each **successfully fulfilled qualifying local secure model request** then incurs a separate Reserve obligation. Historical V1 used 0.1 credit; current V2 uses 20% of the selected Worker’s quoted marketplace price, rounded up in credit wei. Neither policy multiplies a request by output-token count. See [Pinky Promise economic contract](slh-pinky-promise-economy.md) and its required independent [laboratory-exit gate](slh-seh-laboratory-exit.md). Do not treat a public earnings event as the reserve-payment trigger.
 
 ## Automatic Organization marketplace participation and decision stress
 
@@ -516,7 +516,7 @@ not exposed through public administrator endpoints.
 
 ## P4 aggregate sweep verification (separate from public paid-work lab)
 
-P4 provides a periodic SLH-to-Reserve Hub credit transfer using the existing Hub payout ledger. One signed sweep aggregates multiple 0.1-credit P3 obligations; duplicate deliveries cannot double debit. Public paid-job lab settlement alone does not test this. Run `python -m pytest -q tests/test_slh_pinky_periodic_sweep.py` and the combined P0–P4 harness; retain NOT_ACCEPTED for missing full-laboratory requirements. Private prompts and outputs are not included in sweep messages.
+P4 provides a periodic SLH-to-Reserve Hub credit transfer using the existing Hub payout ledger. One signed sweep aggregates the exact persisted P3 obligations (0.1 credit each in the historical V1 fixture); duplicate deliveries cannot double debit. Public paid-job lab settlement alone does not test this. Run `python -m pytest -q tests/test_slh_pinky_periodic_sweep.py` and the combined P0–P4 harness; retain NOT_ACCEPTED for missing full-laboratory requirements. Private prompts and outputs are not included in sweep messages.
 
 
 ## Real three-Hub Pinky Promise economy (explicit integrated lane)

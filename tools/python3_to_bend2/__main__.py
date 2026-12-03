@@ -32,6 +32,10 @@ def main(argv: list[str] | None = None) -> int:
         from .proof_audit import main as audit_main
         return audit_main(args[2:])
 
+    if args[:2] == ['proof', 'stable-hub']:
+        from .b03_acceptance import main as stable_hub_proof_main
+        return stable_hub_proof_main(['--proof-only', *args[2:]])
+
     if args and args[0] == 'proof':
         from .proof_gate import main as proof_main
         return proof_main(args[1:])

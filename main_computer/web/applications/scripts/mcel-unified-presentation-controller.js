@@ -208,17 +208,25 @@
   function release(root) {
     if (!root) return false;
     const hadOwner = owners.has(root);
-    // The operational runtime explicitly owns its unmount timing. A second
-    // release call is safe and cannot unmount another application's root.
-    global.McelSemanticIconCore?.release?.(root);
-    global.McelMountSelfTests?.release(root);
-    colorAttempts.delete(root);
-    releaseOperationalColor(root);
-    global.McelSemanticChromePresentationLaw?.clear?.(root);
+    const previous=appliedOperational.get(root);
+    if(!hadOwner&&!previous&&!operationalColors.has(root)&&!colorAttempts.has(root))return false;
+    // Revoke the root before cleanup. One failed optional visual law must not
+    // prevent the others (or the operational runtime) from being disposed.
     appliedOperational.delete(root);
     activeChromeRoots.delete(root);
     chromeContexts.delete(root);
     owners.delete(root);
+    colorAttempts.delete(root);
+    if(previous && global.__mcelPresentationReport===previous)
+      delete global.__mcelPresentationReport;
+    for(const [name,cleanup] of [
+      ["registry",()=>global.McelApplicationPresentationRegistry?.release?.(root)],
+      ["diagnostics",()=>global.McelMountSelfTests?.release(root)],
+      ["icons",()=>global.McelSemanticIconCore?.release?.(root)],
+      ["chrome",()=>global.McelSemanticChromePresentationLaw?.clear?.(root)],
+      ["form",()=>global.McelSemanticFormPresentationLaw?.clear?.(root)],
+      ["theme",()=>releaseOperationalColor(root)]
+    ]) try {cleanup();} catch(error) {global.console?.warn?.("MCEL presentation release failed: "+name,error);}
     return hadOwner;
   }
 
@@ -266,6 +274,12 @@
   const appliedOperational = new WeakMap();
   function applyOperationalPresentation({root, ir, composition=null, appId, profiles, readState=null} = {}) {
     const effectiveProfiles = {...profiles, chrome:getPreferredChrome() || profiles?.chrome};
+    const previous=appliedOperational.get(root);
+    if(previous) {
+      if(previous.appId!==appId)return refused("root-already-owned-by-other-application");
+      if(properties.every(key=>previous.profiles[key]===effectiveProfiles[key]))return previous;
+      return refused("presentation-already-mounted");
+    }
     const policy = prepare({root,appId,profiles:effectiveProfiles,rolloutEnabled:true,surface:"deployed"});
     if (policy.status !== "prepared-no-op") return policy;
     const canonicalBridge = global.McelSemanticPresentationBridge;
@@ -288,7 +302,7 @@
     };
     if (!bridge || !styleLaw) {
       statuses.form = "refused"; statuses.chrome = "refused";
-      return finish({schema,status:"partial",profiles:effectiveProfiles,steps:statuses,reason:"presentation-laws-unavailable"});
+      return finish({schema,status:"partial",appId,profiles:effectiveProfiles,steps:statuses,reason:"presentation-laws-unavailable"});
     }
     try {
       const result=global.McelSemanticFormPresentationLaw?.apply({
@@ -325,6 +339,9 @@
   function applyNativePresentation({root,ir,appId,profiles} = {}) {
     if (ir?.schema !== "mcel.application-ir.v1" || !root?.ownerDocument || !root.isConnected)
       return refused("canonical-native-semantic-root-required");
+    if(ir.application?.appId!==appId)return refused("native-application-identity-mismatch");
+    const existing=appliedOperational.get(root);
+    if(existing)return applyOperationalPresentation({root,ir,appId,profiles});
     const regions=ir.surfaces?.[0]?.interfaceIntent?.regions;
     if (!Array.isArray(regions) || !regions.length || (ir.surfaces?.[0]?.nodes || []).length)
       return refused("region-only-semantic-host-required");
@@ -336,11 +353,19 @@
       if(hits.length!==1)return refused("missing-source-bound-region:"+region.id);
       elements.push([hits[0],region.id]);
     }
+    const policy=prepare({root,appId,profiles,rolloutEnabled:true,surface:"deployed"});
+    if(policy.status!=="prepared-no-op")return policy;
     for(const [element,id] of elements) element.setAttribute('data-mcel-region',id);
     // Same Color Law inference and common controller used by operational IR.
     const color=mountOperationalColor({root,ir,law:global.McelLabStyleLaw,
       theme:profiles.theme,inference:true});
-    if(color.status!=="applied")return {status:"partial",reason:color.reason||color.status};
+    if(color.status!=="applied"){
+      const report={schema,status:"partial",appId,profiles:{...profiles},
+        steps:{theme:"refused",form:"refused",chrome:"refused"},reason:color.reason||color.status};
+      appliedOperational.set(root,report);
+      try{global.McelMountSelfTests?.record(root,appId,report);}catch(_){}
+      return report;
+    }
     return applyOperationalPresentation({root,ir,appId,profiles});
   }
 

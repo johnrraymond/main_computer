@@ -10,7 +10,10 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const folderNav=dsl.state.derived('mail-folders',navRows);
  const account=dsl.state.rendererLocal('selected-account',t,{initial:''});
  const folder=dsl.state.rendererLocal('selected-folder',t,{initial:''});
- const view=dsl.state.derived('mail-view',t.oneOf(['connecting','add','mail','reader','compose','servers']),{initial:'connecting'});
+ const viewShape=t.oneOf(['connecting','add','mail','reader','compose','servers']);
+ // The workspace is a local choice, not a time-limited external observation.
+ const view=dsl.state.rendererLocal('mail-view',viewShape,{initial:'connecting'});
+ const transition=dsl.state.derived('mail-view-transition',viewShape);
  const messages=dsl.state.derived('messages',mailRows);
  const selected=dsl.state.rendererLocal('message',t,{initial:''});
  const folderContextShape=t.oneOf(['none','concrete','trash']);
@@ -36,7 +39,7 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const chooseFolder=dsl.intent.selectFromCollection('choose-folder',folderNav,folder);intents.push(chooseFolder);
  const chooseMessage=dsl.intent.selectFromCollection('choose-message',messages,selected);intents.push(chooseMessage);
  const chooseFile=dsl.intent.selectFromCollection('choose-attachment',files,file);intents.push(chooseFile);
- const mode=op(reader,'view', {mode:t.oneOf(['connecting','add','mail','reader','compose','servers'])},t.oneOf(['connecting','add','mail','reader','compose','servers']),view);
+ const mode=dsl.intent.selectView('view',view);intents.push(mode);
  // Search uses the observed mailbox destination, like Refresh. Unified Inbox
  // has no separate folder selection; do not require a nonempty folder argument.
  const list=op(reader,'list',{query:t},mailRows,messages,{account});
@@ -48,9 +51,9 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const read=op(reader,'read',{},detailShape,detail,{selected});
  const attachments=op(reader,'attachments',{},filesShape,files,{selected});
  const download=op(reader,'download',{},t,status,{selected,file});
- const back=op(reader,'back',{},t.oneOf(['connecting','add','mail','reader','compose','servers']),view);
- const compose=op(reader,'compose',{},t.oneOf(['connecting','add','mail','reader','compose','servers']),view);
- const reply=op(reader,'reply',{},t.oneOf(['connecting','add','mail','reader','compose','servers']),view,{selected});
+ const back=op(reader,'back',{},viewShape,transition);
+ const compose=op(reader,'compose',{},viewShape,transition);
+ const reply=op(reader,'reply',{},viewShape,transition,{selected});
  const draftShape=dsl.field.record({from_email:t,to:t,subject:t,body:t,attachment_manifest:t});
  const draft=dsl.state.derived('compose-draft',draftShape);
  const prepare=op(reader,'prepare-draft',{},draftShape,draft);
@@ -138,5 +141,5 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   dsl.surface.form('compose-message',{fields:sendFields,defaults:{from_email:'',to:'',subject:'',body:'',attachment_manifest:''},intent:send,submitLabel:'Send message',acceptResult:Object.fromEntries(Object.keys(sendFields).map(k=>[k,{state:draft,pick:k,whenIntent:prepare}])),when:when('compose')})
  ]});
  const surface=dsl.surface.define('email',{purpose:'manage',root:dsl.surface.region('source',{children:[navigator,work]}),relations:[dsl.surface.relate(navigator,'selects',work)]});
- return {states:[nav,folderNav,account,folder,view,messages,selected,folderContext,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,rfcHelp,managedTitle,managedConnectTitle,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};
+ return {states:[nav,folderNav,account,folder,view,transition,messages,selected,folderContext,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,rfcHelp,managedTitle,managedConnectTitle,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};
 });

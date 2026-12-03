@@ -7,6 +7,7 @@
   if (global.McelMouseBuffer) return;
   const NAME = 'mcel-mouse-buffer';
   const ATTR = 'data-mcel-mouse-buffer';
+  const DRAGGING = 'data-mcel-mouse-buffer-dragging';
   const CHROME = 'data-mcel-semantic-chrome';
   const instances = new WeakMap();
   const EDITORS = [
@@ -53,6 +54,7 @@
     style.textContent = CSS_TEXT;
     doc.head.append(style);
     win.CSS.highlights.set(NAME, highlight);
+    root.removeAttribute(DRAGGING);
     root.setAttribute(ATTR, 'ready');
     let buffer = null, source = null, range = null, gesture = null, frame = 0, suppress = false;
     let destroyed = false;
@@ -135,7 +137,11 @@
     function pointerMove(e) {
       if (!gesture || e.pointerId !== gesture.id) return;
       if (!(e.buttons & 1)) { cancelGesture(); return; }
-      if (Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) >= 4) gesture.dragging = true;
+      if (!gesture.dragging && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) >= 4) {
+        gesture.dragging = true;
+        // The buffer owns accepted acquisition; Chrome consumes this signal.
+        root.setAttribute(DRAGGING, 'true');
+      }
       preview();
     }
     function pointerUp(e) {
@@ -147,12 +153,14 @@
       if (!commit(capture)) clear();
       // Even an unsuccessful drag must not accidentally activate a process row.
       if (dragged) { doc.getSelection()?.removeAllRanges(); suppress = true; }
+      root.removeAttribute(DRAGGING);
       root.setAttribute(ATTR, 'ready');
     }
     function cancelGesture() {
       if (!gesture) return;
       gesture = null; cancelFrame(); clear();
       doc.getSelection()?.removeAllRanges();
+      root.removeAttribute(DRAGGING);
       root.setAttribute(ATTR, 'ready');
     }
     function click(e) {
@@ -203,7 +211,10 @@
     win.addEventListener('keydown', keyDown, opts);
     win.addEventListener('blur', cancelGesture, opts);
     doc.addEventListener('selectionchange', preview, opts);
-    win.addEventListener('pagehide', () => { cancelGesture(); clear(); }, opts);
+    doc.addEventListener('visibilitychange', () => { if (doc.hidden) cancelGesture(); }, opts);
+    win.addEventListener('pagehide', event => {
+      if(event.persisted){cancelGesture();clear();}else api.destroy();
+    }, opts);
     const api = Object.freeze({
       get text() { return buffer?.text || ''; },
       copy, clear,
@@ -217,12 +228,17 @@
       destroy() {
         if (destroyed) return;
         cancelGesture(); destroyed = true; abort.abort(); cancelFrame(); clear();
-        win.CSS.highlights.delete(NAME); root.removeAttribute(ATTR); style.remove();
+        win.CSS.highlights.delete(NAME); root.removeAttribute(DRAGGING); root.removeAttribute(ATTR); style.remove();
         if (instances.get(doc)?.api === api) instances.delete(doc);
       }
     });
     instances.set(doc, {root, api});
     return api;
   }
-  global.McelMouseBuffer = Object.freeze({install, get: doc => instances.get(doc || global.document)?.api || null});
+  function release(root) {
+    const instance=root && instances.get(root.ownerDocument);
+    if(!instance || instance.root!==root)return false;
+    instance.api.destroy();return true;
+  }
+  global.McelMouseBuffer = Object.freeze({install,release,get: doc => instances.get(doc || global.document)?.api || null});
 })(window);

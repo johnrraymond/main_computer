@@ -45,7 +45,14 @@ def handle_email(handler):
             if not owner:
                 handler._send_json({'ok':False,'error':'EMAIL_REQUIRES_AUTHENTICATED_HTTPS_GATEWAY'},HTTPStatus.FORBIDDEN)
                 return
-            if action.startswith('rfc-cm03-'):
+            if action.startswith('rfc-cm05-'):
+                from main_computer import mcel_email_credentials as credentials
+                try:
+                    result=credentials.operation(handler.server.debug_root,payload,owner)
+                except Exception as exc:
+                    from main_computer.mcel_email_managed_servers import safe_error
+                    raise gofer_service.GoferError(safe_error(exc)) from None
+            elif action.startswith('rfc-cm03-'):
                 from main_computer import mcel_email_managed_servers as managed
                 try:
                     result=managed.operation(handler.server.debug_root,payload,owner)

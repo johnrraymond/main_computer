@@ -13,7 +13,9 @@
 #define SO_WS_HTTP_BODY_LIMIT 8192u
 #define SO_WS_HEADERS 8192u
 #define SO_WS_CONNECTIONS 32u
-typedef struct {int fd,listener,upgraded,close_code,task_active;unsigned tasks;unsigned port,max_size;long long deadline,open_timeout_ms;size_t count,cap,frag_count,frag_cap;unsigned frag_op;unsigned char *buf,*frag;SORef sending;char path[2048],key[25],host[INET_ADDRSTRLEN];
+typedef struct SOHTTP SOHTTP;
+static inline void so_http_free(SOHTTP *h);
+typedef struct {SOHTTP *http;int fd,listener,upgraded,close_code,task_active;unsigned tasks;unsigned port,max_size;long long deadline,open_timeout_ms;size_t count,cap,frag_count,frag_cap;unsigned frag_op;unsigned char *buf,*frag;SORef sending;char path[2048],key[25],host[INET_ADDRSTRLEN];
     int extended,pump_running,closing,received_close,sent_close,received_first;
     long long ping_ms,ping_due,pong_deadline,close_ms,close_due;
     unsigned ping_serial;unsigned char ping_payload[4],control[127];size_t control_len,control_off;
@@ -23,7 +25,7 @@ static unsigned so_ws_live=0;
 static inline long long so_ws_clock(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return -1;return (long long)t.tv_sec*1000+t.tv_nsec/1000000;}
 static inline void so_ws_close_fd(SOWire *w){if(w&&w->fd>=0){close(w->fd);w->fd=-1;if(!w->listener&&so_ws_live)so_ws_live--;
     free(w->buf);free(w->frag);so_bytes-=w->cap+w->frag_cap;w->buf=w->frag=NULL;w->cap=w->frag_cap=w->count=w->frag_count=0;w->frag_op=0;w->sending=0;}}
-static inline void so_ws_free(void *ptr){SOWire *w=ptr;if(w){so_ws_close_fd(w);so_bytes-=sizeof(*w);free(w);}}
+static inline void so_ws_free(void *ptr){SOWire *w=ptr;if(w){so_ws_close_fd(w);so_http_free(w->http);so_bytes-=sizeof(*w);free(w);}}
 static inline SOWire *so_ws_wire(SOValue *v){return v&&(v->kind==PY3_SOBJ_WS_SERVER||v->kind==PY3_SOBJ_WS_CONNECTION)?v->transport:NULL;}
 static inline SORef so_ws_handle(int fd,int listener,unsigned size,unsigned port){
     if(so_bytes+sizeof(SOWire)>SO_MAX_HEAP_BYTES){close(fd);return 0;}SOWire *w=calloc(1,sizeof(*w));if(!w){close(fd);return 0;}w->fd=fd;w->listener=listener;w->max_size=size;w->port=port;w->open_timeout_ms=8000;w->deadline=so_ws_clock()+w->open_timeout_ms;
@@ -136,11 +138,14 @@ static inline int so_ws_http_parse(SOWire *w){
     if(host!=1)return -1;if(!(upgrade&&connection&&version&&key))w->key[0]=0;
     memmove(w->buf,w->buf+e,w->count-e);w->count-=e;return 1;
 }
-static inline int so_ws_upgrade(SOWire *w){
-    if(!w->key[0])return 0;char input[61],b64[29],response[256];unsigned char hash[20];
+static inline int so_ws_accept_key(SOWire *w,char b64[29]){
+    if(!w->key[0])return 0;char input[61];unsigned char hash[20];
     snprintf(input,sizeof input,"%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",w->key);
     unsigned char *(*sha)(const unsigned char *,size_t,unsigned char *)=(void *)py3_p256_symbol("SHA1");int (*encode)(unsigned char *,const unsigned char *,int)=(void *)py3_p256_symbol("EVP_EncodeBlock");
-    if(!sha||!encode||!sha((unsigned char *)input,strlen(input),hash)||encode((unsigned char *)b64,hash,20)!=28)return 0;b64[28]=0;
+    if(!sha||!encode||!sha((unsigned char *)input,strlen(input),hash)||encode((unsigned char *)b64,hash,20)!=28)return 0;b64[28]=0;return 1;
+}
+static inline int so_ws_upgrade(SOWire *w){
+    char b64[29],response[256];if(!so_ws_accept_key(w,b64))return 0;
     int n=snprintf(response,sizeof response,"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",b64);
     if(n<0||!so_ws_write(w,response,(size_t)n))return 0;w->upgraded=1;w->ping_due=so_ws_clock()+w->ping_ms;return 1;
 }
@@ -194,6 +199,7 @@ static inline SORef so_ws_pump_poll(SOWire *w,int *pending){
             if(v->kind==PY3_SOBJ_ERROR){w->read_error=value;if(w->fd<0){if(!w->close_code)w->close_code=1006;return so_new(PY3_SOBJ_NONE);}}
             else if(!w->closing){w->queued[(w->qhead+w->qcount)%4]=value;w->qcount++;}}}
     *pending=1;return 0;}
+#include "service_http.h"
 static inline SORef so_ws_dispatch(const char *cmd,SORef *args,size_t n,int *handled,int *pending){
     *handled=1;*pending=0;SOValue *x=n?so_get(args[0]):NULL,*y=n>1?so_get(args[1]):NULL;SOWire *w=so_ws_wire(x);
     #define WS(s) (!strcmp(cmd,s))
@@ -203,7 +209,7 @@ static inline SORef so_ws_dispatch(const char *cmd,SORef *args,size_t n,int *han
     if(WS("ws_listen_configured")&&n==7)return so_ws_listen(args,n);
     if(WS("ws_listen_extended")&&n==9)return so_ws_listen(args,n);
     if((WS("ws_task_begin")||WS("ws_task_done"))&&n==1&&w&&!w->listener){SOWire *owner=so_ws_wire(so_get(x->items[2].v));if(!owner||!owner->listener)return 0;
-        if(WS("ws_task_begin")){if(w->task_active)return 0;SOValue *cb=so_get(x->items[0].v);if(cb&&cb->kind==PY3_SOBJ_CALLBACK){SORef context=so_new_task_context(cb->items[0].v);if(!context||!so_put_name(x,"__so_task_context",context))return 0;}w->task_active=1;owner->tasks++;so_active_tasks++;}
+        if(WS("ws_task_begin")){if(w->task_active)return w->http&&w->http->linked?so_err("RuntimeError","connection task already started"):0;if(w->http&&w->http->linked&&w->fd<0)return so_err("RuntimeError","connection socket closed");SOValue *cb=so_get(x->items[0].v);if(cb&&cb->kind==PY3_SOBJ_CALLBACK){SORef context=so_new_task_context(cb->items[0].v);if(!context||!so_put_name(x,"__so_task_context",context))return 0;}w->task_active=1;owner->tasks++;so_active_tasks++;}
         else {if(!w->task_active||!owner->tasks||!so_active_tasks)return 0;w->task_active=0;owner->tasks--;so_active_tasks--;}
         return so_new(PY3_SOBJ_NONE);}
     if(WS("ws_deadline")&&n==1){if(x->kind==PY3_SOBJ_NONE)return so_num(PY3_SOBJ_INT,-1);double r,im;if(!so_real_parts(x,&r,&im)||im||r<0||r>86400)return so_err("ValueError","invalid recv timeout");return so_num(PY3_SOBJ_INT,so_ws_clock()+(long long)ceil(r*1000));}
@@ -213,14 +219,14 @@ static inline SORef so_ws_dispatch(const char *cmd,SORef *args,size_t n,int *han
         if(WS("ws_drain_poll")&&n==1){if(w->tasks){*pending=1;return 0;}return so_new(PY3_SOBJ_NONE);}
         if(WS("attr:socket")&&n==1)return args[0];
         if(WS("ws_sockname")&&n==1){SORef r=so_new(PY3_SOBJ_TUPLE);return so_add(so_get(r),0,so_text(PY3_SOBJ_STR,w->host))&&so_add(so_get(r),0,so_num(PY3_SOBJ_INT,w->port))?r:0;}
-        if(WS("ws_accept_poll")&&n==1){if(w->fd<0)return so_new(PY3_SOBJ_NONE);if(so_ws_live>=(w->extended?128u:SO_WS_CONNECTIONS)){*pending=1;return 0;}
+        if(WS("ws_accept_poll")&&n==1){if(w->fd<0)return so_new(PY3_SOBJ_NONE);if(w->http)return so_http_accept(args[0],w,pending);if(so_ws_live>=(w->extended?128u:SO_WS_CONNECTIONS)){*pending=1;return 0;}
             int fd=accept(w->fd,NULL,NULL);if(fd<0){if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR){*pending=1;return 0;}return so_err("OSError","accept failed");}
             if(fcntl(fd,F_SETFL,O_NONBLOCK)||fcntl(fd,F_SETFD,FD_CLOEXEC)){close(fd);return so_err("OSError","accepted socket setup failed");}
             SORef r=so_ws_handle(fd,0,w->max_size,w->port);SOValue *v=so_get(r);if(!v)return 0;SOWire *child=so_ws_wire(v);child->open_timeout_ms=w->open_timeout_ms;child->extended=w->extended;child->ping_ms=w->ping_ms;child->close_ms=w->close_ms;child->deadline=so_ws_clock()+child->open_timeout_ms;return so_add(v,0,x->items[0].v)&&so_add(v,0,x->items[1].v)&&so_add(v,0,args[0])?r:0;}
     }else{
-        if(WS("ws_pump_begin")&&n==1){if(w->extended){if(w->pump_running)return 0;w->pump_running=1;}return so_num(PY3_SOBJ_BOOL,w->extended);}
+        if(WS("ws_pump_begin")&&n==1){if(w->extended){if(w->pump_running)return 0;w->pump_running=1;so_active_pumps++;}return so_num(PY3_SOBJ_BOOL,w->extended);}
         if(WS("ws_pump_poll")&&n==1)return so_ws_pump_poll(w,pending);
-        if(WS("ws_pump_done")&&n==1){w->pump_running=0;return so_new(PY3_SOBJ_NONE);}
+        if(WS("ws_pump_done")&&n==1){if(!w->pump_running||!so_active_pumps)return 0;w->pump_running=0;so_active_pumps--;return so_new(PY3_SOBJ_NONE);}
         if(WS("ws_pump_join")&&n==1){if(w->pump_running){*pending=1;return 0;}return so_new(PY3_SOBJ_NONE);}
         if(WS("ws_close_poll")&&n==1){if(w->fd>=0){*pending=1;return 0;}return so_new(PY3_SOBJ_NONE);}
         if(WS("ws_context")&&n==1){SORef context=so_named(x,"__so_task_context");return context?context:so_err("RuntimeError","missing connection task context");}

@@ -286,6 +286,18 @@
         "tests/test_mcel_chat_console_retirement.py"
       ],
       "notes": "Isolated browser and retirement checks; live provider and tool acceptance separate."
+    },
+    {
+      "id": "slh.binding.acceptance.canonical-operations",
+      "appId": "slh",
+      "acceptanceContractId": "slh.acceptance.canonical-operations",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_slh_canonical_enrollment.py",
+        "tests/test_mcel_slh_software_authenticator_ui.py",
+        "tests/test_mcel_slh_declared_semantic_updates.py::test_slh_owns_update_declarations_for_every_tab_and_identity_row"
+      ],
+      "notes": "Canonical composition, target context and isolated authority checks; no live service certification."
     }
   ]
 }

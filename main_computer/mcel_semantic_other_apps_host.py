@@ -11,6 +11,7 @@ from pathlib import Path
 
 from main_computer.mcel_applications_registry import attach_inert_presentation, CONTROLLER_JS
 from main_computer.mcel_signal_scheduler_rollout import start_certified
+from main_computer.mcel_navigation_contract import task_manager_navigation_routes
 from main_computer.mcel_terminal_application import TERMINAL_SCRIPTS, TERMINAL_CSS
 from main_computer.mcel_dsl_compiler import compile_dsl_application
 from main_computer.mcel_knowledge.semantic_template_pipeline import plan_semantic_workspace, verify_semantic_workspace_plan
@@ -113,12 +114,10 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     # Paired semantic application sources are the only authorities for the
     # verified workspace plan. Document-centric apps use declared docking
     # preferences, while existing data-monitoring plans remain unchanged.
-    workspace_enabled = name in {"task-manager", "file-manager", "code-editor"}
-    plan = plan_semantic_workspace(ir, repo) if workspace_enabled else None
-    if plan is not None:
-        verify_semantic_workspace_plan(ir, plan, repo)
-    plan_payload = json.dumps(plan, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c") if plan else "null"
-    plan_markup = f'<script type="application/json" id="mcel-workbench-plan">{plan_payload}</script>' if workspace_enabled else ""
+    plan = plan_semantic_workspace(ir, repo)
+    verify_semantic_workspace_plan(ir, plan, repo)
+    plan_payload = json.dumps(plan, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    plan_markup = f'<script type="application/json" id="mcel-workbench-plan">{plan_payload}</script>'
     def script(path):
         content = (repo / path).read_text(encoding="utf-8")
         if "</script" in content.lower():
@@ -132,19 +131,14 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     title = {"file-manager":"File Manager", "task-manager":"Task Manager", "code-editor":"Code Editor"}[name]
     # Only the old canonical Task Manager notebook has deep-link tabs.
     # Translate a bookmarked tab to its semantic renderer-local view state.
-    if initial_view not in (None, "server-processes", "all-processes", "connections", "cpu-gpu", "operations") or (name != "task-manager" and initial_view is not None):
+    routes = task_manager_navigation_routes() if name == "task-manager" else {}
+    if initial_view is not None and initial_view not in routes:
         raise CandidateHostError("Invalid canonical initial view")
     initial_view_payload = json.dumps(initial_view)
-    navigation_routes_payload = json.dumps({
-        "server-processes": "/applications/task-manager/server-processes",
-        "all-processes": "/applications/task-manager/all-processes",
-        "connections": "/applications/task-manager/connections",
-        "cpu-gpu": "/applications/task-manager/hardware",
-        "operations": "/applications/task-manager/operations",
-    } if name == "task-manager" and promoted else None)
+    navigation_routes_payload = json.dumps(routes if promoted and routes else None)
     ready_label = "Semantic application ready" if promoted else "Semantic candidate ready"
     context_label = "MCEL application" if promoted else "Candidate · Original application unchanged"
-    assets = (*DIAGNOSTIC_ASSETS, *((WORKSPACE_LAYOUT_ASSET,) if workspace_enabled else ()),
+    assets = (*DIAGNOSTIC_ASSETS, WORKSPACE_LAYOUT_ASSET,
               *((DOCUMENT_WORKBENCH_ASSET,) if plan and plan.get("documentWorkbench") else ()), *ASSETS, *(("main_computer/web/applications/scripts/mcel-scm.js", "main_computer/web/applications/scripts/code-editor-scm-manifest.js", "main_computer/web/applications/scripts/mcel-sandboxed-viewport.js") if name == "code-editor" else ()))
     assets = list(assets)
     if name == "code-editor":
@@ -164,8 +158,8 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
  const status=document.getElementById("mcel-workbench-status");
  try{{const ir=JSON.parse(document.getElementById("mcel-workbench-ir").textContent);
  const port=McelSemanticReadPorts.create({{appId:ir.application.appId}});
- const workspacePlan=document.getElementById("mcel-workbench-plan") ? JSON.parse(document.getElementById("mcel-workbench-plan").textContent) : undefined;
- const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,presentation:"expert",workspacePlan:workspacePlan||undefined,
+ const workspacePlan=JSON.parse(document.getElementById("mcel-workbench-plan").textContent);
+ const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,presentation:"expert",workspacePlan,expectedAppId:{json.dumps(APPS[name][0])},
     terminalPort:window.McelTerminalPort?.create(),
     navigationContextLabel:"{context_label}",navigationRoutes:{navigation_routes_payload},
     signalSchedulerIntegration:{str(name == "task-manager" or (name == "code-editor" and promoted)).lower()},

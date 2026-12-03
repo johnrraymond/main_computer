@@ -108,17 +108,19 @@ The Worker must be exclusively reserved for each job, removed from public availa
 
 **Required harness correction before final aggregation:** Remove the Great Library application integration requirement from the overall dual-employment decision. Preserve `great_library_status: NOT_TESTED` (or explicitly label the mock representative), the funding/settlement limitations, and every substantive employment assertion. Add a regression establishing that all valid mock-requester employment evidence yields overall `PASS`. Do not suppress any actual failure. Until the correction is installed, preserve and interpret the original report rather than rewriting it.
 
-### P0-10 — Canonical Worker live marketplace operation
+### P0-10 — Native Worker marketplace operation (independent of MetaMask)
 
-**Pass conditions:** The promoted MCEL Worker can connect its real disposable Testnet wallet, establish fresh MSK authorization, register an eligible offer, maintain a live acknowledged connection and execute a bounded actual paid Testnet job. Correlate the result to that Worker's session. Validate delivery, settings restoration, offer withdrawal/termination and cleanup. Test the actual supported model/executor path with a verifiable result; the deterministic SEH lab alone does not certify the production model runtime. Reject stale/wrong-network wallet or expired authorization. No paid request may exceed the explicitly approved test cap.
+**Pass conditions:** Live public Testnet managed Worker execution using the native ORG signer, fresh MSK, acknowledged offer/connection, a bounded actual supported model result, correlated charge/hold/earning claim, replay, withdrawal and disposable cleanup. Require current-source isolated native backend/adapter regressions for wrong-network and missing/revoked/expired authorization refusal, durable session cleanup and marketplace action routing. No extension onboarding, personal browser-wallet connection, or browser delivery is inferred from this composite proof. Settlement is separately required by P0-03. Candidate review must bind the historical managed execution and current guard evidence to the exact candidate and deployment.
 
-**Existing harness:** `tools.mcel_worker_full_functional_acceptance`, live gates `wallet-msk`, `offer-registration`, `work-cycle`. Run against canonical Worker after the secure functional migration. Review the current plan before authorizing any mutation or spend.
+**Evidence:** Validated R03A managed employment receipt (existing live paid work; do not replay solely for this gate) plus `python -m tools.fa10b_native_worker`, which writes `runtime/reports/fa06-fa08-acceptance/native-worker.json` and never makes public financial mutations. P0-15 retains the entire original browser-specific acceptance requirement.
 
 ### P0-11 — Requester authorization and spending enforcement
 
-**Pass conditions:** The actual backend, not UI state, owns spending policy and authorizes paid submission. Verify remote-disabled refusal, per-request ceilings, zero/exhausted daily budget, cumulative spending, atomic concurrent reservation, forged authorization and replay refusal, ask-before-spending policy, local-capacity policy, and durable reconciliation on restart. Uncertain spending remains reserved until authoritative resolution. Denials must identify the intended policy rather than merely an unreachable Hub or missing wallet. An authorized bounded positive request must succeed through the actual supported requester path (may share evidence with P0-03/P0-10 if it exercises the same boundary); the no-paid-submission guard verifier alone does not certify successful paid requester execution.
+**Pass conditions:** The native public requester boundary is the actual Stable Hub signed-MSK admission, market price ceiling, available-credit check, durable accepted-session/hold, terminal charge/earning and replay boundary exercised by Captain's requester implementation and shared by ordinary Data requests through O3. Verify denial before execution authorization, insufficient funds, wrong or missing MSK, concurrent reservations, exact charge, failed-work release and no duplicate execution. Preserve the isolated application spending-policy regression (daily limits, consent, uncertain-spend reconciliation) as a separate witness; it is not the public Hub's account policy.
 
-**Evidence:** Live `requester-enforcement` report, adversarial backend regression tests, and the correlated positive Testnet request/ledger evidence. Preserve user settings and release holds correctly. Unauthorized Mainnet spending must never be part of the test.
+**Evidence:** `python -m tools.worker_consolidated_acceptance --native-core` runs or reuses the isolated native Worker and requester guards and reuses the original validated R03A Testnet paid-work receipt. The new loopback test exercises the real Stable Hub HTTP/WebSocket boundary with Captain's current payload builder and fixture wallets; its deterministic result is not actual inference. R03A supplies the real model result, exact accounting, claim, replay and cleanup. Data's ordinary CLI delegation to Captain is tested in isolation, not as a new live Data transaction. Neither the script nor the functional inventory makes new public financial mutations. No new requester service or Chat Console integration is required. Browser Requester settings/refusal/restoration are part of P0-15, not a freshness dependency for P0-11. The shipped Requester pane exposes policy settings and observation, not direct work submission.
+
+**Evidence reconciliation:** A completed FA09 Reserve payment or resident purchase is a historical scoped financial event, like the earlier R03/R05 evidence. Retain the original report, source hash, exact receipt, ledger deltas and cleanup observations. Revalidate the full semantic receipt before admitting it to functional inventory; if its source hash differs, explicitly label it original-run-only and do not claim equivalence to current source or deployment. Never re-stamp an old report or repeat a payment merely because a broad aggregate hash changed. Current-source isolated and browser proofs still require matching fingerprints; browser evidence retains its 60-minute window. Candidate review and package certification remain separate and require actual candidate/deployment binding.
 
 ### P0-12 — Organizational economy and Pinky Promise settlement
 
@@ -126,7 +128,7 @@ The Worker must be exclusively reserved for each job, removed from public availa
 
 **Evidence:** Existing Pinky Promise integration and settlement tests, including the approved actual Hub-ledger transfer pathway on Testnet if Reserve settlement is enabled for release. Record which monetary effects are synthetic and which are actual. Mainnet settlement is subject to the bounded canary rule in P0-03.
 
-**Policy discrepancy to resolve:** The supplied `slh-pinky-promise-economy.md` describes policy v1 as 0.1 credit per qualifying completed local request. The latest dual-employment report records 0.2 credit for its disposable request. This is not a dual-employment failure, but the release must explicitly establish the intended production policy and verify the assessed amount against it before claiming correct production economics.
+**Current policy and proof boundary:** The [governing Pinky Promise specification](slh-pinky-promise-economy.md) now establishes V2: 20% of the selected Worker's quoted normal marketplace price, rounded up in credit wei. V1 records and lab fixtures are historical; validate the actual quote and assessment. Verify actual payment to the deployed Reserve account through the existing atomic Hub receipt, corresponding organization debit, durable cleared obligation and replay. The Reserve is not an officer's wallet by definition. Neither Captain-recipient equality nor Reserve signing credentials are required; independent recipient readback is optional corroboration. The canonical destination is resolved from the existing network registry `xlag-bridge-reserve`; a missing/invalid registry or a Hub still running the old configuration-dependent handler blocks the live test.
 
 ### P0-13 — Automatic ORG-SLH wallet provisioning and financial readiness
 
@@ -145,6 +147,18 @@ Discover the configured network from the canonical network registry (Mainnet def
 **Evidence:** `python -m tools.slh_seh_lab.org_msk_passthrough` and `runtime/reports/slh-org-msk-passthrough/report.json`; all 16 isolated assertions must pass, including `worker_authorization_origin: ORG_SERVICE`. This is real software/signing with synthetic funds. Require the network-specific live evidence in P0-03 and P0-12 for real economics; require a resident approved Worker account match, actual public and private employment and outbound requester evidence for the release scope. Remote ORG requester traffic over SEH was not exercised by the direct ORG TLS requester test. If remote requester passthrough is shipped, explicitly prove it using the existing relay architecture; do not open the management allowlist or expose local administration as a shortcut.
 
 **Current evidence (Nov 24):** All 16 assertions passed on the operator's machine; resident Mainnet preflight passed separately. Live resident Worker account matching was not exercised because no Worker was connected. Real network transactions, actual live settlement and remote requester relay are not inferred from these results.
+
+### P0-15 — Final MetaMask interoperability (mandatory, execution deferred)
+
+Retain the complete former browser-specific P0-10 campaign, plus the original live requester-policy configuration, refusal and restoration witness: fresh disposable MetaMask onboarding, canonical Worker wallet connection, correct Testnet chain, fresh Hub-verified MSK issuance/revocation and wrong/stale authorization refusal; acknowledged offer, live connection, bounded actual supported model execution and verified delivery; withdrawal, settings/destination restoration and disposable cleanup. Use only the existing real-browser FA05 campaign and its fresh current-source receipt; R03A or isolated proofs cannot pass this gate. No waiver, synthetic provider substitution, or production functionality change.
+
+Run only after P0-01 through P0-14 are all functionally accepted, with explicit operator authorization:
+
+```powershell
+python -m tools.fa10_acceptance --action metamask-final --authorize-metamask-final
+```
+
+This wrapper invokes the existing bounded Testnet campaign with its established safety limits and unresolved-payment refusal. It reuses a fresh fully verified result when available. Core refresh never launches browsers for marketplace acceptance, even with the older `--authorize-testnet-browser-campaign` flag (now a deprecated compatibility flag). The final wrapper runs requester-enforcement if needed before the MetaMask campaign. P0-15 has four proofs; the fourteen core gates still have 36 proofs. Candidate certification still requires all fifteen P0 gates, including P0-15, as well as package and critical-defect review. The existing browser freshness requirement is unchanged.
 
 ## 4. Secondary release scope
 
@@ -210,17 +224,15 @@ python -m tools.slh_seh_lab.org_msk_passthrough --resident --verify-restart
 
 Evidence: `runtime/reports/slh-org-msk-passthrough/resident-restart-before.json` and `resident-restart-after.json`. A failed baseline is saved separately and cannot overwrite the successful baseline. `PASS_RESTART` requires both fresh preflight observations, actual process replacement, unchanged wallet/Hub binding and policies, and both Windows ACL checks. No automatic stop, restart, policy change or spending is performed. Exact MSK reuse/renewal is exercised in the isolated startup tests, not by reading live secret material. The current resident probe does not issue MSKs or jobs and cannot prove Testnet readiness. The existing isolated lab issues MSKs against disposable Hub software and uses synthetic credits. Neither command authorizes actual spending. See the patch plan for the proposed network-scoped canary extension, financial evidence and safety conditions.
 
-### Phase D — live Testnet Worker and Requester
+### Phase D — native Testnet Worker and Requester, then final MetaMask
 
 ```powershell
-python -m tools.mcel_worker_full_functional_acceptance --mode live --action plan
-python -m tools.mcel_worker_full_functional_acceptance --mode live --action run --gate wallet-msk --authorize-wallet-signing
-python -m tools.mcel_worker_full_functional_acceptance --mode live --action run --gate offer-registration --authorize-wallet-signing --authorize-worker-offer
-python -m tools.mcel_worker_full_functional_acceptance --mode live --action run --gate work-cycle --authorize-wallet-signing --authorize-worker-offer --authorize-captain-spend --authorize-settings-change
-python -m tools.mcel_worker_full_functional_acceptance --mode live --action run --gate requester-enforcement --authorize-settings-change
+python -m tools.fa10b_native_worker
+python -m tools.fa10_acceptance --action refresh --authorize-testnet-org-signing --authorize-requester-browser
+python -m tools.release_acceptance --version 0.1.0
 ```
 
-These are separate, explicitly authorized live gates. The documented work-cycle cap is two Testnet credits; verify the current plan and cap before running. Wallet preparation uses the established disposable MetaMask setup. If a timeout occurs after submission, reconcile the request, override and ledger before retrying. Complete any positive requester-path evidence not covered by the work-cycle gate. A Mainnet canary requires separate approval; no automatic Mainnet mutation is part of these commands.
+Reuse the validated R03A paid receipt; core refresh does not run the MetaMask campaign. Run `python -m tools.worker_consolidated_acceptance --native-core` to reconcile the native public requester boundary with the existing paid receipt. Once the fourteen core gates pass, run the separately authorized P0-15 command above. The existing work-cycle cap is two Testnet credits; verify the plan before authorizing it. If a timeout occurs after submission, reconcile the request, override and ledger before retrying. A Mainnet canary requires separate approval.
 
 ## 6. Baseline evidence and outstanding work
 
@@ -237,8 +249,9 @@ The following is the historical acceptance baseline from the supplied conversati
 | P0-07 SEH transport | Deployed healthz/readyz/lab-capabilities HTTP 200; isolated authenticated channel/reconnect and primary continuity PASS | Bind evidence to candidate; lifecycle rehearsal evidence |
 | P0-08 Enrollment | Live canonical local SLH approval: 16 recorded assertions true; direct/relayed disposable enrollment tests PASS | Correlate release candidate; exercise shipped remote UI registration operation if not yet verified |
 | P0-09 Dual employment | All 26 assertions PASS on actual deployed WSS isolated channel; mock requester accepted by operator | Corrected deployed rerun PASS 26/26; bind evidence to candidate; rerun if affected |
-| P0-10 Worker | Earlier wallet/MSK, offer registration and work-cycle passes reported | All live gates against current canonical Worker; actual supported model path and cleanup |
-| P0-11 Requester | Backend guard live PASS with no paid submission; adversarial tests reported passed | Current guard regression and positive paid requester correlation |
+| P0-10 Native Worker | R03A managed real model execution and accounting | Current native guards and revalidation of the R03A receipt |
+| P0-15 MetaMask | Earlier browser passes are historical only | Final fresh real browser FA05 campaign, after core acceptance |
+| P0-11 Requester | R03A actual native Testnet purchase; isolated policy tests | Native public requester guard receipt plus original validated R03A; live browser policy deferred to P0-15 |
 | P0-12 ORG economy | Synthetic earnings available; one Pinky obligation; replay PASS; resident Mainnet wallet ready but unfunded | Verify production price/policy, actual earnings/spending, applicable Reserve settlement, bridge and transfer receipts |
 | P0-13 ORG startup readiness | Seven live resident Mainnet preflight checks PASS; isolated signer and maintenance tests passed; live restart and Windows ACL PASS | Testnet readiness; candidate binding |
 | P0-14 ORG MSK/passthrough | 16/16 isolated functional assertions PASS on operator machine; ORG_SERVICE authorization origin verified | Actual resident Worker account correlation and network-specific earnings/spending; remote requester relay if shipped |

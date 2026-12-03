@@ -3,11 +3,16 @@
   "appId": "slh",
   "bindings": [
     {
-      "id": "slh.binding.first-slice",
-      "acceptanceContractId": "slh.acceptance.first-slice",
+      "id": "slh.binding.canonical-operations",
+      "acceptanceContractId": "slh.acceptance.canonical-operations",
       "runner": "pytest",
       "selectors": [
-        "tests/test_acceptance.py::test_package_acceptance_first_slice"
+        "tests/test_acceptance.py",
+        "tests/test_browser.py",
+        "tests/test_operations.py",
+        "tests/test_surface.py",
+        "tests/test_truth.py",
+        "tests/test_package.py"
       ]
     }
   ]

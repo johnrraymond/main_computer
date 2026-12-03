@@ -333,7 +333,7 @@ def live_update_browser_failure(report,phase,exc):
     say('live-update-browser-failure',json.dumps(facts,sort_keys=True))
 
 
-def live_update(report,browser,client,pair,original_subject,timeout,ui_timeout,*,continue_after_live_update_failure=False):
+def live_update(report,browser,client,pair,original_subject,timeout,ui_timeout,*,continue_after_live_update_failure=False,min_open_seconds=0):
     """Keep the independent live projection lane isolated from other RFC checks.
 
     Never replay a send, even if its browser acknowledgement is uncertain.
@@ -350,6 +350,15 @@ def live_update(report,browser,client,pair,original_subject,timeout,ui_timeout,*
                 receiver.folder(b,'inbox')
                 receiver.frame.wait_for_function('''(sub)=>{const a=window.__mcelEmail.app;return a.readState('state:mail-view')==='mail' && a.readState('state:messages')?.some(r=>r.subject===sub);}''',arg=original_subject,timeout=60000)
                 receiver.completed_searches=[]
+            if min_open_seconds:
+                # No navigation, search or manual refresh during the dwell.
+                # The same open workspace must still show its original row.
+                with report.stage('live-update-receiver-dwell'):
+                    start=time.monotonic()
+                    receiver.page.wait_for_timeout(min_open_seconds*1000)
+                    require(time.monotonic()-start>=min_open_seconds,'LIVE_UPDATE_DWELL_INCOMPLETE')
+                    require(receiver.frame.evaluate('''([account,folder,sub])=>{const a=window.__mcelEmail.app;const row=a.readState('state:messages')?.find(r=>r.subject===sub);return !document.hidden&&a.readState('state:mail-view')==='mail'&&a.readState('state:selected-account')===account&&a.readState('state:selected-folder')===folder&&!!row&&[...document.querySelectorAll('[data-mcel-node="surface-node:email.message-list"] [data-record-key]')].some(r=>r.getAttribute('data-record-key')===String(row.id)&&r.getClientRects().length>0&&(r.checkVisibility?.()??true));}''',['account:'+b,'folder:'+json.dumps([b,'inbox'],separators=(',',':')),original_subject]),'LIVE_UPDATE_INBOX_NOT_VISIBLE_AFTER_DWELL')
+                    report.data['live_update_open_seconds']=round(time.monotonic()-start,3);report.save()
             baseline=outgoing_snapshot(client,a)
             phase='sender-open'
             try:

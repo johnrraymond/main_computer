@@ -131,13 +131,15 @@ behavior. The standalone Calculator has no Chrome script or paint activation.
 ## Gold holographic pointer ornament
 
 TNG owns a mouse-shaped optical ornament on an independent, viewport-fixed
-decorative surface in the mounted application document. Its 64 CSS-pixel image (animal approximately
-36 pixels tall) is anchored to the projected nose. Horizontal viewport position
-selects one of 33 five-degree angular channels, +80 degrees at the left edge,
-zero at the center, and -80 degrees at the right edge. The accepted pigment
+decorative surface in the mounted application document. Its 64 CSS-pixel image
+contains a low, four-legged mouse with a visible back, ears, eyes, muzzle and
+trailing tail. The pointer is its gaze target, not a nose attachment. The mouse swings around the north side of the pointer continuously from right to left as the pointer moves from the left viewport edge to the right. At the left edge it stands to the right of the pointer and looks left; at the right edge it stands to the left and looks right. At center it stands north and looks south. Its projected forward axis points at the actual cursor hotspot, with a 4.5 CSS-pixel clearance from the projected nose silhouette. A small in-plane correction between baked frames preserves the gaze and gap without stepping the orbit. Horizontal viewport position selects one of 33 five-degree
+angular channels, -80 degrees at the left edge, zero at the center, and +80
+degrees at the right edge. Camera elevation varies from approximately 41 degrees
+at the edges to 70 degrees at center, revealing the back at the north approach. The accepted pigment
 is RGB (255, 208, 105), brightness 0.35, gamma 0.72.
 
-The checked-in atlas is generated from the approved ellipsoid-based 3D mouse,
+The checked-in atlas is generated from the quadrupedal ellipsoid-based 3D mouse,
 with occlusion, four 12-bit phase-shifted exposures per 256x256 virtual plate,
 and numerical Fresnel propagation and reconstruction. Each perspective has its
 own virtual recording; this is not a single physical multiplexed plate. To
@@ -145,9 +147,25 @@ regenerate: `python -m tools.build_tng_holographic_mouse_atlas`.
 
 The native pointer-glow lifecycle owns the ornament; there is no runtime FFT,
 PNG encoding, new pointermove listener or independent animation loop. One transparent, non-interactive 64-pixel surface moves with the existing pointer
-frame, using the same atlas and nose projection. It is composited above the
+frame, using the same atlas and continuous projected gaze-axis orbit. It is composited above the
 controls, rather than injected into their backgrounds, so it crosses button and
 scrollport boundaries within the application viewport. Native cursor behavior,
 control backgrounds, style/class attributes, and hit testing are unchanged.
 Profile removal removes the surface; blur and pointer departure hide it.
-The original 17-layer localized glitter and its parameters remain unchanged.
+## Secondary mouse-buffer acquisition indicator
+
+The original 17-layer localized glitter material (28 CSS-pixel radius, density
+20, sharp 2×2 particles, variable brightness and approximately 5% RGB primary
+particles) is retained, but ordinary pointer movement, hover and control
+activation no longer illuminate it. The shared mouse buffer owns acquisition
+eligibility and publishes `data-mcel-mouse-buffer-dragging="true"` after its
+existing four-pixel threshold, while `data-mcel-mouse-buffer="acquiring"` is
+active. TNG reads both attributes on the application root and reuses the same
+pointer refresh and native compositor for ordinary text and controls.
+
+Release, cancellation, Escape, focus loss, visibility loss and buffer teardown
+end the indication. The committed underline and clipboard remain independent.
+Textures are lazily prepared on the first accepted drag, animations pause when
+hidden, and ordinary control lighting and the holographic mouse are unchanged.
+There is no duplicate gesture classifier, second glitter surface or new
+continuous JavaScript animation loop.

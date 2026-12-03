@@ -407,11 +407,32 @@ def validate_package_files(
         projection_probe.get("mountMode") == "host-bound"
         or str(template_probe.get("id") or "").startswith("mcel.host-bound-")
     )
-    required_package_files = (
-        SHADOW_PACKAGE_FILES
-        if authoring_probe.get("status") == "dsl-shadow" or host_bound_package
-        else REQUIRED_PACKAGE_FILES
+    # Explicit source-only host-bound package version. Older templates retain
+    # their existing required-file contract; no automatic exemption by app name.
+    source_only_host = (
+        template_probe.get("id") == "mcel.host-bound-authoritative-application"
+        and template_probe.get("version") == "0.2.0"
     )
+    if source_only_host:
+        if (authoring_probe.get("status") != "runtime-hosted-semantic"
+                or authoring_probe.get("source") != "application.js"
+                or projection_probe.get("mountMode") != "host-bound"
+                or projection_probe.get("hostBoundRuntimeActive") is not True
+                or manifest_probe.get("contracts") != {}
+                or manifest_probe.get("runtime") != {}):
+            errors.append(PackageValidationIssue(
+                "invalid-source-only-host-contract",
+                "Source-only host-bound packages must declare their active semantic source and host projection, without scaffold contracts or runtime files.",
+                "mcel.app.json",
+            ))
+        required_package_files = tuple(path for path in SHADOW_PACKAGE_FILES
+                                       if not path.startswith("contracts/"))
+    else:
+        required_package_files = (
+            SHADOW_PACKAGE_FILES
+            if authoring_probe.get("status") == "dsl-shadow" or host_bound_package
+            else REQUIRED_PACKAGE_FILES
+        )
 
     for required_path in required_package_files:
         if required_path not in normalized:
@@ -505,6 +526,21 @@ def validate_package_files(
             errors.append(PackageValidationIssue("blueprint-app-id-mismatch", "Blueprint appId does not match.", "blueprint.json"))
         if not isinstance(blueprint.get("layoutZones"), list) or not blueprint.get("layoutZones"):
             errors.append(PackageValidationIssue("missing-layout-zones", "Blueprint must declare layout zones.", "blueprint.json"))
+        if source_only_host:
+            authority = blueprint.get("presentationAuthority")
+            if (not isinstance(authority, Mapping)
+                    or authority.get("kind") != "existing-host-html"
+                    or not isinstance(authority.get("runtimeFacade"), str)
+                    or not authority["runtimeFacade"].strip()
+                    or not isinstance(blueprint.get("rootSelector"), str)
+                    or not blueprint["rootSelector"].strip()
+                    or blueprint.get("route") != f"/applications/{manifest_probe.get('appId')}"
+                    or manifest_probe.get("nativeRoute") != blueprint.get("route")):
+                errors.append(PackageValidationIssue(
+                    "invalid-source-only-host-binding",
+                    "Source-only host packages must bind the canonical native route and runtime facade.",
+                    "blueprint.json",
+                ))
 
     requirements = normalized.get("requirements.md", "")
     block_types: set[str] = set()

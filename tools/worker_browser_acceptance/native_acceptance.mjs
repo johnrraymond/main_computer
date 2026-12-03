@@ -1,3 +1,4 @@
+import {observeContext,stage,finish,event} from './fa12_observer.mjs'
 // Native Windows Playwright runner: no Synpress CLI/cache builder required.
 // Uses Synpress MetaMask's browser interaction *library* with a real extension.
 // Only the disposable test-only Chromium profile is used.
@@ -132,12 +133,16 @@ function requireCaptainFunding({python, cwd, requiredCreditWei, priceCeilingCred
 
 async function main() {
   const action = process.env.MC_WORKER_TEST_ACTION || 'run'
+  stage('onboarding-browser-launch')
   const context = await chromium.launchPersistentContext(profileDir, {
     channel: 'chromium', headless: false,
     args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
     viewport: {width: 1440, height: 920},
   })
+  let observer, succeeded=false
   try {
+    observer=await observeContext(context,{expectedAddress:walletSecret.address.toLowerCase()})
+    stage('extension-discovery')
     const extensionId = await findExtensionId(context)
     // An unpacked extension has a path-derived ID unless its manifest carries
     // a public-key identity. Mother V2.1 allows the production MetaMask origin,
@@ -162,18 +167,26 @@ async function main() {
       return
     }
     const freshProfile = !existsSync(markerFile) || readFileSync(markerFile, 'utf8').trim().toLowerCase() !== walletSecret.address.toLowerCase()
+    stage('onboarding-select-page')
     const walletPage = await selectMetaMaskPage(context, extensionId, {fresh: freshProfile})
     if (freshProfile) console.log('MetaMask onboarding tab:', JSON.stringify(
       await safeExtensionTabsDiagnostics(context, extensionId, walletPage)))
+    stage('onboarding-import-or-unlock')
     const metamask = await prepareWallet(context, walletPage, extensionId)
+    await observer.sample();observer.requireCoverage('metamask')
+    stage('onboarding-identity-verified')
     if (action === 'cache-wallet') {
       console.log('Disposable MetaMask test profile initialized:', walletSecret.address)
+      succeeded=true
       return
     }
     const page = await context.newPage()
     await runWorkerAcceptance({context, page, metamask, extensionId})
+    succeeded=true
   } finally {
+    await observer?.stop()
     await context.close()
+    finish(succeeded)
   }
 }
 

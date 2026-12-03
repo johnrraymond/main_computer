@@ -16,6 +16,7 @@ import ssl
 import sqlite3
 import threading
 import time
+import weakref
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -27,6 +28,22 @@ from .authority import SLHError
 from .marketplace_auto import load_authorization, read_settings
 
 DB_NAME = 'organization-wallet.sqlite3'
+# Windows signer publication performs several independently verified ACL
+# operations under the SQLite writer transaction. Queue same-process writers
+# before entering SQLite; allow a bounded cross-process wait for publication.
+DB_BUSY_TIMEOUT_SECONDS = 180
+_DB_ADMISSION_GUARD = threading.Lock()
+_DB_ADMISSIONS = weakref.WeakValueDictionary()
+
+
+def _db_admission(path):
+    key = os.path.normcase(str(path.resolve()))
+    with _DB_ADMISSION_GUARD:
+        lock = _DB_ADMISSIONS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _DB_ADMISSIONS[key] = lock
+        return lock
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_OBSERVATION_AGE_SECONDS = 120
 _SHA256 = re.compile(r'^[a-f0-9]{64}$')
@@ -200,22 +217,24 @@ class OrganizationWallet:
         self.reader_factory = reader_factory
         self.clock = clock
         self._lock = threading.RLock()
+        self._db_admission = _db_admission(self.path)
         with self._db() as db:
-            db.executescript('''
+            db.execute('''
             CREATE TABLE IF NOT EXISTS binding(
               singleton INTEGER PRIMARY KEY CHECK(singleton=1),
               hub_url TEXT NOT NULL, cluster_id TEXT NOT NULL, hub_id TEXT NOT NULL,
               chain_id TEXT NOT NULL, wallet_address TEXT NOT NULL, account_id TEXT NOT NULL,
               msk_digest TEXT NOT NULL, tls_sha256 TEXT, trust_mode TEXT NOT NULL,
-              revision INTEGER NOT NULL, bound_at INTEGER NOT NULL);
+              revision INTEGER NOT NULL, bound_at INTEGER NOT NULL)
+            ''')
+            db.execute('''
             CREATE TABLE IF NOT EXISTS observation(
               singleton INTEGER PRIMARY KEY CHECK(singleton=1), binding_revision INTEGER NOT NULL,
               observed_at INTEGER NOT NULL, available_credit_wei TEXT NOT NULL,
               held_credit_wei TEXT NOT NULL, spent_credit_wei TEXT NOT NULL,
               bridge_completed_credit_wei TEXT NOT NULL, hub_earned_credit_wei TEXT, proof_digest TEXT NOT NULL,
-              state TEXT NOT NULL, reason TEXT NOT NULL);
+              state TEXT NOT NULL, reason TEXT NOT NULL)
             ''')
-        with self._db() as db:
             # Existing bindings are already pinned to Hub, wallet address, and
             # MSK digest. The old incidental field adds no authority.
             fields = {row['name'] for row in db.execute('PRAGMA table_info(binding)')}
@@ -225,10 +244,9 @@ class OrganizationWallet:
             os.chmod(self.path, 0o600)
 
     def _db(self):
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=DB_BUSY_TIMEOUT_SECONDS)
         db.row_factory = sqlite3.Row
-        db.execute('PRAGMA busy_timeout=10000')
-        return _DBContext(db)
+        return _DBContext(db, self._db_admission)
 
     def _binding(self, db):
         row = db.execute('SELECT * FROM binding WHERE singleton=1').fetchone()
@@ -539,11 +557,23 @@ class OrganizationWallet:
 
 
 class _DBContext:
-    def __init__(self, db):
+    def __init__(self, db, admission):
         self.db = db
+        self.admission = admission
     def __enter__(self):
-        self.db.execute('BEGIN IMMEDIATE')
-        return self.db
+        acquired = False
+        try:
+            self.admission.acquire()
+            acquired = True
+            self.db.execute('BEGIN IMMEDIATE')
+            return self.db
+        except BaseException:
+            try:
+                self.db.close()
+            finally:
+                if acquired:
+                    self.admission.release()
+            raise
     def __exit__(self, typ, exc, tb):
         try:
             if typ is None:
@@ -551,4 +581,7 @@ class _DBContext:
             else:
                 self.db.rollback()
         finally:
-            self.db.close()
+            try:
+                self.db.close()
+            finally:
+                self.admission.release()

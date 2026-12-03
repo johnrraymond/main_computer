@@ -114,11 +114,11 @@ def run_unbound(argv,requests=0):
                     samples=[]
                     for line in lines:
                         parts=line.split()
-                        assert len(parts)==5 and parts[0]=='SEH_IDLE_GC',('unexpected native stderr',line)
+                        assert len(parts)==5 and parts[0] in ('SEH_IDLE_GC','SEH_ACTIVE_GC'),('unexpected native stderr',line)
                         before,after,bytes_before,bytes_after=map(int,parts[1:])
                         assert 0<after<before and 0<bytes_after<bytes_before,line
                         samples.append((before,after,bytes_before,bytes_after))
-                    assert samples,'no idle collector witness'
+                    assert samples,'no unbound collector witness'
                     checks['gc_collections']=len(samples)
                     checks['gc_peak_sampled_bytes']=max(x[2] for x in samples)
                     checks['gc_reclaimed_objects']=sum(x[0]-x[1] for x in samples)
@@ -187,13 +187,15 @@ def valid_stream_id(sid):
             and len(base64.urlsafe_b64decode(sid[:24]))==18 and int(sid[25:],16)>0)
 
 @contextmanager
-def candidate(port,encoded,binary):
+def candidate(port,encoded,binary,*,gc_witness=False):
     env=dict(os.environ,SEH_SLH_PUBLIC_KEY_B64=encoded)
+    env.pop('PY3_SERVICE_GC_TRACE',None)
+    if gc_witness:env['PY3_SERVICE_GC_TRACE']='1'
     with tempfile.TemporaryFile() as output,tempfile.TemporaryFile() as errors:
         p=subprocess.Popen([binary,'--host','127.0.0.1','--port',str(port)],env=env,stdout=output,stderr=errors)
         try:
             eventually(port,False,p)
-            yield
+            yield p,errors
             require(p.poll() is None,'candidate exited during probe')
         except BaseException:
             output.seek(0);errors.seek(0)
@@ -215,10 +217,35 @@ def drive(binary,case,limit):
     private=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()).decode('ascii')
     encoded=base64.b64encode(public.encode('ascii')).decode('ascii')
     port=free_port()
-    with reference(port,encoded):expected=production_probe(port,private,case,limit)
+    def run_case(port):
+        if case=='stream_capacity':return capacity_reuse(port,key,limit)
+        return production_probe(port,private,case,limit)
+    with reference(port,encoded):expected=run_case(port)
     port=free_port()
-    with candidate(port,encoded,binary):actual=production_probe(port,private,case,limit)
-    print(json.dumps({'reference':expected,'candidate':actual,'matched':expected==actual},sort_keys=True))
+    witness={}
+    with candidate(port,encoded,binary,gc_witness=case=='bound_endurance') as (process,errors):
+        actual=run_case(port)
+        if case=='bound_endurance':
+            samples=[]
+            trace=os.pread(errors.fileno(),os.fstat(errors.fileno()).st_size,0)
+            for line in trace.decode('ascii').splitlines():
+                parts=line.split()
+                if parts and parts[0]=='SEH_ACTIVE_GC':
+                    require(len(parts)==5,'invalid active GC trace')
+                    before,after,bytes_before,bytes_after=map(int,parts[1:])
+                    require(0<after<before and 0<bytes_after<=bytes_before<=64*1024*1024,'invalid active GC accounting')
+                    samples.append((before,after,bytes_before,bytes_after))
+                elif parts and parts[0]=='SEH_IDLE_GC':continue
+                else:raise RuntimeError('unexpected candidate diagnostic: '+line[:512])
+            require(len(samples)>=3,'insufficient active collector witness')
+            witness={'active_gc_collections':len(samples),
+                     'active_gc_reclaimed_objects':sum(x[0]-x[1] for x in samples),
+                     'active_gc_peak_sampled_bytes':max(x[2] for x in samples)}
+            with open('/proc/'+str(process.pid)+'/status') as f:
+                rss=[int(line.split()[1])*1024 for line in f if line.startswith('VmHWM:')]
+            require(len(rss)==1 and rss[0]>0,'missing process high-water RSS')
+            witness['process_peak_rss_bytes']=rss[0]
+    print(json.dumps({'reference':expected,'candidate':actual,'matched':expected==actual,'gc_witness':witness},sort_keys=True))
 
 if __name__=='__main__':drive(sys.argv[1],sys.argv[2],int(sys.argv[3]))
 """
@@ -246,7 +273,7 @@ def bound_gate(folder,staged,build,row,*,bend,wsl,timeout,source_only):
             archive.add(src,arcname=rel,recursive=False)
         archive.add(elf,arcname='program.bin',recursive=False)
         archive.add(folder/'peer.py',arcname='peer.py',recursive=False)
-    cases=[('regression',0),('extended_frame',0),('max_frame',1048576),('fragmentation',0),('lab_isolation',0)]
+    cases=[('regression',0),('extended_frame',0),('max_frame',1048576),('fragmentation',0),('lab_isolation',0),('oversized_frame',0),('pending_capacity',16),('stream_capacity',64),('bound_endurance',24)]
     script="""set -eu
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -258,16 +285,18 @@ PYTHONPATH="$work" python3 "$work/peer.py" "$work/program.bin" "$2" "$3"
     for name,limit in cases:
         witness={'name':name,'limit':limit,'status':'FAILED'};result['cases'].append(witness)
         try:
-            if wsl:p=native._wsl(script,bend,name,str(limit),source=pack.getvalue(),timeout=min(timeout,180))
+            if wsl:p=native._wsl(script,bend,name,str(limit),source=pack.getvalue(),timeout=min(timeout,360 if name=='bound_endurance' else 180))
             else:
                 with tempfile.TemporaryDirectory(prefix='b02-bound-') as td:
                     with tarfile.open(fileobj=io.BytesIO(pack.getvalue()),mode='r') as archive:archive.extractall(td,filter='data')
                     target=Path(td)/'program.bin';target.chmod(0o700)
-                    p=subprocess.run([sys.executable,str(Path(td)/'peer.py'),str(target),name,str(limit)],cwd=td,env={**os.environ,'PYTHONPATH':td},capture_output=True,text=True,timeout=min(timeout,180))
+                    p=subprocess.run([sys.executable,str(Path(td)/'peer.py'),str(target),name,str(limit)],cwd=td,env={**os.environ,'PYTHONPATH':td},capture_output=True,text=True,timeout=min(timeout,360 if name=='bound_endurance' else 180))
             witness.update(exit=p.returncode,stderr=p.stderr[-12000:],stdout=p.stdout[-16000:])
             if p.returncode==0:
                 data=json.loads(p.stdout);witness.update(data)
-                if data.get('matched') is True and data['reference']==data['candidate']:witness['status']='PASS'
+                if data.get('matched') is True and data['reference']==data['candidate']:
+                    gc=data.get('gc_witness',{})
+                    if name!='bound_endurance' or (gc.get('active_gc_collections',0)>=3 and gc.get('active_gc_reclaimed_objects',0)>0):witness['status']='PASS'
         except Exception as exc:witness['diagnostic']=f'{type(exc).__name__}: {exc}'
         print('B01_B02 bound '+name+' '+witness['status'],flush=True)
     result.update(status='ACTUAL_SEH_BOUND_DIFFERENTIAL_PASS' if all(x['status']=='PASS' for x in result['cases']) else 'ACTUAL_SEH_BOUND_DIFFERENTIAL_FAILED',binary_sha256=row['binary_sha256'])
@@ -337,7 +366,27 @@ def run(root, folder, *, bend='bend',wsl=False,timeout=600,source_only=False):
             stage('actual_seh_bound',lambda:bound_gate(folder/'actual_seh_bound',staged,folder/'actual_seh',entry,**opts))
             stage('actual_seh_closure_census',lambda:census(staged));check();report['source_integrity']='PASS'
     except Exception as exc:report.update(source_integrity='FAILED_OR_UNAVAILABLE',error=f'{type(exc).__name__}: {exc}')
-    if report['stages'].get('actual_seh_unbound_endurance',{}).get('status')=='ACTUAL_SEH_UNBOUND_ENDURANCE_PASS':report['remaining_gates']['idle_entry_listener_gc']='SCOPED_4100_REQUEST_ENDURANCE_PASS'
+    if report['stages'].get('actual_seh_unbound_endurance',{}).get('status')=='ACTUAL_SEH_UNBOUND_ENDURANCE_PASS':report['remaining_gates']['idle_entry_listener_gc']='SCOPED_4100_REQUEST_UNBOUND_ENDURANCE_PASS'
+    bound=report['stages'].get('actual_seh_bound',{})
+    cases={c['name']:c for c in bound.get('cases',[])}
+    if cases.get('bound_endurance',{}).get('status')=='PASS':
+        report['remaining_gates']['continuous_runtime_gc']='SCOPED_BOUND_ACTIVE_RENDEZVOUS_ENDURANCE_PASS'
+    if bound.get('status')=='ACTUAL_SEH_BOUND_DIFFERENTIAL_PASS':
+        report['remaining_gates']['actual_seh_functional_equivalence']='SCOPED_BOUND_REFERENCE_DIFFERENTIAL_PASS'
+        report['remaining_gates']['production_transport']='SCOPED_LOOPBACK_CAPACITY_AND_ENDURANCE_PASS_DOCKER_PENDING'
+    expected_stages={'service_entry_abi':'SERVICE_ENTRY_ABI_NATIVE_PASS',
+                     'transport':'SCOPED_NATIVE_TRANSPORT_PASS',
+                     'actual_stream_writer':'NATIVE_DIFFERENTIAL_PASS',
+                     'actual_seh_service_entry':'SERVICE_ENTRY_NATIVE_BUILT_NOT_CERTIFIED',
+                     'actual_seh_unbound':'ACTUAL_SEH_UNBOUND_NATIVE_PASS',
+                     'actual_seh_unbound_endurance':'ACTUAL_SEH_UNBOUND_ENDURANCE_PASS',
+                     'actual_seh_bound':'ACTUAL_SEH_BOUND_DIFFERENTIAL_PASS'}
+    if (report.get('source_integrity')=='PASS' and report['stages'].get('actual_seh_closure_census',{}).get('rejected')==0
+        and cases.get('bound_endurance',{}).get('status')=='PASS'
+        and all(report['stages'].get(name,{}).get('status')==status for name,status in expected_stages.items())):
+        report['status']='B01_B02_SCOPED_NATIVE_PASS'
+        report['service_functional_equivalence']='SCOPED_LOOPBACK_REFERENCE_DIFFERENTIAL_PASS'
+        report['remaining_gates']['production_deployment']='B04_B05_DOCKER_AND_FULL_ACCEPTANCE_PENDING'
     save();print('B01_B02 '+report['status'],flush=True);print('REPORT '+str(folder/'report.json'),flush=True);return report
 
 
@@ -345,7 +394,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-root',type=Path,default=ROOT);p.add_argument('--bend',default='bend');p.add_argument('--wsl',action='store_true');p.add_argument('--source-only',action='store_true');p.add_argument('--timeout',type=int,default=600);a=p.parse_args(argv)
     if a.timeout<1:p.error('positive timeout required')
     folder=a.project_root/'runtime/reports/python3_to_bend2_b01_b02'/f'{time.time_ns()}-{uuid.uuid4().hex[:8]}'
-    run(a.project_root,folder,bend=a.bend,wsl=a.wsl,timeout=a.timeout,source_only=a.source_only)
-    return 2
+    report=run(a.project_root,folder,bend=a.bend,wsl=a.wsl,timeout=a.timeout,source_only=a.source_only)
+    return 0 if report['status']=='B01_B02_SCOPED_NATIVE_PASS' else 2
 
 if __name__=='__main__':raise SystemExit(main())

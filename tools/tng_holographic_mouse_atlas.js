@@ -9,38 +9,54 @@
   const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
   const ell=(x,y,z,rx,ry,rz,a)=>geometry.push({x,y,z,rx,ry,rz,a});
   const sphere=(x,y,z,r,a)=>ell(x,y,z,r,r,r,a);
-  ell(0,-.23,-.12,.32,.39,.38,.64); ell(0,-.24,.12,.23,.30,.21,.91);
-  ell(0,.17,.15,.32,.30,.30,.79); ell(0,.08,.44,.21,.16,.24,.94);
-  ell(0,.11,.67,.072,.065,.055,.23); sphere(-.018,.135,.711,.021,.99);
+  // Quadruped in world space: +z is forward, +y is up. A low body,
+  // extended muzzle, ears and forward/lateral eyes read from above as well
+  // as in profile. The virtual camera elevates toward the north approach.
+  ell(0,.02,-.15,.32,.24,.49,.76);
+  ell(0,.035,.23,.255,.205,.32,.84);
+  ell(0,.12,.43,.225,.205,.27,.91);
+  ell(0,.045,.64,.145,.12,.205,.95);
+  ell(0,.06,.815,.065,.052,.048,.28);
+  sphere(-.016,.084,.845,.018,.99);
   for(const s of [-1,1]){
-    ell(s*.285,.445,.06,.18,.205,.075,.75); ell(s*.285,.445,.116,.125,.15,.032,.98);
-    ell(s*.185,.235,.367,.10,.115,.075,.98); ell(s*.185,.235,.426,.055,.071,.034,.04);
-    sphere(s*.185-.016,.264,.451,.022,1);
-    ell(s*.235,-.42,-.025,.16,.19,.19,.74); ell(s*.215,-.595,.13,.135,.075,.23,.88);
-    ell(s*.23,-.155,.22,.095,.175,.105,.84); ell(s*.20,-.29,.30,.09,.075,.095,.97);
+    ell(s*.205,.30,.32,.145,.175,.082,.78);
+    ell(s*.205,.32,.37,.103,.122,.041,.96);
+    ell(s*.182,.19,.56,.073,.081,.081,.22);
+    sphere(s*.218,.213,.592,.021,1);
+    ell(s*.226,-.10,-.31,.135,.15,.19,.76);
+    ell(s*.237,-.205,-.18,.105,.055,.15,.87);
+    ell(s*.184,-.10,.30,.077,.14,.105,.84);
+    ell(s*.19,-.205,.38,.077,.05,.125,.93);
     for(let w=-1;w<=1;w++) for(let i=0;i<=16;i++){
-      const t=i/16; sphere(s*(.135+.35*t),.065+w*.025+w*.095*t,.51-.09*t,.009,.85);
+      const t=i/16; sphere(s*(.095+.26*t),.07+w*.024+w*.055*t,.68-.11*t,.008,.85);
     }
   }
   for(let i=0;i<=64;i++){
-    const t=i/64; sphere(.52*Math.sin(t*Math.PI*.88),-.43+.43*t*t,-.38-.44*t+.15*Math.sin(t*Math.PI),.048-.033*t,.84);
+    const t=i/64; sphere(.22*Math.sin(t*Math.PI*1.35),-.055+.065*t,-.50-.55*t,.043-.03*t,.81);
   }
   function render(angle){
     const r=angle*Math.PI/180,c=Math.cos(r),s=Math.sin(r),scale=N*SCALE;
+    // Elevate from a three-quarter side view to a dorsal center view.
+    const pitch=(35+35*Math.cos(r))*Math.PI/180,cp=Math.cos(pitch),sp=Math.sin(pitch);
+    // Rows of orthonormal world-to-camera matrix: right, up, toward viewer.
+    const R=[[c,0,s],[sp*s,cp,-sp*c],[-cp*s,sp,cp*c]];
+    const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
     const im=new Float64Array(M),depth=new Float64Array(M);depth.fill(-Infinity);
     for(const g of geometry){
-      const px=c*g.x+s*g.z,pz=-s*g.x+c*g.z;
-      const rx=g.rx**2,ry=g.ry**2,rz=g.rz**2;
-      const extent=Math.sqrt(c*c*rx+s*s*rz),A=s*s/rx+c*c/rz;
-      for(let y=clamp(Math.floor(N/2-(g.y+g.ry)*scale),0,N-1);y<=clamp(Math.ceil(N/2-(g.y-g.ry)*scale),0,N-1);y++){
-        const v=(N/2-y)/scale-g.y;
-        for(let x=clamp(Math.floor(N/2+(px-extent)*scale),0,N-1);x<=clamp(Math.ceil(N/2+(px+extent)*scale),0,N-1);x++){
-          const u=(x-N/2)/scale-px,B=u*s*c*(1/rz-1/rx),C=u*u*(c*c/rx+s*s/rz)+v*v/ry-1;
+      const pos=[g.x,g.y,g.z],p=R.map(v=>dot(v,pos));
+      const radii=[g.rx,g.ry,g.rz],sq=radii.map(v=>v*v),inv=sq.map(v=>1/v);
+      const Q=R.map(a=>R.map(b=>a.reduce((sum,v,k)=>sum+v*b[k]*inv[k],0)));
+      const ext=R.map(a=>Math.sqrt(a.reduce((sum,v,k)=>sum+v*v*sq[k],0)));
+      for(let y=clamp(Math.floor(N/2-(p[1]+ext[1])*scale),0,N-1);y<=clamp(Math.ceil(N/2-(p[1]-ext[1])*scale),0,N-1);y++){
+        const v=(N/2-y)/scale-p[1];
+        for(let x=clamp(Math.floor(N/2+(p[0]-ext[0])*scale),0,N-1);x<=clamp(Math.ceil(N/2+(p[0]+ext[0])*scale),0,N-1);x++){
+          const u=(x-N/2)/scale-p[0],A=Q[2][2],B=Q[0][2]*u+Q[1][2]*v;
+          const C=Q[0][0]*u*u+2*Q[0][1]*u*v+Q[1][1]*v*v-1;
           const disc=B*B-A*C;if(disc<0)continue;
-          const d=(-B+Math.sqrt(disc))/A,p=y*N+x;if(pz+d<=depth[p])continue;depth[p]=pz+d;
-          const nx=(c*u-s*d)/rx,ny=v/ry,nz=(s*u+c*d)/rz,l=Math.hypot(nx,ny,nz);
-          const X=(c*nx+s*nz)/l,Y=ny/l,Z=(-s*nx+c*nz)/l;
-          im[p]=clamp(g.a*(.36+.64*Math.max(0,-.35*X+.50*Y+.79*Z))+.19*(1-Math.max(0,Z))**2,0,1);
+          const d=(-B+Math.sqrt(disc))/A,k=y*N+x;if(p[2]+d<=depth[k])continue;depth[k]=p[2]+d;
+          const normal=Q.map(row=>dot(row,[u,v,d])),l=Math.hypot(...normal);
+          const [X,Y,Z]=normal.map(v=>v/l);
+          im[k]=clamp(g.a*(.36+.64*Math.max(0,-.35*X+.50*Y+.79*Z))+.19*(1-Math.max(0,Z))**2,0,1);
         }
       }
     }

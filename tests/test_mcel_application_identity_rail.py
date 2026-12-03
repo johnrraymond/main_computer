@@ -12,13 +12,12 @@ from main_computer.mcel_calculator_expanded_host import render_expanded_page
 from main_computer.mcel_semantic_generated_host import render_generated_page, render_p3_generated_page
 from main_computer.mcel_semantic_other_apps_host import render_semantic_page
 from main_computer.mcel_slh_application import render_slh_page
-from main_computer.mcel_slh_network_host import render_network_slh_page
 from tools.mcel_phase2b_browser import launch_semantic_browser
 from tools.mcel_viewport_composition_oracle import DOM_OBSERVATION, assess
 
 HOSTS = {
     "slh-local": render_slh_page,
-    "slh-network": render_network_slh_page,
+    "slh-network": lambda: render_slh_page("network"),
     "file-manager": lambda: render_semantic_page("file-manager"),
     "task-manager": lambda: render_semantic_page("task-manager"),
     "code-editor": lambda: render_semantic_page("code-editor"),

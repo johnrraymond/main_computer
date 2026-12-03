@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from main_computer.mcel_calculator_host_bound_profile import LEGACY_PROOF_RETIRED
 from main_computer.mcel_calculator_host_bound_profile import (
     APP_ID,
     DEFAULT_DSL_SOURCE,
@@ -40,11 +41,7 @@ def run_calculator_generated_adapter_parity(
 ) -> CalculatorParityResult:
     """Prove the generated Calculator adapter is the live semantic authority."""
 
-    return run_host_bound_generated_adapter_parity(
-        CALCULATOR_RUNTIME_PARITY_PROFILE,
-        repo_root=repo_root,
-        operation_prefix=operation_prefix,
-    )
+    raise CalculatorParityError(LEGACY_PROOF_RETIRED)
 
 
 def run_calculator_browser_parity_probe(
@@ -54,9 +51,4 @@ def run_calculator_browser_parity_probe(
 ) -> Mapping[str, Any]:
     """Profile hook compatible with the generic app authoring probe signature."""
 
-    return run_host_bound_browser_parity_probe(
-        CALCULATOR_RUNTIME_PARITY_PROFILE,
-        repo=repo,
-        headed=headed,
-        operation_prefix=operation_prefix,
-    )
+    raise CalculatorParityError(LEGACY_PROOF_RETIRED)

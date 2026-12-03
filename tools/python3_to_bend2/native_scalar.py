@@ -36,7 +36,12 @@ def assets(code):
     if 'def Service.raw(' in code:
         template=template.replace('/* PY3_SERVICE_OBJECTS */',(ROOT/'service_objects.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_websocket.h"',(ROOT/'service_websocket.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_http.h"',(ROOT/'service_http.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_datetime.h"',(ROOT/'service_datetime.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_decimal_object.h"',(ROOT/'service_decimal_object.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_sort.h"',(ROOT/'service_sort.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_integer_bits_random.h"',(ROOT/'service_integer_bits_random.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_url.h"',(ROOT/'service_url.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_foundationdb.h"',(ROOT/'service_foundationdb.h').read_text(encoding='utf8'))
         template=template.replace('#include "native_crypto.c"',(ROOT/'native_crypto.c').read_text(encoding='utf8'))
     else:

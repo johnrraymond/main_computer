@@ -85,7 +85,7 @@ root.addEventListener('mcel:parity-operation',event=>{
 });
 window.__mcelWorkbench=Object.freeze({app,appId:'onlyoffice'});
 document.body.dataset.mcelOnlyofficeReady='true';
-window.addEventListener('pagehide',()=>{workspace.programs.invalidate();if(!port.isClosed())app.unmount();},{once:true});
+app.onDispose(()=>{workspace.programs.invalidate();});
 (async()=>{await app.execute('intent:refresh-workbooks');await app.execute('intent:refresh-server-status');
 const params=new URL(location.href).searchParams, fileRoot=params.get('file_root'),filePath=params.get('file_path');
 if(fileRoot&&filePath){

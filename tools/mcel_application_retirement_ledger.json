@@ -7,14 +7,14 @@
     "document",
     "file-explorer",
     "onlyoffice",
+    "slh",
     "task-manager",
     "terminal",
     "wallet",
     "worker"
   ],
   "deferred": [
-    "email",
-    "slh"
+    "email"
   ],
   "retired": [
     {
@@ -1461,6 +1461,230 @@
       "originalBytes": 17657,
       "originalSizeSource": "Reconstructed source; normalized checksum matched local MCA14B/MCA14D report",
       "relocatedTo": "tools/historical_mcel_code_editor_reconciliation.py"
+    },
+    {
+      "path": "mcel_apps/slh/contracts/acceptance.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "f8b3bcc32df4d56742caaf4bf047ed6dad68aa680f4eced08f6681b9bfd412ab"
+      ],
+      "originalBytes": 195,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/contracts/adapter.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "f8b3bcc32df4d56742caaf4bf047ed6dad68aa680f4eced08f6681b9bfd412ab"
+      ],
+      "originalBytes": 195,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/contracts/domain.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "f8b3bcc32df4d56742caaf4bf047ed6dad68aa680f4eced08f6681b9bfd412ab"
+      ],
+      "originalBytes": 195,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/contracts/intents.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "f8b3bcc32df4d56742caaf4bf047ed6dad68aa680f4eced08f6681b9bfd412ab"
+      ],
+      "originalBytes": 195,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/contracts/layout.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "f8b3bcc32df4d56742caaf4bf047ed6dad68aa680f4eced08f6681b9bfd412ab"
+      ],
+      "originalBytes": 195,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/contracts/observation.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "f8b3bcc32df4d56742caaf4bf047ed6dad68aa680f4eced08f6681b9bfd412ab"
+      ],
+      "originalBytes": 195,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/contracts/surface.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "f8b3bcc32df4d56742caaf4bf047ed6dad68aa680f4eced08f6681b9bfd412ab"
+      ],
+      "originalBytes": 195,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/src/app.css",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "013a6b466f25e7c3fe470c7b2d8bd802c93f81c837f4d47d777392834dfce0f7"
+      ],
+      "originalBytes": 82,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/src/app.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "d0349571082773e85b99ec74658675adbef370d224652c3758e3915bb6f03805"
+      ],
+      "originalBytes": 87,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/src/index.html",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "acb6536d6acc6727d845c7be2b4b8aa4d251e6c71056f073aa3cec84193d08ce"
+      ],
+      "originalBytes": 268,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "mcel_apps/slh/network/application.js",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "d18158200c900a5686b453ee17f2bdc77c32b7124dda3f272ad0d53fedeb479f"
+      ],
+      "originalBytes": 1900,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "main_computer/mcel_slh_network_host.py",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "d97c34bee4f8026b781ba5e2e3c0f9dd7333421ea0e7ef8227d6a82dda82776a"
+      ],
+      "originalBytes": 2285,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "tools/mcel_slh_target_tabs_patch_builder.py",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "7b7f026fe7a4132b5533b064cafdf3fbe5da272d0129c4d8c7417bd805294615"
+      ],
+      "originalBytes": 5754,
+      "originalSizeSource": "main_computer_test-20261202-111024.zip"
+    },
+    {
+      "path": "tests/test_mcel_slh_target_tabs_patch_builder.py",
+      "appId": "slh",
+      "retirementSources": [
+        {
+          "bundle": "MCA11C-slh-physical-purge.zip",
+          "script": "MCA11C-purge-slh.py",
+          "method": "explicit operator Remove-Item commands"
+        }
+      ],
+      "originalSha256": [
+        "07a20966be948183cfd6e2d9b6c69b100a355e1202df840f5d6589f6963146a0"
+      ],
+      "originalBytes": 816,
+      "originalSizeSource": "MCA11B-slh-source-only-consolidation.zip"
     }
   ]
 }

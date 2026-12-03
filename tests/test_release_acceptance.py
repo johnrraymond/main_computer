@@ -45,10 +45,10 @@ def get(out,ident):
     gate,name=ident.split('/'); return out['gates'][gate]['subgates'][name]
 
 
-def test_all_fourteen_gates_and_no_auto_go(case):
+def test_all_fifteen_gates_and_no_auto_go(case):
     out=run(case,observations=({'R03A':{'path':'history','sha256':'b'*64}},[]))
-    assert out['p0_total']==14 and out['p0_passed']==0 and out['status']=='NO_GO'
-    assert set(k for k in out['gates'] if k.startswith('P0-'))=={f'P0-{i:02}' for i in range(1,15)}
+    assert out['p0_total']==15 and out['p0_passed']==0 and out['status']=='NO_GO'
+    assert set(k for k in out['gates'] if k.startswith('P0-'))=={f'P0-{i:02}' for i in range(1,16)}
     assert get(out,'P0-03/testnet-paid')['reason']=='HISTORICAL_ONLY_CANDIDATE_BINDING_REQUIRED'
     assert get(out,'P0-03/testnet-settlement')['status']=='NOT_RUN'
 
@@ -171,22 +171,31 @@ def test_discover_worker_economic_cycle_without_running_work(tmp_path,monkeypatc
 
 def test_browser_review_requires_fresh_matching_evidence(case):
     from test_worker_consolidated_acceptance import browser
+    from test_mcel_worker_live_functional_acceptance import campaign_fixture
     from tools import mcel_worker_live_functional_acceptance as live
     root,_,_=case
     detail=browser(root)
     summary=detail.parent/'report.json'
+    body=campaign_fixture()
+    body['verifiedAt']=(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()
+    put(root,detail.relative_to(root),body)
     def refs():
         return [{'path':p.relative_to(root).as_posix(),'sha256':r.sha(p)} for p in (summary,detail)]
-    ident='P0-10/work-cycle'
+    def observe():
+        return ({k:refs()[0] for k in ('browser-work-cycle','fa05-wallet-msk','fa05-offer-registration')},[])
+    ident='P0-15/work-cycle'
     record(case,ident,evidence=refs())
-    assert get(run(case),ident)['reason']=='BROWSER_EVIDENCE_STALE_OR_INVALID'
+    assert get(run(case,observations=observe()),ident)['reason']=='BROWSER_EVIDENCE_STALE_OR_INVALID'
     body=r.obj(detail); body['verifiedAt']=datetime.now(timezone.utc).isoformat(); put(root,detail.relative_to(root),body)
     body=r.obj(summary); body['source_fingerprint']='0'*64; put(root,summary.relative_to(root),body)
     record(case,ident,evidence=refs())
-    assert get(run(case),ident)['reason']=='BROWSER_EVIDENCE_STALE_OR_INVALID'
+    assert get(run(case,observations=observe()),ident)['reason']=='BROWSER_EVIDENCE_STALE_OR_INVALID'
     body['source_fingerprint']=live.fingerprint(); put(root,summary.relative_to(root),body)
     record(case,ident,evidence=refs())
-    assert get(run(case),ident)['status']=='PASS'
+    assert get(run(case,observations=observe()),ident)['status']=='PASS'
+    body=r.obj(detail); body['proofs']['revokedMskRefused']=False; put(root,detail.relative_to(root),body)
+    record(case,ident,evidence=refs())
+    assert get(run(case,observations=observe()),ident)['reason']=='FA05_CAMPAIGN_POSTCONDITIONS_UNVERIFIED'
 
 
 def test_review_template_prefills_real_history_but_never_certifies(case):
@@ -210,7 +219,7 @@ def test_functional_inventory_reuses_complete_scoped_proofs_without_candidate(ca
     monkeypatch.setattr(r,'source_identity',forbidden)
     found={k:{'path':'runtime/reports/example.json','sha256':'a'*64} for k in ('R03A','R03B','R03C','R04','R05','dual','passthrough','resident','restart','approval','chain-mainnet','chain-testnet')}
     out=r.evaluate_functional(case[0],observations=(found,[]))
-    assert out['p0_total']==14 and out['subgates_total']==36
+    assert out['p0_total']==15 and out['subgates_total']==40
     assert 'PACKAGE' not in out['gates'] and 'CRITICAL' not in out['gates']
     assert 'candidate' not in out and 'approval' not in out
     for ident in ('P0-02/routing','P0-03/mainnet-canary','P0-09/dual-employment','P0-12/ownership','P0-13/resident','P0-14/resident-earning'):
@@ -233,7 +242,7 @@ def test_functional_inventory_requires_complete_composite_proof(case):
 
 def test_functional_stale_browser_is_not_current_pass(case):
     out=r.evaluate_functional(case[0],observations=({'R03B':{'matches_current_browser_fingerprint':False}},[{'key':'browser-work-cycle','reason':'BROWSER_EVIDENCE_STALE_OR_INVALID'}]))
-    row=get(out,'P0-10/work-cycle')
+    row=get(out,'P0-15/work-cycle')
     assert row['status']=='BLOCKED' and row['reason']=='SCOPED_REPORT_NOT_VERIFIED'
     assert row['evidence_keys']==['R03B']
     assert 'candidate' not in out

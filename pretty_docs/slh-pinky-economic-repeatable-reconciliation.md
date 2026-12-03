@@ -1,5 +1,7 @@
 # SLH Pinky Promise — repeatable emulated economic acceptance
 
+> **Historical phase/laboratory scope:** Pricing, fixture amounts, signer/configuration prerequisites and acceptance status below describe the original test scope, not current production policy or a required production recipient identity. See the [current governing Pinky Promise specification](slh-pinky-promise-economy.md) for V2, automatic protected signer authority and live release criteria. Do not reinterpret historical results as live settlement.
+
 Command (requires the established, isolated three-Hub smoke topology and a running FoundationDB cluster):
 
 ```powershell

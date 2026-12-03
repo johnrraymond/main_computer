@@ -48,7 +48,7 @@
     const target = new URL(app.route, location.origin === "null" ? "http://127.0.0.1" : location.origin);
     // Deep links (task-manager tabs, website-builder sites) stay in the native
     // child when the parent is initially opened at that exact canonical path.
-    if (useLocation && routeFaithful && !routePreview &&
+    if (useLocation && routeFaithful && (!routePreview || app.id in viewRoutes) &&
         (location.pathname === app.route || location.pathname.startsWith(app.route + "/"))) {
       target.pathname = location.pathname;
       if (app.id === "browser") {
@@ -62,6 +62,10 @@
             target.searchParams.append(key, value);
         }
       }
+    }
+    if (useLocation && !routeFaithful) {
+      const view = new URLSearchParams(location.search).get("mcel-view");
+      if (validViewPath(app.id, view)) target.pathname = view;
     }
     if (task) target.searchParams.set("mcel-task", task);
     target.searchParams.set(childOnlyKey, "1");
@@ -81,8 +85,39 @@
   const canonicalPromoted = document.body.dataset.mcelShellCanonicalPromoted === "true";
   const routeFaithful = routePreview || canonicalPromoted;
   const childOnlyKey = "mcel-shell-child";
+  const viewRoutes = catalog.viewRoutes || {};
   const buttons = new Map();
   let active = null;
+  let viewReceiver = null;
+  function validViewPath(id, path) {
+    return typeof path === "string" && Object.values(viewRoutes[id] || {}).includes(path);
+  }
+  function liveReceiver() {
+    if (!viewReceiver || viewReceiver.id !== active) return null;
+    try {
+      return frame.contentWindow === viewReceiver.child &&
+        frame.contentDocument === viewReceiver.document ? viewReceiver : null;
+    } catch (_) { return null; }
+  }
+  function registerViewNavigation(child, receive) {
+    const app = allowed.get(active);
+    if (!app || !viewRoutes[active] || typeof receive !== "function" ||
+        child !== frame.contentWindow || child.document !== frame.contentDocument) return null;
+    const registration = {id:active, child, document:child.document, receive};
+    viewReceiver = registration;
+    return () => { if (viewReceiver === registration) viewReceiver = null; };
+  }
+  function navigateView(child, path) {
+    const receiver = liveReceiver();
+    if (!receiver || receiver.child !== child || !validViewPath(active, path)) return false;
+    const target = new URL(location.href);
+    if (routeFaithful) target.pathname = path;
+    else target.searchParams.set("mcel-view", path);
+    if (target.href !== location.href)
+      history.pushState({mcelShellApp: active}, "", target.pathname + target.search + target.hash);
+    receiver.receive(path);
+    return true;
+  }
   let firstHoverPending = false;
   let firstHoverTimer = null;
   function traceLauncher(kind, extra = {}) {
@@ -173,7 +208,24 @@
       task = taskAllowed(id, requested) ? requested : null;
     }
     const changed = active !== id;
+    // A registered native child owns view state, never browser history.
+    // Same-application Back/Forward (or selecting its launcher) synchronizes
+    // the existing instance instead of resetting the iframe source.
+    if (!changed && app.mount !== "overview" && task === null) {
+      const receiver = liveReceiver();
+      const path = push ? app.route : routeFaithful ? location.pathname :
+        (new URLSearchParams(location.search).get("mcel-view") || app.route);
+      if (receiver && (path === app.route || validViewPath(id, path))) {
+        if (push && location.pathname + location.search !== candidateHref(id, task))
+          history.pushState({mcelShellApp:id}, "", candidateHref(id, task));
+        receiver.receive(path);
+        if (push) closeLauncher(false);
+        else panel.dataset.open = "false";
+        return true;
+      }
+    }
     if (changed) {
+      viewReceiver = null;
       active = id;
       for (const [slug, link] of buttons) {
         if (slug === id) link.setAttribute("aria-current", "page");
@@ -296,6 +348,7 @@
   root.__mcelApplicationsShell = Object.freeze({
     appId: ir.application.appId, contract: "mcel.applications-shell.candidate.v1",
     layoutAuthority: "mcel.layout-tree.v1", select, getActive: () => active,
-    routePreview, canonicalPromoted, availableApplications: () => [...allowed.keys()],
+    routePreview, canonicalPromoted, registerViewNavigation, navigateView,
+    availableApplications: () => [...allowed.keys()],
   });
 })(window);

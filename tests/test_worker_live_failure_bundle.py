@@ -123,6 +123,10 @@ def test_cli_packages_existing_evidence_without_running_worker(tmp_path,capsys):
 
 def test_runner_automatically_packages_failed_attempt(tmp_path,monkeypatch,capsys):
     from tools import mcel_worker_live_functional_acceptance as live
+    from tools import fa12_harness_preflight as preflight
+    from tools.fa12_supervisor import Attempt
+    monkeypatch.setattr(preflight,'preflight_valid',lambda root:True)
+    monkeypatch.setattr(live,'Attempt',lambda root,gate:Attempt(tmp_path/'fa12',gate))
     class Response:
         status=200
         def body(self): return b'<html data-mcel-shell-canonical-promoted="true"></html>'

@@ -236,12 +236,9 @@ APPLICATION_ROUTE_ALIASES = {
     "web-test-bed": "mcel-lab",
 }
 APPLICATION_ROUTE_DEFAULT = "desktop"
-APPLICATION_TASK_MANAGER_TABS = {
-    "server-processes",
-    "all-processes",
-    "connections",
-    "hardware",
-}
+from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
+
+APPLICATION_TASK_MANAGER_TABS = frozenset(TASK_MANAGER_VIEW_TABS)
 APPLICATION_WEBSITE_BUILDER_ROUTE = "website-builder"
 APPLICATION_WEBSITE_BUILDER_SITE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 

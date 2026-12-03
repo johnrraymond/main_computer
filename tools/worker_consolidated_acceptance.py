@@ -356,11 +356,24 @@ def run(args, *, root=ROOT):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--native-core',action='store_true',help='FA11: reuse native financial evidence and run missing isolated marketplace guards only; no browser or spend')
     p.add_argument('--run-missing',action='store_true',help='Execute only missing acceptance lanes, with separate effect authorizations')
     p.add_argument('--authorize-testnet-work',action='store_true',help='Permit missing managed and browser work, their existing bounded funding and cleanup')
     p.add_argument('--authorize-mainnet-work',action='store_true',help='Permit one 0.05-credit job per missing resident/cross-Hub lane, including temporary resident marketplace activation')
     p.add_argument('--authorize-mainnet-settlement',action='store_true',help='Permit settlement of the exact selected resident/cross-Hub claims using existing R05 recovery')
     args=p.parse_args(argv)
+    if args.native_core:
+        if args.run_missing or any((args.authorize_testnet_work,args.authorize_mainnet_work,args.authorize_mainnet_settlement)):
+            p.error('--native-core is strictly nonspending and cannot be combined with live execution flags')
+        from tools import fa10b_native_worker, fa11_native_requester, fa06_fa08_acceptance as campaign, release_acceptance
+        ok=fa10b_native_worker.run()
+        ok=fa11_native_requester.run() and ok
+        ok=campaign.run_isolated('requester') and ok
+        report=release_acceptance.evaluate_functional(ROOT)
+        for gate in ('P0-10','P0-11'):
+            print('FA11',gate,report['gates'][gate]['status'],flush=True)
+        print('FA11 core',f"{report['core_p0_passed']}/{report['core_p0_total']}",'no public mutations',flush=True)
+        return 0 if ok and all(report['gates'][g]['status']=='PASS' for g in ('P0-10','P0-11')) else 2
     if not args.run_missing and any((args.authorize_testnet_work,args.authorize_mainnet_work,args.authorize_mainnet_settlement)):
         p.error('effect authorizations require --run-missing')
     try: report=run(args)

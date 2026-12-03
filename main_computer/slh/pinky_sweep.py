@@ -7,8 +7,6 @@ sign spending instructions. Missing setup means no transfer, not no debt.
 """
 from __future__ import annotations
 
-import os
-import re
 import sqlite3
 import threading
 import time
@@ -23,7 +21,7 @@ from .pinky_promise import ASSESSMENT_WEI
 
 from .organization_signer import SIGNER_ENV, load_legacy_signer, resolve_organization_signer
 
-RESERVE_ENV = 'MAIN_COMPUTER_RESERVE_WALLET_ADDRESS'
+from main_computer.pinky_reserve_identity import RESERVE_ENV, reserve_for_binding
 INTERVAL_SECONDS = 300
 
 
@@ -98,10 +96,11 @@ class PinkySweep:
             if self._stop.wait(self.interval):
                 break
 
-    def _authority(self):
-        reserve=os.environ.get(RESERVE_ENV,'').strip().lower()
-        if not re.fullmatch(r'0x[0-9a-f]{40}',reserve) or reserve=='0x'+'0'*40:
-            raise SLHError('PINKY_SWEEP_CONFIGURATION_REQUIRED',409)
+    def _authority(self, binding):
+        try:
+            reserve=reserve_for_binding(binding)
+        except (OSError, ValueError, KeyError) as exc:
+            raise SLHError('PINKY_RESERVE_IDENTITY_UNAVAILABLE',503) from exc
         signer,secret=self.signer_loader()
         if signer==reserve:
             raise SLHError('PINKY_SWEEP_RECIPIENT_CONFLICT',409)
@@ -137,12 +136,12 @@ class PinkySweep:
 
     def sweep(self):
         with self._lock:
-            reserve, signer,secret=self._authority()
             # Hub is authoritative; no local snapshot grants spending rights.
             current=self.wallet.reconcile()
             if current['state']!='CURRENT' or not current['binding'] or not current['balance']:
                 raise SLHError('PINKY_WALLET_NOT_CURRENT',503)
             binding=current['binding']
+            reserve, signer,secret=self._authority(binding)
             if binding['wallet_address']!=signer:
                 raise SLHError('PINKY_SIGNER_WALLET_MISMATCH',409)
             available=int(current['balance']['available_credit_wei'])

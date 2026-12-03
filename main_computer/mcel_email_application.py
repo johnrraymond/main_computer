@@ -67,7 +67,7 @@ def render_email_page(repo=ROOT):
    trace('ui.projected',{...target,operation:name,...observe()},id);
    requestAnimationFrame(()=>requestAnimationFrame(()=>{if(stamp()===id&&app.readState('state:selected-account')===account&&app.readState('state:selected-folder')===folder&&port.profileProjection()===projectionId)trace('ui.frame',{...target,operation:name,...observe()},id);}));
   }
-  const execute=async(name,args)=>{const id=stamp();if(profile)trace('mcel.dispatch',{operation:name},id);const receipt=await app.execute('intent:'+name,args);if(profile){trace('mcel.settled',{operation:name,disposition:receipt.disposition},id);if(['load-mailbox','refresh','view','page'].includes(name))projected(id,name);}if(receipt.disposition==='superseded'||receipt.reason==='Mail read superseded')throw new SupersededRead();if(!['completed','selected'].includes(receipt.disposition))throw Error(receipt.reason||receipt.disposition);return receipt;};
+  const execute=async(name,args)=>{const id=stamp();if(profile)trace('mcel.dispatch',{operation:name},id);const receipt=await app.execute('intent:'+name,name==='view'?{choice:args.mode}:args);if(profile){trace('mcel.settled',{operation:name,disposition:receipt.disposition},id);if(['load-mailbox','refresh','view','page'].includes(name))projected(id,name);}if(receipt.disposition==='superseded'||receipt.reason==='Mail read superseded')throw new SupersededRead();if(!['completed','selected'].includes(receipt.disposition))throw Error(receipt.reason||receipt.disposition);return receipt;};
   function enqueue(task,version=null){const id=stamp();if(profile)trace("queue.enter",{},id);queue=queue.then(async()=>{if(disposed||version!==null&&version!==selectionVersion)return;if(profile)trace("queue.begin",{},id);handling=true;try{await task();}catch(error){if((version===null||version===selectionVersion)&&!(error instanceof SupersededRead))say('Email: '+String(error.message||error));}finally{handling=false;}});return queue;}
   let managedOrigin=null;
   const selectedAccount=()=>app.readState('state:selected-account');
@@ -171,8 +171,12 @@ def render_email_page(repo=ROOT):
    if(d.disposition!=='completed'){if(['failed','refused-before-attempt','refused'].includes(d.disposition))say('Email operation unavailable; see operation result');return;}
    if(['reconnect','enroll','enroll-other','create-atomic','rfc-managed-enroll-initial','rfc-managed-create','rfc-managed-reset','rfc-managed-enroll-pending'].includes(name))void enqueue(()=>connect(version),version);
    if(!handling&&['list','next','previous','refresh'].includes(name))void enqueue(async()=>{await execute('page');ready();},version);
-   if(['compose','reply'].includes(name)){clearAttachments();void enqueue(()=>execute('prepare-draft'),version);}
-   if(name==='back')clearAttachments();
+   if(['compose','reply','back'].includes(name)){
+    // The admitted capability sets draft mode; local selection owns visibility.
+    const target=app.readState('state:mail-view-transition');
+    if(target!==(name==='back'?'mail':'compose'))return;
+    clearAttachments();void enqueue(async()=>{await execute('view',{mode:target});if(name!=='back'&&version===selectionVersion)await execute('prepare-draft');},version);
+   }
    if(['move-message','trash-message','restore-message','permanent-delete'].includes(name)){
     void enqueue(async()=>{await execute('view',{mode:'mail'});await execute('refresh');if(version===selectionVersion){await execute('page');ready();}},version);
    }
@@ -202,7 +206,7 @@ def render_email_page(repo=ROOT):
    if(port.inventoryPollDue()&&(!port.mailPollDue()||inventoryTurn)){inventoryTurn=false;poll();}
    else if(port.mailPollDue()){if(profile)trace('poll.dispatch');inventoryTurn=true;void enqueue(async()=>{await execute('refresh');if(version===selectionVersion){await execute('page');ready();}},version);}
   },1000);
-  window.addEventListener('pagehide',()=>{disposed=true;port.cancelRead();clearInterval(timer);clearInterval(progressTimer);managed.dispose();app.unmount();},{once:true});
+  app.onDispose(()=>{disposed=true;port.cancelRead();clearInterval(timer);clearInterval(progressTimer);managed.dispose();});
  }catch(error){notice.textContent='MCEL Email unavailable: '+String(error.message||error);}
 })();</script></body></html>'''
     return attach_inert_presentation(page, repo, 'email', 'mcel-workbench', promoted=True)

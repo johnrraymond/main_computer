@@ -456,7 +456,7 @@ if(identityNotebookElement && typeof IntersectionObserver==="function"){{
     if(identityNotebookVisible)requestVisibleIdentityRecords(!wasVisible);
   }});
   observer.observe(identityNotebookElement);
-  window.addEventListener("pagehide",()=>observer.disconnect(),{{once:true}});
+  app.onDispose(()=>observer.disconnect());
 }}else if(identityNotebookElement){{
   const checkVisible=()=>{{
     const wasVisible=identityNotebookVisible;
@@ -466,6 +466,7 @@ if(identityNotebookElement && typeof IntersectionObserver==="function"){{
   }};
   window.addEventListener("scroll",checkVisible,{{passive:true}});
   window.addEventListener("resize",checkVisible);
+  app.onDispose(()=>{{window.removeEventListener("scroll",checkVisible);window.removeEventListener("resize",checkVisible);}});
   checkVisible();
 }}
 const observeSlhDiagnostics=()=>{{
@@ -748,7 +749,7 @@ const refreshIdentities=()=>{{
 // Page exit is not an operator deselection. Failed discovery must not erase
 // the previously remembered signer or create a no-selection preference.
 let leaving=false;
-window.addEventListener("pagehide",()=>{{
+app.onDispose(()=>{{
   leaving=true;
   const selected=app.readState("state:selected-local-identity");
   const verified=diagnosticState.identityDirectory==="AVAILABLE" &&
@@ -938,12 +939,13 @@ const observeOnReturn=()=>{{
 }};
 window.addEventListener("focus",observeOnReturn);
 window.addEventListener("online",observeOnReturn);
-window.addEventListener("visibilitychange",()=>{{
+const observeVisibilityReturn=()=>{{
   if(document.visibilityState==="visible" &&
      identityNotebookAttemptState==="retryable-failure")
     scheduleIdentityNotebookRetry();
-}});
-window.addEventListener("pagehide",cancelIdentityNotebookRetry,{{once:true}});
+}};
+window.addEventListener("visibilitychange",observeVisibilityReturn);
+app.onDispose(()=>{{window.removeEventListener("online",observeOnReturn);window.removeEventListener("visibilitychange",observeVisibilityReturn);cancelIdentityNotebookRetry();}});
 const healthPoll=selectedTarget==="local"?window.setInterval(()=>{{
   if(!leaving && document.visibilityState!=="hidden"){{
     if(diagnosticState.lifecycleRefresh!=="pending")
@@ -951,7 +953,7 @@ const healthPoll=selectedTarget==="local"?window.setInterval(()=>{{
     void refreshSehObservations();
   }}
 }},15000):null;
-window.addEventListener("pagehide",()=>{{if(healthPoll!==null)window.clearInterval(healthPoll);}});
+app.onDispose(()=>{{if(healthPoll!==null)window.clearInterval(healthPoll);}});
 // Initial identity observation first, without delaying lifecycle hydration
 // behind its *retries*. SEH inspection remains independent of signer status.
 void refreshIdentities().then(identitiesAvailable=>{{

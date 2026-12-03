@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from main_computer.mcel_calculator_host_bound_profile import LEGACY_PROOF_RETIRED
 from main_computer.mcel_calculator_host_bound_profile import (
     DEFAULT_CANDIDATE_ROOT,
     DEFAULT_DSL_SOURCE,
@@ -35,11 +36,4 @@ def project_calculator_candidate(
 ) -> CalculatorCandidateProjectionReport:
     """Compile and project Calculator without copying its live HTML/runtime."""
 
-    return project_host_bound_candidate(
-        _CALCULATOR_HOST_BOUND_PROFILE,
-        dsl_source_path=dsl_source_path,
-        fixture_ir_path=fixture_ir_path,
-        live_package_root=live_package_root,
-        candidate_root=candidate_root,
-        write_candidate=write_candidate,
-    )
+    raise RuntimeError(LEGACY_PROOF_RETIRED)
