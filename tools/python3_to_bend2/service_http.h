@@ -18,6 +18,10 @@ struct SOHTTP {
     size_t remaining, response_length, response_sent, out_count,out_cap,out_off;
     unsigned char *out;
     int read_active,write_active;
+    int deferred_admission,raw_read_active,raw_send_active;
+    long long raw_read_due,raw_send_due;
+    size_t raw_send_off;
+    SORef raw_send_ref;
     unsigned status,upgrade_header,upgrade_connection,upgrade_accept;
     int close,request10,response_started,response_ended,response_close,has_length,body_allowed,expect,interim_sent;
 };
@@ -101,6 +105,39 @@ static inline int so_http_websocket_admit(SOWire *w){
     for(size_t i=0;i<SO_MAX_OBJECTS;i++){SOWire *other=so_ws_wire(so_values[i]);if(other&&other->fd>=0&&!other->listener&&other->http&&other->http->owner==h->owner&&other->http->websocket){websockets++;unauthenticated+=!other->http->authenticated;}}
     if(websockets>=256||unauthenticated>=16)return 0;h->websocket=1;h->auth_due=so_ws_clock()+8000;return 1;
 }
+/* Successful queue insertion and ownership handoff share the arena lock.
+ * Only the original linked socket wrapper can be handed off. The queue
+ * and worker continuation retain it through existing GC edges. */
+static inline void so_http_queue_handoff(SORef wrapper){
+    SOValue *v=so_get(wrapper);if(!v||v->kind!=PY3_SOBJ_OBJECT)return;
+    SOValue *wire=so_get(so_named(v,"wire"));SOWire *w=so_ws_wire(wire);
+    if(w&&!w->listener&&w->http&&w->http->linked&&so_named(wire,"__so_http_socket")==wrapper&&w->fd>=0&&!w->task_active&&!w->http->phase)w->http->deferred_admission=1;
+}
+static inline SORef so_http_raw_recv(SOWire *w,SORef size,int *pending){
+    SOHTTP *h=w->http;long long count;if(!so_http_integer(size,0,65536,&count))return so_err("ValueError","raw recv size outside reviewed bound");
+    if(w->fd<0)return so_err("OSError","socket closed");if(!count)return so_bytes_new("",0);
+    if(h->phase||!h->linked||!h->deferred_admission)return so_err("RuntimeError","raw recv requires deferred admission ownership");
+    long long now=so_ws_clock();if(!h->raw_read_active){h->raw_read_active=1;h->raw_read_due=h->timeout_ms<0?-1:now+h->timeout_ms;}
+    unsigned char buf[65536];ssize_t k=recv(w->fd,buf,(size_t)count,MSG_DONTWAIT);
+    if(k>=0){h->raw_read_active=0;return so_bytes_new(buf,(size_t)k);}
+    int e=errno;if(e==EINTR){h->raw_read_active=0;return so_err("InterruptedError","recv interrupted");}
+    if(e!=EAGAIN&&e!=EWOULDBLOCK){h->raw_read_active=0;return so_err("OSError","recv failed");}
+    if(!h->timeout_ms){h->raw_read_active=0;return so_err("BlockingIOError","recv would block");}
+    if(h->raw_read_due>=0&&now>=h->raw_read_due){h->raw_read_active=0;return so_err("TimeoutError","recv timed out");}
+    *pending=1;return 0;
+}
+static inline SORef so_http_raw_sendall(SOWire *w,SOValue *data,int *pending){
+    SOHTTP *h=w->http;if(w->fd<0)return so_err("OSError","socket closed");
+    if(!h->linked||h->phase||!h->deferred_admission)return so_err("RuntimeError","raw send requires deferred admission ownership");
+    if(!data||data->kind!=PY3_SOBJ_BYTES||data->num>65536)return so_err("TypeError","raw send requires bounded immutable bytes");
+    long long now=so_ws_clock();if(!h->raw_send_active){h->raw_send_active=1;h->raw_send_off=0;h->raw_send_ref=data->identity;h->raw_send_due=h->timeout_ms<0?-1:now+h->timeout_ms;}
+    if(h->raw_send_ref!=data->identity)return so_err("RuntimeError","concurrent sendall not admitted");
+    int rc=so_http_send(w,data->text,(size_t)data->num,&h->raw_send_off);
+    if(rc==0&&h->timeout_ms&&(h->raw_send_due<0||now<h->raw_send_due)){*pending=1;return 0;}
+    h->raw_send_active=0;h->raw_send_off=0;h->raw_send_ref=0;
+    if(rc>0)return so_http_nil();if(rc<0)return so_err("OSError","sendall failed");
+    return !h->timeout_ms?so_err("BlockingIOError","sendall would block"):so_err("TimeoutError","sendall timed out");
+}
 static inline SORef so_http_dispatch(const char *cmd,SORef *a,size_t n,int *handled,int *pending){
     *handled=1;*pending=0;SOValue *x=n?so_get(a[0]):NULL,*y=n>1?so_get(a[1]):NULL,*z=n>2?so_get(a[2]):NULL;SOWire *w=so_ws_wire(x);SOHTTP *h=w?w->http:NULL;
     #define HTTP(s) (!strcmp(cmd,s))
@@ -124,9 +161,10 @@ static inline SORef so_http_dispatch(const char *cmd,SORef *a,size_t n,int *hand
     if(HTTP("http_socket_object")&&n==1&&h->linked){SORef r=so_named(x,"__so_http_socket");return r?r:so_err("RuntimeError","HTTP socket identity missing");}
     if(HTTP("http_socket_close")&&n==1&&h->linked){so_ws_close_fd(w);return so_http_nil();}
     if(HTTP("http_socket_shutdown")&&n==2&&h->linked){long long how;if(!so_http_integer(a[1],0,2,&how))return so_err("ValueError","invalid shutdown direction");if(w->fd<0||shutdown(w->fd,(int)how))return so_err("OSError","HTTP socket shutdown failed");return so_http_nil();}
-    /* An override that does not spawn must explicitly close the socket.
-       Deferred ownership by an arbitrary rejection queue is not admitted. */
-    if(HTTP("http_admission_finish")&&n==1&&h->linked){if(!w->task_active&&w->fd>=0){so_ws_close_fd(w);return so_err("RuntimeError","deferred HTTP admission ownership not linked");}return so_http_nil();}
+    /* An override must spawn, close, or complete a queue handoff. */
+    if(HTTP("http_admission_finish")&&n==1&&h->linked){if(!w->task_active&&w->fd>=0&&!h->deferred_admission){so_ws_close_fd(w);return so_err("RuntimeError","deferred HTTP admission ownership not linked");}return so_http_nil();}
+    if(HTTP("http_socket_recv_poll")&&n==2)return so_http_raw_recv(w,a[1],pending);
+    if(HTTP("http_socket_sendall_poll")&&n==2)return so_http_raw_sendall(w,y,pending);
     if(HTTP("http_timeout_get")&&n==1)return h->timeout_ms<0?so_http_nil():so_real_new(PY3_SOBJ_FLOAT,h->timeout_ms/1000.0,0);
     if(HTTP("http_timeout_set")&&n==2){double r,im;if(!y)return so_err("TypeError","invalid HTTP socket timeout");if(y->kind==PY3_SOBJ_NONE)h->timeout_ms=-1;else {if(!so_real_parts(y,&r,&im)||im||!isfinite(r)||r<0||r>86400)return so_err("ValueError","invalid HTTP socket timeout");h->timeout_ms=(long long)ceil(r*1000);}return so_http_nil();}
     if(HTTP("http_ws_authenticated")&&n==1){if(h->phase!=2||!h->websocket||so_ws_clock()>=h->auth_due){so_ws_close_fd(w);return so_err("ConnectionError","WebSocket authentication deadline");}h->authenticated=1;return so_http_nil();}

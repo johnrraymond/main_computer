@@ -86,6 +86,15 @@ def compile_semantic_app(name: str, repo: Path = ROOT) -> dict:
             raise CandidateHostError("Capability operation missing or mismatched")
     if len(effects) != sum(i.get("operationKind") == "capability" for i in intents.values()):
         raise CandidateHostError("Undeclared effects detected")
+    if name == "task-manager":
+        # Contract/IR drift is an authoring failure, not a second runtime map.
+        route_views = task_manager_navigation_routes()
+        view_intent = intents["intent:switch-view"]
+        view_state = next(s for s in ir["states"] if s["id"] == "state:view")
+        if (list(route_views) != view_intent["input"][0]["schema"]["enum"] or
+                list(route_views) != view_state["schema"]["enum"] or
+                view_state["initial"] != next(iter(route_views))):
+            raise CandidateHostError("Task Manager addressable view declaration mismatch")
     if name == "code-editor":
         # The Code Editor host owns its external-job policy. MCEL only
         # interprets the generic document-editor contract; it never matches
@@ -145,6 +154,8 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
         assets.extend(TERMINAL_SCRIPTS)
     if promoted and (repo / CONTROLLER_JS).is_file():
         assets.insert(assets.index("main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js"), str(CONTROLLER_JS))
+    if name == "task-manager":
+        assets.insert(0, "main_computer/web/applications/scripts/mcel-resource-navigation.js")
     scripts = "\n".join(script(x) for x in assets)
     initial_canvas = '<meta name="color-scheme" content="dark">' if name == "code-editor" else ""
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">{initial_canvas}<meta name="viewport" content="width=device-width,initial-scale=1">
@@ -159,14 +170,15 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
  try{{const ir=JSON.parse(document.getElementById("mcel-workbench-ir").textContent);
  const port=McelSemanticReadPorts.create({{appId:ir.application.appId}});
  const workspacePlan=JSON.parse(document.getElementById("mcel-workbench-plan").textContent);
+ const initialView={initial_view_payload};
  const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,presentation:"expert",workspacePlan,expectedAppId:{json.dumps(APPS[name][0])},
     terminalPort:window.McelTerminalPort?.create(),
     navigationContextLabel:"{context_label}",navigationRoutes:{navigation_routes_payload},
+    initialNavigationPath:{json.dumps(routes.get(initial_view) if promoted and initial_view else None)},
     signalSchedulerIntegration:{str(name == "task-manager" or (name == "code-editor" and promoted)).lower()},
     signalSchedulerStartEnabled:{str(promoted and ((name == "task-manager" and start_certified("task-manager")) or (name == "code-editor" and start_certified("code-editor")))).lower()}}});
  window.__mcelWorkbench=Object.freeze({{app,appId:ir.application.appId}});
- const initialView={initial_view_payload};
- if(initialView && initialView!=="server-processes") app.execute("intent:switch-view",{{choice:initialView}}).catch(e=>{{status.dataset.error="true";status.textContent="Initial view refused: "+String(e?.message||e);}});
+ if(!{str(promoted).lower()} && initialView && initialView!=="server-processes") app.execute("intent:switch-view",{{choice:initialView}}).catch(e=>{{status.dataset.error="true";status.textContent="Initial view refused: "+String(e?.message||e);}});
  status.textContent={json.dumps(ready_label)};
  }}catch(e){{status.dataset.error="true";status.textContent="Semantic candidate refused: "+String(e?.message||e);}}
  }})();</script></body></html>'''

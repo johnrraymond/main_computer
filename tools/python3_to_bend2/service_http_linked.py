@@ -73,12 +73,53 @@ class _Py3LinkedHandler:
         self.end_headers()
         self.close_connection = True
 '''
+# A source-shaped implementation of the stdlib 4xx/5xx error reply. The
+# response table is static data from the compiler-host stdlib, never a runtime
+# Python import. The wire enforces its ordinary status/header/body bounds.
+def error_reply_method():
+    from http import HTTPStatus
+    from http.server import DEFAULT_ERROR_MESSAGE
+    rows = {int(code): (code.phrase, code.description) for code in HTTPStatus if 400 <= int(code) <= 599}
+    # Preserve the exact ASCII HTML template and HTML escaping. Replacement
+    # text is not interpreted as a second format template.
+    template = DEFAULT_ERROR_MESSAGE.replace('%(code)d','{code}').replace('%(code)s','{code}').replace('%(message)s','{escaped_message}').replace('%(explain)s','{escaped_explain}')
+    src = f'''def send_error(self, code, message=None, explain=None):
+    if code < 400 or code > 599:
+        raise ValueError("HTTP error reply requires 4xx/5xx status")
+    shortmsg, longmsg = {rows!r}.get(code, ("???", "???"))
+    if message is None:
+        message = shortmsg
+    if explain is None:
+        explain = longmsg
+    self.send_response(code, message)
+    self.close_connection = True
+    self.send_header("Connection", "close")
+    escaped_message = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    escaped_explain = explain.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    body = f{template!r}.encode("utf-8")
+    self.send_header("Content-Type", "text/html;charset=utf-8")
+    self.send_header("Content-Length", str(len(body)))
+    self.end_headers()
+    if self.command != "HEAD":
+        self.wfile.write(body)
+'''
+    return ast.parse(src).body[0]
+
+
 SERVER = '''
 class _Py3HTTPSocket:
     def __init__(self, wire):
         self.wire = wire
     def settimeout(self, value):
         return _py3_http_wire.timeout_set(self.wire, value)
+    def setblocking(self, flag):
+        if flag:
+            return _py3_http_wire.timeout_set(self.wire, None)
+        return _py3_http_wire.timeout_set(self.wire, 0)
+    def recv(self, size):
+        return _py3_http_wire.socket_recv(self.wire, size)
+    def sendall(self, data):
+        return _py3_http_wire.socket_sendall(self.wire, data)
     def gettimeout(self):
         return _py3_http_wire.timeout_get(self.wire)
     def shutdown(self, how):
@@ -137,6 +178,7 @@ def lower_project(tree, path, imports, aliases):
         base=helpers.pop();helpers=[x for x in helpers if x.name!='_Py3HTTPSocket']
         h=ast.parse(HANDLER).body[0]
         h.body.extend(m for m in base.body if isinstance(m,ast.FunctionDef) and m.name!='__init__')
+        h.body.append(error_reply_method())
         # Retain an application's explicit logging override. This linked
         # parser admits only canonical single-space request lines; the
         # reconstruction is exact for that wire domain.
@@ -148,6 +190,9 @@ def lower_project(tree, path, imports, aliases):
             if any(isinstance(cls,ast.ClassDef) and len(cls.bases)==1 and isinstance(cls.bases[0],ast.Name) and cls.bases[0].id==aliases['BaseHTTPRequestHandler'] and not any(c is cls for c,_ in log_overrides) for cls in tree.body):
                 fail(imports[0],'mixed default and custom logging handlers not linked')
             for _,m in log_overrides:m._so_http_log_linked=True
+            error=next(m for m in h.body if isinstance(m,ast.FunctionDef) and m.name=='send_error')
+            index=next(i for i,st in enumerate(error.body) if isinstance(st,ast.Expr) and isinstance(st.value,ast.Call) and isinstance(st.value.func,ast.Attribute) and st.value.func.attr=='send_response')
+            error.body.insert(index,ast.parse('self.log_message("code %d, message %s", code, message)').body[0])
             response=next(m for m in h.body if isinstance(m,ast.FunctionDef) and m.name=='send_response')
             response.body.insert(0,ast.parse("""self.log_message('"%s" %s %s', self.command + " " + self.path + " " + self.request_version, str(code), "-")""").body[0])
         h.name=aliases['BaseHTTPRequestHandler'];h._so_http_kind='handler'

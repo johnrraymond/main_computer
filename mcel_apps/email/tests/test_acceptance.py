@@ -19,6 +19,9 @@ def test_email_package_acceptance_candidate():
     assert projection.host_route == "/applications/email"
     assert projection.root_selector == "#mcel-workbench"
     assert projection.document_url is None
+    assert projection.script_url is None
+    assert projection.manifest["modules"] == {}
+    assert len(projection.files) == 1
     assert assets.read(projection.manifest_url)
 
 

@@ -5,6 +5,7 @@
     "chat-console",
     "code-editor",
     "document",
+    "email",
     "file-explorer",
     "onlyoffice",
     "slh",
@@ -13,9 +14,7 @@
     "wallet",
     "worker"
   ],
-  "deferred": [
-    "email"
-  ],
+  "deferred": [],
   "retired": [
     {
       "path": "main_computer/mcel_onlyoffice_host_projection.py",
@@ -1685,6 +1684,171 @@
       ],
       "originalBytes": 816,
       "originalSizeSource": "MCA11B-slh-source-only-consolidation.zip"
+    },
+    {
+      "path": "mcel_apps/email/contracts/acceptance.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "a01b9009e0f5df4e0071524414f6b99c84b9f0531b73086a18af576014fd79b8"
+      ],
+      "originalBytes": 184,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "mcel_apps/email/contracts/adapter.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "a01b9009e0f5df4e0071524414f6b99c84b9f0531b73086a18af576014fd79b8"
+      ],
+      "originalBytes": 184,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "mcel_apps/email/contracts/domain.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "a01b9009e0f5df4e0071524414f6b99c84b9f0531b73086a18af576014fd79b8"
+      ],
+      "originalBytes": 184,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "mcel_apps/email/contracts/intents.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "a01b9009e0f5df4e0071524414f6b99c84b9f0531b73086a18af576014fd79b8"
+      ],
+      "originalBytes": 184,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "mcel_apps/email/contracts/layout.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "a01b9009e0f5df4e0071524414f6b99c84b9f0531b73086a18af576014fd79b8"
+      ],
+      "originalBytes": 184,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "mcel_apps/email/contracts/observation.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "a01b9009e0f5df4e0071524414f6b99c84b9f0531b73086a18af576014fd79b8"
+      ],
+      "originalBytes": 184,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "mcel_apps/email/contracts/surface.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "a01b9009e0f5df4e0071524414f6b99c84b9f0531b73086a18af576014fd79b8"
+      ],
+      "originalBytes": 184,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "main_computer/web/applications/apps/email.html",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "14fdb52169af76a2b903f5dfbff7c0ea875c3540271485238013c23935e1f4c8"
+      ],
+      "originalBytes": 65,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/email.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "cdcad3460b21a2a3350e33c76f44908d7952a5eca845325ce2d1e11ee1406fb3"
+      ],
+      "originalBytes": 114,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "main_computer/web/applications/scripts/dom-bindings/email.js",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "3bf3877f95fa349b5c8db8d4aa481671d3072b9ebeffac29b550529b3ba7054e"
+      ],
+      "originalBytes": 59,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
+    },
+    {
+      "path": "tests/email_account_navigation_contract.cjs",
+      "appId": "email",
+      "retirementSources": [
+        {
+          "bundle": "MCA15-email-canonical-retirement.zip",
+          "method": "verified new_patch.py deletion manifest"
+        }
+      ],
+      "originalSha256": [
+        "3a13e846c7550d5a5ea68b124a1c32470814f45f434e5d7fc848a105ce5932f1"
+      ],
+      "originalBytes": 4319,
+      "originalSizeSource": "main_computer_test-20261203-130050.zip"
     }
   ]
 }

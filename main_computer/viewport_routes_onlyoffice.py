@@ -39,35 +39,21 @@ class ViewportOnlyOfficeRoutesMixin:
             self._send_json({'ok': False, 'error': str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     def _handle_onlyoffice_import_chat_variables(self) -> None:
+        # Compatibility route name, now strictly a read-only receipt resolution.
+        # A URL (including historical blob IDs) must never create a workbook.
+        from main_computer.mcel_navigation_receipts import for_handler, ReceiptError
         try:
-            from main_computer.onlyoffice_programs import LOCK, variables_xlsx, validate_program
+            ledger, owner = for_handler(self, create=False)
             body = self._read_json()
-            blob_id = str(body.get('blob_id') or '')
-            blob = json.loads(self._chat_console_shared_variables_path(blob_id).read_text(encoding='utf-8'))
-            if blob.get('kind') != 'chat-console-shared-variables':
-                raise ValueError('Invalid shared variable blob')
-            variables = self._chat_console_clean_shared_variables(blob.get('variables'))
-            source = blob.get('source') or {}
-            thread = str(source.get('thread_id') or source.get('active_thread_id') or '')
-            data = variables_xlsx(variables)
-            # Each invocation creates a fresh native workbook; no overwrite.
-            import uuid
-            name = 'Chat variables-' + uuid.uuid4().hex[:16] + '.xlsx'
-            with LOCK:
-                path = self._onlyoffice_safe_path(name, must_exist=False)
-                if path.exists():
-                    raise ValueError('Workbook already exists')
-                value = validate_program({'thread': thread, 'cells': {}})
-                meta = self._onlyoffice_program_path(path)
-                self._onlyoffice_atomic_write(path, data)
-                try:
-                    self._onlyoffice_atomic_write(meta, json.dumps(value).encode('utf-8'))
-                except Exception:
-                    path.unlink(missing_ok=True)
-                    raise
-            self._send_json({'ok': True, **self._onlyoffice_file_payload(path)})
+            if set(body) != {'blob_id'}:
+                raise ReceiptError('INVALID_RECEIPT_LOOKUP', 400)
+            result = ledger.lookup(owner, body['blob_id'])
+            self._send_json({'ok': True, **result})
+        except ReceiptError as exc:
+            self._send_json({'ok': False, 'error': str(exc)}, status=HTTPStatus(exc.status))
         except Exception as exc:
-            self._send_json({'ok': False, 'error': str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            self.server.signal('api-onlyoffice-error', route='resolve-chat-export', error=exc)
+            self._send_json({'ok': False, 'error': 'RECEIPT_LOOKUP_UNAVAILABLE'}, status=HTTPStatus.SERVICE_UNAVAILABLE)
 
     def _handle_onlyoffice_files(self) -> None:
         try:

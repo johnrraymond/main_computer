@@ -1,3 +1,4 @@
+import {shutdownBrowser} from './fa12_shutdown.mjs'
 import {observeContext,stage,event,risk,finish,correlation,enabled as observed} from './fa12_observer.mjs'
 import {observedFunding} from './fa12_funding.mjs'
 // Real native MCEL Worker Testnet gate. No fixture routes, RPC interception,
@@ -1320,6 +1321,7 @@ async function main(){
       const extensionId=new URL(extensionWorker.url()).host
       extensionIdForDiagnostics=extensionId
       if(!/^[a-p]{32}$/.test(extensionId))throw Error('Unverified MetaMask extension ID')
+      observer.setExtensionId(extensionId)
       // A cached profile may reopen with MetaMask locked even when it was
       // verified as unlocked by cache-wallet. Unlock BEFORE Hub changes or
       // wallet connection; the existing second check guards MSK signing.
@@ -1362,6 +1364,7 @@ async function main(){
       proof.metaMaskPreconnectAfterUnlock=after.evidence
       proof.stage='METAMASK_PRECONNECT_HOME_URL_CHECK'
       requireVerifiedMetaMaskUrl(after.evidence,{requireHome:true})
+      await observer.waitForExtensionPage(after.selectedPage)
       // The *real selected MetaMask target* must now show the wallet home
       // and the exact disposable public account. OS foreground status is
       // advisory: it can remain hidden even if the UI was unlocked.
@@ -1524,7 +1527,7 @@ async function main(){
     try{await walletPage?.close()}catch{}
     let revoked=false
     try {if(authStarted)revoked=await revokeContext(context)} catch {}
-    try {await observer?.stop();await context?.close();proof.cleanupOk=revoked} catch {proof.cleanupOk=false}
+    try {await shutdownBrowser(observer,context);proof.cleanupOk=revoked} catch {proof.cleanupOk=false}
     event('checkpoint','gateway','revocation',{verified:revoked})
     proof.gatewaySessionRevoked=revoked
     mkdirSync(dirname(reportPath),{recursive:true})

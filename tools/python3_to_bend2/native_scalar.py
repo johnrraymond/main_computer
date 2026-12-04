@@ -37,6 +37,7 @@ def assets(code):
         template=template.replace('/* PY3_SERVICE_OBJECTS */',(ROOT/'service_objects.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_websocket.h"',(ROOT/'service_websocket.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_http.h"',(ROOT/'service_http.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_eth_legacy.h"',(ROOT/'service_eth_legacy.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_datetime.h"',(ROOT/'service_datetime.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_decimal_object.h"',(ROOT/'service_decimal_object.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_sort.h"',(ROOT/'service_sort.h').read_text(encoding='utf8'))

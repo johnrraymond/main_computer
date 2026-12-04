@@ -14,6 +14,7 @@ from main_computer import mcel_email_rfc as r, mcel_email_coolify_deployment as 
 from main_computer.mcel_email_coolify import registered_controller, discover
 from main_computer.auth_bootstrap import _private_folder
 from main_computer import gofer_service as g
+from main_computer import mcel_email_task_lease as lease
 
 LOCK = threading.RLock()
 ACTIVE = set()
@@ -83,11 +84,36 @@ def journals(root):
     return result
 
 
+def reconcile_task(root, j):
+    """Persist interruption only after both cross-process locks are free.
+    Reload under locks: never overwrite a newer journal from a stale projection.
+    No remote mutation; callers must explicitly recover the operation.
+    """
+    if j.data.get('cm03_task', {}).get('state') != 'RUNNING':
+        return j
+    uid = j.data['plan']['operation_id']
+    key = (str(Path(root).resolve()), uid)
+    with LOCK:
+        if key in ACTIVE:
+            return j
+        with lease.attempt(root, 'cm03-task-lock') as task:
+            if task is None:
+                return j
+            with lease.attempt(root, 'cm02-lifecycle-lock') as lifecycle:
+                if lifecycle is None:
+                    return j
+                current = journal(root, uid)
+                receipt = current.data.get('cm03_task', {})
+                if receipt.get('state') == 'RUNNING':
+                    current.set(cm03_task={**receipt, 'state':'INTERRUPTED',
+                                           'error':'EMAIL_RFC_CM03_WORKER_INTERRUPTED'})
+                return current
+
+
 def public(root, j):
+    j = reconcile_task(root, j)
     p, data = j.data['plan'], j.data
     task = dict(data.get('cm03_task', {}))
-    if task.get('state') == 'RUNNING' and (str(Path(root).resolve()), p['operation_id']) not in ACTIVE:
-        task['state'] = 'INTERRUPTED'
     return {'id': p['operation_id'], 'name': p.get('display_name',p['domain']), 'domain': p['domain'], 'host': p['host'],
             'controller': p['controller'], 'network': p['network'], 'placement': p['placement'], 'ports': p['ports'], 'admin_port': p['admin_port'], 'mx_port': p.get('mx_port'),
             'tls_mode': p['tls_mode'], 'connection_host': d.connection_host(p),
@@ -205,12 +231,13 @@ def enroll(root,j,email,password):
     return {'ok':True,'account':result['account']}
 
 
-def work(root,uid,action,email,confirmed):
+def work(root,uid,action,email,confirmed,task_lease=None):
     key=(str(Path(root).resolve()),uid)
     try:
         with g._auth_lock(_private_folder(g.private_state(root).parent/'cm02-lifecycle-lock')/'lock'):
             j=journal(root,uid)
             try:
+                require(not j.data.get('credential_change'),'CREDENTIAL_RECOVERY_REQUIRED')
                 if action=='deploy':
                     c=binding(root,j,prepared=True);d.deploy(c,j,300,host_prerequisites_confirmed=confirmed)
                     d.roundtrip(j,300);admin(j).identities();j.check('mailbox-administration-ready')
@@ -241,7 +268,9 @@ def work(root,uid,action,email,confirmed):
             except Exception as exc:
                 j.set(cm03_task={'action':action,'state':'FAIL','error':safe_error(exc)})
     finally:
-        with LOCK: ACTIVE.discard(key)
+        with LOCK:
+            ACTIVE.discard(key)
+            if task_lease is not None: task_lease.close()
 
 
 def operation(root,p,owner):
@@ -268,7 +297,9 @@ def operation(root,p,owner):
         if action=='enroll':
             # Synchronous enrollment, serialized against deployment/mailbox mutations.
             with g._auth_lock(_private_folder(g.private_state(root).parent/'cm02-lifecycle-lock')/'lock'):
-                j=journal(root,uid);return enroll(root,j,p.get('email'),p.get('password',''))
+                j=journal(root,uid)
+                require(not j.data.get('credential_change'),'CREDENTIAL_RECOVERY_REQUIRED')
+                return enroll(root,j,p.get('email'),p.get('password',''))
         require(action in ('deploy','recover','diagnostics','undeploy','withdraw','create-mailbox','reset-mailbox','recover-mailbox'),'ACTION_INVALID')
         email=p.get('email','');plan=j.data['plan']; confirmed=p.get('confirm') is True
         if action in ('deploy','undeploy','withdraw'):
@@ -277,8 +308,24 @@ def operation(root,p,owner):
             r.address(email,plan['domain']);require(p.get('confirmation')==email,'EXACT_MAILBOX_CONFIRMATION_REQUIRED')
         if action=='deploy':require(j.data['state']=='PREPARED' and not j.data['create_intent'],'DEPLOYMENT_ALREADY_ATTEMPTED')
         if action=='recover' and j.data['delete_intent']:raise r.RFCError('EMAIL_RFC_CM03_USE_UNDEPLOY_TO_RECONCILE')
-        j.set(cm03_task={'action':action,'state':'RUNNING'});ACTIVE.add(key)
-        try:threading.Thread(target=work,args=(root,uid,action,email,confirmed),daemon=True).start()
-        except Exception:
-            ACTIVE.discard(key);j.set(cm03_task={'action':action,'state':'INTERRUPTED'});raise
+        task_lease=lease.acquire(root,'cm03-task-lock')
+        require(task_lease is not None,'OPERATION_RUNNING')
+        try:
+            # Serialize journal admission with the lifecycle and credential writers.
+            with g._auth_lock(_private_folder(g.private_state(root).parent/'cm02-lifecycle-lock')/'lock'):
+                j=journal(root,uid)
+                require(not j.data.get('credential_change'),'CREDENTIAL_RECOVERY_REQUIRED')
+                if action=='deploy':require(j.data['state']=='PREPARED' and not j.data['create_intent'],'DEPLOYMENT_ALREADY_ATTEMPTED')
+                if action=='recover':require(not j.data['delete_intent'],'USE_UNDEPLOY_TO_RECONCILE')
+                j.set(cm03_task={'action':action,'state':'RUNNING'})
+            ACTIVE.add(key)
+            try:
+                threading.Thread(target=work,args=(root,uid,action,email,confirmed,task_lease),daemon=True).start()
+            except Exception:
+                ACTIVE.discard(key)
+                with g._auth_lock(_private_folder(g.private_state(root).parent/'cm02-lifecycle-lock')/'lock'):
+                    j=journal(root,uid);j.set(cm03_task={'action':action,'state':'INTERRUPTED'})
+                raise
+        except BaseException:
+            task_lease.close();raise
         return {'ok':True,'server':public(root,j)}

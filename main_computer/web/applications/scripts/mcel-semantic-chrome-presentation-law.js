@@ -593,6 +593,46 @@ var McelSemanticChromePresentationLaw = (() => {
       background-image: none !important;
       color: var(--mcel-vulcan-ink) !important;
     }
+    /* Vulcan deliberately presents paper even when the selected Theme is
+       dark. Its effective inherited palette must agree with that surface.
+       Root-scoped, stylesheet-owned tokens disappear on Chrome unapply;
+       the selected Theme itself is not changed. */
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] {
+      --mcel-theme-card: var(--mcel-vulcan-paper) !important;
+      --mcel-theme-ink: var(--mcel-vulcan-ink) !important;
+      --mcel-theme-muted: #60636a !important;
+      --mcel-theme-line: var(--mcel-vulcan-rule) !important;
+      --mcel-theme-accent: #405c7b !important;
+      --mcel-theme-accent-2: #39675f !important;
+      --mcel-theme-success: #166e4c !important;
+      --mcel-theme-warning: #895400 !important;
+      --mcel-theme-error: #aa2a46 !important;
+      --panel: var(--mcel-vulcan-paper) !important;
+      --edge: var(--mcel-vulcan-rule) !important;
+      --mute: var(--mcel-theme-muted) !important;
+      --mcel-color-accent: var(--mcel-theme-accent) !important;
+    }
+    /* Radio records and inspection term/value pairs are shared semantic
+       controls, including those rendered after the initial mount. */
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] {
+      background: var(--mcel-vulcan-paper) !important;
+      border-color: var(--mcel-vulcan-rule) !important;
+      color: var(--mcel-vulcan-ink) !important;
+      box-shadow: none !important;
+    }
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice]:is(:has(input:checked),[aria-selected="true"]) {
+      background: #ececee !important;
+      border-color: #9da6b1 !important;
+    }
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] [data-record-field] {
+      color: var(--mcel-vulcan-ink) !important;
+    }
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] input[type="radio"] {
+      accent-color: var(--mcel-theme-accent) !important;
+    }
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-detail-fields],[data-mcel-selected-details],[data-mcel-measurements],[data-mcel-measurement-body] dl,[data-mcel-operation-fields]) dt {
+      color: var(--mcel-theme-muted) !important;
+    }
     /* Source-bound secondary regions are cards rather than heavy housings. */
     [${rootAttr}="${vulcanId}"] :is(
       [data-mcel-chrome-material="housing"],
@@ -809,6 +849,15 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-directory-entry]:hover:not([aria-selected="true"]) {
       background: #f5f5f6 !important;
     }
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *))[aria-selected="true"] {
+      background: #ececee !important; color: var(--mcel-vulcan-ink) !important; text-shadow: none !important;
+    }
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *)) :is([data-record-field], [data-mcel-record-summary]) {
+      color: var(--mcel-vulcan-ink) !important; text-shadow: none !important;
+    }
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *)) [data-record-field]::before {
+      color: #60636a !important; text-shadow: none !important;
+    }
     /* Monaco's mount surface should be an empty white canvas until an
        editor is initialized, rather than showing its former dark placeholder. */
     [${rootAttr}="${vulcanId}"] [data-mcel-document-surface] {
@@ -986,7 +1035,27 @@ var McelSemanticChromePresentationLaw = (() => {
       try{oracle?.endMutationSource?.(root,token);}catch(_){}
     }
   }
-  function mountVulcanMaterials({root,ir,bridge}) {
+  // One cleanup closure per live mount, registered before mutation.
+  function beginChrome(root,profile){
+    const disposals=[],previousOwner=Object.getOwnPropertyDescriptor(root,ownerProperty),priorMarker=root.getAttribute(rootAttr);
+    const record={profile,rails:[],pointerGlow:null,phase:"applying",previousOwner,
+      defer(fn){disposals.push(fn);},cleanup(){
+        const errors=[];
+        for(let i=disposals.length-1;i>=0;i--){try{disposals[i]();disposals.splice(i,1);}catch(e){errors.push(String(e));}}
+        if(errors.length)throw Error(errors.join("; "));
+      }};
+    record.defer(()=>restoreAttribute(root,rootAttr,priorMarker));mounts.set(root,record);
+    root[ownerProperty]={owner:realmOwner,unapply,clear};return record;
+  }
+  function restoreAttribute(element,name,value){if(value===null)element.removeAttribute(name);else element.setAttribute(name,value);}
+  function acquireResource(record,doc,id,create){
+    const key="__mcelChromeSharedResourceV1";let node=doc.getElementById(id);
+    if(node&&!node[key])throw Error("Unknown chrome resource owner: "+id);
+    if(!node){node=create();node[key]={count:0};}
+    const resource=node[key];resource.count++;let released=false;
+    record.defer(()=>{if(released)return;if(resource.count===1)node.remove();resource.count--;released=true;});return node;
+  }
+  function mountVulcanMaterials({root,ir,bridge},record) {
     const originals = new Map();
     let lastReport = {regions:0,nodes:0,assignments:new Map()};
     function reconcile(){return observeMaterialReconcile(root,'semantic-chrome-materials',reconcileCore);}
@@ -1006,22 +1075,19 @@ var McelSemanticChromePresentationLaw = (() => {
         }
       }
       for (const [element,material] of report.assignments) {
-        if (!originals.has(element)) originals.set(element,{
-          material:element.getAttribute(materialAttr),owner:element.getAttribute(materialOwnerAttr)
-        });
-        if (element.getAttribute(materialAttr) !== material) element.setAttribute(materialAttr,material);
+        if(!originals.has(element)){const owned=element.getAttribute(materialOwnerAttr)===vulcanId;
+          originals.set(element,{material:owned?null:element.getAttribute(materialAttr),owner:owned?null:element.getAttribute(materialOwnerAttr)});}
         if (element.getAttribute(materialOwnerAttr) !== vulcanId) element.setAttribute(materialOwnerAttr,vulcanId);
+        if (element.getAttribute(materialAttr) !== material) element.setAttribute(materialAttr,material);
       }
     }
-    reconcile();
-    const observer = new root.ownerDocument.defaultView.MutationObserver(reconcile);
-    observer.observe(root,{childList:true,subtree:true});
-    return {
+    let observer;
+    const component = {
       report:() => ({regions:lastReport.regions,nodes:lastReport.nodes,
         materials:Object.fromEntries([...lastReport.assignments.values()].reduce((map,kind)=>
           map.set(kind,(map.get(kind)||0)+1),new Map()))}),
       clear:() => {
-        observer.disconnect();
+        observer?.disconnect();
         for (const [element,original] of originals) {
           if (element.getAttribute(materialOwnerAttr) !== vulcanId) continue;
           if (original.material === null) element.removeAttribute(materialAttr);
@@ -1032,34 +1098,20 @@ var McelSemanticChromePresentationLaw = (() => {
         originals.clear();
       }
     };
+    record.defer(component.clear);reconcile();
+    observer=new root.ownerDocument.defaultView.MutationObserver(reconcile);
+    observer.observe(root,{childList:true,subtree:true});return component;
   }
 
   function applyVulcan({root,ir,bridge,theme}) {
     const ready = resolveMaterialTargets({root,ir,bridge,profile:vulcanId});
-    if (ready.status !== "ready") {
-      clear(root);
-      return {schema,profile:vulcanId,status:"refused",reason:ready.reason};
-    }
-    clear(root);
-    const doc=root.ownerDocument;
-    let sheet=doc.getElementById(vulcanStyleId);
-    if (!sheet) {
-      sheet=doc.createElement("style");sheet.id=vulcanStyleId;
-      sheet.setAttribute("data-mcel-chrome-owner",vulcanId);
-      // Vulcan paints only its own root. Its important overrides share the
-      // canonical layer so state-specific color rules cannot reinstate dark
-      // surfaces after the chrome is selected.
-      doc.head.insertBefore(sheet,doc.head.firstChild);
-    }
-    const layeredVulcanCss=`@layer mcel-semantic-color-canonical{${vulcanCss}}`;
-    if(sheet.textContent!==layeredVulcanCss)sheet.textContent=layeredVulcanCss;
+    if(ready.status!=="ready")return {schema,profile:vulcanId,status:"refused",reason:ready.reason};
+    const record=beginChrome(root,vulcanId),doc=root.ownerDocument;
+    const sheet=acquireResource(record,doc,vulcanStyleId,()=>{const node=doc.createElement("style");node.id=vulcanStyleId;node.setAttribute("data-mcel-chrome-owner",vulcanId);node.textContent=`@layer mcel-semantic-color-canonical{${vulcanCss}}`;return node;});
+    if(!sheet.isConnected)doc.head.insertBefore(sheet,doc.head.firstChild);
     root.setAttribute(rootAttr,vulcanId);
-    const materials=mountVulcanMaterials({root,ir,bridge});
-    mounts.set(root,{unit:null,workspace:null,rails:[],originalVariables:new Map(),materials});
-    root[ownerProperty]={owner:realmOwner,clear};
-    return {schema,status:"applied",profile:vulcanId,theme,rails:0,
-      source:ir?.application?.appId||"",materialCoverage:materials.report(),
-      appChildrenPreserved:true,horizontalOnly:false};
+    const materials=mountVulcanMaterials({root,ir,bridge},record);record.phase="applied";
+    return {schema,status:"applied",profile:vulcanId,theme,rails:0,source:ir?.application?.appId||"",materialCoverage:materials.report(),appChildrenPreserved:true,horizontalOnly:false};
   }
 
   function restoreVariable(element, name, record) {
@@ -1290,13 +1342,13 @@ var McelSemanticChromePresentationLaw = (() => {
      attributes. That preserves Form Law's geometry and other app observers. */
   /* Material markers and non-position-changing wear are scoped to Chrome.
      Reconciliation follows control, geometry, and Form boundary changes. */
-  function mountMaterials({root, ir, bridge, rails}) {
+  function mountMaterials({root, ir, bridge, rails},record) {
     const originalMarkers = new Map();
     // Constructed stylesheet: no app DOM attributes, no new head child nodes,
     // and no extra mutations for Form Law's document observer to process.
     const continuitySheet = new root.ownerDocument.defaultView.CSSStyleSheet();
-    root.ownerDocument.adoptedStyleSheets = [
-      ...root.ownerDocument.adoptedStyleSheets, continuitySheet];
+    record.defer(()=>{root.ownerDocument.adoptedStyleSheets=root.ownerDocument.adoptedStyleSheets.filter(sheet=>sheet!==continuitySheet);});
+    root.ownerDocument.adoptedStyleSheets = [...root.ownerDocument.adoptedStyleSheets, continuitySheet];
     let continuityText = '';
     let inheritedSurfaces = new Set();
     const flatNavigationCache = new WeakMap();
@@ -1356,12 +1408,12 @@ var McelSemanticChromePresentationLaw = (() => {
       inheritedSurfaces=nextInherited;
       for (const [element, original] of originalMarkers) {
         if (!report.assignments.has(element)) {
-          if (root.contains(element)) {
+          if (element.getAttribute(materialOwnerAttr)===profileId) {
             if (original.material === null) element.removeAttribute(materialAttr);
             else element.setAttribute(materialAttr, original.material);
             if (original.owner === null) element.removeAttribute(materialOwnerAttr);
             else element.setAttribute(materialOwnerAttr, original.owner);
-            element.querySelectorAll(`:scope > [${wearSurfaceAttr}]`).forEach(node => node.remove());
+
           }
           originalMarkers.delete(element);
         }
@@ -1374,17 +1426,22 @@ var McelSemanticChromePresentationLaw = (() => {
           originalMarkers.set(element, {material:owned ? null : element.getAttribute(materialAttr),
             owner:owned ? null : element.getAttribute(materialOwnerAttr)});
         }
-        if (element.getAttribute(materialAttr) !== material)
-          element.setAttribute(materialAttr, material);
         // Reconciliation is driven by child insertion, including new activity
         // receipts. Do not restamp every existing material owner on each read:
         // those redundant mutations can wake other presentation observers.
         if (element.getAttribute(materialOwnerAttr) !== profileId)
           element.setAttribute(materialOwnerAttr, profileId);
+        if(element.getAttribute(materialAttr)!==material)element.setAttribute(materialAttr,material);
       }
     }
-    reconcile();
-    const observer = new root.ownerDocument.defaultView.MutationObserver(records => {
+    let observer;
+    const component={report:()=>({regions:lastReport.regions,nodes:lastReport.nodes,materials:Object.fromEntries([...lastReport.assignments.values()].reduce((acc,value)=>acc.set(value,(acc.get(value)||0)+1),new Map()))}),clear:()=>{
+      observer?.disconnect();inheritedSurfaces.clear();
+      for(const [element,original] of originalMarkers){if(element.getAttribute(materialOwnerAttr)!==profileId)continue;restoreAttribute(element,materialAttr,original.material);restoreAttribute(element,materialOwnerAttr,original.owner);}
+      originalMarkers.clear();
+    }};
+    record.defer(component.clear);reconcile();
+    observer = new root.ownerDocument.defaultView.MutationObserver(records => {
       if (records.some(record=>record.type==='childList' ||
           !['style','class'].includes(record.attributeName) ||
           record.target.hasAttribute('data-mcel-node') ||
@@ -1396,31 +1453,13 @@ var McelSemanticChromePresentationLaw = (() => {
         'data-mcel-chrome-material','aria-selected','aria-pressed','aria-current',
         'aria-checked','data-selected','data-active','data-highlighted',
         'data-state','data-mcel-state','style','class']});
-    return {
-      report: () => ({regions:lastReport.regions, nodes:lastReport.nodes,
-        materials: Object.fromEntries([...lastReport.assignments.values()].reduce((acc, value) =>
-          acc.set(value, (acc.get(value) || 0) + 1), new Map()))}),
-      clear: () => {
-        observer.disconnect();
-        root.ownerDocument.adoptedStyleSheets =
-          root.ownerDocument.adoptedStyleSheets.filter(sheet=>sheet!==continuitySheet);
-        inheritedSurfaces.clear();
-        // Also remove cloned overlays created by an application rerender.
-        root.querySelectorAll(`[${wearSurfaceAttr}]`).forEach(overlay => overlay.remove());
-        for (const [element, original] of originalMarkers) {
-          if (original.material === null) element.removeAttribute(materialAttr);
-          else element.setAttribute(materialAttr, original.material);
-          if (original.owner === null) element.removeAttribute(materialOwnerAttr);
-          else element.setAttribute(materialOwnerAttr, original.owner);
-        }
-      }
-    };
+    return component;
   }
   /* A shared SVG filter definition adds rounded normal-based specular light
      to large, already transparent heading paint. No text nodes or wrappers
      are moved. The filter definition is Chrome-owned and is removed by clear
      only when the last TNG root unmounts. */
-  function mountStationaryGlass(root) {
+  function mountStationaryGlass(root,record) {
     const doc=root.ownerDocument, win=doc.defaultView;
     const glass=doc.createElement('div');
     glass.setAttribute('data-mcel-tng-stationary-glass','');
@@ -1437,20 +1476,16 @@ var McelSemanticChromePresentationLaw = (() => {
       glass.style.display=root.isConnected && root.getAttribute(rootAttr)===profileId && w && h ? 'block':'none';
       Object.assign(glass.style,{left:`${x}px`,top:`${y}px`,width:`${w}px`,height:`${h}px`});
     }
-    doc.body.appendChild(glass);
-    fit();
-    const resize=new win.ResizeObserver(fit);
-    resize.observe(root);
-    win.addEventListener('resize',fit);
-    const profile=new win.MutationObserver(fit);
-    profile.observe(root,{attributes:true,attributeFilter:[rootAttr]});
-    return {clear(){resize.disconnect();profile.disconnect();win.removeEventListener('resize',fit);glass.remove();}};
+    record.defer(()=>glass.remove());doc.body.appendChild(glass);fit();
+    const resize=new win.ResizeObserver(fit);record.defer(()=>resize.disconnect());resize.observe(root);
+    record.defer(()=>win.removeEventListener('resize',fit));win.addEventListener('resize',fit);
+    const profile=new win.MutationObserver(fit);record.defer(()=>profile.disconnect());profile.observe(root,{attributes:true,attributeFilter:[rootAttr]});
   }
 
   // Chrome owns all optical paint. A one-column LCD raster is stretched
   // horizontally and clipped to the illuminated element only. The separate
   // pointer-local glitter field may escape; no ambient sparkle or rays.
-  function mountGlassOptics(root) {
+  function mountGlassOptics(root,record) {
     const doc=root.ownerDocument, win=doc.defaultView;
     const cfg=Object.freeze({density:.035,period:3.2,base:.09,peak:.28});
     const style=doc.createElement('style');
@@ -1460,10 +1495,10 @@ var McelSemanticChromePresentationLaw = (() => {
       @keyframes mcelTngOpticalLCD {0%,25%,100%{opacity:var(--base)}12.5%{opacity:var(--peak)}}
       @media(prefers-reduced-motion:reduce){[data-mcel-tng-optical-lcd]{animation:none!important;opacity:.12!important}}
     `;
-    doc.head.appendChild(style);
+    record.defer(()=>style.remove());doc.head.appendChild(style);
     function make(parent,css){
       const e=doc.createElement('div');e.setAttribute('data-mcel-tng-optical-part','');
-      e.style.cssText=css;parent.appendChild(e);return e;
+      e.style.cssText=css;if(parent===doc.body)record.defer(()=>e.remove());parent.appendChild(e);return e;
     }
     const overlay=make(doc.body,'position:fixed!important;inset:0!important;z-index:2147483647!important;overflow:hidden;display:none;');
     overlay.setAttribute('data-mcel-tng-optical-glass','');
@@ -1519,12 +1554,12 @@ var McelSemanticChromePresentationLaw = (() => {
         lcd.style.maskImage=`radial-gradient(circle 230px at ${x-b.left}px ${y-b.top}px,#000 0px,rgba(0,0,0,.5) 36px,rgba(0,0,0,.2) 72px,rgba(0,0,0,.06) 144px,transparent 230px)`;
       }
     }
-    const resize=new win.ResizeObserver(fit);resize.observe(root);
-    const events=new win.AbortController();
+    const resize=new win.ResizeObserver(fit);record.defer(()=>resize.disconnect());resize.observe(root);
+    const events=new win.AbortController();record.defer(()=>events.abort());record.defer(()=>{disposed=true;darken();});
     win.addEventListener('resize',fit,{signal:events.signal});
     doc.addEventListener('visibilitychange',fit,{signal:events.signal});
     fit();
-    return {illuminate,darken,clear(){disposed=true;darken();resize.disconnect();events.abort();overlay.remove();style.remove();}};
+    return {illuminate,darken};
   }
 
   // Density-20 oil-glitter material, from the accepted inline prototype.
@@ -1593,7 +1628,7 @@ var McelSemanticChromePresentationLaw = (() => {
     return root.getAttribute(bufferStateAttr)==='acquiring' &&
       root.getAttribute(bufferDragAttr)==='true';
   }
-  function mountLocalizedGlitter(root) {
+  function mountLocalizedGlitter(root,record) {
     const doc=root.ownerDocument,win=doc.defaultView;
     const cfg={alpha:1,brightness:1,radius:28};
     const host=doc.createElement('div');
@@ -1604,7 +1639,7 @@ var McelSemanticChromePresentationLaw = (() => {
     host.style.cssText='position:fixed!important;inset:auto;display:none;pointer-events:none!important;'+
       'z-index:2147483647;margin:0;padding:0;border:0;background:none;box-shadow:none;'+
       'overflow:hidden;contain:strict;mix-blend-mode:normal';
-    doc.body.appendChild(host);
+    record.defer(()=>host.remove());doc.body.appendChild(host);
     const reduced=win.matchMedia('(prefers-reduced-motion: reduce)');
     const surfaces=[],animations=[];
     let point=null,disposed=false,visible=false;
@@ -1674,6 +1709,7 @@ var McelSemanticChromePresentationLaw = (() => {
       for(const a of animations)a.cancel();animations.length=0;
       if(visible)startAnimations();
     }
+    record.defer(()=>{disposed=true;darken();reduced.removeEventListener('change',motionChanged);for(const a of animations)a.cancel();animations.length=0;});
     reduced.addEventListener('change',motionChanged);
     return {illuminate,darken,set(options={}){
       for(const [key,min,max] of [['alpha',0,1],['brightness',0,10],['radius',1,250]]){
@@ -1681,8 +1717,7 @@ var McelSemanticChromePresentationLaw = (() => {
       }
       if(point)illuminate(point.x,point.y);
       return {...cfg,density:oilDensity};
-    },clear(){disposed=true;darken();reduced.removeEventListener('change',motionChanged);
-      for(const a of animations)a.cancel();animations.length=0;host.remove();}};
+    }};
   }
 
   // BEGIN GENERATED TNG HOLOGRAPHIC ATLAS
@@ -1726,7 +1761,7 @@ var McelSemanticChromePresentationLaw = (() => {
   // The existing angular atlas is projected on one viewport-local optical
   // surface, independent of the painted control beneath the pointer.
   // The shared pointer frame still owns all motion and lifecycle events.
-  function mountHolographicMouse(root) {
+  function mountHolographicMouse(root,record) {
     const doc=root.ownerDocument, win=doc.defaultView;
     const size=64, noseGap=4.5, scale=size*.43;
     const surface=doc.createElement('div');
@@ -1739,7 +1774,7 @@ var McelSemanticChromePresentationLaw = (() => {
       'z-index:2147483647;margin:0;padding:0;border:0;box-shadow:none;'+
       'background:transparent no-repeat 0 0 / 64px 64px;contain:strict;'+
       'will-change:transform';
-    doc.body.appendChild(surface);
+    record.defer(()=>surface.remove());doc.body.appendChild(surface);
     let lastAngle=null,lastPosition='',visible=false;
     function darken(){
       if(visible){surface.style.display='none';visible=false;}
@@ -1780,13 +1815,13 @@ var McelSemanticChromePresentationLaw = (() => {
       if(position!==lastPosition){surface.style.transform=position;lastPosition=position;}
       if(!visible){surface.style.display='block';visible=true;}
     }
-    return {illuminate,darken,clear(){darken();surface.remove();}};
+    return {illuminate,darken};
   }
 
   // One lightweight, clipped light per mounted TNG root. It is outside the
   // operational DOM: pointer motion must not trigger material reconciliation,
   // change control layout, or move/repaint the stationary CRT patina.
-  function mountPointerGlow(root) {
+  function mountPointerGlow(root,record) {
     const doc=root.ownerDocument, win=doc.defaultView;
     const selector='button,a[href],summary,input:is([type="button"],[type="submit"],'+
       '[type="reset"],[type="checkbox"],[type="radio"],[type="image"]),'+
@@ -1807,12 +1842,9 @@ var McelSemanticChromePresentationLaw = (() => {
       'pointer-events:none;will-change:transform;background:radial-gradient(circle,'+
       'rgba(255,193,102,.24) 0%,rgba(255,168,64,.15) 23%,'+
       'rgba(255,138,35,.065) 49%,transparent 71%)';
-    glass.appendChild(light);
-    doc.body.appendChild(glass);
-    const glints=mountGlassOptics(root);
-    const glitter=mountLocalizedGlitter(root);
-    const hologram=mountHolographicMouse(root);
-    const events=new win.AbortController();
+    glass.appendChild(light);record.defer(()=>glass.remove());doc.body.appendChild(glass);
+    const glints=mountGlassOptics(root,record),glitter=mountLocalizedGlitter(root,record),hologram=mountHolographicMouse(root,record);
+    const events=new win.AbortController();record.defer(()=>events.abort());
     let point=null, frame=0;
     function hide(){glass.style.display='none';glints.darken();}
     function clearPoint(){
@@ -1876,6 +1908,7 @@ var McelSemanticChromePresentationLaw = (() => {
       hologram.illuminate(hit,x,y);
     }
     function schedule(){if(point && !frame)frame=win.requestAnimationFrame(paint);}
+    record.defer(clearPoint);
     const opts={capture:true,passive:true,signal:events.signal};
     doc.addEventListener('pointermove',e=>{
       if(e.pointerType==='touch' || !root.contains(e.target)){clearPoint();return;}
@@ -1896,16 +1929,17 @@ var McelSemanticChromePresentationLaw = (() => {
       if(!bufferAcquiring(root))glitter.darken();
       schedule();
     });
+    record.defer(()=>observer.disconnect());
     observer.observe(root,{subtree:true,childList:true,attributes:true,
       attributeFilter:[rootAttr,bufferStateAttr,bufferDragAttr,'disabled','aria-disabled','inert','href','role','type']});
-    return {setOilGlitter:options=>glitter.set(options),clear(){events.abort();observer.disconnect();clearPoint();hologram.clear();glints.clear();glitter.clear();glass.remove();}};
+    return {setOilGlitter:options=>glitter.set(options)};
   }
 
-  function mountGoldTypography(root) {
+  function mountGoldTypography(root,record) {
     const doc=root.ownerDocument;
-    if (!doc.getElementById(goldFilterId)) {
+    const svg=acquireResource(record,doc,goldFilterId+"-resource",()=>{
       const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
-      svg.setAttribute('aria-hidden','true');
+      svg.id=goldFilterId+'-resource';svg.setAttribute('aria-hidden','true');
       svg.setAttribute('data-mcel-tng-bevel-definitions','true');
       svg.style.cssText='position:absolute;width:0;height:0;overflow:hidden;pointer-events:none';
       svg.innerHTML=`<defs><filter id="${goldFilterId}" x="-6%" y="-12%" width="112%" height="125%" color-interpolation-filters="sRGB">`+
@@ -1915,38 +1949,22 @@ var McelSemanticChromePresentationLaw = (() => {
         `<feComposite in="glint" in2="SourceAlpha" operator="in" result="spec"/>`+
         `<feComposite in="spec" in2="SourceGraphic" operator="arithmetic" k1="0" k2="0.38" k3="1" k4="0"/>`+
         `</filter></defs>`;
-      doc.body.appendChild(svg);
-    }
-    return {report:()=>({goldGlyphRuns:0}),clear:()=>{}};
+      return svg;
+    });if(!svg.isConnected)doc.body.appendChild(svg);return {report:()=>({goldGlyphRuns:0})};
   }
 
-  function clear(root) {
-    if(!root) return 0;
-    const foreign=root[ownerProperty];
-    let removedForeign=0;
-    if(foreign && foreign.owner!==realmOwner && typeof foreign.clear==="function") {
-      removedForeign=foreign.clear(root);
+  function unapply(root){
+    if(!root)return {schema,status:"unapplied",removedRails:0};
+    const foreign=root[ownerProperty];if(foreign&&foreign.owner!==realmOwner){
+      if(typeof foreign.unapply!=="function")return {schema,status:"refused",reason:"outgoing-chrome-has-no-unapply"};
+      try{return foreign.unapply(root);}catch(error){return {schema,status:"refused",reason:String(error)};}
     }
-    const prior = mounts.get(root);
-    if (!prior) return removedForeign;
-    prior.pointerGlow?.clear();
-    prior.glass?.clear();
-    prior.goldTypography?.clear();
-    prior.materials.clear();
-    for (const rail of prior.rails) rail.remove();
-    prior.unit?.removeAttribute(unitAttr);
-    prior.workspace?.removeAttribute(workAttr);
-    root.removeAttribute(rootAttr);
-    // Keep the shared filter while another mounted TNG root uses it. Do not
-    // leave obsolete lighting definitions when switching entirely to Vulcan.
-    if (!root.ownerDocument.querySelector(`[${rootAttr}="${profileId}"]`))
-      root.ownerDocument.getElementById(goldFilterId)?.closest("svg")?.remove();
-    for (const [name, previous] of prior.originalVariables)
-      restoreVariable(root, name, previous);
-    mounts.delete(root);
-    if(root[ownerProperty]?.owner===realmOwner)delete root[ownerProperty];
-    return prior.rails.length+removedForeign;
+    const prior=mounts.get(root);if(!prior)return {schema,status:"unapplied",removedRails:0};
+    if(prior.phase==="unapplying")return {schema,status:"refused",reason:"chrome-unapply-reentrant"};prior.phase="unapplying";
+    try{prior.cleanup();if(prior.previousOwner)Object.defineProperty(root,ownerProperty,prior.previousOwner);else delete root[ownerProperty];mounts.delete(root);return {schema,status:"unapplied",profile:prior.profile,removedRails:prior.rails.length};}
+    catch(error){prior.phase="cleanup-failed";return {schema,status:"refused",reason:String(error),profile:prior.profile};}
   }
+  function clear(root){const result=unapply(root);if(result.status!=="unapplied")throw Error(result.reason);return result.removedRails;}
   function findPrimaryUnit({root, ir, bridge}) {
     const report = bridge?.observeRuntimePresentationTargets?.({root,ir});
     if (report?.status !== "source-bound")
@@ -1967,39 +1985,34 @@ var McelSemanticChromePresentationLaw = (() => {
   function apply({root,ir,bridge,profile="chrome-strict-hierarchy",theme="theme-machine",styleLaw}={}) {
     if (!root?.ownerDocument || !root.isConnected)
       return {schema,status:"refused",reason:"Mounted modern MCEL root is required"};
-    // Unlike TNG, Vulcan needs no themed phosphor palette or rail geometry.
+    if(mounts.get(root)?.phase==="applying"||mounts.get(root)?.phase==="unapplying")return {schema,status:"refused",reason:"chrome-transition-reentrant"};
+    if(root[ownerProperty]||mounts.has(root)){const outgoing=unapply(root);if(outgoing.status!=="unapplied")return outgoing;}
+    try{return applyProfile({root,ir,bridge,profile,theme,styleLaw});}catch(error){const rollback=unapply(root);return {schema,status:"refused",reason:String(error),rollback:rollback.status,...(rollback.status!=="unapplied"?{cleanupReason:rollback.reason}:{})};}
+  }
+  function applyProfile({root,ir,bridge,profile,theme,styleLaw}){
     if (profile === vulcanId) return applyVulcan({root,ir,bridge,theme});
     if (profile !== profileId) {
-      clear(root);
       return {schema,status:"unchanged",profile};
     }
     if (!styleLaw?.themePaletteFor) return {schema,status:"refused",reason:"Shared Theme Law is required"};
     const palette=styleLaw.themePaletteFor(theme);
     if (!palette || tokens.some(name=>!palette[name])) {
-      clear(root);
       return {schema,status:"refused",reason:"Theme has no canonical Chrome palette"};
     }
     // Take over any earlier presentation law instance on this same physical
     // root before material classification. This includes a parent Lab realm.
-    if(root[ownerProperty] && root[ownerProperty].owner!==realmOwner)clear(root);
+
     // Source-bound material assignment is required; the special TNG rails
     // are optional if the mounted application's geometry has no rail host.
     const materialsReady=resolveMaterialTargets({root,ir,bridge});
     if (materialsReady.status !== "ready") {
-      clear(root); return {schema,profile,status:"refused",reason:materialsReady.reason};
+      return {schema,profile,status:"refused",reason:materialsReady.reason};
     }
     const found=findPrimaryUnit({root,ir,bridge});
     const unit=found.status === "ready" ? found.unit : null;
     const workspace=found.status === "ready" ? found.workspace : null;
-    clear(root);
-    const doc=root.ownerDocument;
-    let sheet=doc.getElementById(styleId);
-    if (!sheet) {
-      sheet=doc.createElement("style");sheet.id=styleId;
-      sheet.setAttribute("data-mcel-chrome-owner",profileId);
-      doc.head.appendChild(sheet);
-    }
-    if (sheet.textContent !== css) sheet.textContent=css;
+    const record=beginChrome(root,profileId),doc=root.ownerDocument;
+    const sheet=acquireResource(record,doc,styleId,()=>{const node=doc.createElement("style");node.id=styleId;node.setAttribute("data-mcel-chrome-owner",profileId);node.textContent=css;return node;});if(!sheet.isConnected)doc.head.appendChild(sheet);
     const vars = [
       ["--mcel-tng-rail-primary",palette[tokens[0]]],
       ["--mcel-tng-rail-inset",palette[tokens[1]]],
@@ -2011,9 +2024,10 @@ var McelSemanticChromePresentationLaw = (() => {
     const originalVariables=new Map(vars.map(([name])=>[name,{
       value:root.style.getPropertyValue(name),priority:root.style.getPropertyPriority(name)
     }]));
+    const hadStyle=root.hasAttribute("style");record.defer(()=>{for(const [name,previous] of originalVariables)restoreVariable(root,name,previous);if(!hadStyle&&!root.style.length&&root.hasAttribute("style"))root.removeAttribute("style");});
     root.setAttribute(rootAttr,profileId);
-    if (workspace) workspace.setAttribute(workAttr,"true");
-    if (unit) unit.setAttribute(unitAttr,"true");
+    if(workspace){const prior=workspace.getAttribute(workAttr);record.defer(()=>restoreAttribute(workspace,workAttr,prior));workspace.setAttribute(workAttr,"true");}
+    if(unit){const prior=unit.getAttribute(unitAttr);record.defer(()=>restoreAttribute(unit,unitAttr,prior));unit.setAttribute(unitAttr,"true");}
     vars.forEach(([name,value])=>root.style.setProperty(name,value));
     const rails = unit ? ["left","right"].map(side=>{
       const rail=doc.createElement("span");
@@ -2022,15 +2036,10 @@ var McelSemanticChromePresentationLaw = (() => {
       rail.setAttribute("data-mcel-chrome-primitive","structural-side-rail");
       rail.setAttribute("aria-hidden","true");
       rail.setAttribute("inert","");
-      unit.appendChild(rail);
-      return rail;
+      record.defer(()=>rail.remove());unit.appendChild(rail);record.rails.push(rail);return rail;
     }) : [];
-    const materials=mountMaterials({root,ir,bridge,rails});
-    const goldTypography=mountGoldTypography(root);
-    const glass=mountStationaryGlass(root);
-    const pointerGlow=mountPointerGlow(root);
-    mounts.set(root,{unit,workspace,rails,originalVariables,materials,goldTypography,glass,pointerGlow});
-    root[ownerProperty]={owner:realmOwner,clear};
+    const materials=mountMaterials({root,ir,bridge,rails},record),goldTypography=mountGoldTypography(root,record);
+    mountStationaryGlass(root,record);record.pointerGlow=mountPointerGlow(root,record);record.phase="applied";
     return {schema,status:"applied",profile,theme,rails:rails.length,purpleInsets:rails.length,
       displayMaterial:"black-glass-pixel",railMaterial:"clean-molded",
       source:ir?.application?.appId||"",targetPurpose:unit ? "eligible-primary-workspace" : "none",
@@ -2040,7 +2049,7 @@ var McelSemanticChromePresentationLaw = (() => {
   function setOilGlitter(root,options={}) {
     return mounts.get(root)?.pointerGlow?.setOilGlitter(options) ?? null;
   }
-  return Object.freeze({schema,profileId,apply,clear,findPrimaryUnit,resolveMaterialTargets,setOilGlitter});
+  return Object.freeze({schema,profileId,apply,unapply,clear,findPrimaryUnit,resolveMaterialTargets,setOilGlitter});
 })();
 if (typeof window !== "undefined") window.McelSemanticChromePresentationLaw = McelSemanticChromePresentationLaw;
 if (typeof module !== "undefined" && module.exports) module.exports=McelSemanticChromePresentationLaw;

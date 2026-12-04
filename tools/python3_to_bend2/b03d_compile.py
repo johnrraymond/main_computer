@@ -9,17 +9,22 @@ from .coolify import discover
 from .service_objects_gate import project_attempt
 from .stable_hub_compile import ENTRY, fingerprint
 from .service_objects import Compiler
+from .b03_progress import BuildProgress
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run(root, folder, *, wsl=False, bend='bend', timeout=600, source_only=True, inventory=False, without_temporal=False):
+def run(root, folder, *, wsl=False, bend='bend', timeout=None, source_only=True, inventory=False, without_temporal=False, heartbeat=15):
     root, folder = Path(root).resolve(), Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=False)
-    service = next(s for s in discover(root) if s.name == 'stable_hub')
-    before = fingerprint(root, set(service.modules) | set(service.required))
-    result = project_attempt(root, ENTRY, folder/'actual_hub', wsl=wsl, bend=bend,
-                             timeout=timeout, source_only=source_only, service_entry=True, without_temporal=without_temporal)
+    with BuildProgress(folder, heartbeat) as progress:
+        progress('DISCOVERY_BEGIN')
+        service = next(s for s in discover(root) if s.name == 'stable_hub')
+        progress('DISCOVERY_END', modules=len(service.modules), missing=len(service.missing))
+        before = fingerprint(root, set(service.modules) | set(service.required))
+        result = project_attempt(root, ENTRY, folder/'actual_hub', wsl=wsl, bend=bend,
+                                 timeout=timeout, source_only=source_only, service_entry=True,
+                                 without_temporal=without_temporal, progress=progress)
     report = {'schema':'py3-bend2.b03d-compile.v1', 'actual_entry':result,
               'missing_inputs':list(service.missing), 'modules':list(service.modules),
               'external':list(service.external), 'production_promotion':False,
@@ -50,10 +55,17 @@ def main(argv=None):
     p.add_argument('--native',action='store_true',help='Attempt ELF linkage after actual source emission')
     p.add_argument('--without-temporal',action='store_true',help='Explicitly exclude optional Temporal, refusing a configured runtime before initialization')
     p.add_argument('--inventory',action='store_true',help='Also attempt each declared module independently')
-    p.add_argument('--bend',default='bend');p.add_argument('--timeout',type=int,default=600)
+    p.add_argument('--bend',default='bend');p.add_argument('--timeout',type=int,default=None,help='Optional positive native build deadline in seconds; omitted means no deadline')
+    p.add_argument('--heartbeat',type=float,default=15,help='Diagnostic heartbeat and stack sampling interval in seconds')
     a=p.parse_args(argv)
+    if a.timeout is not None and a.timeout <= 0:p.error('--timeout must be positive')
+    if a.wsl:p.error('DIRECT_WSL_RETIRED: omit --wsl to use Docker')
+    if a.native:
+        from .docker_toolchain import route_campaign
+        routed=route_campaign('b03d_compile',argv)
+        if routed is not None:return routed
     folder=a.project_root/'runtime/reports/python3_to_bend2_b03d'/f'{time.time_ns()}-{uuid.uuid4().hex[:8]}'
-    r=run(a.project_root,folder,wsl=a.wsl,bend=a.bend,timeout=a.timeout,source_only=not a.native,inventory=a.inventory,without_temporal=a.without_temporal)
+    r=run(a.project_root,folder,wsl=a.wsl,bend=a.bend,timeout=a.timeout,source_only=not a.native,inventory=a.inventory,without_temporal=a.without_temporal,heartbeat=a.heartbeat)
     print('REPORT',folder/'report.json',flush=True)
     return 0 if r['status']==('SERVICE_ENTRY_NATIVE_BUILT_NOT_CERTIFIED' if a.native else 'SERVICE_ENTRY_EMITTED_NOT_CERTIFIED') else 2
 

@@ -20,8 +20,9 @@ SCHEMA = 'mcel.fa12.supervision.v1'
 MAX_LINE = 65536
 MAX_JOURNAL = 64 * 1024 * 1024
 KINDS = {'stage','risk','lifecycle','terminal','target','http','fault','snapshot','heartbeat','action','provider','checkpoint','ledger'}
+SHUTDOWN_STAGES = frozenset('shutdown-'+x for x in ('observer','browser','http-server','profile'))
 TOKEN = re.compile(r'[A-Za-z0-9_.-]{1,100}\Z')
-SAFE_KEYS = set('id surface category endpoint method status count unavailable targets worker wallet metamask cdp ready visible controls workerMounted walletMounted dialogs passwordFields phraseFields consent enabled checked unchecked view network connected ring activeJobs accepting seller remoteEnabled ask busyOnly mode daily rate maxTokens rows matching balances available held spent earned request session matched chain verified required before after credit receipt accepted reason operation checkpoint active observed connection registration phase'.split())
+SAFE_KEYS = set('id surface category endpoint method status count unavailable targets worker wallet metamask cdp ready visible controls workerMounted walletMounted dialogs passwordFields phraseFields consent enabled checked unchecked view network connected ring activeJobs accepting seller remoteEnabled ask busyOnly mode daily rate maxTokens rows matching balances available held spent earned request session matched chain verified required before after credit receipt accepted reason operation checkpoint active observed connection registration phase route elapsed startupError currentWorker currentWallet currentMetamask anchors'.split())
 SAFE_KEYS.update('decline-analytics basic-usage product-updates continue agree import-wallet recovery-phrase unlock later confirm finish worker-connect msk work-now save other'.split())
 
 def valid_data(value, depth=0):
@@ -37,7 +38,8 @@ class Journal:
     def __init__(self, path):
         self.path=Path(path);self.offset=0;self.pending=b'';self.seq=0;self.last_ms=-1
         self.last_heartbeat=None;self.last_stage='not-started';self.last_event=None
-        self.risk=False;self.terminal=None;self.coverage=set();self.cdp=False;self.fault=None;self.counts={};self.valid_bytes=0
+        self.shutdown_stage=None;self.shutdown_started=None;self.shutdown_failure=None;self.terminal_at=None;self.fixture_failure=None
+        self.last_diagnostic=None;self.selected_extension_observed=False;self.selected_extension_snapshot=None;self.current_coverage=set();self.risk=False;self.terminal=None;self.coverage=set();self.cdp=False;self.fault=None;self.counts={};self.valid_bytes=0
     def poll(self):
         if not self.path.exists(): return
         if self.path.is_symlink() or self.path.stat().st_size>MAX_JOURNAL: raise ValueError('journal-size-or-link')
@@ -57,15 +59,41 @@ class Journal:
                 self.last_heartbeat=time.monotonic()
                 self.coverage.update(k for k in ('worker','wallet','metamask') if r['data'].get(k) is True)
                 self.cdp=self.cdp or r['data'].get('cdp') is True
+                self.current_coverage={k for k in ('worker','wallet','metamask') if r['data'].get('current'+k.capitalize(),r['data'].get(k)) is True}
             if r['kind']=='stage':
                 self.last_stage=r['code'];print('FA12 STAGE',self.last_stage,flush=True)
+                if self.last_stage in SHUTDOWN_STAGES and self.last_stage!=self.shutdown_stage:
+                    self.shutdown_stage=self.last_stage;self.shutdown_started=time.monotonic()
+            if r['kind']=='snapshot' and r['surface'].startswith('metamask-') and r['code']=='selected-renderer':
+                d=r['data']
+                if type(d.get('id')) is int and d['id']>0 and d.get('category') in ('cdp-isolated','playwright-main') and d.get('ready') in ('interactive','complete'):
+                    self.selected_extension_snapshot=(r['seq'],d['id'],d.get('route'),d.get('category'))
+            if r['kind']=='checkpoint' and r['surface']=='observer' and r['code']=='selected-extension-observed':
+                d=r['data']
+                self.selected_extension_observed=(self.selected_extension_snapshot==(r['seq']-1,d.get('id'),d.get('route'),d.get('category')) and 'metamask' in self.current_coverage)
+            if r['kind']=='checkpoint' and r['surface']=='observer':
+                print('FA12 OBSERVATION',r['code'],r['data'].get('surface','unknown'),'elapsed_ms='+str(r['data'].get('elapsed',0)),flush=True)
+            if r['kind']=='fault':self.last_diagnostic={'surface':r['surface'],'code':r['code'],'data':r['data']}
+            if r['kind']=='fault' and r['code'] in ('snapshot-unavailable','snapshot-transport-failed','target-enumeration-unavailable','onboarding-incomplete','onboarding-step-failed','action-hook-unavailable'):
+                print('FA12 DIAGNOSTIC',r['surface'],r['code'],r['data'].get('reason',r['data'].get('status','unknown')),r['data'].get('route',''),r['data'].get('category',''),r['data'].get('operation',''),flush=True)
             if r['kind']=='risk': self.risk=True;print('FA12 EFFECT',r['code'],flush=True)
             if r['kind']=='fault' and r['code'] in ('coverage-lost','sampling-failed','required-surface-missing','page-crash'):
                 self.fault=r['code']
-            if r['kind']=='terminal': self.terminal=r['code']
+            if r['kind']=='lifecycle' and r['surface']=='observer' and r['code']=='stopped' and self.shutdown_stage is None:
+                # Older journal writers stopped observation before the context-close await.
+                self.shutdown_stage='shutdown-browser';self.shutdown_started=time.monotonic()
+            if r['kind']=='fault' and r['surface']=='harness' and r['code']=='shutdown-step-failed':
+                operation=r['data'].get('operation');why=r['data'].get('reason')
+                if 'shutdown-'+str(operation) in SHUTDOWN_STAGES and why in ('timeout','operation-failed'):
+                    self.shutdown_failure=self.shutdown_failure or 'shutdown-'+operation+'-'+why
+            if r['kind']=='fault' and r['surface']=='harness' and r['code']=='fixture-step-failed':
+                operation=r['data'].get('operation');why=r['data'].get('reason')
+                if operation in ('fixture-launch','fixture-observer-start','fixture-navigation','fixture-initial-observation','fixture-initial-exercise','fixture-remount','fixture-remount-exercise','fixture-isolated-renderer') and why in ('browser-policy-blocked','navigation-context-replaced','frame-detached','target-closed','probe-timeout','binding-unavailable','access-refused','unclassified-probe-error','renderer-type-error','renderer-reference-error','renderer-syntax-error','renderer-evaluation-refused','isolated-world-unavailable','isolated-frame-unavailable','isolated-result-unavailable','isolated-evaluation-exception'):
+                    self.fixture_failure=operation+'-'+why
+            if r['kind']=='terminal': self.terminal=r['code'];self.terminal_at=time.monotonic()
             self.valid_bytes+=len(line)+1
     def summary(self):
-        return {'events':self.seq,'counts':self.counts,'stage':self.last_stage,'last_event':self.last_event,'risk':self.risk,'terminal':self.terminal,'coverage':sorted(self.coverage),'cdp':self.cdp,'fault':self.fault,'partial_line':bool(self.pending),'validated_bytes':self.valid_bytes}
+        return {'events':self.seq,'counts':self.counts,'stage':self.last_stage,'last_event':self.last_event,'risk':self.risk,'terminal':self.terminal,'coverage':sorted(self.coverage),'current_coverage':sorted(self.current_coverage),'last_diagnostic':self.last_diagnostic,'cdp':self.cdp,'fault':self.fault,'partial_line':bool(self.pending),'validated_bytes':self.valid_bytes,'shutdown_stage':self.shutdown_stage,'shutdown_failure':self.shutdown_failure,'fixture_failure':self.fixture_failure,'selected_extension_observed':self.selected_extension_observed}
 
 def save(path,row):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -84,7 +112,7 @@ def kill_tree(child):
     except subprocess.TimeoutExpired:
         child.kill();child.wait(timeout=8)
 
-def supervised(command, *, cwd, env, folder, phase, timeout, required=(), classify=None, heartbeat=True, startup=75, stall=30):
+def supervised(command, *, cwd, env, folder, phase, timeout, required=(), classify=None, heartbeat=True, startup=75, stall=30, shutdown_timeout=20):
     """Run and tail a uniquely named journal; stdout/stderr never reach disk logs.
 
     stderr is anonymous temporary storage for the existing bounded classifier.
@@ -103,8 +131,15 @@ def supervised(command, *, cwd, env, folder, phase, timeout, required=(), classi
                     j.poll();break
                 if j.fault:reason='observer-'+j.fault;break
                 if now-start>timeout:reason='deadline-exceeded';break
-                if heartbeat and j.last_heartbeat is None and now-start>startup:reason='observer-startup-timeout';break
-                if heartbeat and j.last_heartbeat is not None and now-j.last_heartbeat>stall:reason='observer-heartbeat-lost';break
+                # A deliberate shutdown ends renderer heartbeats. It does not
+                # excuse a stalled close or a process which never exits.
+                if j.terminal_at is not None:
+                    if now-j.terminal_at>shutdown_timeout:reason=j.shutdown_failure or 'child-exit-after-terminal-timeout';break
+                elif j.shutdown_started is not None:
+                    if now-j.shutdown_started>shutdown_timeout:reason=j.shutdown_failure or j.shutdown_stage+'-timeout';break
+                elif heartbeat:
+                    if j.last_heartbeat is None and now-start>startup:reason='observer-startup-timeout';break
+                    if j.last_heartbeat is not None and now-j.last_heartbeat>stall:reason='observer-heartbeat-lost';break
                 if now-last_print>=5:
                     print('FA12 LIVE',phase,'stage='+j.last_stage,'events='+str(j.seq),'coverage='+','.join(sorted(j.coverage)),flush=True);last_print=now
                     save(summary_path,{'schema':SCHEMA,'phase':phase,'status':'RUNNING',**j.summary()})
@@ -112,9 +147,19 @@ def supervised(command, *, cwd, env, folder, phase, timeout, required=(), classi
             if code is None:
                 # Never let a killed browser imply that an effect did not occur.
                 kill_tree(child);j.poll()
+            elif j.shutdown_failure:
+                reason=j.shutdown_failure
+                if code==0:code=None
+            elif j.fixture_failure:
+                reason=j.fixture_failure
+                if code==0:code=None
+            elif code!=0 and j.fault:
+                reason='observer-'+j.fault
             elif code!=0:
                 err.seek(0,os.SEEK_END);err.seek(max(0,err.tell()-65536));text=err.read(65536).decode('utf-8','replace')
                 reason=classify(text) if classify else 'child-failed'
+            elif phase=='onboarding' and not j.selected_extension_observed:
+                code=None;reason='selected-extension-observation-unverified'
             elif j.pending or j.terminal!='completed' or j.fault or (heartbeat and j.last_heartbeat is None) or not set(required).issubset(j.coverage) or (heartbeat and not j.cdp):
                 code=None;reason='observer-terminal-or-coverage-unverified'
             else:reason='exited-0'

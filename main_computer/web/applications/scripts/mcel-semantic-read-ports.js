@@ -647,7 +647,19 @@
           const entry=currentEntries.get(a.relativePath);
           if(!entry || !routeableApps.has(entry.suggestedApp))err("suggested-application-not-authorized");
           const route="/applications/"+entry.suggestedApp+(entry.suggestedApp==="onlyoffice"?"?"+new URLSearchParams({file_root:a.rootId,file_path:a.relativePath}):"");
-          const accepted=navigate(route,{rootId:a.rootId,relativePath:a.relativePath,appId:entry.suggestedApp});
+          let accepted;
+          // Preserve explicitly supplied adapters and standalone behavior. The
+          // embedded spreadsheet pilot must not fall back to top navigation
+          // after a coordinated refusal or uncertain outcome.
+          let shell=null;try{if(global.parent!==global)shell=global.parent.__mcelApplicationsShell;}catch(_){}
+          if(!options.navigate&&entry.suggestedApp==="onlyoffice"&&shell){
+            if(typeof shell.requestResourceActivation!=="function")err("navigation-coordinator-unavailable");
+            const request={schema:"mcel.resource-navigation.v1",operation:"open",placement:"current",
+              handoffId:global.crypto.randomUUID(),target:{kind:"file",appId:"onlyoffice",rootId:a.rootId,relativePath:a.relativePath,category:entry.category}};
+            const listing=lastListing,epoch=rootEpoch,sequence=readSequence;
+            const receipt=await shell.requestResourceActivation(global,request,()=>lastListing===listing&&rootEpoch===epoch&&readSequence===sequence&&authorized(req));
+            accepted=receipt?.status==="presented";
+          }else accepted=await navigate(route,{rootId:a.rootId,relativePath:a.relativePath,appId:entry.suggestedApp});
           if(accepted!==true)err("navigation-not-accepted");
           return "Navigation requested: "+route;
         }

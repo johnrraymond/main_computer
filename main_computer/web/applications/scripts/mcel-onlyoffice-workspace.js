@@ -10,7 +10,7 @@
     const lines=[];for(let r=0;r<height;r++)lines.push(result.cells.slice(r*width,(r+1)*width).map(c=>encode(c.value)).join(','));
     return lines.join('\r\n')+'\r\n';
   }
-  function mount(root,importWorkbook,app){
+  function mount(root,importWorkbook,app,navigation={}){
     const region=name=>root.querySelector('[data-mcel-region="interface-region:onlyoffice.'+name+'"]');
     const header=region('header'),library=region('library'),editor=region('editor'),advanced=region('advanced'),activity=region('activity');
     if(!header||!library||!editor||!advanced||!activity)throw Error('ONLYOFFICE regions unavailable');
@@ -41,7 +41,7 @@
       const csv=selectionCSV(data.result),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='selection.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notice.textContent='Selected range exported; formula-like text escaped for CSV safety.';
     }catch(error){notice.textContent='CSV export failed: '+String(error.message||error);}finally{csvButton.disabled=false;}};
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='Advanced';toggle.setAttribute('aria-expanded','false');header.append(toggle);advanced.hidden=true;
-    const programs=global.McelOnlyOfficePrograms.mount(advanced,notice,app);
+    const programs=global.McelOnlyOfficePrograms.mount(advanced,notice,app,navigation);
     toggle.addEventListener('click',()=>{advanced.hidden=!advanced.hidden;toggle.setAttribute('aria-expanded',String(!advanced.hidden));if(!advanced.hidden)void programs.opened();});
     const name=library.querySelector('[data-mcel-node="surface-node:onlyoffice.new-workbook"] input');if(!name)throw Error('Workbook name input unavailable');
     return {host,picker,notice,name,programs};

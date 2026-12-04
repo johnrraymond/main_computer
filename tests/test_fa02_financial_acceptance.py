@@ -47,11 +47,12 @@ def recovery():
                      'committed_credit_wei':'750000000000000000'}}}
 
 
-def test_recovery_discovered_and_certification_unchanged(tmp_path):
+def test_recovery_discovered_and_required_in_certification(tmp_path):
     path=tmp_path/f.BASE/'recovery.json'; path.parent.mkdir(parents=True); path.write_text(json.dumps(recovery()))
     out=release.evaluate_functional(tmp_path)
     assert out['gates']['P0-04']['status']=='PASS'
-    assert 'P0-04/durability' not in release.REQUIRED_PROOFS
+    assert 'fa02-durability' in release.REQUIRED_PROOFS['P0-04/durability']
+    assert 'fa02-durability' in release.historical(tmp_path)[0]
     assert out['gates']['P0-03']['status']!='PASS'
 
 

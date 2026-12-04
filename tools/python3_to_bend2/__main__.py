@@ -12,6 +12,10 @@ from .feature_cases import PROBES
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == 'docker':
+        from .docker_toolchain import main as docker_main
+        return docker_main(args[1:])
+
     if args and args[0] == 'verify-service':
         from .service_verification import main as verification_main
         return verification_main(args[1:])

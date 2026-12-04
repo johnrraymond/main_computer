@@ -23,6 +23,7 @@ WIRE = {
     'request': (1, 'http_request_poll'), 'finish_request': (2, 'http_finish'),
     'socket_bind': (2, 'http_socket_bind'), 'socket_object': (1, 'http_socket_object'),
     'socket_close': (1, 'http_socket_close'), 'socket_shutdown': (2, 'http_socket_shutdown'),
+    'socket_recv': (2, 'http_socket_recv_poll'), 'socket_sendall': (2, 'http_socket_sendall_poll'),
     'spawn': (1, 'http_spawn'),
 }
 

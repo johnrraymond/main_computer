@@ -15,7 +15,8 @@
  function slot(account){if(!account)return 'unified';if(!profileAccounts.has(account))profileAccounts.set(account,(account.startsWith('atomic:')?'atomic':'gofer')+'-'+(profileAccounts.size+1));return profileAccounts.get(account);}
  if(profiling)global.__mcEmailProfile=Object.freeze({emit,slot,drain:()=>({events:profileEvents.splice(0),dropped:profileDropped})});
  const specs={inventory:[],navigation:['account'],reconnect:[],'load-mailbox':['account','folder','query'],view:['mode'],list:['account','query'],next:[],previous:[],refresh:[],page:[],read:['selected'],attachments:['selected'],download:['selected','file'],back:[],compose:[],reply:['selected'],'prepare-draft':[],sync:[],flag:['kind','selected'],'mark-read':['selected'],'folder-context':['selected'],'move-message':['selected','target'],'trash-message':['selected'],'restore-message':['selected'],'permanent-delete':['selected','confirmation'],enroll:['provider','email','password'],'create-atomic':['username'],'enroll-other':['email','password','username','imap_host','imap_port','imap_tls_mode','smtp_host','smtp_port','smtp_tls_mode'],'rfc-coolify-discover':['coolify_url','password','server_uuid'],'rfc-managed-deploy':['coolify_url','password','server_uuid','project_uuid','environment_uuid','domain','mail_host','email'],'rfc-managed-list':[],'rfc-managed-identities':['server_id'],'rfc-managed-enroll-initial':['server_id','email'],'rfc-managed-create':['server_id','email','confirmation'],'rfc-managed-reset':['server_id','email','confirmation'],'rfc-managed-enroll-pending':['server_id','email'],'rfc-managed-forget-authority':['server_id','confirmation'],'rfc-managed-restore-authority':['server_id','password'],send:['from_email','to','subject','body','attachment_manifest']};
- const writes=new Set(['sync','flag','mark-read','move-message','trash-message','restore-message','permanent-delete','enroll','enroll-other','create-atomic','rfc-coolify-discover','rfc-managed-deploy','rfc-managed-enroll-initial','rfc-managed-create','rfc-managed-reset','rfc-managed-enroll-pending','rfc-managed-forget-authority','rfc-managed-restore-authority','send']);
+ Object.assign(specs,{'credential-availability':['account'],'change-credentials':['account'],'update-credentials':['account'],'rfc-cm05-replace':['account','email','ticket'],'rfc-cm05-managed-change':['server_id','account','email','ticket'],'rfc-cm05-managed-recover':['server_id','account','email'],'rfc-cm05-managed-status':['server_id']});
+ const writes=new Set(['rfc-cm05-replace','rfc-cm05-managed-change','rfc-cm05-managed-recover','sync','flag','mark-read','move-message','trash-message','restore-message','permanent-delete','enroll','enroll-other','create-atomic','rfc-coolify-discover','rfc-managed-deploy','rfc-managed-enroll-initial','rfc-managed-create','rfc-managed-reset','rfc-managed-enroll-pending','rfc-managed-forget-authority','rfc-managed-restore-authority','send']);
  function admitted(r){const name=r?.intentId?.slice(7);return !!name&&Object.hasOwn(specs,name)&&r.appId==='email'&&r.intentId==='intent:'+name&&r.effectId==='effect:'+name+'.request'&&r.capabilityId==='capability:mail-'+(writes.has(name)?'writer':'reader')&&r.operation===name&&r.runtimeMethod===name.replace(/-([a-z])/g,(_,c)=>c.toUpperCase())&&r.risk===(writes.has(name)?'consequential':'external-read')&&r.arguments&&Object.keys(r.arguments).sort().join(',')===specs[name].slice().sort().join(',')&&Object.entries(r.arguments).every(([k,v])=>k.endsWith('_port')?Number.isInteger(v):typeof v==='string');}
  async function api(action,args={},signal){
   const tracked=profiling&&['read-start','read-poll'].includes(action), id=tracked?caseId():0, start=tracked?now():0;
@@ -101,6 +102,31 @@
    result.push({id:'add',label:'Add Account'},{id:'servers',label:'My Mail Servers'});return result;
   }
   const accountId=key=>typeof key==='string'&&key.startsWith('account:')&&Object.hasOwn(senders,key.slice(8))?key.slice(8):null;
+  // The observed account ID is immutable; no selection by label or first match.
+  function passwordAccount(key){const id=accountId(key);return id&&!id.startsWith('atomic:')&&!senders[id].default_identity?{account:id,email:senders[id].email}:null;}
+  function credentialAccounts(email){return accountOrder.map(id=>passwordAccount('account:'+id)).filter(a=>a&&a.email.toLowerCase()===email.toLowerCase());}
+  function credentialAccount(key){const a=passwordAccount(key);return a&&credentialAccounts(a.email).length===1?a:null;}
+  const credentialDrafts=new Map();
+  function stageCredentials(action,target,password,smtpPassword){
+   if(!['rfc-cm05-replace','rfc-cm05-managed-change'].includes(action)||!password||typeof password!=='string')throw Error('Credential input required');
+   const ticket=Array.from(global.crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('');
+   credentialDrafts.set(ticket,{action,account:target.account,email:target.email,server_id:target.server_id||'',password,smtpPassword});return ticket;
+  }
+  function clearCredential(ticket){credentialDrafts.delete(ticket);}
+  function verifiedAccount(a){const observed=credentialAccount('account:'+a.account);if(!observed||observed.email!==a.email)throw Error('Credential account binding unavailable');return observed;}
+  async function credentialMutation(action,a){
+   const staged=credentialDrafts.get(a.ticket);clearCredential(a.ticket);
+   verifiedAccount(a);
+   const {account,email}=a;let payload={account,email};
+   if(action!=='rfc-cm05-replace')payload={...payload,server_id:a.server_id,confirmation:email};
+   if(action!=='rfc-cm05-managed-recover'){
+    if(!staged||staged.action!==action||staged.account!==account||staged.email!==email||staged.server_id!==(a.server_id||''))throw Error('Credential submission expired or target changed');
+    payload.password=staged.password;if(action==='rfc-cm05-replace'&&staged.smtpPassword)payload.smtp_password=staged.smtpPassword;
+   }
+   const result=await api(action,payload);
+   if(result.account!==account||result.state!=='VERIFIED')throw Error('Credential outcome unverified');
+   mailboxCache.clear();mailJob=null;nextMailboxRefresh=Date.now();return 'VERIFIED';
+  }
   const folderKey=(id,folder)=>'folder:'+JSON.stringify([id,folder]);
   function folderRows(key){const id=accountId(key);return id===null?[]:Object.entries(folders).map(([folder,label])=>({id:folderKey(id,folder),label}));}
   function preferredFolder(key){const id=accountId(key);return id===null?'':folderKey(id,rememberedFolders.get(id)||'inbox');}
@@ -178,6 +204,10 @@
   async function invoke(r){if(!admitted(r)||busy)throw Error('Mail operation not admitted');busy=true;const a=r.arguments;const controller=writes.has(r.operation)?null:new AbortController();if(controller)activeRead=controller;const signal=controller?.signal;try{switch(r.operation){
    case 'inventory':case 'reconnect':return await loadInventory(signal);
    case 'navigation':return folderRows(a.account);
+   case 'credential-availability':return !credentialAccount(a.account)?'unavailable':/^(Mailbox unavailable:|Mailbox connection interrupted|Unavailable sources:)| · Unavailable sources:/.test(mailNotice)?'repair':'available';
+   case 'change-credentials':case 'update-credentials':{const target=credentialAccount(a.account);if(!target)throw Error('Choose a supported existing account');return target.email;}
+   case 'rfc-cm05-replace':case 'rfc-cm05-managed-change':case 'rfc-cm05-managed-recover':return await credentialMutation(r.operation,a);
+   case 'rfc-cm05-managed-status':{const d=await api(r.operation,{server_id:a.server_id});if(d.pending===null)return {state:'NONE',account:'',email:''};const p=d.pending;if(!p||!['REMOTE_RESET_INTENT','REMOTE_VERIFIED'].includes(p.state)||typeof p.account!=='string'||!p.account||typeof p.email!=='string'||!p.email)throw Error('Credential status unverified');return {state:p.state,account:p.account,email:p.email};}
    case 'view':if(!['connecting','add','mail','reader','compose','servers'].includes(a.mode))throw Error('Invalid view');return a.mode;
    case 'load-mailbox':case 'list':case 'next':case 'previous':case 'refresh':return await list(a,r.operation,signal);
    case 'page':if(!mailObserved)return mailJob?'Loading messages…':mailNotice?'Mailbox unavailable · Refresh to retry':'No mailbox loaded';if(mailCached)return mailJob?'Last loaded mailbox · Refreshing':'Last loaded mailbox · Refresh to retry';return available?`${offset+1}–${Math.min(offset+rows.length,available)} of ${truncated?available+'+':total}${mailNotice?' (responding sources)':''}`:mailNotice?'No messages in responding sources':'No messages';
@@ -206,7 +236,7 @@
   }}finally{if(activeRead===controller)activeRead=null;busy=false;}}
   const managedActions=new Set(['list','controllers','register','discover','prepare','status','identities','deploy','recover','diagnostics','undeploy','withdraw','create-mailbox','reset-mailbox','recover-mailbox','enroll']);
   async function managedCall(action,args={}){if(!managedActions.has(action))throw Error('Managed mail operation not admitted');const result=await api('rfc-cm03-'+action,args);if(action==='enroll'){inventoryJob=null;location='';destination=null;}return result;}
-  return Object.freeze({managedCall,chooseAttachments,profileProjection:()=>projectionId,authorize:async r=>admitted(r)&&!busy,invoke,preferred,preferredFolder,validFolder,navRows,setLocation,isBusy:()=>busy,cancelRead,hasPending:()=>!!mailJob,hasInventoryPending:()=>!!inventoryJob,mailPollDue:()=>mailJob?Date.now()>=(mailJob.due||0):destination?.account!=null&&nextMailboxRefresh>0&&Date.now()>=nextMailboxRefresh,inventoryPollDue:()=>!!inventoryJob&&Date.now()>=(inventoryJob.due||0),mailNotice:()=>mailNotice,emptyMessage:()=>!mailObserved?(mailJob?'Loading messages…':mailNotice?'Mailbox unavailable — refresh to retry':'Mailbox not yet loaded'):mailNotice?'No messages in responding sources':'No messages to display',inventoryNotice:()=>inventoryNotice,takeSubmittedDraft:()=>{const draft=submittedDraft;submittedDraft=null;return draft;}});
+  return Object.freeze({managedCall,credentialAccount,credentialAccounts,stageCredentials,clearCredential,chooseAttachments,profileProjection:()=>projectionId,authorize:async r=>admitted(r)&&!busy,invoke,preferred,preferredFolder,validFolder,navRows,setLocation,isBusy:()=>busy,cancelRead,hasPending:()=>!!mailJob,hasInventoryPending:()=>!!inventoryJob,mailPollDue:()=>mailJob?Date.now()>=(mailJob.due||0):destination?.account!=null&&nextMailboxRefresh>0&&Date.now()>=nextMailboxRefresh,inventoryPollDue:()=>!!inventoryJob&&Date.now()>=(inventoryJob.due||0),mailNotice:()=>mailNotice,emptyMessage:()=>!mailObserved?(mailJob?'Loading messages…':mailNotice?'Mailbox unavailable — refresh to retry':'Mailbox not yet loaded'):mailNotice?'No messages in responding sources':'No messages to display',inventoryNotice:()=>inventoryNotice,takeSubmittedDraft:()=>{const draft=submittedDraft;submittedDraft=null;return draft;}});
  }
  global.McelSemanticEmailPorts=Object.freeze({create,admitted});
 })(typeof window==='undefined'?globalThis:window);

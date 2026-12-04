@@ -127,6 +127,9 @@ def fingerprint(root):
 def source_matches(root, row):
     if row.get('source_fingerprint') == fingerprint(root):
         return True
+    from tools.fa12_evidence_scope import receipt_matches
+    if receipt_matches(row, source_manifest(root)):
+        return True
     # Narrow one-time migration for complete receipts written by FA10.
     # Validate the original manifest hash; never rewrite the original receipt.
     # Only this exact audited runner revision and the unrelated renderer may
@@ -143,6 +146,15 @@ def source_matches(root, row):
         return False
     from tools.fa10a_scope_revision import AUDITED_RUNNER_SHA
     current = source_manifest(root)
+    # For older FA10/FA11 receipts, first reverse this exact policy-only revision.
+    from tools.fa12_evidence_scope import TRANSITIONS, UNRELATED_APP_LEAVES
+    current = dict(current)
+    for path, (before, after) in TRANSITIONS.items():
+        if current.get(path) == after and path in old and old[path] != after:
+            current[path] = before
+    for path in UNRELATED_APP_LEAVES:
+        if path in old: current[path] = old[path]
+        else: current.pop(path, None)
     # FA11 changes only acceptance orchestration and one evaluator assertion
     # in this manifest, not the actual isolated test cases or production code.
     # Compare against the exact preceding bytes, not a wildcard exclusion.

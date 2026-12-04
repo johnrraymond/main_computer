@@ -32,6 +32,7 @@ SCRIPTS = (
     "main_computer/web/applications/scripts/chat-console-code-runtime.js",
     "main_computer/web/applications/scripts/mcel-semantic-layout-inference.js",
     "main_computer/web/applications/scripts/mcel-semantic-chat-console.js",
+    "main_computer/web/applications/scripts/mcel-resource-navigation.js",
     "main_computer/web/applications/scripts/chat-console.js",
 )
 REQUIRED_REGIONS = frozenset({"application", "shell", "header", "status", "thread-layout", "threads", "workspace", "notebook"})

@@ -22,6 +22,17 @@ GROUPS = (
     ('presentation', 16, ('test_mcel_presentation_lifecycle_contract', 'test_mcel_mount_presentation_selftest', 'test_mcel_operational_mount_contract', 'test_mcel_mouse_buffer')),
     ('task-manager-pilot', 3, ('test_mcel_task_manager_mount_convergence',)),
     ('sparkle', 3, ('test_mcel_mouse_buffer_sparkle_lifecycle', 'test_mcel_tng_glass_optics')),
+    ('navigation-view-protocol', 13, ('test_mcel_navigation_view_protocol',)),
+    ('resource-navigation-foundation', 40, ('test_mcel_resource_navigation',)),
+    ('shared-exit-contract', 3, ('test_mcel_shared_exit_contract',)),
+    ('resource-activation-pilot', 7, ('test_mcel_resource_activation_pilot',)),
+    ('shell-history-restoration', 2, ('test_mcel_shell_history_restoration',)),
+    ('nested-navigation-enrollment', 4, ('test_mcel_nested_navigation_enrollment',)),
+    ('durable-export-receipts', 10, ('test_mcel_durable_export_receipts',)),
+    ('durable-export-gateway', 1, ('test_mcel_durable_export_gateway',)),
+    ('durable-export-browser', 4, ('test_mcel_durable_export_browser',)),
+    ('task-manager-reference-navigation', 11, ('test_mcel_task_manager_reference_navigation',)),
+    ('workspace-address-authority', 3, ('test_mcel_workspace_address_authority',)),
 )
 REQUIRED = {'TASK_SUBROUTE_SHARED_AUTHORITY', 'TASK_SHELL_VIEW_BRIDGE_PRESENT'}
 FORBIDDEN = {'TASK_SUBROUTE_DECLARATION_DRIFT', 'TASK_SHELL_AND_CHILD_HISTORY_WRITERS'}

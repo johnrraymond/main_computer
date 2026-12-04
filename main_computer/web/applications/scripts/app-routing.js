@@ -40,7 +40,7 @@
     // The four accepted semantic apps are canonical standalone routes.
     // A desktop-icon click must navigate there, rather than rendering the
     // incumbent panel inside the already-loaded legacy application shell.
-    const semanticCanonicalApps = new Set(["calculator", "file-explorer", "task-manager", "code-editor", "chat-console", "onlyoffice", "terminal", "document", "worker", "wallet"]);
+    const semanticCanonicalApps = new Set(["calculator", "file-explorer", "task-manager", "code-editor", "chat-console", "onlyoffice", "terminal", "document", "worker", "wallet", "email"]);
     function setActiveApp(appName, options = {}) {
       const normalizedApp = routeableApps.has(appName) ? appName : "desktop";
       if (semanticCanonicalApps.has(normalizedApp)) {
@@ -67,7 +67,6 @@
       const isAstrometric = normalizedApp === "astrometric";
       const isConductor = normalizedApp === "conductor";
       const isAiControl = normalizedApp === "ai-control";
-      const isEmail = normalizedApp === "email";
       const isGitTools = normalizedApp === "git-tools";
       const isGameEditor = normalizedApp === "game-editor";
       const isWebsiteBuilder = normalizedApp === "website-builder";
@@ -86,12 +85,11 @@
       if (astrometricApp) astrometricApp.style.display = isAstrometric ? "grid" : "none";
       if (conductorApp) conductorApp.style.display = isConductor ? "grid" : "none";
       if (aiControlApp) aiControlApp.style.display = isAiControl ? "grid" : "none";
-      if (emailApp) emailApp.style.display = isEmail ? "grid" : "none";
       gitToolsApp.style.display = isGitTools ? "grid" : "none";
       gameEditorApp.style.display = isGameEditor ? "grid" : "none";
       if (websiteBuilderApp) websiteBuilderApp.style.display = isWebsiteBuilder ? "grid" : "none";
       if (mcelLabApp) mcelLabApp.style.display = isMcelLab ? "grid" : "none";
-      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isConductor || isAiControl || isEmail || isGitTools || isGameEditor || isWebsiteBuilder || isMcelLab ? "none" : "grid";
+      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isConductor || isAiControl || isGitTools || isGameEditor || isWebsiteBuilder || isMcelLab ? "none" : "grid";
       demoControls.style.display = isWebgl ? "grid" : "none";
       layoutDesktopIcons(normalizedApp);
       if (isDesktop) {
@@ -113,10 +111,6 @@
         running = false;
         glStatus.textContent = "AI Control ready";
         initAiControlApp();
-      } else if (isEmail) {
-        running = false;
-        glStatus.textContent = "email ready";
-        initEmailApp();
       } else if (isGitTools) {
         running = false;
         glStatus.textContent = "git tools ready";

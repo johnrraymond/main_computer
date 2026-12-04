@@ -20,29 +20,19 @@ def test_install_cli_dispatch():
         mocked.assert_called_once_with(['--wsl'])
 
 
-@pytest.mark.parametrize('check,expected', [
-    (result(stdout='ALL PROOFS CHECK\n'),0),
-    (result(stdout='ALL PROOFS CHECK\n',stderr="wsl: Failed to start the systemd user session for 'test'. See journalctl for more details.\n"),0),
-    (result(stdout="wsl: Failed to start the systemd user session for 'test'. See journalctl for more details.\nALL PROOFS CHECK\n"),0),
-    (result(stdout='ALL PROOFS CHECK\nUse --verdict for mathematical validity.\n'),2),
-    (result(1,stderr='Error: BendTT infrastructure: missing lean'),2),
-    (result(0,stdout='ALL PROOFS CHECK\n',stderr='unrecognized warning'),2),
-])
-def test_install_demands_real_kernel_verdict(check,expected):
-    with patch.object(install.sys,'platform','win32'), patch.object(install,'install_cbmc',return_value=True) as cbmc, patch.object(install,'install_peer',return_value=True) as peer, patch.object(native,'_wsl',side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),check]) as wsl:
-        assert install.main(['--wsl']) == expected
-        assert wsl.call_count == 2
-        assert cbmc.call_count == (1 if expected == 0 else 0)
-        assert peer.call_count == (1 if expected == 0 else 0)
-        assert wsl.call_args.args[0].startswith('unset BENDTT\n')
-        assert wsl.call_args.args[-1] == '--verdict'
-        assert wsl.call_args.kwargs['source'] == install._PROBE
+def test_install_refuses_direct_wsl_without_launch():
+    with patch.object(native,'_wsl') as launch, patch.object(install.subprocess,'run') as invoke:
+        assert install.main(['--wsl'])==2
+        assert install.main(['--peer-only'])==2
+        assert not install.install_peer(42)
+        launch.assert_not_called(); invoke.assert_not_called()
 
 
-def test_failed_setup_never_checks_kernel():
-    with patch.object(install.sys,'platform','win32'), patch.object(native,'_wsl',return_value=result(1,stderr='download failed')) as wsl:
-        assert install.main(['--wsl']) == 2
-        assert wsl.call_count == 1
+def test_install_delegates_to_docker_build():
+    from tools.python3_to_bend2 import docker_toolchain
+    with patch.object(docker_toolchain,'main',return_value=0) as build:
+        assert install.main([])==0
+        build.assert_called_once_with(['--docker','docker','build'])
 
 
 def executable(path, body):
@@ -127,8 +117,8 @@ def test_cbmc_install_checks_both_controls_before_saving_pin():
 
 
 def test_cbmc_failure_prevents_install_success():
-    with patch.object(install.sys,'platform','win32'), patch.object(install,'install_cbmc',return_value=False), patch.object(install,'install_peer',return_value=True), patch.object(native,'_wsl',side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),result(stdout='ALL PROOFS CHECK\n')]):
-        assert install.main(['--wsl'])==2
+    with patch.object(install,'install_cbmc',return_value=False):
+        assert install.main(['--cbmc-only'])==2
 
 
 def test_failed_cbmc_pull_never_runs_probe():
@@ -142,48 +132,6 @@ def test_wrong_version_or_negative_control_prevents_pin(version,negative):
     with patch.object(install.cbmc_container,'prepare',return_value={}), patch.object(install.cbmc_container,'run',side_effect=[result(stdout=version),cbmc_result(),negative]), patch.object(install.cbmc_container,'save_pin') as save:
         assert not install.install_cbmc(42)
         save.assert_not_called()
-
-
-PEER_OK = result(stdout='BEND_INSTALL_PEER VERIFIED\n')
-
-
-def test_peer_reuses_verified_dependencies():
-    with patch.object(native, '_wsl', return_value=PEER_OK) as wsl, patch.object(install.subprocess, 'run') as apt:
-        assert install.install_peer(42)
-        wsl.assert_called_once_with(install._PEER_INSTALL, 'bend', install._PEER_CHECK, timeout=42)
-        apt.assert_not_called()
-
-
-@pytest.mark.parametrize('apt_code,second,expected', [(0, PEER_OK, True), (1, PEER_OK, False), (0, result(1), False)])
-def test_peer_bootstraps_pip_only_when_missing(apt_code, second, expected):
-    with patch.object(native, '_wsl', side_effect=[result(42), second]) as wsl, patch.object(install.subprocess, 'run', return_value=result(apt_code)) as apt:
-        assert install.install_peer(42) is expected
-        assert wsl.call_count == (1 if apt_code else 2)
-        assert apt.call_args.args[0] == ['wsl.exe', '--user', 'root', '--cd', '/', '--exec', 'sh', '-c', install._PEER_APT]
-        assert 'python3-pip' in install._PEER_APT
-
-
-@pytest.mark.parametrize('failure', [result(1), result(stdout='not verified'), result(1, stdout='BEND_INSTALL_PEER VERIFIED\n')])
-def test_peer_refuses_failed_verification_without_root_install(failure):
-    with patch.object(native, '_wsl', return_value=failure), patch.object(install.subprocess, 'run') as apt:
-        assert not install.install_peer(42)
-        apt.assert_not_called()
-
-
-@pytest.mark.parametrize('ok', [True, False])
-def test_peer_only_skips_compiler_and_cbmc(ok):
-    with patch.object(install.sys, 'platform', 'win32'), patch.object(install, 'install_peer', return_value=ok) as peer, patch.object(native, '_wsl') as wsl, patch.object(install, 'install_cbmc') as cbmc:
-        assert main(['install', '--wsl', '--peer-only']) == (0 if ok else 2)
-        peer.assert_called_once_with(1800, 'bend')
-        wsl.assert_not_called()
-        cbmc.assert_not_called()
-
-
-def test_full_setup_requires_peer():
-    with patch.object(install.sys, 'platform', 'win32'), patch.object(install, 'install_peer', return_value=False) as peer, patch.object(install, 'install_cbmc') as cbmc, patch.object(native, '_wsl', side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),result(stdout='ALL PROOFS CHECK\n')]):
-        assert install.main(['--wsl']) == 2
-        peer.assert_called_once_with(1800, 'bend')
-        cbmc.assert_not_called()
 
 
 @pytest.mark.skipif(os.name != 'posix' or not shutil.which('sh'), reason='POSIX setup transport')

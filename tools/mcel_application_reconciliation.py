@@ -188,10 +188,14 @@ def scan(root, rows, completed, *, progress=None):
     last_notice = time.monotonic()
     references, candidates, includes = [], [], []
     retired = {r['path'] for r in rows}
-    # Match package-relative paths only inside SLH; generic contracts/src paths
-    # are legitimate in other applications and must not be globally flagged.
-    slh_relative = {p.removeprefix('mcel_apps/slh/'): p for p in retired if p.startswith('mcel_apps/slh/')}
-    slh_package_pattern = re.compile(r'(?<![\w./-])(?:\./)?(' + '|'.join(re.escape(p) for p in sorted(slh_relative, key=len, reverse=True)) + r')(?![\w./-])') if slh_relative else None
+    # Package-relative retired paths are scoped to their own app, not globally.
+    relative_patterns = {}
+    for app in ('slh', 'email'):
+        prefix = f'mcel_apps/{app}/'
+        mapping = {p.removeprefix(prefix): p for p in retired if p.startswith(prefix)}
+        if mapping:
+            expr = re.compile(r'(?<![\w./-])(?:\./)?(' + '|'.join(re.escape(p) for p in sorted(mapping, key=len, reverse=True)) + r')(?![\w./-])')
+            relative_patterns[prefix] = (mapping, expr)
     for index, path in enumerate(files, 1):
         rel = path.relative_to(root).as_posix()
         if progress and (index == 1 or index % 250 == 0 or time.monotonic() - last_notice >= 5):
@@ -215,8 +219,9 @@ def scan(root, rows, completed, *, progress=None):
             if pattern and any(prefix in normalized for prefix in prefixes):
                 for m in pattern.finditer(normalized):
                     hits.update(alternatives[m.group()])
-            if slh_package_pattern and rel.startswith('mcel_apps/slh/'):
-                hits.update(slh_relative[m.group(1)] for m in slh_package_pattern.finditer(normalized))
+            for prefix, (mapping, expr) in relative_patterns.items():
+                if rel.startswith(prefix):
+                    hits.update(mapping[m.group(1)] for m in expr.finditer(normalized))
             include_targets = set()
             if path.suffix == '.html' and scope == 'production-tree':
                 for m in INCLUDE.finditer(normalized):

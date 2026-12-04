@@ -71,11 +71,16 @@ def instrument(source: str) -> str:
     for line in lines:
         if 'IO.spawn(' in _STRING.sub('""',line) and line.strip() not in known_spawns:
             raise ValueError('unreviewed service task spawn: '+line.strip())
+    # Reverse reachability from the same reviewed suspension roots.
+    callers={name:set() for name in functions}
+    for name,edges in calls.items():
+        for target in edges:callers[target].add(name)
     suspends=set(yielding)
-    while True:
-        more={name for name,edges in calls.items() if edges&suspends}-suspends
-        if not more:break
-        suspends.update(more)
+    pending=list(yielding)
+    while pending:
+        for caller in callers[pending.pop()]:
+            if caller not in suspends:
+                suspends.add(caller);pending.append(caller)
     replacements={};inserts={};serial=0
     for name,(a,b,header) in functions.items():
         if name not in suspends:continue

@@ -222,6 +222,8 @@ def test_native_deploy_harness_browser(page,tmp_path,monkeypatch):
         call=page.evaluate('([n,a])=>window.cm04.calls.slice(n).find(x=>x.action===a&&x.result)',[before,action]);assert all(call['q'][k]==v for k,v in (expected or {}).items());return call['result']
     monkeypatch.setattr(h,'response',response)
     monkeypatch.setattr(h.m,'journal',lambda root,id:SimpleNamespace(data=page.evaluate('()=>({state:window.cm04.server.state,cm03_task:window.cm04.server.task,managed_mailboxes:Object.fromEntries(Object.keys(window.cm04.server.pending).map(email=>[email,{state:"READY",password:"dummy-protected"}]))})')))
+    # Browser mock supplies synthetic receipts, not a protected deployment journal.
+    monkeypatch.setattr(h.m,'reconcile_task',lambda root,j:j)
     remote=h.deploy_native(ui,tmp_path,j,PLACE,20)
     assert remote.data['state']=='READY' and remote.data['cm03_task']['state']=='PASS'
     calls=page.evaluate('window.cm04.calls.map(x=>x.action)');assert calls.count('deploy')==1 and calls.count('prepare')==1

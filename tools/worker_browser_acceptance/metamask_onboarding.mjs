@@ -1,4 +1,4 @@
-import {event} from './fa12_observer.mjs'
+import {event,routeCategory,observationError} from './fa12_observer.mjs'
 // MetaMask 13.x onboarding using the actual extension UI, not Synpress's
 // legacy '#metametrics-opt-in' flow. Only for the harness's disposable wallet.
 // Never record or print secret recovery phrases, passwords, input values,
@@ -614,6 +614,7 @@ export async function importDisposableWallet(page, mnemonic, password, {
   let idle = 0
   let phraseSubmitted = false
   let pendingTransition = null
+  let lastObservation = ''
   while (Date.now() < until) {
     // Once this run has submitted the disposable phrase, a separate live
     // wallet-home tab outranks an old completion tab, whose Done control may
@@ -632,8 +633,20 @@ export async function importDisposableWallet(page, mnemonic, password, {
       const next = await bestLivePage(context, extensionId, {fresh: true})
       if (next) { activePage = next; idle = 0; previous = null }
     }
+    // A temporary blank/error renderer is not a trusted action target. Wait for
+    // the expected extension to recover or replace the tab; never click through.
+    if(extensionId && (!activePage.url().startsWith(extensionHome(extensionId)) || activePage.isClosed?.())){
+      event('checkpoint','metamask-home','onboarding-route-transition',{route:routeCategory(activePage.url())})
+      const next=context?await bestLivePage(context,extensionId,{fresh:!phraseSubmitted}):null
+      if(next){activePage=next;idle=0;previous=null}else{await new Promise(resolve=>setTimeout(resolve,450));continue}
+    }
     const observed=await screenLabel(activePage)
-    event('stage','metamask-home',observed)
+    const route=routeCategory(activePage.url()), observation=observed+'|'+route
+    if(lastObservation!==observation){event('stage','metamask-home',observed,{route});lastObservation=observation}
+    if(observed==='extension-startup-error'){
+      event('fault','metamask-home','onboarding-incomplete',{status:observed,route})
+      throw Error('MetaMask onboarding incomplete: extension-startup-error')
+    }
     // Do not re-click a completed privacy or secret-import action while the
     // extension is still acknowledging it. A replacement tab or changed
     // route/screen clears the pending transition; otherwise fail precisely.
@@ -648,7 +661,7 @@ export async function importDisposableWallet(page, mnemonic, password, {
     const beforeUrl=activePage.url()
     let action
     try { action=await step(activePage, words, password, extensionId) }
-    catch(error){event('fault','metamask-home','onboarding-step-failed',{status:observed});throw error}
+    catch(error){event('fault','metamask-home','onboarding-step-failed',{status:observed,route,reason:observationError(error)});throw error}
     if(action)event('action','metamask-home',action)
     if(step===onboardingStep&&['analytics-declined','phrase-submitted','password-submitted'].includes(action)){
       pendingTransition={page:activePage,screen:observed,url:beforeUrl,action,deadline:Date.now()+20000}
@@ -680,7 +693,7 @@ export async function importDisposableWallet(page, mnemonic, password, {
     await activePage.waitForTimeout(450)
   }
   const detail = await safeScreenDiagnostics(activePage)
-  event('fault','metamask-home','onboarding-incomplete',{status:detail.screen})
+  event('fault','metamask-home','onboarding-incomplete',{status:detail.screen,route:detail.route,ready:detail.readyState,count:detail.testIds.length})
   const tabs = context && extensionId
     ? await safeExtensionTabsDiagnostics(context, extensionId, activePage) : null
   const tabSummary = tabs ? `, extensionTabs=${tabs.extensionTabs}, recognizedTabs=${tabs.recognizedTabs}, welcomeTabs=${tabs.welcomeTabs}, selectedTab=${tabs.selectedTab}, selectedClosed=${tabs.selectedClosed}` : ''

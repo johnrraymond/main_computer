@@ -122,6 +122,8 @@ def wait_task(ui,root,uid,action,timeout,*,report=None,prefix=None):
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             j=m.journal(root,uid);t=j.data.get('cm03_task',{})
+            if t.get('state')=='RUNNING':
+                j=m.reconcile_task(root,j);t=j.data.get('cm03_task',{})
             if t.get('action')==action and t.get('state') in ('PASS','FAIL','INTERRUPTED'):
                 code=t.get('error','');require(t['state']=='PASS',code if isinstance(code,str) and re.fullmatch(r'[A-Z][A-Z0-9_]{1,140}',code) else 'CM04_NATIVE_TASK_'+str(t['state']));return j
             ui.page.wait_for_timeout(500)

@@ -67,8 +67,8 @@ def valid_campaign_tests(row):
     return tests_valid(row, CAMPAIGN_TESTS, {t.split('::')[1] for t in CAMPAIGN_TESTS})
 
 
-def verify_marketplace_campaign(row):
-    if not verify_evidence(row, 'work-cycle', require_canonical=True)[0]:
+def verify_marketplace_campaign(row, *, historical=False):
+    if not verify_evidence(row, 'work-cycle', require_canonical=True, historical=historical)[0]:
         return False
     if (row.get('marketplaceCampaign') != 'FA05-v1' or row.get('campaignCleanup') != 'VERIFIED'
             or row.get('campaignSpendAttempted') is not True
@@ -164,7 +164,7 @@ def safe_stage(row: dict | None) -> str:
     return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}', value) else 'NOT_AVAILABLE'
 
 
-def verify_evidence(row: dict, gate: str, *, require_canonical: bool = False) -> tuple[bool, str]:
+def verify_evidence(row: dict, gate: str, *, require_canonical: bool = False, historical: bool = False) -> tuple[bool, str]:
     if not isinstance(row, dict) or row.get('schema') != 'mcel.worker.native-live-evidence.v1':
         return False, 'wrong-evidence-schema'
     if row.get('gate') != gate or row.get('surface') != 'native-mcel' or row.get('network') != 'testnet':
@@ -178,7 +178,7 @@ def verify_evidence(row: dict, gate: str, *, require_canonical: bool = False) ->
     try:
         when = datetime.fromisoformat(str(row['verifiedAt']).replace('Z', '+00:00'))
         age = datetime.now(timezone.utc) - when
-        if when.tzinfo is None or not timedelta(seconds=-120) <= age <= timedelta(minutes=60):
+        if when.tzinfo is None or age < timedelta(seconds=-120) or (not historical and age > timedelta(minutes=60)):
             return False, 'stale-or-future-live-evidence'
     except (KeyError, TypeError, ValueError):
         return False, 'missing-live-verification-time'

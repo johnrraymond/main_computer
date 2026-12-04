@@ -12,7 +12,7 @@ import json
 from pathlib import Path, PureWindowsPath
 
 from main_computer.mcel_dsl_compiler import compile_dsl_application
-from main_computer.mcel_navigation_contract import make_destination, task_manager_navigation_routes
+from main_computer.mcel_navigation_contract import make_destination, task_manager_navigation_routes, view_navigation_protocol, resource_navigation_protocol
 from main_computer.mcel_icon import render_icon
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
 import re
@@ -28,6 +28,7 @@ SCRIPTS = (
     # Reuse the same in-browser diagnostic registry as the legacy desktop.
     Path("main_computer/web/applications/scripts/mcel-diagnostic-plugins.js"),
     Path("main_computer/web/applications/scripts/mcel-applications-shell-launcher-diagnostic.js"),
+    Path("main_computer/web/applications/scripts/mcel-resource-navigation.js"),
     Path("main_computer/web/applications/scripts/mcel-applications-shell.js"),
     Path("main_computer/web/applications/scripts/mcel-desktop-activity.js"),
 )
@@ -335,7 +336,9 @@ def render_applications_shell_candidate(
     if extensions:
         registry = dict(registry)
         registry["apps"] = [*registry["apps"], *extensions]
-    registry = {**registry, "viewRoutes": {"task-manager": task_manager_navigation_routes()}}
+    registry = {**registry, "viewRoutes": {"task-manager": task_manager_navigation_routes()},
+                "viewNavigationProtocol": view_navigation_protocol(),
+                "resourceNavigationProtocol": resource_navigation_protocol(registry["apps"])}
     markup = _markup(ir, reference, extensions=extensions)
     payload = json.dumps(ir, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     apps_json = json.dumps(registry, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")

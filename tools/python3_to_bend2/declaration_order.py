@@ -34,13 +34,14 @@ def reorder_bend_declarations(source: str) -> str:
                 types[ctor] = name
         if match.group(1):
             initial_unsafe.add(name)
-    word_names = sorted(decls, key=len, reverse=True)
+    word_names = decls.keys()
     # Scan only tokens in each declaration; no guessed builtins. Constructor
     # tags create additional dependencies on the owning local datatype.
     deps = {}
     for name, block in decls.items():
         tokens = set(re.findall(r'(?<![A-Za-z_0-9.])([A-Za-z_][A-Za-z_0-9.]*)', block))
-        edge = {n for n in word_names if n in tokens and n != name}
+        edge = tokens & word_names
+        edge.discard(name)
         edge.update(types[token] for token in tokens if token in types and types[token] != name)
         deps[name] = edge
     ordered = []
@@ -70,7 +71,8 @@ def reorder_bend_declarations(source: str) -> str:
     for name in in_cycle:
         if decls[name].startswith('type '):
             raise ValueError('recursive native datatype dependency: ' + name)
+    unsafe = in_cycle | initial_unsafe
     for name in ordered:
-        if name in in_cycle | initial_unsafe and not decls[name].startswith('@unsafe def '):
+        if name in unsafe and not decls[name].startswith('@unsafe def '):
             decls[name] = '@unsafe ' + decls[name]
     return prefix.rstrip() + '\n\n' + '\n\n'.join(decls[name] for name in ordered) + '\n'

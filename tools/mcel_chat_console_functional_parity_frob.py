@@ -50,7 +50,7 @@ SCRIPTS_TO_LOAD = (
     "dom-bindings/chat-console.js",
     "chat-console-state.js", "chat-console-code-runtime.js",
 )
-POST_SCRIPTS = ("chat-console.js",)
+POST_SCRIPTS = ("mcel-resource-navigation.js", "chat-console.js",)
 
 
 def _sha256(path: Path) -> str:

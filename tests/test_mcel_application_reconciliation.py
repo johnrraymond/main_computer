@@ -35,9 +35,9 @@ class TestMCA14(unittest.TestCase):
     def test_real_ledger(self):
         ledger = json.loads(LEDGER.read_text())
         validate_ledger(ledger)
-        self.assertEqual(len(ledger['retired']), 104)
-        self.assertEqual(len(ledger['completed']), 11)
-        self.assertEqual(sum(r['originalBytes'] for r in ledger['retired']), 1779313)
+        self.assertEqual(len(ledger['retired']), 115)
+        self.assertEqual(len(ledger['completed']), 12)
+        self.assertEqual(sum(r['originalBytes'] for r in ledger['retired']), 1785158)
 
     def test_absence_and_deferred_failure(self):
         report = self.audit()

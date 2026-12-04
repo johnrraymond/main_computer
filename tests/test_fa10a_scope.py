@@ -48,7 +48,10 @@ def test_scope_is_only_other_apps_host(tmp_path):
     assert 'main_computer/slh/organization_wallet.py' in current
     assert 'main_computer/stable_hub.py' in current
     from tools.fa11_scope_revision import AFTER, previous_manifest
-    assert current[fa.RUNNER_PATH]==AFTER[fa.RUNNER_PATH]
+    from tools.fa12_evidence_scope import TRANSITIONS
+    before, after=TRANSITIONS[fa.RUNNER_PATH]
+    assert before==AFTER[fa.RUNNER_PATH] and current[fa.RUNNER_PATH]==after
+    current[fa.RUNNER_PATH]=before
     assert previous_manifest(current)[fa.RUNNER_PATH]==revision.AUDITED_RUNNER_SHA
 
 

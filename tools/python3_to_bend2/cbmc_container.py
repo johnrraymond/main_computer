@@ -74,7 +74,7 @@ def inspect(docker, reference, timeout):
 def load_pin(root=ROOT):
     path = pin_path(root)
     if not path.is_file():
-        raise ContainerError('CBMC image not installed; run python -m tools.python3_to_bend2 install --wsl')
+        raise ContainerError('CBMC image not installed; run python -m tools.python3_to_bend2 install --cbmc-only')
     try:
         return validate(json.loads(path.read_text(encoding='utf-8')))
     except (ValueError, OSError) as exc:

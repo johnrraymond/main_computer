@@ -77,24 +77,3 @@
       }
       return normalized === "desktop" ? "/applications" : `/applications/${normalized}`;
     }
-
-    function normalizedTaskNotebookTab(tabName) {
-      return tabName === "connections"
-        ? "connections"
-        : tabName === "all-processes"
-          ? "all-processes"
-          : tabName === "hardware"
-            ? "hardware"
-            : "server-processes";
-    }
-
-    function taskNotebookTabFromPath(pathname = window.location.pathname) {
-      const cleaned = String(pathname || "").replace(/\/+$/, "") || "/";
-      const parts = cleaned.split("/").filter(Boolean);
-      if (parts.length < 3 || parts[1] !== "task-manager") return "server-processes";
-      return normalizedTaskNotebookTab(parts[2]);
-    }
-
-    function taskManagerTabPath(tabName) {
-      return `/applications/task-manager/${normalizedTaskNotebookTab(tabName)}`;
-    }

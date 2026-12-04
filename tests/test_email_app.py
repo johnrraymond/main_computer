@@ -151,8 +151,10 @@ def test_legacy_and_cross_origin_requests_cannot_reach_gofer(monkeypatch):
 
 def test_authenticated_gateway_handler_only_returns_normalized_result(monkeypatch,tmp_path):
     monkeypatch.setattr(g,'private_state',lambda root:tmp_path/'service.json')
+    # Exercise the active local-store contract independently of installation markers.
+    monkeypatch.setattr(g,'local_store_mode',lambda root:True)
     monkeypatch.setattr(route,'enabled',lambda:True);op=Mock(return_value={'ok':True,'engine':'Gofer','senders':{}});monkeypatch.setattr(g,'operation',op)
-    h=fake_handler();route.handle_email(h);op.assert_called_once_with(ROOT,{'action':'status'});h._send_json.assert_called_once_with({'ok':True,'engine':'Gofer','senders':{}})
+    h=fake_handler();route.handle_email(h);op.assert_called_once_with(ROOT,{'action':'status'},local_only=True);h._send_json.assert_called_once_with({'ok':True,'engine':'Gofer','senders':{}})
     op.side_effect=OSError('secret diagnostic');h=fake_handler();route.handle_email(h)
     assert 'secret diagnostic' not in str(h._send_json.call_args)
 
@@ -232,8 +234,9 @@ def test_status_and_scoped_mail_list_have_same_complete_account_inventory(monkey
 
 
 def test_legacy_email_surface_retired():
-    assert 'mc-mail-' not in (WEB/'apps/email.html').read_text()
-    assert 'fetch(' not in (WEB/'scripts/email.js').read_text()
+    assert not (WEB/'apps/email.html').exists()
+    assert not (WEB/'scripts/email.js').exists()
+    assert not (WEB/'scripts/dom-bindings/email.js').exists()
     assert 'grid-template-columns' not in (WEB/'styles/email.css').read_text()
 
 

@@ -1,3 +1,4 @@
+import {shutdownBrowser} from './fa12_shutdown.mjs'
 import {observeContext,stage,finish,event} from './fa12_observer.mjs'
 // Native Windows Playwright runner: no Synpress CLI/cache builder required.
 // Uses Synpress MetaMask's browser interaction *library* with a real extension.
@@ -72,7 +73,7 @@ async function prepareWallet(context, walletPage, extensionId) {
       onProgress: phase => console.log('Worker acceptance:', phase),
     })
   }
-  return new MetaMask(context, activePage, walletSecret.password, extensionId)
+  return {metamask:new MetaMask(context, activePage, walletSecret.password, extensionId),activePage}
 }
 
 // All network calls are GETs. Uses Captain's own read-only wallet preparation
@@ -141,9 +142,10 @@ async function main() {
   })
   let observer, succeeded=false
   try {
-    observer=await observeContext(context,{expectedAddress:walletSecret.address.toLowerCase()})
+    observer=await observeContext(context,{expectedAddress:walletSecret.address.toLowerCase(),expectExtensionStartup:true})
     stage('extension-discovery')
     const extensionId = await findExtensionId(context)
+    observer.setExtensionId(extensionId)
     // An unpacked extension has a path-derived ID unless its manifest carries
     // a public-key identity. Mother V2.1 allows the production MetaMask origin,
     // not arbitrary extension IDs. Print only this public ID for route preview.
@@ -172,8 +174,8 @@ async function main() {
     if (freshProfile) console.log('MetaMask onboarding tab:', JSON.stringify(
       await safeExtensionTabsDiagnostics(context, extensionId, walletPage)))
     stage('onboarding-import-or-unlock')
-    const metamask = await prepareWallet(context, walletPage, extensionId)
-    await observer.sample();observer.requireCoverage('metamask')
+    const {metamask,activePage} = await prepareWallet(context, walletPage, extensionId)
+    await observer.waitForExtensionPage(activePage)
     stage('onboarding-identity-verified')
     if (action === 'cache-wallet') {
       console.log('Disposable MetaMask test profile initialized:', walletSecret.address)
@@ -184,9 +186,8 @@ async function main() {
     await runWorkerAcceptance({context, page, metamask, extensionId})
     succeeded=true
   } finally {
-    await observer?.stop()
-    await context.close()
-    finish(succeeded)
+    let clean=false
+    try {await shutdownBrowser(observer,context);clean=true} finally {finish(succeeded&&clean)}
   }
 }
 

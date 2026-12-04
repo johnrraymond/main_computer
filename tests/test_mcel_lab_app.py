@@ -1729,7 +1729,7 @@ def test_mcel_lab_turns_on_planner_specimens_in_dropdown() -> None:
         "onlyoffice": "#mcel-onlyoffice-root",
         "terminal": "#mcel-workbench",
         "chat-console": "#chat-console-app",
-        "email": "#email-app",
+        "email": "#mcel-workbench",
         "code-editor": "#code-editor-app",
         "file-explorer": "#mcel-workbench",
         "website-builder": "#website-builder-app",

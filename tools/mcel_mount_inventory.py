@@ -229,8 +229,8 @@ def inventory(repo: Path) -> dict:
                                      source_hits(repo, authority.STATE, r'^APPLICATION_TASK_MANAGER_TABS\s*=')+
                                      source_hits(repo, authority.DISPATCH, r'^_SEMANTIC_TASK_TABS\s*=')})
     bridge_anchors = [(shell, r'function registerViewNavigation\('),
-                      (shell, r'function navigateView\('),
-                      (runtime, r'parentShell\.navigateView\('),
+                      (shell, r'function requestNavigation\('),
+                      (runtime, r'viewRegistration\.requestNavigation\('),
                       (runtime, r'parentShell\.registerViewNavigation\(')]
     if all(source_hits(repo, p, pattern) for p, pattern in bridge_anchors):
         findings.append({'code': 'TASK_SHELL_VIEW_BRIDGE_PRESENT', 'status': 'STATIC_CONFIRMED',

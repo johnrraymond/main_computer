@@ -254,20 +254,21 @@ def test_v7_composes_fresh_main_game_and_nanojev_exports_before_nsis_staging() -
 
 def test_v7_export_archive_patterns_are_mutually_exclusive() -> None:
     # Exercise the actual anchored patterns embedded in the PowerShell builder
-    # against the three-component exporter naming contract.
+    # against the four-component exporter naming contract.
     text = read_builder()
     composition = text.split("function Invoke-SplitExportComposition", 1)[1].split(
         "function Assert-PayloadFileStagedFromRepo", 1
     )[0]
     patterns = re.findall(r"\$_\.Name -match '([^']+)'", composition)
-    assert len(patterns) == 3
+    assert len(patterns) == 4
     names = [
         "main_computer_test-20261129-235741.zip",
         "main_computer_test-game-20261129-235741.zip",
         "main_computer_test-nanojev-20261129-235741.zip",
+        "main_computer_test-py2bend-20261129-235741.zip",
         "main_computer_test-unknown-20261129-235741.zip",
         "main_computer_test-20261129-235741-backup.zip",
     ]
     assert [[name for name in names if re.fullmatch(pattern, name)] for pattern in patterns] == [
-        [names[0]], [names[1]], [names[2]]
+        [names[0]], [names[1]], [names[2]], [names[3]]
     ]

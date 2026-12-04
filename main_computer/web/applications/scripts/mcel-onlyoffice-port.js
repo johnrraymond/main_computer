@@ -5,7 +5,7 @@
     'read-program':['program-reader','read','readProgram','external-read',[]],
     'save-program':['program-writer','save','saveProgram','source-write',['request']],
     'import-file':['workbook-writer','import-file','importFile','source-write',['root','path']],
-    'import-chat-variables':['workbook-writer','import-chat','importChatVariables','source-write',['blob']],
+    'import-chat-variables':['workbook-reader','import-chat','importChatVariables','external-read',['blob']],
     'refresh-workbooks':['workbook-reader','list','listWorkbooks','external-read',[]],
     'refresh-server-status':['workbook-reader','status','serverStatus','external-read',[]],
     'open-workbook':['workbook-reader','open','openWorkbook','external-read',['path']],
@@ -48,7 +48,7 @@
     frame.src=origin+'/mc-editor-host.html#'+new URLSearchParams({parent:location.origin,channel});host.append(frame);
     return {ready:promise,destroy,attachComment,workbook};
   }
-  function create(getHost,getFile,{fetcher=global.fetch.bind(global),mount=mountEditor,onStatus=()=>{},onIdle=()=>{}}={}){
+  function create(getHost,getFile,{fetcher=global.fetch.bind(global),mount=mountEditor,onStatus=()=>{},onIdle=()=>{},admitTransition=()=>true}={}){
     let busy=false,closed=false,active='',editor=null,known=new Set(),writtenPath='',pending=null,editorToken='',selectionEpoch=0,selectionPending=false;
     function authorize(req){const name=req?.intentId?.replace(/^intent:/,''),r=rules[name];return !closed&&!!r&&req.appId==='onlyoffice'&&req.intentId==='intent:'+name&&req.effectId==='effect:'+name+'.request'&&req.capabilityId==='capability:'+r[0]&&req.operation===r[1]&&req.runtimeMethod===r[2]&&req.risk===r[3]&&Object.keys(req.arguments||{}).sort().join('|')===r[4].slice().sort().join('|')&&Object.values(req.arguments||{}).every(v=>typeof v==='string');}
     async function post(route,body={}){const response=await fetcher('/api/applications/onlyoffice/'+route,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok||data.ok!==true)throw Error(data.error||'HTTP '+response.status);if(closed)throw Error('Application closed');return data;}
@@ -70,6 +70,7 @@
       if(!settlement)throw Error('ONLYOFFICE_READ_SETTLEMENT_REQUIRED');
       if(!settlement.isCurrent())throw Error('ONLYOFFICE_OPEN_OBSOLETE');
       if(!force&&path&&path===active&&editor){settlement.stageCommit(()=>{selectionPending=false;});return path;}
+      if(editor&&(!selectionPending||force)&&admitTransition('open')!==true)throw Error('WORKBOOK_TRANSITION_REFUSED');
       if(!path||!known.has(path)&&path!==active)throw Error('Choose a listed workbook first');
       const host=getHost();if(!host)throw Error('Editor surface unavailable');
       let cancel;const cancelled=new Promise(resolve=>{cancel=()=>resolve(false);});
@@ -140,14 +141,18 @@
           if(selectionPending||active!==path||editorToken!==token)throw Error('PROGRAM_EDITOR_STALE');
           return JSON.stringify({workbook:path,editorToken:token,document:d.document});}
         case 'importFile':{const d=await post('import-file',{root_id:a.root,relative_path:a.path});const updated=await list();writtenPath=String(d.path);onStatus(d.disposition==='managed'?'Opening managed workbook':'Imported a native copy; original unchanged');return updated;}
-        case 'importChatVariables':{if(!/^[a-f0-9]{32}$/.test(a.blob))throw Error('INVALID_CHAT_BLOB');const d=await post('import-chat-variables',{blob_id:a.blob});const updated=await list();writtenPath=String(d.path);return updated;}
+        case 'importChatVariables':{if(!/^[a-f0-9]{32}$/.test(a.blob))throw Error('INVALID_CHAT_BLOB');const d=await post('import-chat-variables',{blob_id:a.blob});if(d.schema!=='mcel.navigation-export-receipt.v1'||d.status!=='completed'||d.operation_id!==a.blob||!/^Chat variables-[a-f0-9]{32}\.xlsx$/.test(d.path))throw Error('INVALID_EXPORT_RECEIPT');const updated=await list(settlement);if(!updated.some(row=>row.path===d.path))throw Error('COMPLETED_RESOURCE_MISSING');if(!settlement)throw Error('ONLYOFFICE_READ_SETTLEMENT_REQUIRED');settlement.stageCommit(()=>{writtenPath=d.path;});return updated;}
         case 'readWorkbook':{if(!['getSelection','getWorksheets','getCell','getRange','getWorkbookSnapshot'].includes(a.operation))throw Error('INVALID_WORKBOOK_OPERATION');return await workbookCall(a.operation,jsonObject(a.query));}
         case 'applyWorkbookWrites':{const request=jsonObject(a.request);if(!['approved|editorToken|workbook|writes','approved|editorToken|guards|workbook|writes'].includes(Object.keys(request).sort().join('|'))||!Array.isArray(request.writes)||request.guards!==undefined&&!Array.isArray(request.guards))throw Error('INVALID_WORKBOOK_REQUEST');return await workbookCall('applyWrites',{writes:request.writes,...(request.guards?{guards:request.guards}:{})},request);}
         case 'attachComment':{const path=requireActive();if(!['javascript','python','basic'].includes(a.language)||!a.code.trim())throw Error('Select a language and enter code');if(selectionPending||!editorToken)throw Error('WORKBOOK_EDITOR_NOT_ADMITTED');return await editor.attachComment('Main Computer ONLYOFFICE code add-on\nLanguage: '+a.language+'\nWorkbook: '+path+'\n\n'+a.code);}
         default:throw Error('ONLYOFFICE_CAPABILITY_REFUSED');}}
       catch(error){if(!closed&&(!settlement||settlement.isCurrent()))onStatus(String(error.message||error));throw error;}finally{busy=false;onIdle();}}
+    function beforeCollectionSelection(id){return id!=='intent:select-workbook'||!editor||admitTransition()===true;}
+    // The external DocsAPI host does not currently provide a durable clean
+    // witness. An open editor is UNKNOWN, including after force-save request.
+    function navigationState(){return Object.freeze({active:!!editor,pending:!!pending,busy,closed,selectionPending,workbook:active,editorToken});}
     function closeDocument(){closed=true;invalidateOpen();editor?.destroy();editor=null;active='';}
-    return Object.freeze({authorize,invoke,closeDocument,invalidateOpen,isClosed:()=>closed,isBusy:()=>busy,takeWrittenPath:()=>{const path=writtenPath;writtenPath='';return path;}});
+    return Object.freeze({authorize,invoke,beforeCollectionSelection,navigationState,closeDocument,invalidateOpen,isClosed:()=>closed,isBusy:()=>busy,takeWrittenPath:()=>{const path=writtenPath;writtenPath='';return path;}});
   }
   global.McelOnlyOfficePort=Object.freeze({create,mountEditor});
 })(window);

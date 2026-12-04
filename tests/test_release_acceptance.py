@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
 import subprocess
+import zipfile
 
 import pytest
 
@@ -18,11 +19,18 @@ def put(root,path,row):
 
 
 @pytest.fixture
-def case(tmp_path):
+def case(tmp_path,monkeypatch):
     policy=tmp_path/r.POLICY; policy.parent.mkdir(parents=True); policy.write_text('policy',encoding='utf-8')
-    package=tmp_path/'release_reports'/'package.zip'; package.parent.mkdir(); package.write_bytes(b'candidate package fixture')
+    project=tmp_path/'pyproject.toml'; project.write_text('[project]\nversion="0.1.0"\n',encoding='utf-8')
+    package=tmp_path/'release_reports'/'package.zip'; package.parent.mkdir()
+    with zipfile.ZipFile(package,'w') as z:
+        z.write(policy,r.POLICY.as_posix()); z.write(project,'pyproject.toml')
+    # Reducer tests isolate deployment validation. Actual scope validators are
+    # tested separately in test_release_certification_checks.py.
+    from tools import release_certification_checks as checks
+    monkeypatch.setattr(checks,'deployment_observation',lambda name,report:r.digest(name))
     evidence=put(tmp_path,'runtime/reports/proof.json',{'status':'PASS'})
-    review={'schema':r.REVIEW_SCHEMA,'candidate':{'version':r.VERSION,'commit':SOURCE['commit'],'package':{'path':package.relative_to(tmp_path).as_posix(),'sha256':r.sha(package)},'deployments':{k:{'identity':k+' fixture','evidence':evidence} for k in r.DEPLOYMENTS}},'subgates':{}}
+    review={'schema':r.REVIEW_SCHEMA,'candidate':{'version':r.VERSION,'commit':SOURCE['commit'],'package':{'path':package.relative_to(tmp_path).as_posix(),'sha256':r.sha(package)},'deployments':{k:{'identity':r.digest(k),'evidence':evidence} for k in r.DEPLOYMENTS}},'subgates':{}}
     return tmp_path,review,evidence
 
 
@@ -55,7 +63,7 @@ def test_all_fifteen_gates_and_no_auto_go(case):
 
 def test_scoped_pass_does_not_pass_parent(case):
     record(case,'P0-01/quorum')
-    out=run(case)
+    out=run(case,observations=({'fa01-quorum':case[2]},[]))
     assert get(out,'P0-01/quorum')['status']=='PASS'
     assert out['gates']['P0-01']['status']=='BLOCKED' and out['status']=='NO_GO'
 
@@ -95,7 +103,7 @@ def test_candidate_dirty_or_changed_package(case):
 def test_evidence_edit_invalidates_pass(case):
     ident='P0-01/quorum'; record(case,ident)
     new=put(case[0], 'runtime/reports/changed.json', {'status':'PASS'})
-    record(case,ident,evidence=[new]); assert get(run(case),ident)['status']=='PASS'
+    record(case,ident,evidence=[new]); assert get(run(case,observations=({'fa01-quorum':new},[])),ident)['status']=='PASS'
     (case[0]/new['path']).write_bytes(b'changed')
     assert get(run(case),ident)['reason']=='EVIDENCE_HASH_MISMATCH'
 
@@ -131,7 +139,8 @@ def test_approval_exact_decision_and_no_package_bypass(case,monkeypatch):
     record(case,'PACKAGE/clean-install')
     out=run(case); assert out['status']=='NO_GO'
     assert run(case,approve='0'*64,reviewer='operator')['status']=='NO_GO'
-    assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='GO'
+    assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
+    assert get(out,'PACKAGE/clean-install')['reason']=='SUBSTANTIVE_CERTIFICATION_VALIDATOR_REQUIRED'
     record(case,'PACKAGE/clean-install',observed_effects='changed observations')
     assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
 
@@ -279,3 +288,52 @@ def test_secure_gateway_discovery_rejects_incomplete_cleanup(tmp_path):
     put(tmp_path,path,row)
     found,rejected=r.historical(tmp_path,include_release=False)
     assert 'secure-gateway' not in found and any(x['key']=='secure-gateway' for x in rejected)
+
+
+def test_decision_reducer_exact_approval_on_minimal_verified_inventory(case,monkeypatch):
+    monkeypatch.setattr(r,'SPECS',{'P0-01':[r.SPECS['P0-01'][-1]]})
+    record(case,'P0-01/quorum')
+    obs=({'fa01-quorum':case[2]},[])
+    out=run(case,observations=obs)
+    assert out['gates']['P0-01']['status']=='PASS' and out['status']=='NO_GO'
+    assert run(case,observations=obs,approve='0'*64,reviewer='operator')['status']=='NO_GO'
+    assert run(case,observations=obs,approve=out['decision_fingerprint'],reviewer='operator')['status']=='GO'
+    record(case,'P0-01/quorum',observed_effects='new observation')
+    assert run(case,observations=obs,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
+
+
+def test_certificate_requires_every_functional_proof_key():
+    ids={g+'/'+n for g,rows in r.SPECS.items() if g.startswith('P0-') for n,*_ in rows}
+    assert ids==set(r.FUNCTIONAL_PROOFS) and len(ids)==40
+    assert all(set(r.FUNCTIONAL_PROOFS[k])<=set(r.REQUIRED_PROOFS[k]) for k in ids)
+
+
+@pytest.mark.parametrize('ident',sorted(r.FUNCTIONAL_PROOFS))
+def test_all_forty_certificate_criteria_reject_generic_review(case,ident):
+    record(case,ident)
+    assert get(run(case),ident)['reason']=='REQUIRED_SCOPED_PROOF_MISSING'
+
+
+@pytest.mark.parametrize('ident',['PACKAGE/clean-install','PACKAGE/upgrade-rollback','CRITICAL/defect-review'])
+def test_unimplemented_certificate_validators_fail_closed(case,ident):
+    record(case,ident)
+    assert get(run(case),ident)['reason']=='SUBSTANTIVE_CERTIFICATION_VALIDATOR_REQUIRED'
+
+
+def test_certification_requires_linked_detail_not_just_summary(case):
+    summary=case[2]
+    detail=put(case[0],'runtime/reports/detail.json',{'status':'PASS'})
+    obs=({'fa01-quorum':{**summary,'detail_path':detail['path'],'detail_sha256':detail['sha256']}},[])
+    record(case,'P0-01/quorum')
+    assert get(run(case,observations=obs),'P0-01/quorum')['reason']=='REQUIRED_SCOPED_DETAIL_NOT_LINKED'
+    record(case,'P0-01/quorum',evidence=[summary,detail])
+    assert get(run(case,observations=obs),'P0-01/quorum')['status']=='PASS'
+
+
+def test_historical_hash_only_does_not_certify_current_candidate(case):
+    ident='P0-12/reserve-sweep'
+    record(case,ident)
+    prior={**case[2],'matches_current_source':False,'source_provenance':'ORIGINAL_RUN_HASH_ONLY'}
+    assert get(run(case,observations=({'fa09-reserve-sweep':prior},[])),ident)['reason']=='CANDIDATE_PROVENANCE_UNVERIFIED'
+    out=r.evaluate_functional(case[0],observations=({'fa09-reserve-sweep':prior},[]))
+    assert get(out,ident)['status']=='PASS'

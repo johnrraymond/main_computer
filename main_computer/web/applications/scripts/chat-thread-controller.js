@@ -62,7 +62,7 @@
       }
 
       function controllerDefaultThreadLink(threadId) {
-        const url = new URL(window.location.href);
+        const url = new URL('/applications/chat-console',window.location.origin);
         url.searchParams.set("thread", threadId);
         return url.toString();
       }
@@ -72,9 +72,6 @@
         const href = options.buildThreadLink ? options.buildThreadLink(thread) : controllerDefaultThreadLink(thread.id);
         if (navigator.clipboard?.writeText) {
           return navigator.clipboard.writeText(href).then(() => true);
-        }
-        if (window.history?.replaceState) {
-          window.history.replaceState(null, "", href);
         }
         return Promise.resolve(false);
       }

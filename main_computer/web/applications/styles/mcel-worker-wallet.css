@@ -1,13 +1,19 @@
-    /* Canonical Worker wallet controls. Preserve existing material and layout rules. */
+    /* Wallet compatibility layout. All paint follows inherited presentation tokens. */
+    .worker-wallet-compat-header strong,
+    .worker-card h4,
+    .worker-card legend,
+    .worker-bridge-status-grid dd {
+      color: var(--mcel-theme-ink, inherit);
+    }
     .worker-card small,
     .worker-card-note {
-      color: var(--muted);
+      color: var(--mcel-theme-muted, inherit);
       line-height: 1.35;
     }
     .worker-card h4,
     .worker-card legend {
       margin: 0;
-      color: var(--gold);
+      color: var(--mcel-theme-ink, inherit);
       font-size: 16px;
       text-transform: uppercase;
       letter-spacing: 0.02em;
@@ -15,9 +21,9 @@
     .worker-card {
       display: grid;
       gap: 10px;
-      border: 1px solid rgba(79, 73, 58, 0.82);
+      border: 1px solid var(--mcel-theme-line, currentColor);
       border-radius: 10px;
-      background: rgba(17, 17, 14, 0.96);
+      background: var(--mcel-theme-card, transparent);
       padding: 12px;
     }
     .worker-card {
@@ -26,7 +32,7 @@
     .worker-card label {
       display: grid;
       gap: 6px;
-      color: var(--ink);
+      color: var(--mcel-theme-ink, inherit);
       font-weight: 800;
     }
     .worker-card label:has(input[type="checkbox"]),
@@ -35,19 +41,13 @@
       align-items: center;
     }
     .worker-card label span {
-      color: var(--muted);
+      color: var(--mcel-theme-muted, inherit);
       font-size: 12px;
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }
 
-    .worker-bridge-card {
-      border-color: rgba(115, 214, 255, 0.34);
-      background:
-        linear-gradient(180deg, rgba(115, 214, 255, 0.06), transparent 140px),
-        rgba(17, 17, 14, 0.96);
-    }
     .worker-card-note {
       margin: 0;
       font-weight: 700;
@@ -64,7 +64,7 @@
       min-width: 0;
     }
     .worker-bridge-status-grid dt {
-      color: var(--mint);
+      color: var(--mcel-theme-muted, inherit);
       font-size: 12px;
       font-weight: 900;
       letter-spacing: 0.04em;
@@ -72,7 +72,7 @@
     }
     .worker-bridge-status-grid dd {
       margin: 0;
-      color: var(--muted);
+      color: var(--mcel-theme-muted, inherit);
       font-weight: 800;
       overflow-wrap: anywhere;
     }
@@ -91,7 +91,7 @@
       min-width: max-content;
     }
     .worker-inline-status {
-      color: var(--muted);
+      color: var(--mcel-theme-muted, inherit);
       font-weight: 800;
       overflow-wrap: anywhere;
     }
@@ -103,7 +103,7 @@
       align-items: center;
     }
     .worker-token-list > span:not(.worker-token) {
-      color: var(--muted);
+      color: var(--mcel-theme-muted, inherit);
       font-weight: 700;
     }
     .worker-token {
@@ -111,10 +111,10 @@
       align-items: center;
       gap: 7px;
       max-width: 100%;
-      border: 1px solid rgba(115, 214, 255, 0.24);
+      border: 1px solid var(--mcel-theme-line, currentColor);
       border-radius: 999px;
-      background: rgba(115, 214, 255, 0.08);
-      color: var(--ink);
+      background: color-mix(in srgb, var(--mcel-theme-accent, currentColor) 8%, transparent);
+      color: var(--mcel-theme-ink, inherit);
       font-weight: 800;
       padding: 5px 6px 5px 10px;
     }

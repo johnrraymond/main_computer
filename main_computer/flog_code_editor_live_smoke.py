@@ -660,7 +660,7 @@ async ({state}) => {
       "#webgl-demo", "#astrometric-app", "#calculator-app", "#document-app",
       "#onlyoffice-app", "#task-manager-app",
       "#conductor-app", "#terminal-app", "#chat-console-app",
-      "#ai-control-app", "#email-app", "#git-tools-app", "#code-editor-app",
+      "#ai-control-app", "#git-tools-app", "#code-editor-app",
       "#file-explorer-app", "#game-editor-app", "#website-builder-app",
       "#mcel-lab-app", "#worker-app", "#wallet-app"
     ];

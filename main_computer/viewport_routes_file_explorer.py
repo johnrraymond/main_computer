@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from main_computer.viewport_state import *  # noqa: F401,F403
+from main_computer.mcel_navigation_contract import file_resource_handler
 
 class ViewportFileExplorerRoutesMixin:
     def _handle_file_explorer_roots(self) -> None:
@@ -242,17 +243,17 @@ class ViewportFileExplorerRoutesMixin:
         normalized = relative_path.replace("\\", "/").lower()
         suffix = path.suffix.lower()
         if kind == "file" and suffix in {".csv", ".tsv", ".xlsx", ".xls"}:
-            return "spreadsheet", "onlyoffice"
+            return "spreadsheet", file_resource_handler("spreadsheet")
         if kind == "directory" and any(part in normalized.split("/") for part in {"game_projects", "assets", "scripts", "data", "builds"}):
-            return "game", "game-editor"
+            return "game", file_resource_handler("game")
         if path.name == "project.json" or any(marker in f"/{normalized}/" for marker in {"/game_projects/", "/assets/", "/scripts/", "/data/", "/builds/"}):
-            return "game", "game-editor"
+            return "game", file_resource_handler("game")
         if suffix in {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp3", ".wav", ".ogg", ".glb", ".gltf", ".obj"}:
-            return "asset", "game-editor"
+            return "asset", file_resource_handler("asset")
         if suffix in {".txt", ".md", ".rst", ".log"}:
-            return "text", "document"
+            return "text", file_resource_handler("text")
         if suffix in {".py", ".js", ".ts", ".html", ".css", ".json", ".toml", ".yaml", ".yml", ".ps1", ".sh"}:
-            return "code", "code-editor"
+            return "code", file_resource_handler("code")
         return "other", None
 
     def _file_explorer_is_main_computer_purview(self, path: Path) -> bool:

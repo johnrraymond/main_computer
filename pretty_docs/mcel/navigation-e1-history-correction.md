@@ -1,0 +1,13 @@
+# MCA12H3E1a-H — Browser history correction
+
+The local real-HTTP E1a witness reached a presented and cancelled spreadsheet handoff and restored File Explorer with Back. Forward did not return to OnlyOffice. This is a failed acceptance gate, not a certified product. The shell previously assigned a new URL to an already-loaded iframe on history traversal. Such child navigation can append a joint session-history step and truncate the forward branch. That is a source-backed failure mechanism; the precise browser-specific cause remains unconfirmed because HTTP startup is blocked in the development environment. The in-memory srcdoc control did not reproduce the original HTTP failure.
+
+## Correction
+
+Shell-managed document replacement constructs a fresh iframe with its initial native URL set before insertion. It retires old resource authority, removes the old load listener, explicitly releases the old operational mount if present, then exchanges the frame. Shell, launcher and acknowledged same-application view navigation remain intact. Abandoned load events cannot reconcile a stale destination into current history. The staged receiver flow and import confirmation semantics are unchanged. No workbook import or execution is authorized by history restoration.
+
+Two isolated regression tests exercise document replacement and real Chromium Back/Forward with in-memory child documents and fragment-encoded fixture URLs. They are now part of the 129-test scoped infrastructure floor. They are not substitutes for the actual HTTP gate. The HTTP witness now records native Chromium history entry IDs and URLs, compares the forward branch across traversal, verifies mounted application identity and checks actual OnlyOffice server-status readiness rather than waiting for a hidden empty status output. It checks that no cancelled handoff reappears and that no import occurs after Forward or refresh.
+
+## Install and certify
+
+From the repository root, apply the ZIP using `python new_patch.py <downloaded archive>` then run `python -m tools.mcel_navigation_history_apply --check` and `python -m tools.mcel_navigation_history_apply`. The guarded edits require the E1a pilot already applied. No production-file overwrite is attempted if any of the four source fingerprints differ. Run `python -m pytest -q -o addopts= tests/test_mcel_resource_activation_http.py`. The report is generated under `runtime/reports/mcel_navigation_http/<run>/report.json`. The actual HTTP test is still a separate mandatory local acceptance; no timeouts are waived. The full infrastructure suite must still be rerun before certification. Dirty-state reconciliation on history refusal, nested production enrollment and durable handoff receipts are outside this correction.

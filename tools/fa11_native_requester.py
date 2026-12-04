@@ -9,6 +9,7 @@ import hashlib
 from pathlib import Path
 import sys
 from tools import fa06_fa08_acceptance as campaign
+from tools.fa12_evidence_scope import receipt_matches
 from tools.fa04_seh_acceptance import run_tests, tests_valid
 
 ROOT=campaign.ROOT
@@ -53,8 +54,7 @@ def guards_valid(result):
 def valid_report(root,row):
     try:
         return (row.get('schema')==SCHEMA and row.get('scope')==SCOPE and row.get('status')=='PASS'
-                and row.get('public_mutations') is False and row.get('source_manifest')==manifest(root)
-                and row.get('source_fingerprint')==campaign.manifest_fingerprint(row['source_manifest'])==row.get('source_fingerprint_after')
+                and row.get('public_mutations') is False and receipt_matches(row, manifest(root), require_after=True)
                 and guards_valid(row.get('tests')))
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         return False

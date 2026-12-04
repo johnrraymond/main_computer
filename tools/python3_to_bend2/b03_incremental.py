@@ -43,12 +43,12 @@ def interrupt_type():
 CASES = [('sentinel',[]),('numbers',[-9,2]),('numbers',[9,-2]),('numbers',[1234567890123456789012345,123]),('mac',[]),('serialize',[]),('reraised',[]),('interrupt_type',[])]
 
 
-def compiler_gate(root, folder, args):
+def compiler_gate(root, folder, args, *, probe=PROBE, cases=CASES):
     folder.mkdir(parents=True,exist_ok=True)
-    entry=folder/'probe.py';entry.write_text(PROBE,encoding='utf8')
-    expected=oracle(entry,'',CASES,folder,args.timeout)
-    code=Compiler(PROBE,'probe.py').compile(cases=CASES)
-    row={'status':'COMPILER_REGRESSIONS_EMITTED_NOT_VERIFIED','cases':len(CASES),'oracle':expected,'native_matches':0,'production_promotion':False}
+    entry=folder/'probe.py';entry.write_text(probe,encoding='utf8')
+    expected=oracle(entry,'',cases,folder,args.timeout)
+    code=Compiler(probe,'probe.py').compile(cases=cases)
+    row={'status':'COMPILER_REGRESSIONS_EMITTED_NOT_VERIFIED','cases':len(cases),'oracle':expected,'native_matches':0,'production_promotion':False}
     binary=build(code,folder,args,row)
     if binary is not None:
         if args.wsl:proc=native._wsl(RUN_ELF,args.bend,sha(binary),source=binary,timeout=args.timeout)

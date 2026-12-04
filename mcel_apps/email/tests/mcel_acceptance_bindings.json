@@ -7,8 +7,12 @@
       "acceptanceContractId": "email.acceptance.package",
       "runner": "pytest",
       "selectors": [
-        "tests/test_acceptance.py::test_email_package_acceptance_candidate",
-        "tests/test_acceptance.py::test_email_native_source_acceptance"
+        "tests/test_acceptance.py",
+        "tests/test_package.py",
+        "tests/test_operations.py",
+        "tests/test_surface.py",
+        "tests/test_browser.py",
+        "tests/test_truth.py"
       ]
     }
   ]

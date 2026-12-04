@@ -96,23 +96,21 @@ def render_worker_page(repo: Path = ROOT, *, canonical: bool = False) -> str:
     scripts = "".join(_script(repo, path) for path in ASSETS)
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
 <title>Worker · MCEL candidate</title><style>{css}
 {wallet_css}
-.mcel-worker-wallet-compat {{ display:none; color:var(--mcel-theme-ink,#e4edf2); --ink:var(--mcel-theme-ink,#e4edf2); --gold:var(--mcel-theme-accent,#f6c75b); --muted:var(--mcel-theme-muted,#b6c6d0); --sky:var(--mcel-theme-accent-2,#8bcff2); width:100%; min-width:0; }}
+.mcel-worker-wallet-compat {{ display:none; color:var(--mcel-theme-ink,inherit); width:100%; min-width:0; }}
 .mcel-worker-wallet-compat.is-visible {{display:block}}
 .mcel-worker-wallet-compat .worker-wallet-inner {{display:grid;gap:12px;min-width:0;}}
 .mcel-worker-wallet-compat .worker-wallet-card-grid {{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:10px}}
 .mcel-worker-wallet-compat .worker-wallet-compat-header {{padding:8px 0;}}
 .mcel-worker-wallet-compat .worker-wallet-compat-header p {{margin:4px 0;font-size:12px;}}
-.mcel-worker-wallet-compat .worker-wallet-session {{color:var(--mcel-fg,#e4edf2)}}
-.mcel-worker-wallet-compat .worker-card {{min-width:0;max-width:100%;background:var(--mcel-theme-card,#090b08);border-color:var(--mcel-theme-line,#355062);color:var(--mcel-theme-ink,#e4edf2);border-radius:var(--mcel-form-panel-radius,10px);}}
+.mcel-worker-wallet-compat .worker-wallet-session {{color:var(--mcel-theme-ink,inherit)}}
+.mcel-worker-wallet-compat .worker-card {{min-width:0;max-width:100%;border-radius:var(--mcel-form-panel-radius,10px);}}
 .mcel-worker-wallet-compat .worker-card :is(input,select,button) {{border-radius:var(--mcel-form-control-radius,8px);}}
-.mcel-worker-wallet-compat .worker-card h4 {{color:var(--mcel-theme-accent,#f6c75b);}}
 .mcel-worker-wallet-compat input,.mcel-worker-wallet-compat button {{max-width:100%;}}
 .mcel-worker-wallet-compat #worker-save-status {{display:block;white-space:normal;overflow-wrap:anywhere;padding:9px;}}
 .mcel-worker-hub-selection-status {{display:block;font-size:12px;padding:5px 0;overflow-wrap:anywhere;}}
-.mcel-worker-hub-selection-status[data-error="true"] {{color:var(--mcel-error,#f0a5a5);}}
+.mcel-worker-hub-selection-status[data-error="true"] {{color:var(--mcel-theme-error,inherit);}}
 </style></head>
 <body class="mcel-workbench-page" data-mcel-worker-phase="candidate">
 <div id="mcel-workbench" aria-label="MCEL generated Worker workspace"></div>

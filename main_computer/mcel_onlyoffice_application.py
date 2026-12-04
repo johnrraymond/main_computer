@@ -44,11 +44,32 @@ def render_onlyoffice_page(repo=ROOT):
         chat += asset('scripts',name)
     page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ONLYOFFICE</title>''' + '\n'.join(asset('styles',f) for f in STYLES) + '''</head><body class="mcel-workbench-page mcel-onlyoffice-page" data-active-app="onlyoffice"><main id="mcel-onlyoffice-root" aria-label="Native MCEL ONLYOFFICE"></main><script type="application/json" id="mcel-onlyoffice-ir">''' + payload + '</script>\n' + chat + '\n'.join(asset('scripts',f) for f in SCRIPTS) + '''
 <script>(function(){"use strict";
-const root=document.getElementById('mcel-onlyoffice-root');let workspace,app;
+const root=document.getElementById('mcel-onlyoffice-root');let workspace,app,port,navigationRoot=null,departed=false,addressBinding=null;
+function navigationState(){const editor=port.navigationState(),programs=workspace?.programs.navigationState()||{};return {busy:editor.busy||editor.pending||!!programs.busy,unknown:editor.active,draft:!!programs.draft};}
+function confirmDeparture(ownOpen=false){const blocked=()=>{const editor=port.navigationState(),programs=workspace.programs.navigationState();return editor.pending||(!ownOpen&&editor.busy)||programs.busy;};if(blocked()){workspace.notice.textContent='Finish the pending workbook or chat operation first.';return false;}const state=navigationState();if(!state.unknown&&!state.draft)return true;return window.confirm('Workbook save state is not verified. Save your workbook and code before leaving. Continue and allow the current editor or unsaved draft to close?')===true&&!blocked();}
+function guardUnload(event){if(navigationRoot?.isLive()){const s=navigationState();if(s.busy||s.unknown||s.draft){event.preventDefault();event.returnValue='';}}}
+function enroll(){if(departed)return false;if(navigationRoot?.isLive())return true;let shell=null;try{if(window.parent!==window)shell=window.parent.__mcelApplicationsShell;}catch(_){}if(!shell)return true;
+  if(window.frameElement?.dataset.mcelStagedResource==='true')return true;
+  navigationRoot=shell.registerResourceNavigation(window,{
+  bindingId:'onlyoffice-workspace',isCurrent:()=>!departed&&root.isConnected&&!port.isClosed(),
+  isDirty:()=>{const s=navigationState();return s.busy||s.unknown||s.draft;},confirmLeave:confirmDeparture,
+  workspaceAddress:()=>McelResourceNavigation.buildWorkspaceAddress('onlyoffice','/applications/onlyoffice',{workbook:port.navigationState().workbook}),
+  readEmbeddedAddress:(owner,slot,id)=>workspace.programs.readEmbeddedAddress(owner,slot,id),
+  writeEmbeddedAddress:(owner,slot,id,address,current)=>workspace.programs.writeEmbeddedAddress(owner,slot,id,address,current),
+  authorize:()=>false,deliver:()=>({status:'refused',effect:'none'}),dispose:()=>{workspace.programs.invalidate();}
+  });if(!navigationRoot){app.unmount();root.textContent='ONLYOFFICE navigation enrollment refused';return false;}
+  window.addEventListener('beforeunload',guardUnload);return true;
+}
+function currentWorkbook(a){const s=port.navigationState();return !departed&&!s.closed&&!s.selectionPending&&s.workbook===a.workbook&&s.editorToken===a.editorToken;}
+function guardTransition(phase){return !navigationRoot||confirmDeparture(phase==='open');}
+
 try{const ir=JSON.parse(document.getElementById('mcel-onlyoffice-ir').textContent);
-const port=McelOnlyOfficePort.create(()=>workspace?.host,()=>workspace?.picker.files[0],{onStatus:message=>{if(workspace)workspace.notice.textContent=message;},onIdle:()=>queueMicrotask(()=>{void drain();})});
+port=McelOnlyOfficePort.create(()=>workspace?.host,()=>workspace?.picker.files[0],{onStatus:message=>{if(workspace)workspace.notice.textContent=message;},onIdle:()=>queueMicrotask(()=>{void drain();}),admitTransition:guardTransition});
 app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation:'expert'});
-workspace=McelOnlyOfficeWorkspace.mount(root,()=>app.execute('intent:upload-workbook'),app);
+workspace=McelOnlyOfficeWorkspace.mount(root,()=>app.execute('intent:upload-workbook'),app,{parent:()=>navigationRoot,current:currentWorkbook});
+if(!enroll())return;
+function bindAddress(){if(!addressBinding)addressBinding=McelResourceNavigation.bindWorkspaceAddress('onlyoffice');}
+if(window.frameElement?.dataset.mcelStagedResource!=='true')bindAddress();
 // Follow the MCEL selection receipt, not a DOM click or a private state write.
 // A selection made while a capability is pending is opened when it settles.
 let pendingOpen=false,draining=false,pendingWritten='';
@@ -80,24 +101,39 @@ root.addEventListener('mcel:parity-operation',event=>{
       if(d.intentId==='intent:create-workbook')workspace.name.value='';
     }
   }
-  if(d.intentId==='intent:open-workbook'||d.intentId==='intent:reload-editor')if(d.disposition==='completed')queueMicrotask(()=>workspace.programs.opened());
+  if(d.intentId==='intent:open-workbook'||d.intentId==='intent:reload-editor')if(d.disposition==='completed'){
+    const book=port.navigationState().workbook;if(book&&addressBinding){try{const initial=new URL(location.href).searchParams;const mode=(initial.has('chat_vars')||initial.has('file_path')||window.frameElement?.dataset.mcelStagedResource==='true')&&!addressBinding.getAddress()?'replace':'push';if(!addressBinding.commit(McelResourceNavigation.buildWorkspaceAddress('onlyoffice','/applications/onlyoffice',{workbook:book}),mode))throw Error('address refused');}catch(_){workspace.notice.textContent='Workbook opened but address commitment failed.';}}
+    queueMicrotask(()=>workspace.programs.opened());
+  }
   queueMicrotask(()=>{void drain();});
 });
-window.__mcelWorkbench=Object.freeze({app,appId:'onlyoffice'});
+window.__mcelWorkbench=Object.freeze({app,appId:'onlyoffice',navigationReport:()=>({root:navigationRoot?{...navigationRoot.lease,live:navigationRoot.isLive()}:null,...workspace.programs.navigationReport()})});
 document.body.dataset.mcelOnlyofficeReady='true';
-app.onDispose(()=>{workspace.programs.invalidate();});
-(async()=>{await app.execute('intent:refresh-workbooks');await app.execute('intent:refresh-server-status');
-const params=new URL(location.href).searchParams, fileRoot=params.get('file_root'),filePath=params.get('file_path');
+app.onDispose(()=>{addressBinding?.release();departed=true;window.removeEventListener('beforeunload',guardUnload);if(!navigationRoot?.release())workspace.programs.invalidate();navigationRoot=null;});
+(async()=>{const inventory=await app.execute('intent:refresh-workbooks');const server=await app.execute('intent:refresh-server-status');
+let shell=null,staged=null;try{if(window.parent!==window){shell=window.parent.__mcelApplicationsShell;staged=shell?.claimStagedResource?.(window);}}catch(_){}
+const params=new URL(location.href).searchParams, fileRoot=staged?.resource.rootId||params.get('file_root'),filePath=staged?.resource.relativePath||params.get('file_path');
+if(staged&&(inventory.disposition!=='completed'||server.disposition!=='completed')){shell.acknowledgeStagedResource(window,staged.handoffId,false);return;}
 if(fileRoot&&filePath){
   const prompt=document.createElement('div');prompt.dataset.ooFileHandoff='true';
   const label=document.createElement('p');label.textContent='Open '+filePath+' in ONLYOFFICE. Files outside the workbook library are imported as new copies; the source is unchanged.';
   const accept=document.createElement('button');accept.type='button';accept.textContent='Open / import file';
   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
-  function clear(){const u=new URL(location.href);u.searchParams.delete('file_root');u.searchParams.delete('file_path');history.replaceState(history.state,'',u);try{if(window.parent!==window){const outer=new URL(window.parent.location.href);if(outer.pathname==='/applications/onlyoffice'&&outer.searchParams.get('file_root')===fileRoot&&outer.searchParams.get('file_path')===filePath){outer.searchParams.delete('file_root');outer.searchParams.delete('file_path');window.parent.history.replaceState(window.parent.history.state,'',outer);}}}catch(_){}prompt.remove();}
+  function clear(){if(staged){prompt.remove();return;}const u=new URL(location.href);u.searchParams.delete('file_root');u.searchParams.delete('file_path');history.replaceState(history.state,'',u);try{if(window.parent!==window){const outer=new URL(window.parent.location.href);if(outer.pathname==='/applications/onlyoffice'&&outer.searchParams.get('file_root')===fileRoot&&outer.searchParams.get('file_path')===filePath){outer.searchParams.delete('file_root');outer.searchParams.delete('file_path');window.parent.history.replaceState(window.parent.history.state,'',outer);}}}catch(_){}prompt.remove();}
   prompt.append(label,accept,cancel);workspace.notice.before(prompt);
-  cancel.onclick=clear;accept.onclick=async()=>{accept.disabled=true;cancel.disabled=true;try{const r=await app.execute('intent:import-file',{root:fileRoot,path:filePath});if(r.disposition==='completed')clear();else workspace.notice.textContent='File import failed: '+String(r.reason||r.disposition);}finally{accept.disabled=false;cancel.disabled=false;}};
+  let admitted=!staged,attempted=false,inFlight=false;
+  cancel.onclick=()=>{if(admitted&&!inFlight){admitted=false;clear();}};
+  accept.onclick=async()=>{if(!admitted||inFlight||(staged&&attempted))return;attempted=true;inFlight=true;accept.disabled=true;cancel.disabled=true;
+    try{const r=await app.execute('intent:import-file',{root:fileRoot,path:filePath});if(r.disposition==='completed'){admitted=false;clear();}else workspace.notice.textContent='File import failed: '+String(r.reason||r.disposition)+(staged?' — verify the workbook library before retrying from File Explorer.':'');}
+    catch(error){workspace.notice.textContent='File import outcome unverified: '+String(error.message||error);}
+    finally{inFlight=false;accept.disabled=!!staged;cancel.disabled=false;}};
+  if(staged){prompt.dataset.ooNavigationHandoff=staged.handoffId;admitted=shell.acknowledgeStagedResource(window,staged.handoffId,true);if(admitted){if(!enroll())return;bindAddress();}else prompt.remove();}
+
 }
-const blob=params.get('chat_vars');if(blob){const r=await app.execute('intent:import-chat-variables',{blob});if(r.disposition==='completed'){const u=new URL(location.href);u.searchParams.delete('chat_vars');u.searchParams.delete('thread');history.replaceState(history.state,'',u);}else workspace.notice.textContent='Chat variable import failed: '+String(r.reason||r.disposition);}})();
+const book=params.get('workbook');if(book&&!fileRoot&&!params.has('chat_vars')){
+  try{const address=new URL(location.href);address.searchParams.delete('mcel-shell-child');address.searchParams.delete('mcel-task');McelResourceNavigation.workspaceAddress('onlyoffice',address.pathname+address.search);const result=await app.execute('intent:select-workbook',{key:book});if(result.disposition!=='selected')workspace.notice.textContent='Addressed workbook is unavailable: '+book;}catch(_){workspace.notice.textContent='Invalid workbook address';}
+}
+const blob=params.get('chat_vars');if(blob){const r=await app.execute('intent:import-chat-variables',{blob});if(r.disposition!=='completed')workspace.notice.textContent='Export receipt unavailable: '+String(r.reason||r.disposition)+' — recover explicitly from Chat Console. No workbook was created by navigation.';}})();
 }catch(error){root.textContent='ONLYOFFICE unavailable: '+String(error.message||error);throw error;}
 })();</script></body></html>'''
     return attach_inert_presentation(page,repo,'onlyoffice','mcel-onlyoffice-root',promoted=True)

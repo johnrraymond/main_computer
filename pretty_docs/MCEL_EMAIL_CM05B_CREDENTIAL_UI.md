@@ -1,0 +1,28 @@
+# CM05B — native credential replacement UI
+
+## Scope and prior proof
+
+CM05A backend run `647ee92f25db86274e1082f0` reconciled external credential replacement and tested managed recovery on the retained Coolify-B fixture, after fixing acknowledgment of the pinned Gofer native edit handler. This is not a production mail, separate local-principal, or actual-process restart certification. CM05B adds presentation only; no Gofer rebuild, database edit, new backend credential store, or change to the four CM05A API operations.
+
+## Native integration
+
+- `mcel_apps/email/application.js` owns the existing Email semantic surface, typed capability intents, account eligibility projection and result state. `change-credentials` is available in a concrete uniquely observed Gofer account workspace (not unified, public Atomic, default identity, or ambiguous account). A generic mailbox read interruption may project `update-credentials` instead. Both use the same local modal. The current local read API does not authoritatively expose mailbox-specific password rejection; no automatic “authentication failed” diagnosis is fabricated. Unsupported provider/auth-method combinations are refused by the existing backend.
+- `mcel-semantic-email-credential-modal.js` is a native host subprogram of the Email application, using `McelSemanticModalSubprogram` for region budgets, geometry, focus, Escape, dismissal and scroll containment. It reuses shared workbench control styling and modal CSS; no app-local palette or viewport geometry algorithm. The ordinary mail workspace is inert while the modal is active. The common modal keyboard traversal includes form controls as well as buttons. The existing runtime has no declarative secret-bearing modal schema; the subprogram's input nodes are ephemeral, with operations declared in the canonical DSL. No second page or app is created.
+- `mcel-email-managed-servers.js` uses the existing hosted-mailbox workspace. A uniquely linked, non-bootstrap mailbox receives **Change Password**; an ambiguous or unresolved enrollment disables the action. The original administrative reset path for unconnected mailboxes and its backend connected-account guard remain unchanged. The managed modal checks the server transaction before exposing a mutation. The server's **Credential Transaction Status** action exposes the protected pending state without returning a password; if pending and the exact linked account is observed, the **Recover** button uses the server's staged secret. A different pending mailbox is explicitly displayed; never guess an account or repeat the remote reset.
+
+## Operation contract
+
+| Interaction | Semantic intent / authenticated API | Result |
+|---|---|---|
+| Change Credentials / Update Credentials | `rfc-cm05-replace` | Verified account ID and saved credentials |
+| Managed Change Password | `rfc-cm05-managed-change` | Coordinated remote/local verified change |
+| Credential Transaction Status | `rfc-cm05-managed-status` | No pending transaction, or exact state/account/email |
+| Recover | `rfc-cm05-managed-recover` | Verified local completion; no remote reset replay |
+
+The capability port binds the immutable account ID, exact email, server ID and action to a random one-use in-memory ticket. Passwords do not enter semantic state, arguments, receipts, logs, URLs, persisted browser storage or public reports. The port exchanges the ticket for the password only in the existing same-origin authenticated API POST, consumes it once, and clears it on all settlement paths. Passwords are masked, confirmed and cleared on submission/dismissal. Optional separate SMTP password is available for local accounts only. No account or host settings are editable through this contract. Explicit modal submit is the confirmation; the managed API also receives exact email confirmation. A known invalid candidate may be corrected. Uncertain writes are not automatically retried; inspect/recover the managed transaction first. Dismissal clears UI input but does not cancel or retry a dispatched operation. All credential operations serialize with other Email port operations.
+
+## Acceptance
+
+Isolated Chromium tests exercise actual compiled Email surface, exact account and server binding, both local and managed submission, invalid candidate, shared modal, one-use secrets, pending status/recovery, absent or ambiguous targets and dismissal. API interception is simulated backend evidence, not SMTP/IMAP certification.
+
+`python -m tools.mcel_email_cm05b_acceptance` is the focused live campaign. It validates CM05/CM05A evidence by ID and SHA-256, verifies retained fixture ownership and absence of outstanding cleanup, installs temporary fixture trust only with explicit authorization, connects the existing two disposable mailboxes and seeds a message. Native local UI rejects an invalid candidate, then replaces credentials after an independently authorized provider password change. Native managed UI changes the remote password back and verifies stored authentication, stable account and exact original local message identity, both mail-flow directions across the two changes, independent delivery, absence of pending credential transaction and incumbent preservation. It restores the original fixture password before cleanup. Incomplete/uncertain changes retain the fixture accounts, trust and protected journal for reconciliation; never rerun enrollment or reset blindly. The live campaign does not manufacture a pending transaction to test the recovery button; browser interception tests that UI path, and CM05A supplies live backend recovery evidence. Actual process restart, automatic per-account authentication-failure diagnosis, and production provider interoperability are not certified.

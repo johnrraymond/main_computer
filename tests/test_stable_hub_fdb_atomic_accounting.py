@@ -687,3 +687,97 @@ def test_fdb_shorter_document_removes_orphan_chunks(monkeypatch) -> None:
     assert old_count > new_count
     assert all(store._chunk_key(i) not in db.data for i in range(new_count, old_count))
     assert stores[1].load()['large_field'] == 'small'
+
+
+def _receipt_kwargs(hold_id: str = "") -> dict[str, Any]:
+    return dict(account_id="account-one", wallet_address="0x" + "ab" * 20,
+                request_id="receipt", session_id="sess_receipt", run_id="run_receipt",
+                worker_id="worker-one", selected_price={"amount": "0.75", "unit": "credit"},
+                requester_max_price={"amount": "1", "unit": "credit"},
+                partition="ring-1", hold_id=hold_id, result={"ok": True})
+
+
+def test_receipt_replay_concurrent_identical_reserved_requests_commit_once() -> None:
+    db, stores, a, c = _two_hubs()
+    a.fund_account(account_id="account-one", wallet_address="0x" + "ab" * 20, credits="2", replace=True)
+    hold = _reserve(a, "receipt")
+    kwargs = _receipt_kwargs(hold["hold_id"])
+    db.force_collision()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        receipts = list(pool.map(lambda hub: hub.spend_request_credit(**kwargs), (a, c)))
+    assert db.conflicts >= 1
+    assert sorted(r["idempotent"] for r in receipts) == [False, True]
+    assert receipts[0]["charge"] == receipts[1]["charge"]
+    assert receipts[0]["worker_earning"] == receipts[1]["worker_earning"]
+    final = stores[0].load()
+    assert len(final["payout_charges"]) == len(final["worker_earnings"]) == 1
+    assert final["payout_accounts"]["account-one"]["spent_credit_wei"] == "750000000000000000"
+    assert final["payout_holds"][hold["hold_id"]]["status"] == "charged"
+
+
+def test_receipt_conflicting_replay_cross_hub_no_effect() -> None:
+    _, stores, a, c = _two_hubs()
+    a.fund_account(account_id="account-one", wallet_address="0x" + "ab" * 20, credits="2", replace=True)
+    hold = _reserve(a, "receipt")
+    other = _reserve(a, "other")
+    kwargs = _receipt_kwargs(hold["hold_id"])
+    a.spend_request_credit(**kwargs)
+    before = stores[0].load()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        legitimate = pool.submit(a.spend_request_credit, **kwargs)
+        conflict = pool.submit(c.spend_request_credit, **{**kwargs, "hold_id": other["hold_id"]})
+        assert legitimate.result()["idempotent"]
+        with pytest.raises(StableHubWorkerSessionError, match="request_charge_conflict"):
+            conflict.result()
+    assert stores[0].load() == before
+    assert before["payout_holds"][other["hold_id"]]["status"] == "held"
+
+
+def test_receipt_ambiguous_commit_then_retry_is_neutral(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Simulate the durable commit completing but the acknowledgment being lost.
+    # This is a deterministic fake, not certification of live FDB semantics.
+    _, stores, a, c = _two_hubs()
+    a.fund_account(account_id="account-one", wallet_address="0x" + "ab" * 20, credits="2", replace=True)
+    hold = _reserve(a, "receipt")
+    kwargs = _receipt_kwargs(hold["hold_id"])
+    real_commit = _FakeTransaction.commit
+    lost = []
+
+    def commit_then_lose_ack(transaction: _FakeTransaction) -> None:
+        real_commit(transaction)
+        if transaction.writes and not lost:
+            lost.append(True)
+            raise TimeoutError("simulated lost commit acknowledgment")
+
+    monkeypatch.setattr(_FakeTransaction, "commit", commit_then_lose_ack)
+    with pytest.raises(TimeoutError, match="lost commit acknowledgment"):
+        a.spend_request_credit(**kwargs)
+    assert lost == [True]
+    before = stores[0].load()
+    assert len(before["payout_charges"]) == len(before["worker_earnings"]) == 1
+    receipt = c.spend_request_credit(**kwargs)
+    assert receipt["idempotent"] is True
+    with pytest.raises(StableHubWorkerSessionError, match="request_charge_conflict"):
+        c.spend_request_credit(**{**kwargs, "hold_id": "absent"})
+    assert stores[0].load() == before
+
+
+def test_receipt_reloaded_json_store_preserves_original_intent(tmp_path: Path) -> None:
+    from main_computer.stable_hub_worker_sessions import JsonStableWorkerSessionStore
+    topology = load_stable_hub_topology(Path("deploy/hub-topology/dev-topology.json"))
+    path = tmp_path / "state.json"
+    store = JsonStableWorkerSessionStore(path)
+    a = StableHubPayoutLedgerDirectory(topology=topology, hub_id="dev-hub3", store=store)
+    a.fund_account(account_id="account-one", wallet_address="0x" + "ab" * 20, credits="2", replace=True)
+    hold = _reserve(a, "receipt")
+    kwargs = _receipt_kwargs(hold["hold_id"])
+    original = a.spend_request_credit(**kwargs)
+    reloaded = JsonStableWorkerSessionStore(path)
+    c = StableHubPayoutLedgerDirectory(topology=topology, hub_id="dev-hub3", store=reloaded)
+    before = path.read_bytes()
+    replay = c.spend_request_credit(**kwargs)
+    assert replay["idempotent"] and replay["charge"] == original["charge"]
+    assert replay["worker_earning"] == original["worker_earning"]
+    with pytest.raises(StableHubWorkerSessionError, match="request_charge_conflict"):
+        c.spend_request_credit(**{**kwargs, "partition": "other"})
+    assert path.read_bytes() == before

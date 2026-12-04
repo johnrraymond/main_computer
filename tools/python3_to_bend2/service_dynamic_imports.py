@@ -98,6 +98,14 @@ def scope_import(c,mod,fn,n,locals_,local_imports):
     parent=c.parents.get(n)
     block=next((v for _,v in ast.iter_fields(parent) if isinstance(v,list) and n in v),[]) if parent else []
     after={x for st in block[block.index(n)+1:] for x in ast.walk(st)} if n in block else set()
+    # A guarded import dominates following statements when every handler
+    # unconditionally raises and there is no finally/else path. On the
+    # successful path the native import is statically linked.
+    if (isinstance(parent,ast.Try) and parent.body==[n] and not parent.orelse and not parent.finalbody
+            and parent.handlers and all(len(h.body)==1 and isinstance(h.body[0],ast.Raise) for h in parent.handlers)):
+        grand=c.parents.get(parent)
+        outer=next((v for _,v in ast.iter_fields(grand) if isinstance(v,list) and parent in v),[]) if grand else []
+        if parent in outer:after.update(x for st in outer[outer.index(parent)+1:] for x in ast.walk(st))
     for alias,_,binding in parsed:
         if alias in locals_ or alias in local_imports or any(isinstance(x,ast.Name) and x.id==alias and (x not in after or not isinstance(x.ctx,ast.Load)) for x in ast.walk(fn)):
             c.fail(n,'runtime import must dominate its static alias uses without rebinding: '+alias,mod)

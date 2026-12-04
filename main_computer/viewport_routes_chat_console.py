@@ -65,39 +65,32 @@ class ViewportChatConsoleRoutesMixin:
         return cleaned
 
     def _handle_chat_console_shared_variables_export(self) -> None:
+        from main_computer.mcel_navigation_receipts import for_handler, ReceiptError, operation_id, MAX_REQUEST
         try:
+            ledger, owner = for_handler(self)
+            if int(self.headers.get('Content-Length', '0')) > MAX_REQUEST:
+                raise ReceiptError('EXPORT_SIZE_LIMIT', 400)
             body = self._read_json()
-            variables = self._chat_console_clean_shared_variables(body.get("variables") if isinstance(body, dict) else {})
-            if not variables:
-                raise ValueError("No shared variables were provided.")
-            blob_id = uuid.uuid4().hex
-            payload = {
-                "version": 1,
-                "kind": "chat-console-shared-variables",
-                "id": blob_id,
-                "variables": variables,
-                "source": self._chat_console_clean_shared_variables(body.get("source") if isinstance(body, dict) else {}, limit=4000),
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-            path = self._chat_console_shared_variables_path(blob_id)
-            path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            source = payload.get("source") if isinstance(payload.get("source"), dict) else {}
-            thread_id = str(source.get("thread_id") or source.get("active_thread_id") or "").strip()
-            spreadsheet_url = f"/applications/onlyoffice?chat_vars={blob_id}"
-            if thread_id:
-                spreadsheet_url = f"{spreadsheet_url}&thread={quote(thread_id)}"
-            self.server.signal("api-chat-console-shared-variables-export", id=blob_id, count=len(variables))
-            self._send_json({
-                "ok": True,
-                "id": blob_id,
-                "count": len(variables),
-                "variables": variables,
-                "spreadsheet_url": spreadsheet_url,
-                "thread_id": thread_id,
-            })
+            op = operation_id(body.get('operation_id'))
+            if set(body) == {'operation_id', 'resume'} and body['resume'] is True:
+                result = ledger.complete(owner, op)
+            elif set(body) == {'operation_id', 'variables', 'source'}:
+                variables = self._chat_console_clean_shared_variables(body['variables'])
+                source = self._chat_console_clean_shared_variables(body['source'], limit=4000)
+                # Refuse silently truncated snapshots; the receipt represents
+                # exactly the submitted semantic payload, not a lossy subset.
+                if variables != body['variables'] or source != body['source']:
+                    raise ReceiptError('INVALID_EXPORT_PAYLOAD', 400)
+                ledger.reserve(owner, op, variables, source)
+                result = ledger.complete(owner, op)
+            else:
+                raise ReceiptError('INVALID_EXPORT_REQUEST', 400)
+            self._send_json({'ok': True, **result})
+        except ReceiptError as exc:
+            self._send_json({'ok': False, 'error': str(exc)}, status=HTTPStatus(exc.status))
         except Exception as exc:
-            self.server.signal("api-chat-console-error", route="shared-variables-export", error=exc)
-            self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            self.server.signal('api-chat-console-error', route='shared-variables-export', error=exc)
+            self._send_json({'ok': False, 'error': 'EXPORT_OUTCOME_UNCERTAIN'}, status=HTTPStatus.SERVICE_UNAVAILABLE)
 
     def _chat_console_attachment_root(self) -> Path:
         root = (self.server.debug_root / "chat_console_attachments").resolve()

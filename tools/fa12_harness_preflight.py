@@ -24,7 +24,7 @@ SCHEMA='mcel.fa12.preflight.v1'
 NODE_DIR=Path('tools/worker_browser_acceptance')
 NODE_TESTS=('metamask_onboarding.test.mjs','metamask_cached_unlock.test.mjs',
             'metamask_sidepanel_cdp.test.mjs','worker_wallet_approvals.test.mjs',
-            'worker_work_cycle.test.mjs','fa12_observer.test.mjs')
+            'worker_work_cycle.test.mjs','fa12_observer.test.mjs','fa12_shutdown.test.mjs')
 
 def fingerprint(root):
     files=[*(root/NODE_DIR).glob('*.mjs'),root/NODE_DIR/'package-lock.json',
@@ -58,13 +58,19 @@ def fixture_valid(path):
         j=Journal(path);j.poll()
         rows=[json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
         text=path.read_text(encoding='utf-8')
-        return (j.terminal=='completed' and not j.pending and not j.fault and j.cdp and
+        shutdown=[r['data'].get('operation') for r in rows if r['kind']=='checkpoint' and r['surface']=='harness' and r['code']=='shutdown-confirmed']
+        return (j.terminal=='completed' and not j.pending and not j.fault and not j.shutdown_failure and not j.fixture_failure and j.cdp and
+            shutdown==['observer','browser','http-server','profile'] and
+            any(r['kind']=='stage' and r['code']=='fixture-cleanup-verified' for r in rows) and
             {'worker','wallet'}<=j.coverage and 'FA12-CANARY-SECRET-DO-NOT-RECORD' not in text and
-            any(r['kind']=='provider' and r['code']=='connect.ethers.requestAccounts.start' for r in rows) and
+            sum(r['kind']=='provider' and r['code']=='connect.ethers.requestAccounts.start' for r in rows)>=2 and
             any(r['kind']=='http' and r['code']=='response' and r['data'].get('status')==403 for r in rows) and
             any(r['kind']=='http' and r['code']=='failed' for r in rows) and
             any(r['kind']=='snapshot' and r['surface']=='wallet' and r['data'].get('wallet',{}).get('matching')==1 for r in rows) and
-            any(r['kind']=='stage' and r['code']=='fixture-remount-verified' for r in rows))
+            any(r['kind']=='stage' and r['code']=='fixture-remount-verified' for r in rows) and
+            any(r['kind']=='snapshot' and r['surface']=='fixture' and r['code']=='isolated-renderer' and r['data'].get('category')=='cdp-isolated' and r['data'].get('controls',{}).get('decline-analytics',{}).get('enabled')==1 and r['data'].get('passwordFields')==1 for r in rows) and
+            any(r['kind']=='snapshot' and r['surface']=='fixture' and r['code']=='isolated-remount' and r['data'].get('category')=='cdp-isolated' and r['data'].get('controls',{}).get('finish',{}).get('enabled')==1 for r in rows) and
+            any(r['kind']=='checkpoint' and r['surface']=='fixture' and r['code']=='isolated-renderer-verified' and r['data'].get('verified') is True for r in rows))
     except (OSError,ValueError,TypeError,KeyError):return False
 
 def run_preflight(root=ROOT):
@@ -82,7 +88,7 @@ def run_preflight(root=ROOT):
         env={k:v for k,v in os.environ.items() if not k.startswith('MC_FA12_')}
         code,reason,_=supervised([node,str(root/NODE_DIR/'fa12_fixture.mjs')],cwd=root/NODE_DIR,env=env,folder=run,phase='fixture',timeout=90,required=('worker','wallet'),startup=40)
         row['chromium_fixture']=code==0 and fixture_valid(run/'fixture.jsonl')
-        row['fixture_reason']=reason
+        row['fixture_reason']=reason if code!=0 or row['chromium_fixture'] else 'fixture-witness-incomplete'
     else:row['chromium_fixture']=False
     if all(row.get(k) is True for k in ('supervisor_tests','node_tests','chromium_fixture')) and fingerprint(root)==before:row['status']='PASS'
     save(receipt,row);print('FA12 PREFLIGHT',row['status'],'report='+str(receipt),flush=True)
@@ -117,8 +123,16 @@ def prepare_wallet(root=ROOT):
         save(base/'prepared-wallet.json',{'schema':SCHEMA,'source_fingerprint':fingerprint(root),'created':datetime.now(timezone.utc).isoformat(),'run_id':attempt.id,'paths':[str(p.resolve()) for p in paths]})
         ok=True;print('FA12 REAL METAMASK ONBOARDING PASS; single-use disposable profile prepared',flush=True)
     except Exception as exc:
-        # WalletPreparationFailed contains a fixed category; arbitrary messages are excluded.
-        print('FA12 REAL METAMASK ONBOARDING BLOCKED',type(exc).__name__,flush=True)
+        # The supervisor writes its classified reason independently of the child.
+        # Read only the generated fixed category, never arbitrary exception text.
+        reason=type(exc).__name__
+        for phase in ('onboarding','generation'):
+            try:
+                report=json.loads((attempt.folder/(phase+'-supervisor.json')).read_text(encoding='utf-8'))
+                value=report.get('reason','')
+                if report.get('status')!='PASS' and isinstance(value,str) and __import__('re').fullmatch(r'[a-z0-9-]{1,100}',value):reason=value;break
+            except (OSError,ValueError,TypeError):pass
+        print('FA12 REAL METAMASK ONBOARDING BLOCKED',reason,flush=True)
     finally:attempt.finish(safe=True,reason='onboarding-only-no-public-mutations')
     return ok
 
@@ -138,7 +152,7 @@ def take_prepared_wallet(root,attempt):
         journal=old/(phase+'.jsonl');summary=old/(phase+'-supervisor.json')
         j=Journal(journal);j.poll()
         witness=json.loads(summary.read_text(encoding='utf-8'))
-        if j.terminal!='completed' or j.pending or j.fault or witness.get('status')!='PASS' or witness.get('journal_sha256')!=hashlib.sha256(journal.read_bytes()).hexdigest():raise ValueError('prepared-observation-invalid')
+        if j.terminal!='completed' or j.pending or j.fault or (phase=='onboarding' and not j.selected_extension_observed) or witness.get('status')!='PASS' or witness.get('journal_sha256')!=hashlib.sha256(journal.read_bytes()).hexdigest():raise ValueError('prepared-observation-invalid')
         shutil.copyfile(journal,attempt.folder/journal.name);shutil.copyfile(summary,attempt.folder/summary.name)
     os.replace(pointer,attempt.folder/'prepared-wallet-consumed.json')
     return paths

@@ -1043,10 +1043,10 @@ def test_fa05_release_inventory_uses_actual_work_cycle_receipt(tmp_path,monkeypa
     from tools import release_acceptance as release
     from tools import worker_consolidated_acceptance as consolidated
     monkeypatch.setattr(consolidated,'discover',lambda root: ({},[]))
-    monkeypatch.setattr(live,'fingerprint',lambda:'current')
+    monkeypatch.setattr(live,'fingerprint',lambda:'a'*64)
     target=tmp_path/'runtime/reports/mcel-worker-live-functional/report.json'
     report=live.new_report(live.DEFAULT_URL,'run','work-cycle')
-    report['gates']['work-cycle']={'status':'PASS'}
+    report['gates']['work-cycle']={'status':'PASS','evidence':'live-work-cycle-evidence.json','lastVerifiedStage':'workerDelivered'}
     live.save(report,target)
     detail=target.parent/'live-work-cycle-evidence.json'
     row=campaign_fixture()

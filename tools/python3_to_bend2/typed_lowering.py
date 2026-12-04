@@ -555,10 +555,7 @@ def _compat_program(companion: Path, *, interpreter: str, wsl: bool = False,
     python = json.dumps(interpreter)
     target_path = str(companion.resolve()).replace('\\', '/')
     if wsl:
-        if sys.platform != 'win32':
-            raise OSError('--wsl compatibility builds require Windows Python and wsl.exe')
-        target_path = subprocess.run(['wsl.exe', 'wslpath', '-a', str(companion.resolve())],
-                     check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        raise OSError('DIRECT_WSL_RETIRED: use the Py2Bend Docker toolchain')
     path = json.dumps(target_path)
     return ("# Python compatibility runner: Bend handles subprocess I/O; CPython executes source.\n"
             "# This file DOES NOT translate Python semantics into native Bend.\n"

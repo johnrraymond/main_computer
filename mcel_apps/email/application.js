@@ -95,6 +95,19 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
  const rfcPending=op(writer,'rfc-managed-enroll-pending',rfcIdentityFields,t,status,{}, {confirmationRequired:false});
  const rfcForget=op(writer,'rfc-managed-forget-authority',{server_id:t,confirmation:t},t,status,{}, {confirmationRequired:true});
  const rfcRestore=op(writer,'rfc-managed-restore-authority',{server_id:t,password:t},t,status,{}, {confirmationRequired:true});
+ // Credential secrets remain in the modal/port, never in semantic state or receipts.
+ const credentialAvailability=dsl.state.derived('credential-availability',t.oneOf(['available','repair','unavailable']),{initial:'unavailable'});
+ const credentialTarget=dsl.state.derived('credential-target',t);
+ const credentialResult=dsl.state.derived('credential-result',t);
+ const credentialPendingShape=dsl.field.record({state:t,account:t,email:t});
+ const credentialPending=dsl.state.derived('credential-pending',credentialPendingShape);
+ const credentialCheck=op(reader,'credential-availability',{},t.oneOf(['available','repair','unavailable']),credentialAvailability,{account});
+ const credentialOpen=op(reader,'change-credentials',{},t,credentialTarget,{account});
+ const credentialRepair=op(reader,'update-credentials',{},t,credentialTarget,{account});
+ const credentialReplace=op(writer,'rfc-cm05-replace',{account:t,email:t,ticket:t},t,credentialResult,{}, {confirmationRequired:false});
+ const credentialChange=op(writer,'rfc-cm05-managed-change',{server_id:t,account:t,email:t,ticket:t},t,credentialResult,{}, {confirmationRequired:false});
+ const credentialRecover=op(writer,'rfc-cm05-managed-recover',{server_id:t,account:t,email:t},t,credentialResult,{}, {confirmationRequired:false});
+ const credentialStatus=op(reader,'rfc-cm05-managed-status',{server_id:t},credentialPendingShape,credentialPending);
  const sendFields={from_email:t,to:t,subject:t,body:t,attachment_manifest:t};
  const send=op(writer,'send',sendFields,t,status,{}, {confirmationRequired:true});
  const when=equals=>({state:view,equals});
@@ -122,6 +135,8 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   dsl.surface.form('search-mail',{fields:{query:t},defaults:{query:''},intent:list,submitLabel:'Search mail',resetControl:false,when:when('mail')}),
   dsl.surface.action('compose',{intent:compose,label:'Compose',when:when('mail')}),
   dsl.surface.action('refresh',{intent:refresh,label:'Refresh',when:when('mail')}),
+  dsl.surface.action('change-credentials',{intent:credentialOpen,label:'Change Credentials',when:{all:[when('mail'),{state:credentialAvailability,equals:'available'}]}}),
+  dsl.surface.action('update-credentials',{intent:credentialRepair,label:'Update Credentials',when:{all:[when('mail'),{state:credentialAvailability,equals:'repair'}]}}),
   dsl.surface.action('sync',{intent:sync,label:'Synchronize',when:when('mail')}),
   dsl.surface.collection('message-list',{state:messages,key:'id',fields:['sender','subject','preview','date','account'],rowLayout:{identity:['sender','subject'],description:'preview',metadata:['date','account'],selectOnRow:true},select:chooseMessage,clearable:false,when:when('mail')}),
   dsl.surface.text('page',{value:page,when:when('mail')}),
@@ -141,5 +156,5 @@ module.exports=mcel.defineApp({id:'email',title:'Email',semanticVersion:'2'},dsl
   dsl.surface.form('compose-message',{fields:sendFields,defaults:{from_email:'',to:'',subject:'',body:'',attachment_manifest:''},intent:send,submitLabel:'Send message',acceptResult:Object.fromEntries(Object.keys(sendFields).map(k=>[k,{state:draft,pick:k,whenIntent:prepare}])),when:when('compose')})
  ]});
  const surface=dsl.surface.define('email',{purpose:'manage',root:dsl.surface.region('source',{children:[navigator,work]}),relations:[dsl.surface.relate(navigator,'selects',work)]});
- return {states:[nav,folderNav,account,folder,view,transition,messages,selected,folderContext,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,rfcHelp,managedTitle,managedConnectTitle,setupMode,providerMode],capabilities:[reader,writer],intents,surfaces:[surface]};
+ return {states:[nav,folderNav,account,folder,view,transition,messages,selected,folderContext,detail,files,file,status,page,draft,help,advancedHelp,outlookHelp,rfcHelp,managedTitle,managedConnectTitle,setupMode,providerMode,credentialAvailability,credentialTarget,credentialResult,credentialPending],capabilities:[reader,writer],intents,surfaces:[surface]};
 });

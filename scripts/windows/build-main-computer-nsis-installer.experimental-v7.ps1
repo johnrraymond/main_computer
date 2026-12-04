@@ -5,11 +5,15 @@ param(
     [string]$StageRoot = "",
     [string]$MakeNsisCompiler = "",
     [switch]$IncludeRevisionControl,
-    [switch]$IncludePatchingTools
+    [switch]$IncludePatchingTools,
+    [Alias("VerifyInstallOnDisposableWindows")]
+    [switch]$VerifyDebugInstall
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "installer-post-verification.ps1")
 
 function Write-Section {
     param([Parameter(Mandatory = $true)][string]$Title)
@@ -398,6 +402,13 @@ function Invoke-SplitExportComposition {
             Where-Object { $_.Name -match '^main_computer_test-nanojev-[0-9]{8}-[0-9]{6}\.zip$' }
     )
 
+    $py2bendArchives = @(
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-py2bend-*.zip" |
+            Where-Object { $_.Name -match '^main_computer_test-py2bend-[0-9]{8}-[0-9]{6}\.zip$' }
+    )
+    if ($py2bendArchives.Count -ne 1) {
+        Fail "Installer composition expected exactly one fresh Py2Bend export ZIP under $zipRoot."
+    }
     if ($mainArchives.Count -ne 1) {
         Fail "Installer composition expected exactly one fresh main export ZIP under $zipRoot; found $($mainArchives.Count)."
     }
@@ -415,6 +426,7 @@ function Invoke-SplitExportComposition {
     }
 
     $requiredComposedPaths = @(
+        "tools/python3_to_bend2/__main__.py",
         "main_computer/game_web_loader.py",
         "game_projects/webgl-demo/game.json",
         "game_projects/webgl-demo/web/apps/webgl.html"
@@ -436,7 +448,9 @@ function Invoke-SplitExportComposition {
     $gameHash = (Get-FileHash -LiteralPath $gameArchives[0].FullName -Algorithm SHA256).Hash
     $nanojevHash = (Get-FileHash -LiteralPath $nanojevArchives[0].FullName -Algorithm SHA256).Hash
 
+    $py2bendHash = (Get-FileHash -LiteralPath $py2bendArchives[0].FullName -Algorithm SHA256).Hash
     Write-Host "Installer split export composition ready:"
+    Write-Host "  py2bend: $($py2bendArchives[0].FullName) sha256=$py2bendHash"
     Write-Host "  main: $($mainArchives[0].FullName) sha256=$mainHash"
     Write-Host "  game: $($gameArchives[0].FullName) sha256=$gameHash"
     Write-Host "  nanojev: $($nanojevArchives[0].FullName) sha256=$nanojevHash"
@@ -450,6 +464,8 @@ function Invoke-SplitExportComposition {
         GameArchiveSha256 = $gameHash
         NanoJevArchive = $nanojevArchives[0].FullName
         NanoJevArchiveSha256 = $nanojevHash
+        Py2BendArchive = $py2bendArchives[0].FullName
+        Py2BendArchiveSha256 = $py2bendHash
     }
 }
 
@@ -1462,6 +1478,7 @@ function Write-NsisDefinition {
 
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
+!include "FileFunc.nsh"
 
 Unicode true
 Name "Main Computer"
@@ -1473,6 +1490,7 @@ ShowUninstDetails show
 SetCompressor /SOLID lzma
 XPStyle on
 
+Var VerifyDebugRun
 Var ModeDialog
 Var ModeRadioUnleashed
 Var ModeRadioDebug
@@ -1501,6 +1519,17 @@ Function .onInit
   StrCpy $ShouldCreateDesktopShortcut "1"
   StrCpy $ContainerRuntimeArg ""
   StrCpy $ContainerRuntimeName ""
+  StrCpy $VerifyDebugRun "0"
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/VERIFYDEBUG" $1
+  ${IfNot} ${Errors}
+    StrCpy $VerifyDebugRun "1"
+    StrCpy $InstallModeKey "debug"
+    StrCpy $InstallModeArg "Debug"
+    StrCpy $ShortcutModeName "Debug"
+    Call ResolveSelectedInstallRoot
+  ${EndIf}
 FunctionEnd
 
 Function ResolveSelectedInstallRoot
@@ -1541,6 +1570,11 @@ Function ModePage
     ${NSD_Check} $ModeRadioUnleashed
   ${EndIf}
 
+  ${If} $VerifyDebugRun == "1"
+    EnableWindow $ModeRadioUnleashed 0
+    EnableWindow $ModeRadioSafe 0
+  ${EndIf}
+
   ${If} $ShouldCreateDesktopShortcut == "1"
     ${NSD_Check} $DesktopShortcutCheckbox
   ${EndIf}
@@ -1574,6 +1608,11 @@ Function ModePageLeave
     StrCpy $ShouldCreateDesktopShortcut "0"
   ${EndIf}
 
+  ${If} $VerifyDebugRun == "1"
+  ${AndIf} $InstallModeKey != "debug"
+    MessageBox MB_ICONSTOP "Verification requires Debug mode."
+    Abort
+  ${EndIf}
   Call ResolveSelectedInstallRoot
 FunctionEnd
 
@@ -1649,6 +1688,11 @@ Function un.RemoveMainComputerModeShortcuts
 FunctionEnd
 
 Section "Install Main Computer package files" SecInstall
+  ${If} $VerifyDebugRun == "1"
+  ${AndIf} $InstallModeKey != "debug"
+    SetErrorLevel 2
+    Abort "Verification requires Debug mode."
+  ${EndIf}
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
@@ -1729,6 +1773,7 @@ SectionEnd
 }
 
 $repoRoot = Resolve-FullPath (Get-RepoRoot)
+if ($VerifyDebugInstall) { Assert-DebugInstallTarget | Out-Null }
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = Get-PyProjectVersion -RepoRoot $repoRoot
 }
@@ -1763,6 +1808,11 @@ $splitComposition = Invoke-SplitExportComposition -RepoRoot $repoRoot -Compositi
 
 Copy-RepoPayload -RepoRoot $splitComposition.RepoRoot -PayloadRoot $payloadRoot
 $payloadIntegrity = Assert-RepoPayloadStagingIntegrity -RepoRoot $splitComposition.RepoRoot -PayloadRoot $payloadRoot
+$postInstallManifest = Write-PostInstallManifest -PayloadRoot $payloadRoot -Version $Version
+if ($VerifyDebugInstall) {
+    $verificationSetupRoot = Get-DebugSetupRoot -BuildId $postInstallManifest.BuildId
+    Assert-DebugSetupPathBudget -PayloadRoot $payloadRoot -SetupRoot $verificationSetupRoot
+}
 
 # The composed repository has now been copied into the NSIS payload. Remove the
 # temporary split-export workspace so only the installer payload is compiled.
@@ -1790,12 +1840,17 @@ $packageJson = [ordered]@{
             fileName = [System.IO.Path]::GetFileName($splitComposition.GameArchive)
             sha256 = $splitComposition.GameArchiveSha256
         }
+        py2bend = [ordered]@{
+            fileName = [System.IO.Path]::GetFileName($splitComposition.Py2BendArchive)
+            sha256 = $splitComposition.Py2BendArchiveSha256
+        }
         nanojev = [ordered]@{
             fileName = [System.IO.Path]::GetFileName($splitComposition.NanoJevArchive)
             sha256 = $splitComposition.NanoJevArchiveSha256
         }
     }
     payloadIntegrityVerified = $payloadIntegrity
+    postInstallVerification = [ordered]@{ buildId = $postInstallManifest.BuildId; manifestSha256 = $postInstallManifest.Sha256; script = "scripts/windows/verify-main-computer-installation.ps1" }
     hostRequirementsPolicy = [ordered]@{
         containerRuntime = "required; installer shows a separate required Docker Desktop or Podman choice page; setup-maker environment variables are ignored; fail with runtime-specific install guidance when unusable"
         podmanCompose = "installed into the Main Computer Python venv from requirements.txt and pinned through PODMAN_COMPOSE_PROVIDER when Podman is selected so Podman does not delegate Compose to Docker Desktop"
@@ -1851,3 +1906,7 @@ if (-not (Test-Path -LiteralPath $expectedExe -PathType Leaf)) {
 
 Write-Section "Experimental NSIS installer ready (v7)"
 Write-Host $expectedExe
+
+if ($VerifyDebugInstall) {
+    Invoke-InstallerPostVerification -SetupExe $expectedExe -Manifest $postInstallManifest -OutputRoot (Join-Path $repoRoot "runtime/reports/post-install-build-verification")
+}

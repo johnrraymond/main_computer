@@ -146,33 +146,9 @@ def _print_result(result):
 
 
 def install_peer(timeout, bend='bend'):
-    """Provision and verify peer imports in the same WSL user as acceptance.
-
-    Only bootstrap apt as root when the default user's Python lacks pip. The
-    install command is explicit consent to provision these setup dependencies.
-    No sudo password can be requested through native._wsl's captured stdin.
-    """
-    print('BEND_INSTALL_PEER BEGIN', flush=True)
-    result = native._wsl(_PEER_INSTALL, bend, _PEER_CHECK, timeout=timeout)
-    _print_result(result)
-    if result.returncode == _PEER_PIP_MISSING:
-        print('BEND_INSTALL_PEER bootstrapping-python3-pip', flush=True)
-        # Both invocations target the same default WSL distribution. Only apt
-        # runs as root; the actual Python install still runs as the normal user.
-        apt = subprocess.run(
-            ['wsl.exe', '--user', 'root', '--cd', '/', '--exec', 'sh', '-c', _PEER_APT],
-            capture_output=True, text=True, encoding='utf-8', errors='replace',
-            timeout=timeout, check=False)
-        _print_result(apt)
-        if apt.returncode:
-            print('BEND_INSTALL_PEER FAILED PIP_BOOTSTRAP', flush=True)
-            return False
-        result = native._wsl(_PEER_INSTALL, bend, _PEER_CHECK, timeout=timeout)
-        _print_result(result)
-    if result.returncode or 'BEND_INSTALL_PEER VERIFIED' not in result.stdout.splitlines():
-        print('BEND_INSTALL_PEER FAILED DEPENDENCY_CHECK', flush=True)
-        return False
-    return True
+    """Retired: peer dependencies are installed in the Docker image."""
+    print('DIRECT_WSL_RETIRED: use python -m tools.python3_to_bend2 docker build', file=sys.stderr)
+    return False
 
 
 _CBMC_PROBE_SCRIPT = r'''set -eu
@@ -243,49 +219,21 @@ _PROBE = b'''import Base\n\nlaw setup_reflexivity:\n  for +x: Bool\n  {x == x : 
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Install Bend/Lean and SEH acceptance dependencies in WSL, and CBMC in Docker.')
-    parser.add_argument('--wsl', action='store_true', required=True)
-    parser.add_argument('--peer-only', action='store_true', help='Repair only WSL SEH acceptance dependencies.')
-    parser.add_argument('--bend', default='bend')
+    """Install the Docker toolchain, or independently provision the CBMC image."""
+    parser = argparse.ArgumentParser(description='Install the Py2Bend Docker toolchain; direct WSL installation is retired.')
+    parser.add_argument('--wsl', action='store_true', help='retired')
+    parser.add_argument('--peer-only', action='store_true', help='retired')
+    parser.add_argument('--cbmc-only', action='store_true')
     parser.add_argument('--docker', default='docker')
     parser.add_argument('--timeout', type=int, default=1800)
     opts = parser.parse_args(argv)
-    if opts.timeout <= 0:
-        parser.error('--timeout must be positive')
-    if sys.platform != 'win32':
-        print('BEND_INSTALL_GATE FAILED WSL_ONLY_AVAILABLE_ON_WINDOWS', file=sys.stderr)
+    if opts.wsl or opts.peer_only:
+        print('DIRECT_WSL_RETIRED: use python -m tools.python3_to_bend2 docker build', file=sys.stderr)
         return 2
-    try:
-        if opts.peer_only:
-            return 0 if install_peer(opts.timeout, opts.bend) else 2
-        print('BEND_INSTALL BEGIN (WSL Bend/Lean/SEH peer and isolated Docker CBMC; network access may be required)', flush=True)
-        result = native._wsl(_INSTALL, opts.bend, timeout=opts.timeout)
-        if result.stdout:
-            print(result.stdout.rstrip(), flush=True)
-        if result.stderr:
-            print(result.stderr.rstrip(), file=sys.stderr, flush=True)
-        if result.returncode or 'BEND_INSTALL DEPENDENCIES_READY' not in result.stdout.splitlines():
-            print('BEND_INSTALL_GATE FAILED')
-            return 2
-        print('BEND_INSTALL checking-independent-kernel', flush=True)
-        # Do not certify a user-supplied BENDTT override as our installed kernel.
-        checked = native._wsl('unset BENDTT\n' + native._RUN, opts.bend, '--verdict',
-                              source=_PROBE, timeout=opts.timeout)
-        status = verdict(checked, wsl=True)
-        print('BEND_INSTALL_KERNEL', status)
-        if status != 'KERNEL_VERIFIED':
-            print(checked.stdout.rstrip())
-            print(checked.stderr.rstrip(), file=sys.stderr)
-            print('BEND_INSTALL_GATE FAILED')
-            return 2
-        if not install_peer(opts.timeout, opts.bend):
-            print('BEND_INSTALL_GATE FAILED')
-            return 2
-        if not install_cbmc(opts.timeout, opts.docker):
-            print('BEND_INSTALL_GATE FAILED')
-            return 2
-        print('BEND_INSTALL_GATE VERIFIED')
-        return 0
-    except (OSError, subprocess.SubprocessError) as error:
-        print(f'BEND_INSTALL_GATE FAILED {error}', file=sys.stderr)
-        return 2
+    if opts.timeout <= 0: parser.error('--timeout must be positive')
+    if opts.cbmc_only: return 0 if install_cbmc(opts.timeout, opts.docker) else 2
+    from .docker_toolchain import main as docker_main
+    return docker_main(['--docker', opts.docker, 'build'])
+
+
+if __name__=='__main__': raise SystemExit(main())

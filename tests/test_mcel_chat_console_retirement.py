@@ -75,7 +75,7 @@ def test_embedded_notebook_runs_worker_and_selects_results_without_standalone_do
                 }''')
                 page.locator('#embed button[aria-label="Previous result"]').first.click()
                 assert page.locator('#embed .chat-output-counter').first.inner_text()=='1/2'
-                page.evaluate('''() => { window.fetch=async (path, options)=>{if(path!=='/api/applications/chat-console/shared-variables/export')throw Error(path);window.__exportPayload=JSON.parse(options.body);return {ok:true,json:async()=>({ok:true,spreadsheet_url:'/fixture-spreadsheet',count:1})};};window.open=()=>{}; }''')
+                page.evaluate('''() => { window.fetch=async (path, options)=>{if(path!=='/api/applications/chat-console/shared-variables/export')throw Error(path);window.__exportPayload=JSON.parse(options.body);const id=window.__exportPayload.operation_id;return {ok:true,json:async()=>({ok:true,schema:'mcel.navigation-export-receipt.v1',id,operation_id:id,status:'completed',effect:'workbook-created',path:'Chat variables-'+id+'.xlsx',spreadsheet_url:'/applications/onlyoffice?chat_vars='+id,count:1})};};window.open=()=>{}; }''')
                 page.evaluate('''() => exportChatConsoleVariablesToSpreadsheet()''')
                 assert page.evaluate('window.__exportPayload.variables.retirementWitness')==42
                 assert errors==[]

@@ -1,0 +1,8 @@
+B03IJK scope and local verification
+Baseline: accepted B03F compiler and B03H audit tools. No production edits or weakened gates.
+14 focused/regression tests passed; expanded production-pattern regex test passed separately. Three old incremental gates and 15-case new gate emitted source. Direct C runtime differential tests are not native Bend certification.
+Final audit: 31 diagnostic sites, 23 groups, 24 rejected units, 902 lowered units, 7446 compiler observations. Strict entry rejected at stable_hub.py:916 bytes(generator). Source integrity PASS; production promotion false. Prior baseline used earlier audit observer revision; production input hashes match. Counts measure reported diagnostics, not native semantic correctness.
+Reviewed domain: ASCII regex literal/positive class concatenation, greedy repeats and anchors; group(0), no general captures, alternation, flags or Unicode. Exact integer hex and bounded width formatting; finite float round with literal 0..15 digits and existing integer domain. Collection operations bounded; list extend does not implement bytearray. map only fixed literal sequence immediate unpack with linked callable. Type tests restricted to supported representations. Source lowering may observe calls whose runtime type domain still needs implementation. Native Bend unavailable locally.
+Optional focused native gate: python -m tools.python3_to_bend2.b03ijk_capabilities --wsl
+Repeat audit: python -m tools.python3_to_bend2.b03_closure_audit --without-temporal
+Compare reports: python -m tools.python3_to_bend2.b03_closure_delta BASELINE_REPORT CANDIDATE_REPORT

@@ -22,6 +22,7 @@ ASSETS = [
     'main_computer/web/applications/scripts/chat-thread-store.js',
     'main_computer/web/applications/scripts/chat-thread-controller.js',
     'main_computer/web/applications/scripts/chat-console-state.js',
+    'main_computer/web/applications/scripts/mcel-resource-navigation.js',
     'main_computer/web/applications/scripts/chat-console.js',
     # The calculator embeds the *shared* semantic Chat Console. The promoted
     # standalone HTML must load the same composition runtime as the main SPA.

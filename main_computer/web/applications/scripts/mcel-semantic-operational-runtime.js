@@ -1046,11 +1046,34 @@
     const guardedFormButtons = [];
     const navigationHistoryListeners = [];
     const navigationReleases = [];
+    let addressableView=null;
+    const workspaceForms=new Map(),workspaceParameters=new Map();let workspaceAddressBinding=null;
+    const workspaceNav=global.McelResourceNavigation;
+    const workspaceTask=ir.application.appId==='task-manager'&&!!options.navigationRoutes&&!!workspaceNav;
+    function monitorAddressIntent(path){return ({'all-processes':'intent:refresh-all','server-processes':'intent:refresh','task-manager':'intent:refresh','connections':'intent:refresh-connections','hardware':'intent:refresh-hardware'})[path.split('/').at(-1)]||null;}
+    function projectMonitorAddress(path){
+      const id=monitorAddressIntent(path);
+      return workspaceNav.buildWorkspaceAddress('task-manager',path,workspaceParameters.get(id)||{});
+    }
+    function restoreMonitorAddress(href,refresh=false){
+      if(!workspaceTask)return false;
+      const u=new URL(workspaceNav.workspaceAddress('task-manager',href),'https://mcel.invalid');
+      const id=monitorAddressIntent(u.pathname);
+      if(!id)return !u.search;
+      const entry=workspaceForms.get(id);if(!entry)return false;
+      const inputs={};for(const k of ['query','limit','includeConnections'])if(entry.controls[k]){
+        const value=u.searchParams.get(k)??String(entry.defaults[k]??'');entry.controls[k].value=value;inputs[k]=value;
+      }
+      rememberedInputs.set(id,inputs);workspaceParameters.set(id,Object.fromEntries(u.searchParams));
+      if(refresh)void execute(id,inputs,'workspace-restore');
+      return true;
+    }
+    const addressRoutes=options.navigationRoutes==null?null:Object.freeze({...options.navigationRoutes});
     function embeddedNavigationShell(){
       try {
         if(global.parent && global.parent!==global){
           const shell=global.parent.__mcelApplicationsShell;
-          if(typeof shell?.navigateView==="function" && typeof shell?.registerViewNavigation==="function")return shell;
+          if(shell)return shell; // Present but incompatible shell must refuse, never become standalone.
         }
       }catch(_){} // Standalone or isolated cross-origin preview.
       return null;
@@ -1094,6 +1117,25 @@
     const resultReceivers = new Map();
     for (const s of c.states.values()) {
       if (own(s,"initial")) { checkSchema(s.schema,s.initial,s.id); state.set(s.id,clone(s.initial)); }
+    }
+    // Addressable views have one complete route table. Validate the host's
+    // projection against semantic source before rendering or installing a
+    // receiver. Restoration initializes renderer state, not a navigation command.
+    if(addressRoutes){
+      const candidates=[...c.intents.values()].filter(i=>i.viewTransition&&i.input?.length===1&&Array.isArray(i.input[0].schema?.enum));
+      assert(candidates.length===1,"addressable-view-intent-ambiguous");
+      const intent=candidates[0], parameter=intent.input[0], values=parameter.schema.enum;
+      assert(Object.keys(addressRoutes).length===values.length && values.every(v=>own(addressRoutes,v)&&
+        typeof addressRoutes[v]==="string"&&/^\/(?!\/)[A-Za-z0-9/_-]+$/.test(addressRoutes[v]))&&
+        new Set(Object.values(addressRoutes)).size===values.length,"addressable-view-routes-invalid");
+      const stateId=ref(intent.viewTransition.target);
+      assert(c.states.get(stateId)?.authority==="renderer-local"&&values.includes(state.get(stateId)),"addressable-view-default-invalid");
+      addressableView={intent,parameter,stateId,initial:state.get(stateId),routes:addressRoutes,navigate:null};
+      if(options.initialNavigationPath!=null){
+        const value=values.find(v=>addressRoutes[v]===options.initialNavigationPath);
+        assert(value!==undefined,"initial-navigation-path-not-declared");
+        state.set(stateId,clone(value));
+      }
     }
     // The browser differential gate remains test-only. Normal application
     // mounts can opt into the SAME engine only through the explicit per-app
@@ -1473,6 +1515,9 @@
       return raw;
     }
     let identityContextEpoch=0;
+    // An addressable view is not a resource or identity change. Distinguish
+    // read freshness/dispatch admission from already-attempted effects.
+    let viewNavigationEpoch=0;
     // Record-notebook authorization has its own generation. Revoking it must
     // invalidate protected reads without cancelling unrelated operations.
     let recordAuthorizationEpoch=0;
@@ -1481,7 +1526,7 @@
     // callback), not only after the port has been authorized.
     const notebookReadRuns=new Map();
     let notebookReadSequence=0;
-    const notebookReadPending=id=>notebookReadRuns.get(id)?.context===identityContextEpoch;
+    const notebookReadPending=id=>{const run=notebookReadRuns.get(id);return run?.context===identityContextEpoch&&run?.view===viewNavigationEpoch;};
     // One application declaration controls both the button's disabled state
     // and direct dispatch. MCEL evaluates conditions; the application owns them.
     function operationActionEnabled(session,tab,action){
@@ -1559,6 +1604,29 @@
         }
       }
     }
+    function assertIntentAvailable(intent){
+      const id=intent.id;
+      const controls=[...c.nodes.values()].filter(n=>ref(n.intent)===id);
+      if(controls.length && !controls.some(n=>applicable(n) && enabled(n)))
+        fail("operational-condition-not-satisfied");
+      if(!operationActionDispatchAllowed(id))fail("operational-condition-not-satisfied");
+    }
+    function applyViewTransition(intent,value,shadowRevision=null){
+      const stateId=ref(intent.viewTransition.target);
+      assert(c.states.get(stateId)?.authority==="renderer-local","invalid-view-transition");
+      if(read(stateId)!==value){
+        if(addressableView?.intent===intent)++viewNavigationEpoch;
+        else ++identityContextEpoch;
+      }
+      state.set(stateId,clone(value));
+      for(const control of c.nodes.values())if(control.nodeKind==="control" && ref(control.intent)===intent.id)
+        for(const item of control.resetOutputs||[])state.set(ref(item.state),item.value);
+      notify(shadowRevision);
+      if(typeof global.CustomEvent==="function" && typeof root.dispatchEvent==="function")
+        root.dispatchEvent(new global.CustomEvent("mcel:view-transition",{detail:{
+          intentId:intent.id,stateId,value:clone(value)
+        }}));
+    }
     async function execute(id, given={}, diagnosticOrigin="dispatch") {
       assert(!disposed, "disposed");
       const intent = c.intents.get(id); assert(intent,"unknown-intent:"+id);
@@ -1582,11 +1650,7 @@
       try {
         // The same declarative applicability gate governs the generated
         // control and programmatic execute(). This is NOT backend authority.
-        const controls=[...c.nodes.values()].filter(n=>ref(n.intent)===id);
-        if(controls.length && !controls.some(n=>applicable(n) && enabled(n)))
-          fail("operational-condition-not-satisfied");
-        if(!operationActionDispatchAllowed(id))
-          fail("operational-condition-not-satisfied");
+        assertIntentAvailable(intent);
         const input = {};
         for (const parameter of intent.input || []) {
           assert(own(given,parameter.sourceName),"missing-input:"+parameter.sourceName);
@@ -1594,6 +1658,14 @@
           input[parameter.sourceName] = clone(given[parameter.sourceName]);
         }
         assert(Object.keys(input).length === Object.keys(given).length,"undeclared-input");
+        if(workspaceAddressBinding&&workspaceForms.has(id)&&diagnosticOrigin==='dispatch'){
+          const path=options.navigationRoutes[read(addressableView.stateId)];
+          assert(monitorAddressIntent(path)===id,"workspace-monitor-view-mismatch");
+          const params=Object.fromEntries(Object.entries(input).map(([k,v])=>[k,String(v)]));
+          assert(workspaceAddressBinding.commit(workspaceNav.buildWorkspaceAddress('task-manager',path,params)),"workspace-address-refused");
+          const entry=workspaceForms.get(id);for(const [k,v] of Object.entries(input))entry.controls[k].value=String(v);
+          rememberedInputs.set(id,input);workspaceParameters.set(id,params);
+        }
         if (intent.operationKind === "interaction") {
           if (intent.collectionSelection) {
             for(const session of documentHosts.values())if(session.savePending)
@@ -1604,6 +1676,9 @@
             assert(selected==="" && sel.empty==="clear" ||
               source.some(row => row && String(row[sel.key]) === String(selected)),"selection-not-in-collection");
             const priorSelection=read(ref(sel.target));
+            if(priorSelection!==selected && typeof port.beforeCollectionSelection==="function" &&
+                port.beforeCollectionSelection(id,selected,priorSelection)!==true)
+              fail("collection-transition-refused");
             const selectedRow=selected===""?null:source.find(row=>row && String(row[sel.key])===String(selected));
             const contextChanged=applyCollectionContext(id,selected,selectedRow);
             const selectionChanged=priorSelection!==selected||contextChanged;
@@ -1673,18 +1748,20 @@
           if (intent.viewTransition) {
             const t = intent.viewTransition, key = (intent.input || []).find(p => p.id === ref(t.value?.input))?.sourceName;
             assert(key && c.states.get(ref(t.target))?.authority === "renderer-local", "invalid-view-transition");
-            if(read(ref(t.target))!==input[key])++identityContextEpoch;
-            state.set(ref(t.target),clone(input[key]));
-            for(const control of c.nodes.values())if(control.nodeKind==="control" && ref(control.intent)===id)
-              for(const item of control.resetOutputs||[])state.set(ref(item.state),item.value);
-            notify(shadowRevision);
-            // An observational lifecycle event: the rendered view changed.
-            // Hosts may prepare optional capabilities without making the
-            // selection itself a capability intent or changing its receipt.
-            if(typeof global.CustomEvent==="function" && typeof root.dispatchEvent==="function")
-              root.dispatchEvent(new global.CustomEvent("mcel:view-transition",{detail:{
-                intentId:id,stateId:ref(t.target),value:clone(input[key])
-              }}));
+            if(addressableView?.intent===intent){
+              // Every entry point (link, selector, public execute) goes through
+              // one acknowledged navigation binding. The receiver applies only
+              // local state and cannot recursively dispatch a navigation.
+              if(!addressableView.navigate)fail("addressable-view-receiver-unavailable");
+              const outcome=addressableView.navigate(input[key],()=>{
+                if(read(ref(t.target))!==input[key])applyViewTransition(intent,input[key],shadowRevision);
+              });
+              if(outcome.status!=="completed")return receipt(intent,
+                outcome.status==="uncertain"?"failed":"refused-before-attempt",
+                "view-navigation-"+outcome.status+":"+(outcome.reason||"unconfirmed"));
+              return receipt(intent,"completed");
+            }
+            applyViewTransition(intent,input[key],shadowRevision);
             return receipt(intent,"completed");
           }
           fail("unsupported-interaction:"+id);
@@ -1738,14 +1815,15 @@
         const request = Object.freeze({appId:ir.application.appId,intentId:id,effectId:e.id,
           capabilityId:cap.id,operation:op.name,runtimeMethod:op.runtimeMethod,risk:e.risk,arguments:clone(args)});
         assert(typeof port.authorize === "function" && typeof port.invoke === "function", "capability-port-not-installed");
-        const requestContextEpoch=identityContextEpoch;
+        const requestContextEpoch=identityContextEpoch,requestViewEpoch=viewNavigationEpoch;
+        const viewObsolete=()=>requestViewEpoch!==viewNavigationEpoch;
         recordScopedRead=intent.risk==="external-read" && [...notebooks.values()].some(session=>
           session.node.tabs.some(tab=>ref(tab.refresh)===id) ||
           (session.node.retention && ref(session.node.retention.refresh)===id));
         requestRecordAuthorizationEpoch=recordAuthorizationEpoch;
         if(recordScopedRead){
           notebookReadToken=++notebookReadSequence;
-          notebookReadRuns.set(id,{token:notebookReadToken,context:requestContextEpoch});
+          notebookReadRuns.set(id,{token:notebookReadToken,context:requestContextEpoch,view:requestViewEpoch});
         }
         const obsoleteNotebookRead=()=>notebookReadToken!==null &&
           notebookReadRuns.get(id)?.token!==notebookReadToken;
@@ -1770,7 +1848,7 @@
         const runObsolete=()=>disposed || current.get(id)!==run ||
           (intent.resultBindings||[]).some(binding=>targetRuns.get(ref(binding.target))!==run);
         const responseObsolete=()=>contextObsolete() || scopeObsolete() ||
-          (intent.risk!=="consequential" && runObsolete());
+          (intent.risk!=="consequential" && (viewObsolete() || runObsolete()));
         if(intent.risk==="external-read"){
           claimRun();
           obsoleteRead=responseObsolete;
@@ -1781,7 +1859,7 @@
         colorOutcomes.delete(id);refreshColor();
         shadowPhase('authorizing');
         const granted = await port.authorize(request);
-        if(contextObsolete() || obsoleteRead())return {disposition:"superseded"};
+        if(contextObsolete() || viewObsolete() || obsoleteRead())return {disposition:"superseded"};
         assert(granted === true,"authority-denied");
         if(run===null)claimRun();
         attempted = true;
@@ -3129,6 +3207,7 @@
           }
           form.append(pad);
         }
+        if(workspaceTask&&intent&&['intent:refresh','intent:refresh-all','intent:refresh-connections','intent:refresh-hardware'].includes(intent.id))workspaceForms.set(intent.id,{controls,defaults:n.defaults||{}});
         form.addEventListener("submit",e=>{
           e.preventDefault();
           if (!intent) return; // An intentless form can never dispatch work.
@@ -3143,7 +3222,7 @@
             r.tasks?.includes("monitor") && (r.members||[]).some(m=>{
               const node=c.nodes.get(ref(m));
               return ref(node?.state)===ref(b.target) || ref(node?.value?.state)===ref(b.target);
-            }))))if(!Object.values(controls).some(control=>control.type==="password"))rememberedInputs.set(intent.id,input);
+            }))))if(!workspaceForms.has(intent.id)&&!Object.values(controls).some(control=>control.type==="password"))rememberedInputs.set(intent.id,input);
           if(operationStatus)operationStatus.textContent="Applying…";
           for(const control of Object.values(controls))if(control.type==="password")control.value="";
           void execute(intent.id,input).then(receipt=>{
@@ -3176,6 +3255,7 @@
             holder.append(item.wrap);
           } else holder.append(item.wrap);
           if (expert && params[0].schema.enum.length <= 6) {
+            const addressable=addressableView?.intent===intent;
             const bar=elt("div",{"role":"group","aria-label":"Application "+fmt(ref(intent.viewTransition.target))+"s","data-mcel-mode-tabs":""});
             // Group semantics belong to the container; item semantics belong
             // to the individual switchers. Pointer interaction is not inherited.
@@ -3184,7 +3264,7 @@
               // A host may supply canonical browser addresses for semantic
               // destinations. The same view intent still owns the transition;
               // URLs are navigation metadata, never authorization or state.
-              const route=options.navigationRoutes?.[value];
+              const route=addressable?addressableView.routes[value]:null;
               assert(!route || (typeof route==="string" && /^\/(?!\/)[A-Za-z0-9/_-]*$/.test(route)),
                 "invalid-canonical-navigation-route");
               // Every generated destination executes this source intent. Keep
@@ -3201,13 +3281,8 @@
                   if(event.defaultPrevented || event.button!==0 || event.metaKey || event.ctrlKey ||
                      event.shiftKey || event.altKey)return;
                   event.preventDefault();
-                  const parentShell=embeddedNavigationShell();
-                  if(parentShell){
-                    parentShell.navigateView(global,route);
-                    return;
-                  }
-                  if(global.location?.protocol?.startsWith("http") && global.history?.pushState &&
-                     global.location.pathname!==route)global.history.pushState(null,"",route);
+                  void execute(intent.id,{[params[0].sourceName]:value});
+                  return;
                 }
                 item.input.value=value;
                 item.input.dispatchEvent(new Event("change",{bubbles:true}));
@@ -3225,27 +3300,73 @@
             }
             holder.append(bar);tabSwitchers.push({stateId:ref(intent.viewTransition.target),
               select:item.input,buttons,subtitle:n.navigationSubtitle||null});
-            if(options.navigationRoutes && global.addEventListener) {
+            if(addressable && global.addEventListener) {
+              assert(!addressableView.navigate,"addressable-view-control-duplicate");
+              const binding=addressableView,routes=binding.routes;
+              const base=Object.values(routes)[0]?.split("/").slice(0,-1).join("/");
+              let viewRegistration=null, pending=null, restoring=false;
               const syncView=path=>{
-                const routes=options.navigationRoutes;
-                const base=Object.values(routes)[0]?.split("/").slice(0,-1).join("/");
                 const value=Object.keys(routes).find(key=>routes[key]===path) ||
-                  (path===base ? params[0].schema.enum[0] : null);
-                if(value && item.input.value!==value) {
-                  item.input.value=value;
-                  item.input.dispatchEvent(new Event("change",{bubbles:true}));
+                  (path===base ? binding.initial : null);
+                if(disposed || !value || restoring)return false;
+                if(pending){
+                  if(pending.path!==path||pending.applied)return false;
+                  pending.applied=true;pending.apply();
+                }else{
+                  // Traversal/launcher restoration is local, never another
+                  // request, and cannot invoke a capability operation.
+                  restoring=true;
+                  try{
+                    assertIntentAvailable(intent);
+                    if(read(binding.stateId)!==value){
+                      applyViewTransition(intent,value);
+                      receipt(intent,"completed");
+                    }
+                  }finally{restoring=false;}
                 }
+                return !disposed && read(binding.stateId)===value;
               };
+              binding.restoreView=syncView;
               const parentShell=embeddedNavigationShell();
               if(parentShell){
+                assert(typeof parentShell.registerViewNavigation==="function","shell-view-protocol-mismatch");
                 const release=parentShell.registerViewNavigation(global,syncView);
                 assert(typeof release==="function","shell-view-registration-refused");
                 navigationReleases.push(release);
+                assert(typeof release.requestNavigation==="function","shell-view-protocol-mismatch");
+                viewRegistration=release;
               }else{
-                const syncHistory=()=>syncView(global.location?.pathname);
+                const syncHistory=()=>{
+                  try{if(!syncView(global.location?.pathname))receipt(intent,"refused-before-attempt","view-history-not-admitted");}
+                  catch(_){if(!disposed)receipt(intent,"failed","view-navigation-uncertain:history-restoration");}
+                };
                 global.addEventListener("popstate",syncHistory);
                 navigationHistoryListeners.push(syncHistory);
               }
+              binding.navigate=(value,apply)=>{
+                if(disposed||pending||restoring||!own(routes,value))return {status:"refused",reason:"view-not-current"};
+                const path=routes[value];pending={path,apply,applied:false};
+                try{
+                  if(parentShell){
+                    // Capture the original lease. A replaced parent receiver
+                    // cannot turn this child into an independent history writer.
+                    const outcome=viewRegistration.requestNavigation({
+                      schema:"mcel.navigation-view-request.v1",operation:"navigate-view",
+                      appId:ir.application.appId,path
+                    });
+                    if(outcome?.status==="completed" && (!pending.applied||read(binding.stateId)!==value||disposed))
+                      return {status:"uncertain",reason:"receiver-acknowledgement-mismatch"};
+                    return outcome||{status:"uncertain",reason:"missing-shell-receipt"};
+                  }
+                  if(!syncView(path))return {status:"refused",reason:"view-not-accepted"};
+                  if(global.location?.protocol?.startsWith("http")&&global.location.pathname!==path){
+                    assert(typeof global.history?.pushState==="function","standalone-history-unavailable");
+                    global.history.pushState(null,"",workspaceTask?projectMonitorAddress(path):path);
+                  }
+                  return {status:"completed"};
+                }catch(_){return {status:"uncertain",reason:"view-delivery-or-history-failed"};}
+                finally{pending=null;}
+              };
             }
           }
         } else {
@@ -4774,6 +4895,21 @@
     }
     // Compose the complete monitoring surface before presentation attaches.
     // The initial read is scheduled asynchronously, as before.
+    if(workspaceTask){
+      workspaceAddressBinding=workspaceNav.bindWorkspaceAddress('task-manager',href=>{
+        const u=new URL(href,'https://mcel.invalid');
+        if(!addressableView.restoreView(u.pathname))return false;
+        return restoreMonitorAddress(href,true);
+      },projectMonitorAddress);navigationReleases.push(()=>workspaceAddressBinding.release());
+      try{const u=new URL(global.location.href);u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');
+        if(u.pathname.startsWith('/applications/task-manager')){
+          const href=workspaceNav.workspaceAddress('task-manager',u.pathname+u.search);
+          restoreMonitorAddress(href);if(u.search)workspaceAddressBinding.commit(href,'replace');
+        }
+      }catch(error){
+        refreshEnabled=false;const message=elt('p',{role:'alert','data-mcel-workspace-address-error':''},'Invalid Task Manager workspace address: '+String(error.message||error));root.prepend(message);
+      }
+    }
     installMonitorRefresh();
     // The presentation controller is part of the operational MCEL runtime.
     // Apply only after semantic DOM and layout have mounted. A presentation

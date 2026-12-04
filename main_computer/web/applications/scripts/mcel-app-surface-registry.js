@@ -138,6 +138,13 @@ var McelAppSurfaceRegistry = (() => {
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Canonical generated Wallet treasury. Live evidence and legacy desktop retirement remain independently required."
     },
+    email: {
+      appId: "email", label: "Email", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:email.email", contractId: "email.contract.default.app-health",
+      requiredLayerIds: RUNTIME_LAYER_IDS,
+      notes: "Canonical native Email. Scoped live provider evidence and structural authority remain separate."
+    },
     slh: {
       appId: "slh", label: "Secure Local Hub", state: "surface-aware",
       conformanceRequired: true, maturity: "runtime-baseline",
@@ -169,7 +176,6 @@ var McelAppSurfaceRegistry = (() => {
     "ai-control": {appId: "ai-control", label: "AI Control", state: "legacy", conformanceRequired: false},
     astrometric: {appId: "astrometric", label: "Astrometric", state: "legacy", conformanceRequired: false},
     conductor: {appId: "conductor", label: "Conductor", state: "legacy", conformanceRequired: false},
-    email: {appId: "email", label: "Email", state: "legacy", conformanceRequired: false},
     "layout-builder": {appId: "layout-builder", label: "Layout Builder", state: "legacy", conformanceRequired: false},
     webgl: {appId: "webgl", label: "WebGL", state: "legacy", conformanceRequired: false}
   });

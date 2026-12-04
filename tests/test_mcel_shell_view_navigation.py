@@ -84,14 +84,22 @@ def test_shell_view_navigation_preserves_child_and_history():
             initial_child = child.url
             initial_src = page.locator('#mcel-shell-frame').get_attribute('src')
             for view in ('operations', 'cpu-gpu', 'connections'):
-                frame.locator(f'[data-value="{view}"][role="button"]').click()
+                if view == 'operations':
+                    frame.locator(f'[data-value="{view}"][role="button"]').click()
+                elif view == 'cpu-gpu':
+                    receipt=child.evaluate('v=>__mcelWorkbench.app.execute("intent:switch-view",{choice:v})',view)
+                    assert receipt['disposition']=='completed',receipt
+                else:
+                    child.evaluate('''v=>{const s=document.querySelector('[data-mcel-navigation-state-adapter]');s.value=v;s.dispatchEvent(new Event('change',{bubbles:true}));}''',view)
                 page.wait_for_url(origin+task_manager_navigation_routes()[view])
                 child.wait_for_function('view => __mcelWorkbench.app.readState("state:view")===view', arg=view)
                 assert child.url == initial_child
                 assert page.locator('#mcel-shell-frame').get_attribute('src') == initial_src
                 assert child.evaluate('__mountWitness === __mcelWorkbench.app')
-            assert not page.evaluate('''() => __mcelApplicationsShell.navigateView(window, '/applications/task-manager/operations')''')
-            assert not child.evaluate('''() => parent.__mcelApplicationsShell.navigateView(window, '/applications/task-manager/invalid')''')
+            assert page.evaluate('typeof __mcelApplicationsShell.navigateView')=='undefined'
+            assert page.evaluate('()=>__mcelApplicationsShell.registerViewNavigation(window,()=>true)') is None
+            refused=child.evaluate('()=>__mcelWorkbench.app.execute("intent:switch-view",{choice:"invalid"})')
+            assert refused['disposition']=='refused-before-attempt'
             page.go_back()
             child.wait_for_function('__mcelWorkbench.app.readState("state:view")==="cpu-gpu"')
             assert child.evaluate('__mountWitness === __mcelWorkbench.app')
@@ -136,12 +144,14 @@ def test_embedded_view_bridge_with_real_shell_and_runtime():
                 assert child.evaluate('__mountWitness===__mcelWorkbench.app')
                 assert child.evaluate('childHistoryWrites') == 0
                 assert page.evaluate('historyWitness.at(-1).href').endswith('mcel-view='+quote(task_manager_navigation_routes()[view], safe=''))
-            assert not child.evaluate('parent.__mcelApplicationsShell.navigateView(window,"/applications/task-manager/not-admitted")')
-            assert not page.evaluate('__mcelApplicationsShell.navigateView(window,"/applications/task-manager/operations")')
+            assert page.evaluate('typeof __mcelApplicationsShell.navigateView')=='undefined'
+            assert page.evaluate('()=>__mcelApplicationsShell.registerViewNavigation(window,()=>true)') is None
+            refused=child.evaluate('()=>__mcelWorkbench.app.execute("intent:switch-view",{choice:"not-admitted"})')
+            assert refused['disposition']=='refused-before-attempt' 
             page.evaluate('__mcelApplicationsShell.select("task-manager",true)')
             child.wait_for_function('__mcelWorkbench.app.readState("state:view")==="server-processes"')
             assert child.evaluate('__mountWitness===__mcelWorkbench.app')
             child.evaluate('__mcelWorkbench.app.unmount()')
-            assert not child.evaluate('parent.__mcelApplicationsShell.navigateView(window,"/applications/task-manager/operations")')
+            assert child.evaluate('''async()=>{try{await __mcelWorkbench.app.execute("intent:switch-view",{choice:"operations"});return false;}catch(e){return String(e).includes("disposed");}}''')
         finally:
             browser.close()

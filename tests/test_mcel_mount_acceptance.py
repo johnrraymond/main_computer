@@ -27,7 +27,7 @@ def test_inventory_requires_positive_witnesses_and_no_old_defects():
 def test_no_duplicate_test_modules_and_expected_floor():
     modules = [m for _,_,files in gate.GROUPS for m in files]
     assert len(modules) == len(set(modules))
-    assert sum(n for _,n,_ in gate.GROUPS) == 64
+    assert sum(n for _,n,_ in gate.GROUPS) == 162
     assert all((gate.ROOT/'tests'/f'{m}.py').is_file() for m in modules)
 
 
@@ -61,7 +61,7 @@ def test_campaign_status_and_report(tmp_path):
     with patch.object(gate.mcel_mount_inventory,'inventory',return_value=inventory()), patch.object(gate,'run_group',side_effect=fake_group):
         result=gate.run(tmp_path,30)
     assert result['status']=='PASS_SCOPED_INFRASTRUCTURE'
-    assert result['testTotals']['passed']==64
+    assert result['testTotals']['passed']==162
     assert len(list(tmp_path.glob('runtime/reports/mcel_mount_acceptance/*/report.json')))==1
     with patch.object(gate.mcel_mount_inventory,'inventory',return_value={'status':'AUDIT_INCOMPLETE'}), patch.object(gate,'run_group',side_effect=fake_group):
         assert gate.run(tmp_path,30)['status']=='FAIL_INFRASTRUCTURE_ACCEPTANCE'

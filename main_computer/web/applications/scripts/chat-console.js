@@ -2,6 +2,7 @@
     const chatConsoleEmbeddedThreadControllers = new WeakMap();
     const chatConsoleEmbeddedSessions = new WeakMap();
     const chatConsoleActiveAiRequests = new Map();
+    const chatConsoleNavigationRuns = new Set();
     const CHAT_CONSOLE_AI_RECONNECT_TIMEOUT_MS = 10 * 60 * 1000;
     const CHAT_CONSOLE_AI_RECONNECT_INTERVAL_MS = 1200;
     const CHAT_CONSOLE_THINKING_ACTIVITY_INTERVAL_MS = 5000;
@@ -3379,15 +3380,21 @@
       }) || null;
     }
 
-    function chatConsoleSetThreadUrl(threadId) {
-      if (!threadId || !window.history?.replaceState) return;
+    let chatWorkspaceBinding=null;
+    function chatConsoleSetThreadUrl(threadId, mode="push") {
+      if (!threadId) return false;
       try {
-        const url = new URL(window.location.href);
-        url.searchParams.set("thread", threadId);
-        window.history.replaceState(null, "", url.toString());
-      } catch {
-        // Leave URL unchanged when the environment does not expose a normal location.
-      }
+        const nav=window.McelResourceNavigation;
+        if(!nav)return false;
+        if(!chatWorkspaceBinding)chatWorkspaceBinding=nav.bindWorkspaceAddress("chat-console",href=>{
+          if(chatConsoleNavigationRuns.size||chatConsoleExportsInFlight.size||chatConsoleActiveAiRequests.size)return false;
+          const id=new URL(nav.workspaceAddress('chat-console',href),'https://mcel.invalid').searchParams.get('thread');
+          const store=chatConsoleThreadsApi();store.load();const thread=id&&store.get(id);
+          if(!thread)return false;
+          store.setActive(id);chatConsoleLoadThreadState(thread,'thread restored',{syncUrl:false});chatConsoleThreadController?.render();return true;
+        });
+        return chatWorkspaceBinding.commit(nav.buildWorkspaceAddress("chat-console","/applications/chat-console",{thread:threadId}),mode);
+      }catch(_){return false;}
     }
 
     function chatConsoleLoadThreadFromUrl() {
@@ -3395,14 +3402,17 @@
       if (!threadStore?.load || !threadStore?.setActive) return;
       let threadId = "";
       try {
-        threadId = new URL(window.location.href).searchParams.get("thread") || "";
+        const u=new URL(window.location.href);
+        if(u.pathname==='/applications/chat-console'&&window.McelResourceNavigation){u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');window.McelResourceNavigation.workspaceAddress('chat-console',u.pathname+u.search);}
+        threadId = u.searchParams.get("thread") || "";
       } catch {
-        threadId = "";
+        return false;
       }
-      if (!threadId) return;
+      if (!threadId) return true;
       threadStore.load();
-      if (threadStore.get?.(threadId)) threadStore.setActive(threadId);
-      else if (chatConsoleSaveStatus) chatConsoleSaveStatus.textContent = "thread link not found; showing active thread";
+      if (threadStore.get?.(threadId)) {threadStore.setActive(threadId);return true;}
+      if (chatConsoleSaveStatus) chatConsoleSaveStatus.textContent = "Thread link not found";
+      return false;
     }
 
     function chatConsoleLoadThreadState(thread, message = "thread loaded", options = {}) {
@@ -3410,29 +3420,31 @@
         chatConsoleSetStatus("thread not found");
         return null;
       }
+      if(options.syncUrl!==false&&window.McelResourceNavigation&&!chatConsoleSetThreadUrl(thread.id)){
+        if(chatConsoleState?.id)chatConsoleThreadsApi()?.setActive?.(chatConsoleState.id);
+        chatConsoleSetStatus('Thread navigation refused; previous conversation retained.');return null;
+      }
       chatConsoleState = migrateChatConsoleState(JSON.parse(JSON.stringify(thread)));
       if (!chatConsoleState.cells?.length) chatConsoleState.cells = [createChatConsoleCell("ai")];
-      if (options.syncUrl !== false) chatConsoleSetThreadUrl(chatConsoleState.id);
       renderChatConsoleNotebook();
       chatConsoleSetStatus(message);
       return chatConsoleState;
     }
 
     function chatConsoleBuildThreadLink(thread) {
-      const url = new URL(window.location.href);
-      url.searchParams.set("thread", thread.id);
-      return url.toString();
+      const path=window.McelResourceNavigation?.buildWorkspaceAddress("chat-console","/applications/chat-console",{thread:thread.id})||"/applications/chat-console?"+new URLSearchParams({thread:thread.id});
+      return new URL(path,window.location.origin).toString();
     }
 
     async function chatConsoleCopyThreadLink(thread) {
       if (!thread?.id) return false;
       const href = chatConsoleBuildThreadLink(thread);
       try {
-        await navigator.clipboard?.writeText?.(href);
+        if(!navigator.clipboard?.writeText)return false;
+        await navigator.clipboard.writeText(href);
         return true;
       } catch {
-        chatConsoleSetThreadUrl(thread.id);
-        return false;
+        return false; // Copying a link must not change a containing document.
       }
     }
 
@@ -3925,6 +3937,27 @@
         }
       });
       chatConsoleEmbeddedThreadControllers.set(host, controller);
+      const destroy=controller.destroy.bind(controller);
+      let retired=false;
+      controller.getAddress=()=>{
+        if(retired)return null;
+        const id=activeEmbeddedThreadId||embeddedLinkedThreadId();
+        return id?'/applications/chat-console?'+new URLSearchParams({thread:id}):null;
+      };
+      controller.navigationBusy=()=>{
+        if(retired)return false;
+        const id=embeddedLinkedThreadId();
+        const state=chatConsoleState?.id===id?chatConsoleState:threadStore.get?.(id);
+        return chatConsoleExportsInFlight.size>0||chatConsoleNavigationRuns.size>0||chatConsoleActiveAiRequests.size>0||
+          (state?.cells||[]).some(c=>['running','reconnecting'].includes(c.status));
+      };
+      controller.destroy=()=>{
+        if(retired)return;retired=true;destroy();
+        if(chatConsoleEmbeddedSessions.get(host)===session){
+          chatConsoleEmbeddedSessions.delete(host);chatConsoleEmbeddedThreadControllers.delete(host);
+          delete host.dataset.chatConsoleEmbeddedShell;
+        }
+      };
       renderChatConsoleNotebook();
       return controller;
     }
@@ -3966,10 +3999,14 @@
     function initChatConsoleApp() {
       if (chatConsoleInitialized) return;
       chatConsoleInitialized = true;
-      chatConsoleLoadThreadFromUrl();
+      if(chatConsoleLoadThreadFromUrl()===false){
+        chatConsoleState=null;
+        const host=document.getElementById('chat-console-app');if(host){host.replaceChildren();const message=document.createElement('p');message.textContent='Thread link not found in this browser profile.';host.append(message);}
+        return;
+      }
       chatConsoleState = loadChatConsoleState();
       if (!chatConsoleState.cells?.length) chatConsoleState = createChatConsoleNotebook();
-      chatConsoleSetThreadUrl(chatConsoleState.id);
+      chatConsoleSetThreadUrl(chatConsoleState.id,"replace");
       renderChatConsoleNotebook();
       chatConsoleMountThreadController();
       // Cell creation lives in the shared notebook renderer: + Insert creates a cell,
@@ -3977,7 +4014,7 @@
       // apps should not duplicate per-language creation buttons.
       chatConsoleOpenVarsSpreadsheet?.addEventListener("click", () => {
         exportChatConsoleVariablesToSpreadsheet().catch((error) => {
-          chatConsoleSaveStatus.textContent = error.message || "shared variable export failed";
+          chatConsoleSetStatus(error.message || "shared variable export failed");
         });
       });
       chatConsoleClear?.addEventListener("click", () => {
@@ -4081,38 +4118,101 @@
       if (activeEmbeddedNotebook) return activeEmbeddedNotebook;
       return chatConsoleNotebook || chatConsoleEmbeddedNotebooks()[0] || null;
     }
-    async function exportChatConsoleVariablesToSpreadsheet() {
-      const variables = typeof chatConsoleVariableSnapshot === "function" ? chatConsoleVariableSnapshot() : {};
-      if (!variables || !Object.keys(variables).length) {
-        throw new Error("No shared variables are available to export.");
+    // Persist the original intent before sending any request. Only a deliberate
+    // new-export action can replace a completed operation. An uncertain response
+    // keeps the original snapshot and id; retries never synthesize a new id.
+    const chatConsoleExportsInFlight = new Set();
+    const chatConsoleExportKey = thread => "mcel.chat-export.v1:" + encodeURIComponent(thread);
+    function chatConsoleReadExport(thread) {
+      const raw = localStorage.getItem(chatConsoleExportKey(thread));
+      if (raw === null) return null;
+      const entry = JSON.parse(raw);
+      if (!entry || !/^[a-f0-9]{32}$/.test(entry.id) || entry.thread !== thread ||
+          !["pending", "completed"].includes(entry.state) ||
+          (entry.state === "pending" && (entry.request?.operation_id !== entry.id || entry.request?.source?.thread_id !== thread)))
+        throw Error("Invalid saved export intent; recovery refused.");
+      return entry;
+    }
+    function chatConsoleSaveExport(thread, entry) {
+      localStorage.setItem(chatConsoleExportKey(thread), JSON.stringify(entry));
+      if (chatConsoleReadExport(thread)?.id !== entry.id) throw Error("Export intent could not be persisted.");
+    }
+    async function exportChatConsoleVariablesToSpreadsheet({fresh=false, expectedThread=chatConsoleState?.id, popup=null}={}) {
+      const thread=String(expectedThread||"");
+      if (!thread || chatConsoleState?.id!==thread) throw Error("Export source thread changed.");
+      const snapshot=typeof chatConsoleVariableSnapshot==="function"?chatConsoleVariableSnapshot():JSON.parse(JSON.stringify(chatConsoleState?.variables||{}));
+      const source={application:"chat-console",thread_id:thread,active_thread_id:thread,
+        thread_title:chatConsoleState?.title||"",selected_cell_id:chatConsoleState?.selected_cell_id||"",
+        cell_count:Array.isArray(chatConsoleState?.cells)?chatConsoleState.cells.length:0,exported_at:chatConsoleNow()};
+      const run=async()=>{
+        if(chatConsoleState?.id!==thread)throw Error("Export source thread changed.");
+        let entry=chatConsoleReadExport(thread);
+        if(fresh&&entry?.state==="pending")throw Error("Recover the unresolved export before starting another.");
+        if(!entry||fresh){
+          if(!snapshot||!Object.keys(snapshot).length)throw Error("No shared variables are available to export.");
+          const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+          entry={id,thread,state:"pending",request:{operation_id:id,variables:snapshot,source}};
+          if(new TextEncoder().encode(JSON.stringify(entry.request)).length>1000000)throw Error("Export size limit exceeded.");
+          chatConsoleSaveExport(thread,entry);
+        }
+        chatConsoleSetStatus("resolving spreadsheet export...");
+        const response=await fetch("/api/applications/chat-console/shared-variables/export",{
+          method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(entry.state==="pending"?entry.request:{operation_id:entry.id,resume:true})
+        });
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok||data.ok!==true){
+          // These explicit validation refusals occur before reservation. Do not
+          // clear the persisted intent on transport errors, conflicts or 5xx.
+          if(response.status===400&&["INVALID_EXPORT_PAYLOAD","EXPORT_SIZE_LIMIT","NO_SHARED_VARIABLES"].includes(data.error)&&chatConsoleReadExport(thread)?.id===entry.id)
+            localStorage.removeItem(chatConsoleExportKey(thread));
+          throw Error(data.error||`Export outcome uncertain (HTTP ${response.status}); recover the same export.`);
+        }
+        const destination=McelResourceNavigation.completedExportDestination(data,entry.id);
+        chatConsoleSaveExport(thread,{id:entry.id,thread,state:"completed"});
+        if(popup){if(!popup.closed){try{popup.location.replace(new URL(destination.href,location.origin).href);}catch(_){popup.close();}}}
+        else window.open(destination.href,"_blank","noopener");
+        if(chatConsoleState?.id===thread){chatConsoleSetStatus(`shared variables exported (${data.count}); use Open exported spreadsheet if the tab was blocked`);chatConsoleRefreshExportControls();}
+        return data;
+      };
+      if(chatConsoleExportsInFlight.has(thread))throw Error("Export already in progress.");
+      chatConsoleExportsInFlight.add(thread);
+      try{
+        // Same-origin tabs serialize recovery of a notebook's pending intent.
+        if(navigator.locks?.request)return await navigator.locks.request(chatConsoleExportKey(thread),{ifAvailable:true},lock=>{
+          if(!lock)throw Error("An export for this thread is already in progress in another tab.");return run();
+        });
+        // Older browsers cannot coordinate tabs; server idempotence still
+        // serializes a repeated operation ID. Distinct explicit clicks remain distinct.
+        return await run();
+      }finally{chatConsoleExportsInFlight.delete(thread);}
+    }
+    function chatConsoleRefreshExportControls(){
+      for(const target of chatConsoleNotebookTargets()){
+        const controls=target.querySelector("[data-chat-export-controls]");
+        if(controls)controls.replaceWith(chatConsoleExportControls(target));
       }
-      chatConsoleSetStatus("exporting shared variables...");
-      const response = await fetch("/api/applications/chat-console/shared-variables/export", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          variables,
-          source: {
-            application: "chat-console",
-            thread_id: chatConsoleState?.id || "",
-            active_thread_id: chatConsoleState?.id || "",
-            thread_title: chatConsoleState?.title || "",
-            selected_cell_id: chatConsoleState?.selected_cell_id || "",
-            cell_count: Array.isArray(chatConsoleState?.cells) ? chatConsoleState.cells.length : 0,
-            exported_at: chatConsoleNow(),
-          },
-        })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.ok === false) {
-        throw new Error(data.error || `shared variable export returned ${response.status}`);
+    }
+    function chatConsoleExportControls(target) {
+      const thread=String(chatConsoleState?.id||""), group=document.createElement("div");
+      group.className="chat-console-insert-strip";group.dataset.chatExportControls="true";
+      const host=target.closest("[data-chat-console-embed]"), session=host&&chatConsoleEmbeddedSessions.get(host);
+      function launch(fresh,event){
+        if(!group.isConnected||!target.isConnected||chatConsoleState?.id!==thread||(host&&chatConsoleEmbeddedSessions.get(host)!==session))return;
+        let popup=null;
+        if(event.isTrusted){try{popup=window.open("about:blank","_blank");if(popup)popup.opener=null;}catch(_){popup=null;}}
+        exportChatConsoleVariablesToSpreadsheet({fresh,expectedThread:thread,popup}).catch(error=>{
+          if(popup&&!popup.closed)popup.close();
+          if(chatConsoleState?.id===thread){chatConsoleSetStatus(error.message||"Export outcome uncertain; recover the same export.");chatConsoleRefreshExportControls();}
+        });
       }
-      if (!data.spreadsheet_url) {
-        throw new Error("Spreadsheet import URL was not returned.");
+      let saved=null;try{saved=chatConsoleReadExport(thread);}catch(_){/* show recovery action; execution fails closed */}
+      group.append(chatConsoleButton(saved?.state==="pending"?"Recover spreadsheet export":saved?.state==="completed"?"Open exported spreadsheet":"Export variables to spreadsheet",event=>launch(false,event)));
+      if(saved?.state==="completed")group.append(chatConsoleButton("New spreadsheet export",event=>launch(true,event)));
+      if(saved?.state==="completed"){
+        const link=document.createElement("a");link.href="/applications/onlyoffice?chat_vars="+saved.id;link.target="_blank";link.rel="noopener";link.textContent="Open workbook link";group.append(link);
       }
-      window.open(data.spreadsheet_url, "_blank", "noopener");
-      chatConsoleSetStatus(`shared variables exported (${data.count || Object.keys(variables).length})`);
-      return data;
+      return group;
     }
 
     function findChatConsoleCellElement(target, cellId) {
@@ -4201,6 +4301,8 @@
       const renderSignature = chatConsoleNotebookRenderSignature();
       chatConsoleNotebookTargets().forEach((target) => {
         if (chatConsoleNotebookRenderSignatures.get(target) === renderSignature && target.querySelector("[data-cell-id]")) {
+          const controls=target.querySelector("[data-chat-export-controls]");
+          if(controls&&!controls.contains(document.activeElement))controls.replaceWith(chatConsoleExportControls(target));
           renderChatConsoleThinkingActivityPanels(target);
           window.MainComputerMCELChatConsole?.compose(target);
           return;
@@ -4216,6 +4318,7 @@
     }
     function renderChatConsoleVisibleThread(target = activeChatConsoleNotebook()) {
       if (!target) return;
+      target.append(chatConsoleExportControls(target));
       const visibleCells = chatConsoleVisibleCellsForRender();
       const host = target.closest("[data-chat-console-embed]");
       const conversation = host?.dataset.chatConsoleLayout === "conversation" &&
@@ -4404,7 +4507,10 @@
     }
     function chatConsoleApplyOrPersistEvaluationOutput(evaluationThreadId, sourceCell, outputCell, variantIndex, saveMessage) {
       if (chatConsoleCanApplyEvaluationResult(evaluationThreadId, sourceCell?.id || "")) {
-        return chatConsoleApplyEvaluationOutputToCurrentThread(sourceCell, outputCell, variantIndex, saveMessage);
+        // Saving a notebook can replace its state with a cloned snapshot.
+        // Settle the admitted cell in that snapshot, not the old run object.
+        const currentSource=chatConsoleState.cells.find(c=>c.id===sourceCell.id&&c.type!=="output");
+        return chatConsoleApplyEvaluationOutputToCurrentThread(currentSource, outputCell, variantIndex, saveMessage);
       }
       if (chatConsolePersistEvaluationOutputToThread(evaluationThreadId, sourceCell?.id || "", outputCell, saveMessage)) {
         return false;
@@ -4827,6 +4933,8 @@
       const evaluationThreadId = chatConsoleState?.id || "";
       const cell = chatConsoleState.cells.find((item) => item.id === cellId);
       if (!cell || cell.type === "comment" || cell.type === "output") return;
+      const navigationRun={};chatConsoleNavigationRuns.add(navigationRun);
+      try {
       const startedRagAt = cell.type === "ai" ? chatConsoleRagAtOptions(cell) : {enabled: false};
       const startedRunId = cell.type === "ai"
         ? `${startedRagAt.enabled ? "rag_assisted_thinking_v4" : "chat_ai"}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -5029,8 +5137,13 @@
           );
         }
       }
-      if (cell?.type === "ai" && cell.status !== "running" && cell.status !== "reconnecting") chatConsoleActiveAiRequests.delete(cell.id);
+      if (cell?.type === "ai") {
+        const settledThread=chatConsoleState?.id===evaluationThreadId?chatConsoleState:chatConsoleThreadsApi()?.get?.(evaluationThreadId);
+        const settledCell=settledThread?.cells?.find(c=>c.id===cell.id);
+        if(settledCell&&!['running','reconnecting'].includes(settledCell.status))chatConsoleActiveAiRequests.delete(cell.id);
+      }
       renderChatConsoleNotebook();
+      } finally {chatConsoleNavigationRuns.delete(navigationRun);}
     }
     function evaluateChatConsoleCalculatorCell(cell) {
       const result = window.MainComputerCalculatorCore.evaluateCalculatorExpression(cell.source || "");
@@ -5396,9 +5509,10 @@
         buttons.append(chatConsoleButton(label, () => promoteChatConsoleSnippet(outputCell, part, snippet, targetType)));
       });
       const workbookImport = window.MainComputerWorkbookImportSnippet;
+      const workbookThread = {id:chatConsoleState?.id||""};
       if (typeof workbookImport === "function") {
         buttons.append(chatConsoleButton("Import to selected cell", () => {
-          workbookImport(outputCell, part, snippet, chatConsoleState);
+          workbookImport(outputCell, part, snippet, workbookThread);
         }));
       }
       block.append(pre, buttons);

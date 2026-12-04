@@ -174,7 +174,7 @@ def run_module(path,rel,folder,*,bend='bend',wsl=False,timeout=600,source_only=F
     return row
 
 
-def project_attempt(root,rel,folder,*,bend='bend',wsl=False,timeout=600,source_only=True,service_entry=False,without_temporal=False):
+def project_attempt(root,rel,folder,*,bend='bend',wsl=False,timeout=600,source_only=True,service_entry=False,without_temporal=False,progress=None):
     """Link the actual source closure; retain a fingerprinted ELF if possible.
 
     Entry mode is explicit. Neither the probe nor the service-entry ELF is
@@ -182,10 +182,16 @@ def project_attempt(root,rel,folder,*,bend='bend',wsl=False,timeout=600,source_o
     """
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);root=Path(root);p=root/rel
     row={'status':'REJECTED','backend':'service_objects','production_promotion':False,'entry_abi':'service-none-return-v1' if service_entry else 'differential-probe-v1'}
+    def phase(name, **details):
+        if progress is not None:progress(name, **details)
     try:
         if without_temporal:row.update(profile='STABLE_HUB_WITHOUT_TEMPORAL',excluded_optional_subsystem='Temporal; configured runtime refuses startup')
-        compiler=Compiler(p.read_text(encoding='utf-8-sig'),rel,project_root=root,without_temporal=without_temporal)
+        phase('LINK_BEGIN', entry=rel)
+        compiler=Compiler(p.read_text(encoding='utf-8-sig'),rel,project_root=root,without_temporal=without_temporal,progress=progress)
+        phase('LINK_END', modules=len(compiler.modules))
         code=compiler.compile(entry=not service_entry,service_entry=service_entry);data=code.encode('utf-8')
+        row['continuation_interning']=compiler.helper_sharing
+        phase('SOURCE_VERIFY_BEGIN', bytes=len(data))
         source_hashes={}
         for m in compiler.modules.values():
             raw=(root/m.path).read_bytes()
@@ -193,17 +199,23 @@ def project_attempt(root,rel,folder,*,bend='bend',wsl=False,timeout=600,source_o
             if sha(text.encode('utf-8'))!=m.source_text_sha256:raise ValueError('linked source changed during emission: '+m.path)
             source_hashes[m.path]=sha(raw)
         (folder/'program.bend').write_bytes(data)
+        phase('SOURCE_WRITTEN', path=str(folder/'program.bend'), bytes=len(data))
         row.update(status='SERVICE_ENTRY_EMITTED_NOT_CERTIFIED' if service_entry else 'ENTRY_PROBE_EMITTED_NOT_SERVICE_BUILD',modules=sorted(compiler.modules),bend_sha256=sha(data),source_sha256=source_hashes)
         if not source_only:
             from .proof_gate import version_ready
+            phase('NATIVE_PREFLIGHT_BEGIN')
             pre=native.preflight(bend,wsl=wsl)
+            phase('NATIVE_PREFLIGHT_END', ready=version_ready(pre,wsl=wsl))
             if not version_ready(pre,wsl=wsl):row.update(status='SERVICE_ENTRY_TOOLCHAIN_UNAVAILABLE' if service_entry else 'ENTRY_PROBE_TOOLCHAIN_UNAVAILABLE',toolchain=pre.detail)
             else:
+                phase('NATIVE_BUILD_BEGIN', timeout_seconds=timeout)
                 result=compile_native(code,bend,wsl,timeout);(folder/'compiler.stderr.txt').write_text(result.stderr,encoding='utf-8')
+                phase('NATIVE_BUILD_END', exit_code=result.returncode)
                 binary,compiler_hash,digest=unpack_native(result);(folder/'program.bin').write_bytes(binary)
                 row.update(status='SERVICE_ENTRY_NATIVE_BUILT_NOT_CERTIFIED' if service_entry else 'ENTRY_PROBE_NATIVE_BUILT_NOT_SERVICE_BUILD',binary_sha256=digest,compiler_sha256=compiler_hash,binary_file='program.bin')
         if any(sha((root/path).read_bytes())!=digest for path,digest in row['source_sha256'].items()):row['status']='INPUT_CHANGED'
     except Exception as exc:row.update(status=('SERVICE_ENTRY_NATIVE_REJECTED' if service_entry else 'ENTRY_PROBE_NATIVE_REJECTED') if 'bend_sha256' in row else 'REJECTED',diagnostic=f'{type(exc).__name__}: {exc}')
+    phase('PROJECT_ATTEMPT_END', status=row['status'], diagnostic=row.get('diagnostic',''))
     (folder/'report.json').write_text(json.dumps(row,indent=2)+'\n',encoding='utf-8');return row
 
 

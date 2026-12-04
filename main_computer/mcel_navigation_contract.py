@@ -7,7 +7,7 @@ click in place. An address is not authorization to read or mutate the resource.
 from __future__ import annotations
 
 import re
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit, parse_qsl
 
 SCHEMA = "mcel.navigation-destination.v1"
 OPEN_MODES = ("same-tab", "new-tab", "new-window")
@@ -23,6 +23,32 @@ class NavigationContractError(ValueError):
 def _require(condition: bool, reason: str) -> None:
     if not condition:
         raise NavigationContractError(reason)
+
+
+def validate_workspace_query(path: str, query: str) -> bool:
+    """Only enrolled address fields are portable; runtime tokens never are."""
+    try:
+        if re.search(r"%(?![0-9a-fA-F]{2})", query):
+            return False
+        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=3)
+        if len(dict(pairs)) != len(pairs):
+            return False
+        for key, value in pairs:
+            if any(ord(c) < 32 or ord(c) == 127 for c in value):
+                return False
+            if path in ("/applications/task-manager", "/applications/task-manager/all-processes", "/applications/task-manager/server-processes", "/applications/task-manager/connections", "/applications/task-manager/hardware"):
+                valid = (key == "query" and len(value) <= 512 or key == "limit" and bool(re.fullmatch(r"(?:[5-9]|[1-9][0-9]|100)", value)) or key == "includeConnections" and value in ("true", "false"))
+            elif path == "/applications/onlyoffice":
+                valid = key == "workbook" and 0 < len(value) <= 256 and not any(c in value for c in "\\:") and all(part and not part.startswith(".") for part in value.split("/")) and value.lower().endswith(".xlsx")
+            elif path == "/applications/chat-console":
+                valid = key == "thread" and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,255}", value))
+            else:
+                valid = False
+            if not valid:
+                return False
+        return bool(pairs)
+    except (ValueError, UnicodeError):
+        return False
 
 
 def validate_destination(destination: dict) -> dict:
@@ -48,7 +74,8 @@ def validate_destination(destination: dict) -> dict:
     parsed = urlsplit(href)
     _require(not parsed.scheme and not parsed.netloc and not parsed.fragment,
              "destination-not-local-canonical")
-    _require(not parsed.query, "destination-query-not-canonical")
+    if parsed.query:
+        _require(validate_workspace_query(parsed.path, parsed.query), "destination-query-not-canonical")
     path = parsed.path
     _require(bool(_VALID_PATH.fullmatch(path)) and "//" not in path and "\\" not in path,
              "destination-path-invalid")
@@ -88,6 +115,56 @@ def make_destination(identifier: str, href: str, *, access: str = "public") -> d
              "openModes": list(OPEN_MODES), "access": access}
     validate_destination(value)
     return value
+
+
+# The first semantic navigation operation deliberately admits only declared
+# addressable views of the currently mounted application. Resource activation,
+# handoff transport and permission grants are separate, not implicit in it.
+VIEW_REQUEST_SCHEMA = "mcel.navigation-view-request.v1"
+VIEW_RECEIPT_SCHEMA = "mcel.navigation-view-receipt.v1"
+
+
+def view_navigation_protocol() -> dict:
+    return {"requestSchema": VIEW_REQUEST_SCHEMA, "receiptSchema": VIEW_RECEIPT_SCHEMA,
+            "operation": "navigate-view"}
+
+
+def validate_view_navigation_request(request: dict, view_routes: dict) -> dict:
+    _require(isinstance(request, dict) and set(request) == {"schema", "operation", "appId", "path"},
+             "view-request-fields-invalid")
+    _require(request["schema"] == VIEW_REQUEST_SCHEMA and request["operation"] == "navigate-view",
+             "view-request-schema-invalid")
+    app_id, path = request["appId"], request["path"]
+    _require(isinstance(app_id, str) and isinstance(path, str) and
+             path in view_routes.get(app_id, {}).values(), "view-destination-not-declared")
+    return dict(request)
+
+
+# File associations shared by discovery and navigation resolution. The file
+# explorer's existing category classifier retains its precedence and scope.
+# A category is only a compatibility hint, not proof of resource access.
+FILE_RESOURCE_HANDLERS = {
+    "spreadsheet": "onlyoffice", "game": "game-editor", "asset": "game-editor",
+    "text": "document", "code": "code-editor",
+}
+RESOURCE_NAVIGATION_SCHEMA = "mcel.resource-navigation.v1"
+
+
+def file_resource_handler(category: str) -> str | None:
+    return FILE_RESOURCE_HANDLERS.get(category)
+
+
+def resource_navigation_protocol(apps: list[dict]) -> dict:
+    routes = {app["id"]: app["route"] for app in apps}
+    for app_id, route in routes.items():
+        make_destination("applications." + app_id, route)
+    _require(set(FILE_RESOURCE_HANDLERS.values()) | {"file-explorer", "chat-console"} <= routes.keys(),
+             "resource-handler-not-registered")
+    return {"schema": RESOURCE_NAVIGATION_SCHEMA,
+            "routes": routes, "fileHandlers": dict(FILE_RESOURCE_HANDLERS),
+            # Existing source-backed embedding relationship. Further slots
+            # require an enrolled host and its own acceptance evidence.
+            "slots": {"onlyoffice": {"workbook-chat": ["chat-console"]}}}
 
 
 # Route suffix -> semantic view. All admission, dispatch, and browser route

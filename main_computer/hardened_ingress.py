@@ -100,6 +100,8 @@ def admit(handler, method: str) -> bool:
     # Handler instances may serve multiple requests; never reuse wallet authority.
     if hasattr(handler,'mc_wallet_owner_root'):
         del handler.mc_wallet_owner_root
+    if hasattr(handler, 'mc_navigation_owner'):
+        del handler.mc_navigation_owner
     if not enabled():
         return True
     path = urlsplit(handler.path).path
@@ -135,6 +137,13 @@ def admit(handler, method: str) -> bool:
         from pathlib import Path
         identity = hashlib.sha256((installation_mode() + ':' + str(Path(__file__).resolve().parents[1])).encode()).hexdigest()[:24]
         handler.mc_wallet_owner_root = verifier.authority.root / ('wallet-' + identity)
+    # The local bootstrap has one OS-owned authority; its revocable sessions
+    # are not independent user accounts. Bind durable receipts to the authority
+    # key only after successful signed ingress verification. The workbook root
+    # further scopes the ledger. No caller-supplied owner or cookie is stored.
+    from main_computer.mcel_navigation_receipts import ROUTES as navigation_routes
+    if path in navigation_routes:
+        handler.mc_navigation_owner = hmac.new(verifier.authority.key, b'MC-NAVIGATION-OWNER-V1', hashlib.sha256).hexdigest()
     # Bind ephemeral mail jobs to the verified browser session, never a client-supplied ID.
     if path == '/api/applications/email':
         fields = json.loads(base64.urlsafe_b64decode(assertion.split('.')[0] + '==='))

@@ -215,7 +215,7 @@ function Test-NanoJevExportPathAllowed {
     [Parameter(Mandatory = $true)]
     [string]$RepoPath,
 
-    [ValidateSet("main", "game", "nanojev")]
+    [ValidateSet("main", "game", "nanojev", "py2bend")]
     [string]$ComponentName = "main"
   )
 
@@ -256,17 +256,38 @@ function Test-NanoJevExportPathAllowed {
   return $true
 }
 
+function Test-Py2BendOwnedPath {
+  param([string]$RepoPath)
+  $p = Convert-ToRepoPath $RepoPath
+  return ($p -match '^(tools/python3_to_bend2|tests/fixtures/python3_to_bend2|deploy/py2bend)(/|$)' -or
+    $p -match '^tests/test_python3_to_bend2[^/]*\.py$' -or
+    $p -in @('tools/seh_lifetime_certify.py', 'tests/test_seh_lifetime_certify.py'))
+}
+
+function Test-Py2BendExportPathAllowed {
+  param([string]$RepoPath, [string]$ComponentName)
+  $owned = Test-Py2BendOwnedPath $RepoPath
+  if ($ComponentName -eq 'py2bend') {
+    return ($owned -or $RepoPath -in @('tools', 'tests', 'tests/fixtures', 'deploy', 'tools/__init__.py', 'pyproject.toml', 'requirements.txt', 'conftest.py'))
+  }
+  return (-not $owned)
+}
+
 function Test-RepoPathAllowed {
   param(
     [Parameter(Mandatory = $true)]
     [string]$RepoPath,
     [bool]$IsDirectory = $false,
-    [ValidateSet("main", "game", "nanojev")]
+    [ValidateSet("main", "game", "nanojev", "py2bend")]
     [string]$ComponentName = "main"
   )
 
   $repoPath = Convert-ToRepoPath $RepoPath
   $name = Split-Path -Leaf $repoPath
+
+  if (-not (Test-Py2BendExportPathAllowed -RepoPath $repoPath -ComponentName $ComponentName)) {
+    return $false
+  }
 
   if (-not (Test-NanoJevExportPathAllowed -RepoPath $repoPath -ComponentName $ComponentName)) {
     return $false
@@ -661,6 +682,11 @@ function Assert-CleanExportStage {
     $repoPath = Convert-ToRepoPath $relative
 
     # Defense in depth: reject NanoJev research files if staging rules change.
+    if (-not (Test-Py2BendExportPathAllowed -RepoPath $repoPath -ComponentName $ComponentName)) {
+      $bad.Add($repoPath)
+      return
+    }
+
     if (-not (Test-NanoJevExportPathAllowed -RepoPath $repoPath -ComponentName $ComponentName)) {
       $bad.Add($repoPath)
       return
@@ -869,10 +895,20 @@ $nanojevExportItems = @(
   "nanojev"
 )
 
+$py2bendExportItems = @(
+  "deploy/py2bend",
+  "tools",
+  "tests",
+  "pyproject.toml",
+  "requirements.txt",
+  "conftest.py"
+)
+
 $allExportItems = @(
   @($mainExportItems)
   @($gameExportItems)
   @($nanojevExportItems)
+  @($py2bendExportItems)
 ) | Select-Object -Unique
 
 function Get-ExportComponentForRepoPath {
@@ -897,6 +933,7 @@ function Get-ExportComponentForRepoPath {
     return "nanojev"
   }
 
+  if (Test-Py2BendOwnedPath $repoPath) { return "py2bend" }
   return "main"
 }
 
@@ -989,6 +1026,9 @@ function Get-FollowEventComponents {
     }
     if (-not [string]::IsNullOrWhiteSpace($component)) {
       $components.Add($component) | Out-Null
+      if ($repoPath -in @('tools/__init__.py', 'pyproject.toml', 'requirements.txt', 'conftest.py')) {
+        $components.Add("py2bend") | Out-Null
+      }
     }
   }
 
@@ -1128,12 +1168,13 @@ function Start-FollowExportLoop {
     Write-Host ("following export inputs under {0}" -f $sourceFull)
     Write-Host ("watchers: {0}" -f $watchers.Count)
     Write-Host ("quiet window: {0} second(s)" -f $FollowCalmSeconds)
-    Write-Host "component ownership: game_projects/** => game; nanojev/** => nanojev; everything else => main"
+    Write-Host "component ownership: game_projects/** => game; nanojev/** => nanojev; compiler paths => py2bend; everything else => main"
     Write-Host "press Ctrl+C to stop following"
 
     $pendingMainExport = $false
     $pendingGameExport = $false
     $pendingNanoJevExport = $false
+    $pendingPy2BendExport = $false
     $quietUntilUtc = [DateTime]::MinValue
 
     while ($true) {
@@ -1164,6 +1205,11 @@ function Start-FollowExportLoop {
               $sawRelevantEvent = $true
             }
 
+            if ($eventComponents -contains "py2bend") {
+              $pendingPy2BendExport = $true
+              $sawRelevantEvent = $true
+            }
+
             Remove-Event -EventIdentifier $eventRecord.EventIdentifier -ErrorAction SilentlyContinue
           }
 
@@ -1181,28 +1227,32 @@ function Start-FollowExportLoop {
           if ($pendingMainExport) { $pendingNames += "main" }
           if ($pendingGameExport) { $pendingNames += "game" }
           if ($pendingNanoJevExport) { $pendingNames += "nanojev" }
+        if ($pendingPy2BendExport) { $pendingNames += "py2bend" }
           Write-Host ("detected {0} export input changes; exporting after {1} quiet second(s)" -f ($pendingNames -join "+"), $FollowCalmSeconds)
         }
       }
 
       if (
-        ($pendingMainExport -or $pendingGameExport -or $pendingNanoJevExport) -and
+        ($pendingMainExport -or $pendingGameExport -or $pendingNanoJevExport -or $pendingPy2BendExport) -and
         ([DateTime]::UtcNow -ge $quietUntilUtc)
       ) {
         $pendingNames = @()
         if ($pendingMainExport) { $pendingNames += "main" }
         if ($pendingGameExport) { $pendingNames += "game" }
         if ($pendingNanoJevExport) { $pendingNames += "nanojev" }
+        if ($pendingPy2BendExport) { $pendingNames += "py2bend" }
         Write-Host ("quiet window elapsed; creating {0} export(s)" -f ($pendingNames -join "+"))
 
         Invoke-ExportSnapshot `
           -ExportMain:$pendingMainExport `
           -ExportGame:$pendingGameExport `
-          -ExportNanoJev:$pendingNanoJevExport
+          -ExportNanoJev:$pendingNanoJevExport `
+          -ExportPy2Bend:$pendingPy2BendExport
 
         $pendingMainExport = $false
         $pendingGameExport = $false
         $pendingNanoJevExport = $false
+        $pendingPy2BendExport = $false
       }
     }
   } finally {
@@ -1281,6 +1331,13 @@ function New-ComponentExportArchive {
     throw "The $ComponentName export has no source inputs available under: $sourceFull"
   }
 
+  if ($ComponentName -eq "py2bend") {
+    foreach ($required in @("tools/python3_to_bend2/__main__.py", "tests/fixtures/python3_to_bend2", "tests/test_python3_to_bend2_cli.py", "deploy/py2bend/Dockerfile", "deploy/py2bend/smoke.sh", "deploy/py2bend/requirements-toolchain.txt")) {
+      if (-not (Test-Path -LiteralPath (Join-Path $stageRoot $required))) {
+        throw "Required Py2Bend source was omitted from export: $required"
+      }
+    }
+  }
   Assert-CleanExportStage -StageRoot $stageRoot -ComponentName $ComponentName
 
   if ($ComponentName -eq "main") {
@@ -1315,11 +1372,12 @@ function Invoke-ExportSnapshot {
   param(
     [switch]$ExportMain,
     [switch]$ExportGame,
-    [switch]$ExportNanoJev
+    [switch]$ExportNanoJev,
+    [switch]$ExportPy2Bend
   )
 
-  if (-not $ExportMain -and -not $ExportGame -and -not $ExportNanoJev) {
-    throw "Invoke-ExportSnapshot requires at least one component: main, game, or nanojev."
+  if (-not $ExportMain -and -not $ExportGame -and -not $ExportNanoJev -and -not $ExportPy2Bend) {
+    throw "Invoke-ExportSnapshot requires at least one component: main, game, nanojev, or py2bend."
   }
 
   $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
@@ -1330,8 +1388,8 @@ function Invoke-ExportSnapshot {
   $installerReHomeRepoRoot = ""
 
   if ($InstallerReHome) {
-    if (-not $ExportMain -or -not $ExportGame -or -not $ExportNanoJev) {
-      throw "Installer rehome requires the main, game, and nanojev exports."
+    if (-not $ExportMain -or -not $ExportGame -or -not $ExportNanoJev -or -not $ExportPy2Bend) {
+      throw "Installer rehome requires the main, game, nanojev, and py2bend exports."
     }
 
     $installerReHomeBaseRoot = Resolve-InstallerReHomeBaseRoot
@@ -1363,6 +1421,7 @@ function Invoke-ExportSnapshot {
   $mainResult = $null
   $gameResult = $null
   $nanojevResult = $null
+  $py2bendResult = $null
 
   try {
     if ($ExportMain) {
@@ -1395,6 +1454,16 @@ function Invoke-ExportSnapshot {
         -TempRoot $tempRoot
     }
 
+    if ($ExportPy2Bend) {
+      $py2bendResult = New-ComponentExportArchive `
+        -ComponentName "py2bend" `
+        -Items $py2bendExportItems `
+        -ArchiveBaseName ("{0}-py2bend" -f $ProjectName) `
+        -Timestamp $timestamp `
+        -RunArchiveRoot $runArchiveRoot `
+        -TempRoot $tempRoot
+    }
+
     if ($InstallerReHome) {
       if (Test-Path -LiteralPath $installerReHomeExtractRoot) {
         Remove-Item -LiteralPath $installerReHomeExtractRoot -Recurse -Force
@@ -1405,6 +1474,7 @@ function Invoke-ExportSnapshot {
       Expand-Archive -LiteralPath $mainResult.ZipPath -DestinationPath $installerReHomeExtractRoot -Force
       Expand-Archive -LiteralPath $gameResult.ZipPath -DestinationPath $installerReHomeExtractRoot -Force
       Expand-Archive -LiteralPath $nanojevResult.ZipPath -DestinationPath $installerReHomeExtractRoot -Force
+      Expand-Archive -LiteralPath $py2bendResult.ZipPath -DestinationPath $installerReHomeExtractRoot -Force
 
       if (-not (Test-Path -LiteralPath $installerReHomeRepoRoot -PathType Container)) {
         throw "Installer rehome export did not extract the expected repository root: $installerReHomeRepoRoot"
@@ -1434,9 +1504,9 @@ function Invoke-ExportSnapshot {
   }
 }
 
-# Every invocation starts with all three components. In -Follow mode, subsequent
+# Every invocation starts with all four components. In -Follow mode, subsequent
 # exports are selective: only the ownership domains that changed are rebuilt.
-Invoke-ExportSnapshot -ExportMain -ExportGame -ExportNanoJev
+Invoke-ExportSnapshot -ExportMain -ExportGame -ExportNanoJev -ExportPy2Bend
 
 if ($Follow) {
   Start-FollowExportLoop

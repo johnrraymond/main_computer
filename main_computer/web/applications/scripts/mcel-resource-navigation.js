@@ -16,6 +16,52 @@
   const handoffId = x => typeof x === "string" && /^[A-Za-z0-9_-]{16,128}$/.test(x);
   const relative = x => text(x,4096) && !/[\\:]/.test(x) && !x.split("/").some(p=>!p||p==="."||p==="..");
   function require(ok,reason) { if (!ok) throw Error(reason); }
+  // Portable addresses are separate from physical placement and grants.
+  const addressFields = Object.freeze({
+    "task-manager": ["query","limit","includeConnections"],
+    "onlyoffice": ["workbook"], "chat-console": ["thread"]
+  });
+  function workspaceAddress(appId, href) {
+    require(typeof href==="string"&&href.length<=2048&&href.startsWith("/applications/")&&!href.startsWith("//")&&!/[#\\\s]/.test(href)&&!/%(?![0-9a-f]{2})/i.test(href),"workspace-address-invalid");
+    const u=new URL(href,"https://mcel.invalid"), base="/applications/"+appId;
+    require(href.split("?")[0]===u.pathname,"workspace-path-normalization-forbidden");
+    if(u.search)for(const pair of u.search.slice(1).split("&")){require(pair.includes("="),"workspace-field-invalid");decodeURIComponent(pair.replace(/\+/g," "));}
+    require(own(addressFields,appId)&&u.origin==="https://mcel.invalid"&&(u.pathname===base||appId==="task-manager"&&["server-processes","all-processes","connections","hardware","operations"].some(v=>u.pathname===base+"/"+v)),"workspace-route-invalid");
+    const params=new URLSearchParams(), seen=new Set();
+    for(const [k,v] of u.searchParams){
+      require(addressFields[appId].includes(k)&&!seen.has(k)&&!/[\x00-\x1f\x7f]/.test(v),"workspace-field-invalid");seen.add(k);
+      const valid=k==="query"?Array.from(v).length<=512:k==="limit"?/^(?:[5-9]|[1-9][0-9]|100)$/.test(v):k==="includeConnections"?["true","false"].includes(v):k==="workbook"?v.length>0&&Array.from(v).length<=256&&!/[\\:]/.test(v)&&v.split("/").every(part=>part&&!part.startsWith("."))&&/\.xlsx$/i.test(v):/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(v);
+      require(valid,"workspace-value-invalid");params.set(k,v);
+    }
+    require(!seen.size||appId!=="task-manager"||[base,base+"/server-processes",base+"/all-processes",base+"/connections",base+"/hardware"].includes(u.pathname),"workspace-fields-not-applicable");
+    const sorted=new URLSearchParams();for(const k of addressFields[appId])if(params.has(k))sorted.set(k,params.get(k));
+    return u.pathname+(sorted.size?"?"+sorted:"");
+  }
+  function buildWorkspaceAddress(appId,path,params={}) {
+    const q=new URLSearchParams(params);return workspaceAddress(appId,path+(q.size?"?"+q:""));
+  }
+  function bindWorkspaceAddress(appId, restore=null, projectView=null) {
+    let shell=null;try{if(global.parent!==global)shell=global.parent.__mcelApplicationsShell;}catch(_){}
+    let released=false,current=null;
+    const receive=typeof restore==='function'?(href=>{
+      href=workspaceAddress(appId,href);
+      if(released||restore(href)!==true)return false;
+      current=href;return true;
+    }):null;
+    const registration=shell?.registerWorkspaceAddress?.(global,appId,receive,projectView);
+    // A physically standalone host owns its own traversal; embedded hosts must
+    // never alter joint browser history from their child document.
+    const onPop=()=>{if(!released&&receive)receive(global.location.pathname+global.location.search);};
+    if(!shell&&typeof restore==='function')global.addEventListener?.('popstate',onPop);
+    return Object.freeze({commit(href,mode="push"){
+      if(released)return false;
+      href=workspaceAddress(appId,href);
+      require(['push','replace'].includes(mode),'workspace-history-mode-invalid');
+      if(shell){if(registration?.commit(href,mode)!==true)return false;}
+      else if(global.location?.protocol?.startsWith("http")&&global.location.pathname+global.location.search!==href)global.history[mode==="replace"?"replaceState":"pushState"](null,"",href);
+      current=href;return true;
+    },getAddress:()=>current,release(){released=true;registration?.release();if(!shell)global.removeEventListener?.("popstate",onPop);}});
+  }
   function create(catalog, options={}) {
     require(catalog?.schema===schema && record(catalog.routes) && record(catalog.fileHandlers) && record(catalog.slots),"catalog-invalid");
     const routes = Object.freeze({...catalog.routes}), handlers = Object.freeze({...catalog.fileHandlers});
@@ -77,7 +123,7 @@
       require(record(a)&&identifier(a.bindingId)&&["isCurrent","isDirty","authorize","deliver","dispose"].every(k=>typeof a[k]==="function"),"receiver-adapter-invalid");
       // Copy callbacks once; subsequent mutation of an adapter object does not
       // change the enrolled receiver. Callbacks close over actual domain state.
-      return Object.freeze({bindingId:a.bindingId,isCurrent:a.isCurrent,isDirty:a.isDirty,authorize:a.authorize,deliver:a.deliver,dispose:a.dispose,reconcile:typeof a.reconcile==="function"?a.reconcile:null,describeAddress:typeof a.describeAddress==="function"?a.describeAddress:null});
+      return Object.freeze({bindingId:a.bindingId,isCurrent:a.isCurrent,isDirty:a.isDirty,authorize:a.authorize,deliver:a.deliver,dispose:a.dispose,confirmLeave:typeof a.confirmLeave==="function"?a.confirmLeave:null,reconcile:typeof a.reconcile==="function"?a.reconcile:null,describeAddress:typeof a.describeAddress==="function"?a.describeAddress:null,workspaceAddress:typeof a.workspaceAddress==="function"?a.workspaceAddress:null,readEmbeddedAddress:typeof a.readEmbeddedAddress==="function"?a.readEmbeddedAddress:null,writeEmbeddedAddress:typeof a.writeEmbeddedAddress==="function"?a.writeEmbeddedAddress:null});
     }
     function node(appId,documentIdentity,adapter,parent=null,slot=null) {
       require(nodes.size<maxInstances,"instance-budget");
@@ -121,6 +167,22 @@
     function close(h) {
       const n=live(h); if(!n||mutating||!safeToDiscard(n))return false;
       mutating=true;try {retire(n);return true;} finally {mutating=false;}
+    }
+    // Release describes an already-ending host lifetime, not permission to
+    // discard a running workspace. An obsolete lease cannot release its successor.
+    function release(h) {
+      const n=from(h);if(!n||n.lease!==h||nodes.get(n.id)!==n||n.retired||mutating)return false;
+      mutating=true;try {retire(n);return true;} finally {mutating=false;}
+    }
+    function canLeaveWithConsent() {
+      if(checking)return false;prune();if(mutating)return false;if(!root||safeToDiscard(root))return true;
+      const n=root,h=n.lease;
+      // Only the root's own unknown/dirty state is eligible for explicit
+      // consent. No confirmation can override a busy/dirty descendant.
+      if(n.busy||!descendants(n).slice(1).every(safeToDiscard)||!n.adapter.confirmLeave)return false;
+      checking=true;
+      try {return n.adapter.confirmLeave()===true&&live(h)===n&&!n.busy&&descendants(n).slice(1).every(safeToDiscard);}
+      catch(_){return false;}finally{checking=false;}
     }
     function rebind(h,adapter) {
       const n=live(h);require(n&&!mutating&&safeToDiscard(n),"rebind-not-admitted");
@@ -175,6 +237,22 @@
       try {const s=storage();s.setItem(prefix+entry.plan.handoffId,phase);require(s.getItem(prefix+entry.plan.handoffId)===phase,"receipt-write-failed");}
       catch (_) {entry.phase="uncertain";}
       return entry.phase;
+    }
+    // The shell owns staged document admission. Share the same receipt budget
+    // and persistence boundary with ordinary resource delivery. "presented"
+    // records a confirmation surface, never a domain write or import receipt.
+    function reserveActivation(req) {
+      let plan;try{plan=resolve(req);}catch(e){return rejected(e.message);}
+      const id=plan.handoffId;
+      if(mutating||checking)return rejected("transition-in-progress",id);
+      try {if(!reserve(id))return outcome("reconciliation-required","prior-handoff",id);}
+      catch(e){return rejected(e.message,id);}
+      let finalized=false;const entry={plan,phase:"pending"};
+      return Object.freeze({status:"reserved",plan,complete:(phase)=>{
+        if(finalized)return entry.phase;
+        if(!["presented","refused","uncertain"].includes(phase))phase="uncertain";
+        finalized=true;return finish(entry,phase);
+      }});
     }
     function classify(value,id) {
       if(value?.handoffId!==id)return "uncertain";
@@ -272,12 +350,38 @@
       // No authorization, activation, history mutation or handoff is performed.
       return {status:"restoration-plan",requiresFreshAdmission:true,steps,focus:[...snapshot.focus]};
     }
+    function currentWorkspaceAddress(h){
+      const n=live(h);require(n?.adapter.workspaceAddress,"workspace-address-not-current");
+      const address=workspaceAddress(n.appId,n.adapter.workspaceAddress());require(live(h)===n,"workspace-binding-changed");return address;
+    }
+    function retainedAddress(h,slot,appId) {
+      const p=live(h);require(p&&p.adapter.readEmbeddedAddress&&p.adapter.workspaceAddress,"address-owner-not-current");
+      require(slots[p.appId]?.[slot]?.includes(appId),"slot-incompatible");
+      const owner=currentWorkspaceAddress(h);
+      const value=p.adapter.readEmbeddedAddress(owner,slot,appId);
+      require(live(h)===p&&currentWorkspaceAddress(h)===owner,"workspace-binding-changed");
+      return value==null?null:workspaceAddress(appId,value);
+    }
+    function commitChildAddress(h,href) {
+      const n=live(h);require(n?.parent&&n.parent.adapter.writeEmbeddedAddress&&n.parent.adapter.workspaceAddress,"address-owner-not-current");
+      const p=n.parent, owner=workspaceAddress(p.appId,p.adapter.workspaceAddress());
+      const address=workspaceAddress(n.appId,href);
+      // The durable adapter owns its revision/conflict and authenticated write.
+      // Pass a captured owner and guard; never infer owner from global active state.
+      return p.adapter.writeEmbeddedAddress(owner,n.slot,n.appId,address,()=>live(h)===n&&workspaceAddress(p.appId,p.adapter.workspaceAddress())===owner);
+    }
     function port(h) {
-      return Object.freeze({lease:h,isLive:()=>!!live(h),focus:()=>focus(h),captureAddressTree:()=>capture(h),admit:(slot,id,adapter,policy)=>admit(h,slot,id,adapter,policy),
-        close:()=>close(h),rebind:adapter=>rebind(h,adapter),grant:(source,req)=>grant(h,source,req),revoke:id=>revoke(h,id),
+      return Object.freeze({lease:h,isLive:()=>!!live(h),focus:()=>focus(h),captureAddressTree:()=>capture(h),getAddress:()=>currentWorkspaceAddress(h),retainedAddress:(slot,id)=>retainedAddress(h,slot,id),commitAddress:href=>commitChildAddress(h,href),admit:(slot,id,adapter,policy)=>admit(h,slot,id,adapter,policy),
+        close:()=>close(h),release:()=>release(h),rebind:adapter=>rebind(h,adapter),grant:(source,req)=>grant(h,source,req),revoke:id=>revoke(h,id),
         request:(req,target=null)=>request(h,req,target),reconcile:(id,target)=>reconcile(h,id,target)});
     }
-    return Object.freeze({resolve,planRestore,attachRoot,prune,invalidateRoot,canLeave:()=>{prune();return !mutating&&(!root||safeToDiscard(root));}});
+    return Object.freeze({resolve,reserveActivation,planRestore,attachRoot,prune,invalidateRoot,canLeaveWithConsent,canLeave:()=>{prune();return !mutating&&(!root||safeToDiscard(root));}});
   }
-  global.McelResourceNavigation=Object.freeze({create,schema,receiptSchema});
+  function completedExportDestination(receipt, id) {
+    require(record(receipt)&&receipt.schema==='mcel.navigation-export-receipt.v1'&&receipt.status==='completed'&&receipt.effect==='workbook-created'&&/^[a-f0-9]{32}$/.test(id)&&receipt.operation_id===id&&receipt.id===id,'export-receipt-invalid');
+    const href='/applications/onlyoffice?chat_vars='+id;
+    require(receipt.spreadsheet_url===href&&/^Chat variables-[a-f0-9]{32}\.xlsx$/.test(receipt.path),'export-destination-invalid');
+    return Object.freeze({schema:'mcel.navigation-export-destination.v1',appId:'onlyoffice',placement:'new-tab',href,handoffId:id});
+  }
+  global.McelResourceNavigation=Object.freeze({create,schema,receiptSchema,completedExportDestination,workspaceAddress,buildWorkspaceAddress,bindWorkspaceAddress});
 })(typeof window!=="undefined"?window:globalThis);

@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -96,7 +97,10 @@ def run(root,folder,args):
     stage('decision_laws',decisions)
     def reference():
         if args.skip_reference_tests:return {'status':'NOT_REQUESTED'}
-        result=subprocess.run([sys.executable,'-m','pytest','-q',*REFERENCE_TESTS],cwd=root,capture_output=True,text=True,timeout=args.timeout,check=False)
+        # The unrelated repository-wide browser-build hook writes into the tree.
+        # These two isolated reference suites use no custom conftest fixtures.
+        flags=['--noconftest','-p','no:cacheprovider'] if os.environ.get('PY2BEND_EXECUTION_BACKEND')=='docker-v1' else []
+        result=subprocess.run([sys.executable,'-m','pytest','-q',*flags,*REFERENCE_TESTS],cwd=root,capture_output=True,text=True,timeout=args.timeout,check=False)
         return {'status':'PYTHON_REFERENCE_PASS' if result.returncode==0 else 'PYTHON_REFERENCE_FAIL','scope':'EXISTING_TRANSACTIONAL_FAKE_AND_PRIVACY_TESTS_NOT_LIVE_FDB','exit':result.returncode,'tests':REFERENCE_TESTS,'stdout':result.stdout[-16000:],'stderr':result.stderr[-16000:]}
     stage('reference_tests',reference)
     if not args.proof_only:
@@ -134,7 +138,13 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--project-root',type=Path,default=ROOT);p.add_argument('--wsl',action='store_true');p.add_argument('--bend',default='bend');p.add_argument('--lean',default='auto');p.add_argument('--timeout',type=int,default=600);p.add_argument('--source-only',action='store_true');p.add_argument('--proof-only',action='store_true');p.add_argument('--skip-reference-tests',action='store_true')
     p.add_argument('--without-temporal',action='store_true',help='Explicit non-Temporal native Hub profile (refuses startup if configured)')
-    a=p.parse_args(argv);root=a.project_root.resolve();folder=root/'runtime/reports/python3_to_bend2_b03'/f'{time.time_ns()}-{uuid.uuid4().hex[:8]}'
+    a=p.parse_args(argv)
+    if a.wsl:p.error('DIRECT_WSL_RETIRED: omit --wsl to use Docker')
+    if not a.source_only:
+        from .docker_toolchain import route_campaign
+        routed=route_campaign('b03_acceptance',argv)
+        if routed is not None:return routed
+    root=a.project_root.resolve();folder=root/'runtime/reports/python3_to_bend2_b03'/f'{time.time_ns()}-{uuid.uuid4().hex[:8]}'
     r=run(root,folder,a);print('REPORT '+str(folder/'report.json'),flush=True)
     return 0 if r['status']=='B03_SCOPED_SOURCE_LAWS_VERIFIED' else 2
 

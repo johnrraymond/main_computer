@@ -57,47 +57,45 @@
   function replaceChromeReport(root, chrome) {
     const previous = appliedOperational.get(root);
     if (!previous) return;
-    const next = {...previous, profiles:Object.freeze({...previous.profiles,chrome}),
-      steps:Object.freeze({...previous.steps,chrome:"applied"})};
+    const steps={...previous.steps,chrome:"applied"};delete steps.chromeReason;
+    const next={...previous,status:properties.every(name=>steps[name]==="applied")?"applied":"partial",profiles:Object.freeze({...previous.profiles,chrome}),steps:Object.freeze(steps)};
     appliedOperational.set(root,next);
     try {global.McelMountSelfTests?.updateMarker(root,"chrome","data-mcel-semantic-chrome");}catch(_){}
     if (global.__mcelPresentationReport === previous) global.__mcelPresentationReport = next;
   }
-  function applyChromePreference(chrome) {
-    // Frame preview is explicitly owned by the Lab parent, not by two
-    // competing Chrome law instances in the parent and child realms.
-    if (inLabPreviewChild() || !activeChromeRoots.size) return {status:"applied",updated:0};
-    const law = global.McelSemanticChromePresentationLaw;
-    if (!law?.apply) return {status:"refused",reason:"chrome-law-unavailable"};
-    const changed = [];
-    for (const root of [...activeChromeRoots]) {
-      if (!root.isConnected || !chromeContexts.has(root)) {
-        activeChromeRoots.delete(root);
-        chromeContexts.delete(root);
-        continue;
-      }
-      const context = chromeContexts.get(root);
-      const previous = root.getAttribute("data-mcel-semantic-chrome") || context.profiles.chrome;
-      if (previous === chrome) continue;
-      let result;
-      try {
-        result = law.apply({root,ir:context.ir,bridge:context.bridge,profile:chrome,
-          theme:context.profiles.theme,styleLaw:global.McelLabStyleLaw});
-      } catch (error) { result = {status:"refused",reason:String(error)}; }
-      if (result?.status !== "applied") {
-        // Failed visual transitions must not strand the application unskinned.
-        try { law.apply({root,ir:context.ir,bridge:context.bridge,profile:previous,
-          theme:context.profiles.theme,styleLaw:global.McelLabStyleLaw}); } catch (_) {}
-        for (const item of changed.reverse()) {
-          try { law.apply({root:item.root,ir:item.context.ir,bridge:item.context.bridge,
-            profile:item.previous,theme:item.context.profiles.theme,styleLaw:global.McelLabStyleLaw});
-            replaceChromeReport(item.root,item.previous);
-          } catch (_) {}
-        }
-        return {status:"refused",reason:result?.reason || result?.status || "chrome-transition-failed"};
-      }
-      changed.push({root,context,previous});
-      replaceChromeReport(root,chrome);
+  // Only the outgoing mount can clean up its treatment.
+  function transitionChrome(law,input){
+    if(!law?.apply||!law?.unapply)return {status:"refused",reason:"chrome-lifecycle-unavailable",phase:"unapply"};
+    let cleanup;try{cleanup=law.unapply(input.root);}catch(error){return {status:"refused",reason:String(error),phase:"unapply"};}
+    if(cleanup?.status!=="unapplied")return {status:"refused",reason:cleanup?.reason||"chrome-unapply-failed",phase:"unapply"};
+    try{return {...law.apply(input),phase:"apply"};}catch(error){return {status:"refused",reason:String(error),phase:"apply"};}
+  }
+  function markChromeFailure(root,reason){
+    const previous=appliedOperational.get(root);if(!previous)return;
+    const next={...previous,status:"partial",steps:Object.freeze({...previous.steps,chrome:"refused",chromeReason:reason})};
+    appliedOperational.set(root,next);if(global.__mcelPresentationReport===previous)global.__mcelPresentationReport=next;
+  }
+  function applyChromePreference(chrome){
+    if(inLabPreviewChild()||!activeChromeRoots.size)return {status:"applied",updated:0};
+    const law=global.McelSemanticChromePresentationLaw;
+    if(!law?.apply||!law?.unapply)return {status:"refused",reason:"chrome-lifecycle-unavailable"};
+    const changed=[];
+    const invoke=(root,context,profile)=>transitionChrome(law,{root,ir:context.ir,bridge:context.bridge,profile,theme:operationalColorReport(root)?.theme||context.profiles.theme,styleLaw:global.McelLabStyleLaw});
+    const succeeded=result=>["applied","unchanged"].includes(result?.status);
+    function restore(item){const result=invoke(item.root,item.context,item.previous);if(succeeded(result))replaceChromeReport(item.root,item.previous);else markChromeFailure(item.root,result.reason||"chrome-rollback-failed");return succeeded(result);}
+    for(const root of [...activeChromeRoots]){
+      const context=chromeContexts.get(root);
+      if(!root.isConnected||!context){let result;try{result=law.unapply(root);}catch(error){result={status:"refused",reason:String(error)};}
+        if(result?.status!=="unapplied"){const rollbackFailures=changed.reverse().filter(item=>!restore(item)).length;return {status:"refused",phase:"unapply",reason:result?.reason||"detached-chrome-cleanup-failed",rollbackFailures};}
+        activeChromeRoots.delete(root);chromeContexts.delete(root);continue;}
+      const report=appliedOperational.get(root),previous=report?.profiles?.chrome||root.getAttribute("data-mcel-semantic-chrome")||context.profiles.chrome,target=chrome||context.profiles.chrome;
+      if(previous===target&&report?.steps?.chrome==="applied")continue;
+      const result=invoke(root,context,target);
+      if(!succeeded(result)){markChromeFailure(root,result.reason||"chrome-transition-failed");let rollbackFailures=0;
+        if(result.phase==="apply"&&result.rollback!=="refused"&&!restore({root,context,previous}))rollbackFailures++;
+        for(const item of changed.reverse())if(!restore(item))rollbackFailures++;
+        return {status:"refused",reason:result.reason||result.status||"chrome-transition-failed",phase:result.phase,rollbackFailures};}
+      changed.push({root,context,previous});replaceChromeReport(root,target);
     }
     return {status:"applied",updated:changed.length};
   }
@@ -144,22 +142,8 @@
     if (event.key !== chromePreferenceKey) return;
     const choice = validChrome(event.newValue);
     if (event.newValue && !choice) return;
+    if(applyChromePreference(choice).status!=="applied")return;
     volatileChrome = choice;
-    if (choice) {
-      if (applyChromePreference(choice).status !== "applied") return;
-    } else if (!inLabPreviewChild()) {
-      // Removing the saved choice restores each mounted application's policy.
-      for (const root of [...activeChromeRoots]) {
-        const context = chromeContexts.get(root);
-        if (context) {
-          const profile = context.profiles.chrome;
-          try { global.McelSemanticChromePresentationLaw?.apply?.({root,ir:context.ir,
-            bridge:context.bridge,profile,theme:context.profiles.theme,
-            styleLaw:global.McelLabStyleLaw}); replaceChromeReport(root,profile); }
-          catch (_) {}
-        }
-      }
-    }
     notifyChrome(choice,"storage-sync");
   });
 
@@ -223,7 +207,7 @@
       ["registry",()=>global.McelApplicationPresentationRegistry?.release?.(root)],
       ["diagnostics",()=>global.McelMountSelfTests?.release(root)],
       ["icons",()=>global.McelSemanticIconCore?.release?.(root)],
-      ["chrome",()=>global.McelSemanticChromePresentationLaw?.clear?.(root)],
+      ["chrome",()=>{const law=global.McelSemanticChromePresentationLaw;if(!law?.unapply)return law?.clear?.(root);const result=law.unapply(root);if(result.status!=="unapplied")throw Error(result.reason);}],
       ["form",()=>global.McelSemanticFormPresentationLaw?.clear?.(root)],
       ["theme",()=>releaseOperationalColor(root)]
     ]) try {cleanup();} catch(error) {global.console?.warn?.("MCEL presentation release failed: "+name,error);}
@@ -326,7 +310,7 @@
     const report={schema,status,profiles:Object.freeze({...effectiveProfiles}),steps:Object.freeze(statuses),appId,iconCore:icons,
       ...(status!=="applied"?{diagnostics:[...new Set([...(observation?.diagnostics||[]),
         ...(color?.details||[]).map(x=>`${x.id||"Theme"}: ${x.reason||"unresolved"}`)])]}:{})};
-    if (statuses.chrome === "applied") {
+    if (global.McelSemanticChromePresentationLaw?.unapply) {
       chromeContexts.set(root,{ir,bridge,profiles:{...profiles}});
       activeChromeRoots.add(root);
     }
@@ -400,8 +384,7 @@
     if (refusedPlan) return refusedPlan;
     const law = global.McelSemanticChromePresentationLaw;
     if (!law?.apply) return refused("chrome-law-unavailable");
-    return law.apply({root:input.root, ir:input.ir, bridge:input.bridge,
-      profile:input.profile, theme:input.theme, styleLaw:input.styleLaw});
+    return transitionChrome(law,{root:input.root,ir:input.ir,bridge:input.bridge,profile:input.profile,theme:input.theme,styleLaw:input.styleLaw});
   }
 
   Object.defineProperty(global, "McelUnifiedPresentationController", {
