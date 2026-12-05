@@ -387,3 +387,80 @@ def test_purged_worker_preserves_wallet_geometry_and_marketplace_payload():
             assert not errors, errors
         finally:
             browser.close()
+
+
+def test_operational_wallet_cards_follow_causal_order_and_readiness():
+    """Real Worker page, isolated backend: state transitions do not reorder or write."""
+    pw = pytest.importorskip('playwright.sync_api')
+    executable = shutil.which('chromium') or shutil.which('chromium-browser')
+    with pw.sync_playwright() as driver:
+        browser = driver.chromium.launch(headless=True, **({'executable_path': executable} if executable else {}))
+        try:
+            page = browser.new_page(viewport={'width': 1120, 'height': 800})
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.evaluate(BACKEND)
+            page.set_content(render_worker_page(ROOT))
+            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet' && workerWalletOnlyContextVerified() && workerWalletHookState==='idle'")
+            groups = page.evaluate('''() => Object.fromEntries([...document.querySelectorAll('[data-mcel-operation-group]')].map(e=>[e.id,[...e.children].map(n=>n.dataset.mcelOperationStep)]))''')
+            assert groups == {
+                'worker-bridge-readiness-card':['wallet-title','wallet-note','wallet-connect','wallet-maintenance','wallet-state'],
+                'worker-faucet-card':['faucet-title','faucet-prerequisite','faucet-note','faucet-target','faucet-request','faucet-result','faucet-details'],
+                'worker-recovery-card':['recovery-title','recovery-note','recovery-email','recovery-wallet','recovery-emails','recovery-wallets','recovery-confirm'],
+                'worker-multisession-card':['msk-title','msk-prerequisite','msk-note','msk-actions','msk-state'],
+                'worker-hub-credit-card':['bridge-title','bridge-prerequisite','bridge-note','bridge-context','bridge-check','bridge-balances','bridge-amount','bridge-fund','bridge-result'],
+            }, groups
+            assert 'Connect Wallet' in page.locator('#worker-faucet-readiness').inner_text()
+            assert 'Connect Wallet' in page.locator('#worker-hub-credit-disabled-reason').inner_text()
+            assert page.locator('#worker-faucet-status').inner_text() == 'Not requested'
+            assert page.locator('#worker-request-faucet').is_disabled()
+            assert page.locator('#worker-fund-hub-credit').is_disabled()
+            assert page.locator('#worker-request-multisession-key').is_disabled()
+            # Change only observed local state; no real provider/signature/funding action.
+            page.evaluate('''() => {workerBridgeState.wallet={connected:true,address:window.workerState.wallet,chainId:'0x28757b1'};renderWorkerBridgeReadiness();}''')
+            assert 'Switch the browser wallet' in page.locator('#worker-faucet-readiness').inner_text()
+            assert page.locator('#worker-request-multisession-key').is_enabled()
+            assert page.locator('#worker-faucet-status').inner_text() == 'Not requested'
+            # Exercise existing readiness laws, without performing funding or RPC.
+            page.evaluate('''() => {
+              workerBridgeState.wallet.chainId=WORKER_DEV_CHAIN_ID_HEX;
+              workerFaucetRuntimeEndpointReachable=true;
+              workerFaucetRuntimeStatus={runtime_ready:true,runtime_exists:true,has_faucet_account:true,ready:true};
+              workerHubCreditBridgeConfig={contract_address:'0x'+'cd'.repeat(20),chain_id_hex:WORKER_DEV_CHAIN_ID_HEX};
+              workerHubCreditBridgeConfigStatus='ready';workerHubCreditBridgeConfigInFlight=false;
+              workerBridgeState.walletFunding.walletBalance={balance_base_units:'0',available_credits:'0'};
+              renderWorkerBridgeReadiness();
+            }''')
+            assert page.locator('#worker-request-faucet').is_enabled()
+            assert 'Faucet can fund' in page.locator('#worker-faucet-readiness').inner_text()
+            assert 'Request Faucet Funds' in page.locator('#worker-hub-credit-disabled-reason').inner_text()
+            assert page.locator('#worker-fund-hub-credit').is_disabled()
+            page.evaluate('''() => {
+              workerBridgeState.walletFunding.walletBalance={balance_base_units:'2000000000000000000',available_credits:'2'};
+              renderWorkerBridgeReadiness();
+            }''')
+            assert page.locator('#worker-fund-hub-credit').is_enabled()
+            assert 'Ready to fund' in page.locator('#worker-hub-credit-disabled-reason').inner_text()
+            page.evaluate('''() => {workerFaucetInFlight=true;renderWorkerBridgeReadiness();}''')
+            assert page.locator('#worker-request-faucet').is_disabled()
+            assert 'Sending faucet request' in page.locator('#worker-faucet-status').inner_text()
+            page.evaluate('''() => {
+              workerFaucetInFlight=false;
+              workerFaucetLastResult={tx_hash:'0xmock',amount_credits:'1',to:window.workerState.wallet};
+              renderWorkerBridgeReadiness();
+            }''')
+            assert 'Faucet sent 1 credit' in page.locator('#worker-faucet-status').inner_text()
+            assert page.locator('#worker-faucet-tx').inner_text() == '0xmock'
+            assert page.locator('#worker-faucet-result').is_visible()
+            # A mismatching session supersedes subordinate wallet/chain hints.
+            page.evaluate("window.workerState.session='mainnet'")
+            page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh().catch(()=>{})")
+            for id in ('worker-faucet-readiness','worker-hub-credit-disabled-reason','worker-msk-prerequisite'):
+                assert 'matching connected' in page.locator('#'+id).inner_text()
+            assert page.locator('#worker-request-multisession-key').is_disabled()
+            assert page.locator('#worker-request-faucet').is_disabled()
+            assert page.locator('#worker-fund-hub-credit').is_disabled()
+            assert all(r['method']=='GET' for r in page.evaluate('window.requests'))
+            assert errors == [], errors
+        finally:
+            browser.close()

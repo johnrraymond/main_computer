@@ -17,6 +17,7 @@ from http.cookiejar import CookieJar
 
 from .downloads import ensure_pip_wheel
 from .install_root import copy_clean_tree, default_install_root, is_managed_install_root, safe_name
+from .upgrade import Upgrade, validate_action, package_inventory, write_inventory, check_ancestry, stop_selected_installation, require_replacement_stopped, sha
 from .mathics import install_mathics_if_requested
 from .process import run_command
 from .python_runtime import tool_paths, verify_managed_python
@@ -103,6 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--runtime-profile", choices=["test", "prod"], default="test")
     parser.add_argument("--mode", default="Unleashed")
     parser.add_argument("--install-root", type=Path)
+    parser.add_argument("--install-action", choices=["legacy", "new", "upgrade", "fresh"], default="legacy")
     parser.add_argument("--runner-name", default="run-main-computer.ps1")
     parser.add_argument("--instance-name", default="")
     parser.add_argument("--instance-store-root", type=Path)
@@ -1565,7 +1567,9 @@ def run_install_time_service_preparation(
     else:
         print("Local Coolify startup deferred to the tree launcher.", flush=True)
 
-    if args.onlyoffice_mode == "docker" or args.install_onlyoffice:
+    if (install_root / "main_computer/gateway_domains.py").is_file():
+        print("Hardened document-server startup deferred to its own gateway domain launcher.", flush=True)
+    elif args.onlyoffice_mode == "docker" or args.install_onlyoffice:
         start_onlyoffice_if_requested(
             args=args,
             install_root=install_root,
@@ -1985,6 +1989,87 @@ def main(argv: list[str] | None = None) -> int:
             managed_default_root,
         )
 
+    upgrade = None
+    action = args.install_action
+    from .install_root import install_archive_root
+    if (install_archive_root(install_root) / 'upgrade.active').exists():
+        raise RuntimeError("INSTALL_RECOVERY_REQUIRED_BEFORE_RETRY")
+    if action != "legacy":
+        if args.auto_force_install or args.skip_install_root_copy or not is_managed_install_root(install_root):
+            raise RuntimeError("MANAGED_INSTALL_ACTION_REQUIRED")
+        check_ancestry(args.install_root.absolute() if args.install_root else install_root)
+        validate_action(action, install_root.exists())
+        if action in ("upgrade", "fresh"):
+            from main_computer.gateway_domains import installed_mode, same_path
+            if installed_mode(install_root) != mode_key:
+                raise RuntimeError("INSTALL_TARGET_MODE_MISMATCH")
+        if action == "upgrade":
+            previous = json.loads((install_root / 'runtime/main-computer-install.json').read_text(encoding='utf-8-sig'))
+            if (previous.get('instance_name') != instance_name or previous.get('runtime_profile') != args.runtime_profile
+                    or previous.get('container_runtime') != args.container_runtime
+                    or not all(previous.get(k) and same_path(previous[k], paths[k])
+                               for k in ('instance_root', 'state_root', 'control_root'))):
+                raise RuntimeError('UPGRADE_INSTANCE_OR_RUNTIME_CHANGED; use the existing runtime and identity')
+            if args.start_after_install or args.local_server_mode == 'required' or args.local_coolify_mode == 'required':
+                raise RuntimeError('UPGRADE_REQUIRES_DEFERRED_SERVICE_START')
+            old_workspace = Path(previous['workspace']).resolve()
+            if args.workspace and not same_path(args.workspace, old_workspace):
+                raise RuntimeError('UPGRADE_WORKSPACE_CHANGED')
+            args.workspace = old_workspace
+            # The installed instance owns these settings. An upgrade does not
+            # silently select a new workspace, backend or destructive WSL reset.
+            for setting in ('wsl_command', 'wsl_firewall_mode', 'bind_host', 'start_timeout_seconds',
+                            'onlyoffice_mode', 'local_server_mode', 'local_coolify_mode',
+                            'skip_wsl_runtime_install', 'build_wsl_runtime_if_missing',
+                            'skip_executor_smoke', 'skip_mathics_check', 'mathics_install_mode'):
+                if setting in previous:
+                    setattr(args, setting, previous[setting])
+            if args.reset_wsl_runtime or args.local_server_mode == 'required' or args.local_coolify_mode == 'required':
+                raise RuntimeError('UPGRADE_REQUIRES_NONDESTRUCTIVE_DEFERRED_PREPARATION')
+            old_profile = previous.get('modes', {}).get(mode_key, {})
+            if old_profile:
+                args.port = int(old_profile['port'])
+                args.heartbeat_port = int(old_profile['heartbeat_port'])
+                args.executor_distribution = str(old_profile['distribution'])
+                args.onlyoffice_port = int(old_profile['onlyoffice_port'])
+            upgrade = Upgrade(args.repo_root, install_root,
+                              quiescent=(lambda: require_replacement_stopped(install_root, mode_key)) if os.name == "nt" else None)
+            # A replacement environment is provisioned at its final path; the
+            # prior venv remains intact and still points to the original slot.
+            old_venv = Path(previous['venv_root']).resolve()
+            if not old_venv.is_dir() or old_venv.is_relative_to(install_root):
+                raise RuntimeError('UPGRADE_PRIOR_ENVIRONMENT_REQUIRED')
+            paths['venv_root'] = paths['state_root'] / ('venv-upgrade-' + upgrade.id[:12])
+            upgrade.record.update(previous_venv=str(old_venv), new_venv=str(paths['venv_root']), mode=mode_key,
+                                  state_root=str(paths['state_root']))
+            if os.name == 'nt':
+                from main_computer import onlyoffice_deployment as deployment
+                upgrade.record['previous_gateway_policy'] = deployment.read_policy(deployment.state_path(install_root))
+            # The shared manifest may belong to another lane; retain the exact
+            # former metadata, not an assumed copy of the selected lane.
+            upgrade.record['previous_external_manifests'] = {
+                str(p): (json.loads(p.read_text(encoding='utf-8-sig')) if p.is_file() else None)
+                for p in (paths['manifest_dir'] / 'main-computer-install.json',
+                          tool_paths().manifests / f"{safe_name(instance_name)}-{mode_key}.json")}
+
+    if os.name == 'nt' and action in ('upgrade', 'fresh'):
+        stop_selected_installation(install_root, mode_key)
+
+    try:
+        result = _perform_install(args, mode_key, mode_label, install_root, install_root_source,
+                                  managed_default_root, destructive_replace_install_root,
+                                  instance_name, paths, upgrade)
+        if upgrade:
+            upgrade.complete()
+        return result
+    except BaseException:
+        if upgrade and upgrade.lock.exists() and upgrade.record.get('status') in ('BOOTSTRAPPING', 'INSTALLED_AWAITING_VERIFICATION'):
+            upgrade.fail()
+        raise
+
+
+def _perform_install(args, mode_key, mode_label, install_root, install_root_source,
+                     managed_default_root, destructive_replace_install_root, instance_name, paths, upgrade):
     print("Starting Python-owned Main Computer golden path install.", flush=True)
     print(f"Repo root:       {args.repo_root}", flush=True)
     print(f"Install root:    {install_root}", flush=True)
@@ -2015,12 +2100,25 @@ def main(argv: list[str] | None = None) -> int:
         print("Skipping install root copy because --skip-install-root-copy was set.", flush=True)
         if not install_root.exists():
             raise RuntimeError(f"--skip-install-root-copy requires an existing install root: {install_root}")
+    elif upgrade:
+        upgrade.prepare()
     else:
+        # Recheck explicit selection immediately before touching the target.
+        validate_action(args.install_action, install_root.exists())
+        if os.name == 'nt' and args.install_action == 'fresh':
+            require_replacement_stopped(install_root, mode_key)
         copy_clean_tree(
             args.repo_root,
             install_root,
             auto_force=destructive_replace_install_root,
+            require_absent=args.install_action == "new",
         )
+        if args.install_action != 'legacy':
+            write_inventory(install_root, package_inventory(install_root))
+
+    if args.install_action in ('new', 'fresh'):
+        from .install_state_migrations import run as migrate_state
+        migrate_state(install_root, install_root, carried={})
 
     venv_python = create_venv_without_pip(Path(sys.executable), paths["venv_root"], timeout_seconds=120)
     pip_wheel = ensure_pip_wheel(
@@ -2148,6 +2246,10 @@ def main(argv: list[str] | None = None) -> int:
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "installer": "bootstrap-main-computer-python-windows.ps1",
+        "install_action": args.install_action,
+        "upgrade_journal": str(upgrade.journal) if upgrade else None,
+        "install_migration_receipt": 'runtime/install-lifecycle/migration-receipt.json' if args.install_action != 'legacy' else None,
+        "install_migration_receipt_sha256": sha(install_root / 'runtime/install-lifecycle/migration-receipt.json') if args.install_action != 'legacy' else None,
         "driver": "tools/bootstrap_main_computer.py",
         "runtime_profile": args.runtime_profile,
         "container_runtime": args.container_runtime,
@@ -2208,7 +2310,17 @@ def main(argv: list[str] | None = None) -> int:
     tool_paths().manifests.mkdir(parents=True, exist_ok=True)
     write_manifest(tool_paths().manifests / f"{safe_name(instance_name)}-{mode_key}.json", manifest)
 
+    if os.name == "nt":
+        run_command([venv_python, "-m", "tools.mcel_gateway_domains", "provision",
+                     "--root", install_root, "--apply"], cwd=install_root,
+                    env=service_env, timeout_seconds=None,
+                    log_path=paths["log_dir"] / "gateway-domain-provision.log")
+
     print("")
+    if args.install_action in ('new', 'fresh'):
+        from .install_state_migrations import validate_installed
+        validate_installed(install_root, prestart=True)
+
     print("Python-owned golden path install complete.", flush=True)
     print(f"Target source: {install_root_source}", flush=True)
     print(f"Runner: {runner_path}", flush=True)

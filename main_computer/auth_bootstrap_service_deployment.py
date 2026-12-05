@@ -18,6 +18,7 @@ import threading
 
 from main_computer import onlyoffice_deployment as deployment
 from main_computer.auth_hostnames import APP_PORTS, HOSTS
+from main_computer.gateway_domains import domain
 from main_computer import auth_bootstrap_service as bootstrap
 from main_computer.auth_bootstrap import (BACKEND_RETRY_CSP, BACKEND_RETRY_SECONDS,
     BootstrapAuthority, BootstrapHandler, BootstrapServer, COOKIE, SESSION_AGE, HOST,
@@ -145,7 +146,7 @@ def serve(root, state, policy):
         raise RuntimeError('SHARED_AUTH_PRIMARY_ONLY')
     deployment.verify_source(policy,root)
     routes={lane:APP_PORTS[lane] for lane in policy['roots']}
-    with registered_server(state, routes) as server:
+    with registered_server(state, routes, port=domain(policy['primary']).gateway_port) as server:
         authority=server.authority
         pid_file=root/bootstrap.PID_NAME
         pid_file.write_text(json.dumps({'pid':os.getpid(),'root':str(root),'service':'main_computer.auth_bootstrap_service'})+'\n',encoding='utf-8')
@@ -249,11 +250,11 @@ def main(argv=None):
     parser.add_argument('--first-install-only', action='store_true')
     opts=parser.parse_args(argv)
     try:
-        state=deployment.state_path();root=opts.root.resolve();policy=deployment.read_policy(state)
+        root=opts.root.resolve();state=deployment.state_path(root);policy=deployment.read_policy(state)
         if not policy or policy['mode']!='hardened' or os.getenv('MAIN_COMPUTER_HARDENED_CANDIDATE')!='1':
             raise RuntimeError('HARDENED_DEPLOYMENT_REQUIRED')
         if opts.command=='run':serve(root,state,policy)
-        else:open_browser(root,state,policy,first_install_only=opts.first_install_only)
+        else:open_browser(root,state,policy,first_install_only=opts.first_install_only, port=domain(policy['primary']).gateway_port)
         return 0
     except Exception as exc:
         print('MC_AUTH_DEPLOYMENT BLOCKED '+type(exc).__name__,file=sys.stderr,flush=True)

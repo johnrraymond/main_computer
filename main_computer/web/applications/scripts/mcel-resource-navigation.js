@@ -19,7 +19,8 @@
   // Portable addresses are separate from physical placement and grants.
   const addressFields = Object.freeze({
     "task-manager": ["query","limit","includeConnections"],
-    "onlyoffice": ["workbook"], "chat-console": ["thread"]
+    "onlyoffice": ["workbook"], "chat-console": ["thread"],
+    "document": ["document"], "terminal": ["session"], "code-editor": ["repo","file"], "file-explorer": ["root","directory","search","preview"]
   });
   function workspaceAddress(appId, href) {
     require(typeof href==="string"&&href.length<=2048&&href.startsWith("/applications/")&&!href.startsWith("//")&&!/[#\\\s]/.test(href)&&!/%(?![0-9a-f]{2})/i.test(href),"workspace-address-invalid");
@@ -30,10 +31,13 @@
     const params=new URLSearchParams(), seen=new Set();
     for(const [k,v] of u.searchParams){
       require(addressFields[appId].includes(k)&&!seen.has(k)&&!/[\x00-\x1f\x7f]/.test(v),"workspace-field-invalid");seen.add(k);
-      const valid=k==="query"?Array.from(v).length<=512:k==="limit"?/^(?:[5-9]|[1-9][0-9]|100)$/.test(v):k==="includeConnections"?["true","false"].includes(v):k==="workbook"?v.length>0&&Array.from(v).length<=256&&!/[\\:]/.test(v)&&v.split("/").every(part=>part&&!part.startsWith("."))&&/\.xlsx$/i.test(v):/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(v);
+      const pathValue=Array.from(v).length<=512&&!/[\\:]/.test(v)&&(!v||v.split("/").every(part=>part&&part!=="."&&part!==".."));
+      const valid=k==="repo"?(v==="."||!!v&&pathValue):k==="file"?pathValue:k==="document"?(pathValue||/^new:[0-9a-f]{32}$/.test(v)):k==="session"||k==="root"?identifier(v):k==="directory"?pathValue:k==="preview"?!!v&&pathValue:k==="search"?v.trim().length>0&&Array.from(v).length<=256:k==="query"?Array.from(v).length<=512:k==="limit"?/^(?:[5-9]|[1-9][0-9]|100)$/.test(v):k==="includeConnections"?["true","false"].includes(v):k==="workbook"?v.length>0&&Array.from(v).length<=256&&!/[\\:]/.test(v)&&v.split("/").every(part=>part&&!part.startsWith("."))&&/\.xlsx$/i.test(v):/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(v);
       require(valid,"workspace-value-invalid");params.set(k,v);
     }
     require(!seen.size||appId!=="task-manager"||[base,base+"/server-processes",base+"/all-processes",base+"/connections",base+"/hardware"].includes(u.pathname),"workspace-fields-not-applicable");
+    require(appId!=="file-explorer"||!seen.size||seen.has("root"),"workspace-root-required");
+    require(appId!=="code-editor"||!seen.size||seen.has("repo"),"workspace-repository-required");
     const sorted=new URLSearchParams();for(const k of addressFields[appId])if(params.has(k))sorted.set(k,params.get(k));
     return u.pathname+(sorted.size?"?"+sorted:"");
   }
@@ -53,7 +57,13 @@
     // never alter joint browser history from their child document.
     const onPop=()=>{if(!released&&receive)receive(global.location.pathname+global.location.search);};
     if(!shell&&typeof restore==='function')global.addEventListener?.('popstate',onPop);
-    return Object.freeze({commit(href,mode="push"){
+    return Object.freeze({navigate(href){
+      if(released)return false;
+      href=workspaceAddress(appId,href);
+      if(shell)return registration?.navigate(href)===true;
+      if(!global.location?.protocol?.startsWith("http"))return false;
+      global.location.assign(href);return true;
+    },commit(href,mode="push"){
       if(released)return false;
       href=workspaceAddress(appId,href);
       require(['push','replace'].includes(mode),'workspace-history-mode-invalid');
@@ -383,5 +393,5 @@
     require(receipt.spreadsheet_url===href&&/^Chat variables-[a-f0-9]{32}\.xlsx$/.test(receipt.path),'export-destination-invalid');
     return Object.freeze({schema:'mcel.navigation-export-destination.v1',appId:'onlyoffice',placement:'new-tab',href,handoffId:id});
   }
-  global.McelResourceNavigation=Object.freeze({create,schema,receiptSchema,completedExportDestination,workspaceAddress,buildWorkspaceAddress,bindWorkspaceAddress});
+  global.McelResourceNavigation=Object.freeze({create,schema,receiptSchema,completedExportDestination,workspaceAddress,buildWorkspaceAddress,bindWorkspaceAddress,workspaceFieldNames:()=>[...new Set(Object.values(addressFields).flat())]});
 })(typeof window!=="undefined"?window:globalThis);

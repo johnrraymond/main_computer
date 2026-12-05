@@ -6,8 +6,8 @@ from main_computer.mcel_applications_registry import attach_inert_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = Path('main_computer/web/applications')
-SCRIPTS = ('mcel-document-engine.js','mcel-element-registry.js','mcel-elements-core.js',
-           'mcel-document-surface-element.js','mcel-semantic-operational-runtime.js','mcel-document-epub.js','mcel-document-candidate-port.js','mcel-document-workspace.js')
+SCRIPTS = ('mcel-resource-navigation.js','mcel-document-engine.js','mcel-element-registry.js','mcel-elements-core.js',
+           'mcel-document-surface-element.js','mcel-semantic-layout-inference.js','mcel-semantic-operational-runtime.js','mcel-document-epub.js','mcel-document-candidate-port.js','mcel-document-workspace.js')
 STYLES = ('document.css','mcel-semantic-workbench.css','mcel-document-surface-element.css','mcel-document-workspace.css')
 
 
@@ -41,12 +41,29 @@ let app;try{const ir=JSON.parse(document.getElementById('mcel-workbench-ir').tex
 const port=McelDocumentCandidatePort.create(()=>app);
 app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation:'expert'});
 window.__mcelWorkbench=Object.freeze({app,appId:'document',getDocumentMetadata:port.getMetadata});
-window.addEventListener('beforeunload',event=>{if(port.isDirty()){event.preventDefault();event.returnValue='';}});
+const guardUnload=event=>{if(port.isBusy()||port.isDirty()){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',guardUnload);
 McelDocumentWorkspace.mount(root,app,port);
+const nav=window.McelResourceNavigation, base='/applications/document';
+const address=nav.bindWorkspaceAddress('document');
+let owner=null,departed=false,restoring=false;
+try{const shell=window.parent!==window?window.parent.__mcelApplicationsShell:null;
+if(shell){owner=shell.registerResourceNavigation(window,{bindingId:'document-workspace',isCurrent:()=>!departed&&root.isConnected,isDirty:()=>port.isBusy()||port.isDirty(),authorize:()=>false,deliver:()=>({status:'refused',effect:'none'}),dispose:()=>{}});if(!owner)throw Error('Document navigation enrollment refused');}}catch(e){address.release();app.unmount();throw e;}
+const commit=mode=>{const path=port.getActivePath();if(path===null)return;try{if(!address.commit(nav.buildWorkspaceAddress('document',base,{document:path}),mode))throw Error('Address commitment refused');}catch(e){status.textContent=String(e.message||e);status.dataset.error='true';}};
+const onSettled=e=>{const d=e.detail;if(!restoring&&d.phase==='settled'&&d.disposition==='completed'&&['intent:open-document','intent:open-scratchpad','intent:new-document'].includes(d.intentId))commit('push');};
+root.addEventListener('mcel:parity-operation',onSettled);
+app.onDispose(()=>{departed=true;window.removeEventListener('beforeunload',guardUnload);root.removeEventListener('mcel:parity-operation',onSettled);address.release();owner?.release();port.closeDocument();});
+(async()=>{const u=new URL(location.href);if(u.pathname!==base)return;u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');
+if(!u.search)return;restoring=true;root.inert=true;
+try{const href=nav.workspaceAddress('document',u.pathname+u.search),path=u.searchParams.get('document');
+if(path===null)throw Error('Document address missing');
+if(path){const inventory=await app.execute('intent:list-documents');if(inventory.disposition!=='completed')throw Error('Document inventory unavailable');const choice=await app.execute('intent:select-document',{key:path});if(choice.disposition!=='selected')throw Error('Addressed document unavailable: '+path);}
+const opened=await app.execute(path?'intent:open-document':'intent:open-scratchpad');if(opened.disposition!=='completed'||port.getActivePath()!==path)throw Error('Addressed document unavailable: '+path);
+if(!departed)commit('replace');
+}catch(e){if(!departed){status.dataset.error='true';status.textContent=String(e.message||e);}}finally{restoring=false;if(!departed)root.inert=false;}})();
 // Composition adds native controls after the operational runtime's first Theme binding.
 // Notify the shared controller once, before declaring the composed workspace ready.
 window.McelUnifiedPresentationController?.refreshOperationalColor(root,{structureChanged:true});
-status.textContent='Document Editor ready';
+if(!status.dataset.error)status.textContent='Document Editor ready';
 }catch(e){status.dataset.error='true';status.textContent='Document Editor unavailable: '+String(e.message||e);throw e;}
 })();</script></body></html>'''
     return attach_inert_presentation(page,repo,'document','mcel-workbench',promoted=True)

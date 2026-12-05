@@ -209,7 +209,7 @@ if ([string]::IsNullOrWhiteSpace($Url)) {
         $pythonCommand = "python.exe"
     }
     $policy = Join-Path $env:LOCALAPPDATA "MainComputer\AuthBootstrap\onlyoffice-deployment.json"
-    if (Test-Path -LiteralPath $policy -PathType Leaf) {
+    if ((Test-Path -LiteralPath (Join-Path $resolvedRoot "runtime\start_stop\main-computer-launcher.json") -PathType Leaf) -or (Test-Path -LiteralPath $policy -PathType Leaf)) {
         Push-Location $resolvedRoot
         try {
             $raw = & $pythonCommand -m tools.mcel_onlyoffice_deployment environment --root $resolvedRoot
@@ -218,7 +218,12 @@ if ([string]::IsNullOrWhiteSpace($Url)) {
             foreach ($item in $settings.PSObject.Properties) { [Environment]::SetEnvironmentVariable($item.Name, [string]$item.Value, "Process") }
         } finally { Pop-Location }
     }
-    if ($FirstInstallOnly -and $env:MAIN_COMPUTER_DEPLOYMENT_MANAGED -ne "1") { exit 0 }
+    if ($FirstInstallOnly) {
+        if ($env:MAIN_COMPUTER_DEPLOYMENT_MANAGED -ne "1") { exit 0 }
+        $state = Join-Path $env:LOCALAPPDATA "MainComputer\AuthBootstrap"
+        if ($env:MAIN_COMPUTER_PRIMARY_OWNER -in @("debug", "safe")) { $state += "-" + $env:MAIN_COMPUTER_PRIMARY_OWNER }
+        if (-not (Test-Path -LiteralPath (Join-Path $state "first-install.json") -PathType Leaf)) { exit 0 }
+    }
     Write-Host "Waiting for managed HTTPS authentication bootstrap..."
     & $pythonCommand -m main_computer.auth_bootstrap_service --root $resolvedRoot status --wait-seconds $TimeoutSeconds
     if ($LASTEXITCODE -ne 0) {
@@ -240,6 +245,7 @@ if ([string]::IsNullOrWhiteSpace($Url)) {
 }
 
 $policy = Join-Path $env:LOCALAPPDATA "MainComputer\AuthBootstrap\onlyoffice-deployment.json"
+if (Test-Path -LiteralPath (Join-Path $resolvedRoot "runtime\start_stop\main-computer-launcher.json") -PathType Leaf) { throw "Use the normal browser launch without -Url for an installed gateway domain." }
 if (Test-Path -LiteralPath $policy -PathType Leaf) {
     $selected = Get-Content -LiteralPath $policy -Raw | ConvertFrom-Json
     if ($selected.mode -eq "hardened") { throw "Use the normal browser launch without -Url in hardened mode." }

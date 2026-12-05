@@ -134,12 +134,25 @@ class ViewportServer(ThreadingHTTPServer):
             self.debug_root / "debug_asset_revisions",
         )
         self.aider_web_context = AiderWebContextStore(self.debug_root / "aider_web_context")
+        self._editor_aider_stores = {}
+        self._editor_aider_lock = threading.RLock()
         self.astrometric_renderer = AstrometricRendererService(self.debug_root)
         self.game_gpu_forge = GameGpuForgeService(self.debug_root)
         self.aider_jobs = AiderActionJobRegistry(self)
         self.worker_runtime_lock = threading.RLock()
         self.worker_runtime_service = WorkerRuntimeService(self)
         self.worker_runtime_supervisor = WorkerRuntimeSupervisor(self.worker_runtime_service)
+
+    def editor_aider_store(self, repository):
+        with self._editor_aider_lock:
+            store = self._editor_aider_stores.get(repository.scope)
+            if store is None:
+                store = AiderWebContextStore(
+                    self.debug_root / "aider_web_context" / "repositories" / repository.scope,
+                    default_repo_dir=str(repository.path),
+                )
+                self._editor_aider_stores[repository.scope] = store
+            return store
 
     def server_close(self) -> None:
         try:
@@ -209,12 +222,16 @@ class ViewportHandler(
     def do_GET(self) -> None:
         from main_computer.hardened_ingress import admit
         if admit(self, 'GET'):
-            dispatch_get(self)
+            from main_computer.viewport_routes_revision_service import handle_if_revision
+            if not handle_if_revision(self, 'GET'):
+                dispatch_get(self)
 
     def do_POST(self) -> None:
         from main_computer.hardened_ingress import admit
         if admit(self, 'POST'):
-            dispatch_post(self)
+            from main_computer.viewport_routes_revision_service import handle_if_revision
+            if not handle_if_revision(self, 'POST'):
+                dispatch_post(self)
 
 def _provider_name(self: ViewportServer) -> str:
     return self.computer.provider.name
@@ -272,6 +289,8 @@ def serve(config: MainComputerConfig, host: str = "127.0.0.1", port: int = 8765,
         name="viewport-heartbeat-watchdog", daemon=True)
     _heartbeat_thread.start()
     server.worker_runtime_supervisor.start(wait_for_initial_reconcile=True)
+    from main_computer.revision_service.group_runtime import start_for_viewport, stop_for_viewport
+    start_for_viewport(server)
     print(f"Main Computer viewport: http://{host}:{server.server_port}")
     print("Press Ctrl+C to stop.")
     try:
@@ -292,4 +311,5 @@ def serve(config: MainComputerConfig, host: str = "127.0.0.1", port: int = 8765,
         if _viewport_pid_path(control_root) == viewport_pid_file:
             _clear_viewport_pid_file(viewport_pid_file)
         server.signal("server-stop")
+        stop_for_viewport(server)
         server.server_close()

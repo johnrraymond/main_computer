@@ -145,7 +145,8 @@ try{{
   hubChoiceStatus.className="mcel-worker-hub-selection-status";
   hubChoiceStatus.setAttribute("role","status");
   hubChoiceStatus.setAttribute("aria-live","polite");
-  hubTask.append(hubChoiceStatus,walletPanel);
+  hubTask.append(hubChoiceStatus);
+  app.attachPresentationSurface(hubTask,walletPanel);
   const reportChoice=(message,failed=false)=>{{
     hubChoiceStatus.textContent=message;
     hubChoiceStatus.dataset.error=String(failed);

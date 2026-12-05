@@ -1032,6 +1032,7 @@
     if(c.generated) assert(global.McelSemanticLayoutInference?.inferWorkspaceLayout &&
       global.McelSemanticLayoutInference?.applyWorkspaceLayout, "generated-layout-engine-missing");
     const port = options.capabilities || {};
+    const editorWorkspace=options.editorWorkspace||null;
     const expert = options.presentation === "expert";
     const state = new Map(), observedTimes=new Map(), receipts = [], displays = new Map();
     // UI history is bounded. The sequence remains monotonic even after eviction;
@@ -1049,7 +1050,16 @@
     let addressableView=null;
     const workspaceForms=new Map(),workspaceParameters=new Map();let workspaceAddressBinding=null;
     const workspaceNav=global.McelResourceNavigation;
-    const workspaceTask=ir.application.appId==='task-manager'&&!!options.navigationRoutes&&!!workspaceNav;
+    const fileWorkspace=ir.application.appId==='file-explorer'&&options.fileWorkspaceAddress===true&&!!workspaceNav;
+    let fileAddress=null,fileRestore=null,fileRestoring=false,fileInvalid=false,fileDirectory='',fileSearch='',filePreview='';let fileSearchControl=null;
+    function commitFileAddress(mode='push'){
+      if(!fileAddress||fileRestoring||disposed)return;
+      const rootId=read('state:selected-root');if(!rootId)return;
+      const params={root:rootId};if(fileDirectory)params.directory=fileDirectory;if(fileSearch)params.search=fileSearch;if(filePreview)params.preview=filePreview;
+      try{if(!fileAddress.commit(workspaceNav.buildWorkspaceAddress('file-explorer','/applications/file-explorer',params),mode))throw Error('File workspace address refused');}catch(e){fileAddressError(String(e.message||e));}
+    }
+    function fileAddressError(message){let notice=root.querySelector('[data-mcel-file-address-error]');if(!notice){notice=elt('p',{role:'alert','data-mcel-file-address-error':''});root.prepend(notice);}notice.textContent=message;}
+    const workspaceTask=ir.application.appId==='task-manager' &&!!options.navigationRoutes&&!!workspaceNav;
     function monitorAddressIntent(path){return ({'all-processes':'intent:refresh-all','server-processes':'intent:refresh','task-manager':'intent:refresh','connections':'intent:refresh-connections','hardware':'intent:refresh-hardware'})[path.split('/').at(-1)]||null;}
     function projectMonitorAddress(path){
       const id=monitorAddressIntent(path);
@@ -1500,6 +1510,9 @@
       }
       colorOutcomes.set(intent.id, disposition === "completed" ? "succeeded" :
         disposition === "failed" || disposition === "refused-before-attempt" ? "failed" : "idle");
+      for(const tree of nativeTrees)if(intent.id===tree.rootListingIntent||intent.id===tree.intent.id){
+        tree.listingError=["failed","refused-before-attempt"].includes(disposition)?String(reason||disposition):"";
+      }
       receipts.push(r);
       if(receipts.length>receiptLimit)receipts.splice(0,receipts.length-receiptLimit);
       // DOM-row caches must not retain evicted receipts indefinitely.
@@ -1642,6 +1655,7 @@
       let notebookReadToken=null;
       let ownsConsequential=false;
       let colorOperationToken=null;
+      let nativeListing=null;
       let recordScopedRead=false;
       let requestRecordAuthorizationEpoch=recordAuthorizationEpoch;
       let obsoleteRead=()=>false;
@@ -1650,6 +1664,7 @@
       try {
         // The same declarative applicability gate governs the generated
         // control and programmatic execute(). This is NOT backend authority.
+        if(editorWorkspace?.repositorySelected===false||editorWorkspace?.sessionReady?.()===false)throw Error("Open a repository and choose a session first");
         assertIntentAvailable(intent);
         const input = {};
         for (const parameter of intent.input || []) {
@@ -1726,6 +1741,7 @@
                 }
               }
             }
+            if(fileWorkspace&&id==='intent:choose-entry'&&filePreview&&selected!==filePreview){filePreview='';state.delete('state:preview');commitFileAddress();}
             notify(shadowRevision);
             const result=receipt(intent,"selected");
             // Selecting an observed directory root must actually list it.
@@ -1741,7 +1757,7 @@
               if(ref(node.path)!==ref(sel.target) || session.activePath===selected)continue;
               // Preserve each open document's independent draft. Loading still
               // goes through the declared capability, with fresh source checks.
-              void execute(ref(node.loadIntent));
+              if(!editorWorkspace||diagnosticOrigin!=="workspace-restore")void execute(ref(node.loadIntent));
             }
             return result;
           }
@@ -1856,6 +1872,8 @@
         // This is operational state already owned by the runtime, not a
         // browser pointer event. The Color Law may project it as pending.
         colorOperationToken={};colorOperations.set(id,colorOperationToken);
+        nativeListing=nativeTrees.find(tree=>id===tree.rootListingIntent||id===tree.intent.id)||null;
+        if(nativeListing){nativeListing.pendingListing=colorOperationToken;nativeListing.listingError="";updateNativeTreeStatus(nativeListing);}
         colorOutcomes.delete(id);refreshColor();
         shadowPhase('authorizing');
         const granted = await port.authorize(request);
@@ -1918,7 +1936,7 @@
             const conflict=!!(previous?.dirty && previous.loadedValue!==value);
             const tab=previous?.dirty
               ? {...previous,editable:previous.editable && editable && !conflict,conflict}
-              : {loadedValue:value,draft:value,dirty:false,editable,conflict:false};
+              : (editorWorkspace?.recoverDraft?.(args.path,value,editable)||{loadedValue:value,draft:value,dirty:false,editable,conflict:false});
             session.tabs.set(args.path,tab);
             if(conflict)traceOperation("editor.document.conflict","settled","stale-baseline");
             session.activePath=args.path;
@@ -1928,6 +1946,7 @@
             session.mountedPath="";
             session.dirty=tab.dirty;
             state.set(ref(node.draft),tab.draft);
+            editorWorkspace?.changed?.(documentWorkspaceState());
           } else if(node.externalJob && ref(node.externalJob.launchIntent)===id){
             for(const [path,tab] of session.tabs){
               if(port.documentWriteStatus?.(path)!==node.externalJob.pendingStatus)continue;
@@ -1946,6 +1965,7 @@
               // An edit made while the save was in flight remains dirty.
               tab.dirty=tab.draft!==args.text;
               tab.conflict=false;
+              editorWorkspace?.writeDraft?.(args.path,tab);
               if(session.activePath===args.path){
                 session.loadedValue=args.text;
                 session.dirty=tab.dirty;
@@ -1977,17 +1997,20 @@
           const children=new Set(value.filter(row=>row && (row.kind==="directory" || row.kind==="dir"))
             .map(row=>String(row[node.key])));
           const previous=tree.paths.get(entered)||[];
+          let structureChanged=!tree.paths.has(entered)||JSON.stringify(previous)!==JSON.stringify(value);
           for(const old of previous){
             const path=String(old[node.key]);
             if((old.kind!=="directory" && old.kind!=="dir") || children.has(path))continue;
             for(const cached of [...tree.paths.keys()])
-              if(cached===path || cached.startsWith(path+"/"))tree.paths.delete(cached);
+              if(cached===path || cached.startsWith(path+"/")){tree.paths.delete(cached);structureChanged=true;}
           }
-          tree.paths.set(entered,clone(value));tree.current=entered;
+          if(structureChanged||!tree.native)tree.paths.set(entered,clone(value));
+          tree.current=entered;
           // A directory explicitly opened by the operator must remain visible
           // in the retained hierarchy even after a previous local collapse.
           for(let path=entered;path;path=path.includes("/")?path.slice(0,path.lastIndexOf("/")):"")
-            tree.collapsed.delete(path);
+            if(tree.collapsed.delete(path))structureChanged=true;
+          if(tree.native&&structureChanged)tree.structureVersion++;
           enteredDirectory=entered;
         }
         if(enteredDirectory!==null)for(const item of directoryForms){
@@ -2001,8 +2024,21 @@
             if(session.activePath!==args.review.path || typeof args.text!=="string")continue;
             session.loadedValue=args.text;session.dirty=false;session.conflict=false;
             session.tabs.set(session.activePath,{loadedValue:args.text,draft:args.text,dirty:false,editable:true,conflict:false});
+            editorWorkspace?.writeDraft?.(session.activePath,session.tabs.get(session.activePath));
             state.set(ref(node.contentState),args.text);state.set(ref(node.draft),args.text);
             session.status.textContent="Reviewed change applied: "+session.activePath;
+          }
+        }
+        if(fileWorkspace){
+          if(id==='intent:browse'||id==='intent:enter-directory'){fileDirectory=enteredDirectory??'';fileSearch='';}
+          if(id==='intent:search')fileSearch=args.query;
+          if(['intent:browse','intent:enter-directory','intent:search'].includes(id)){
+            filePreview='';state.set('state:selected-entry','');state.delete('state:preview');if(fileSearchControl)fileSearchControl.value=fileSearch;
+          }
+          if(id==='intent:preview-entry')filePreview=args.relativePath;
+          if(['intent:browse','intent:enter-directory','intent:search','intent:preview-entry'].includes(id)){
+            if(!fileRestoring)root.querySelector('[data-mcel-file-address-error]')?.remove();
+            commitFileAddress();
           }
         }
         notify(shadowRevision);
@@ -2036,7 +2072,8 @@
           const roots=read(navigation.rootsState);
           if(!Array.isArray(roots))continue;
           const previous=read(navigation.rootState);
-          const current=roots.find(item=>String(item?.[navigation.key])===String(previous))||roots[0];
+          const requested=fileRestoring&&fileRestore?fileRestore.get("root"):null;
+          const current=requested!==null?roots.find(item=>String(item?.[navigation.key])===requested):roots.find(item=>String(item?.[navigation.key])===String(previous))||roots[0];
           if(current){
             // Even if the root ID is unchanged, its earlier directory and
             // preview evidence is stale after a fresh discovery. Force the
@@ -2069,6 +2106,7 @@
             for(const nav of directoryForms){
               nav.input.value="";nav.current="";nav.up.disabled=true;nav.path.textContent="/";
             }
+            if(fileWorkspace&&!fileRestoring){fileDirectory='';fileSearch='';filePreview='';fileAddress?.commit('/applications/file-explorer');}
             notify(shadowRevision);
           }
         }
@@ -2097,6 +2135,14 @@
           }
         }
         const reason = String(ex?.message || ex).replace(/^MCEL_OPERATIONAL_REFUSED:/,"");
+        if(fileWorkspace&&!fileRestoring&&['intent:browse','intent:enter-directory','intent:search','intent:preview-entry'].includes(id)){
+          // A successful root selection followed by a refused listing is an
+          // unavailable root workspace, not the previous root's listing.
+          if(id==='intent:browse'&&!Array.isArray(read('state:entries'))&&read('state:selected-root')){
+            fileDirectory='';fileSearch='';filePreview='';if(fileSearchControl)fileSearchControl.value='';commitFileAddress();
+          }
+          fileAddressError('Navigation refused: '+reason);
+        }
         return receipt(intent, attempted ? "failed" : "refused-before-attempt", reason);
       } finally {
         // Unaccepted read candidates must release resources even on supersession,
@@ -2111,6 +2157,9 @@
         // unlock the original invocation or erase its pending color state.
         if(ownsConsequential)pendingConsequential.delete(id);
         if(colorOperationToken!==null && colorOperations.get(id)===colorOperationToken)colorOperations.delete(id);
+        if(!disposed&&nativeListing?.pendingListing===colorOperationToken){
+          nativeListing.pendingListing=null;updateNativeTreeStatus(nativeListing);
+        }
         if(!disposed)shadowDOMSource('operation-finalize',refreshColor,shadowRevision);
         try {global.MCELReactivityShadowOracle?.finishOperation?.(root,shadowRevision);}catch (_) {}
       }
@@ -2925,7 +2974,7 @@
         const discard=elt("button",{type:"button","data-mcel-document-discard":"","data-mcel-generated-action":"document-discard"},"Discard draft");
         const close=elt("button",{type:"button","data-mcel-document-close":"","data-mcel-generated-action":"document-close"},"Close file");
         const tabBar=elt("div",{"data-mcel-document-tabs":"","role":"tablist","aria-label":"Open documents"});
-        const surface=elt("div",{"data-mcel-document-surface":"","aria-label":"Monaco source editor"});
+        const surface=elt("div",{"data-mcel-document-surface":"","data-mcel-unchromable":"true","aria-label":"Monaco source editor"});
         const status=elt("p",{"role":"status","data-mcel-document-dirty":"false"},"No document opened");
         bar.append(label);
         if(n.saveIntent)bar.append(save,discard);bar.append(close);
@@ -2939,6 +2988,7 @@
           if(tab.dirty && typeof global.confirm==="function" &&
               !global.confirm("Discard unsaved changes and close "+path+"?"))return;
           const closingActive=session.activePath===path;
+          if(tab.dirty&&editorWorkspace?.writeDraft?.(path,null)===false)return;
           session.tabs.delete(path);
           // Every tab closure revokes its underlying document authority, even
           // when a different document owns the visible Monaco surface.
@@ -2953,9 +3003,9 @@
             state.set(ref(n.path),"");
             session.status.textContent="Document closed";
             const next=[...session.tabs.keys()].at(-1);
-            if(next){state.set(ref(n.path),next);void execute(ref(n.loadIntent));}
+            if(next){state.set(ref(n.path),next);void execute(ref(n.loadIntent)).then(()=>editorWorkspace?.changed?.(documentWorkspaceState()));}
           }
-          notify();
+          notify();if(!closingActive||!session.tabs.size)editorWorkspace?.changed?.(documentWorkspaceState());
         }
         close.addEventListener("click",()=>closeDocument(session.activePath));
         session.closeDocument=closeDocument;
@@ -2972,6 +3022,7 @@
         });
         discard.addEventListener("click",()=>{
           if(!session.activePath || session.savePending)return;
+          if(editorWorkspace?.writeDraft?.(session.activePath,null)===false)return;
           if(session.conflict){
             // Discard must not silently turn an old baseline into a writable
             // draft after another writer changed the underlying file.
@@ -3207,6 +3258,7 @@
           }
           form.append(pad);
         }
+        if(fileWorkspace&&intent?.id==='intent:search')fileSearchControl=controls.query;
         if(workspaceTask&&intent&&['intent:refresh','intent:refresh-all','intent:refresh-connections','intent:refresh-hardware'].includes(intent.id))workspaceForms.set(intent.id,{controls,defaults:n.defaults||{}});
         form.addEventListener("submit",e=>{
           e.preventDefault();
@@ -3244,8 +3296,9 @@
           // When the author declares a navigation landmark, its individual
           // semantic destinations are the control. Keep the selector as a
           // private event/state adapter instead of displaying duplicate UI.
+          const addressable=addressableView?.intent===intent;
           const navigationSwitcher=expert && region?.purpose==="navigation" &&
-            params[0].schema.enum.length<=6;
+            (addressable || params[0].schema.enum.length<=6);
           if(navigationSwitcher){
             // Keep the canonical source control mounted as a hidden state
             // adapter. Color Law must bind the intent's operation status here,
@@ -3254,8 +3307,7 @@
             item.wrap.hidden=true;
             holder.append(item.wrap);
           } else holder.append(item.wrap);
-          if (expert && params[0].schema.enum.length <= 6) {
-            const addressable=addressableView?.intent===intent;
+          if (expert && (addressable || params[0].schema.enum.length <= 6)) {
             const bar=elt("div",{"role":"group","aria-label":"Application "+fmt(ref(intent.viewTransition.target))+"s","data-mcel-mode-tabs":""});
             // Group semantics belong to the container; item semantics belong
             // to the individual switchers. Pointer interaction is not inherited.
@@ -3432,6 +3484,9 @@
         `${n.x}: ${x0.toPrecision(4)} to ${x1.toPrecision(4)} · ${n.y}: ${y0.toPrecision(4)} to ${y1.toPrecision(4)} · ${samples.length} points`));
     }
     function updateDocumentTabs(n,session){
+      const signature=JSON.stringify([session.activePath,!!session.savePending,[...session.tabs].map(([path,tab])=>[path,!!tab.dirty,!!tab.conflict])]);
+      if(session.tabRenderSignature===signature)return;
+      session.tabRenderSignature=signature;
       session.tabBar.replaceChildren();
       for(const [path,tab] of session.tabs){
         const item=elt("span",{"data-mcel-open-tab":path});
@@ -3487,6 +3542,8 @@
       session.status.textContent="Opening Monaco: "+openingPath;
       traceOperation("editor.monaco.mount","dispatch","");
       adapter.mount({host:session.surface,path:openingPath,value:session.tabs.get(openingPath)?.draft ?? session.loadedValue,readOnly:!session.editable || pendingAider,
+        scope:editorWorkspace?.repository?.scope,initialView:editorWorkspace?.readView?.(openingPath),
+        onView:editorWorkspace?view=>editorWorkspace.writeView?.(openingPath,view):undefined,
         onReceipt:receipt=>{
           if(receipt?.effect==="editor.monaco.load")
             traceOperation("editor.monaco.load","settled",receipt.externalOutcome||"unknown");
@@ -3498,7 +3555,7 @@
                .includes(port.documentWriteStatus?.(openingPath))))return;
           state.set(ref(n.draft),content);session.dirty=content!==session.loadedValue;
           const tab=session.tabs.get(openingPath);
-          if(tab){tab.draft=content;tab.dirty=session.dirty;}
+          if(tab){tab.draft=content;tab.dirty=session.dirty;editorWorkspace?.writeDraft?.(openingPath,tab);}
           session.status.textContent=session.dirty?"Unsaved changes":"No unsaved changes";
           updateDocumentTabs(n,session);
           session.status.dataset.mcelDocumentDirty=String(session.dirty);
@@ -3547,6 +3604,23 @@
         }));
       return region ? regionHosts.get(region) : null;
     }
+    function persistEditorFolders(tree){
+      if(!editorWorkspace||!tree.native||disposed)return;
+      const visible=path=>{for(let p=path;p;p=p.includes('/')?p.slice(0,p.lastIndexOf('/')):'')if(tree.collapsed.has(p))return false;return true;};
+      editorWorkspace.folders?.([...tree.paths.keys()].filter(p=>p&&visible(p)).slice(0,256));
+    }
+    function updateNativeTreeStatus(tree){
+      const admitted=editorWorkspace?.repositorySelected!==false&&editorWorkspace?.sessionReady?.()!==false;
+      const message=!admitted?"Select a repository to list project files.":tree.pendingListing||tree.refreshing?"Loading project files…":tree.listingError?"Directory unavailable: "+tree.listingError:!tree.paths.has("")?"Project files have not been loaded.":"";
+      if(tree.status.textContent!==message)tree.status.textContent=message;
+    }
+    function updateNativeTreeSelection(tree,selected){
+      if(tree.renderedSelection===selected)return;
+      const previous=tree.renderedRows?.get(tree.renderedSelection),next=tree.renderedRows?.get(selected);
+      if(previous)previous.setAttribute("aria-selected","false");
+      if(next)next.setAttribute("aria-selected","true");
+      tree.renderedSelection=selected;
+    }
     function updateFolderTree(n,holder,tree){
       const navigationHost=directoryNavigationHost(n);
       const previousTree=navigationHost?.querySelector("[data-mcel-folder-tree]") ||
@@ -3566,7 +3640,7 @@
       const native=tree.native===true;
       const explorer=native || (Array.isArray(n.fields) && n.fields.includes("bytes") && n.fields.includes("pathDisplay"));
       const selected=native && select ? read(ref(select.collectionSelection.target)) : tree.current;
-      const visited=new Set();
+      const visited=new Set(),renderedRows=new Map();
       function selectObservedFile(item,parent){
         if(!select || !parameter)return;
         const id=String(item[n.key]);
@@ -3606,11 +3680,13 @@
           const loaded=tree.paths.has(id),expanded=loaded&&!tree.collapsed.has(id);
           const row=elt("div",{"data-mcel-tree-depth":depth,role:"treeitem",
             "aria-level":depth+1,"aria-selected":String(id===selected)});
+          if(native)renderedRows.set(id,row);
           if(directory)row.setAttribute("aria-expanded",String(expanded));
           const toggleFolder=()=>{
-            if(!loaded){void execute(tree.intent.id,{[tree.pathParameter]:id});return;}
+            if(!loaded){void execute(tree.intent.id,{[tree.pathParameter]:id}).then(r=>{if(r.disposition==='completed')persistEditorFolders(tree);});return;}
             if(expanded)tree.collapsed.add(id);else tree.collapsed.delete(id);
-            updateFolderTree(n,holder,tree);
+            if(native)tree.structureVersion++;
+            updateFolderTree(n,holder,tree);persistEditorFolders(tree);
           };
           if(explorer){
             if(directory){
@@ -3690,6 +3766,7 @@
         }
       });
       if(native){
+        tree.renderedVersion=tree.structureVersion;tree.renderedRows=renderedRows;tree.renderedSelection=selected;
         if(!layer.querySelector('[role="treeitem"]'))layer.append(elt("p",{role:"status"},"This directory is empty."));
         holder.replaceChildren(layer);
         layer.scrollTop=previousScroll;
@@ -3713,6 +3790,10 @@
       const heading=elt("div",{"data-mcel-directory-head":""});
       heading.append(elt("h3",{},tree.searchResults?"Search results":"Current directory"),
         elt("span",{"data-mcel-directory-path":""},tree.current?"/"+tree.current:"/"));
+      if(fileWorkspace&&c.intents.has('intent:open-repository')&&tree.rootState&&read(tree.rootState)&&tree.paths.has(tree.current)){
+        const openRepo=elt('button',{type:'button','data-mcel-open-repository':''},'Open folder in Code Editor');
+        openRepo.addEventListener('click',()=>void execute('intent:open-repository',{directory:tree.current}));heading.append(openRepo);
+      }
       contentPane.append(heading);
       const columns=elt("div",{"data-mcel-directory-columns":"",role:"presentation"});
       columns.append(elt("span",{},"Name"),elt("span",{},"Type"),elt("span",{},"Size"));
@@ -4181,11 +4262,13 @@
       if(c.generated || n.rowLayout){updateGeneratedCollection(n,holder,list);return;}
       const tree=folderTrees.get(n);
       if(tree?.native){
-        const last=[...receipts].reverse().find(r=>r.intentId===tree.rootListingIntent || r.intentId===tree.intent.id);
-        const failed=last && ["failed","refused-before-attempt"].includes(last.disposition);
-        if(!tree.refreshing)tree.status.textContent=failed?"Directory unavailable: "+(last.reason||last.disposition):"";
-        if(Array.isArray(list) && tree.paths.size){updateFolderTree(n,holder,tree);return;}
-        holder.replaceChildren(elt("p",{role:"status"},failed?"Refresh to retry.":"Loading project files…"));
+        updateNativeTreeStatus(tree);
+        const select=n.selectionIntent&&c.intents.get(ref(n.selectionIntent));
+        const selected=select?read(ref(select.collectionSelection.target)):"";
+        if(tree.paths.has("")){
+          if(tree.renderedVersion!==tree.structureVersion||!holder.querySelector("[data-mcel-folder-tree]"))updateFolderTree(n,holder,tree);
+          else updateNativeTreeSelection(tree,selected);
+        }else if(holder.childNodes.length)holder.replaceChildren();
         return;
       }
       holder.replaceChildren();
@@ -4239,6 +4322,16 @@
       }
     }
     const allowedTags=new Set(["main","section","nav","aside","header","footer","article","output","div","details"]);
+    // Every native region uses the shared causal planner before DOM creation.
+    // Compatibility surfaces enter through the generic attachment boundary.
+    const operationalLayout=global.McelSemanticLayoutInference;
+    const nativeOperational=operationalLayout?.planNativeOperationalPresentation(c.regions,c.nodes,c.intents);
+    const orderedOperationalMembers=new Map((nativeOperational?.plan||[]).map(group=>[group.id,group.order]));
+    function operationalMembers(region){
+      const original=region.members||[];
+      const order=orderedOperationalMembers.get(region.id);
+      return order?order.map(id=>original.find(member=>ref(member)===id)):original;
+    }
     function renderRegion(id) {
       const r=c.regions.get(id);
       region=r;
@@ -4368,7 +4461,7 @@
         }
       }
       let actionFlow=null;
-      for (const m of r.members || []) {
+      for (const m of operationalMembers(r)) {
         const node=c.nodes.get(ref(m));
         // A derived inspector field retains its own semantic caption; no
         // application-specific labels or hardcoded data fields are needed.
@@ -4560,6 +4653,9 @@
     // Prove the relationship from the authored navigation region, selection
     // target, document editor and read capabilities; do not infer from app ID.
     const nativeTrees=[];
+    // The authored fallback form is projected as the current-directory action
+    // in the native File Explorer; do not render two competing controls.
+    if(fileWorkspace){const form=tree.querySelector?.('form[data-intent="intent:open-repository"]');if(form)form.hidden=true;}
     if(expert && workspacePlan?.documentWorkbench){
       const navigationIds=workspacePlan.documentWorkbench.navigation;
       for(const [node,directory] of folderTrees){
@@ -4594,17 +4690,22 @@
         regionHost.insertBefore(header,collectionNode);
         regionHost.insertBefore(status,collectionNode);
         regionHost.setAttribute("data-mcel-native-file-tree","");
-        directory.native=true;directory.status=status;
+        // The native tree owns its flat row, selection and disclosure presentation.
+        // Chrome may style the containing region and toolbar, not the dynamic rows.
+        host.setAttribute("data-mcel-unchromable","true");
+        directory.native=true;directory.status=status;directory.structureVersion=0;directory.renderedVersion=-1;
+        directory.pendingListing=null;directory.listingError="";
         const visibleBranch=path=>{
           for(let parent=path;parent;parent=parent.includes("/")?parent.slice(0,parent.lastIndexOf("/")):""){
             if(directory.collapsed.has(parent))return false;
           }
           return true;
         };
+        if(editorWorkspace?.repositorySelected===false)refreshButton.disabled=collapse.disabled=true;
         directory.refresh=async()=>{
-          if(disposed || directory.refreshing)return;
+          if(disposed || directory.refreshing || editorWorkspace?.repositorySelected===false || editorWorkspace?.sessionReady?.()===false)return;
           directory.refreshing=true;refreshButton.disabled=true;collapse.disabled=true;
-          status.textContent="Loading…";
+          updateNativeTreeStatus(directory);
           try{
             const paths=[...directory.paths.keys()].filter(path=>path && visibleBranch(path))
               .sort((a,b)=>a.split("/").length-b.split("/").length);
@@ -4615,14 +4716,14 @@
               const result=await execute(directory.intent.id,{[directory.pathParameter]:path});
               if(result.disposition!=="completed")throw Error(result.reason||result.disposition);
             }
-            status.textContent="";
-          }catch(error){status.textContent="Directory unavailable: "+String(error.message||error);}
-          finally{directory.refreshing=false;refreshButton.disabled=false;collapse.disabled=false;}
+            directory.listingError="";
+          }catch(error){directory.listingError=String(error.message||error);}
+          finally{directory.refreshing=false;refreshButton.disabled=false;collapse.disabled=false;updateNativeTreeStatus(directory);}
         };
         refreshButton.addEventListener("click",()=>void directory.refresh());
         collapse.addEventListener("click",()=>{
-          for(const path of directory.paths.keys())if(path)directory.collapsed.add(path);
-          updateFolderTree(node,host,directory);
+          let changed=false;for(const path of directory.paths.keys())if(path&&!directory.collapsed.has(path)){directory.collapsed.add(path);changed=true;}
+          if(changed){directory.structureVersion++;updateFolderTree(node,host,directory);persistEditorFolders(directory);}
         });
         nativeTrees.push(directory);
       }
@@ -4760,6 +4861,7 @@
     const priorChildren=[...root.childNodes];
     root.replaceChildren(tree);
     try {
+      operationalLayout?.mountOperationalPresentation(root);
       for(const {host,node:n} of pendingDocumentSurfaceMounts){
         const contentId=ref(n.contentState), modeId=ref(n.modeState);
         const element=global.McelElementRegistry.mountElement(n.elementId,host,{
@@ -4794,8 +4896,8 @@
       }
       for(const {host,node,dock} of pendingTerminalMounts){
         const nav=terminalNavigationHosts.get(node.id);
-        if(nav){terminalHosts.set(node,global.McelTerminalSessions.mount(nav,host,{port:options.terminalPort,onPresentationChange:refreshColor}));continue;}
-        const mountTerminal=()=>{if(disposed||terminalHosts.has(node))return;if(options.terminalPort?.list && options.terminalPort?.create){const localNav=elt("div",{"data-mcel-terminal-navigation":node.id});const workspace=elt("div",{"data-mcel-terminal-dock-workspace":""});host.append(localNav,workspace);if(dock)composeEmbeddedNavigation(host,localNav,workspace);terminalHosts.set(node,global.McelTerminalSessions.mount(localNav,workspace,{port:options.terminalPort,onPresentationChange:refreshColor}));return;}const element=global.McelElementRegistry.mountElement(node.elementId,host,{label:node.label||"Terminal",port:options.terminalPort,historyKey:ir.application.appId+"-"+node.sourceName});terminalHosts.set(node,{getActive:()=>element,destroy:element.destroy});};
+        if(nav){terminalHosts.set(node,global.McelTerminalSessions.mount(nav,host,{port:options.terminalPort,onPresentationChange:refreshColor,workspaceAddress:options.terminalWorkspaceAddress===true}));continue;}
+        const mountTerminal=()=>{if(disposed||editorWorkspace?.repositorySelected===false||terminalHosts.has(node))return;if(options.terminalPort?.list && options.terminalPort?.create){const localNav=elt("div",{"data-mcel-terminal-navigation":node.id});const workspace=elt("div",{"data-mcel-terminal-dock-workspace":""});host.append(localNav,workspace);if(dock)composeEmbeddedNavigation(host,localNav,workspace);terminalHosts.set(node,global.McelTerminalSessions.mount(localNav,workspace,{port:options.terminalPort,onPresentationChange:refreshColor,embeddedAddress:editorWorkspace?.terminalAddress?.()}));return;}const element=global.McelElementRegistry.mountElement(node.elementId,host,{label:node.label||"Terminal",port:options.terminalPort,historyKey:ir.application.appId+"-"+node.sourceName});terminalHosts.set(node,{getActive:()=>element,destroy:element.destroy});};
         if(dock){dock.addEventListener("toggle",()=>{if(dock.open){mountTerminal();terminalHosts.get(node)?.getActive()?.fit();}});if(dock.open)mountTerminal();}else mountTerminal();
       }
     }catch(error){
@@ -4928,9 +5030,75 @@
     // The incumbent automatically discovers and lists its preferred root.
     // Equivalent read-only startup is safe only with one unambiguous,
     // source-declared navigation chain; all requests pass the same port gates.
-    if(navigationRoots.length===1)void execute(navigationRoots[0].loader.id);
-    for(const directory of nativeTrees)void directory.refresh();
+    if(fileWorkspace){
+      fileAddress=workspaceNav.bindWorkspaceAddress('file-explorer');navigationReleases.push(()=>fileAddress.release());
+      try{const u=new URL(global.location.href);if(u.pathname==='/applications/file-explorer'){u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');if(u.search){workspaceNav.workspaceAddress('file-explorer',u.pathname+u.search);fileRestore=u.searchParams;}}}catch(_){fileInvalid=true;}
+      if(fileInvalid){fileAddressError('Invalid File Explorer workspace address');}
+      else if(navigationRoots.length===1){
+        const chain=navigationRoots[0];fileRestoring=true;root.inert=true;
+        (async()=>{try{
+          const inventory=await execute(chain.loader.id);if(inventory.disposition!=='completed')throw Error('Root inventory unavailable');
+          if(fileRestore){const wanted=fileRestore.get('root');if(read(chain.rootState)!==wanted||!Array.isArray(read(chain.entriesState)))throw Error('Addressed root unavailable: '+wanted);
+            const directory=fileRestore.get('directory')||'';let path='';for(const part of directory.split('/').filter(Boolean)){path+=(path?'/':'')+part;const r=await execute('intent:enter-directory',{relativePath:path});if(r.disposition!=='completed')throw Error('Addressed directory unavailable: '+directory);}
+            if(fileRestore.has('search')){const r=await execute('intent:search',{query:fileRestore.get('search')});if(r.disposition!=='completed')throw Error('Addressed search unavailable');}
+            if(fileRestore.has('preview')){const selected=await execute('intent:choose-entry',{key:fileRestore.get('preview')});if(selected.disposition!=='selected')throw Error('Addressed preview unavailable');const r=await execute('intent:preview-entry');if(r.disposition!=='completed')throw Error('Addressed preview unavailable');}
+          }
+          fileRestoring=false;if(!disposed)commitFileAddress('replace');
+        }catch(e){if(!disposed){state.delete(chain.entriesState);for(const tree of folderTrees.values()){tree.paths.clear();tree.current='';tree.searchResults=false;}state.set(chain.rootState,'');state.set('state:selected-entry','');notify();fileAddressError(String(e.message||e));}}finally{fileRestoring=false;if(!disposed)root.inert=false;}})();
+      }
+    }else if(navigationRoots.length===1)void execute(navigationRoots[0].loader.id);
+    if(!editorWorkspace)for(const directory of nativeTrees)void directory.refresh();
+    function documentWorkspaceState(){
+      const session=[...documentHosts.values()][0];
+      return {openFiles:session?[...session.tabs.keys()]:[],activeFile:session?.activePath||"",
+        dirty:!!session&&[...session.tabs.values()].some(tab=>tab.dirty||tab.conflict),
+        busy:pendingConsequential.size>0||!!session?.savePending||!!port.isEditorBusy?.()||
+          [...terminalHosts.values()].some(t=>t.getSessions?.().some(s=>s.busy))};
+    }
+    async function restoreEditorFile(path){
+      assert(editorWorkspace&&!disposed,"editor-workspace-unavailable");
+      const session=[...documentHosts.values()][0];
+      if(session?.activePath===path&&session.tabs.has(path))return true;
+      const tree=nativeTrees[0];if(!tree)return false;
+      if(!tree.paths.has('')){const listing=await execute('intent:list-files',{},'workspace-restore');if(listing.disposition!=='completed')return false;}
+      let parent='';for(const part of path.split('/').slice(0,-1)){
+        parent+=(parent?'/':'')+part;
+        if(!tree.paths.has(parent)){const r=await execute('intent:browse-directory',{path:parent},'workspace-restore');if(r.disposition!=='completed')return false;}
+      }
+      // The port still requires current exact-parent evidence. Re-observe only
+      // that parent if it is not the active listing, not every ancestor.
+      if(tree.current!==parent){const r=parent?await execute('intent:browse-directory',{path:parent},'workspace-restore'):await execute('intent:list-files',{},'workspace-restore');if(r.disposition!=='completed')return false;}
+      const chosen=await execute('intent:select-file',{key:path},'workspace-restore');if(chosen.disposition!=='selected')return false;
+      const opened=await execute('intent:open-source',{},'workspace-restore');return opened.disposition==='completed'&&documentWorkspaceState().activeFile===path;
+    }
     return Object.freeze({execute,
+      operationalPresentationReport:()=>nativeOperational?clone(nativeOperational):null,
+      attachPresentationSurface(host,surface){
+        assert(!disposed && root.contains(host) && surface?.nodeType===1 &&
+          surface.ownerDocument===root.ownerDocument && !root.contains(surface),"invalid-presentation-attachment");
+        assert(operationalLayout?.mountOperationalPresentation,"operational-layout-engine-missing");
+        const parent=surface.parentNode,next=surface.nextSibling;
+        host.append(surface);
+        try{return operationalLayout.mountOperationalPresentation(root);}
+        catch(error){if(parent)parent.insertBefore(surface,next);else surface.remove();throw error;}
+      },
+      ...(editorWorkspace?{documentWorkspaceState,restoreEditorFile,
+        editorDraftsConserved(){const session=[...documentHosts.values()][0];return !!session&&[...session.tabs].every(([path,tab])=>!tab.dirty&&!tab.conflict||editorWorkspace.draftConserved?.(path,tab)===true);},
+        async restoreEditorFolders(paths){
+          const tree=nativeTrees[0];if(!tree||disposed)return false;
+          const requested=new Set();for(const path of paths){let p='';for(const part of path.split('/')){p+=(p?'/':'')+part;requested.add(p);}}
+          // Never enumerate remembered folders. Only apply the saved visibility
+          // preference to branches already observed for explicitly restored files.
+          let changed=false;
+          for(const path of tree.paths.keys())if(path){
+            if(requested.has(path)){if(tree.collapsed.delete(path))changed=true;}
+            else if(!tree.collapsed.has(path)){tree.collapsed.add(path);changed=true;}
+          }
+          if(changed){tree.structureVersion++;notify();}return true;
+        },
+        orderEditorTabs(paths){const [n,session]=[...documentHosts.entries()][0];if(!session)return;const order=[...new Set([...paths,...session.tabs.keys()])];session.tabs=new Map(order.filter(p=>session.tabs.has(p)).map(p=>[p,session.tabs.get(p)]));updateDocumentTabs(n,session);},
+        clearEditorActive(){const [n,session]=[...documentHosts.entries()][0];if(!session)return;assert(!session.savePending,"editor-active-save-pending");global.MainComputerMonacoAdapter?.dispose?.("workspace-no-active-file");session.activePath="";session.mountedPath="";session.loadedValue="";session.dirty=false;session.editable=false;session.conflict=false;session.surface.replaceChildren();state.set(ref(n.draft),"");state.set(ref(n.contentState),"");state.set(ref(n.path),"");notify();}
+      }:{}),
       getTerminalSurface:nodeId=>{const element=disposed?null:terminalHosts.get(c.nodes.get(nodeId))?.getActive();return element?Object.freeze({getState:element.getState,stageCommand:element.stageCommand,focus:element.focus,subscribe:element.subscribe}):null;},
       getTerminalSessions:nodeId=>disposed?null:terminalHosts.get(c.nodes.get(nodeId))?.getSessions?.()||null,
       getDocumentSurface:nodeId=>disposed?null:richDocumentHosts.get(c.nodes.get(nodeId))?.api||null,

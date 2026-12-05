@@ -110,15 +110,22 @@ def test_busy_child_refuses_switch_even_with_consent(browser):
 def test_refused_history_requests_recovery_without_writing_history(browser):
     p,f=open_host(browser)
     try:
-        open_workbook(f,'Probe.xlsx');open_chat(f)
-        # about:srcdoc fixtures have no portable Navigation API entry keys.
-        # Exercise the actual shell refusal handler with a deterministic adapter;
-        # real browser traversal has its own HTTP witness.
-        result=p.evaluate('''async()=>{let key='retained-entry';const traversals=[];const shell=__mcelApplicationsShell;
+        # Install the entry-key adapter before the actual workbook address
+        # commit. Reselecting the active app intentionally writes no history.
+        p.evaluate('''()=>{let key='before-workbook';const traversals=[];
+          const push=history.pushState.bind(history);
+          history.pushState=(s,t,url)=>{push(s,t,url);key='retained-entry';};
           Object.defineProperty(window,'navigation',{configurable:true,value:{get currentEntry(){return {key}},traverseTo(k){traversals.push(k);key=k;window.dispatchEvent(new PopStateEvent('popstate'));return {finished:Promise.resolve()};}}});
-          shell.select('onlyoffice',true);const before=commits.length;key='attempted-entry';
-          window.dispatchEvent(new PopStateEvent('popstate'));await Promise.resolve();
-          return {traversals,active:shell.getActive(),historyUnchanged:commits.length===before,key};}''')
+          window.historyWitness={traversals,attempt(){key='attempted-entry';window.dispatchEvent(new PopStateEvent('popstate'));}};}''')
+        open_workbook(f,'Probe.xlsx');open_chat(f)
+        assert p.evaluate("commits.at(-1)")=='/applications/onlyoffice?workbook=Probe.xlsx'
+        # About:srcdoc transport has no portable entry keys. Exercise the
+        # actual refusal handler; real traversal has its own HTTP witness.
+        result=p.evaluate('''async()=>{const shell=__mcelApplicationsShell;
+          const before=commits.length,frame=document.querySelector('#mcel-shell-frame');
+          if(!shell.select('onlyoffice',true)||commits.length!==before||frame!==document.querySelector('#mcel-shell-frame'))throw Error('active launcher must conserve workspace');
+          historyWitness.attempt();await Promise.resolve();
+          return {traversals:historyWitness.traversals,active:shell.getActive(),historyUnchanged:commits.length===before,key:navigation.currentEntry.key};}''')
         assert result=={'traversals':['retained-entry'],'active':'onlyoffice','historyUnchanged':True,'key':'retained-entry'}
         assert f.evaluate('()=>__mcelWorkbench.navigationReport().child.live')
     finally:p.close()

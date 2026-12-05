@@ -31,8 +31,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 # The incumbent mc.test origin remains unchanged until candidate activation.
 HARDENED = os.environ.get('MAIN_COMPUTER_HARDENED_CANDIDATE') == '1'
 PRIMARY_OWNER = os.environ.get('MAIN_COMPUTER_PRIMARY_OWNER', 'dev').strip().lower()
-if HARDENED and PRIMARY_OWNER not in {'dev', 'unleashed'}:
-    raise RuntimeError('HARDENED_PRIMARY_OWNER_MUST_BE_DEV_OR_UNLEASHED')
+if HARDENED and PRIMARY_OWNER not in {'dev', 'unleashed', 'debug', 'safe'}:
+    raise RuntimeError('HARDENED_GATEWAY_OWNER_INVALID')
 HOST = (PRIMARY_OWNER + '.main-computer.localhost') if HARDENED else 'mc.test'
 
 DEFAULT_PORT = 8875
@@ -128,7 +128,8 @@ def state_directory() -> Path:
     """Production state must be owned by the Windows account running MC."""
     if os.name != 'nt' or not os.getenv('LOCALAPPDATA'):
         raise RuntimeError('Windows LOCALAPPDATA is required; tests pass an explicit temporary state directory')
-    return Path(os.environ['LOCALAPPDATA']) / 'MainComputer' / 'AuthBootstrap'
+    from main_computer.gateway_domains import base_state, runtime_state
+    return runtime_state(base_state())
 
 
 def proof_file_path(root: Path, *, profile_root: Path | None = None) -> Path:
@@ -141,7 +142,8 @@ def proof_file_path(root: Path, *, profile_root: Path | None = None) -> Path:
     if profile_root is not None:
         return Path(profile_root) / PROOF_NAME
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
-        if root.resolve(strict=False) == state_directory().resolve(strict=False):
+        from main_computer.gateway_domains import base_state
+        if root.resolve(strict=False) == base_state().resolve(strict=False):
             home = Path.home()
             if not home.is_dir():
                 raise RuntimeError('MC_WINDOWS_PROFILE_DIRECTORY_NOT_FOUND')
@@ -910,6 +912,10 @@ def generate_tls_certificate(root: Path, hostname: str = HOST) -> tuple[Path, Pa
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
     root = _private_folder(root)
+    from main_computer.gateway_domains import domain
+    from main_computer.auth_hostnames import HOSTS
+    names = (set((HOST, domain(PRIMARY_OWNER).docs_host)) if PRIMARY_OWNER in ('debug', 'safe')
+             else set(HOSTS.values())) if HARDENED else {hostname}
     certfile, keyfile = (root / 'tls-cert-localhost.pem', root / 'tls-key-localhost.pem') if HARDENED else (root / 'tls-cert.pem', root / 'tls-key.pem')
     if certfile.exists() and keyfile.exists():
         _protect(keyfile, directory=False)
@@ -917,7 +923,7 @@ def generate_tls_certificate(root: Path, hostname: str = HOST) -> tuple[Path, Pa
         if HARDENED:
             from main_computer.auth_hostnames import HOSTS
             observed = set(existing.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName))
-            if observed != set(HOSTS.values()):
+            if observed != names:
                 raise RuntimeError('HARDENED_TLS_SAN_MISMATCH_REFUSE_STALE_CERT')
         der = existing.public_bytes(serialization.Encoding.DER)
         return certfile, keyfile, hashlib.sha1(der).hexdigest().upper()
@@ -930,7 +936,7 @@ def generate_tls_certificate(root: Path, hostname: str = HOST) -> tuple[Path, Pa
         .not_valid_before(datetime.now(timezone.utc) - timedelta(minutes=5))
         .not_valid_after(datetime.now(timezone.utc) + timedelta(days=730))
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(h) for h in (
-            __import__('main_computer.auth_hostnames', fromlist=['HOSTS']).HOSTS.values() if HARDENED else [hostname])]), critical=False)
+            sorted(names))]), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .sign(private, hashes.SHA256()))

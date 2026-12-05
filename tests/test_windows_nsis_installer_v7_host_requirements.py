@@ -134,7 +134,7 @@ def test_v7_nsis_calls_wrapper_without_skipping_requirements() -> None:
         'nsExec::ExecToLog '
         '\'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\\'
         'Install-MainComputer-from-Package.nsis-experimental-v7.ps1" '
-        '-RuntimeProfile test -Mode "$InstallModeArg" '
+        '-RuntimeProfile test -Mode "$InstallModeArg" -InstallAction "$InstallAction" '
         '-ContainerRuntime "$ContainerRuntimeArg" '
         '-InstallRoot "$ResolvedInstallRoot" -VerboseBootstrap\''
     )

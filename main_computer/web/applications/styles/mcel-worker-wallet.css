@@ -90,6 +90,9 @@
     .worker-inline-form button {
       min-width: max-content;
     }
+    .worker-bridge-card[data-mcel-operation-group] > [data-mcel-operation-role="prerequisite"] {
+      margin: 0;
+    }
     .worker-inline-status {
       color: var(--mcel-theme-muted, inherit);
       font-weight: 800;

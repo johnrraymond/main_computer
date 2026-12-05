@@ -1,0 +1,255 @@
+"""Experimental complete-body partitioner for the retained service IR.
+Only SOF functions with opaque String arguments are exported. Helpers are
+copied verbatim as needed; no Python execution or trap implementation.
+The mailbox is a separate-evaluator scheduler experiment, NOT a scheduler proof.
+"""
+from __future__ import annotations
+import hashlib, re
+from . import b03v_native_bakeoff as bake
+from .declaration_order import reorder_bend_declarations
+
+METHOD=re.compile(r'SOF\.f[0-9a-f]{20}\Z')
+
+def sha(s):return hashlib.sha256(s.encode() if isinstance(s,str) else s).hexdigest()
+
+def spec(n,b,i):
+    h=bake.header(b); ret=re.search(r' -> IO\((String|ServiceFlow)\):$',b.splitlines()[0])
+    if not h or not h[1] or not all(bake.PARAM.fullmatch(p) for p in h[1]) or not ret:
+        raise ValueError('unsupported boundary ABI: '+n)
+    return {'id':i,'symbol':n,'params':[bake.PARAM.fullmatch(p)[1] for p in h[1]],'arity':len(h[1]),'return':ret[1],'body_sha256':sha(b.strip())}
+
+def plan(source, *, max_decls=2400, forced=None):
+    prefix,blocks=bake.parse(source);g=bake.graph(blocks)
+    # "main" in Python string literals is not a reference to Bend entry.
+    for n,ds in g.items():
+        if 'main' in ds and not any(t[0]=='main' for t in bake.TOK.finditer(blocks[n])):ds.discard('main')
+    methods=sorted(n for n in blocks if METHOD.fullmatch(n)); specs={n:spec(n,blocks[n],i+2) for i,n in enumerate(methods)}
+    roots=set(methods); cut={n:set() if n in roots else ds for n,ds in g.items()}
+    base={n for n,b in blocks.items() if b.startswith('type ') or 'import "./' in b}
+    # Include all named runtime declarations in the entry component. Pure
+    # helpers may occur in multiple objects, but all SOF implementations are unique.
+    entry={n for n in blocks if not n.startswith(('SOG.','SOF.'))}|{'main'}|base
+    closures={n:bake.closure(cut,g[n]|{n}) for n in methods}
+    entry_keep=bake.closure(cut,entry)
+    all_kept=entry_keep.union(*closures.values())
+    # Preserve even currently unreachable original declarations. Their complete
+    # transitive closure is retained, not treated as a dead-code assumption.
+    entry_keep|=bake.closure(cut,set(blocks)-all_kept)
+    groups=[[]]; keeps=[entry_keep]
+    if forced is not None:
+        if not set(forced)<=roots:raise ValueError('unresolved forced boundary: '+str(set(forced)-roots))
+        for n in methods:
+            i=forced.get(n,0)
+            if i<0:raise ValueError('negative part')
+            while len(groups)<=i:groups.append([]);keeps.append(set(base))
+            groups[i].append(n);keeps[i].update(closures[n])
+    else:
+        # Largest first; pack by union closure, not raw count of methods.
+        for n in sorted(methods,key=lambda n:(-len(closures[n]),n)):
+            candidates=[(len(k|closures[n]),i) for i,k in enumerate(keeps) if i and len(k|closures[n])<=max_decls]
+            if candidates:i=min(candidates)[1]
+            else:i=len(groups);groups.append([]);keeps.append(set(base))
+            groups[i].append(n);keeps[i].update(closures[n])
+    if any(not x for x in groups[1:]):raise ValueError('empty worker partition')
+    owner={n:i for i,group in enumerate(groups) for n in group}
+    if set(owner)!=roots:raise ValueError('incomplete assignment')
+    for n,s in specs.items():s['owner']=owner[n]
+    parts=[]
+    for i,keep in enumerate(keeps):
+        local={n for n in keep if n not in roots or owner[n]==i}
+        imports=sorted((keep&roots)-set(groups[i]));local.update(groups[i])
+        if i and 'main' in local:raise ValueError('worker depends on main')
+        if any(g[n]-local-set(imports) for n in local):raise ValueError('open dependency closure')
+        parts.append({'id':i,'owned':sorted(groups[i]),'imports':imports,'bodies':sorted(local),'declarations':len(local)+len(imports),'async_sites':sorted(n for n in local if re.search(r'\b(?:IO\.spawn|SOAsync\.poll|Chan\.)',blocks[n]))})
+    if set().union(*(set(p['bodies']) for p in parts))!=set(blocks):raise ValueError('missing original body')
+    return prefix,blocks,specs,parts
+
+# Mailbox calls never suspend a whole evaluator. Tickets are independent of
+# dispatch target IDs; each evaluator runs an incoming request pump.
+COMMON='''
+def Link.next() -> IO(U32):
+  import "./b03v6_bridge.c"
+def Link.target(ticket: U32) -> IO(U32):
+  import "./b03v6_bridge.c"
+def Link.arg(ticket: U32,index: U32) -> IO(String):
+  import "./b03v6_bridge.c"
+def Link.reply(ticket: U32,value: String) -> IO(Unit):
+  import "./b03v6_bridge.c"
+def Link.ready(ticket: U32) -> IO(U32):
+  import "./b03v6_bridge.c"
+def Link.take(ticket: U32) -> IO(String):
+  import "./b03v6_bridge.c"
+def Link.stop() -> IO(Unit):
+  import "./b03v6_bridge.c"
+@unsafe def Link.await(+ticket: U32) -> IO(String):
+  do IO<String>:
+    ready : U32 <- Link.ready(ticket)
+    Link.await_choose(U32.is_eq(ready,1),ticket)
+@unsafe def Link.await_choose(ok: Bool,ticket: U32) -> IO(String):
+  match ok:
+    case True{}:
+      Link.take(ticket)
+    case False{}:
+      do IO<String>:
+        IO.sleep(1)
+        Link.await(ticket)
+@unsafe def Link.pump() -> IO(Unit):
+  do IO<Unit>:
+    +ticket : U32 <- Link.next()
+    Link.idle(U32.is_eq(ticket,0),ticket)
+@unsafe def Link.idle(idle: Bool,+ticket: U32) -> IO(Unit):
+  match idle:
+    case True{}:
+      do IO<Unit>:
+        IO.sleep(1)
+        Link.pump()
+    case False{}:
+      Link.stopping(U32.is_eq(ticket,1),ticket)
+@unsafe def Link.stopping(stop: Bool,ticket: U32) -> IO(Unit):
+  match stop:
+    case True{}:
+      IO.pure(Unit,Unit{})
+    case False{}:
+      do IO<Unit>:
+        IO.spawn(Unit,Link.serve(ticket))
+        IO.sleep(1)
+        Link.pump()
+def Link.serve(+ticket: U32) -> IO(Unit):
+  do IO<Unit>:
+    target : U32 <- Link.target(ticket)
+    Link.dispatch0(target,ticket)
+def Link.pack(flow: ServiceFlow) -> String:
+  match flow:
+    case SFNormal{}:
+      "n"
+    case SFReturn{value}:
+      "r" ++ value
+    case SFError{value}:
+      "e" ++ value
+    case SFBreak{}:
+      "b"
+    case SFContinue{}:
+      "c"
+def Link.unpack(payload: String) -> IO(ServiceFlow):
+  match payload:
+    case SCon{Chr{110},SNil{}}:
+      IO.pure(ServiceFlow,SFNormal{})
+    case SCon{Chr{114},rest}:
+      IO.pure(ServiceFlow,SFReturn{rest})
+    case SCon{Chr{101},rest}:
+      IO.pure(ServiceFlow,SFError{rest})
+    case SCon{Chr{98},SNil{}}:
+      IO.pure(ServiceFlow,SFBreak{})
+    case SCon{Chr{99},SNil{}}:
+      IO.pure(ServiceFlow,SFContinue{})
+    case _:
+      IO.die(ServiceFlow,1,"invalid flow reply")
+'''
+
+def wrapper(s):
+    i=s['id']; params=', '.join('+'+a+': String' for a in s['params']); args=','.join(s['params']);ret=s['return']
+    first=f'def Link.req{i}({params}) -> IO(U32):\n  import "./b03v6_bridge.c"\n\n'
+    first+=f'@unsafe def {s["symbol"]}({params}) -> IO({ret}):\n  do IO<{ret}>:\n    event : U32 <- Link.req{i}({args})\n'
+    if ret=='String':return first+'    Link.await(event)\n\n'
+    return first+'    payload : String <- Link.await(event)\n    Link.unpack(payload)\n\n'
+
+def dispatcher(owned,specs):
+    out=[]
+    for j,n in enumerate(owned):
+        s=specs[n];i=s['id'];ret=s['return'];args=','.join('a'+str(k) for k in range(s['arity']))
+        out.append(f'@unsafe def Link.dispatch{j}(+event: U32,ticket: U32) -> IO(Unit):\n  Link.choose{j}(U32.is_eq(event,{i}),event,ticket)\n\n@unsafe def Link.choose{j}(ok: Bool,event: U32,+ticket: U32) -> IO(Unit):\n  match ok:\n    case True{{}}:\n      do IO<Unit>:\n'+''.join(f'        a{k} : String <- Link.arg(ticket,{k})\n' for k in range(s['arity']))+f'        result : {ret} <- {n}({args})\n        Link.reply(ticket,'+('result' if ret=='String' else 'Link.pack(result)')+f')\n    case False{{}}:\n      Link.dispatch{j+1}(event,ticket)\n\n')
+    out.append(f'def Link.dispatch{len(owned)}(event: U32,ticket: U32) -> IO(Unit):\n  IO.die(Unit,1,"unexpected component request")\n')
+    return ''.join(out)
+
+BRIDGE=r'''
+extern unsigned b03v6_submit(unsigned,unsigned,unsigned,const char **,const size_t *);
+extern unsigned b03v6_next(unsigned);
+extern unsigned b03v6_target(unsigned,unsigned);
+extern char *b03v6_argument(unsigned,unsigned,unsigned,size_t *);
+extern void b03v6_complete(unsigned,unsigned,const char *,size_t);
+extern unsigned b03v6_ready(unsigned,unsigned);
+extern char *b03v6_collect(unsigned,unsigned,size_t *);
+extern void b03v6_stop(unsigned);
+static Term v6_next(Env e,Term *f,IoWork *w){(void)e;(void)f;(void)w;return (Term)b03v6_next(V6_PART);}
+static Term v6_target(Env e,Term *f,IoWork *w){(void)e;(void)w;return (Term)b03v6_target(V6_PART,(unsigned)f[0]);}
+static Term v6_arg(Env e,Term *f,IoWork *w){(void)w;size_t n;char *p=b03v6_argument(V6_PART,(unsigned)f[0],(unsigned)f[1],&n);Term r=io_str(e,p,n);free(p);return r;}
+static Term v6_reply(Env e,Term *f,IoWork *w){(void)e;(void)w;u64 n;char *p=io_cstr(e,f[1],&n);if(!p)abort();b03v6_complete(V6_PART,(unsigned)f[0],p,n);free(p);return term_pak(CID(Unit),0);}
+static Term v6_ready(Env e,Term *f,IoWork *w){(void)e;(void)w;return (Term)b03v6_ready(V6_PART,(unsigned)f[0]);}
+static Term v6_take(Env e,Term *f,IoWork *w){(void)w;size_t n;char *p=b03v6_collect(V6_PART,(unsigned)f[0],&n);Term r=io_str(e,p,n);free(p);return r;}
+static Term v6_stop(Env e,Term *f,IoWork *w){(void)e;(void)f;(void)w;b03v6_stop(V6_PART);return term_pak(CID(Unit),0);}
+static void __attribute__((constructor)) v6_common(void){
+#ifdef CID(Link.next)
+ io_eff(CID(Link.next),v6_next);
+#endif
+#ifdef CID(Link.target)
+ io_eff(CID(Link.target),v6_target);
+#endif
+#ifdef CID(Link.arg)
+ io_eff(CID(Link.arg),v6_arg);
+#endif
+#ifdef CID(Link.reply)
+ io_eff(CID(Link.reply),v6_reply);
+#endif
+#ifdef CID(Link.ready)
+ io_eff(CID(Link.ready),v6_ready);
+#endif
+#ifdef CID(Link.take)
+ io_eff(CID(Link.take),v6_take);
+#endif
+#ifdef CID(Link.stop)
+ io_eff(CID(Link.stop),v6_stop);
+#endif
+}
+'''
+
+def bridge(imports,specs,part_id):
+    out=[f'#define V6_PART {part_id}\n',BRIDGE]
+    for n in imports:
+        s=specs[n];i=s['id'];a=s['arity']
+        out.append(f'static Term v6_req{i}(Env e,Term *f,IoWork *w){{(void)w;const char *args[{a}];size_t sizes[{a}];u64 len;for(unsigned k=0;k<{a};k++){{args[k]=io_cstr(e,f[k],&len);if(!args[k])abort();sizes[k]=(size_t)len;}}unsigned ticket=b03v6_submit(V6_PART,{i},{a},args,sizes);for(unsigned k=0;k<{a};k++)free((void*)args[k]);return (Term)ticket;}}\n#ifdef CID(Link.req{i})\nstatic void __attribute__((constructor)) v6_reg{i}(void){{io_eff(CID(Link.req{i}),v6_req{i});}}\n#endif\n')
+    return ''.join(out)
+
+ROOT_ENTRY='''
+def main() -> IO(Unit):
+  do IO<Unit>:
+    pump : Chan(Unit) <- IO.fork(Unit,Link.pump())
+    Link.original_main()
+    Link.stop()
+    IO.join(Unit,pump)
+'''
+WORKER_ENTRY='''
+def main() -> IO(Unit):
+  Link.pump()
+'''
+
+def part_source(prefix,blocks,specs,part):
+    body_names=set(part['bodies']); code=prefix+''.join(b.replace('def main(', 'def Link.original_main(',1) if n=='main' else b for n,b in blocks.items() if n in body_names)+'\n'+COMMON+'\n'+''.join(wrapper(specs[n]) for n in part['imports'])+dispatcher(part['owned'],specs)
+    code+=WORKER_ENTRY if part['id'] else ROOT_ENTRY
+    return reorder_bend_declarations(code)
+
+def check_part(code,blocks,specs,part):
+    _,actual=bake.parse(code);bodies=set(part['bodies']);imports=set(part['imports'])
+    # Exact original implementations, normalized only for trailing whitespace.
+    added=[]
+    for n in bodies:
+        old=blocks[n].strip();new=actual.get('Link.original_main' if n=='main' else n,'').strip()
+        if n=='main':new=new.replace('def Link.original_main(', 'def main(',1)
+        if new==old:continue
+        if not old.startswith('@unsafe ') and new=='@unsafe '+old:added.append(n)
+        else:raise ValueError('body changed: '+n)
+    for n in imports:
+        s=specs[n];_,w=bake.parse(wrapper(s)+'\ndef main() -> IO(Unit):\n  IO.pure(Unit,Unit{})\n')
+        for key in (n,'Link.req'+str(s['id'])):
+            if actual.get(key,'').strip()!=w[key].strip():raise ValueError('import changed: '+key)
+    original=set(actual)&set(blocks)
+    if original!=bodies|imports|{'main'}:raise ValueError('unexpected original declaration')
+    added_set=set(added)
+    def observed_body(n):
+        value=actual['Link.original_main' if n=='main' else n].strip()
+        if n=='main':value=value.replace('def Link.original_main(', 'def main(',1)
+        return value.removeprefix('@unsafe ') if n in added_set else value
+    return {'body_count':len(bodies),'body_digest':sha('\n'.join(n+' '+sha(observed_body(n)) for n in sorted(bodies))), 'unsafe_annotations_added':sorted(added), 'import_count':len(imports),'source_sha256':sha(code)}
+
+def header(specs,parts):
+    names=[f'b03v6_part{i}' for i in range(len(parts))];ordered=sorted(specs.values(),key=lambda s:s['id'])
+    return f'#define B03V6_PARTS {len(parts)}\n#define B03V6_TARGETS {len(specs)}\n'+''.join(f'extern int {n}(int,char **);\n' for n in names)+'static int (*b03v6_entries[])(int,char **)={'+','.join(names)+'};\nstatic const unsigned b03v6_owners[]={0,0,'+','.join(str(s['owner']) for s in ordered)+'};\nstatic const unsigned b03v6_arities[]={0,0,'+','.join(str(s['arity']) for s in ordered)+'};\n'

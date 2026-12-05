@@ -66,7 +66,7 @@ def test_no_hamburger_on_any_shell_application(browser):
     try:
         page.evaluate('history.pushState = () => {}')
         apps=page.evaluate('window.__mcelApplicationsShell.availableApplications()')
-        assert len(apps)==22
+        assert len(apps)==23
         for app in apps:
             assert page.evaluate('(id)=>window.__mcelApplicationsShell.select(id,true)',app)
             assert page.locator('#mcel-shell-active-title').count()==0

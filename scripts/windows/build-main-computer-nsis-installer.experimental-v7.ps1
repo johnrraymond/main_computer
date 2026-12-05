@@ -632,6 +632,9 @@ param(
 
     [string]$InstallRoot = "",
 
+    [ValidateSet("new", "upgrade", "fresh")]
+    [string]$InstallAction = "new",
+
     [switch]$AllowReHome,
 
     [switch]$SkipAppStart,
@@ -1306,6 +1309,7 @@ $bootstrapArgs = @(
     "-RepoRoot", $payloadRoot,
     "-RuntimeProfile", $RuntimeProfile,
     "-Mode", $Mode,
+    "-InstallAction", $InstallAction,
     "-ContainerRuntime", $EffectiveContainerRuntime
 )
 
@@ -1491,6 +1495,11 @@ SetCompressor /SOLID lzma
 XPStyle on
 
 Var VerifyDebugRun
+Var InstallAction
+Var UpgradeRadio
+Var FreshRadio
+Var CancelRadio
+Var UpgradeDialog
 Var ModeDialog
 Var ModeRadioUnleashed
 Var ModeRadioDebug
@@ -1508,6 +1517,7 @@ Var ContainerRuntimeArg
 Var ContainerRuntimeName
 
 Page custom ModePage ModePageLeave
+Page custom ExistingInstallPage ExistingInstallPageLeave
 Page custom ContainerRuntimePage ContainerRuntimePageLeave
 Page instfiles
 
@@ -1520,6 +1530,7 @@ Function .onInit
   StrCpy $ContainerRuntimeArg ""
   StrCpy $ContainerRuntimeName ""
   StrCpy $VerifyDebugRun "0"
+  StrCpy $InstallAction "new"
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/VERIFYDEBUG" $1
@@ -1614,6 +1625,47 @@ Function ModePageLeave
     Abort
   ${EndIf}
   Call ResolveSelectedInstallRoot
+FunctionEnd
+
+Function ExistingInstallPage
+  StrCpy $InstallAction "new"
+  IfFileExists "$ResolvedInstallRoot\*.*" existing_install 0
+  Abort
+  existing_install:
+  nsDialogs::Create 1018
+  Pop $UpgradeDialog
+  ${If} $UpgradeDialog == error
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 24u "Main Computer - $ShortcutModeName is already installed. Setup will stop this installation after you confirm."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 30u 100% 12u "Upgrade existing installation (recommended)"
+  Pop $UpgradeRadio
+  ${NSD_Check} $UpgradeRadio
+  ${NSD_CreateLabel} 12u 44u 88% 24u "Replace software and retain user state and identity. Ambiguous legacy program-folder edits are kept in the recovery archive."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 74u 100% 12u "Fresh software installation"
+  Pop $FreshRadio
+  ${NSD_CreateLabel} 12u 88u 88% 24u "Archive the existing local tree and install a fresh copy. External accounts and shared data are not erased."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 118u 100% 12u "Cancel installation"
+  Pop $CancelRadio
+  nsDialogs::Show
+FunctionEnd
+
+Function ExistingInstallPageLeave
+  ${NSD_GetState} $CancelRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${NSD_GetState} $FreshRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $InstallAction "fresh"
+  ${Else}
+    StrCpy $InstallAction "upgrade"
+  ${EndIf}
 FunctionEnd
 
 Function ContainerRuntimePage
@@ -1722,12 +1774,13 @@ Section "Run Main Computer Python installer" SecBootstrap
 
   DetailPrint "Checking host requirements and running the packaged Main Computer Python installer."
   DetailPrint "Mode: $ShortcutModeName"
+  DetailPrint "Installation action: $InstallAction"
   DetailPrint "Container runtime selection: $ContainerRuntimeName"
   DetailPrint "Install root: $ResolvedInstallRoot"
   DetailPrint "Installer diagnostics will be written under: $INSTDIR\logs"
   DetailPrint "A Docker-compatible container runtime is required. Git, OpenSSH Client, and Ollama will be installed or repaired when missing."
 
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1" -RuntimeProfile test -Mode "$InstallModeArg" -ContainerRuntime "$ContainerRuntimeArg" -InstallRoot "$ResolvedInstallRoot" -VerboseBootstrap'
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1" -RuntimeProfile test -Mode "$InstallModeArg" -InstallAction "$InstallAction" -ContainerRuntime "$ContainerRuntimeArg" -InstallRoot "$ResolvedInstallRoot" -VerboseBootstrap'
   Pop $0
 
   StrCmp $0 "0" bootstrap_ok

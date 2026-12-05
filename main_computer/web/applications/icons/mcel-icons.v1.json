@@ -2572,6 +2572,31 @@
           }
         }
       ]
+    },
+    {
+      "id": "application.revision-control",
+      "family": "application",
+      "label": "Revision Control",
+      "shapes": [
+        {
+          "tag": "path",
+          "attrs": {
+            "d": "M3 7l9-5 9 5-9 5z"
+          }
+        },
+        {
+          "tag": "path",
+          "attrs": {
+            "d": "M3 12l9 5 9-5"
+          }
+        },
+        {
+          "tag": "path",
+          "attrs": {
+            "d": "M3 17l9 5 9-5"
+          }
+        }
+      ]
     }
   ]
 }

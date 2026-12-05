@@ -30,6 +30,15 @@ var McelSemanticChromePresentationLaw = (() => {
   // <details><summary> already exposes its disclosure affordance with a caret;
   // adding button bevels, shadows, or wear to that summary duplicates the
   // indicator. It remains keyboard-operable but is not a raised control.
+  const unchromableAttr = 'data-mcel-unchromable';
+  const unchromableSelector = '[data-mcel-unchromable="true"]';
+  const chromeEligible = node => !((node?.nodeType===1?node:node?.parentElement)?.closest(unchromableSelector));
+  // Mark/unmark a boundary must reconcile the old material ownership, but
+  // mutations entirely inside a marked boundary are not Chrome inputs.
+  const relevantMutation = (root,record) => root.contains(record.target) &&
+    (record.attributeName===unchromableAttr
+      ? chromeEligible(record.target.parentElement) : chromeEligible(record.target));
+  const chromeGuard = ':not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *))';
   const controlSelector = 'button, input, select, textarea, ' +
     '[role="button"], [role="tab"], [role="switch"], ' +
     '[role="textbox"], [role="combobox"]';
@@ -94,7 +103,7 @@ var McelSemanticChromePresentationLaw = (() => {
     /* One directional light for TNG material. Material overlays may change
        luminance, but never replace Color Law foreground/background/border
        values or the Theme-defined rail/purple/glass palette. */
-    [${rootAttr}="${profileId}"] {
+    [${rootAttr}="${profileId}"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       --mcel-tng-light-angle: 145deg;
       --mcel-workbench-panel-surface: color-mix(in srgb,
         var(--mcel-theme-card,#090b08) 90%, var(--mcel-theme-accent,#f6c75b) 10%);
@@ -119,7 +128,7 @@ var McelSemanticChromePresentationLaw = (() => {
        box's material; in particular they do not overwrite a Configuration
        heading's semantic housing or a button's tactile gradient. No text
        shadows, outer glows or translated duplicate glyphs are used. */
-    [${rootAttr}="${profileId}"] [${goldTextAttr}] {
+    [${rootAttr}="${profileId}"] [${goldTextAttr}]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       /* D: rounded bevel via optical highlight bands and a hairline perimeter.
          C: cast depth as lower-face bronze, never an offset text shadow.
          E: two concentrated specular flashes around the rounded face.
@@ -154,11 +163,11 @@ var McelSemanticChromePresentationLaw = (() => {
        The SVG filter operates on the glyph alpha rather than casting an
        offset shadow on the surrounding control or panel. The compact size
        deliberately skips this filter to keep one sharp glyph silhouette. */
-    [${rootAttr}="${profileId}"] [${goldTextAttr}="title"],
-    [${rootAttr}="${profileId}"] [${goldTextAttr}="medium"] {
+    [${rootAttr}="${profileId}"] [${goldTextAttr}="title"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+    [${rootAttr}="${profileId}"] [${goldTextAttr}="medium"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       filter: url(#${goldFilterId}) !important;
     }
-    [${rootAttr}="${profileId}"] [${goldTextAttr}="medium"] {
+    [${rootAttr}="${profileId}"] [${goldTextAttr}="medium"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background-image:
         linear-gradient(112deg,transparent 0% 23%,rgba(255,249,220,.25) 32%,
           transparent 43% 72%,rgba(255,242,183,.11) 82%,transparent 90%),
@@ -169,7 +178,7 @@ var McelSemanticChromePresentationLaw = (() => {
     /* Small text MUST remain a single sharp set of glyphs. A controlled
        three-dimensional gold face replaces the old offset and blurred
        text-shadow. Reflection bands are broad enough to survive 12px type. */
-    [${rootAttr}="${profileId}"] [${goldTextAttr}="compact"] {
+    [${rootAttr}="${profileId}"] [${goldTextAttr}="compact"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background-image: linear-gradient(180deg,
         #fff3c0 0%, #f2cd7e 24%, #d7a04e 49%,
         #ffdf96 61%, #e0ac59 82%, #af752a 100%) !important;
@@ -180,7 +189,7 @@ var McelSemanticChromePresentationLaw = (() => {
        Framed headings and independently painted controls are excluded.
        Larger labels keep the polished reflection; compact text is sharp. */
     [${rootAttr}="${profileId}"]
-      :is(h1,h2,h3,h4,h5,h6,[role="heading"]):not([style]):not([data-mcel-chrome-material]):not([data-mcel-color-role^="surface."]):not([data-mcel-material-boundary="independent"]):not(.mcel-document-surface-element .mc-page-content *) {
+      :is(h1,h2,h3,h4,h5,h6,[role="heading"]):not([style]):not([data-mcel-chrome-material]):not([data-mcel-color-role^="surface."]):not([data-mcel-material-boundary="independent"]):not(.mcel-document-surface-element .mc-page-content *):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: #ebbe67 !important;
       background-image:
         linear-gradient(108deg,
@@ -201,12 +210,12 @@ var McelSemanticChromePresentationLaw = (() => {
     /* The largest title tier receives D's rounded specular surface pass.
        Smaller headings and buttons stay sharply rasterized without blur. */
     [${rootAttr}="${profileId}"]
-      h1:not([style]):not([data-mcel-chrome-material]):not([data-mcel-color-role^="surface."]):not(.mcel-document-surface-element .mc-page-content *) {
+      h1:not([style]):not([data-mcel-chrome-material]):not([data-mcel-color-role^="surface."]):not(.mcel-document-surface-element .mc-page-content *):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       filter: url(#${goldFilterId}) !important;
     }
     @media (forced-colors: active) {
       [${rootAttr}="${profileId}"]
-        :is(h1,h2,h3,h4,h5,h6,[role="heading"]):not([style]):not([data-mcel-chrome-material]):not([data-mcel-color-role^="surface."]):not([data-mcel-material-boundary="independent"]):not(.mcel-document-surface-element .mc-page-content *) {
+        :is(h1,h2,h3,h4,h5,h6,[role="heading"]):not([style]):not([data-mcel-chrome-material]):not([data-mcel-color-role^="surface."]):not([data-mcel-material-boundary="independent"]):not(.mcel-document-surface-element .mc-page-content *):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         background-image: none !important;
         -webkit-text-fill-color: CanvasText !important;
         -webkit-text-stroke: 0 transparent !important;
@@ -222,7 +231,7 @@ var McelSemanticChromePresentationLaw = (() => {
        Small labels deliberately receive neither shadow nor SVG bevel filter. */
     [${rootAttr}="${profileId}"] :is(button,[role="button"],[role="tab"],[role="switch"],
       nav a,[data-mcel-navigation-chrome] a,[data-mcel-mode-tabs] a,
-      [data-mcel-purpose="navigation"] a):not(:disabled):not([aria-disabled="true"]) {
+      [data-mcel-purpose="navigation"] a):not(:disabled):not([aria-disabled="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       -webkit-text-fill-color: #f3c878 !important;
       -webkit-text-stroke: .12px rgba(120,69,23,.40) !important;
       text-shadow: none !important;
@@ -230,14 +239,14 @@ var McelSemanticChromePresentationLaw = (() => {
     /* A native details > summary must keep its direct text-node structure:
        disclosure interaction tests and application code can depend on it.
        Give it one clean gold glyph pass, without adding child wrappers. */
-    [${rootAttr}="${profileId}"] summary {
+    [${rootAttr}="${profileId}"] summary:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       -webkit-text-fill-color: #f0c477 !important;
       -webkit-text-stroke: .12px rgba(120,69,23,.40) !important;
       text-shadow: none !important;
     }
     /* Native input-buttons have no child nodes to carry the metal face.
        Use one clean colored glyph pass rather than shadowing the text. */
-    [${rootAttr}="${profileId}"] input:is([type="button"],[type="submit"],[type="reset"]):not(:disabled) {
+    [${rootAttr}="${profileId}"] input:is([type="button"],[type="submit"],[type="reset"]):not(:disabled):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       -webkit-text-fill-color: #f3c878 !important;
       -webkit-text-stroke: .12px rgba(120,69,23,.40) !important;
       text-shadow: none !important;
@@ -247,11 +256,11 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${profileId}"] :is(
       input:not([type="button"]):not([type="submit"]):not([type="reset"]),
       textarea,select,[role="textbox"],[role="combobox"],[contenteditable="true"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       -webkit-text-fill-color: currentColor !important;
     }
     @media (forced-colors: active) {
-      [${rootAttr}="${profileId}"] [${goldTextAttr}] {
+      [${rootAttr}="${profileId}"] [${goldTextAttr}]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         background-image: none !important;
         -webkit-text-fill-color: CanvasText !important;
         -webkit-text-stroke: 0 transparent !important;
@@ -261,7 +270,7 @@ var McelSemanticChromePresentationLaw = (() => {
       [${rootAttr}="${profileId}"] :is(button,[role="button"],[role="tab"],[role="switch"],
         nav a,[data-mcel-navigation-chrome] a,[data-mcel-mode-tabs] a,
         [data-mcel-purpose="navigation"] a,
-        input:is([type="button"],[type="submit"],[type="reset"])):not(:disabled):not([aria-disabled="true"]) {
+        input:is([type="button"],[type="submit"],[type="reset"])):not(:disabled):not([aria-disabled="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         -webkit-text-fill-color: ButtonText !important;
         -webkit-text-stroke: 0 transparent !important;
       }
@@ -269,7 +278,7 @@ var McelSemanticChromePresentationLaw = (() => {
     /* The primary workspace carries the /graphical LCD grid fused into the
        pre-existing phosphor pixel raster, under its usual glass reflections.
        No new DOM layer, pointer handler, or geometry pass is introduced. */
-    [${rootAttr}="${profileId}"] {
+    [${rootAttr}="${profileId}"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background-color: var(--mcel-tng-glass) !important;
       background-image:
         radial-gradient(ellipse 70% 56% at 17% 88%,
@@ -289,11 +298,11 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     /* Structural carriers inherit the single ambient CRT. */
     @layer mcel-semantic-color-canonical {
-      [${rootAttr}="${profileId}"] > :is([data-mcel-natural-layout], main[data-mcel-region]):not([data-mcel-material-boundary="independent"]),
-      [${rootAttr}="${profileId}"] [data-mcel-document-workbench]:not([data-mcel-material-boundary="independent"]),
-      [${rootAttr}="${profileId}"] [data-mcel-document-workbench] > :is([data-mcel-document-explorer], [data-mcel-document-companion]):not([data-mcel-material-boundary="independent"]),
-      [${rootAttr}="${profileId}"] [data-mcel-document-workbench] [data-mcel-document-bottom]:not([data-mcel-material-boundary="independent"]),
-      [${rootAttr}="${profileId}"] [data-mcel-document-workbench] [data-mcel-document-primary] > [data-mcel-region][data-mcel-purpose="workspace"]:not([data-mcel-material-boundary="independent"]) {
+      [${rootAttr}="${profileId}"] > :is([data-mcel-natural-layout], main[data-mcel-region]):not([data-mcel-material-boundary="independent"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+      [${rootAttr}="${profileId}"] [data-mcel-document-workbench]:not([data-mcel-material-boundary="independent"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+      [${rootAttr}="${profileId}"] [data-mcel-document-workbench] > :is([data-mcel-document-explorer], [data-mcel-document-companion]):not([data-mcel-material-boundary="independent"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+      [${rootAttr}="${profileId}"] [data-mcel-document-workbench] [data-mcel-document-bottom]:not([data-mcel-material-boundary="independent"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+      [${rootAttr}="${profileId}"] [data-mcel-document-workbench] [data-mcel-document-primary] > [data-mcel-region][data-mcel-purpose="workspace"]:not([data-mcel-material-boundary="independent"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         background-color:transparent !important; background-image:none !important;
       }
     }
@@ -301,7 +310,7 @@ var McelSemanticChromePresentationLaw = (() => {
        to own every button's foreground/background/border color and state.
        Chrome adds only light response (not additional controls, geometry,
        input listeners, or a second semantic color resolver). */
-    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}) {
+    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       /* Diagonal upper-left light; gradient is ALPHA ONLY, so the
          semantic background supplied by Color Law remains visible. */
       background-image: var(--mcel-tng-control-patina), linear-gradient(var(--mcel-tng-light-angle),
@@ -323,7 +332,7 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     /* Native :hover/:active transitions. No JS recoloring, no change to
        the runtime's selected, disabled or operational state. */
-    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}):hover:not(:active):not([aria-pressed]):not(:disabled):not([aria-disabled="true"]) {
+    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}):hover:not(:active):not([aria-pressed]):not(:disabled):not([aria-disabled="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background-image: var(--mcel-tng-control-patina), linear-gradient(var(--mcel-tng-light-angle),
         color-mix(in srgb, white 30%, transparent) 0%,
         color-mix(in srgb, white 12%, transparent) 22%,
@@ -341,7 +350,7 @@ var McelSemanticChromePresentationLaw = (() => {
        momentary button. The :is(:active, ...) selector must remain on the
        CONTROL itself: adding whitespace would select its descendants instead.
        Hover must never override its semantic state. */
-    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}):is(:active, [aria-pressed="true"], [aria-selected="true"]):not(:disabled):not([aria-disabled="true"]) {
+    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}):is(:active, [aria-pressed="true"], [aria-selected="true"]):not(:disabled):not([aria-disabled="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       /* Invert the bevel, not the external light direction. */
       background-image: var(--mcel-tng-control-patina), linear-gradient(var(--mcel-tng-light-angle),
         color-mix(in srgb, black 34%, transparent),
@@ -359,13 +368,13 @@ var McelSemanticChromePresentationLaw = (() => {
     /* Operationally significant buttons borrow a subtle emissive halo
        from the Theme's existing TNG phosphor token. The actual action
        colors, hover colors, focus outline and contrast remain Color Law's. */
-    [${rootAttr}="${profileId}"] [${materialAttr}="emissive-control"]:not(:active):not([aria-pressed="true"]):not([aria-selected="true"]) {
+    [${rootAttr}="${profileId}"] [${materialAttr}="emissive-control"]:not(:active):not([aria-pressed="true"]):not([aria-selected="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       box-shadow:
         inset 0 1px 0 color-mix(in srgb, white 30%, transparent),
         inset 0 -2px 2px color-mix(in srgb, black 37%, transparent),
         0 0 7px color-mix(in srgb, var(--mcel-tng-phosphor) 34%, transparent) !important;
     }
-    [${rootAttr}="${profileId}"] [${materialAttr}="emissive-control"]:hover:not(:active):not([aria-pressed]):not(:disabled) {
+    [${rootAttr}="${profileId}"] [${materialAttr}="emissive-control"]:hover:not(:active):not([aria-pressed]):not(:disabled):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       box-shadow:
         inset 0 1px 0 color-mix(in srgb, white 39%, transparent),
         inset 0 -2px 2px color-mix(in srgb, black 30%, transparent),
@@ -373,7 +382,7 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     /* A single foreground glass and native fixed control sampling replace
        local texture overlays. Only the sampled splotch strength changes. */
-    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}, [${materialAttr}="recessed-field"]) {
+    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}, [${materialAttr}="recessed-field"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       --mcel-tng-control-patina: var(--mcel-tng-patina-normal);
       background-size: 1024px 768px, 100% 100%, 21px 6px !important;
       background-repeat: repeat, repeat, repeat !important;
@@ -382,10 +391,10 @@ var McelSemanticChromePresentationLaw = (() => {
       background-origin: border-box, padding-box, padding-box !important;
       background-clip: padding-box, border-box, border-box !important;
     }
-    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}, [${materialAttr}="recessed-field"]):is(:hover,:focus,:active,[aria-selected="true"],[aria-pressed="true"],[data-selected="true"]):not(:disabled):not([aria-disabled="true"]) {
+    [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}, [${materialAttr}="recessed-field"]):is(:hover,:focus,:active,[aria-selected="true"],[aria-pressed="true"],[data-selected="true"]):not(:disabled):not([aria-disabled="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       --mcel-tng-control-patina: var(--mcel-tng-patina-highlight);
     }
-    [data-mcel-tng-stationary-glass] {
+    [data-mcel-tng-stationary-glass]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       position: fixed; pointer-events:none !important; user-select:none;
       z-index:2147483647; margin:0; padding:0; border:0;
       background-image: ${wearTextures.ambient};
@@ -393,27 +402,27 @@ var McelSemanticChromePresentationLaw = (() => {
       background-repeat:repeat; background-attachment:fixed;
     }
     @media (forced-colors:active) {
-      [data-mcel-tng-stationary-glass] {display:none !important;}
+      [data-mcel-tng-stationary-glass]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {display:none !important;}
     }
     @media (prefers-reduced-motion: no-preference) {
-      [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}) { transition: box-shadow 110ms ease; }
+      [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) { transition: box-shadow 110ms ease; }
     }
     /* The browser/OS remains authoritative in forced-colors mode. Surface
        highlights must never obscure native system colors or focus rings. */
     @media (forced-colors: active) {
-      [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}) {
+      [${rootAttr}="${profileId}"] :is(${controlMaterialSelector}):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         background-image: none !important;
         box-shadow: none !important;
         text-shadow: none !important;
       }
-      [${rootAttr}="${profileId}"] [${wearSurfaceAttr}] {
+      [${rootAttr}="${profileId}"] [${wearSurfaceAttr}]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         display: none !important;
       }
     }
     /* Region and field materials consume the already resolved Theme surface
        colors. Alpha-only light, no independent material palette. These rules
        apply identically to any operational MCEL application. */
-    [${rootAttr}="${profileId}"] [${materialAttr}="housing"] {
+    [${rootAttr}="${profileId}"] [${materialAttr}="housing"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       /* Subtle reflected phosphor and golden glass age beneath the patina.
          This is light only: Color/Theme still own the panel's base color. */
       background-image:
@@ -432,7 +441,7 @@ var McelSemanticChromePresentationLaw = (() => {
         inset -2px -2px 6px color-mix(in srgb, black 38%, transparent),
         1px 3px 7px color-mix(in srgb, black 26%, transparent) !important;
     }
-    [${rootAttr}="${profileId}"] [${materialAttr}="instrument-glass"] {
+    [${rootAttr}="${profileId}"] [${materialAttr}="instrument-glass"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       /* Active CRT glass carries the strongest E grille, underneath the
          original glass lighting and above the Theme's semantic base. */
       background-image:
@@ -447,7 +456,7 @@ var McelSemanticChromePresentationLaw = (() => {
       box-shadow: inset 2px 2px 5px color-mix(in srgb, black 49%, transparent),
         inset -1px -1px 0 color-mix(in srgb, var(--mcel-tng-phosphor) 22%, transparent) !important;
     }
-    [${rootAttr}="${profileId}"] [${materialAttr}="recessed-field"] {
+    [${rootAttr}="${profileId}"] [${materialAttr}="recessed-field"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background-image: var(--mcel-tng-control-patina), linear-gradient(var(--mcel-tng-light-angle),
         color-mix(in srgb, black 17%, transparent),
         transparent 52%, color-mix(in srgb, white 6%, transparent)),
@@ -457,25 +466,25 @@ var McelSemanticChromePresentationLaw = (() => {
         inset -1px -1px 0 color-mix(in srgb, var(--mcel-tng-phosphor) 20%, transparent) !important;
     }
     @media (forced-colors: active) {
-      [${rootAttr}="${profileId}"],
-      [${rootAttr}="${profileId}"] > [data-mcel-natural-layout],
+      [${rootAttr}="${profileId}"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+      [${rootAttr}="${profileId}"] > [data-mcel-natural-layout]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
       [${rootAttr}="${profileId}"] :is(
         [${materialAttr}="housing"], [${materialAttr}="instrument-glass"],
-        [${materialAttr}="recessed-field"]) {
+        [${materialAttr}="recessed-field"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         background-image: none !important;
         box-shadow: none !important;
       }
     }
-    [${rootAttr}="${profileId}"] [${workAttr}="true"] {
+    [${rootAttr}="${profileId}"] [${workAttr}="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       container-name: mcel-tng-workspace;
       container-type: inline-size;
     }
-    [${rootAttr}="${profileId}"] [${unitAttr}="true"] {
+    [${rootAttr}="${profileId}"] [${unitAttr}="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       position: relative !important;
       margin-inline: auto !important;
       isolation: isolate;
     }
-    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [${generatedAttr}="true"] {
+    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [${generatedAttr}="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       box-sizing: border-box;
       display: block;
       position: absolute;
@@ -496,7 +505,7 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     /* Molded highlights belong to the existing rails, not to new framing.
        Restrict them to gold so the purple inset remains clean and square. */
-    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [${generatedAttr}="true"]::before {
+    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [${generatedAttr}="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *))::before {
       content: "";
       position: absolute;
       inset: 0;
@@ -520,7 +529,7 @@ var McelSemanticChromePresentationLaw = (() => {
         black 0% 44%, transparent 44% 56%, black 56% 100%);
     }
     [${rootAttr}="${profileId}"] [${unitAttr}="true"] >
-      [data-mcel-chrome-part="tng-side-right"]::before {
+      [data-mcel-chrome-part="tng-side-right"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *))::before {
       background:
         radial-gradient(ellipse 72% 28% at 27% 8%,
           color-mix(in srgb, white 51%, transparent),
@@ -533,7 +542,7 @@ var McelSemanticChromePresentationLaw = (() => {
           color-mix(in srgb, black 18%, transparent) 85%,
           color-mix(in srgb, black 29%, transparent));
     }
-    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [${generatedAttr}="true"]::after {
+    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [${generatedAttr}="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *))::after {
       content: "";
       position: absolute;
       inset-inline: 0;
@@ -549,16 +558,16 @@ var McelSemanticChromePresentationLaw = (() => {
         inset 0 -1px 0 color-mix(in srgb, white 19%, transparent),
         0 0 1px color-mix(in srgb, black 23%, transparent);
     }
-    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [data-mcel-chrome-part="tng-side-left"] {
+    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [data-mcel-chrome-part="tng-side-left"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       inset-inline-end: calc(100% + 8px);
       border-radius: 48px 0 0 48px;
     }
-    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [data-mcel-chrome-part="tng-side-right"] {
+    [${rootAttr}="${profileId}"] [${unitAttr}="true"] > [data-mcel-chrome-part="tng-side-right"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       inset-inline-start: calc(100% + 8px);
       border-radius: 0 48px 48px 0;
     }
     @container mcel-tng-workspace (max-width: 480px) {
-      [${unitAttr}="true"] > [${generatedAttr}="true"] { display: none !important; }
+      [${unitAttr}="true"] > [${generatedAttr}="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) { display: none !important; }
     }
   `;
   /* Vulcan is an independent, nonstructural chrome. The white
@@ -569,7 +578,7 @@ var McelSemanticChromePresentationLaw = (() => {
   const vulcanId = "chrome-vulcan";
   const vulcanStyleId = "mcel-vulcan-chrome-css";
   const vulcanCss = `
-    [${rootAttr}="${vulcanId}"] {
+    [${rootAttr}="${vulcanId}"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color-scheme: light;
       --mcel-vulcan-ink: #202123;
       --mcel-vulcan-muted: #6e6e73;
@@ -586,9 +595,9 @@ var McelSemanticChromePresentationLaw = (() => {
       background-image: none !important;
       text-shadow: none !important;
     }
-    [${rootAttr}="${vulcanId}"] > [data-mcel-natural-layout],
-    [${rootAttr}="${vulcanId}"] [data-mcel-purpose="workspace"],
-    [${rootAttr}="${vulcanId}"] [data-mcel-natural-scroller="workspace"] {
+    [${rootAttr}="${vulcanId}"] > [data-mcel-natural-layout]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+    [${rootAttr}="${vulcanId}"] [data-mcel-purpose="workspace"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+    [${rootAttr}="${vulcanId}"] [data-mcel-natural-scroller="workspace"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-paper) !important;
       background-image: none !important;
       color: var(--mcel-vulcan-ink) !important;
@@ -597,7 +606,7 @@ var McelSemanticChromePresentationLaw = (() => {
        dark. Its effective inherited palette must agree with that surface.
        Root-scoped, stylesheet-owned tokens disappear on Chrome unapply;
        the selected Theme itself is not changed. */
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       --mcel-theme-card: var(--mcel-vulcan-paper) !important;
       --mcel-theme-ink: var(--mcel-vulcan-ink) !important;
       --mcel-theme-muted: #60636a !important;
@@ -614,30 +623,30 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     /* Radio records and inspection term/value pairs are shared semantic
        controls, including those rendered after the initial mount. */
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-paper) !important;
       border-color: var(--mcel-vulcan-rule) !important;
       color: var(--mcel-vulcan-ink) !important;
       box-shadow: none !important;
     }
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice]:is(:has(input:checked),[aria-selected="true"]) {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice]:is(:has(input:checked),[aria-selected="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #ececee !important;
       border-color: #9da6b1 !important;
     }
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] [data-record-field] {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] [data-record-field]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: var(--mcel-vulcan-ink) !important;
     }
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] input[type="radio"] {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] [data-mcel-radio-choice] input[type="radio"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       accent-color: var(--mcel-theme-accent) !important;
     }
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-detail-fields],[data-mcel-selected-details],[data-mcel-measurements],[data-mcel-measurement-body] dl,[data-mcel-operation-fields]) dt {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-detail-fields],[data-mcel-selected-details],[data-mcel-measurements],[data-mcel-measurement-body] dl,[data-mcel-operation-fields]) dt:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: var(--mcel-theme-muted) !important;
     }
     /* Source-bound secondary regions are cards rather than heavy housings. */
     [${rootAttr}="${vulcanId}"] :is(
       [data-mcel-chrome-material="housing"],
       [data-mcel-chrome-material="instrument-glass"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-paper) !important;
       background-image: none !important;
       color: var(--mcel-vulcan-ink) !important;
@@ -650,7 +659,7 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${vulcanId}"] :is(
       nav, [role="navigation"], [data-mcel-purpose="navigation"],
       [data-mcel-purpose="nav"], [data-mcel-purpose="sidebar"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-sidebar) !important;
       background-image: none !important;
       border-color: var(--mcel-vulcan-rule) !important;
@@ -659,21 +668,21 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     [${rootAttr}="${vulcanId}"] :is(
       h1,h2,h3,h4,h5,h6,p,label,legend,summary,li
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: var(--mcel-vulcan-ink) !important;
       text-shadow: none !important;
       letter-spacing: normal;
     }
-    [${rootAttr}="${vulcanId}"] :is(h1,h2,h3,h4,h5,h6):not(.mcel-document-surface-element .mc-page-content *) {
+    [${rootAttr}="${vulcanId}"] :is(h1,h2,h3,h4,h5,h6):not(.mcel-document-surface-element .mc-page-content *):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       font-weight: 600;
       line-height: 1.3;
     }
-    [${rootAttr}="${vulcanId}"] :is(p,li) { line-height: 1.65; }
-    [${rootAttr}="${vulcanId}"] :is(hr, [role="separator"]) {
+    [${rootAttr}="${vulcanId}"] :is(p,li):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) { line-height: 1.65; }
+    [${rootAttr}="${vulcanId}"] :is(hr, [role="separator"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border-color: var(--mcel-vulcan-rule) !important;
     }
     [${rootAttr}="${vulcanId}"] :is(button, [role="button"], [role="tab"], [role="switch"],
-      input:is([type="button"],[type="reset"],[type="submit"])) {
+      input:is([type="button"],[type="reset"],[type="submit"])):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-paper) !important;
       background-image: none !important;
       color: var(--mcel-vulcan-ink) !important;
@@ -685,7 +694,7 @@ var McelSemanticChromePresentationLaw = (() => {
       transition: background-color 100ms ease, box-shadow 100ms ease;
     }
     [${rootAttr}="${vulcanId}"] :is(button,[role="button"],[role="tab"],[role="switch"],
-      input:is([type="button"],[type="reset"],[type="submit"])):hover:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-checked="true"]) {
+      input:is([type="button"],[type="reset"],[type="submit"])):hover:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-checked="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-hover) !important;
       box-shadow: 0 1px 3px #0000000b !important;
     }
@@ -694,7 +703,7 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${vulcanId}"] :is(button,[role="button"],[role="tab"],[role="switch"],
       input:is([type="button"],[type="reset"],[type="submit"])):is(
         :active,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"]
-      ):not(:disabled):not([aria-disabled="true"]) {
+      ):not(:disabled):not([aria-disabled="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-pressed) !important;
       box-shadow: inset 0 1px 3px #00000019 !important;
       transition: none !important;
@@ -702,7 +711,7 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${vulcanId}"] :is(
       input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]),
       textarea,select,[role="textbox"],[role="combobox"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: var(--mcel-vulcan-input) !important;
       background-image: none !important;
       color: var(--mcel-vulcan-ink) !important;
@@ -711,21 +720,21 @@ var McelSemanticChromePresentationLaw = (() => {
       box-shadow: none !important;
       text-shadow: none !important;
     }
-    [${rootAttr}="${vulcanId}"] :is(input,textarea)::placeholder {
+    [${rootAttr}="${vulcanId}"] :is(input,textarea):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *))::placeholder {
       color: var(--mcel-vulcan-muted) !important;
     }
     [${rootAttr}="${vulcanId}"] :is(button,input,textarea,select,[role="button"],[role="tab"],
-      [role="switch"],[role="textbox"],[role="combobox"]):focus-visible {
+      [role="switch"],[role="textbox"],[role="combobox"]):focus-visible:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       outline: 2px solid #7387a5 !important;
       outline-offset: 2px !important;
     }
     [${rootAttr}="${vulcanId}"] :is(button,input,textarea,select,[role="button"],
-      [role="tab"],[role="switch"]):disabled,
-    [${rootAttr}="${vulcanId}"] [aria-disabled="true"] {
+      [role="tab"],[role="switch"]):disabled:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+    [${rootAttr}="${vulcanId}"] [aria-disabled="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       opacity: .55;
       cursor: not-allowed;
     }
-    [${rootAttr}="${vulcanId}"] :is(pre,code,kbd) {
+    [${rootAttr}="${vulcanId}"] :is(pre,code,kbd):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #f7f7f8 !important;
       color: #262626 !important;
       border-color: var(--mcel-vulcan-rule) !important;
@@ -733,7 +742,7 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     /* Vulcan refinement: no contrasting sidebar, no panel housing or
        shadow seams. Do not remove any semantic nodes or their handlers. */
-    [${rootAttr}="${vulcanId}"],
+    [${rootAttr}="${vulcanId}"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
     [${rootAttr}="${vulcanId}"] :is(
       [data-mcel-presentation], [data-mcel-natural-layout],
       [data-mcel-natural-scroller], [data-mcel-zone],
@@ -741,7 +750,7 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-navigation-chrome], [data-mcel-mode-tabs],
       [data-mcel-inspector-activity], [data-mcel-purpose="sidebar"],
       [data-mcel-purpose="navigation"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #fff !important;
       background-image: none !important;
       color: #202123 !important;
@@ -752,7 +761,7 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${vulcanId}"] :is(
       [data-mcel-zone], [data-mcel-natural-scroller],
       [data-mcel-region], [data-mcel-navigation-chrome]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border-width: 0 !important;
     }
     /* Source-bound nested content (records, logs, editor frames and activity)
@@ -763,7 +772,7 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-inspector-activity], [data-mcel-records],
       [data-collection], [data-state], output[data-state],
       [data-mcel-purpose="results"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #fff !important;
       background-image: none !important;
       box-shadow: none !important;
@@ -784,7 +793,7 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-folder-tree],
       [data-mcel-explorer-navigation] [role="treeitem"],
       [data-mcel-directory-entry]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #fff !important;
       background-image: none !important;
       color: #202123 !important;
@@ -795,21 +804,21 @@ var McelSemanticChromePresentationLaw = (() => {
     /* The tree and directory are content, not individual dark cards. */
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       [data-mcel-explorer-navigation], [data-mcel-explorer-content-pane]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border: 0 !important;
       background: #fff !important;
     }
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       [data-mcel-explorer-navigation] h3,
       [data-mcel-directory-head], [data-mcel-directory-head] h3
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: #202123 !important;
       background: #fff !important;
       border: 0 !important;
     }
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       [data-mcel-directory-columns], [data-mcel-directory-entry]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: #202123 !important;
       background: #fff !important;
       border: 0 !important;
@@ -819,7 +828,7 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-directory-path], [data-mcel-directory-type],
       [data-mcel-directory-size], [data-mcel-directory-icon],
       [data-mcel-tree-icon], [data-mcel-tree-toggle], [data-mcel-tree-leaf]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: #60636a !important;
       text-shadow: none !important;
     }
@@ -829,7 +838,7 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       [data-mcel-purpose="navigation"] [data-record-key],
       [data-mcel-explorer-navigation] [role="treeitem"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: transparent !important;
       border: 0 !important;
       box-shadow: none !important;
@@ -839,38 +848,38 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-purpose="navigation"] [data-record-key][aria-selected="true"],
       [data-mcel-explorer-navigation] [role="treeitem"][aria-selected="true"],
       [data-mcel-directory-entry][aria-selected="true"]
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #ececee !important;
       border: 0 !important;
       box-shadow: none !important;
       color: #202123 !important;
     }
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]
-      [data-mcel-directory-entry]:hover:not([aria-selected="true"]) {
+      [data-mcel-directory-entry]:hover:not([aria-selected="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #f5f5f6 !important;
     }
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *))[aria-selected="true"] {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *))[aria-selected="true"]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #ececee !important; color: var(--mcel-vulcan-ink) !important; text-shadow: none !important;
     }
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *)) :is([data-record-field], [data-mcel-record-summary]) {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *)) :is([data-record-field], [data-mcel-record-summary]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color: var(--mcel-vulcan-ink) !important; text-shadow: none !important;
     }
-    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *)) [data-record-field]::before {
+    [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is([data-mcel-record-row], [data-collection] > [data-record-key]):not(:where([data-mcel-radio-choice], [data-mcel-purpose="navigation"] *)) [data-record-field]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *))::before {
       color: #60636a !important; text-shadow: none !important;
     }
     /* Monaco's mount surface should be an empty white canvas until an
        editor is initialized, rather than showing its former dark placeholder. */
-    [${rootAttr}="${vulcanId}"] [data-mcel-document-surface] {
+    [${rootAttr}="${vulcanId}"] [data-mcel-document-surface]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border: 0 !important;
     }
     /* Unselected navigation actions are literal text on paper. The active
        view alone receives a pale-gray fill, with no outline or dark gap. */
     [${rootAttr}="${vulcanId}"] [data-mcel-mode-tabs] :is(
       button, a, [role="tab"], [role="button"]
-    ),
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
     [${rootAttr}="${vulcanId}"] :is(
       [data-mcel-mode-tabs], [data-mcel-navigation-chrome]
-    ) :is(button,a,[role="tab"],[role="button"]):not(:focus-visible) {
+    ) :is(button,a,[role="tab"],[role="button"]):not(:focus-visible):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       appearance: none !important;
       color: #202123 !important;
       background: transparent !important;
@@ -885,10 +894,10 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     [${rootAttr}="${vulcanId}"] [data-mcel-mode-tabs] :is(
       button,a,[role="tab"],[role="button"]
-    ):is([aria-pressed="true"],[aria-selected="true"],[aria-current="page"],:active),
+    ):is([aria-pressed="true"],[aria-selected="true"],[aria-current="page"],:active):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
     [${rootAttr}="${vulcanId}"] [data-mcel-mode-tabs] :is(
       button,a,[role="tab"],[role="button"]
-    ):is([aria-pressed="true"],[aria-selected="true"],[aria-current="page"]):hover {
+    ):is([aria-pressed="true"],[aria-selected="true"],[aria-current="page"]):hover:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #ececee !important;
       background-color: #ececee !important;
       background-image: none !important;
@@ -899,7 +908,7 @@ var McelSemanticChromePresentationLaw = (() => {
     }
     [${rootAttr}="${vulcanId}"] [data-mcel-mode-tabs] :is(
       button,a,[role="tab"],[role="button"]
-    ):hover:not(:active):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-current="page"]) {
+    ):hover:not(:active):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-current="page"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #f5f5f6 !important;
       box-shadow: none !important;
     }
@@ -908,7 +917,7 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       button,[role="button"],[role="tab"],[role="switch"],
       input:is([type="button"],[type="reset"],[type="submit"])
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border: 0 !important;
       outline-offset: 2px;
       box-shadow: none !important;
@@ -921,14 +930,14 @@ var McelSemanticChromePresentationLaw = (() => {
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       button,[role="button"],[role="tab"],[role="switch"],
       input:is([type="button"],[type="reset"],[type="submit"])
-    ):hover:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-checked="true"]):not([aria-current="page"]) {
+    ):hover:not(:disabled):not([aria-disabled="true"]):not(:active):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-checked="true"]):not([aria-current="page"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background-color: #f5f5f6 !important;
       box-shadow: none !important;
     }
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       button,[role="button"],[role="tab"],[role="switch"],
       input:is([type="button"],[type="reset"],[type="submit"])
-    ):is(:active,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-current="page"]):not(:disabled) {
+    ):is(:active,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-current="page"]):not(:disabled):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background-color: #ececee !important;
       box-shadow: none !important;
     }
@@ -937,7 +946,7 @@ var McelSemanticChromePresentationLaw = (() => {
        keycap must retain a visible boundary including =, rather than
        inheriting the borderless navigation treatment. */
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]
-      [data-mcel-expression-pad] button[data-pad-action] {
+      [data-mcel-expression-pad] button[data-pad-action]:not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       appearance: none !important;
       background: #fff !important;
       background-image: none !important;
@@ -947,12 +956,12 @@ var McelSemanticChromePresentationLaw = (() => {
       color: #202123 !important;
     }
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]
-      [data-mcel-expression-pad] button[data-pad-action]:hover:not(:disabled):not(:active) {
+      [data-mcel-expression-pad] button[data-pad-action]:hover:not(:disabled):not(:active):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #f5f5f6 !important;
       border-color: #bfc0c5 !important;
     }
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]
-      [data-mcel-expression-pad] button[data-pad-action]:active:not(:disabled) {
+      [data-mcel-expression-pad] button[data-pad-action]:active:not(:disabled):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #ececee !important;
       border-color: #aeb0b6 !important;
       box-shadow: inset 0 1px 2px #00000010 !important;
@@ -966,7 +975,7 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-task-actions] > button,
       [data-mcel-task-actions] > [data-node-kind="control"] > button,
       [data-mcel-operation-actions] > button
-    ) {
+    ):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border: 1px solid #c8c9cd !important;
       border-radius: 12px !important;
       background-color: #fff !important;
@@ -976,29 +985,29 @@ var McelSemanticChromePresentationLaw = (() => {
       [data-mcel-task-actions] > button,
       [data-mcel-task-actions] > [data-node-kind="control"] > button,
       [data-mcel-operation-actions] > button
-    ):hover:not(:disabled):not([aria-disabled="true"]):not(:active) {
+    ):hover:not(:disabled):not([aria-disabled="true"]):not(:active):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border-color: #bfc0c5 !important;
     }
     [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"] :is(
       [data-mcel-task-actions] > button,
       [data-mcel-task-actions] > [data-node-kind="control"] > button,
       [data-mcel-operation-actions] > button
-    ):is(:active,[aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]) {
+    ):is(:active,[aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       border-color: #aeb0b6 !important;
     }
-    [${rootAttr}="${vulcanId}"] :is(button,[role="button"],[role="tab"],[role="switch"],input[type="submit"],input[type="button"],input[type="reset"]) {
+    [${rootAttr}="${vulcanId}"] :is(button,[role="button"],[role="tab"],[role="switch"],input[type="submit"],input[type="button"],input[type="reset"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       transition: none !important;
       animation: none !important;
     }
-    html:has(body [${rootAttr}="${vulcanId}"]) {
+    html:has(body [${rootAttr}="${vulcanId}"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       color-scheme: light !important;
       background: #fff !important;
     }
     /* No dark background can bleed through empty space around the mounted
        app, including the generic expert/workbench host body. */
-    body.mcel-expert-page:has(> [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]),
-    body.mcel-workbench-page:has([${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]),
-    body:has([${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]) {
+    body.mcel-expert-page:has(> [${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+    body.mcel-workbench-page:has([${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)),
+    body:has([${rootAttr}="${vulcanId}"][${rootAttr}="${vulcanId}"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       background: #fff !important;
       background-image: none !important;
       color: #202123 !important;
@@ -1007,7 +1016,7 @@ var McelSemanticChromePresentationLaw = (() => {
     /* The old fixed-width calculator diagnostic strip is not part of the
        Vulcan chrome. Preserve its live DOM for diagnostics/a11y, but leave no
        visual bar, background, or reserved footer geometry. */
-    body:has([${rootAttr}="${vulcanId}"]) :is(#mcel-expanded-diagnostic,#mcel-workbench-status) {
+    body:has([${rootAttr}="${vulcanId}"]) :is(#mcel-expanded-diagnostic,#mcel-workbench-status):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
       position: absolute !important;
       width: 1px !important;
       height: 1px !important;
@@ -1019,9 +1028,9 @@ var McelSemanticChromePresentationLaw = (() => {
       background: transparent !important;
       white-space: nowrap !important;
     }
-    [${rootAttr}="${vulcanId}"] ::selection { background: #dceafa; color: #202123; }
+    [${rootAttr}="${vulcanId}"] :not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *))::selection { background: #dceafa; color: #202123; }
     @media (prefers-reduced-motion: reduce) {
-      [${rootAttr}="${vulcanId}"] :is(button,[role="button"],[role="tab"],[role="switch"]) {
+      [${rootAttr}="${vulcanId}"] :is(button,[role="button"],[role="tab"],[role="switch"]):not(:where([data-mcel-unchromable="true"],[data-mcel-unchromable="true"] *)) {
         transition: none !important;
       }
     }
@@ -1099,8 +1108,8 @@ var McelSemanticChromePresentationLaw = (() => {
       }
     };
     record.defer(component.clear);reconcile();
-    observer=new root.ownerDocument.defaultView.MutationObserver(reconcile);
-    observer.observe(root,{childList:true,subtree:true});return component;
+    observer=new root.ownerDocument.defaultView.MutationObserver(records=>{if(records.some(record=>relevantMutation(root,record)))reconcile();});
+    observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:[unchromableAttr]});return component;
   }
 
   function applyVulcan({root,ir,bridge,theme}) {
@@ -1141,9 +1150,9 @@ var McelSemanticChromePresentationLaw = (() => {
     };
     const assignments = new Map();
     const regions = observed.targets.filter(t => t.kind === "region" &&
-      root.contains(t.element));
+      root.contains(t.element) && chromeEligible(t.element));
     const nodes = observed.targets.filter(t => t.kind === "control" &&
-      root.contains(t.element));
+      root.contains(t.element) && chromeEligible(t.element));
     const decorative = element => Boolean(element.closest(
       `[${generatedAttr}="true"], [data-mcel-chrome-decorative="true"], [${wearSurfaceAttr}], .mcel-document-surface-element .mc-page-content`));
     // Flat navigation is already described by Form/Color presentation: its
@@ -1166,6 +1175,9 @@ var McelSemanticChromePresentationLaw = (() => {
         '[data-mcel-node][data-node-kind="collection"])');
       const stateful = element.matches(':is([role="tab"],[role="switch"],'+
         '[aria-pressed],[aria-checked])');
+      // A command, tab or non-navigation control cannot be a flat row.
+      // Reject those cases without forcing a browser style flush.
+      if (!context || command || stateful) {flatCache.set(element,false);return false;}
       const style = element.ownerDocument.defaultView?.getComputedStyle(element);
       const transparent = value => value === 'transparent' ||
         value === 'rgba(0, 0, 0, 0)';
@@ -1179,7 +1191,7 @@ var McelSemanticChromePresentationLaw = (() => {
       return flat;
     };
     const offer = (element, material) => {
-      if (element !== root && root.contains(element) && !decorative(element))
+      if (element !== root && root.contains(element) && chromeEligible(element) && !decorative(element))
         assignments.set(element, material);
     };
     // Every verified non-workspace region is a physical housing unless its
@@ -1202,7 +1214,7 @@ var McelSemanticChromePresentationLaw = (() => {
     for (const scope of scopes) {
       const controls = [scope, ...scope.querySelectorAll(controlSelector)];
       for (const element of controls) {
-        if (!element.matches(controlSelector) || decorative(element) ||
+        if (!chromeEligible(element) || !element.matches(controlSelector) || decorative(element) ||
             plainNavigationControl(element)) continue;
         const tag = element.localName;
         const type = (element.getAttribute("type") || "text").toLowerCase();
@@ -1364,6 +1376,7 @@ var McelSemanticChromePresentationLaw = (() => {
       const nextInherited = new Set();
       const idCounts = new Map();
       for (const node of root.querySelectorAll('[data-mcel-node],[data-mcel-region]')) {
+        if(!chromeEligible(node))continue;
         const key=node.hasAttribute('data-mcel-node')
           ? 'data-mcel-node' : 'data-mcel-region';
         const value=node.getAttribute(key);
@@ -1376,6 +1389,7 @@ var McelSemanticChromePresentationLaw = (() => {
           `#${root.ownerDocument.defaultView.CSS.escape(root.id)}`).length===1) {
         for (const element of root.querySelectorAll(
             ':is([data-mcel-node],[data-mcel-region])[data-mcel-color-role="surface.panel"]')) {
+          if(!chromeEligible(element))continue;
           const identifier=element.hasAttribute('data-mcel-node')
             ? 'data-mcel-node' : 'data-mcel-region';
           const value=element.getAttribute(identifier);
@@ -1395,7 +1409,7 @@ var McelSemanticChromePresentationLaw = (() => {
           ? 'data-mcel-node' : 'data-mcel-region';
         return `${scopedRoot}[${rootAttr}="${profileId}"] `+
           value(identity)+value('data-mcel-color-role')+
-          (element.hasAttribute('data-node-kind') ? value('data-node-kind') : '');
+          (element.hasAttribute('data-node-kind') ? value('data-node-kind') : '')+chromeGuard;
       });
       const text=selector.length ?
         `@layer mcel-semantic-color-canonical { ${selector.join(',\n')} { `+
@@ -1434,21 +1448,31 @@ var McelSemanticChromePresentationLaw = (() => {
         if(element.getAttribute(materialAttr)!==material)element.setAttribute(materialAttr,material);
       }
     }
-    let observer;
+    const win=root.ownerDocument.defaultView;
+    let observer,frame=0,disposed=false;
+    const schedule=()=>{
+      if(disposed||frame)return;
+      frame=win.requestAnimationFrame(()=>{
+        frame=0;if(!disposed&&root.isConnected)reconcile();
+      });
+    };
     const component={report:()=>({regions:lastReport.regions,nodes:lastReport.nodes,materials:Object.fromEntries([...lastReport.assignments.values()].reduce((acc,value)=>acc.set(value,(acc.get(value)||0)+1),new Map()))}),clear:()=>{
-      observer?.disconnect();inheritedSurfaces.clear();
+      disposed=true;observer?.disconnect();if(frame)win.cancelAnimationFrame(frame);frame=0;inheritedSurfaces.clear();
       for(const [element,original] of originalMarkers){if(element.getAttribute(materialOwnerAttr)!==profileId)continue;restoreAttribute(element,materialAttr,original.material);restoreAttribute(element,materialOwnerAttr,original.owner);}
       originalMarkers.clear();
     }};
     record.defer(component.clear);reconcile();
-    observer = new root.ownerDocument.defaultView.MutationObserver(records => {
-      if (records.some(record=>record.type==='childList' ||
-          !['style','class'].includes(record.attributeName) ||
+    // Reconcile once per presentation frame rather than for every
+    // intermediate Color/Form batch; real boundary changes remain live.
+    observer = new win.MutationObserver(records => {
+      if (records.some(record=>relevantMutation(root,record) && (record.type==='childList' ||
+          (record.oldValue!==record.target.getAttribute(record.attributeName) &&
+          (!['style','class'].includes(record.attributeName) ||
           record.target.hasAttribute('data-mcel-node') ||
-          record.target.hasAttribute('data-mcel-region'))) reconcile();
+          record.target.hasAttribute('data-mcel-region')))))) schedule();
     });
-    observer.observe(root, {childList:true, subtree:true, attributes:true,
-      attributeFilter:['data-mcel-color-role','data-mcel-material-boundary',
+    observer.observe(root, {childList:true, subtree:true, attributes:true,attributeOldValue:true,
+      attributeFilter:[unchromableAttr,'data-mcel-color-role','data-mcel-material-boundary',
         'data-mcel-form-presentation-corner','data-mcel-form-presentation-nested-paint',
         'data-mcel-chrome-material','aria-selected','aria-pressed','aria-current',
         'aria-checked','data-selected','data-active','data-highlighted',
@@ -1853,7 +1877,7 @@ var McelSemanticChromePresentationLaw = (() => {
       frame=0;hide();glitter.darken();hologram.darken();
     }
     function targetAt(hit){
-      if(!hit || hit.closest(`[${rootAttr}]`)!==root || hit.closest(blocked) ||
+      if(!hit || !chromeEligible(hit) || hit.closest(`[${rootAttr}]`)!==root || hit.closest(blocked) ||
           hit.isContentEditable) return null;
       let el=hit.closest(selector);
       if(!el || !root.contains(el))return null;
@@ -1875,6 +1899,7 @@ var McelSemanticChromePresentationLaw = (() => {
       frame=0;
       if(!point || doc.hidden || !root.isConnected || root.getAttribute(rootAttr)!==profileId){hide();glitter.darken();hologram.darken();return;}
       const {x,y}=point, hit=doc.elementFromPoint(x,y);
+      if(!chromeEligible(hit)){clearPoint();return;}
       // Acquisition glitter also follows ordinary text, independently of LCD.
       if(bufferAcquiring(root))glitter.illuminate(x,y);
       else glitter.darken();
@@ -1911,7 +1936,7 @@ var McelSemanticChromePresentationLaw = (() => {
     record.defer(clearPoint);
     const opts={capture:true,passive:true,signal:events.signal};
     doc.addEventListener('pointermove',e=>{
-      if(e.pointerType==='touch' || !root.contains(e.target)){clearPoint();return;}
+      if(e.pointerType==='touch' || !root.contains(e.target)||!chromeEligible(e.target)){clearPoint();return;}
       point={x:e.clientX,y:e.clientY};schedule();
     },opts);
     doc.addEventListener('pointerout',e=>{
@@ -1925,13 +1950,14 @@ var McelSemanticChromePresentationLaw = (() => {
     win.addEventListener('resize',schedule,opts);
     win.addEventListener('blur',clearPoint,opts);
     doc.addEventListener('visibilitychange',()=>{if(doc.hidden)clearPoint();},opts);
-    const observer=new win.MutationObserver(()=>{
+    const observer=new win.MutationObserver(records=>{
+      if(!records.some(record=>relevantMutation(root,record)))return;
       if(!bufferAcquiring(root))glitter.darken();
       schedule();
     });
     record.defer(()=>observer.disconnect());
     observer.observe(root,{subtree:true,childList:true,attributes:true,
-      attributeFilter:[rootAttr,bufferStateAttr,bufferDragAttr,'disabled','aria-disabled','inert','href','role','type']});
+      attributeFilter:[unchromableAttr,rootAttr,bufferStateAttr,bufferDragAttr,'disabled','aria-disabled','inert','href','role','type']});
     return {setOilGlitter:options=>glitter.set(options)};
   }
 
@@ -1974,7 +2000,7 @@ var McelSemanticChromePresentationLaw = (() => {
       item.element.getAttribute("data-mcel-priority") === "primary" &&
       item.element.getAttribute("data-mcel-tasks")?.split(/\s+/).includes("compute"));
     const units = [...new Set(targets.map(item =>
-      item.element.closest('[data-mcel-working-unit][data-mcel-sizing="intrinsic"]')))].filter(Boolean);
+      item.element.closest('[data-mcel-working-unit][data-mcel-sizing="intrinsic"]')))].filter(element=>element&&chromeEligible(element));
     if (units.length !== 1) return {status:"refused",reason:"Exactly one primary intrinsic compute working unit required"};
     const unit=units[0];
     const workspace=unit.parentElement;

@@ -11,6 +11,113 @@
   function finitePositive(value) { return Number.isFinite(Number(value)) && Number(value) > 0; }
   function orderedUnique(items) { return [...new Set(items)]; }
 
+  // Operational presentation is an explicit causal graph, not a role sort.
+  // A review can follow one command and precede the next. No state, intent,
+  // visibility or authorization is inferred from these presentation edges.
+  const OPERATION_ROLES = Object.freeze(["objective","context","prerequisite",
+    "input","command","review","result","state","history","diagnostic"]);
+  function planOperationalPresentation(groups) {
+    if (!Array.isArray(groups)) fail("operational groups required");
+    const steps=new Map(), groupIds=new Set();
+    const validId=id=>typeof id==="string" && id.length>0 && id.trim()===id;
+    for(const group of groups){
+      if(!group||!validId(group.id)||groupIds.has(group.id)||!Array.isArray(group.steps)||!group.steps.length)
+        fail("invalid operational group: "+group?.id);
+      groupIds.add(group.id);
+      for(const step of group.steps){
+        if(!step||!validId(step.id)||steps.has(step.id)||!OPERATION_ROLES.includes(step.role))
+          fail("invalid or duplicate operational step: "+step?.id);
+        if((step.after!==undefined&&!Array.isArray(step.after))||
+            (step.remediation!==undefined&&!Array.isArray(step.remediation)))
+          fail("invalid operational references: "+step.id);
+        steps.set(step.id,{...step,group:group.id});
+      }
+    }
+    for(const step of steps.values()){
+      for(const id of step.after||[]){
+        if(!steps.has(id)||steps.get(id).group!==step.group||id===step.id)
+          fail("invalid local ordering edge: "+step.id+" after "+id);
+      }
+      for(const id of step.remediation||[]){
+        if(step.role!=="prerequisite"||steps.get(id)?.role!=="command")
+          fail("invalid remediation relationship: "+step.id+" -> "+id);
+      }
+    }
+    return groups.map(group=>{
+      const pending=group.steps.slice(), order=[], emitted=new Set();
+      while(pending.length){
+        const index=pending.findIndex(step=>(step.after||[]).every(id=>emitted.has(id)));
+        if(index<0)fail("cyclic operational ordering: "+group.id);
+        const [step]=pending.splice(index,1);order.push(step.id);emitted.add(step.id);
+      }
+      return {id:group.id,order};
+    });
+  }
+  // Authored compatibility surfaces use the same planner. Validate the whole
+  // graph before touching DOM; move existing nodes only, before binding or focus.
+  function mountOperationalPresentation(root) {
+    const hosts=[...root.querySelectorAll("[data-mcel-operation-group]")];
+    const nodes=new Map();
+    const words=s=>String(s||"").trim().split(/\s+/).filter(Boolean);
+    const groups=hosts.map(host=>({id:host.dataset.mcelOperationGroup,
+      steps:[...host.children].map(node=>{
+        const id=node.dataset.mcelOperationStep;
+        if(!id||nodes.has(id))fail("unclassified or duplicate operational child: "+id);
+        nodes.set(id,node);
+        return {id,role:node.dataset.mcelOperationRole,after:words(node.dataset.mcelOperationAfter),
+          remediation:words(node.dataset.mcelOperationRemediation)};
+      })}));
+    const plan=planOperationalPresentation(groups);
+    for(const [i,group] of plan.entries()){
+      const host=hosts[i];
+      const actual=[...host.children].map(node=>node.dataset.mcelOperationStep);
+      if(group.order.some((id,j)=>id!==actual[j]))
+        for(const id of group.order)host.append(nodes.get(id));
+    }
+    return plan;
+  }
+
+  // Translate existing native IR into the same causal graph used by authored
+  // surfaces. A guard observation is review/context, not an output of the
+  // guarded command. Only unambiguous state producers supply result edges.
+  function planNativeOperationalPresentation(regions, nodes, intents) {
+    const ref=x=>typeof x?.ref==="string"?x.ref:"";
+    const conditions=x=>!x?[]:Array.isArray(x.all)?x.all.flatMap(conditions):
+      Array.isArray(x.any)?x.any.flatMap(conditions):[ref(x.state)].filter(Boolean);
+    const groups=[], ambiguous=[];
+    for(const region of regions.values()) {
+      const members=(region.members||[]).map(m=>nodes.get(ref(m))).filter(Boolean);
+      if(!members.length)continue;
+      const commands=members.filter(n=>["control","form"].includes(n.nodeKind)&&intents.has(ref(n.intent)));
+      const steps=members.map(n=>({id:n.id,role:commands.includes(n)?"command":
+        n.nodeKind==="operation-evidence"?"diagnostic":"context",after:[]}));
+      const byId=new Map(steps.map(s=>[s.id,s]));
+      for(const n of members.filter(n=>n.nodeKind==="state-value")) {
+        const state=ref(n.value?.state);if(!state)continue;
+        const consumers=commands.filter(cmd=>conditions(cmd.enabledWhen).includes(state)||
+          (intents.get(ref(cmd.intent)).requestArguments||[]).some(a=>ref(a.state)===state));
+        const producers=commands.filter(cmd=>!consumers.includes(cmd)&&
+          (intents.get(ref(cmd.intent)).resultBindings||[]).some(b=>ref(b.target)===state));
+        if(consumers.length){byId.get(n.id).role="review";for(const cmd of consumers)byId.get(cmd.id).after.push(n.id);}
+        if(producers.length===1){byId.get(n.id).after.push(producers[0].id);if(!consumers.length)byId.get(n.id).role="result";}
+        else if(producers.length>1)ambiguous.push({region:region.id,node:n.id,reason:"multiple-producers"});
+      }
+      // A cyclic inferred graph is not an explicit contract: keep the original
+      // sequence and report the ambiguity rather than making up a causal order.
+      const group={id:region.id,steps};
+      try{planOperationalPresentation([group]);groups.push(group);}
+      catch(error){if(!String(error.message).includes("cyclic operational ordering"))throw error;
+        ambiguous.push({region:region.id,reason:"cyclic-inferred-dependencies"});
+        groups.push({id:region.id,steps:steps.map(step=>({...step,after:[]}))});}
+    }
+    // Native members can legitimately appear in multiple regions. Scope graph
+    // identity to the region, then translate back to the original IR IDs.
+    const scoped=groups.map(g=>({id:g.id,steps:g.steps.map(step=>({...step,
+      id:JSON.stringify([g.id,step.id]),after:step.after.map(id=>JSON.stringify([g.id,id]))}))}));
+    return {groups,plan:planOperationalPresentation(scoped).map(g=>({id:g.id,
+      order:g.order.map(id=>JSON.parse(id)[1])})),ambiguous};
+  }
+
   function inferWorkspaceLayout({semanticSurface, layoutGrammar, mode, width, visibleRegions, gap = 12, forceSingleColumn = false}) {
     if (!semanticSurface || !layoutGrammar || !Array.isArray(semanticSurface.regions)
         || !Array.isArray(layoutGrammar.regions)) fail("semantic regions and layout relationships are required");
@@ -2062,7 +2169,8 @@
     }});
   }
 
-  global.McelSemanticLayoutInference = Object.freeze({SCHEMA, ADAPTIVE_SCHEMA, TREE_SCHEMA,
+  global.McelSemanticLayoutInference = Object.freeze({SCHEMA, OPERATION_ROLES,
+    planOperationalPresentation, planNativeOperationalPresentation, mountOperationalPresentation, ADAPTIVE_SCHEMA, TREE_SCHEMA,
     evaluateSemanticCollectionLayout, separateSemanticCollectionLayout, applySemanticCollectionLayout,
     mountSemanticCollectionLayout, clearSemanticCollectionLayout,
     canonicalLayoutTree, evaluateCanonicalLayoutTree, separateCanonicalTreeLayout, applyCanonicalLayoutTree, clearCanonicalLayoutTree,

@@ -142,7 +142,6 @@ if errorlevel 1 (
 rem Ordinary restarts stay headless unless explicitly requested. A fresh
 rem hardened authority leaves only non-secret eligibility metadata here.
 set "MC_FIRST_INSTALL_ONLY="
-if not "%MC_OPEN_BROWSER%"=="1" if not exist "%LOCALAPPDATA%\MainComputer\AuthBootstrap\first-install.json" goto mc_skip_open_browser
 if not "%MC_OPEN_BROWSER%"=="1" set "MC_FIRST_INSTALL_ONLY=-FirstInstallOnly"
 
 set "MC_OPEN_BROWSER_HELPER=%MC_ROOT%\scripts\open-main-computer-browser.ps1"

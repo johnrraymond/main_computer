@@ -93,7 +93,7 @@ button,input,select{font:inherit;padding:.4rem}button{cursor:pointer}
 <header><h1>MCEL Semantic Calculator Candidate</h1><p>Opt-in compiler/runtime integration test; production Calculator unchanged.</p></header>
 <div id="mcel-phase2c-app" aria-label="MCEL generated Calculator"></div>
 <div id="mcel-phase2c-diagnostic" role="status" aria-live="polite"></div>
-<script type="application/json" id="mcel-phase2c-ir">""" + payload + "</script>\n" +         asset(CORE) + "\n" + "\n".join(asset(path) for path in COLOR_LAW_ASSETS) + "\n" + asset(RUNTIME) + "\n" + asset(PORT) + "\n" +         """<script>
+<script type="application/json" id="mcel-phase2c-ir">""" + payload + "</script>\n" +         asset(CORE) + "\n" + "\n".join(asset(path) for path in COLOR_LAW_ASSETS) + "\n" + asset(RUNTIME.with_name("mcel-semantic-layout-inference.js")) + "\n" + asset(RUNTIME) + "\n" + asset(PORT) + "\n" +         """<script>
 (function(){"use strict";
   const status=document.getElementById("mcel-phase2c-diagnostic");
   try {

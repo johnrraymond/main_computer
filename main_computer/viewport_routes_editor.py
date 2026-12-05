@@ -17,6 +17,7 @@ from main_computer.mcel_project_edit_transaction import (
     prepare_project_edit_transaction,
 )
 from main_computer.mcel_editor_save_stall_probe import observe_save
+from main_computer.editor_repository import request_repository, resolve_repository
 from main_computer.viewport_state import *  # noqa: F401,F403
 
 
@@ -30,25 +31,40 @@ _EDITOR_MAX_REPLACEMENT_CHARS = 20_000_000
 
 
 class ViewportEditorRoutesMixin:
+    def _handle_editor_repository_resolve(self) -> None:
+        try:
+            body = self._read_json()
+            scope = resolve_repository(self.server.config.workspace, body.get("repo"))
+            self._send_json({"ok": True, "repository": scope.public(), "workspace_scope": scope.workspace_scope})
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+    def _editor_request_repo(self, body):
+        scope = request_repository(self.server.config.workspace, body)
+        return scope, scope.path if scope else self._editor_repo_dir(str(body.get("repo_dir", body.get("repoDir", ".")) or "."))
+
     def _handle_editor_files(self) -> None:
         try:
             body = self._read_json()
-            repo = self._editor_repo_dir(str(body.get("repo_dir", ".") or "."))
+            scope, repo = self._editor_request_repo(body)
             path = str(body.get("path", "") or "").strip()
             query = str(body.get("query", "") or "").strip().lower()
             limit = max(1, min(1000, int(body.get("limit", 500) or 500)))
             if query:
                 files = self._editor_file_entries(repo, query=query, limit=limit)
                 self.server.signal("api-editor-files-search", repo=repo, query=query, count=len(files), limit=limit)
-                self._send_json({"repo_dir": str(repo), "path": "", "files": files, "count": len(files), "limit": limit})
+                self._send_json({"repo_dir": str(repo), "path": "", "files": files, "count": len(files), "limit": limit, **({"repository": scope.public()} if scope else {})})
             else:
                 directory = self._editor_directory_path(repo, path)
-                entries = self._editor_directory_entries(repo, directory, limit=limit)
+                entries = self._editor_directory_entries(
+                    repo, directory, limit=limit, probe_children=body.get("probe_children") is not False
+                )
                 relative_path = directory.relative_to(repo).as_posix() if directory != repo else ""
                 self.server.signal("api-editor-files-dir", repo=repo, path=relative_path or ".", count=len(entries), limit=limit)
                 self._send_json(
                     {
                         "repo_dir": str(repo),
+                        **({"repository": scope.public()} if scope else {}),
                         "path": relative_path,
                         "entries": entries,
                         "count": len(entries),
@@ -62,7 +78,7 @@ class ViewportEditorRoutesMixin:
     def _handle_editor_read(self) -> None:
         try:
             body = self._read_json()
-            repo = self._editor_repo_dir(str(body.get("repo_dir", ".") or "."))
+            scope, repo = self._editor_request_repo(body)
             files = self._editor_selected_files(repo, parse_file_list(body.get("files", "")))
             if not files:
                 self._send_json({"ok": False, "error": "Mark at least one file to read."}, status=HTTPStatus.BAD_REQUEST)
@@ -87,23 +103,25 @@ class ViewportEditorRoutesMixin:
                 stdout_chars=len(stdout),
                 stdout_excerpt=self._log_excerpt(stdout),
             )
-            self._append_aider_context_entry(
-                kind="read",
-                repo_dir=str(repo),
-                files=[item["path"] for item in file_payloads],
-                instruction=str(body.get("instruction", "") or ""),
-                dry_run=True,
-                ok=True,
-                route="/api/applications/editor/read",
-                returncode=0,
-                duration_ms=0,
-                result_excerpt=stdout,
-            )
+            if scope is None:
+                self._append_aider_context_entry(
+                    kind="read",
+                    repo_dir=str(repo),
+                    files=[item["path"] for item in file_payloads],
+                    instruction=str(body.get("instruction", "") or ""),
+                    dry_run=True,
+                    ok=True,
+                    route="/api/applications/editor/read",
+                    returncode=0,
+                    duration_ms=0,
+                    result_excerpt=stdout,
+                )
             self._send_json(
                 {
                     "ok": True,
                     "kind": "read",
                     "repo_dir": str(repo),
+                    **({"repository": scope.public()} if scope else {}),
                     "files": file_payloads,
                     "stdout": stdout,
                     "stderr": "",
@@ -122,7 +140,7 @@ class ViewportEditorRoutesMixin:
     def _handle_editor_project_manifest(self) -> None:
         try:
             body = self._read_json()
-            repo = self._editor_repo_dir(str(body.get("repo_dir", ".") or "."))
+            scope, repo = self._editor_request_repo(body)
             report = inspect_project_manifest(
                 repo_root=repo,
                 project_root=body.get("project_root", "."),
@@ -138,6 +156,7 @@ class ViewportEditorRoutesMixin:
                     **report,
                     "schema": _EDITOR_PROJECT_MANIFEST_SCHEMA,
                     "repo_dir": self._editor_workspace_relative(repo),
+                    **({"repository": scope.public()} if scope else {}),
                 }
             )
         except ProjectEditTransactionError as exc:
@@ -151,7 +170,7 @@ class ViewportEditorRoutesMixin:
         output_dir: Path | None = None
         try:
             body = self._read_json()
-            repo = self._editor_repo_dir(str(body.get("repo_dir", ".") or "."))
+            scope, repo = self._editor_request_repo(body)
             raw_changes = body.get("changes")
             if raw_changes is None:
                 raw_changes = body.get("replacement_files")
@@ -182,6 +201,7 @@ class ViewportEditorRoutesMixin:
                     "state": "prepared",
                     "handle": handle,
                     "repo_dir": self._editor_workspace_relative(repo),
+                    **({"repository": scope.public()} if scope else {}),
                     "transaction": self._editor_public_transaction(report),
                 }
             )
@@ -199,7 +219,7 @@ class ViewportEditorRoutesMixin:
     def _handle_editor_project_transaction_apply(self) -> None:
         try:
             body = self._read_json()
-            repo = self._editor_repo_dir(str(body.get("repo_dir", ".") or "."))
+            scope, repo = self._editor_request_repo(body)
             if body.get("reviewed") is not True or (
                 body.get("approved") is not True and body.get("confirmed") is not True
             ):
@@ -228,6 +248,7 @@ class ViewportEditorRoutesMixin:
                     "state": "applied",
                     "handle": handle,
                     "repo_dir": self._editor_workspace_relative(repo),
+                    **({"repository": scope.public()} if scope else {}),
                     "transaction": self._editor_public_transaction(report),
                     "receipt": self._editor_public_receipt(receipt),
                     "changedFiles": [item["path"] for item in receipt["files"]],
@@ -244,7 +265,7 @@ class ViewportEditorRoutesMixin:
         output_dir: Path | None = None
         try:
             body = self._read_json()
-            repo = self._editor_repo_dir(str(body.get("repo_dir", body.get("repoDir", ".")) or "."))
+            scope, repo = self._editor_request_repo(body)
             if body.get("explicit_save") is not True and body.get("explicitSave") is not True and body.get("confirmed") is not True:
                 raise ValueError("File save requires explicit_save=true or explicitSave=true.")
             if body.get("stale_source_checked") is not True and body.get("staleSourceChecked") is not True and body.get("sourceFreshnessChecked") is not True:
@@ -313,6 +334,7 @@ class ViewportEditorRoutesMixin:
                         "state": "applied",
                         "handle": handle,
                         "repo_dir": self._editor_workspace_relative(repo),
+                    **({"repository": scope.public()} if scope else {}),
                         "savedPath": receipt["files"][0]["path"],
                         "transaction": self._editor_public_transaction(report),
                         "receipt": self._editor_public_receipt(receipt),
@@ -438,6 +460,7 @@ class ViewportEditorRoutesMixin:
                 validations=self._editor_validation_commands(validation_profile, client_validations),
                 artifact_name="mcel-code-editor-project-edit.zip",
                 project_manifest_scope=project_manifest_scope,
+                patch_tool=Path(__file__).resolve().parents[1] / "new_patch.py",
             )
             metadata = {
                 "schema": _EDITOR_TRANSACTION_SCHEMA,
@@ -542,7 +565,7 @@ class ViewportEditorRoutesMixin:
             return True
         return path.is_file() and path.suffix.lower() in skipped_suffixes
 
-    def _editor_directory_entries(self, repo: Path, directory: Path, *, limit: int) -> list[dict[str, Any]]:
+    def _editor_directory_entries(self, repo: Path, directory: Path, *, limit: int, probe_children: bool = True) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
         children = sorted(
             (child for child in directory.iterdir() if not self._editor_skip_path(repo, child)),
@@ -556,9 +579,9 @@ class ViewportEditorRoutesMixin:
                     "path": relative,
                     "name": child.name,
                     "kind": "dir" if child.is_dir() else "file",
-                    "has_children": child.is_dir() and any(
+                    **({"has_children": child.is_dir() and any(
                         not self._editor_skip_path(repo, grandchild) for grandchild in child.iterdir()
-                    ),
+                    )} if probe_children else {}),
                     "bytes": 0 if child.is_dir() else stat.st_size,
                     "mtime": stat.st_mtime,
                 }

@@ -7,6 +7,7 @@ click in place. An address is not authorization to read or mutate the resource.
 from __future__ import annotations
 
 import re
+from main_computer.editor_repository import repository_path
 from urllib.parse import quote, unquote, urlsplit, parse_qsl
 
 SCHEMA = "mcel.navigation-destination.v1"
@@ -30,7 +31,7 @@ def validate_workspace_query(path: str, query: str) -> bool:
     try:
         if re.search(r"%(?![0-9a-fA-F]{2})", query):
             return False
-        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=3)
+        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=4)
         if len(dict(pairs)) != len(pairs):
             return False
         for key, value in pairs:
@@ -42,11 +43,19 @@ def validate_workspace_query(path: str, query: str) -> bool:
                 valid = key == "workbook" and 0 < len(value) <= 256 and not any(c in value for c in "\\:") and all(part and not part.startswith(".") for part in value.split("/")) and value.lower().endswith(".xlsx")
             elif path == "/applications/chat-console":
                 valid = key == "thread" and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,255}", value))
+            elif path == "/applications/document":
+                valid = key == "document" and (value == "" or bool(re.fullmatch(r"new:[0-9a-f]{32}", value)) or (len(value) <= 512 and not any(c in value for c in "\\:") and all(part and part not in (".", "..") for part in value.split("/"))))
+            elif path == "/applications/terminal":
+                valid = key == "session" and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value))
+            elif path == "/applications/code-editor":
+                valid = (key == "repo" and repository_path(value) or key == "file" and (value == "" or repository_path(value, allow_root=False)))
+            elif path == "/applications/file-explorer":
+                valid = (key == "root" and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value)) or key in ("directory", "preview") and (key != "preview" or bool(value)) and len(value) <= 512 and not any(c in value for c in "\\:") and (not value or all(part and part not in (".", "..") for part in value.split("/"))) or key == "search" and 0 < len(value) <= 256 and bool(value.strip()))
             else:
                 valid = False
             if not valid:
                 return False
-        return bool(pairs)
+        return bool(pairs) and (path != "/applications/file-explorer" or "root" in dict(pairs)) and (path != "/applications/code-editor" or "repo" in dict(pairs))
     except (ValueError, UnicodeError):
         return False
 
@@ -164,7 +173,7 @@ def resource_navigation_protocol(apps: list[dict]) -> dict:
             "routes": routes, "fileHandlers": dict(FILE_RESOURCE_HANDLERS),
             # Existing source-backed embedding relationship. Further slots
             # require an enrolled host and its own acceptance evidence.
-            "slots": {"onlyoffice": {"workbook-chat": ["chat-console"]}}}
+            "slots": {"onlyoffice": {"workbook-chat": ["chat-console"]}, "code-editor": {"repository-terminal": ["terminal"]}}}
 
 
 # Route suffix -> semantic view. All admission, dispatch, and browser route
@@ -183,3 +192,13 @@ def task_manager_navigation_routes() -> dict[str, str]:
         "applications.task-manager." + suffix,
         "/applications/task-manager/" + suffix))
         for suffix, view in TASK_MANAGER_VIEW_TABS.items()}
+
+
+# Revision Control workspace addresses are shared by admission, shell and child.
+REVISION_CONTROL_VIEWS = ('overview', 'changes', 'history', 'branches', 'integrate', 'change-sets', 'shelves', 'patches', 'archives', 'remote', 'groups', 'operations', 'repositories', 'exclusions', 'recovery')
+
+def revision_control_navigation_routes() -> dict[str, str]:
+    return {view: resolve_destination(make_destination(
+        "applications.revision-control." + view,
+        "/applications/revision-control" + ("/" + view if view != "overview" else "")))
+        for view in REVISION_CONTROL_VIEWS}

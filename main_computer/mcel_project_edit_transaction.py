@@ -671,8 +671,9 @@ def _run_new_patch_dry_run(
     repo_root: Path,
     changes: Sequence[NormalizedChange],
     artifact_path: Path,
+    patch_tool: Path | None = None,
 ) -> dict[str, Any]:
-    patch_tool = repo_root / "new_patch.py"
+    patch_tool = patch_tool or repo_root / "new_patch.py"
     if not patch_tool.is_file():
         raise ProjectEditTransactionError(
             "dry_run",
@@ -681,7 +682,6 @@ def _run_new_patch_dry_run(
 
     with tempfile.TemporaryDirectory(prefix="mcel-project-edit-dryrun-") as temp:
         dry_root = Path(temp)
-        shutil.copy2(patch_tool, dry_root / "new_patch.py")
         for change in changes:
             if change.operation != "modify":
                 continue
@@ -690,7 +690,7 @@ def _run_new_patch_dry_run(
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
 
-        command = [sys.executable, "new_patch.py", str(artifact_path), "--dry-run"]
+        command = [sys.executable, str(patch_tool.resolve()), str(artifact_path), "--target-root", str(dry_root), "--dry-run"]
         process = subprocess.run(
             command,
             cwd=dry_root,
@@ -732,6 +732,7 @@ def prepare_project_edit_transaction(
     validations: Sequence[Mapping[str, Any]] | None = None,
     artifact_name: str = "mcel-project-edit-overlay.zip",
     project_manifest_scope: str = FULL_PROJECT_SCOPE,
+    patch_tool: Path | None = None,
 ) -> dict[str, Any]:
     """Stage, validate, package, and dry-run a reviewed replacement-file set.
 
@@ -842,6 +843,7 @@ def prepare_project_edit_transaction(
                 repo_root=repo_root,
                 changes=normalized_changes,
                 artifact_path=artifact_path,
+                patch_tool=patch_tool,
             )
     except Exception:
         artifact_path.unlink(missing_ok=True)

@@ -103,7 +103,15 @@
   function registerWorkspaceAddress(child,id,restore,projectView){
     try{if(id!==active||child!==frame.contentWindow||child.document!==frame.contentDocument||liveWorkspace())return null;}catch(_){return null;}
     const r={id,child,document:child.document,restore,projectView};workspaceReceiver=r;
-    return Object.freeze({release(){if(workspaceReceiver===r)workspaceReceiver=null;},commit(href,mode){
+    return Object.freeze({release(){if(workspaceReceiver===r)workspaceReceiver=null;},navigate(href){
+      if(liveWorkspace()!==r||viewTransitionBusy||recoveringHistory||staged||!routeFaithful||!resourceCoordinator.canLeave())return false;
+      try{
+        href=root.McelResourceNavigation.workspaceAddress(id,href);
+        if(location.pathname+location.search===href)return true;
+        const app=allowed.get(id),target=new URL(href,location.origin);target.searchParams.set(childOnlyKey,'1');
+        history.pushState({mcelShellApp:id},'',href);replaceNativeFrame(app,target.pathname+target.search);rememberHistory();return true;
+      }catch(_){return false;}
+    },commit(href,mode){
       if(liveWorkspace()!==r||!['push','replace'].includes(mode)||viewTransitionBusy)return false;
       try{
         href=root.McelResourceNavigation.workspaceAddress(id,href);
@@ -111,7 +119,7 @@
           if(location.pathname+location.search!==href)history[mode==='replace'?'replaceState':'pushState']({mcelShellApp:id},'',href);
         }else{
           const outer=new URL(location.href);const target=new URL(href,'https://mcel.invalid');
-          for(const k of ['query','limit','includeConnections','workbook','thread'])outer.searchParams.delete(k);
+          for(const k of root.McelResourceNavigation.workspaceFieldNames())outer.searchParams.delete(k);
           for(const [k,v] of target.searchParams)outer.searchParams.set(k,v);
           history[mode==='replace'?'replaceState':'pushState']({mcelShellApp:id},'',outer.pathname+outer.search);
         }
@@ -429,7 +437,17 @@
     frame = next;
     previous.replaceWith(next);
   }
-  function select(id, push, task = null, userConsent = false) {
+  // A read-only, observed resource handoff may open an addressed workspace
+  // without first creating an intermediate bare application history entry.
+  function requestWorkspaceOpen(child,id,href,isCurrent){
+    try{
+      if(active!=='file-explorer'||id!=='code-editor'||!routeFaithful||child!==frame.contentWindow||child.document!==frame.contentDocument||typeof isCurrent!=='function'||!isCurrent())return false;
+      href=root.McelResourceNavigation.workspaceAddress(id,href);
+      if(!new URL(href,'https://mcel.invalid').searchParams.has('repo'))return false;
+      return select(id,true,null,false,href);
+    }catch(_){return false;}
+  }
+  function select(id, push, task = null, userConsent = false, destination = null) {
     if (viewTransitionBusy || recoveringHistory) return false;
     if (staged) finishStage(staged,"refused",push?"cancelled-by-navigation":"history-traversal");
     const app = allowed.get(id);
@@ -454,6 +472,7 @@
         replaceNativeFrame(app,childHref(app,task,true));rememberHistory();return true;
       }
     }
+    if(!changed&&push&&task===null&&id!=='task-manager'&&wr&&committedWorkspace){closeLauncher(false);return true;}
     // Enrolled resource hosts can veto destructive shell transitions; legacy
     // unregistered hosts retain their existing behavior until migration.
     if (changed && !(userConsent ? resourceCoordinator.canLeaveWithConsent() : resourceCoordinator.canLeave())) return refusedDeparture();
@@ -478,6 +497,12 @@
         return true;
       }
     }
+    if(destination){
+      // Commit the canonical address before retiring the source document. A
+      // history write failure must not destroy the source workspace.
+      if(!changed||!push||task!==null)return false;
+      try{history.pushState({mcelShellApp:id},'',destination);}catch(_){return false;}
+    }
     if (changed) {
       active = id;
       for (const [slug, link] of buttons) {
@@ -486,7 +511,9 @@
       }
       document.title = "MCEL Shell · " + app.title;
       mount.dataset.mode = app.mount;
-      replaceNativeFrame(app, app.mount === "overview" ? null : childHref(app, task, !push));
+      const target=destination?new URL(destination,'https://mcel.invalid'):null;
+      if(target)target.searchParams.set(childOnlyKey,'1');
+      replaceNativeFrame(app, app.mount === "overview" ? null : target?target.pathname+target.search:childHref(app, task, !push));
       status.textContent = (canonicalPromoted ? "Canonical" : "Candidate") +
         " · semantic shell authority · " + app.title +
         (app.mount !== "overview" ? " · child application authority unchanged" : " · choose an app");
@@ -502,7 +529,7 @@
         replaceNativeFrame(app, desired);
       }
     }
-    if (push && location.pathname + location.search !== candidateHref(id, task))
+    if (push && !destination && location.pathname + location.search !== candidateHref(id, task))
       history.pushState({mcelShellApp: id}, "", candidateHref(id, task));
     rememberHistory();
     if (changed) root.dispatchEvent(new CustomEvent("mcel-shell-selection", {detail:{appId:id}}));
@@ -617,7 +644,7 @@
   root.__mcelApplicationsShell = Object.freeze({
     appId: ir.application.appId, contract: "mcel.applications-shell.candidate.v1",
     layoutAuthority: "mcel.layout-tree.v1", select:(id,push,task=null)=>select(id,push,task), getActive: () => active,
-    routePreview, canonicalPromoted, registerViewNavigation, registerWorkspaceAddress,
+    routePreview, canonicalPromoted, registerViewNavigation, registerWorkspaceAddress, requestWorkspaceOpen,
     getLastViewNavigationReceipt: () => lastViewReceipt,
     registerResourceNavigation, requestResourceActivation, claimStagedResource, acknowledgeStagedResource,
     getLastResourceActivationReceipt:()=>lastActivation,

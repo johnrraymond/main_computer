@@ -4,12 +4,35 @@ function Write-PostInstallManifest {
     param([string]$PayloadRoot, [string]$Version)
     $paths = @(
         'pyproject.toml', 'requirements.txt', 'start_v2.bat', 'stop_v2.bat',
-        'main_computer/bootstrap/cli.py', 'main_computer/auth_bootstrap.py',
+        'main_computer/bootstrap/cli.py', 'main_computer/bootstrap/install_root.py', 'main_computer/bootstrap/upgrade.py', 'tools/install_upgrade_recovery.py', 'main_computer/auth_bootstrap.py',
+    'main_computer/bootstrap/install_migrations.py', 'main_computer/bootstrap/install_state_migrations.py', 'main_computer/navigation_receipt_migrations.py', 'main_computer/mcel_navigation_receipts.py',
         'main_computer/auth_windows_acl.py', 'main_computer/hardened_ingress.py',
         'main_computer/onlyoffice_deployment.py', 'main_computer/mcel_applications_shell_host.py',
         'main_computer/auth_hostnames.py', 'main_computer/slh/storage.py',
         'tools/mcel_functional_auth.py', 'scripts/main-computer-start-stop.ps1',
-        'scripts/windows/post-install-verify.py', 'scripts/windows/verify-main-computer-installation.ps1'
+        'scripts/windows/post-install-verify.py', 'scripts/windows/verify-main-computer-installation.ps1',
+        'main_computer/gateway_domains.py',
+        'main_computer/auth_bootstrap_service.py',
+        'main_computer/auth_bootstrap_service_deployment.py',
+        'main_computer/onlyoffice_secure_runtime.py',
+        'main_computer/viewport_routes_onlyoffice.py',
+        'main_computer/viewport_server.py',
+        'main_computer/heartbeat.py',
+        'main_computer/service_supervisor.py',
+        'main_computer/app_control.py',
+        'main_computer/web/applications/scripts/mcel-onlyoffice-port.js',
+        'tools/mcel_gateway_domains.py',
+        'tools/mcel_onlyoffice_deployment.py',
+        'docker-compose.onlyoffice.yml',
+        'scripts/open-main-computer-browser.ps1',
+        'deploy/onlyoffice-hardened-nginx.conf',
+        'deploy/onlyoffice-editor-host.html',
+        'deploy/onlyoffice-editor-host.js',
+        'deploy/onlyoffice-workbook-capabilities.js',
+        'deploy/onlyoffice-workbook-plugin/config.json',
+        'deploy/onlyoffice-workbook-plugin/index.html',
+        'deploy/onlyoffice-workbook-plugin/probe.js',
+        'docker-compose.onlyoffice.hardened.yml'
     )
     $files = [ordered]@{}
     foreach ($rel in $paths) {
@@ -47,9 +70,8 @@ function Assert-DebugInstallTarget {
         }
         $cursor = Split-Path -Parent $cursor
     }
-    $ports = @(28865, 28866)
-    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $ports -contains $_.LocalPort })
-    if ($listeners.Count -gt 0) { throw 'VERIFY_INSTALL_DEBUG_RUNNING: Stop the installed Debug instance with its normal stop_v2.bat before retrying. Do not stop the primary gateway.' }
+    # A running Debug instance is permitted here: Setup stops the selected
+    # installation only after the user confirms Upgrade or Fresh.
     $existing = Test-Path -LiteralPath $debugRoot -PathType Container
     $launcherHash = $null
     if ($existing) {
@@ -158,10 +180,32 @@ function Invoke-InstallerPostVerification {
         if ((Get-FileHash -LiteralPath $installedManifest -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Manifest.Sha256) { throw 'VERIFY_INSTALL_WRONG_MANIFEST' }
         # Do not execute a verifier from a different or stale package.
         $expected = Get-Content -LiteralPath $Manifest.Path -Raw | ConvertFrom-Json
-        foreach ($relative in @('scripts/windows/verify-main-computer-installation.ps1','scripts/windows/post-install-verify.py')) {
+        foreach ($relative in @('scripts/windows/verify-main-computer-installation.ps1','scripts/windows/post-install-verify.py','main_computer/bootstrap/upgrade.py','tools/install_upgrade_recovery.py','main_computer/bootstrap/install_migrations.py','main_computer/bootstrap/install_state_migrations.py','main_computer/navigation_receipt_migrations.py','main_computer/mcel_navigation_receipts.py')) {
             $digest = (Get-FileHash -LiteralPath (Join-Path $installed $relative) -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($digest -ne $expected.files.PSObject.Properties[$relative].Value) { throw "VERIFY_INSTALL_VERIFIER_CHANGED: $relative" }
         }
+        $installedRecord = Get-Content -LiteralPath (Join-Path $installed 'runtime/main-computer-install.json') -Raw | ConvertFrom-Json
+        $record['install_action'] = $installedRecord.install_action
+        if ($installedRecord.install_action -eq 'upgrade') {
+            if (-not $before.Existing -or -not $installedRecord.upgrade_journal) { throw 'VERIFY_INSTALL_UPGRADE_JOURNAL_REQUIRED' }
+            $record['upgrade_journal'] = $installedRecord.upgrade_journal
+            # Check carried state before the real startup can write to it.
+            Push-Location $installed
+            try {
+                & ([string]$launch.venv_python) -m tools.install_upgrade_recovery verify --root $installed --journal $installedRecord.upgrade_journal
+                if ($LASTEXITCODE -ne 0) { throw 'VERIFY_INSTALL_UPGRADE_STATE_FAILED' }
+            } finally { Pop-Location }
+            $record['upgrade_state_verified'] = $true
+        } elseif (($before.Existing -and $installedRecord.install_action -ne 'fresh') -or (-not $before.Existing -and $installedRecord.install_action -ne 'new')) {
+            throw 'VERIFY_INSTALL_UNEXPECTED_INSTALL_ACTION'
+        }
+        Push-Location $installed
+        try {
+            & ([string]$launch.venv_python) -m main_computer.bootstrap.install_state_migrations --root $installed --prestart
+            if ($LASTEXITCODE -ne 0) { throw 'VERIFY_INSTALL_MIGRATION_FAILED' }
+        } finally { Pop-Location }
+        $record['migration_verified'] = $true
+        $record['migration_receipt'] = Join-Path $installed 'runtime/install-lifecycle/migration-receipt.json'
         # The existing setup deliberately leaves startup to the user. Exercise
         # the same batch launcher as the installed shortcut, not a test backend.
         $startDigest = (Get-FileHash -LiteralPath (Join-Path $installed 'start_v2.bat') -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -183,6 +227,9 @@ function Invoke-InstallerPostVerification {
     }
     catch {
         $record['reason'] = $_.Exception.Message
+        if ($record.Contains('upgrade_journal')) {
+            Write-Warning "Upgrade recovery point retained: $($record['upgrade_journal']). Do not restore old live data without checking compatibility."
+        }
         throw
     }
     finally {

@@ -77,6 +77,7 @@ def test_late_nested_read_does_not_replace_latest_file_capability_evidence():
               const fetcher=async (url,opts) => {
                 const body=JSON.parse(opts.body||'{}');calls.push({url,body});
                 if(url.endsWith('/roots'))return reply({ok:true,roots:[{id:'workspace',label:'Workspace'}]});
+                if(url.endsWith('/code-address'))return reply({ok:true,root_id:body.root_id,relative_path:body.relative_path,kind:body.kind,repository:{repo:'.'},file:body.relative_path});
                 if(!url.endsWith('/list'))throw Error('unexpected endpoint');
                 const parent=body.relative_path;
                 if(parent==='')return reply({ok:true,root_id:'workspace',relative_path:'',entries:[
@@ -119,8 +120,8 @@ def test_late_nested_read_does_not_replace_latest_file_capability_evidence():
             assert result == {
                 'currentAuthorized': True,
                 'oldAuthorized': False,
-                'navigations': ['/applications/code-editor'],
-                'requestCount': 5,
+                'navigations': ['/applications/code-editor?repo=.&file=src%2Fcurrent.js'],
+                'requestCount': 6,
             }
         finally:
             browser.close()

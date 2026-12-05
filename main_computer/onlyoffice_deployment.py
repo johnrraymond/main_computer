@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 from main_computer.auth_hostnames import APP_PORTS, HOSTS
+from main_computer.gateway_domains import base_state, state_for_root, domain, installed_mode
 
 POLICY_NAME = 'onlyoffice-deployment.json'
 SECRET_NAME = 'onlyoffice-deployment-secrets.json'
@@ -16,10 +17,9 @@ DOCS_PORT = 18086
 DOCS_ORIGIN = f'https://{HOSTS["onlyoffice"]}:{DOCS_PORT}'
 
 
-def state_path() -> Path:
-    if os.name != 'nt' or not os.getenv('LOCALAPPDATA'):
-        raise RuntimeError('WINDOWS_LOCALAPPDATA_REQUIRED')
-    return Path(os.environ['LOCALAPPDATA']) / 'MainComputer' / 'AuthBootstrap'
+def state_path(root: Path | None = None) -> Path:
+    base = base_state()
+    return state_for_root(base, root) if root is not None else base
 
 
 def same_path(a, b) -> bool:
@@ -36,8 +36,12 @@ def read_policy(state: Path) -> dict | None:
         raise RuntimeError('INVALID_DEPLOYMENT_POLICY')
     if value['mode'] == 'hardened':
         owner, roots = value.get('primary'), value.get('roots')
-        if (owner not in {'dev', 'unleashed'} or not isinstance(roots, dict)
-                or owner not in roots or not set(roots) <= {owner, 'debug', 'safe'}
+        isolated = value.get('gateway_domain')
+        valid_owner = owner in {'dev', 'unleashed'} if isolated is None else (
+            owner in APP_PORTS and domain(owner).name == isolated)
+        allowed_roots = {owner, 'debug', 'safe'} if isolated is None else {owner}
+        if (not valid_owner or not isinstance(roots, dict)
+                or owner not in roots or not set(roots) <= allowed_roots
                 or not all(isinstance(x, str) and Path(x).is_absolute() for x in roots.values())
                 or len({os.path.normcase(str(Path(x).resolve())) for x in roots.values()}) != len(roots)):
             raise RuntimeError('INVALID_DEPLOYMENT_LANE_POLICY')
@@ -97,28 +101,29 @@ def public_environment(state: Path, root: Path, *, check_source=True) -> dict[st
     lane = lane_for(policy, root)
     if check_source:
         verify_source(policy, root)
+    spec = domain(lane if policy.get('gateway_domain') else 'primary')
     port = APP_PORTS[lane]
     return {MANAGED: '1', 'MAIN_COMPUTER_HARDENED_CANDIDATE': '1',
             'MAIN_COMPUTER_PRIMARY_OWNER': policy['primary'], 'MAIN_COMPUTER_INSTALLATION_MODE': lane,
             'MAIN_COMPUTER_AUTH_BOOTSTRAP_ENABLED': '1' if lane == policy['primary'] else '0',
-            'MAIN_COMPUTER_AUTH_BOOTSTRAP_PORT': '8875',
+            'MAIN_COMPUTER_AUTH_BOOTSTRAP_PORT': str(spec.gateway_port),
             'MAIN_COMPUTER_CONTROL_PORT': str(port),
             'MAIN_COMPUTER_HEARTBEAT_PORT': str(port+1),
             'MAIN_COMPUTER_MAIN_LOG_PORT': str(port+2),
             'MAIN_COMPUTER_MAIN_LOG_URL': f'http://127.0.0.1:{port+2}',
             'MAIN_COMPUTER_ONLYOFFICE_ENABLED': '1', 'MAIN_COMPUTER_ONLYOFFICE_MODE': 'docker',
-            'MAIN_COMPUTER_ONLYOFFICE_PROJECT': PROJECT,
-            'MAIN_COMPUTER_ONLYOFFICE_PORT': '18085',
-            'MAIN_COMPUTER_ONLYOFFICE_CONTAINER_NAME': 'main-computer-onlyoffice-documentserver',
+            'MAIN_COMPUTER_ONLYOFFICE_PROJECT': spec.project,
+            'MAIN_COMPUTER_ONLYOFFICE_PORT': str(spec.docs_port),
+            'MAIN_COMPUTER_ONLYOFFICE_CONTAINER_NAME': spec.container,
             'MAIN_COMPUTER_ONLYOFFICE_JWT_ENABLED': 'true',
             'MAIN_COMPUTER_ONLYOFFICE_ALLOW_PRIVATE_IP_ADDRESS': 'true',
             'MAIN_COMPUTER_ONLYOFFICE_ALLOW_META_IP_ADDRESS': 'false',
-            'MAIN_COMPUTER_ONLYOFFICE_HTTPS_PORT': str(DOCS_PORT),
-            'MAIN_COMPUTER_ONLYOFFICE_PUBLIC_URL': DOCS_ORIGIN,
-            'MAIN_COMPUTER_ONLYOFFICE_BROWSER_PUBLIC_URL': DOCS_ORIGIN,
-            'MAIN_COMPUTER_ONLYOFFICE_INTERNAL_URL': 'http://127.0.0.1:18085',
+            'MAIN_COMPUTER_ONLYOFFICE_HTTPS_PORT': str(spec.docs_https_port),
+            'MAIN_COMPUTER_ONLYOFFICE_PUBLIC_URL': spec.docs_origin,
+            'MAIN_COMPUTER_ONLYOFFICE_BROWSER_PUBLIC_URL': spec.docs_origin,
+            'MAIN_COMPUTER_ONLYOFFICE_INTERNAL_URL': f'http://127.0.0.1:{spec.docs_port}',
             'MAIN_COMPUTER_ONLYOFFICE_CALLBACK_BASE_URL': f'http://host.docker.internal:{port}',
-            'MAIN_COMPUTER_ONLYOFFICE_STOP_ON_STOP': '0'}
+            'MAIN_COMPUTER_ONLYOFFICE_STOP_ON_STOP': '1' if spec.name != 'primary' else '0'}
 
 
 def secret_environment(state: Path) -> dict[str, str]:
@@ -137,8 +142,10 @@ def apply_runtime_environment(root: Path, *, include_jwt: bool = True) -> None:
     # retain their own ephemeral authority and explicit test configuration.
     if os.name != 'nt':
         return
-    state = state_path()
+    state = state_path(root)
     policy = read_policy(state)
+    if installed_mode(root) in ('debug', 'safe') and not policy:
+        raise RuntimeError('DEDICATED_GATEWAY_NOT_PROVISIONED')
     if os.environ.get(MANAGED) != '1':
         if policy and policy['mode'] == 'hardened':
             raise RuntimeError('HARDENED_DEPLOYMENT_REQUIRES_NORMAL_MANAGED_LAUNCHER')

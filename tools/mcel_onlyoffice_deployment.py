@@ -22,6 +22,7 @@ from contextlib import contextmanager
 
 from main_computer import onlyoffice_deployment as d
 from main_computer.auth_hostnames import APP_PORTS, HOSTS
+from main_computer.gateway_domains import domain, installed_mode
 from tools import mcel_onlyoffice_cutover as certified
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +35,7 @@ DEPLOY_FILES = ('main_computer/onlyoffice_deployment.py', 'tools/mcel_onlyoffice
                 'main_computer/main_log_service.py', 'main_computer/heartbeat.py',
                 'main_computer/openclaw_bridge.py', 'start_v2.bat', 'stop_v2.bat')
 ALL_FILES = tuple(dict.fromkeys((*certified.FILES, *DEPLOY_FILES)))
-PORTS = (8765,8766,8767,28865,28866,28867,38865,38866,38867,8875)
+PORTS = (8765,8766,8767,28865,28866,28867,38865,38866,38867,8875,28875,38875)
 
 
 def say(name, value):
@@ -204,9 +205,10 @@ def prepare_secrets(state):
 
 
 def docker_env(state, policy):
+    spec = domain(policy['primary'] if policy.get('gateway_domain') else 'primary')
     env={**os.environ,**d.secret_environment(state)}
-    env.update({'MAIN_COMPUTER_ONLYOFFICE_CONTAINER_NAME':'main-computer-onlyoffice-documentserver',
-                'MAIN_COMPUTER_ONLYOFFICE_PORT':'18085','MAIN_COMPUTER_ONLYOFFICE_HTTPS_PORT':'18086',
+    env.update({'MAIN_COMPUTER_ONLYOFFICE_CONTAINER_NAME':spec.container,
+                'MAIN_COMPUTER_ONLYOFFICE_PORT':str(spec.docs_port),'MAIN_COMPUTER_ONLYOFFICE_HTTPS_PORT':str(spec.docs_https_port),
                 'MAIN_COMPUTER_ONLYOFFICE_TLS_CERT_PATH':str(state/'tls-cert-localhost.pem'),
                 'MAIN_COMPUTER_ONLYOFFICE_TLS_KEY_PATH':str(state/'tls-key-localhost.pem'),
                 'MAIN_COMPUTER_ONLYOFFICE_JWT_ENABLED':'true','MAIN_COMPUTER_ONLYOFFICE_ALLOW_PRIVATE_IP_ADDRESS':'true',
@@ -217,8 +219,18 @@ def docker_env(state, policy):
 
 def compose(root, state, policy, args, *, hardened=True, capture=False):
     env=docker_env(state,policy)
-    cmd=['docker','compose','--project-name',d.PROJECT,'-f',str(root/'docker-compose.onlyoffice.yml')]
-    if hardened: cmd+=['-f',str(root/'docker-compose.onlyoffice.hardened.yml')]
+    spec = domain(policy['primary'] if policy.get('gateway_domain') else 'primary')
+    cmd=['docker','compose','--project-name',spec.project,'-f',str(root/'docker-compose.onlyoffice.yml')]
+    if hardened:
+        if spec.name == 'primary':
+            overlay = root/'docker-compose.onlyoffice.hardened.yml'
+        else:
+            from tools.mcel_gateway_domains import dedicated_compose
+            overlay = dedicated_compose(root, state, policy) if args[0] == 'up' else state/'docs-domain/compose.json'
+            if not overlay.is_file():
+                if args[0] == 'stop': return None
+                raise RuntimeError('DEDICATED_DOCS_COMPOSE_NOT_PROVISIONED')
+        cmd+=['-f',str(overlay)]
     else: env.update(MAIN_COMPUTER_ONLYOFFICE_JWT_ENABLED='false',MAIN_COMPUTER_ONLYOFFICE_JWT_SECRET='',MAIN_COMPUTER_ONLYOFFICE_ALLOW_META_IP_ADDRESS='true')
     # Never print compose config (contains JWT). Capture errors privately and
     # report only exit status, not Docker output that might include secrets.
@@ -240,35 +252,41 @@ def image_id(tag):
 
 
 def docs_ready(state, policy):
-    row=docker_inspect('main-computer-onlyoffice-documentserver')
+    spec = domain(policy['primary'] if policy.get('gateway_domain') else 'primary')
+    row=docker_inspect(spec.container)
     cfg=dict(v.split('=',1) for v in row['Config']['Env'] if '=' in v)
     labels=row['Config'].get('Labels') or {}
-    require(labels.get('com.docker.compose.project')==d.PROJECT and labels.get('com.docker.compose.service')=='onlyoffice','DOCUMENTSERVER_COMPOSE_OWNERSHIP_MISMATCH')
+    require(labels.get('com.docker.compose.project')==spec.project and labels.get('com.docker.compose.service')=='onlyoffice','DOCUMENTSERVER_COMPOSE_OWNERSHIP_MISMATCH')
     require(row['State']['Running'] and row['Image']==policy['image_id'] and cfg.get('JWT_ENABLED')=='true'
             and secrets.compare_digest(cfg.get('JWT_SECRET',''),d.secret_environment(state)['MAIN_COMPUTER_ONLYOFFICE_JWT_SECRET'])
             and cfg.get('ALLOW_META_IP_ADDRESS')=='false','DOCUMENTSERVER_RUNTIME_POLICY_MISMATCH')
     ports=row['NetworkSettings']['Ports'].get('80/tcp') or []
-    require(ports==[{'HostIp':'127.0.0.1','HostPort':'18085'}],'DOCUMENTSERVER_BINDING_MISMATCH')
-    proxy=subprocess.run(['docker','ps','--filter','label=com.docker.compose.project='+d.PROJECT,
+    require(ports==[{'HostIp':'127.0.0.1','HostPort':str(spec.docs_port)}],'DOCUMENTSERVER_BINDING_MISMATCH')
+    proxy=subprocess.run(['docker','ps','--filter','label=com.docker.compose.project='+spec.project,
                           '--filter','label=com.docker.compose.service=docs-https','--format','{{.ID}}'],
                           capture_output=True,text=True,timeout=30)
     ids=proxy.stdout.splitlines()
     require(proxy.returncode==0 and len(ids)==1,'EXACTLY_ONE_DOCS_HTTPS_OWNER_REQUIRED')
     proxy_row=docker_inspect(ids[0])
-    require(proxy_row['State']['Running'] and proxy_row['NetworkSettings']['Ports'].get('443/tcp')==[{'HostIp':'127.0.0.1','HostPort':'18086'}], 'DOCS_HTTPS_BINDING_MISMATCH')
-    code,_,body=certified.request(HOSTS['onlyoffice'],d.DOCS_PORT,state/'tls-cert-localhost.pem','/healthcheck')
+    require(proxy_row['State']['Running'] and proxy_row['NetworkSettings']['Ports'].get('443/tcp')==[{'HostIp':'127.0.0.1','HostPort':str(spec.docs_https_port)}], 'DOCS_HTTPS_BINDING_MISMATCH')
+    code,_,body=certified.request(spec.docs_host,spec.docs_https_port,state/'tls-cert-localhost.pem','/healthcheck')
     require(code==200 and body.strip()==b'true','DOCUMENTSERVER_HTTPS_NOT_READY')
 
 
 def configure_docker(state, root, action):
     policy=d.read_policy(state)
     require(policy and policy['mode']=='hardened','HARDENED_DEPLOYMENT_NOT_SELECTED')
-    lane=d.lane_for(policy,root); d.verify_source(policy,root)
+    lane=d.lane_for(policy,root)
+    if action != 'stop': d.verify_source(policy,root)
+    spec = domain(lane if policy.get('gateway_domain') else 'primary')
     if action=='start':
         lane_ports=[APP_PORTS[lane]+i for i in range(3)]
-        if lane==policy['primary']: lane_ports.append(8875)
+        if lane==policy['primary']: lane_ports.append(spec.gateway_port)
         require(not (set(lane_ports)&set(process_listeners())), 'LANE_LISTENERS_NOT_RELEASED_'+lane)
     if action=='start' and lane==policy['primary']:
+        if not policy.get('image_id'):
+            from tools.mcel_gateway_domains import pin_initial_image
+            policy = pin_initial_image(state, root, policy)
         require(image_id(policy['image_tag'])==policy['image_id'],'DOCUMENTSERVER_IMAGE_CHANGED_RECERTIFY')
         # Certificate preflight ran before the supervisor was stopped. Docker
         # mounts the same private cert files; existing named volumes survive.
@@ -282,8 +300,10 @@ def configure_docker(state, root, action):
     elif action in {'start','status'}:
         docs_ready(state,policy)
     elif action=='stop':
-        raise RuntimeError('SHARED_DOCUMENTSERVER_STOP_REQUIRES_EXPLICIT_ROLLBACK')
-    say('shared-documentserver','PASS')
+        if spec.name == 'primary':
+            raise RuntimeError('SHARED_DOCUMENTSERVER_STOP_REQUIRES_EXPLICIT_ROLLBACK')
+        compose(root,state,policy,['stop'])
+    say('documentserver-'+spec.name,'PASS')
 
 
 def promote(state, root, opts):
@@ -291,9 +311,7 @@ def promote(state, root, opts):
     existing=d.read_policy(state)
     require(not existing or existing['mode']=='legacy','ALREADY_HARDENED_ROLLBACK_OR_VERIFY')
     roots={opts.primary:str(root)}
-    for lane in ('debug','safe'):
-        path=getattr(opts,lane+'_root')
-        if path: roots[lane]=str(path.resolve())
+    require(not getattr(opts,'debug_root',None) and not getattr(opts,'safe_root',None), 'DEDICATED_GATEWAY_DOMAINS_REQUIRED')
     no_supervisors(roots)
     source_evidence(root)
     fp=d.file_hashes(root,ALL_FILES)
@@ -308,7 +326,7 @@ def promote(state, root, opts):
     r=subprocess.run([sys.executable,'-m','main_computer.auth_bootstrap_service','--root',str(root),'preflight'],cwd=root,env=env,timeout=300)
     require(r.returncode==0,'HARDENED_CERTIFICATE_PREFLIGHT_FAILED')
     prepare_secrets(state)
-    selected={'schema':1,'mode':'hardened','primary':opts.primary,'roots':roots,'fingerprint':fp,
+    selected={'schema':1,'mode':'hardened','gateway_domain':'primary','primary':opts.primary,'roots':roots,'fingerprint':fp,
               'image_tag':opts.tag,'image_id':image_id(opts.tag)}
     # Commit only after all preconditions. Actual startup is the ordinary launcher.
     no_supervisors(roots)
@@ -346,7 +364,7 @@ def runtime_receipt_matches(report, policy, fingerprints, listeners):
             and report.get('fingerprint') == fingerprints[policy['primary']]
             and report.get('roots') == policy['roots']
             and report.get('verdict') in {'PASS_NORMAL_STARTUP_PRIMARY_ONLY', 'PASS_NORMAL_STARTUP_REGISTERED_LANES'}
-            and set(report.get('listener_pids', {})) == {str(p) for p in ({8875} | {APP_PORTS[lane] for lane in policy['roots']})}
+            and set(report.get('listener_pids', {})) == {str(p) for p in ({domain(policy['primary'] if policy.get('gateway_domain') else 'primary').gateway_port} | {APP_PORTS[lane] for lane in policy['roots']})}
             and all(listeners.get(int(k)) == v for k, v in report['listener_pids'].items()))
 
 
@@ -355,14 +373,16 @@ def verify(state, root):
     require(d.lane_for(policy,root)==policy['primary'],'VERIFY_FROM_PRIMARY_ROOT_REQUIRED')
     fingerprints=runtime_source_fingerprints(policy)
     docs_ready(state,policy); say('shared-documentserver','PASS')
-    expected_ports={8875}|{APP_PORTS[lane] for lane in policy['roots']}
+    spec=domain(policy['primary'] if policy.get('gateway_domain') else 'primary')
+    gateway=spec.gateway_port
+    expected_ports={gateway}|{APP_PORTS[lane] for lane in policy['roots']}
     deadline=time.monotonic()+180
     while True:
         owners=process_listeners()
         if expected_ports<=set(owners) or time.monotonic()>=deadline: break
         time.sleep(3)
     require(expected_ports<=set(owners),'NORMAL_STARTUP_LISTENERS_NOT_READY')
-    for lane in {'debug','safe'}-set(policy['roots']):
+    for lane in ({'debug','safe'}-set(policy['roots']) if not policy.get('gateway_domain') else set()):
         require(APP_PORTS[lane] not in owners,'UNREGISTERED_LANE_LISTENING_'+lane)
         require(certified.request(HOSTS[lane],8875,state/'tls-cert-localhost.pem','/api/auth/bootstrap/session')[0]==403,'UNREGISTERED_HOST_NOT_DENIED_'+lane)
     # Match running normal supervisor state and actual listener PID, not an
@@ -376,7 +396,7 @@ def verify(state, root):
                     'main_computer.app_control',r),'NORMAL_SUPERVISOR_APP_NOT_LISTENING_'+lane)
         require(bool(info['auth_supervised'])==(lane==policy['primary']),'SHARED_AUTH_OWNERSHIP_MISMATCH_'+lane)
         if lane==policy['primary']:
-            require(auth and supervised_listener(auth,info['service']['pid'],owners.get(8875),processes,
+            require(auth and supervised_listener(auth,info['service']['pid'],owners.get(gateway),processes,
                         'main_computer.auth_bootstrap_service_deployment',r),'NORMAL_AUTH_SUPERVISOR_NOT_LISTENING')
         else: require(not auth or auth['state']!='running','SECOND_AUTH_OWNER_'+lane)
         conn=http.client.HTTPConnection('127.0.0.1',p,timeout=30)
@@ -391,7 +411,7 @@ def verify(state, root):
     from main_computer.auth_bootstrap import BootstrapAuthority, proof_file_path
     from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeout
     cert=state/'tls-cert-localhost.pem'; primary=HOSTS[policy['primary']]
-    cookie=certified.auth_cookie(SimpleNamespace(server_port=8875),proof_file_path(state),cert,host=primary)
+    cookie=certified.auth_cookie(SimpleNamespace(server_port=gateway),proof_file_path(state),cert,host=primary)
     name, token=cookie.split('=',1)
     try:
         with sync_playwright() as pw:
@@ -399,19 +419,19 @@ def verify(state, root):
             try:
                 context=browser.new_context(ignore_https_errors=False)
                 for lane in policy['roots']:
-                    host=HOSTS[lane]; origin=f'https://{host}:8875'
+                    host=HOSTS[lane]; origin=f'https://{host}:{gateway}'
                     if host != primary:
-                        status, headers,_=certified.request(primary,8875,cert,'/auth/handoff/start?target='+host,cookie=cookie)
+                        status, headers,_=certified.request(primary,gateway,cert,'/auth/handoff/start?target='+host,cookie=cookie)
                         require(status==303,'LIVE_HANDOFF_ISSUE_FAILED_'+lane)
                         url=urlsplit(headers['Location'])
-                        status,headers,_=certified.request(host,8875,cert,url.path+'?'+url.query)
+                        status,headers,_=certified.request(host,gateway,cert,url.path+'?'+url.query)
                         require(status==303 and headers.get('Set-Cookie','').split(';')[0]==cookie,'LIVE_HANDOFF_REDEEM_FAILED_'+lane)
                     context.add_cookies([{'name':name,'value':token,'url':origin,'secure':True,'httpOnly':True,'sameSite':'Strict'}])
                     page=context.new_page()
                     response=page.goto(origin+'/api/auth/bootstrap/session',wait_until='domcontentloaded',timeout=90000)
                     require(response and response.status==200 and response.json()['authenticated'],'EDGE_CURRENTUSER_AUTH_FAILED_'+lane)
                     data=page.evaluate("""async () => {const r=await fetch('/api/applications/onlyoffice/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({probe:true,timeout_s:10})});return {status:r.status,body:await r.json()};}""")
-                    require(data['status']==200 and data['body'].get('jwt_enabled') and data['body'].get('jwt_configured') and data['body'].get('public_url')==d.DOCS_ORIGIN and data['body'].get('callback_base_url')==f'http://host.docker.internal:{APP_PORTS[lane]}' and data['body'].get('api_reachable') is True and data['body'].get('server_probe',{}).get('url')=='http://127.0.0.1:18085/web-apps/apps/api/documents/api.js','LIVE_GATEWAY_LANE_STATUS_MISMATCH_'+lane)
+                    require(data['status']==200 and data['body'].get('jwt_enabled') and data['body'].get('jwt_configured') and data['body'].get('public_url')==spec.docs_origin and data['body'].get('callback_base_url')==f'http://host.docker.internal:{APP_PORTS[lane]}' and data['body'].get('api_reachable') is True and data['body'].get('server_probe',{}).get('url')==f'http://127.0.0.1:{spec.docs_port}/web-apps/apps/api/documents/api.js','LIVE_GATEWAY_LANE_STATUS_MISMATCH_'+lane)
                     response=page.goto(origin+'/graphical',wait_until='domcontentloaded',timeout=90000)
                     require(response and response.status==200 and urlsplit(page.url).path=='/graphical','NORMAL_GRAPHICAL_ROUTE_FAILED_'+lane)
                     # The canonical shell must actually mount its native child.
@@ -431,9 +451,9 @@ def verify(state, root):
                         raise RuntimeError('NORMAL_ONLYOFFICE_CHILD_NOT_VISIBLE_'+lane) from None
                     say('edge-native-onlyoffice-frame-'+lane,'PASS')
                     page.close(); say('edge-trusted-route-'+lane,'PASS')
-                page=context.new_page(); response=page.goto(d.DOCS_ORIGIN+'/healthcheck',timeout=90000)
+                page=context.new_page(); response=page.goto(spec.docs_origin+'/healthcheck',timeout=90000)
                 require(response and response.status==200,'EDGE_DOCUMENTSERVER_TRUST_FAILED')
-                require(not any(c['name']==name for c in context.cookies([d.DOCS_ORIGIN])),'MC_COOKIE_LEAK_TO_DOCS_ORIGIN')
+                require(not any(c['name']==name for c in context.cookies([spec.docs_origin])),'MC_COOKIE_LEAK_TO_DOCS_ORIGIN')
                 say('edge-currentuser-docs-trust','PASS')
             finally: browser.close()
     finally: BootstrapAuthority(state).sessions.revoke(token)
@@ -626,11 +646,20 @@ def main(argv=None):
     p.add_argument('--debug-root',type=Path); p.add_argument('--safe-root',type=Path)
     p.add_argument('--tag',default='latest'); p.add_argument('--authorize-cutover',action='store_true'); p.add_argument('--authorize-rollback',action='store_true')
     p.add_argument('--for-stop',action='store_true')
+    p.add_argument('--prepare',action='store_true')
     p.add_argument('--docker-action',choices=('start','status','stop'),default='status')
     opts=p.parse_args(argv); root=opts.root.resolve()
     try:
-        state=d.state_path()
-        if opts.action=='environment': print(json.dumps(d.public_environment(state,root,check_source=not opts.for_stop))); return 0
+        state=d.state_path(root) if opts.action in ('environment','docker','verify') else d.state_path()
+        if opts.action=='environment':
+            mode=installed_mode(root)
+            if mode and opts.prepare:
+                from tools.mcel_gateway_domains import prepare
+                # Start must not re-pin a changed installation.
+                prepare(root)
+            if mode and not d.read_policy(state):
+                raise RuntimeError('INSTALLATION_GATEWAY_NOT_PROVISIONED')
+            print(json.dumps(d.public_environment(state,root,check_source=not opts.for_stop))); return 0
         if opts.action=='status':
             policy=d.read_policy(state); say('selection',policy['mode'] if policy else 'legacy');
             if policy and policy['mode']=='hardened':

@@ -37,7 +37,7 @@ def test_shell_catalog_matches_existing_registry_and_file_associations():
     catalog = json.loads(re.search(r'id="mcel-applications-shell-registry" type="application/json">(.*?)</script>', page).group(1))
     assert catalog['resourceNavigationProtocol'] == resource_navigation_protocol(catalog['apps'])
     assert catalog['resourceNavigationProtocol']['fileHandlers'] == FILE_RESOURCE_HANDLERS
-    assert catalog['resourceNavigationProtocol']['slots'] == {'onlyoffice': {'workbook-chat': ['chat-console']}}
+    assert catalog['resourceNavigationProtocol']['slots'] == {'onlyoffice': {'workbook-chat': ['chat-console']}, 'code-editor': {'repository-terminal': ['terminal']}}
     assert 'browser' in catalog['resourceNavigationProtocol']['routes']
 
 

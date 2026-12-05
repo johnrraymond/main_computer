@@ -73,11 +73,12 @@ def partition(source, targets):
     worker+='\n'+foreign('def Link.wait() -> IO(String):')+foreign('def Link.arg(index: U32) -> IO(String):')+foreign('def Link.reply(value: String) -> IO(Unit):')
     worker+='@unsafe def Link.loop() -> IO(Unit):\n  do IO<Unit>:\n    tag : String <- Link.wait()\n    Link.dispatch0(tag)\n\n'
     for i,s in enumerate(specs):
-        worker+=f'@unsafe def Link.dispatch{i}(+tag: String) -> IO(Unit):\n  match String.eq(tag,"{s["id"]}"):\n    case True{{}}:\n      do IO<Unit>:\n'
+        worker+=f'@unsafe def Link.dispatch{i}(+tag: String) -> IO(Unit):\n  Link.choose{i}(String.eq(tag,"{s["id"]}"),tag)\n\n'
+        worker+=f'@unsafe def Link.choose{i}(ok: Bool, tag: String) -> IO(Unit):\n  match ok:\n    case True{{}}:\n      do IO<Unit>:\n'
         worker+=''.join(f'        a{k} : String <- Link.arg({k})\n' for k in range(s['arity']))
         worker+=f'        result : String <- {s["symbol"]}('+','.join('a'+str(k) for k in range(s['arity']))+')\n        Link.reply(result)\n        Link.loop()\n'
         worker+=f'    case False{{}}:\n      Link.dispatch{i+1}(tag)\n\n'
-    worker+=f'def Link.dispatch{len(specs)}(tag: String) -> IO(Unit):\n  match String.eq(tag,"0"):\n    case True{{}}:\n      IO.pure(Unit,Unit{{}})\n    case False{{}}:\n      IO.die(Unit,1,"invalid link request")\n\ndef main() -> IO(Unit):\n  Link.loop()\n'
+    worker+=f'def Link.dispatch{len(specs)}(tag: String) -> IO(Unit):\n  Link.stop(String.eq(tag,"0"))\n\ndef Link.stop(ok: Bool) -> IO(Unit):\n  match ok:\n    case True{{}}:\n      IO.pure(Unit,Unit{{}})\n    case False{{}}:\n      IO.die(Unit,1,"invalid link request")\n\ndef main() -> IO(Unit):\n  Link.loop()\n'
     # Do not reorder the original source bodies except ordering of declarations.
     worker=reorder_bend_declarations(worker)
     return caller,worker,specs
@@ -148,7 +149,7 @@ def build_part(folder,role,code,specs,bend,cc,env,budget):
         if result['status']!='PASS':raise RuntimeError(role+' '+label+' '+result['status'])
     stage('BEND_TO_C',[bend,'program.bend','-o','program.c']);c=d/'program.c';obj=d/'part.o'
     stage('CLANG_OBJECT',[cc,'-std=c11','-O0','-fno-lto','-c',str(c),'-o',str(obj)])
-    row['exports']=localize(obj,role);row['object']=split.elf_record(obj);row['c_bytes']=c.stat().st_size
+    row['exports']=localize(obj,role);row['object']=split.elf_record(obj);row['c_bytes']=c.stat().st_size;row['c_sha256']=split.digest(c)
     if split.digest(d/'program.bend')!=row['source_sha256'] or any(split.digest(d/n)!=h for n,h in row['companion_sha256'].items()):raise ValueError('staged input changed')
     atomic_json(dest/'report.json',row);return obj,row
 
@@ -186,7 +187,54 @@ def verify_bakeoff(path,source_hash):
     return evidence
 
 
-def run(folder,budget,previous,bakeoff):
+def reuse_builds(resume, folder, receipt, code, caller, specs, expected, env):
+    """Reuse only verified, completed build artifacts; execute baseline again.
+
+    The old caller receipt did not pin the generated C hash. Only its
+    recorded inputs and final localized object are eligible for reuse.
+    """
+    resume=Path(resume).resolve()
+    if not resume.is_relative_to(ROOT/'runtime/reports/python3_to_bend2_b03v_link'):
+        raise ValueError('resume receipt must be under runtime/reports')
+    old=json.loads((resume/'report.json').read_text(encoding='utf8'))
+    if old.get('schema')!=receipt['schema'] or old.get('production_promotion') is not False:
+        raise ValueError('resume schema or scope mismatch')
+    for key in ('toolchain','retained_sha256','scale_evidence','targets','oracle','source_sha256'):
+        if old.get(key)!=receipt[key]:raise ValueError('resume mismatch: '+key)
+    base=old['baseline'];part=old['parts']['caller']
+    if base.get('status')!='PROBE_DIFFERENTIAL_PASS' or any(base['stages'][k]['status']!='PASS' for k in ('BEND_TO_C','CLANG_O0')) or any(part['stages'][k]['status']!='PASS' for k in ('BEND_TO_C','CLANG_OBJECT')):
+        raise ValueError('resume requires completed baseline and caller')
+    def verify_input(role,src,files,hashes,row,artifact,record):
+        d=resume/role/'input'
+        wanted={n:hashlib.sha256(data).hexdigest() for n,data in files.items()}
+        if hashes!=wanted or row['source_sha256']!=hashlib.sha256(src.encode()).hexdigest():raise ValueError('resume input recipe drift: '+role)
+        for n,h in {'program.bend':row['source_sha256'],**wanted,artifact:record['sha256']}.items():
+            if split.digest(d/n)!=h:raise ValueError('resume artifact drift: '+role+'/'+n)
+        if split.elf_record(d/artifact)['bytes']!=record['bytes']:raise ValueError('resume ELF size drift')
+        return d
+    base_d=verify_input('baseline',code,assets(code),base['runtime_sha256'],base,'program.bin',base['binary'])
+    if split.digest(base_d/'program.c')!=base['c_sha256']:raise ValueError('resume baseline C drift')
+    files=scalar_assets(caller,False);files['b03v_bridge.c']=caller_bridge(specs).encode()
+    caller_d=verify_input('caller',caller,files,part['companion_sha256'],part,'part.o',part['object'])
+    if symbols(caller_d/'part.o')!={'b03v_caller_main','b03v_shared_scalar'}:raise ValueError('resume caller ELF exports drift')
+    for role, d, names in [('baseline',base_d,['program.bend','program.c','program.bin',*base['runtime_sha256']]),('caller',caller_d,['program.bend','part.o',*part['companion_sha256']])]:
+        dst=folder/role/'input';dst.mkdir(parents=True)
+        for n in names:
+            shutil.copy2(d/n,dst/n)
+            if split.digest(dst/n)!=split.digest(d/n):raise ValueError('resume copy drift: '+role+'/'+n)
+    base['binary']=split.elf_record(folder/'baseline/input/program.bin')
+    part['object']=split.elf_record(folder/'caller/input/part.o')
+    with tempfile.TemporaryDirectory(prefix='b03v-resume-baseline-') as td:
+        exe=folder/'baseline/input/program.bin';exe.chmod(0o700)
+        proc=subprocess.run([str(exe)],cwd=td,env=env,capture_output=True,text=True,timeout=60)
+    if proc.returncode or proc.stderr or proc.stdout.splitlines()!=expected:raise ValueError('resumed baseline differential mismatch')
+    receipt['resume']={'from':str(resume),'receipt_sha256':split.digest(resume/'report.json'),'baseline_reexecuted':True,'caller_object_reused':True,'historical_caller_c_sha256':'NOT_RECORDED_NOT_REUSED'}
+    atomic_json(folder/'baseline/report.json',base);atomic_json(folder/'caller/report.json',part)
+    print('B03V_LINK BASELINE_AND_CALLER_REUSED_VERIFIED',flush=True)
+    return base,part
+
+
+def run(folder,budget,previous,bakeoff,resume=None):
     folder.mkdir(parents=True,exist_ok=False);r={'schema':'py2bend.b03v-linked-experiment.v1','status':'FAILED','production_promotion':False,'whole_service_equivalence':'NOT_ESTABLISHED','stages':{},'parts':{},'scope':'TWO_PRIVATE_BEND_EVALUATORS_ONE_PY2BEND_OBJECT_STORE_SAME_THREAD_SYNCHRONOUS_NO_CYCLES'}
     def save():atomic_json(folder/'report.json',r)
     try:
@@ -199,9 +247,18 @@ def run(folder,budget,previous,bakeoff):
         raw,entry,verify=split.retained(ROOT,previous);r['retained_sha256']=entry['bend_sha256']
         r['scale_evidence']=verify_bakeoff(bakeoff,entry['bend_sha256']);verify();del raw
         code,caller,worker,specs,expected,inputs=prepare(folder);r['targets']=specs;r['oracle']=expected;r['source_sha256']={n:hashlib.sha256(b).hexdigest() for n,b in inputs.items()};save()
-        base=bake.compile_arm(folder/'baseline',code,cc,bend,env,budget,expected);r['baseline']=base;save()
-        if base['status']!='PROBE_DIFFERENTIAL_PASS':raise ValueError('monolithic oracle mismatch')
-        for role,src in [('caller',caller),('worker',worker)]:
+        if resume is not None:
+            base,part=reuse_builds(resume,folder,r,code,caller,specs,expected,env)
+            r['baseline']=base;r['parts']['caller']=part;save()
+            pending=[('worker',worker)]
+        else:
+            # Try the previously failing worker first to avoid wasting time.
+            print('B03V_LINK worker BEGIN',flush=True)
+            obj,row=build_part(folder,'worker',worker,specs,bend,cc,env,budget);r['parts']['worker']=row;save()
+            base=bake.compile_arm(folder/'baseline',code,cc,bend,env,budget,expected);r['baseline']=base;save()
+            if base['status']!='PROBE_DIFFERENTIAL_PASS':raise ValueError('monolithic oracle mismatch')
+            pending=[('caller',caller)]
+        for role,src in pending:
             print('B03V_LINK',role,'BEGIN',flush=True);obj,row=build_part(folder,role,src,specs,bend,cc,env,budget);r['parts'][role]=row;save()
         a=folder/'caller/input/part.o';b=folder/'worker/input/part.o';driver=Path(__file__).with_name('b03v_link_driver.c');elf=folder/'linked.bin'
         r['driver_sha256']=split.digest(driver);driver_o=folder/'driver.o'
@@ -251,10 +308,10 @@ def run(folder,budget,previous,bakeoff):
 
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',type=Path,required=True);p.add_argument('--bakeoff',type=Path,required=True);p.add_argument('--budget-gib',type=float,default=16);a=p.parse_args(argv)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',type=Path,required=True);p.add_argument('--bakeoff',type=Path,required=True);p.add_argument('--budget-gib',type=float,default=16);p.add_argument('--resume',type=Path,help='reuse verified baseline and caller from prior B03V5 report directory');a=p.parse_args(argv)
     if not 1<=a.budget_gib<=19:p.error('budget must be between 1 and 19 GiB')
     routed=route_campaign('b03v_link_acceptance',argv)
     if routed is not None:return routed
-    folder=ROOT/'runtime/reports/python3_to_bend2_b03v_link'/uuid.uuid4().hex[:16];r=run(folder,int(a.budget_gib*2**30),a.run.resolve(),a.bakeoff.resolve());print('B03V_LINK',r['status'],r.get('diagnostic',''),flush=True);print('REPORT',folder/'report.json',flush=True);return 0 if r['status']=='FUNCTIONAL_SEPARATE_LINKAGE_SCOPED_PASS' else 2
+    folder=ROOT/'runtime/reports/python3_to_bend2_b03v_link'/uuid.uuid4().hex[:16];r=run(folder,int(a.budget_gib*2**30),a.run.resolve(),a.bakeoff.resolve(),a.resume);print('B03V_LINK',r['status'],r.get('diagnostic',''),flush=True);print('REPORT',folder/'report.json',flush=True);return 0 if r['status']=='FUNCTIONAL_SEPARATE_LINKAGE_SCOPED_PASS' else 2
 
 if __name__=='__main__':raise SystemExit(main())

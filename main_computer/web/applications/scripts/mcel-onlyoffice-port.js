@@ -17,10 +17,16 @@
     'read-workbook':['workbook-live-reader','read','readWorkbook','external-read',['operation','query']],
     'apply-workbook-writes':['workbook-live-writer','apply','applyWorkbookWrites','consequential',['request']]
   });
+  function expectedDocsHost(){
+    const h=location.hostname;
+    if(h==='debug.main-computer.localhost')return 'onlyoffice-debug.main-computer.localhost';
+    if(h==='safe.main-computer.localhost')return 'onlyoffice-safe.main-computer.localhost';
+    return 'onlyoffice.main-computer.localhost';
+  }
   function mountEditor(host,data,{timeout=120000}={}){
     if(data.hardened_editor_origin!==true)throw Error('Hardened isolated editor configuration required');
     const url=new URL(data.public_url||data.document_server_url);
-    if(url.protocol!=='https:'||url.hostname!=='onlyoffice.main-computer.localhost'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||url.origin===location.origin)throw Error('Invalid isolated Document Server origin');
+    if(url.protocol!=='https:'||url.hostname!==expectedDocsHost()||url.username||url.password||url.pathname!=='/'||url.search||url.hash||url.origin===location.origin)throw Error('Invalid isolated Document Server origin');
     const origin=url.origin,channel=crypto.randomUUID(),frame=document.createElement('iframe');
     frame.title='ONLYOFFICE spreadsheet editor';frame.referrerPolicy='no-referrer';frame.style.cssText='width:100%;height:100%;border:0;display:block';
     const pending=new Map();let initialized=false,closed=false,ready=false,timer,resolveReady,rejectReady;
@@ -85,7 +91,7 @@
         // Validate the response and freshness before dropping the old editor.
         // Never reparent a live iframe or mount an already-obsolete workbook.
         const url=new URL(data.public_url||data.document_server_url);
-        if(url.protocol!=='https:'||url.hostname!=='onlyoffice.main-computer.localhost'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||url.origin===location.origin)throw Error('Invalid isolated Document Server origin');
+        if(url.protocol!=='https:'||url.hostname!==expectedDocsHost()||url.username||url.password||url.pathname!=='/'||url.search||url.hash||url.origin===location.origin)throw Error('Invalid isolated Document Server origin');
         requireCurrent();
         editor?.destroy();editor=null;active='';editorToken='';host.replaceChildren();onStatus('Opening '+path+'…');
         const next=mount(host,data);operation.candidate=next;

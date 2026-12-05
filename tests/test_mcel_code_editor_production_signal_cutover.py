@@ -18,10 +18,10 @@ from playwright.sync_api import sync_playwright
 
 def _production_fixture(repo):
     html=render_semantic_page('code-editor',repo,promoted=True)
-    token='const port=McelSemanticReadPorts.create({appId:ir.application.appId});'
+    token='const port=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository});'
     assert html.count(token)==1
     html=html.replace('<head>','<head>'+FIXTURE_JS,1)
-    return html.replace(token,MONACO_JS+'\nconst port=(window.__editorPort=McelSemanticReadPorts.create({appId:ir.application.appId}));',1)
+    return html.replace(token,MONACO_JS+'\nconst port=(window.__editorPort=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository}));',1)
 
 
 def test_default_is_on_and_rollback_switch_controls_only_code_editor(repo_root,monkeypatch):

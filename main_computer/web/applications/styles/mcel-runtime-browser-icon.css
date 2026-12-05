@@ -7,3 +7,12 @@
   --desktop-icon-panel: rgba(110,176,255,.18);
   --desktop-icon-ink: #051321;
 }
+
+.desktop-icon[data-app="revision-control"] {
+  --desktop-icon-accent: #65c8e6;
+  --desktop-icon-accent-bright: #b9efff;
+  --desktop-icon-border: rgba(101,200,230,.52);
+  --desktop-icon-glow: rgba(101,200,230,.44);
+  --desktop-icon-panel: rgba(101,200,230,.18);
+  --desktop-icon-ink: #051321;
+}

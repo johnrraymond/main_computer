@@ -1913,6 +1913,7 @@ _SEMANTIC_CANONICAL_APPLICATIONS = {
     "onlyoffice": "onlyoffice",
     "email": "email",
     "worker": "worker",
+    "revision-control": "revision-control",
 }
 from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
 
@@ -1928,6 +1929,9 @@ def _semantic_canonical_route(path: str) -> tuple[str, str | None] | None:
         return None
     if len(parts) == 2:
         return semantic, None
+    if semantic == "revision-control" and len(parts) == 3:
+        from main_computer.mcel_navigation_contract import REVISION_CONTROL_VIEWS
+        return (semantic, parts[2]) if parts[2] in REVISION_CONTROL_VIEWS[1:] else None
     if semantic == "task-manager" and len(parts) == 3 and parts[2] in _SEMANTIC_TASK_TABS:
         return semantic, _SEMANTIC_TASK_TABS[parts[2]]
     return None
@@ -2153,6 +2157,9 @@ def dispatch_get(self) -> None:
         elif name == "onlyoffice":
             from main_computer.mcel_onlyoffice_application import render_onlyoffice_page
             page = render_onlyoffice_page()
+        elif name == "revision-control":
+            from main_computer.mcel_revision_control_application import render_revision_control_page
+            page = render_revision_control_page(initial_view=initial_view)
         elif name == "worker":
             from main_computer.mcel_worker_application import render_worker_page
             page = render_worker_page(canonical=True)
@@ -3004,6 +3011,9 @@ def dispatch_post(self) -> None:
     if self.path == "/api/applications/git/server/mirror/setup":
         self._handle_git_server_mirror_setup()
         return
+    if self.path == "/api/applications/editor/repository/resolve":
+        self._handle_editor_repository_resolve()
+        return
     if self.path == "/api/applications/editor/files":
         self._handle_editor_files()
         return
@@ -3027,6 +3037,9 @@ def dispatch_post(self) -> None:
         return
     if self.path == "/api/applications/file-explorer/list":
         self._handle_file_explorer_list()
+        return
+    if self.path == "/api/applications/file-explorer/code-address":
+        self._handle_file_explorer_code_address()
         return
     if self.path == "/api/applications/file-explorer/read":
         self._handle_file_explorer_read()
@@ -3133,6 +3146,9 @@ def dispatch_post(self) -> None:
         return
     if self.path.startswith("/api/applications/game-editor/"):
         self._handle_game_editor_post()
+        return
+    if self.path == "/api/applications/editor/aider/status":
+        self._handle_editor_aider_status()
         return
     if self.path == "/api/applications/aider/prepare":
         self._handle_aider_prepare()

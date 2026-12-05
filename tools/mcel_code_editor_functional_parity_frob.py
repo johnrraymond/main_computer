@@ -166,10 +166,10 @@ window.MainComputerMonacoAdapter={
 
 def candidate_html(repo:Path, *, promoted:bool=False)->str:
     html=render_semantic_page('code-editor',repo,promoted=promoted)
-    token='const port=McelSemanticReadPorts.create({appId:ir.application.appId});'
+    token='const port=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository});'
     if html.count(token)!=1:raise RuntimeError('Editor port mount contract changed')
     html=html.replace('<head>','<head>'+FIXTURE_JS,1)
-    html=html.replace(token,MONACO_JS+'\nconst port=(window.__editorPort=McelSemanticReadPorts.create({appId:ir.application.appId}));',1)
+    html=html.replace(token,MONACO_JS+'\nconst port=(window.__editorPort=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository}));',1)
     return html
 
 def case(cases:list,feature:str,name:str,expected:Any,observed:Any,ok:bool,note:str=''):

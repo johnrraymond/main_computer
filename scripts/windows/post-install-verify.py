@@ -25,12 +25,35 @@ LAUNCHER = 'runtime/start_stop/main-computer-launcher.json'
 INSTALL_MANIFEST = 'runtime/main-computer-install.json'
 REQUIRED = frozenset({
     'pyproject.toml', 'requirements.txt', 'start_v2.bat', 'stop_v2.bat',
-    'main_computer/bootstrap/cli.py', 'main_computer/auth_bootstrap.py',
+    'main_computer/bootstrap/cli.py', 'main_computer/bootstrap/install_root.py', 'main_computer/bootstrap/upgrade.py', 'tools/install_upgrade_recovery.py', 'main_computer/auth_bootstrap.py',
+    'main_computer/bootstrap/install_migrations.py', 'main_computer/bootstrap/install_state_migrations.py', 'main_computer/navigation_receipt_migrations.py', 'main_computer/mcel_navigation_receipts.py',
     'main_computer/auth_windows_acl.py', 'main_computer/hardened_ingress.py',
     'main_computer/onlyoffice_deployment.py', 'main_computer/mcel_applications_shell_host.py',
     'main_computer/auth_hostnames.py', 'main_computer/slh/storage.py',
     'tools/mcel_functional_auth.py', 'scripts/main-computer-start-stop.ps1',
     'scripts/windows/post-install-verify.py', 'scripts/windows/verify-main-computer-installation.ps1',
+    'main_computer/gateway_domains.py',
+    'main_computer/auth_bootstrap_service.py',
+    'main_computer/auth_bootstrap_service_deployment.py',
+    'main_computer/onlyoffice_secure_runtime.py',
+    'main_computer/viewport_routes_onlyoffice.py',
+    'main_computer/viewport_server.py',
+    'main_computer/heartbeat.py',
+    'main_computer/service_supervisor.py',
+    'main_computer/app_control.py',
+    'main_computer/web/applications/scripts/mcel-onlyoffice-port.js',
+    'tools/mcel_gateway_domains.py',
+    'tools/mcel_onlyoffice_deployment.py',
+    'docker-compose.onlyoffice.yml',
+    'scripts/open-main-computer-browser.ps1',
+    'deploy/onlyoffice-hardened-nginx.conf',
+    'deploy/onlyoffice-editor-host.html',
+    'deploy/onlyoffice-editor-host.js',
+    'deploy/onlyoffice-workbook-capabilities.js',
+    'deploy/onlyoffice-workbook-plugin/config.json',
+    'deploy/onlyoffice-workbook-plugin/index.html',
+    'deploy/onlyoffice-workbook-plugin/probe.js',
+    'docker-compose.onlyoffice.hardened.yml',
 })
 MODES = {'unleashed': 8765, 'debug': 28865, 'safe': 38865}
 AUTH = '/api/auth/bootstrap/'
@@ -121,13 +144,44 @@ class LocalTLS(http.client.HTTPSConnection):
             raise
 
 
-def request(host, path, *, cookie=None, body=None):
-    conn = LocalTLS(host, 8875, context=ssl.create_default_context(), timeout=12)
+def domain_tls_context(state):
+    """Select the installation's certificate from the Windows trusted roots.
+
+    Different gateway domains can have identical certificate subjects. OpenSSL's
+    default trust selection need not choose the correct self-signed certificate.
+    Trust only the exact provisioned certificate, and only if Windows already
+    trusts that certificate for TLS server authentication. No trust-store writes.
+    """
+    cert = Path(state) / 'tls-cert-localhost.pem'
+    require(cert.is_file() and not cert.is_symlink(), 'GATEWAY_TLS_CERT_MISSING')
+    try:
+        pem = cert.read_text(encoding='ascii')
+        require(re.fullmatch(r'\s*-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*', pem),
+                'GATEWAY_TLS_CERT_INVALID')
+        der = ssl.PEM_cert_to_DER_cert(pem.strip())
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError('GATEWAY_TLS_CERT_INVALID') from exc
+    require(any(data == der and encoding == 'x509_asn' and
+                (trust is True or '1.3.6.1.5.5.7.3.1' in trust)
+                for data, encoding, trust in ssl.enum_certificates('ROOT')),
+            'GATEWAY_TLS_CERT_NOT_TRUSTED_BY_WINDOWS')
+    # Load the same bytes just checked, not a second read of the path. With
+    # cadata supplied, create_default_context does not import default roots.
+    context = ssl.create_default_context(cadata=pem)
+    require(context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname,
+            'GATEWAY_TLS_VERIFICATION_DISABLED')
+    return context
+
+
+def request(host, path, *, context, cookie=None, body=None):
+    from main_computer.gateway_domains import gateway_port_for_host
+    port = gateway_port_for_host(host)
+    conn = LocalTLS(host, port, context=context, timeout=12)
     headers = {'Accept': 'application/json' if path.startswith('/api/') else 'text/html'}
     if cookie:
         headers['Cookie'] = cookie
     if body is not None:
-        headers.update({'Origin': f'https://{host}:8875', 'Content-Type': 'application/json'})
+        headers.update({'Origin': f'https://{host}:{port}', 'Content-Type': 'application/json'})
     try:
         conn.request('POST' if body is not None else 'GET', path,
                      body=json.dumps(body).encode() if body is not None else None, headers=headers)
@@ -152,7 +206,7 @@ def json_response(response):
     return value
 
 
-def auth_checks(host, proof, check, *, send=request, sign=None):
+def auth_checks(host, proof, check, *, send, sign=None):
     """All traffic fixed to loopback. Never return or persist credentials."""
     if sign is None:
         from tools.mcel_functional_auth import proof_signature as sign
@@ -229,6 +283,11 @@ def run(root, expected=None):
         stage = 'installation-record'
         verify_install_record(root, launch)
         check(stage, True)
+        stage = 'install-migrations'
+        from main_computer.bootstrap.install_state_migrations import validate_installed
+        receipt = validate_installed(root)
+        result['migration_stores'] = len(receipt['stores'])
+        check(stage, True)
         stage = 'python-dependencies'
         pip_check(root)
         check(stage, True)
@@ -252,20 +311,28 @@ def run(root, expected=None):
         check(stage, True)
         stage = 'registered-installation'
         from main_computer.onlyoffice_deployment import state_path, read_policy, lane_for, verify_source
-        policy = read_policy(state_path())
+        state = state_path(root)
+        policy = read_policy(state)
         require(policy and policy.get('mode') == 'hardened' and lane_for(policy, root) == launch['mode'],
                 'INSTALLATION_NOT_REGISTERED_FOR_HARDENED_HTTPS')
         verify_source(policy, root)
+        from main_computer.gateway_domains import domain
+        require(policy.get('gateway_domain') == domain(launch['mode']).name and
+                set(policy['roots']) == {launch['mode']}, 'INSTALLATION_GATEWAY_DOMAIN_MISMATCH')
+        result['gateway_domain'] = policy['gateway_domain']
+        result['gateway_port'] = domain(launch['mode']).gateway_port
         check(stage, True)
         stage = 'authentication-file-acl'
         from main_computer.auth_bootstrap import proof_file_path, _sid
         from main_computer.auth_windows_acl import already_private
-        proof = proof_file_path(state_path())
+        proof = proof_file_path(state)
         require(proof.is_file() and not proof.is_symlink() and already_private(proof, _sid(), directory=False),
                 'AUTH_PROOF_MISSING_OR_ACL_NOT_PRIVATE')
         check(stage, True)
         stage = 'https-authenticated-operation'
-        auth_checks(f"{launch['mode']}.main-computer.localhost", proof, check)
+        context = domain_tls_context(state)
+        auth_checks(f"{launch['mode']}.main-computer.localhost", proof, check,
+                    send=partial(request, context=context))
         check(stage, True)
         stage = 'direct-backend-denial'
         conn = http.client.HTTPConnection('127.0.0.1', MODES[launch['mode']], timeout=10)
@@ -286,7 +353,7 @@ def run(root, expected=None):
                 reason = message
         check(stage, False, reason)
     for name in ('platform', 'critical-file-integrity', 'installed-launcher',
-                 'installation-record', 'python-dependencies', 'selected-container-runtime',
+                 'installation-record', 'install-migrations', 'python-dependencies', 'selected-container-runtime',
                  'registered-installation', 'authentication-file-acl', 'trusted-https-and-proof',
                  'anonymous-denied', 'authentication-and-cookie', 'authenticated-session',
                  'canonical-worker-shell', 'protected-backend-api', 'disposable-session-revoked',

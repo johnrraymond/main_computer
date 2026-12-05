@@ -181,8 +181,9 @@ def test_install_record_must_match_launcher(tmp_path, defect):
 def test_debug_refresh_preserves_existing_managed_slot_and_does_not_require_primary_shutdown():
     helper = (SCRIPTS / 'installer-post-verification.ps1').read_text()
     guard = helper.split('function Assert-DebugInstallTarget {', 1)[1].split('function Confirm-DebugPreservation', 1)[0]
-    assert '$ports = @(28865, 28866)' in guard
-    assert 'VERIFY_INSTALL_DEBUG_RUNNING' in guard
+    assert 'VERIFY_INSTALL_DEBUG_RUNNING' not in guard
+    assert 'Get-NetTCPConnection' not in guard
+    assert 'Stop-Process' not in guard
     assert 'ReparsePoint' in guard
     assert 'VERIFY_INSTALL_EXISTING_DEBUG_IDENTITY_MISMATCH' in guard
     assert 'REFUSED_EXISTING_AUTHORITY' not in helper

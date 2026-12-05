@@ -169,6 +169,14 @@
       "route": "/applications/browser",
       "mount": "legacy",
       "launcher": true
+    },
+    {
+      "id": "revision-control",
+      "title": "Revision Control",
+      "description": "Local revisions, remote publication and document revision groups",
+      "route": "/applications/revision-control",
+      "mount": "semantic",
+      "launcher": true
     }
   ]
 }

@@ -13,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 import git_dirty
+from main_computer.container_runtime import ContainerRuntime
 from main_computer.git_tools import GitToolsService
 from main_computer.git_panel_runner import clean_path_token
 
@@ -747,10 +748,16 @@ class GitToolsServiceTests(unittest.TestCase):
         self.assertIn("git remote set-url <remote>", preset_commands)
         self.assertIn("git push -u <remote> HEAD", preset_commands)
 
-        status = self.service.git_server_status()
+        # This is a capability/negative-path unit test, not a live host probe.
+        runtime = ContainerRuntime("docker", ("docker",), ("docker", "compose"), "fixture")
+        with mock.patch.object(self.service, "_git_server_container_runtime", return_value=runtime), \
+             mock.patch("shutil.which", return_value=None), \
+             mock.patch.object(self.service, "_run_docker_compose", side_effect=AssertionError("Unexpected live Compose call")) as compose:
+            status = self.service.git_server_status()
+            compose.assert_not_called()
         self.assertTrue(status["compose_file_exists"])
         self.assertTrue(status["configured"])
-        self.assertIn("docker_available", status)
+        self.assertFalse(status["docker_available"])
 
         with self.assertRaises(ValueError):
             self.service.git_server_action("destroy")
@@ -758,26 +765,41 @@ class GitToolsServiceTests(unittest.TestCase):
     def test_git_server_docker_unavailable_payload_has_next_actions(self) -> None:
         if shutil.which("git") is None:
             self.skipTest("git executable is not available")
-        service = self._service()
         original_which = shutil.which
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_repo = Path(temp_dir)
-            subprocess.run(["git", "init"], cwd=temp_repo, check=True, capture_output=True, text=True)
-            shutil.which = lambda name: None if name == "docker" else original_which(name)  # type: ignore[assignment]
-            try:
-                action = service.git_server_action("start")
-                setup = service.setup_local_git_server(repo_dir=str(temp_repo), owner="local", repo_name="demo")
-            finally:
-                shutil.which = original_which  # type: ignore[assignment]
+        # Hiding just the name "docker" does not disable the production resolver's
+        # Windows ProgramFiles fallback, Podman, or configured runtime commands.
+        # Inject the resolved command at the service boundary and make that exact
+        # command unavailable. Exercise both PATH and Windows absolute-path forms.
+        for command in ("docker", r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as temp_dir:
+                service = self._service()
+                temp_repo = Path(temp_dir)
+                subprocess.run(["git", "init"], cwd=temp_repo, check=True, capture_output=True, text=True)
+                runtime = ContainerRuntime("docker", (command,), (command, "compose"), "fixture")
+                def unavailable(name, *args, **kwargs):
+                    return None if name == command else original_which(name, *args, **kwargs)
 
-        for payload in (action, setup):
-            self.assertFalse(payload["ok"], payload)
-            self.assertEqual(payload["reason"], "docker-cli-unavailable")
-            self.assertTrue(payload["requires_docker_cli"])
-            self.assertTrue(payload["can_configure_local_remote_without_docker"])
-            self.assertIn("next_actions", payload)
-            self.assertIn("Docker CLI", payload["error"])
-            self.assertIn("Apply Command", payload["manual_remote_note"])
+                with mock.patch.object(service, "_git_server_container_runtime", return_value=runtime), \
+                     mock.patch("shutil.which", side_effect=unavailable), \
+                     mock.patch.object(service, "_run_docker_compose", side_effect=AssertionError("Unexpected live Compose call")) as compose, \
+                     mock.patch.object(service, "_git_server_http_is_present", side_effect=AssertionError("Unexpected live Gitea probe")) as probe, \
+                     mock.patch.object(service, "_wait_for_gitea_http", side_effect=AssertionError("Unexpected live Gitea wait")) as wait, \
+                     mock.patch.object(service, "_ensure_gitea_local_user", side_effect=AssertionError("Unexpected live Gitea account operation")) as account, \
+                     mock.patch.object(service, "_ensure_gitea_repo", side_effect=AssertionError("Unexpected live Gitea repository operation")) as provision:
+                    action = service.git_server_action("start")
+                    setup = service.setup_local_git_server(repo_dir=str(temp_repo), owner="local", repo_name="demo")
+                    for dependency in (compose, probe, wait, account, provision):
+                        dependency.assert_not_called()
+
+                for payload in (action, setup):
+                    self.assertFalse(payload["ok"], payload)
+                    self.assertFalse(payload["docker_available"], payload)
+                    self.assertEqual(payload["reason"], "docker-cli-unavailable")
+                    self.assertTrue(payload["requires_docker_cli"])
+                    self.assertTrue(payload["can_configure_local_remote_without_docker"])
+                    self.assertIn("next_actions", payload)
+                    self.assertIn("Docker CLI", payload["error"])
+                    self.assertIn("Apply Command", payload["manual_remote_note"])
 
     def test_git_server_configures_local_remote_add_and_update(self) -> None:
         if shutil.which("git") is None:

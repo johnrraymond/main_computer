@@ -306,14 +306,14 @@ def container_args(root,folder,image,module,tail,args):
     for path in (root,reports):
         if ',' in str(path):raise DockerError('Docker bind paths containing commas are not supported')
     if reports.is_symlink() or not reports.resolve().is_relative_to(root):raise DockerError('Report directory escapes repository')
-    native_campaign=(args.target in ('compile','diagnostic') or module in ('b03d_compile','b03_native_diagnostic','b03v_split_native_smoke','b03v_native_bakeoff','b03v_link_acceptance') or
+    native_campaign=(args.target in ('compile','diagnostic') or module in ('b03d_compile','b03_native_diagnostic','b03v_split_native_smoke','b03v_native_bakeoff','b03v_link_acceptance','b03v6_blocker_smoke') or
                      (module=='b03_acceptance' and '--proof-only' not in tail))
     memory=args.memory or ('20g' if native_campaign else '8g')
     inside='/workspace/'+folder.relative_to(root).as_posix()
     # Entire source is read-only; the only writable host mount is reports.
     return ['create','--name','py2bend-'+folder.name.rsplit('-',1)[-1],'--pull=never',
             *resource_args(memory,args.cpus,args.pids,
-                           compile_swap=(module=='b03d_compile' and '--native' in tail) or module in ('b03v_split_native_smoke','b03v_native_bakeoff','b03v_link_acceptance')),
+                           compile_swap=(module=='b03d_compile' and '--native' in tail) or module in ('b03v_split_native_smoke','b03v_native_bakeoff','b03v_link_acceptance','b03v6_blocker_smoke')),
             '--mount',f'type=bind,source={root},target=/workspace,readonly',
             '--mount',f'type=bind,source={reports},target=/workspace/runtime/reports',
             '--workdir','/workspace','--env','PY2BEND_EXECUTION_BACKEND=docker-v1',

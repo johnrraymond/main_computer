@@ -64,3 +64,49 @@ def test_scale_receipt_binds_previous_objects(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match='source receipt mismatch'):link.verify_bakeoff(root,'wrong')
     (folder/'component.o').write_bytes(b'changed')
     with pytest.raises(ValueError,match='artifact drift'):link.verify_bakeoff(root,'full')
+
+
+def test_dispatch_matches_only_parameters_and_preserves_routes(tmp_path):
+    import re
+    _,_,worker,specs,_,_=link.prepare(tmp_path)
+    blocks=bake.parse(worker)[1]
+    for i,s in enumerate(specs):
+        dispatch=blocks[f'Link.dispatch{i}'];choose=blocks[f'Link.choose{i}']
+        assert f'Link.choose{i}(String.eq(tag,"{s["id"]}"),tag)' in dispatch
+        assert 'match ok:' in choose and s['symbol']+'(' in choose
+        assert f'Link.dispatch{i+1}(tag)' in choose
+    assert 'Link.stop(String.eq(tag,"0"))' in blocks[f'Link.dispatch{len(specs)}']
+    assert 'match ok:' in blocks['Link.stop'] and 'IO.die' in blocks['Link.stop']
+    for name,body in blocks.items():
+        if name.startswith('Link.'):
+            assert all(re.fullmatch(r'\w+',x) for x in re.findall(r'^\s*match (.*):$',body,re.M))
+
+
+@pytest.mark.skipif(not all(shutil.which(x) for x in ('clang','nm','objcopy')),reason='Linux native tools required')
+def test_resume_reuses_exact_objects_and_rejects_drift(tmp_path,monkeypatch):
+    import hashlib,json,os
+    code,caller,specs='base','caller',[]
+    monkeypatch.setattr(link,'ROOT',tmp_path)
+    monkeypatch.setattr(link,'assets',lambda _: {'runtime.c':b'baseline'})
+    monkeypatch.setattr(link,'scalar_assets',lambda *_: {'runtime.c':b'caller'})
+    monkeypatch.setattr(link,'caller_bridge',lambda _: 'bridge')
+    root=tmp_path/'runtime/reports/python3_to_bend2_b03v_link/old';root.mkdir(parents=True)
+    receipt=dict(schema='py2bend.b03v-linked-experiment.v1',production_promotion=False,toolchain={'bend_sha256':'x','cc_sha256':'y'},retained_sha256='full',scale_evidence={},targets=specs,oracle=['hello'],source_sha256={})
+    old=dict(receipt);old['parts']={}
+    sha=lambda b:hashlib.sha256(b).hexdigest()
+    for role,src,files,artifact,c in [('baseline',code,link.assets(code),'program.bin','#include <stdio.h>\nint main(void){puts("hello");return 0;}'),('caller',caller,{'runtime.c':b'caller','b03v_bridge.c':b'bridge'},'part.o','int b03v_shared_scalar(void){return 0;} int main(void){return 0;}')]:
+        d=root/role/'input';d.mkdir(parents=True)
+        (d/'program.bend').write_text(src);(d/'program.c').write_text(c)
+        for n,b in files.items():(d/n).write_bytes(b)
+        subprocess.run([shutil.which('clang'),str(d/'program.c'),*(['-c'] if role=='caller' else []),'-o',str(d/artifact)],check=True)
+        if role=='caller':link.localize(d/artifact,role)
+        row={'source_sha256':sha(src.encode()),'stages':{'BEND_TO_C':{'status':'PASS'},('CLANG_O0' if role=='baseline' else 'CLANG_OBJECT'):{'status':'PASS'}}}
+        if role=='baseline':row.update(status='PROBE_DIFFERENTIAL_PASS',runtime_sha256={n:sha(b) for n,b in files.items()},binary=link.split.elf_record(d/artifact),c_sha256=link.split.digest(d/'program.c'));old['baseline']=row
+        else:row.update(companion_sha256={n:sha(b) for n,b in files.items()},object=link.split.elf_record(d/artifact));old['parts']['caller']=row
+    (root/'report.json').write_text(json.dumps(old))
+    base,part=link.reuse_builds(root,tmp_path/'resumed',receipt,code,caller,specs,['hello'],dict(os.environ))
+    assert receipt['resume']['baseline_reexecuted'] and receipt['resume']['caller_object_reused']
+    assert part['object']['sha256']==old['parts']['caller']['object']['sha256']
+    assert not (tmp_path/'resumed/caller/input/program.c').exists()
+    (root/'caller/input/part.o').write_bytes(b'changed')
+    with pytest.raises(ValueError,match='resume artifact drift'):link.reuse_builds(root,tmp_path/'bad',receipt,code,caller,specs,['hello'],dict(os.environ))

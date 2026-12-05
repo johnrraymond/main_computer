@@ -18,7 +18,7 @@ from main_computer.mcel_knowledge.semantic_template_pipeline import plan_semanti
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
 
 APPS = {
-    "file-manager": ("file-explorer", {"load-roots", "choose-root", "browse", "enter-directory", "search", "choose-entry", "preview-entry", "open-with"},
+    "file-manager": ("file-explorer", {"load-roots", "choose-root", "browse", "enter-directory", "search", "choose-entry", "preview-entry", "open-with", "open-repository"},
                      {"filesystem-read", "application-navigation"}),
     "task-manager": ("task-manager", {"refresh", "choose-process", "choose-all-process", "choose-schedule", "server-status", "switch-view", "refresh-all", "refresh-connections", "refresh-hardware", "list-schedules", "task-ai", "terminate-process", "kill-process", "start-server", "restart-server", "shutdown-server", "create-schedule", "delete-schedule", "run-schedule"}, {"monitor", "task-control", "task-scheduling"}),
     "code-editor": ("code-editor", {"list-files", "select-file", "open-source", "browse-directory", "save-source", "prepare-reviewed-change", "apply-reviewed-change", "preview-aider-plan", "aider-context", "aider-jobs", "run-aider", "archive-aider-context", "reset-aider-context", "load-aider-archive", "list-component-docs", "choose-component-doc", "read-component-doc", "read-component-doc-viewport-config", "run-component-doc-script", "inspect-scm-component-contract", "inspect-scm-route-contract", "check-studio-draft", "preview-studio-serialization", "studio-runtime-mount", "studio-runtime-validate", "studio-runtime-serialize", "studio-runtime-repair", "studio-runtime-stage", "studio-runtime-commit", "studio-runtime-route-enter", "studio-runtime-route-leave", "studio-runtime-evidence", "studio-runtime-replay", "studio-proof-list", "studio-proof-select", "studio-proof-inspect", "studio-proof-export", "studio-regression-run", "studio-repair-packet"}, {"source-reader", "source-writer", "reviewer", "review-applier", "aider-preview", "aider-context", "aider-control", "component-docs", "sandboxed-viewport", "scm-definition", "studio-source-tools", "scm-runtime", "scm-proof"}),
@@ -152,9 +152,10 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     assets = list(assets)
     if name == "code-editor":
         assets.extend(TERMINAL_SCRIPTS)
+        assets.append("main_computer/web/applications/scripts/mcel-code-editor-workspace.js")
     if promoted and (repo / CONTROLLER_JS).is_file():
         assets.insert(assets.index("main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js"), str(CONTROLLER_JS))
-    if name == "task-manager":
+    if name in {"task-manager", "file-manager", "code-editor"}:
         assets.insert(0, "main_computer/web/applications/scripts/mcel-resource-navigation.js")
     scripts = "\n".join(script(x) for x in assets)
     initial_canvas = '<meta name="color-scheme" content="dark">' if name == "code-editor" else ""
@@ -165,14 +166,15 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
 <script type="application/json" id="mcel-workbench-ir">{payload}</script>
 {plan_markup}
 {scripts}
-<script>(function(){{"use strict";
+<script>window.__mcelAppMountReady=(async function(){{"use strict";
  const status=document.getElementById("mcel-workbench-status");
  try{{const ir=JSON.parse(document.getElementById("mcel-workbench-ir").textContent);
- const port=McelSemanticReadPorts.create({{appId:ir.application.appId}});
+ const repositoryWorkspace={str(name == "code-editor" and promoted).lower()}&&location.pathname==='/applications/code-editor'?await McelCodeEditorWorkspace.prepare(document.getElementById("mcel-workbench"),status):null;
+ {'const port=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository});' if name == 'code-editor' else 'const port=McelSemanticReadPorts.create({appId:ir.application.appId});'}
  const workspacePlan=JSON.parse(document.getElementById("mcel-workbench-plan").textContent);
  const initialView={initial_view_payload};
- const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,presentation:"expert",workspacePlan,expectedAppId:{json.dumps(APPS[name][0])},
-    terminalPort:window.McelTerminalPort?.create(),
+ const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,editorWorkspace:repositoryWorkspace?.options,presentation:"expert",workspacePlan,expectedAppId:{json.dumps(APPS[name][0])},
+    terminalPort:window.McelTerminalPort?.create(repositoryWorkspace?{{repository:repositoryWorkspace.repository}}:{{}}),fileWorkspaceAddress:{str(name == "file-manager" and promoted).lower()}&&location.pathname==='/applications/file-explorer',
     navigationContextLabel:"{context_label}",navigationRoutes:{navigation_routes_payload},
     initialNavigationPath:{json.dumps(routes.get(initial_view) if promoted and initial_view else None)},
     signalSchedulerIntegration:{str(name == "task-manager" or (name == "code-editor" and promoted)).lower()},
@@ -180,8 +182,9 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
  window.__mcelWorkbench=Object.freeze({{app,appId:ir.application.appId}});
  if(!{str(promoted).lower()} && initialView && initialView!=="server-processes") app.execute("intent:switch-view",{{choice:initialView}}).catch(e=>{{status.dataset.error="true";status.textContent="Initial view refused: "+String(e?.message||e);}});
  status.textContent={json.dumps(ready_label)};
+ if(repositoryWorkspace)await repositoryWorkspace.mount(app);
  }}catch(e){{status.dataset.error="true";status.textContent="Semantic candidate refused: "+String(e?.message||e);}}
  }})();</script></body></html>'''
 
     # Registry is queried on the promoted page, after the accepted app mount.
-    return attach_inert_presentation(page, repo, "file-explorer" if name == "file-manager" else name, "mcel-workbench", promoted=promoted)
+    return attach_inert_presentation(page, repo, "file-explorer" if name == "file-manager" else name, "mcel-workbench", promoted=promoted, mount_pending=name == "code-editor")

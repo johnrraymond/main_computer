@@ -427,7 +427,7 @@ def verify_install_root_archive(archive_path: Path, *, expected_file_count: int,
     return f"verified {expected_file_count} files and {expected_total_bytes} bytes"
 
 
-def protect_existing_install_root(destination_root: Path) -> dict[str, object] | None:
+def protect_existing_install_root(destination_root: Path, *, before_move=None) -> dict[str, object] | None:
     """Archive and move an existing install root before a fresh install copy."""
 
     destination_root = destination_root.resolve()
@@ -481,6 +481,9 @@ def protect_existing_install_root(destination_root: Path) -> dict[str, object] |
 
     print(f"  Zip verified: {verification}", flush=True)
 
+    if before_move is not None:
+        before_move(zip_path, moved_path)
+
     try:
         shutil.move(windows_long_path(destination_root), windows_long_path(moved_path))
     except Exception as exc:
@@ -510,11 +513,13 @@ def protect_existing_install_root(destination_root: Path) -> dict[str, object] |
     }
 
 
-def copy_clean_tree(source_root: Path, destination_root: Path, *, auto_force: bool = False) -> None:
+def copy_clean_tree(source_root: Path, destination_root: Path, *, auto_force: bool = False, require_absent: bool = False) -> None:
     source_root = source_root.resolve()
     destination_root = destination_root.resolve()
 
     if source_root == destination_root:
+        if require_absent:
+            raise RuntimeError("INSTALL_TARGET_IS_SOURCE")
         print(f"Install root is the repository root; no copy needed: {destination_root}", flush=True)
         return
 
@@ -526,6 +531,8 @@ def copy_clean_tree(source_root: Path, destination_root: Path, *, auto_force: bo
         )
 
     if destination_root.exists():
+        if require_absent:
+            raise RuntimeError("INSTALL_TARGET_APPEARED_REOPEN_SETUP")
         if auto_force:
             print(
                 f"--auto-force-install was set. Removing existing install root without preserving an archive: {destination_root}",
@@ -535,7 +542,7 @@ def copy_clean_tree(source_root: Path, destination_root: Path, *, auto_force: bo
         else:
             protect_existing_install_root(destination_root)
 
-    destination_root.mkdir(parents=True, exist_ok=True)
+    destination_root.mkdir(parents=True, exist_ok=not require_absent)
     staging_root = Path.home() / ".main-computer-tools" / "staging"
     staging_root.mkdir(parents=True, exist_ok=True)
 

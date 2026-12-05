@@ -18,6 +18,7 @@ import tempfile
 import uuid
 
 from main_computer.onlyoffice_programs import LOCK, program_path, validate_program, variables_xlsx
+from main_computer import navigation_receipt_migrations as migrations
 
 SCHEMA = 'mcel.navigation-export-receipt.v1'
 EXPORT_ROUTE = '/api/applications/chat-console/shared-variables/export'
@@ -75,13 +76,9 @@ class ExportLedger:
         if not initialize:
             if not self.database.is_file():
                 raise ReceiptError('HANDOFF_NOT_FOUND', 404)
+            migrations.validate(self.database, legacy=True)
             return
-        self.database.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self.connection()) as c:
-            c.execute('''CREATE TABLE IF NOT EXISTS exports_v1(
-                id TEXT PRIMARY KEY, owner TEXT NOT NULL, request_hash TEXT NOT NULL,
-                path TEXT NOT NULL UNIQUE, workbook BLOB, metadata BLOB,
-                count INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('reserved','completed')))''')
+        migrations.ensure(self.database)
 
     def connection(self):
         c = sqlite3.connect(self.database, timeout=30, isolation_level=None)
@@ -195,6 +192,5 @@ def for_handler(handler, *, create=True):
     root = handler._onlyoffice_root()
     # Storage scope is the configured workbook library, not a browser session.
     # Keep receipts outside the public workbook directory and separate by root.
-    scope = hashlib.sha256(os.path.normcase(str(root.resolve())).encode('utf-8')).hexdigest()
-    db = handler.server.debug_root / 'runtime' / 'mcel_navigation_receipts' / scope / 'exports.sqlite3'
+    db = migrations.database_path(handler.server.debug_root, root)
     return ExportLedger(db, root, initialize=create), owner

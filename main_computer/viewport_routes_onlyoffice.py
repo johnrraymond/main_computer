@@ -471,11 +471,12 @@ class ViewportOnlyOfficeRoutesMixin:
         from main_computer.hardened_ingress import enabled as hardened_candidate
         value = self._onlyoffice_browser_public_url_override() or self._onlyoffice_public_url()
         if hardened_candidate():
-            from main_computer.auth_hostnames import canonical_host
+            from main_computer.gateway_domains import domain
+            docs = domain(os.environ.get('MAIN_COMPUTER_PRIMARY_OWNER', 'dev'))
             parsed = urlsplit(value)
             try:
                 port = int(os.environ.get('MAIN_COMPUTER_ONLYOFFICE_HTTPS_PORT', '18086'))
-                correct = (parsed.scheme == 'https' and parsed.hostname == canonical_host('onlyoffice')
+                correct = (parsed.scheme == 'https' and parsed.hostname == docs.docs_host
                            and parsed.port == port and not parsed.username and not parsed.password
                            and not parsed.path.rstrip('/') and not parsed.query and not parsed.fragment)
             except (ValueError, TypeError):

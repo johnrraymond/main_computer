@@ -1523,6 +1523,15 @@ body.mcel-workbench-page:has([data-mcel-document-workbench]) > #mcel-workbench-s
 .mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-document-explorer]:has(> [data-mcel-native-file-tree]){display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden!important;scrollbar-gutter:auto}
 .mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-native-file-tree]{display:flex!important;flex-direction:column!important;flex:1 1 0!important;height:100%!important;min-height:0!important;min-width:0!important;overflow:hidden!important;padding:4px!important;gap:2px!important}
 [data-mcel-native-file-tree] > [data-mcel-file-tree-superseded]{display:none!important}
+[data-mcel-repository-chooser]{display:flex;flex-wrap:wrap;gap:4px;align-items:center;flex:0 0 auto;min-width:0}
+[data-mcel-repository-chooser] label{display:flex;flex-direction:column;flex:1 1 100%;min-width:0}
+[data-mcel-repository-chooser] input{width:100%;min-width:0;box-sizing:border-box}
+[data-mcel-repository-chooser] button,[data-mcel-repository-picker] button{font-size:12px;white-space:normal;max-width:100%}
+[data-mcel-repository-picker]:not([hidden]){display:flex;flex-direction:column;gap:3px;max-height:32vh;overflow:auto;flex:0 1 auto;min-height:0}
+[data-mcel-repository-picker] > div{display:flex;flex-direction:column;align-items:stretch}
+[data-mcel-repository-picker][hidden],form[data-intent="intent:open-repository"][hidden]{display:none!important}
+[data-mcel-repository-status],[data-mcel-revision-project]{overflow-wrap:anywhere;font-size:12px;margin:0;flex:0 0 auto}
+[data-mcel-repository-status]:empty,[data-mcel-revision-project]:empty{display:none}
 [data-mcel-native-file-tree] > [data-mcel-node]:has([data-collection]){display:flex!important;flex-direction:column!important;flex:1 1 0!important;min-height:0!important;min-width:0!important;overflow:hidden!important}
 [data-mcel-native-file-tree] [data-collection]{display:flex!important;flex-direction:column!important;flex:1 1 0!important;min-height:0!important;max-height:none!important;overflow:hidden!important;padding:0!important;scrollbar-gutter:auto}
 [data-mcel-file-tree-header]{display:flex!important;align-items:center;gap:4px;flex:0 0 auto;padding:2px 4px;text-transform:uppercase;font-size:11px;font-weight:600}

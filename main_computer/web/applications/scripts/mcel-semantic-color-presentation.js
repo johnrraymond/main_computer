@@ -244,13 +244,11 @@
       // adding a session). Even an identical state signature must stamp new
       // elements. Retire removed targets so repeated deletes do not leak DOM.
       const live=new Set(replacements.map(binding=>binding.element));
-      for(let i=attributes.length-1;i>=0;i--){
-        const a=attributes[i];if(live.has(a.element))continue;
-        if(a.priorId===null)a.element.removeAttribute('data-mcel-color-state');
-        else a.element.setAttribute('data-mcel-color-state',a.priorId);
-        if(a.priorRole===null)a.element.removeAttribute('data-mcel-color-role');
-        else a.element.setAttribute('data-mcel-color-role',a.priorRole);
-        attributes.splice(i,1);
+      for(const [element,a] of attributes){
+        if(live.has(element))continue;
+        setAttribute(element,'data-mcel-color-state',a.priorId);
+        setAttribute(element,'data-mcel-color-role',a.priorRole);
+        attributes.delete(element);
       }
       if(replacements.length!==bindings.length || replacements.some((b,i)=>b.element!==bindings[i]?.element))lastSignature='';
       bindings.splice(0,bindings.length,...replacements);
@@ -260,15 +258,24 @@
     const doc=root.ownerDocument,style=doc.createElement('style');
     const tag=String(++mountSequence);
     style.setAttribute('data-mcel-semantic-color-law',tag);
-    const attributes=[];
+    const attributes=new Map();
+    // Stable treatment identities avoid restamping unrelated nodes when
+    // groups appear, disappear, or change order. Bound inactive rules.
+    let treatments=new Map(),nextTreatment=0,paletteSignature='';
+    const MAX_INACTIVE_TREATMENTS=128;
+    const setAttribute=(element,name,value)=>{
+      if(element.getAttribute(name)===value)return;
+      if(value===null)element.removeAttribute(name);
+      else element.setAttribute(name,value);
+    };
     let disposed=false,lastSignature='',lastCss='',lastReport=null;
     const getPalette=()=>palette || law.themePaletteFor?.(theme) ||
       law.semanticPaletteFor(root,doc.defaultView.getComputedStyle.bind(doc.defaultView));
     const canonicalTheme=()=>law.normalizeTheme?.(theme)||theme;
     const priorFull=root.getAttribute(fullColorMarker);
     const capture=element=>{
-      if(attributes.some(item=>item.element===element))return;
-      attributes.push({element,priorId:element.getAttribute('data-mcel-color-state'),
+      if(attributes.has(element))return;
+      attributes.set(element,{priorId:element.getAttribute('data-mcel-color-state'),
         priorRole:element.getAttribute('data-mcel-color-role')});
     };
     function refresh({structureChanged=false}={}){
@@ -294,20 +301,33 @@
       }
       const sig=JSON.stringify([theme,colors,signature]);
       if(sig===lastSignature)return lastReport;
-      const rules=[],assign=[];
-      let i=0;
-      for(const group of groups.values()){
-        const id=`mcel-color-${tag}-${i++}`;
-        const compiled=law.compileDeclaredColor({declaration:group.binding.color,
-          kind:group.binding.kind,theme,palette:colors,availability:group.availability,
-          selection:group.selection,operation:group.operation,id,important:true});
-        if(compiled.status!=='resolved'){
-          lastReport=failed('color-composition-refused',
-            [{id:group.binding.id,reason:compiled.reason}]);return lastReport;
+      const assign=[];
+      const nextPaletteSignature=JSON.stringify([theme,colors]);
+      // Compile new treatments before changing any live paint.
+      const nextTreatments=nextPaletteSignature===paletteSignature?
+        new Map(treatments):new Map();
+      let sequence=nextTreatment;
+      for(const [key,group] of groups){
+        let treatment=nextTreatments.get(key);
+        if(!treatment){
+          const id=treatments.get(key)?.id||`mcel-color-${tag}-${sequence++}`;
+          const compiled=law.compileDeclaredColor({declaration:group.binding.color,
+            kind:group.binding.kind,theme,palette:colors,availability:group.availability,
+            selection:group.selection,operation:group.operation,id,important:true});
+          if(compiled.status!=='resolved'){
+            lastReport=failed('color-composition-refused',
+              [{id:group.binding.id,reason:compiled.reason}]);return lastReport;
+          }
+          treatment={id,css:compiled.css};nextTreatments.set(key,treatment);
         }
-        rules.push(compiled.css);
-        for(const element of group.elements)assign.push({element,id,role:group.binding.color.role});
+        for(const element of group.elements)assign.push({element,id:treatment.id,role:group.binding.color.role});
       }
+      let inactive=nextTreatments.size-groups.size;
+      for(const key of nextTreatments.keys()){
+        if(inactive<=MAX_INACTIVE_TREATMENTS)break;
+        if(!groups.has(key)){nextTreatments.delete(key);inactive--;}
+      }
+      const rules=[...nextTreatments.values()].map(treatment=>treatment.css);
       const css=[];
       if(generated.complete){
         const tokens=Object.entries(colors).map(([name,value])=>`${name}:${value}!important;`).join('');
@@ -327,13 +347,14 @@
       const newCss=`@layer mcel-semantic-color-canonical{${css.join('\n')}}`;
       for(const {element,id,role} of assign){
         capture(element);
-        element.setAttribute('data-mcel-color-state',id);
-        element.setAttribute('data-mcel-color-role',role);
+        setAttribute(element,'data-mcel-color-state',id);
+        setAttribute(element,'data-mcel-color-role',role);
       }
-      if(generated.complete)root.setAttribute(fullColorMarker,'true');
+      if(generated.complete)setAttribute(root,fullColorMarker,'true');
       if(!style.isConnected && bindings.length)doc.head.append(style);
       const changedCss=newCss!==lastCss;
       if(changedCss){style.textContent=newCss;lastCss=newCss;}
+      treatments=nextTreatments;nextTreatment=sequence;paletteSignature=nextPaletteSignature;
       lastSignature=sig;
       lastReport={schema,status:'applied',theme:canonicalTheme(),authored:plan.authored,
         inferred:plan.inferred,source:plan.inference?'semantic-inference':'authored-compatibility',
@@ -350,14 +371,12 @@
     function unmount(){
       if(disposed)return;
       disposed=true;style.remove();
-      if(priorFull===null)root.removeAttribute(fullColorMarker);
-      else root.setAttribute(fullColorMarker,priorFull);
-      for(const a of attributes){
-        if(a.priorId===null)a.element.removeAttribute('data-mcel-color-state');
-        else a.element.setAttribute('data-mcel-color-state',a.priorId);
-        if(a.priorRole===null)a.element.removeAttribute('data-mcel-color-role');
-        else a.element.setAttribute('data-mcel-color-role',a.priorRole);
+      setAttribute(root,fullColorMarker,priorFull);
+      for(const [element,a] of attributes){
+        setAttribute(element,'data-mcel-color-state',a.priorId);
+        setAttribute(element,'data-mcel-color-role',a.priorRole);
       }
+      attributes.clear();treatments.clear();
     }
     const initial=refresh();
     return {schema,status:initial.status,authored:plan.authored,

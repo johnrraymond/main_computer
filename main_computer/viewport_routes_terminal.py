@@ -2,25 +2,49 @@ from __future__ import annotations
 
 from main_computer.viewport_state import *  # noqa: F401,F403
 from main_computer.text_console import default_terminal_target_profile
+from main_computer.editor_repository import request_repository
 from main_computer.text_console_clobs import enrich_terminal_result_with_clobs
 
 
 class ViewportTerminalRoutesMixin:
+    def _editor_terminal_owner(self, scope):
+        return "code-editor:" + scope.scope
+
+    def _editor_terminal_require_session(self, endpoint, scope, session_id):
+        from main_computer.terminal_server import rpc
+        result = rpc(endpoint, {"action": "list"})
+        record = next((s for s in result.get("sessions", []) if s.get("id") == session_id and s.get("owner") == self._editor_terminal_owner(scope)), None)
+        if not result.get("ok") or record is None:
+            raise ValueError("Terminal session is not owned by this repository.")
+        return record
+
     def _handle_terminal_run(self) -> None:
         try:
             body = self._read_json()
+            scope = request_repository(self.server.config.workspace, body) if "repo_scope" in body else None
             if body.get("action") in ("list", "create", "delete", "health", "pty-read", "pty-input", "pty-resize"):
                 from main_computer.terminal_server import ensure, rpc
                 action = body["action"]
                 request = {"action": action}
+                endpoint = ensure(self.server.debug_root)
                 if action == "create":
-                    request.update(cwd=str(self._terminal_cwd(str(body.get("cwd") or "."))), label=body.get("label"), mode=body.get("mode", "command"), owner=body.get("owner", "shared"))
-                if action == "delete" or action.startswith("pty-"): request["session_id"] = str(body.get("session_id", ""))
+                    request.update(cwd=str(scope.path if scope else self._terminal_cwd(str(body.get("cwd") or "."))), label=body.get("label"), mode=body.get("mode", "command"), owner=body.get("owner", "shared"))
+                if scope and action == "create":
+                    request.update(cwd=str(scope.path), owner=self._editor_terminal_owner(scope))
+                if action == "delete" or action.startswith("pty-"):
+                    request["session_id"] = str(body.get("session_id", ""))
+                    if scope:
+                        self._editor_terminal_require_session(endpoint, scope, request["session_id"])
                 if action.startswith("pty-"):
                     for key in ("cursor", "data", "cols", "rows"):
                         if key in body: request[key] = body[key]
-                self._send_json(rpc(ensure(self.server.debug_root), request))
+                result = rpc(endpoint, request)
+                if scope and action == "list" and result.get("ok"):
+                    result["sessions"] = [s for s in result.get("sessions", []) if s.get("owner") == self._editor_terminal_owner(scope)]
+                self._send_json(result)
                 return
+            if scope and not body.get("session_id"):
+                raise ValueError("Repository terminal requires an explicit session.")
             command = str(body.get("command", "")).strip()
             if not command:
                 self.server.signal("api-terminal-rejected", reason="empty-command")
@@ -44,7 +68,7 @@ class ViewportTerminalRoutesMixin:
                     status=HTTPStatus.BAD_REQUEST,
                 )
                 return
-            cwd = self._terminal_cwd(str(body.get("cwd", ".") or "."))
+            cwd = scope.path if scope else self._terminal_cwd(str(body.get("cwd", ".") or "."))
             started = time.monotonic()
             self.server.signal(
                 "api-terminal-start",
@@ -56,7 +80,10 @@ class ViewportTerminalRoutesMixin:
             )
             if body.get("session_id"):
                 from main_computer.terminal_server import ensure, rpc
-                result = rpc(ensure(self.server.debug_root), {"action":"run", "session_id":str(body["session_id"]), "command":command, "cwd":str(cwd), "timeout_s":timeout_s})
+                endpoint = ensure(self.server.debug_root)
+                if scope:
+                    cwd = Path(self._editor_terminal_require_session(endpoint, scope, str(body["session_id"]))["cwd"])
+                result = rpc(endpoint, {"action":"run", "session_id":str(body["session_id"]), "command":command, "cwd":str(cwd), "timeout_s":timeout_s})
                 self._send_json(enrich_terminal_result_with_clobs(self.server.debug_root, result))
                 return
             wrapped_command = self._terminal_wrapped_command(command)

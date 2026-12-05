@@ -4,6 +4,14 @@
   "description": "Executable pytest bindings for currently enforceable MCEL acceptance contracts. Requirements documents remain the contract authority.",
   "bindings": [
     {
+      "id": "revision-control.binding.acceptance.canonical-isolated",
+      "appId": "revision-control",
+      "acceptanceContractId": "revision-control.acceptance.canonical-isolated",
+      "runner": "pytest",
+      "selectors": ["tests/test_revision_control_revctrl03.py"],
+      "notes": "Paired source, exact authority, launcher, real isolated revision operations and browser fixture; installed HTTPS remains independently required."
+    },
+    {
       "id": "file-explorer.binding.acceptance.read-only-browse-preview",
       "appId": "file-explorer",
       "acceptanceContractId": "file-explorer.acceptance.read-only-browse-preview",

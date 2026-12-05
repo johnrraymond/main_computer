@@ -176,7 +176,7 @@
         }
       }finally{busy=false;}
     }
-    return Object.freeze({authorize,invoke,getMetadata:()=>({...metadata}),getCreationStatus:()=>creationStatus,getDefaults:defaults,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},editMetadata(change){if(closed||busy)throw Error('DOCUMENT_OPERATION_IN_PROGRESS');metadata={...metadata,...checkedMetadata(change)};publish();},isDirty:()=>!closed&&dirty(surface().getState()),closeDocument(){closed=true;locked=null;proposal=null;}});
+    return Object.freeze({authorize,invoke,getMetadata:()=>({...metadata}),getCreationStatus:()=>creationStatus,getActivePath:()=>active?.path??null,isBusy:()=>busy,getDefaults:defaults,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},editMetadata(change){if(closed||busy)throw Error('DOCUMENT_OPERATION_IN_PROGRESS');metadata={...metadata,...checkedMetadata(change)};publish();},isDirty:()=>!closed&&dirty(surface().getState()),closeDocument(){closed=true;locked=null;proposal=null;}});
   }
   global.McelDocumentCandidatePort=Object.freeze({create});
 })(window);

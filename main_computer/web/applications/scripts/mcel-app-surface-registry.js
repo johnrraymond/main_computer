@@ -124,6 +124,13 @@ var McelAppSurfaceRegistry = (() => {
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Canonical paired notebook layout with shared execution runtime. Live provider, tool and streaming evidence remain separately required."
     },
+    "revision-control": {
+      appId: "revision-control", label: "Revision Control", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:revision-control.application", contractId: "revision-control.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical paired-source operational workspace; installed HTTPS, editor integration and production mutation authorization remain unproven."
+    },
     "task-manager": {
       appId: "task-manager", label: "Task Manager", state: "surface-aware",
       conformanceRequired: true, maturity: "runtime-baseline",

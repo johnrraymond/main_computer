@@ -52,6 +52,8 @@ def test_real_http_activation_back_forward_refresh(browser):
         def ready(app):
             p.wait_for_function('app=>window.__mcelApplicationsShell?.getActive()===app&&document.querySelector("#mcel-shell-frame")?.contentWindow?.__mcelWorkbench?.appId===app',arg=app)
             f=p.locator('#mcel-shell-frame').element_handle().content_frame()
+            if app=='file-explorer':
+                f.wait_for_function("!document.querySelector('#mcel-workbench').inert")
             if app=='onlyoffice':
                 f.wait_for_function("__mcelWorkbench.app.readState('state:server-status')?.startsWith('Document Server reachable')")
             return f
@@ -66,12 +68,12 @@ def test_real_http_activation_back_forward_refresh(browser):
             for intent,args,expected in [('load-roots',{},'completed'),('choose-root',{'key':'workspace'},'selected'),('browse',{},'completed'),('choose-entry',{'key':'Book.xlsx'},'selected')]:
                 r=f.evaluate('([intent,args])=>__mcelWorkbench.app.execute("intent:"+intent,args)',[intent,args]);assert r['disposition']==expected,r
             f.evaluate('()=>{window.openReceipt=__mcelWorkbench.app.execute("intent:open-with");}')
-            p.wait_for_function('typeof releaseDestination==="function"');assert p.url==origin+'/applications/file-explorer'
+            p.wait_for_function('typeof releaseDestination==="function"');assert p.url==origin+'/applications/file-explorer?root=workspace'
             p.evaluate('()=>releaseDestination()');p.wait_for_function('__mcelApplicationsShell.getLastResourceActivationReceipt()?.status==="presented"')
             assert p.url==origin+'/applications/onlyoffice';p.frame_locator('#mcel-shell-frame').locator('[data-oo-navigation-handoff]').wait_for();assert p.evaluate('importCalls.length')==0
             p.frame_locator('#mcel-shell-frame').get_by_role('button',name='Cancel',exact=True).click()
             assert_no_handoff();before=witness('cancelled-before-back')
-            p.go_back(wait_until='domcontentloaded');p.wait_for_url(origin+'/applications/file-explorer',wait_until='domcontentloaded');ready('file-explorer')
+            p.go_back(wait_until='domcontentloaded');p.wait_for_url(origin+'/applications/file-explorer?root=workspace',wait_until='domcontentloaded');ready('file-explorer')
             after=witness('back-restored')
             assert identity(after)==identity(before) and after['currentIndex']==before['currentIndex']-1, 'Back altered browser history: '+repr(trace)
             p.go_forward(wait_until='domcontentloaded');p.wait_for_url(origin+'/applications/onlyoffice',wait_until='domcontentloaded');ready('onlyoffice')

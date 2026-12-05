@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from main_computer.viewport_state import *  # noqa: F401,F403
 from main_computer.mcel_navigation_contract import file_resource_handler
+from main_computer.editor_repository import resolve_editor_target, repository_path
 
 class ViewportFileExplorerRoutesMixin:
     def _handle_file_explorer_roots(self) -> None:
@@ -35,6 +36,28 @@ class ViewportFileExplorerRoutesMixin:
         except Exception as exc:
             self.server.signal("api-file-explorer-error", route="list", error=exc)
             self._send_json({"ok": False, "message": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+    def _handle_file_explorer_code_address(self) -> None:
+        try:
+            body = self._read_json()
+            if set(body) != {"root_id", "relative_path", "kind"} or body["kind"] not in ("file", "directory"):
+                raise ValueError("Explicit editor target required.")
+            relative = body["relative_path"]
+            if relative != "" and not repository_path(relative, allow_root=False):
+                raise ValueError("Invalid relative editor target.")
+            target = self._file_explorer_resolve(body["root_id"], relative, must_exist=True)
+            if body["kind"] == "file":
+                if not target.is_file() or self._file_explorer_category(target, relative, "file")[1] != "code-editor":
+                    raise ValueError("Target is not a Code Editor file.")
+            elif not target.is_dir():
+                raise ValueError("Target is not a directory.")
+            repo, file = resolve_editor_target(self.server.config.workspace, target)
+            if file is not None and self._editor_skip_path(repo.path, target):
+                raise ValueError("File is excluded from the editor inventory.")
+            self._send_json({"ok": True, "root_id": body["root_id"], "relative_path": relative, "kind": body["kind"],
+                             "repository": repo.public(), "file": file, "read_only": True})
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     def _handle_file_explorer_read(self) -> None:
         try:

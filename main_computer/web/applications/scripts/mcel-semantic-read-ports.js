@@ -14,7 +14,8 @@
       "intent:preview-entry":["filesystem-read","preview","readPreview",["rootId","relativePath"]],
       "intent:enter-directory":["filesystem-read","enter","openDirectory",["rootId","relativePath"]],
       "intent:search":["filesystem-read","search","searchEntries",["rootId","query"]],
-      "intent:open-with":["application-navigation","open","openSuggestedApp",["rootId","relativePath"]]
+      "intent:open-with":["application-navigation","open","openSuggestedApp",["rootId","relativePath"]],
+      "intent:open-repository":["application-navigation","open-repository","openRepository",["rootId","directory"]]
     }),
     // P2-generated candidate: four bounded read-only monitor observations.
     "semantic-task-monitor-generated":Object.freeze({
@@ -127,6 +128,13 @@
   }
   function create(options={}){
     const appId=options.appId;
+    const editorRepository=options.editorRepository?Object.freeze({...options.editorRepository}):null;
+    if(editorRepository&& (appId!=="code-editor"||!requiredText(editorRepository.repo,512)||!/^[a-f0-9]{64}$/.test(editorRepository.scope)||!requiredText(editorRepository.directory,4096)))err("editor-repository-invalid");
+    function checkRepository(payload){
+      if(editorRepository&&(payload.repository?.scope!==editorRepository.scope||payload.repository?.repo!==editorRepository.repo))err("editor-repository-receipt-mismatch");
+      return payload;
+    }
+    const editorScope=editorRepository?{repo_scope:editorRepository.repo}:{repo_dir:"."};
     if(!allowedFor(appId))err("app-not-admitted");
     const fetcher=options.fetcher || global.fetch?.bind(global);
     if(typeof fetcher!=="function")err("missing-fetch");
@@ -136,7 +144,7 @@
     const routeableApps=new Set(["code-editor","document","onlyoffice","game-editor"]);
     const navigate=options.navigate || (route=>{
       if(typeof global.location?.assign!=="function")err("navigation-host-unavailable");
-      if(route.startsWith("/applications/onlyoffice?") && global.top && global.top!==global) global.top.location.assign(route);
+      if((route.startsWith("/applications/onlyoffice?")||route.startsWith("/applications/code-editor?")) && global.top && global.top!==global) global.top.location.assign(route);
       else global.location.assign(route);return true;
     });
     const openedEditors=new Map(), reviewedChanges=new Map(), editorReadEpochs=new Map();
@@ -145,6 +153,12 @@
     // not be opened or written again until a terminal job receipt is observed.
     const pendingAiderJobs=new Map(), pendingAiderFiles=new Set(), uncertainAiderFiles=new Set();
     const recordAiderJobs=activities=>{
+      if(editorRepository)for(const job of activities){
+        if(job?.status==="running"&&typeof job.id==="string"&&Array.isArray(job.files)){
+          const files=job.files.filter(f=>validPath(f)&&f);pendingAiderJobs.set(job.id,files);
+          for(const file of files){pendingAiderFiles.add(file);openedEditors.delete(file);reviewedChanges.delete(file);}
+        }
+      }
       for(const [id,files] of pendingAiderJobs){
         const observed=activities.find(job=>job && job.id===id);
         if(!observed || !["complete","failed","cancelled"].includes(observed.status))continue;
@@ -447,6 +461,7 @@
       const a=req.arguments;
       if(req.intentId==="intent:browse")return knownRoots.has(a.rootId);
       if(req.intentId==="intent:preview-entry")return activeRoot===a.rootId && lastListing?.rootId===a.rootId && lastListing.entries.has(a.relativePath) && validPath(a.relativePath);
+      if(req.intentId==="intent:open-repository")return activeRoot===a.rootId&&lastListing?.rootId===a.rootId&&lastListing.relativePath===a.directory&&validPath(a.directory);
       if(req.intentId==="intent:open-with")return activeRoot===a.rootId && lastListing?.rootId===a.rootId &&
         lastListing.entries.has(a.relativePath) && routeableApps.has(currentEntries.get(a.relativePath)?.suggestedApp);
       if(req.intentId==="intent:enter-directory")return knownRoots.has(a.rootId) && activeRoot===a.rootId &&
@@ -548,7 +563,7 @@
         if(!plain(payload) || payload.ok===false || typeof payload.error==="string")err("backend-refused:"+url);
         parityTransport({phase:"response",requestId,endpoint:url,status,outcome:"http-ok",
           durationMs:Math.round((typeof performance!=="undefined" ? performance.now() : Date.now())-start)});
-        return payload;
+        return editorRepository&&(url.startsWith("/api/applications/editor/")||url.startsWith("/api/applications/aider/"))?checkRepository(payload):payload;
       } catch (error) {
         parityTransport({phase:"response",requestId,endpoint:url,status,
           outcome:status>=400?"http-failed":"rejected",
@@ -643,21 +658,34 @@
           return {readable:payload.readable,reason:payload.readable?"":String(payload.reason||"metadata only"),
             content:payload.readable?payload.content:"",entry};
         }
+        case "intent:open-repository":
         case "intent:open-with":{
-          const entry=currentEntries.get(a.relativePath);
-          if(!entry || !routeableApps.has(entry.suggestedApp))err("suggested-application-not-authorized");
-          const route="/applications/"+entry.suggestedApp+(entry.suggestedApp==="onlyoffice"?"?"+new URLSearchParams({file_root:a.rootId,file_path:a.relativePath}):"");
+          const folder=req.intentId==='intent:open-repository';
+          const entry=folder?{suggestedApp:'code-editor'}:currentEntries.get(a.relativePath);
+          if(!authorized(req)||!entry || !routeableApps.has(entry.suggestedApp))err("suggested-application-not-authorized");
+          let route="/applications/"+entry.suggestedApp+(entry.suggestedApp==="onlyoffice"?"?"+new URLSearchParams({file_root:a.rootId,file_path:a.relativePath}):"");
+          const listing=lastListing,epoch=rootEpoch,sequence=readSequence;
+          const current=()=>lastListing===listing&&rootEpoch===epoch&&readSequence===sequence&&authorized(req);
+          if(entry.suggestedApp==='code-editor'){
+            const kind=folder?'directory':'file',relativePath=folder?a.directory:a.relativePath;
+            const payload=await post('/api/applications/file-explorer/code-address',{root_id:a.rootId,relative_path:relativePath,kind});
+            if(!current()||payload.root_id!==a.rootId||payload.relative_path!==relativePath||payload.kind!==kind||!requiredText(payload.repository?.repo,512)||folder&&payload.file!==null||!folder&&(!requiredText(payload.file,512)||!validPath(payload.file)))err('editor-target-not-current');
+            const params={repo:payload.repository.repo,...(folder?{}:{file:payload.file})};
+            route='/applications/code-editor?'+new URLSearchParams(params);
+            if(global.McelResourceNavigation)route=global.McelResourceNavigation.workspaceAddress('code-editor',route);
+          }
           let accepted;
           // Preserve explicitly supplied adapters and standalone behavior. The
           // embedded spreadsheet pilot must not fall back to top navigation
           // after a coordinated refusal or uncertain outcome.
           let shell=null;try{if(global.parent!==global)shell=global.parent.__mcelApplicationsShell;}catch(_){}
-          if(!options.navigate&&entry.suggestedApp==="onlyoffice"&&shell){
+          if(!options.navigate&&entry.suggestedApp==='code-editor'&&shell){
+            accepted=shell.requestWorkspaceOpen?.(global,'code-editor',route,current)===true;
+          }else if(!options.navigate&&entry.suggestedApp==="onlyoffice"&&shell){
             if(typeof shell.requestResourceActivation!=="function")err("navigation-coordinator-unavailable");
             const request={schema:"mcel.resource-navigation.v1",operation:"open",placement:"current",
               handoffId:global.crypto.randomUUID(),target:{kind:"file",appId:"onlyoffice",rootId:a.rootId,relativePath:a.relativePath,category:entry.category}};
-            const listing=lastListing,epoch=rootEpoch,sequence=readSequence;
-            const receipt=await shell.requestResourceActivation(global,request,()=>lastListing===listing&&rootEpoch===epoch&&readSequence===sequence&&authorized(req));
+            const receipt=await shell.requestResourceActivation(global,request,current);
             accepted=receipt?.status==="presented";
           }else accepted=await navigate(route,{rootId:a.rootId,relativePath:a.relativePath,appId:entry.suggestedApp});
           if(accepted!==true)err("navigation-not-accepted");
@@ -827,7 +855,7 @@
         }
         case "intent:list-files":{
           const sequence=++editorListingSequence;
-          const payload=await post("/api/applications/editor/files",{repo_dir:".",path:"",limit:500});
+          const payload=await post("/api/applications/editor/files",{...editorScope,path:"",limit:500,probe_children:false});
           if(!Array.isArray(payload.entries) || (payload.path!==undefined && payload.path!==""))err("files-missing");
           const values=unique(payload.entries.map(v=>{
             row(v,["path","name","kind"]);
@@ -843,7 +871,7 @@
         }
         case "intent:browse-directory":{
           const sequence=++editorListingSequence;
-          const payload=await post("/api/applications/editor/files",{repo_dir:".",path:a.path,limit:500});
+          const payload=await post("/api/applications/editor/files",{...editorScope,path:a.path,limit:500,probe_children:false});
           if(!Array.isArray(payload.entries)||payload.path!==a.path)err("directory-response-mismatch");
           const values=unique(payload.entries.map(v=>{
             row(v,["path","name","kind"]);
@@ -863,7 +891,7 @@
           busyEditors.add(a.path);const writeEpoch=bumpEditorEpoch(a.path);
           try{
             const payload=await post("/api/applications/editor/project/file/save",{
-              repo_dir:".",project_root:".",path:a.path,replacement_text:a.text,
+              ...editorScope,project_root:".",path:a.path,replacement_text:a.text,
               expected_before_sha256:baseline.hash,explicit_save:true,
               stale_source_checked:true,write_policy:"author-owned-source",validation_profile:"none"
             });
@@ -893,7 +921,7 @@
           if(!a.path)err("path-not-selected");
           if(studioSession?.path===a.path)studioSession=null;
           const epoch=bumpEditorEpoch(a.path);
-          const payload=await post("/api/applications/editor/read",{repo_dir:".",files:[a.path]});
+          const payload=await post("/api/applications/editor/read",{...editorScope,files:[a.path]});
           if(!Array.isArray(payload.files) || payload.files.length!==1 || payload.files[0]?.path!==a.path ||
              !requiredText(payload.files[0]?.content,200100))err("invalid-source-response");
           const content=payload.files[0].content;
@@ -1108,11 +1136,11 @@
           return encoded;
         }
         case "intent:aider-context":{
-          const payload=await get("/api/applications/aider/context");
+          const payload=editorRepository?await post("/api/applications/editor/aider/status",editorScope):await get("/api/applications/aider/context");
           return readAiderStatus(payload);
         }
         case "intent:aider-jobs":{
-          const payload=await get("/api/applications/aider/jobs");
+          const payload=editorRepository?await post("/api/applications/editor/aider/status",editorScope):await get("/api/applications/aider/jobs");
           if(!Array.isArray(payload.activities))err("aider-jobs-invalid");
           recordAiderJobs(payload.activities);
           return JSON.stringify({activities:payload.activities});
@@ -1126,7 +1154,7 @@
           try{
             // Aider is a separate source-mutating workflow; recheck each opened
             // baseline immediately before submitting the explicit job.
-            const current=await post("/api/applications/editor/read",{repo_dir:".",files});
+            const current=await post("/api/applications/editor/read",{...editorScope,files});
             if(!Array.isArray(current.files) || current.files.length!==files.length)
               err("aider-source-revalidation-incomplete");
             for(const file of files){
@@ -1137,7 +1165,7 @@
             }
             commandSubmitted=true;
             const result=await post("/api/applications/aider/run",{
-              repo_dir:".",instruction:a.instruction,files,dry_run:false,
+              ...editorScope,instruction:a.instruction,files,dry_run:false,
               timeout_seconds:120,fallback:false
             });
             if(result.ok!==true || result.accepted!==true || !plain(result.job) ||
@@ -1165,7 +1193,7 @@
           if(!editorBaseline(a.path)?.hash)err("aider-context-source-not-authorized");
           const url=req.intentId==="intent:archive-aider-context"?
             "/api/applications/aider/context/archive":"/api/applications/aider/context/reset";
-          const result=await post(url,{repo_dir:".",files:[a.path]});
+          const result=await post(url,{...editorScope,files:[a.path]});
           if(result.ok!==true || !plain(result.active) || !Array.isArray(result.archives))err("aider-context-receipt-invalid");
           observedAiderArchives.clear();
           return "Aider context "+(req.intentId==="intent:archive-aider-context"?"archived":"reset")+
@@ -1174,7 +1202,7 @@
         case "intent:load-aider-archive":{
           if(!observedAiderArchives.has(a.archiveId) || observedAiderArchives.get(a.archiveId)!==aiderContextRepo)
             err("aider-archive-not-observed-in-workspace");
-          const result=await post("/api/applications/aider/context/load",{archive_id:a.archiveId});
+          const result=await post("/api/applications/aider/context/load",{...(editorRepository?editorScope:{}),archive_id:a.archiveId});
           if(result.ok!==true || !plain(result.active) || !Array.isArray(result.archives))err("aider-load-receipt-invalid");
           observedAiderArchives.clear();
           return "Aider context loaded: "+a.archiveId;
@@ -1182,7 +1210,7 @@
         case "intent:preview-aider-plan":{
           if(!editorBaseline(a.path)?.hash || !a.instruction.trim())err("aider-preview-file-required");
           const payload=await post("/api/applications/aider/prepare",{
-            repo_dir:".",files:[a.path],instruction:a.instruction,
+            ...editorScope,files:[a.path],instruction:a.instruction,
             dry_run:true,timeout_seconds:120,fallback:false
           });
           if(payload.ok!==true || !Array.isArray(payload.command))err("aider-preview-invalid");
@@ -1195,7 +1223,7 @@
           const after=await digest(a.text);
           if(after===baseline.hash)err("review-has-no-change");
           const payload=await post("/api/applications/editor/project/transaction/prepare",{
-            repo_dir:".",project_root:".",changes:[{operation:"modify",path:a.path,
+            ...editorScope,project_root:".",changes:[{operation:"modify",path:a.path,
               expected_before_sha256:baseline.hash,replacement_text:a.text}],validation_profile:"none"
           });
           if(payload.schema!=="mcel-code-editor-project-transaction-v1" || payload.state!=="prepared" ||
@@ -1213,7 +1241,7 @@
           busyEditors.add(prepared.path);const writeEpoch=bumpEditorEpoch(prepared.path);
           try{
             const payload=await post("/api/applications/editor/project/transaction/apply",{
-              repo_dir:".",handle:prepared.review.handle,reviewed:true,approved:true,
+              ...editorScope,handle:prepared.review.handle,reviewed:true,approved:true,
               require_project_manifest:false
             });
             const receipt=payload.receipt, entry=receipt?.files?.length===1?receipt.files[0]:null;
@@ -1238,6 +1266,7 @@
     }
     return Object.freeze({authorize:async req=>authorized(req),invoke,
       documentWriteStatus,
+      isEditorBusy:()=>busyEditors.size>0||pendingAiderJobs.size>0||uncertainAiderFiles.size>0,
       closeDocument:path=>{
         if(typeof path==="string"){
           if(studioSession?.path===path)studioSession=null;

@@ -1,11 +1,21 @@
 from __future__ import annotations
 
 from main_computer.viewport_state import *  # noqa: F401,F403
+from main_computer.editor_repository import request_repository
 
 class ViewportAiderRoutesMixin:
-    def _aider_context_status_payload(self) -> dict[str, Any]:
-        status = self.server.aider_web_context.status()
+    def _aider_repository(self, body):
+        scope = request_repository(self.server.config.workspace, body) if "repo_scope" in body else None
+        return scope, self.server.editor_aider_store(scope) if scope else self.server.aider_web_context
+
+    def _aider_context_status_payload(self, scope=None, store=None) -> dict[str, Any]:
+        status = (store or self.server.aider_web_context).status()
         activities = self.server.aider_jobs.status()
+        if scope:
+            activities = [job for job in activities if job.get("repository_scope") == scope.scope]
+            status["repository"] = scope.public()
+        else:
+            activities = [job for job in activities if not job.get("repository_scope")]
         status["activities"] = activities
         by_archive: dict[str, list[dict[str, Any]]] = {}
         for activity in activities:
@@ -39,20 +49,30 @@ class ViewportAiderRoutesMixin:
             self.server.signal("api-aider-jobs-status-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
+    def _handle_editor_aider_status(self) -> None:
+        try:
+            scope, store = self._aider_repository(self._read_json())
+            if scope is None:
+                raise ValueError("Repository scope required.")
+            self._send_json({"ok": True, **self._aider_context_status_payload(scope, store)})
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
     def _handle_aider_context_archive(self) -> None:
         try:
             body = self._read_json()
-            repo_dir = str(body.get("repo_dir", ".") or ".").strip() or "."
+            scope, store = self._aider_repository(body)
+            repo_dir = str(scope.path) if scope else str(body.get("repo_dir", ".") or ".").strip() or "."
             files = parse_file_list(body.get("files", []))
             self.server.signal("api-aider-context-archive", repo=repo_dir, files=len(files))
-            result = self.server.aider_web_context.archive_active()
-            refreshed = self.server.aider_web_context.reset_active(repo_dir=repo_dir, files=files)
+            result = store.archive_active()
+            refreshed = store.reset_active(repo_dir=repo_dir, files=files)
             new_archive_id = str(result.get("active", {}).get("archive_id") or "").strip()
             if new_archive_id and isinstance(refreshed.get("active"), dict):
                 refreshed["active"]["archive_id"] = new_archive_id
             result["active"] = refreshed["active"]
             result["archive_count"] = refreshed["archive_count"]
-            result.update(self._aider_context_status_payload())
+            result.update(self._aider_context_status_payload(scope, store))
             if new_archive_id and isinstance(result.get("active"), dict):
                 result["active"]["archive_id"] = new_archive_id
             self._send_json(result)
@@ -63,12 +83,13 @@ class ViewportAiderRoutesMixin:
     def _handle_aider_context_load(self) -> None:
         try:
             body = self._read_json()
+            scope, store = self._aider_repository(body)
             archive_id = str(body.get("archive_id", "") or "").strip()
             if not archive_id:
                 raise ValueError("Archive id is required.")
             self.server.signal("api-aider-context-load", archive_id=archive_id)
-            result = self.server.aider_web_context.load_archive(archive_id)
-            result.update(self._aider_context_status_payload())
+            result = store.load_archive(archive_id)
+            result.update(self._aider_context_status_payload(scope, store))
             self._send_json(result)
         except Exception as exc:
             self.server.signal("api-aider-context-load-error", error=exc)
@@ -77,11 +98,12 @@ class ViewportAiderRoutesMixin:
     def _handle_aider_context_reset(self) -> None:
         try:
             body = self._read_json()
-            repo_dir = str(body.get("repo_dir", ".") or ".").strip() or "."
+            scope, store = self._aider_repository(body)
+            repo_dir = str(scope.path) if scope else str(body.get("repo_dir", ".") or ".").strip() or "."
             files = parse_file_list(body.get("files", []))
             self.server.signal("api-aider-context-reset", repo=repo_dir, files=len(files))
-            result = self.server.aider_web_context.reset_active(repo_dir=repo_dir, files=files)
-            result.update(self._aider_context_status_payload())
+            result = store.reset_active(repo_dir=repo_dir, files=files)
+            result.update(self._aider_context_status_payload(scope, store))
             self._send_json(result)
         except Exception as exc:
             self.server.signal("api-aider-context-reset-error", error=exc)
@@ -92,8 +114,9 @@ class ViewportAiderRoutesMixin:
         request: AiderActionRequest,
         *,
         promote: bool = False,
+        store=None,
     ) -> tuple[AiderActionRequest, dict[str, str]]:
-        history = self.server.aider_web_context.prepare_aider_history_files(promote=promote)
+        history = (store or self.server.aider_web_context).prepare_aider_history_files(promote=promote)
         updated = replace(
             request,
             chat_history_file=history.get("chat_history_file"),
@@ -104,8 +127,9 @@ class ViewportAiderRoutesMixin:
     def _handle_aider_prepare(self) -> None:
         try:
             body = self._read_json()
-            request = self._aider_action_request(body)
-            request, aider_history = self._aider_request_with_archive_history(request, promote=False)
+            scope, store = self._aider_repository(body)
+            request = self._aider_action_request({**body, "repo_dir": str(scope.path)} if scope else body)
+            request, aider_history = self._aider_request_with_archive_history(request, promote=False, store=store)
             self.server.signal(
                 "api-aider-prepare",
                 repo=request.repo_dir,
@@ -139,8 +163,9 @@ class ViewportAiderRoutesMixin:
                 route="/api/applications/aider/prepare",
                 result_excerpt=self._aider_prepare_excerpt(request, result),
                 metadata={"command": result.command, "aider_history": aider_history},
+                store=store,
             )
-            self._send_json(asdict(result))
+            self._send_json({**asdict(result), **({"repository": scope.public()} if scope else {})})
         except AiderValidationError as exc:
             self.server.signal("api-aider-prepare-rejected", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
@@ -152,8 +177,9 @@ class ViewportAiderRoutesMixin:
     def _handle_aider_run(self) -> None:
         try:
             body = self._read_json()
-            request = self._aider_action_request(body)
-            request, aider_history = self._aider_request_with_archive_history(request, promote=True)
+            scope, store = self._aider_repository(body)
+            request = self._aider_action_request({**body, "repo_dir": str(scope.path)} if scope else body)
+            request, aider_history = self._aider_request_with_archive_history(request, promote=True, store=store)
             prepared = prepare_aider_action(request, self.server.aider_config)
             self.server.signal(
                 "api-aider-run-accepted",
@@ -168,13 +194,14 @@ class ViewportAiderRoutesMixin:
                 request=request,
                 aider_history=aider_history,
                 prepared=prepared,
+                **({"context_store": store, "repository_scope": scope.scope} if scope else {}),
             )
             payload = {
                 "ok": True,
                 "accepted": True,
                 "job": job,
                 "message": "Aider run started in the backend.",
-                **self._aider_context_status_payload(),
+                **self._aider_context_status_payload(scope, store),
             }
             self._send_json(payload, status=HTTPStatus.ACCEPTED)
         except AiderValidationError as exc:
@@ -235,9 +262,10 @@ class ViewportAiderRoutesMixin:
         duration_ms: int | None = None,
         result_excerpt: str = "",
         metadata: dict[str, Any] | None = None,
+        store=None,
     ) -> None:
         try:
-            self.server.aider_web_context.append_entry(
+            (store or self.server.aider_web_context).append_entry(
                 kind=kind,
                 repo_dir=repo_dir,
                 files=files,
