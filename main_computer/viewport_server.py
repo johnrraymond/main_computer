@@ -127,7 +127,11 @@ class ViewportServer(ThreadingHTTPServer):
         )
         self.task_manager = TaskManagerService(self.debug_root, default_port=int(self.server_port), control_root=self.control_root)
         self.conductor = ConductorService(self.debug_root)
-        self.git_tools = GitToolsService(self.debug_root)
+        from main_computer.gitea_lifecycle import ExistingGitea
+        from main_computer.revision_service.cutover import retired
+        self.gitea = ExistingGitea(self.debug_root)
+        if not retired():
+            self.git_tools = GitToolsService(self.debug_root)
         self.revisions = RevisionControl(self.debug_root, self.debug_root / "revision_control")
         self.debug_asset_revisions = DebugAssetRevisionControl(
             self.debug_assets_root,
@@ -289,8 +293,12 @@ def serve(config: MainComputerConfig, host: str = "127.0.0.1", port: int = 8765,
         name="viewport-heartbeat-watchdog", daemon=True)
     _heartbeat_thread.start()
     server.worker_runtime_supervisor.start(wait_for_initial_reconcile=True)
+    from main_computer.viewport_routes_revision_service import register_main_for_viewport
+    register_main_for_viewport(server)
     from main_computer.revision_service.group_runtime import start_for_viewport, stop_for_viewport
     start_for_viewport(server)
+    from main_computer.revision_service.binary_runtime import start_receiver, stop_receiver
+    binary_receiver = start_receiver(server, safe_mode=config.safe_mode)
     print(f"Main Computer viewport: http://{host}:{server.server_port}")
     print("Press Ctrl+C to stop.")
     try:
@@ -311,5 +319,6 @@ def serve(config: MainComputerConfig, host: str = "127.0.0.1", port: int = 8765,
         if _viewport_pid_path(control_root) == viewport_pid_file:
             _clear_viewport_pid_file(viewport_pid_file)
         server.signal("server-stop")
+        stop_receiver(binary_receiver)
         stop_for_viewport(server)
         server.server_close()

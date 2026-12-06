@@ -1,0 +1,18 @@
+{
+  "owners": {
+    "navigation-export-receipts": {
+      "history": [
+        {
+          "checksum": "f25dc9a5e13847ba594850850f62bef566a8fc15814143b996f6dabf2e2c7388",
+          "name": "navigation-export-receipts-v1",
+          "revision": 1
+        }
+      ],
+      "reverse": {},
+      "revision": 1,
+      "scope": "navigation-library-sha256-v1",
+      "witness": "export-receipts-semantic-v1"
+    }
+  },
+  "schema": "mc.install-data-contract.v1"
+}

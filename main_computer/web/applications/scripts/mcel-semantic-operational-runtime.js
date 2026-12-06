@@ -157,12 +157,12 @@
         .filter(r=>["navigation","mode-selector"].includes(r.role))
         .map(r=>"interface-region:generated-navigation-"+r.id.split(".").pop()));
       const authoredTaskIds=new Set((surface.interfaceIntent?.regions||[])
-        .filter(r=>["task","commands","inspector"].includes(r.role))
-        .map(r=>"interface-region:generated-"+(r.role==="inspector"?"inspection":r.role)+"-"+r.id.split(".").pop()));
+        .filter(r=>["task","operational","commands","inspector"].includes(r.role))
+        .map(r=>"interface-region:generated-"+(r.role==="inspector"?"inspection":r.role==="operational"?"task":r.role)+"-"+r.id.split(".").pop()));
       for (const n of surface.nodes || []) {
         if(n.visibleWhen)validateVisibility(n.visibleWhen,states,modeStates);
         if(n.enabledWhen){
-          assert(n.nodeKind === "control", "enablement-control-required");
+          assert(["control","form"].includes(n.nodeKind), "enablement-control-required");
           validateVisibility(n.enabledWhen,states,modeStates);
         }
       }
@@ -222,7 +222,7 @@
         const declared=(surface.interfaceIntent?.regions||[]).find(a=>
           (a.members||[]).some(m=>ref(m)===n.id));
         const recipe=navigationMembers.has(n.id) ? "navigation" :
-          declared?.role==="task" ? "task" : declared?.role==="commands" ? "commands" :
+          ["task","operational"].includes(declared?.role) ? "task" : declared?.role==="commands" ? "commands" :
           declared?.role==="inspector" ? "inspection" :
           composition.policy==="mcel.semantic-structure.p3" &&
           ["form","control"].includes(n.nodeKind) && referenced?.risk==="consequential"
@@ -1050,6 +1050,84 @@
     let addressableView=null;
     const workspaceForms=new Map(),workspaceParameters=new Map();let workspaceAddressBinding=null;
     const workspaceNav=global.McelResourceNavigation;
+    const walletWorkspace=ir.application.appId==='wallet'&&options.walletWorkspaceAddress===true&&!!workspaceNav;
+    const walletBase='/applications/wallet';let walletAddress=null;
+    const walletDefaults=options.walletAddressDefaults||{network:'dev',historyNetwork:'all'};
+    function walletHref(overrides={}){
+      return workspaceNav.buildWorkspaceAddress('wallet',walletBase,{view:read('state:view'),network:read('state:wallet-hub-choice')||walletDefaults.network,historyNetwork:read('state:history-hub-choice')||walletDefaults.historyNetwork,...overrides});
+    }
+    function restoreWalletAddress(href){
+      const u=new URL(workspaceNav.workspaceAddress('wallet',href),'https://mcel.invalid');
+      if(disposed||pendingConsequential.size)return false;
+      const view=u.searchParams.get('view')||'portfolio';
+      // Both selections are synchronous renderer-local intents. Reuse their
+      // scope/reset laws, not financial capability requests or saved identities.
+      const network=u.searchParams.get('network')||walletDefaults.network;
+      const historyNetwork=u.searchParams.get('historyNetwork')||walletDefaults.historyNetwork;
+      for(const [id,stateId,value] of [['choose-wallet-hub','state:wallet-hub-choice',network],['choose-history-hub','state:history-hub-choice',historyNetwork]]){
+        if(read(stateId)!==value)void execute('intent:'+id,{key:value},'workspace-restore');
+        if(read(stateId)!==value)return false;
+      }
+      const intent=c.intents.get('intent:switch-view');
+      if(read('state:view')!==view){applyViewTransition(intent,view,null,true);receipt(intent,'completed');}
+      return true;
+    }
+    const workerWorkspace=ir.application.appId==='worker'&&options.workerWorkspaceAddress===true&&!!workspaceNav;
+    const workerBase='/applications/worker';let workerAddress=null;
+    function restoreWorkerAddress(href){
+      const u=new URL(workspaceNav.workspaceAddress('worker',href),'https://mcel.invalid');
+      if(disposed||pendingConsequential.size)return false;
+      const view=u.searchParams.get('view')||'hub-choice';
+      const intent=c.intents.get('intent:switch-view');
+      if(read('state:worker-view')!==view){applyViewTransition(intent,view,null,true);receipt(intent,'completed');}
+      return true;
+    }
+    const calculatorWorkspace=ir.application.appId==='calculator'&&options.calculatorWorkspaceAddress===true&&!!workspaceNav;
+    const calculatorBase='/applications/calculator';
+    const calculatorSubmissions=new Map();let calculatorAddress=null;
+    const calculatorFields={expression:'state:arithmetic-expression'};
+    const calculatorGraphFields={expression:'state:graph-expression',xMin:'state:graph-x-min',xMax:'state:graph-x-max',yMin:'state:graph-y-min',yMax:'state:graph-y-max'};
+    function calculatorNotice(message){
+      root.querySelector('[data-mcel-calculator-address-error]')?.remove();
+      if(message)root.prepend(elt('p',{role:'status','data-mcel-calculator-address-error':''},message));
+    }
+    function commitCalculatorAddress(mode=read('state:mode'),historyMode='push'){
+      if(!calculatorAddress||disposed)return;
+      const params={mode,...(calculatorSubmissions.get(mode)||{})};
+      let href;
+      try{href=workspaceNav.buildWorkspaceAddress('calculator',calculatorBase,params);}
+      catch(_){
+        // Address limits must not restrict the independent Calculator engine.
+        href=workspaceNav.buildWorkspaceAddress('calculator',calculatorBase,{mode});
+        calculatorNotice('Calculation is not portable in a workspace address.');
+      }
+      if(!calculatorAddress.commit(href,historyMode))calculatorNotice('Calculator workspace address refused.');
+    }
+    function restoreCalculatorAddress(href){
+      const u=new URL(workspaceNav.workspaceAddress('calculator',href),'https://mcel.invalid');
+      const mode=u.searchParams.get('mode')||'basic';
+      calculatorNotice('');
+      // A traversal revokes old pure results, even if the mode is unchanged.
+      const fields=mode==='basic'?calculatorFields:mode==='graphing'?calculatorGraphFields:null;
+      if(fields){
+        const resultId=mode==='basic'?'state:arithmetic-result':'state:graph-points';
+        resetSelectionDependents([...Object.values(fields),resultId]);
+        calculatorSubmissions.delete(mode);
+      }
+      applyViewTransition(c.intents.get('intent:switch-mode'),mode,null,true);
+      if(fields&&u.searchParams.has('expression')){
+        const input={};
+        for(const [key,id] of Object.entries(fields)){
+          const raw=u.searchParams.get(key),value=key==='expression'?raw:Number(raw);
+          input[key]=value;state.set(id,value);
+          for(const control of sharedFieldInputs.get(id)||[])control.value=String(value);
+        }
+        calculatorSubmissions.set(mode,input);notify();
+        // The only restore dispatches: deterministic, read-only core intents.
+        void execute(mode==='basic'?'intent:evaluate':'intent:draw-graph',input,'workspace-restore');
+      }
+      return true;
+    }
     const fileWorkspace=ir.application.appId==='file-explorer'&&options.fileWorkspaceAddress===true&&!!workspaceNav;
     let fileAddress=null,fileRestore=null,fileRestoring=false,fileInvalid=false,fileDirectory='',fileSearch='',filePreview='';let fileSearchControl=null;
     function commitFileAddress(mode='push'){
@@ -1348,6 +1426,7 @@
           if(button.getAttribute("aria-pressed")!==String(active))
             button.setAttribute("aria-pressed",String(active));
           if(button.tagName==="A"){
+            if(options.workspaceViewAddress&&addressableView?.routes[button.dataset.value])button.setAttribute("href",options.workspaceViewAddress(addressableView.routes[button.dataset.value]));
             if(active && button.getAttribute("aria-current")!=="page")
               button.setAttribute("aria-current","page");
             else if(!active && button.hasAttribute("aria-current"))
@@ -1617,14 +1696,14 @@
         }
       }
     }
-    function assertIntentAvailable(intent){
+    function assertIntentAvailable(intent, observedWorkerContext=false){
       const id=intent.id;
       const controls=[...c.nodes.values()].filter(n=>ref(n.intent)===id);
-      if(controls.length && !controls.some(n=>applicable(n) && enabled(n)))
+      if(controls.length && !controls.some(n=>(observedWorkerContext||applicable(n)) && enabled(n)))
         fail("operational-condition-not-satisfied");
       if(!operationActionDispatchAllowed(id))fail("operational-condition-not-satisfied");
     }
-    function applyViewTransition(intent,value,shadowRevision=null){
+    function applyViewTransition(intent,value,shadowRevision=null,workspaceRestore=false){
       const stateId=ref(intent.viewTransition.target);
       assert(c.states.get(stateId)?.authority==="renderer-local","invalid-view-transition");
       if(read(stateId)!==value){
@@ -1637,7 +1716,7 @@
       notify(shadowRevision);
       if(typeof global.CustomEvent==="function" && typeof root.dispatchEvent==="function")
         root.dispatchEvent(new global.CustomEvent("mcel:view-transition",{detail:{
-          intentId:intent.id,stateId,value:clone(value)
+          intentId:intent.id,stateId,value:clone(value),workspaceRestore
         }}));
     }
     async function execute(id, given={}, diagnosticOrigin="dispatch") {
@@ -1665,7 +1744,8 @@
         // The same declarative applicability gate governs the generated
         // control and programmatic execute(). This is NOT backend authority.
         if(editorWorkspace?.repositorySelected===false||editorWorkspace?.sessionReady?.()===false)throw Error("Open a repository and choose a session first");
-        assertIntentAvailable(intent);
+        const observedWorkerContext=workerWorkspace&&diagnosticOrigin==="worker-context-observation"&&(["intent:refresh-destinations","intent:refresh-destination"].includes(id)||id==="intent:choose-network"&&options.workerContextSelection?.()===true);
+        assertIntentAvailable(intent,observedWorkerContext);
         const input = {};
         for (const parameter of intent.input || []) {
           assert(own(given,parameter.sourceName),"missing-input:"+parameter.sourceName);
@@ -1695,6 +1775,14 @@
                 port.beforeCollectionSelection(id,selected,priorSelection)!==true)
               fail("collection-transition-refused");
             const selectedRow=selected===""?null:source.find(row=>row && String(row[sel.key])===String(selected));
+            if(walletWorkspace&&walletAddress&&diagnosticOrigin!=="workspace-restore"){
+              const field=id==='intent:choose-history-hub'?'historyNetwork':id==='intent:choose-wallet-hub'||id==='intent:choose-wallet'?'network':null;
+              const next=id==='intent:choose-wallet'?selectedRow?.network:selected;
+              if(field&&next&&next!==read(field==='network'?'state:wallet-hub-choice':'state:history-hub-choice')){
+                if(pendingConsequential.size)return receipt(intent,'refused-before-attempt','wallet-operation-pending');
+                if(!walletAddress.commit(walletHref({[field]:next})))return receipt(intent,'refused-before-attempt','workspace-address-refused');
+              }
+            }
             const contextChanged=applyCollectionContext(id,selected,selectedRow);
             const selectionChanged=priorSelection!==selected||contextChanged;
             if(selectionChanged)resetSelectionDependents(selectionResets[id]);
@@ -1777,7 +1865,27 @@
                 "view-navigation-"+outcome.status+":"+(outcome.reason||"unconfirmed"));
               return receipt(intent,"completed");
             }
+            if(walletWorkspace&&id==='intent:switch-view'&&walletAddress){
+              if(pendingConsequential.size)return receipt(intent,'refused-before-attempt','wallet-operation-pending');
+              if(read('state:view')!==input[key]){
+                if(!walletAddress.commit(walletHref({view:input[key]})))return receipt(intent,'refused-before-attempt','workspace-address-refused');
+                applyViewTransition(intent,input[key],shadowRevision);
+              }
+              return receipt(intent,'completed');
+            }
+            if(workerWorkspace&&id==='intent:switch-view'&&workerAddress){
+              if(pendingConsequential.size)return receipt(intent,'refused-before-attempt','worker-operation-pending');
+              const href=workspaceNav.buildWorkspaceAddress('worker',workerBase,{view:input[key]});
+              if(read('state:worker-view')!==input[key]){
+                if(!workerAddress.commit(href))return receipt(intent,'refused-before-attempt','workspace-address-refused');
+                applyViewTransition(intent,input[key],shadowRevision);
+              }
+              return receipt(intent,'completed');
+            }
             applyViewTransition(intent,input[key],shadowRevision);
+            if(calculatorWorkspace&&id==='intent:switch-mode'&&diagnosticOrigin==='dispatch'){
+              calculatorNotice('');commitCalculatorAddress(input[key]);
+            }
             return receipt(intent,"completed");
           }
           fail("unsupported-interaction:"+id);
@@ -2061,6 +2169,12 @@
           ["accepted-deferred","command-returned","recorded","unknown","refused",
            "refused-before-attempt","failed","cancelled"].includes(value.outcome))
           ? value.outcome : "completed";
+        if(calculatorWorkspace&&diagnosticOrigin==='dispatch'&&disposition==='completed'&&
+            (id==='intent:evaluate'||id==='intent:draw-graph')){
+          const mode=id==='intent:evaluate'?'basic':'graphing';
+          calculatorSubmissions.set(mode,clone(input));
+          if(read('state:mode')===mode){calculatorNotice('');commitCalculatorAddress(mode);}
+        }
         const completed=receipt(intent,disposition,
           disposition === "completed" ? "" :
             (typeof value==="string" ? value : String(value.message||"")));
@@ -2810,7 +2924,10 @@
       session.redraw();
     }
     const deselectionControls=new Set();
+    const operationalNodeIds=new Set((ir.surfaces[0].interfaceIntent?.regions||[])
+      .filter(r=>r.role==="operational").flatMap(r=>r.members.map(ref)));
     function renderNode(n) {
+      const showLabel=options.labelGeneratedNodes||operationalNodeIds.has(n.id);
       const holder=elt("div",{"data-mcel-node":n.id,"data-node-kind":n.nodeKind});
       const formPresentation=options.formPresentation?.[n.sourceName||n.id.split(".").at(-1)];
       const formStyle=typeof formPresentation==="string"?formPresentation:formPresentation?.style;
@@ -2824,7 +2941,7 @@
         // as the primary result in selectors or accessibility contracts.
         // Authored read-only values may provide a semantic caption. Keep it
         // with the value so context remains understandable without styling.
-        if((!c.generated || options.labelGeneratedNodes) && n.label)holder.append(elt(options.labelGeneratedNodes?"h3":"span",{"data-mcel-value-label":""},n.label));
+        if((!c.generated || showLabel) && n.label)holder.append(elt(showLabel?"h3":"span",{"data-mcel-value-label":""},n.label));
         holder.append(el);
         if(c.states.get(id)?.schema?.kind === "string" &&
           [...c.intents.values()].some(i=>i.collectionSelection && ref(i.collectionSelection.target)===id)) {
@@ -2875,7 +2992,7 @@
         renderOperationNotebook(n,holder);
       } else if (n.nodeKind === "collection") {
         const list=elt("div",{"data-collection":n.id});
-        if(options.labelGeneratedNodes && c.generated && n.label){holder.append(elt("h3",{"data-mcel-value-label":""},n.label));list.setAttribute("aria-label",n.label);}
+        if(showLabel && c.generated && n.label){holder.append(elt("h3",{"data-mcel-value-label":""},n.label));list.setAttribute("aria-label",n.label);}
         if(options.labelGeneratedNodes && c.generated && n.fields?.length>=4){list.setAttribute("data-mcel-structured-list","");list.style.setProperty("--mcel-list-columns",String(Math.min(4,n.fields.length)));}
         // A small, selectable navigation list is a list of destinations, not
         // a stack of record cards. The hint follows its verified collection
@@ -2926,10 +3043,10 @@
           const parameter=selection?.input?.find(v=>v.id===ref(selection.collectionSelection?.input));
           if(parameter){
             const clear=elt("button",{type:"button","data-mcel-deselect":"",
-              "aria-label":options.labelGeneratedNodes?"Clear selection":"Deselect identity"},options.labelGeneratedNodes?"Clear selection":"Deselect identity");
+              "aria-label":showLabel?"Clear selection":"Deselect identity"},showLabel?"Clear selection":"Deselect identity");
             clear.addEventListener("click",()=>void execute(selection.id,{[parameter.sourceName]:""}));
             holder.append(clear);
-            const empty=elt("p",{"data-mcel-empty-selection":"","role":"status"},options.labelGeneratedNodes?"No record selected":"No identity selected");
+            const empty=elt("p",{"data-mcel-empty-selection":"","role":"status"},showLabel?"No record selected":"No identity selected");
             holder.append(empty);
             const refresh=()=>{
               const value=read(ref(selection.collectionSelection.target));
@@ -3077,7 +3194,14 @@
               else {state.delete(id);observedTimes.delete(id);}
             }
           }
-          if (clearResult) notify();
+          if (clearResult) {
+            if(calculatorWorkspace&&(intent.id==='intent:evaluate'||intent.id==='intent:draw-graph')){
+              const mode=intent.id==='intent:evaluate'?'basic':'graphing';
+              calculatorSubmissions.delete(mode);
+              if(read('state:mode')===mode){calculatorNotice('');commitCalculatorAddress(mode);}
+            }
+            notify();
+          }
         }
         form.addEventListener("input",()=>supersedeComputeRequest());
         form.addEventListener("reset",event=>{
@@ -3180,7 +3304,7 @@
         }
         if (intent) {
           const button=elt("button",{type:"submit"},n.submitLabel || fmt(intent.sourceName || intent.id));
-          form.append(button);guardedFormButtons.push({button,intent});
+          form.append(button);guardedFormButtons.push({button,intent,node:n});
         } else {
           // An unbound form is a configuration draft, never an executable
           // operation. No capability may be invoked until semantic authorship
@@ -3307,11 +3431,11 @@
             item.wrap.hidden=true;
             holder.append(item.wrap);
           } else holder.append(item.wrap);
-          if (expert && (addressable || params[0].schema.enum.length <= 6)) {
+          if (addressable || (expert && params[0].schema.enum.length <= 6)) {
             const bar=elt("div",{"role":"group","aria-label":"Application "+fmt(ref(intent.viewTransition.target))+"s","data-mcel-mode-tabs":""});
             // Group semantics belong to the container; item semantics belong
             // to the individual switchers. Pointer interaction is not inherited.
-            const buttons=[];
+            const buttons=[],groupBars=new Map();
             for (const value of params[0].schema.enum) {
               // A host may supply canonical browser addresses for semantic
               // destinations. The same view intent still owns the transition;
@@ -3348,81 +3472,23 @@
                   elt("span",{"data-mcel-navigation-subtitle":""},n.navigationSubtitle.fallback)
                 );
               }
-              buttons.push(tab);bar.append(tab);
+              buttons.push(tab);
+              const group=addressable&&options.addressableViewGroups?.find(g=>g.values.includes(value));
+              if(group){
+                if(!groupBars.has(group.label)){
+                  const section=elt('div',{role:'group','aria-label':group.label,'data-mcel-navigation-group':''});
+                  section.append(elt('div',{'data-mcel-navigation-group-label':''},group.label));
+                  const children=elt('div',{'data-mcel-mode-tabs':''});section.append(children);bar.append(section);groupBars.set(group.label,children);
+                }
+                groupBars.get(group.label).append(tab);
+              }else bar.append(tab);
             }
             holder.append(bar);tabSwitchers.push({stateId:ref(intent.viewTransition.target),
               select:item.input,buttons,subtitle:n.navigationSubtitle||null});
-            if(addressable && global.addEventListener) {
-              assert(!addressableView.navigate,"addressable-view-control-duplicate");
-              const binding=addressableView,routes=binding.routes;
-              const base=Object.values(routes)[0]?.split("/").slice(0,-1).join("/");
-              let viewRegistration=null, pending=null, restoring=false;
-              const syncView=path=>{
-                const value=Object.keys(routes).find(key=>routes[key]===path) ||
-                  (path===base ? binding.initial : null);
-                if(disposed || !value || restoring)return false;
-                if(pending){
-                  if(pending.path!==path||pending.applied)return false;
-                  pending.applied=true;pending.apply();
-                }else{
-                  // Traversal/launcher restoration is local, never another
-                  // request, and cannot invoke a capability operation.
-                  restoring=true;
-                  try{
-                    assertIntentAvailable(intent);
-                    if(read(binding.stateId)!==value){
-                      applyViewTransition(intent,value);
-                      receipt(intent,"completed");
-                    }
-                  }finally{restoring=false;}
-                }
-                return !disposed && read(binding.stateId)===value;
-              };
-              binding.restoreView=syncView;
-              const parentShell=embeddedNavigationShell();
-              if(parentShell){
-                assert(typeof parentShell.registerViewNavigation==="function","shell-view-protocol-mismatch");
-                const release=parentShell.registerViewNavigation(global,syncView);
-                assert(typeof release==="function","shell-view-registration-refused");
-                navigationReleases.push(release);
-                assert(typeof release.requestNavigation==="function","shell-view-protocol-mismatch");
-                viewRegistration=release;
-              }else{
-                const syncHistory=()=>{
-                  try{if(!syncView(global.location?.pathname))receipt(intent,"refused-before-attempt","view-history-not-admitted");}
-                  catch(_){if(!disposed)receipt(intent,"failed","view-navigation-uncertain:history-restoration");}
-                };
-                global.addEventListener("popstate",syncHistory);
-                navigationHistoryListeners.push(syncHistory);
-              }
-              binding.navigate=(value,apply)=>{
-                if(disposed||pending||restoring||!own(routes,value))return {status:"refused",reason:"view-not-current"};
-                const path=routes[value];pending={path,apply,applied:false};
-                try{
-                  if(parentShell){
-                    // Capture the original lease. A replaced parent receiver
-                    // cannot turn this child into an independent history writer.
-                    const outcome=viewRegistration.requestNavigation({
-                      schema:"mcel.navigation-view-request.v1",operation:"navigate-view",
-                      appId:ir.application.appId,path
-                    });
-                    if(outcome?.status==="completed" && (!pending.applied||read(binding.stateId)!==value||disposed))
-                      return {status:"uncertain",reason:"receiver-acknowledgement-mismatch"};
-                    return outcome||{status:"uncertain",reason:"missing-shell-receipt"};
-                  }
-                  if(!syncView(path))return {status:"refused",reason:"view-not-accepted"};
-                  if(global.location?.protocol?.startsWith("http")&&global.location.pathname!==path){
-                    assert(typeof global.history?.pushState==="function","standalone-history-unavailable");
-                    global.history.pushState(null,"",workspaceTask?projectMonitorAddress(path):path);
-                  }
-                  return {status:"completed"};
-                }catch(_){return {status:"uncertain",reason:"view-delivery-or-history-failed"};}
-                finally{pending=null;}
-              };
-            }
+
           }
         } else {
-          const button=elt("button",{type:"button","data-intent":intent.id},options.labelGeneratedNodes&&n.label?n.label:fmt(intent.sourceName || intent.id));
+          const button=elt("button",{type:"button","data-intent":intent.id},showLabel&&n.label?n.label:fmt(intent.sourceName || intent.id));
           if (params.length) {button.disabled=true;button.title="Requires selected record or form input";}
           if(intent.requestArguments?.length || n.enabledWhen)actionButtons.push({button,intent,node:n});
           button.addEventListener("click",()=>{
@@ -4408,7 +4474,7 @@
       // A verified semantic task groups the consequential form and its chosen
       // reference in one form. This is the only DOM nesting policy added here:
       // no names, app IDs, layout coordinates, handlers or authority change.
-      if(c.generated && r.recipe==="task") {
+      if(c.generated && r.recipe==="task" && !(ir.surfaces[0].interfaceIntent?.regions||[]).some(a=>a.role==="operational" && r.id==="interface-region:generated-task-"+a.id.split(".").pop())) {
         const members=(r.members||[]).map(m=>c.nodes.get(ref(m)));
         const formNodes=members.filter(n=>n.nodeKind==="form");
         const references=members.filter(n=>n.nodeKind==="state-value");
@@ -4648,7 +4714,87 @@
     // Region construction can register listeners even before DOM attachment.
     // Fail closed if construction fails; no automatic retry is authorized.
     owner.status="constructing";
+    // Navigation is an operational contract, not a presentation side effect.
+    // Every addressable semantic view has exactly one receiver even when the
+    // renderer uses a selector rather than a tab bar. Never silently mount an
+    // addressable application whose canonical control is absent.
+    function installAddressableViewReceiver(tree) {
+      if(!addressableView)return;
+      const controls=[...tree.querySelectorAll('[data-mcel-node]')].filter(el=>
+        c.nodes.get(el.getAttribute('data-mcel-node'))?.intent?.ref===addressableView.intent.id);
+      assert(controls.length===1,'addressable-view-control-missing-or-duplicate');
+      assert(typeof global.addEventListener==='function','addressable-view-events-unavailable');
+      assert(!addressableView.navigate,"addressable-view-receiver-duplicate");
+      const binding=addressableView,routes=binding.routes, intent=binding.intent;
+      const base=Object.values(routes)[0]?.split("/").slice(0,-1).join("/");
+      let viewRegistration=null, pending=null, restoring=false;
+      const syncView=path=>{
+        const value=Object.keys(routes).find(key=>routes[key]===path) ||
+          (path===base ? binding.initial : null);
+        if(disposed || !value || restoring || options.workspaceViewAddress&&pendingConsequential.size || options.beforeAddressableView?.(path)===false)return false;
+        if(pending){
+          if(pending.path!==path||pending.applied)return false;
+          pending.applied=true;pending.apply();
+        }else{
+          // Traversal/launcher restoration is local, never another
+          // request, and cannot invoke a capability operation.
+          restoring=true;
+          try{
+            assertIntentAvailable(intent);
+            if(read(binding.stateId)!==value){
+              applyViewTransition(intent,value);
+              receipt(intent,"completed");
+            }
+          }finally{restoring=false;}
+        }
+        return !disposed && read(binding.stateId)===value;
+      };
+      binding.restoreView=syncView;
+      const parentShell=embeddedNavigationShell();
+      if(parentShell){
+        assert(typeof parentShell.registerViewNavigation==="function","shell-view-protocol-mismatch");
+        const release=parentShell.registerViewNavigation(global,syncView);
+        assert(typeof release==="function","shell-view-registration-refused");
+        navigationReleases.push(release);
+        assert(typeof release.requestNavigation==="function","shell-view-protocol-mismatch");
+        viewRegistration=release;
+      }else if(!options.workspaceViewAddress){
+        const syncHistory=()=>{
+          try{if(!syncView(global.location?.pathname))receipt(intent,"refused-before-attempt","view-history-not-admitted");}
+          catch(_){if(!disposed)receipt(intent,"failed","view-navigation-uncertain:history-restoration");}
+        };
+        global.addEventListener("popstate",syncHistory);
+        navigationHistoryListeners.push(syncHistory);
+      }
+      binding.navigate=(value,apply)=>{
+        if(disposed||pending||restoring||!own(routes,value)||options.beforeAddressableView?.(routes[value])===false)return {status:"refused",reason:"view-not-current"};
+        const path=routes[value];pending={path,apply,applied:false};
+        try{
+          if(parentShell){
+            // Capture the original lease. A replaced parent receiver
+            // cannot turn this child into an independent history writer.
+            const outcome=viewRegistration.requestNavigation({
+              schema:"mcel.navigation-view-request.v1",operation:"navigate-view",
+              appId:ir.application.appId,path
+            });
+            if(outcome?.status==="completed" && (!pending.applied||read(binding.stateId)!==value||disposed))
+              return {status:"uncertain",reason:"receiver-acknowledgement-mismatch"};
+            return outcome||{status:"uncertain",reason:"missing-shell-receipt"};
+          }
+          if(!syncView(path))return {status:"refused",reason:"view-not-accepted"};
+          if(options.workspaceViewAddress){
+            assert(options.commitWorkspaceView?.(path)===true,"workspace-address-refused");
+          }else if(global.location?.protocol?.startsWith("http")&&global.location.pathname!==path){
+            assert(typeof global.history?.pushState==="function","standalone-history-unavailable");
+            global.history.pushState(null,"",workspaceTask?projectMonitorAddress(path):path);
+          }
+          return {status:"completed"};
+        }catch(_){return {status:"uncertain",reason:"view-delivery-or-history-failed"};}
+        finally{pending=null;}
+      };
+    }
     const tree=renderRegion(c.rootId);
+    installAddressableViewReceiver(tree);
     // A document workbench's file collection is a compact, single-owner tree.
     // Prove the relationship from the authored navigation region, selection
     // target, document editor and read capabilities; do not infer from app ID.
@@ -4995,6 +5141,39 @@
         global.addEventListener("resize",generatedResizeListener);
       }
     }
+    if(walletWorkspace){
+      walletAddress=workspaceNav.bindWorkspaceAddress('wallet',restoreWalletAddress);
+      navigationReleases.push(()=>walletAddress.release());
+      try{
+        const u=new URL(global.location.href);
+        u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');
+        const href=workspaceNav.workspaceAddress('wallet',u.pathname+u.search);
+        if(!restoreWalletAddress(href)||!walletAddress.commit(walletHref(),'replace'))throw Error('workspace-address-refused');
+      }catch(error){root.prepend(elt('p',{role:'alert','data-mcel-wallet-address-error':''},'Invalid Wallet workspace address: '+String(error.message||error)));}
+    }
+    if(workerWorkspace){
+      workerAddress=workspaceNav.bindWorkspaceAddress('worker',restoreWorkerAddress);
+      navigationReleases.push(()=>workerAddress.release());
+      try{
+        const u=new URL(global.location.href);
+        if(u.pathname===workerBase){
+          u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');
+          const href=workspaceNav.workspaceAddress('worker',u.pathname+u.search);
+          if(!restoreWorkerAddress(href)||!workerAddress.commit(href,'replace'))throw Error('workspace-address-refused');
+        }
+      }catch(error){root.prepend(elt('p',{role:'alert','data-mcel-worker-address-error':''},'Invalid Worker workspace address: '+String(error.message||error)));}
+    }
+    if(calculatorWorkspace){
+      calculatorAddress=workspaceNav.bindWorkspaceAddress('calculator',restoreCalculatorAddress);
+      navigationReleases.push(()=>calculatorAddress.release());
+      try{
+        const u=new URL(global.location.href);
+        u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');
+        const href=workspaceNav.workspaceAddress('calculator',u.pathname+u.search);
+        restoreCalculatorAddress(href);
+        if(!calculatorAddress.commit(href,'replace'))calculatorNotice('Calculator workspace address refused.');
+      }catch(error){calculatorNotice('Invalid Calculator workspace address: '+String(error.message||error));}
+    }
     // Compose the complete monitoring surface before presentation attaches.
     // The initial read is scheduled asynchronously, as before.
     if(workspaceTask){
@@ -5072,6 +5251,7 @@
       const opened=await execute('intent:open-source',{},'workspace-restore');return opened.disposition==='completed'&&documentWorkspaceState().activeFile===path;
     }
     return Object.freeze({execute,
+      ...(options.workspaceViewAddress?{restoreAddressableView:path=>addressableView?.restoreView(path)===true,workspaceOperationPending:()=>pendingConsequential.size>0}:{}),
       operationalPresentationReport:()=>nativeOperational?clone(nativeOperational):null,
       attachPresentationSurface(host,surface){
         assert(!disposed && root.contains(host) && surface?.nodeType===1 &&

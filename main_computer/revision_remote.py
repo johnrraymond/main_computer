@@ -68,28 +68,46 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 
 class Gitea:
-    """Uses the incumbent account and explicit existing credentials; never rotates them."""
-    def __init__(self,env=None):
+    """Incumbent loopback account; never changes or mints credentials.
+
+    Only the independently admitted live-fixture workflow may reuse the
+    existing legacy default. Ordinary and production targets still require
+    explicit non-default credentials. Never try a second credential after a
+    refusal, and never expose a credential in evidence.
+    """
+    def __init__(self,env=None,*,incumbent_fixture=False):
         self.env=os.environ if env is None else env
+        self._incumbent_fixture=incumbent_fixture
         port=self.env.get('MAIN_COMPUTER_GITEA_HTTP_PORT','3000')
         if not port.isdigit() or not 1<=int(port)<=65535: refuse('INVALID_GITEA_CONFIG','Invalid existing Gitea port.',503)
         self.base='http://localhost:'+str(int(port))
         self.user='local'  # existing GitToolsService account
-    def auth(self,*,required=True):
+    def _credential(self,*,required=True):
+        from main_computer.gitea_lifecycle import GiteaLifecycle
         token=self.env.get('MAIN_COMPUTER_GITEA_TOKEN','')
-        password=self.env.get('MAIN_COMPUTER_GIT_SERVER_LOCAL_PASSWORD','')
+        password=self.env.get(GiteaLifecycle.GIT_SERVER_LOCAL_PASSWORD_ENV,'')
+        default=GiteaLifecycle.GIT_SERVER_LOCAL_PASSWORD_DEFAULT
         if token:
             if not re.fullmatch(r'[A-Za-z0-9_-]{16,256}',token): refuse('INVALID_CREDENTIAL','Configured token invalid.',503)
-            return 'token '+token
-        if password and password!='local-main-computer-change-me':
-            return 'Basic '+base64.b64encode((self.user+':'+password).encode()).decode()
+            return 'configured-token',token
+        if password and password!=default:
+            return 'configured-password',password
+        if self._incumbent_fixture:
+            # Legacy provisioner uses this exact value for the incumbent local
+            # account when no override is configured. Reuse, not reprovision.
+            return 'incumbent-local-default',default
         if required: refuse('CREDENTIAL_REQUIRED','Configure the existing Gitea account password or an existing scoped token; no password reset or token minting.',403)
-        return None
+        return None,None
+    def credential_source(self):
+        return self._credential()[0]
+    def auth(self,*,required=True):
+        source,secret=self._credential(required=required)
+        if source is None:return None
+        if source=='configured-token':return 'token '+secret
+        return 'Basic '+base64.b64encode((self.user+':'+secret).encode()).decode()
     def git_auth(self):
-        token=self.env.get('MAIN_COMPUTER_GITEA_TOKEN','')
-        self.auth()
-        password=token or self.env.get('MAIN_COMPUTER_GIT_SERVER_LOCAL_PASSWORD','')
-        return 'Basic '+base64.b64encode((self.user+':'+password).encode()).decode()
+        _,secret=self._credential()
+        return 'Basic '+base64.b64encode((self.user+':'+secret).encode()).decode()
     def request(self,method,path,body=None,*,auth=True,allowed=(200,)):
         if not path.startswith('/api/v1/') or '..' in path or any(c in path for c in '\r\n'): refuse('INVALID_GITEA_ROUTE','Invalid typed API path.',400)
         headers={'Accept':'application/json'}
@@ -104,7 +122,10 @@ class Gitea:
         except urllib.error.HTTPError as exc:
             status=exc.code;data=exc.read(MAX_OUTPUT+1)
         except (OSError,ValueError): refuse('GITEA_UNAVAILABLE','Existing Gitea request unavailable or timed out.',503)
-        if status not in allowed: refuse('GITEA_REFUSED',f'Existing Gitea returned HTTP {status}.',409 if status in (409,422) else 503)
+        if status not in allowed:
+            if auth and status in (401,403):
+                refuse('GITEA_AUTHENTICATION_REFUSED',f'Existing Gitea returned HTTP {status} for {self.credential_source()}; existing credential or permission was refused. No credential reset, fallback retry or token minting was performed.',403)
+            refuse('GITEA_REFUSED',f'Existing Gitea returned HTTP {status}.',409 if status in (409,422) else 503)
         if len(data)>MAX_OUTPUT: refuse('OBSERVATION_TOO_LARGE','Gitea response exceeds budget.',422)
         try: value=json.loads(data) if data else None
         except (ValueError,UnicodeError): refuse('GITEA_INVALID_RESPONSE','Gitea returned non-JSON data.',503)

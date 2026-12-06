@@ -7,6 +7,7 @@ click in place. An address is not authorization to read or mutate the resource.
 from __future__ import annotations
 
 import re
+import math
 from main_computer.editor_repository import repository_path
 from urllib.parse import quote, unquote, urlsplit, parse_qsl
 
@@ -31,7 +32,7 @@ def validate_workspace_query(path: str, query: str) -> bool:
     try:
         if re.search(r"%(?![0-9a-fA-F]{2})", query):
             return False
-        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=4)
+        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=6 if path == "/applications/calculator" else 4)
         if len(dict(pairs)) != len(pairs):
             return False
         for key, value in pairs:
@@ -39,6 +40,22 @@ def validate_workspace_query(path: str, query: str) -> bool:
                 return False
             if path in ("/applications/task-manager", "/applications/task-manager/all-processes", "/applications/task-manager/server-processes", "/applications/task-manager/connections", "/applications/task-manager/hardware"):
                 valid = (key == "query" and len(value) <= 512 or key == "limit" and bool(re.fullmatch(r"(?:[5-9]|[1-9][0-9]|100)", value)) or key == "includeConnections" and value in ("true", "false"))
+            elif path == "/applications/revision-control" or path in {"/applications/revision-control/" + v for v in REVISION_CONTROL_VIEWS[1:]}:
+                valid = key == "project" and bool(re.fullmatch(r"[0-9a-f]{32}", value))
+            elif path == "/applications/calculator":
+                valid = (key == "mode" and value in ("basic", "graphing", "symbolic", "help") or
+                         key == "expression" and 0 < len(value) <= 512 and bool(value.strip()) or
+                         key in ("xMin", "xMax", "yMin", "yMax") and
+                         bool(re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value)) and math.isfinite(float(value)))
+            elif path == "/applications/wallet":
+                valid = (key == "view" and value in ("portfolio", "wallet-details", "transfer", "organization-slh", "history") or
+                         key == "network" and value in ("mainnet", "testnet", "test", "dev") or
+                         key == "historyNetwork" and value in ("all", "mainnet", "testnet", "test", "dev"))
+            elif path == "/applications/worker":
+                valid = key == "view" and value in ("hub-choice", "worker", "requester")
+            elif path == "/applications/email":
+                valid = (key == "account" and bool(re.fullmatch(r"(?:unified|account:[A-Za-z0-9][A-Za-z0-9._:-]{0,149})", value)) or
+                         key == "folder" and value in ("inbox", "starred", "sent", "drafts", "all", "spam", "trash"))
             elif path == "/applications/onlyoffice":
                 valid = key == "workbook" and 0 < len(value) <= 256 and not any(c in value for c in "\\:") and all(part and not part.startswith(".") for part in value.split("/")) and value.lower().endswith(".xlsx")
             elif path == "/applications/chat-console":
@@ -55,6 +72,22 @@ def validate_workspace_query(path: str, query: str) -> bool:
                 valid = False
             if not valid:
                 return False
+        if path == "/applications/email":
+            params = dict(pairs)
+            return (params.get("account") == "unified" and "folder" not in params or
+                    params.get("account", "").startswith("account:") and "folder" in params)
+        if path == "/applications/calculator":
+            params = dict(pairs)
+            mode = params.get("mode")
+            expression = "expression" in params
+            bounds = ("xMin", "xMax", "yMin", "yMax")
+            if mode is None or expression and mode not in ("basic", "graphing"):
+                return False
+            if mode == "graphing" and expression:
+                return (all(k in params for k in bounds) and
+                        float(params["xMin"]) < float(params["xMax"]) and
+                        float(params["yMin"]) < float(params["yMax"]))
+            return not any(k in params for k in bounds)
         return bool(pairs) and (path != "/applications/file-explorer" or "root" in dict(pairs)) and (path != "/applications/code-editor" or "repo" in dict(pairs))
     except (ValueError, UnicodeError):
         return False
@@ -195,7 +228,7 @@ def task_manager_navigation_routes() -> dict[str, str]:
 
 
 # Revision Control workspace addresses are shared by admission, shell and child.
-REVISION_CONTROL_VIEWS = ('overview', 'changes', 'history', 'branches', 'integrate', 'change-sets', 'shelves', 'patches', 'archives', 'remote', 'groups', 'operations', 'repositories', 'exclusions', 'recovery')
+REVISION_CONTROL_VIEWS = ('overview', 'changes', 'history', 'branches', 'integrate', 'change-sets', 'shelves', 'patches', 'archives', 'remote', 'groups', 'operations', 'repositories', 'exclusions', 'recovery', 'binaries')
 
 def revision_control_navigation_routes() -> dict[str, str]:
     return {view: resolve_destination(make_destination(

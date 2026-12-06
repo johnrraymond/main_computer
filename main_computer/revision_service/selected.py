@@ -171,7 +171,7 @@ class SelectedRevisions:
         row, root = self.s.record(db, pid)
         if type(version) is not int or version != row['version']:
             fail('STALE_VERSION', 'Project version has changed.', 412)
-        if row['locked'] or row['archived'] or not within(root, self.s.write_roots) or root in self.s.write_roots:
+        if row['locked'] or row['archived'] or not self.s.writable(root):
             fail('WRITE_SCOPE_DENIED', 'Revision requires an active unlocked isolated repository.', 403)
         return root
 
@@ -312,7 +312,7 @@ class SelectedRevisions:
         with self.db() as db:
             root = self.project(db,pid,expected_version)
         evidence, *_ = self.snapshot(root, sorted(paths),source,revision)
-        payload = {'id':uuid.uuid4().hex,'kind':'reverse_revision' if source=='historical' else 'preserve_selected_work','project_id':pid,'expected_version':expected_version,'source':source,'message':message,'evidence':evidence,'expires_at':time.time()+TTL,'security_scan':'not_implemented_isolated_only','push':False}
+        payload = {'id':uuid.uuid4().hex,'kind':'reverse_revision' if source=='historical' else 'preserve_selected_work','project_id':pid,'expected_version':expected_version,'source':source,'message':message,'evidence':evidence,'expires_at':time.time()+TTL,'security_scan':'local_only_not_publication_scanned' if root in self.s.production_paths else 'not_implemented_isolated_only','push':False}
         if source=='historical':
             payload.update(revision=revision,effects={'working_files_unchanged':True,'new_compensating_commit':True,'selected_index_updated':True})
         if changeset is not None:
@@ -371,7 +371,9 @@ class SelectedRevisions:
                     if row is None:
                         fail('IDEMPOTENCY_CONFLICT','Plan or idempotency key already used.',409)
                     return self.get_op(db,row['id']), False
-                self.project(db,plan['project_id'],plan['expected_version'])
+                from .cutover import INSTALL_INTENTS
+                root=self.project(db,plan['project_id'],plan['expected_version'])
+                if root==self.s.main_root and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
                 self.check_changeset(db,plan)
                 if time.time()>plan['expires_at']:
                     fail('PLAN_EXPIRED','Create a fresh revision plan.',412)
@@ -436,6 +438,8 @@ class SelectedRevisions:
                             return
                         plan = self.get_plan(db,value['plan_id'])
                         root = self.project(db,plan['project_id'],plan['expected_version'])
+                        from .cutover import INSTALL_INTENTS
+                        if root==self.s.main_root and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
                         self.change(db,op,'running')
                     from .advanced import Advanced, REF_INTENTS, COMPOSE_INTENTS
                     from .remote_ops import RemoteOperations, INTENTS as REMOTE_INTENTS
@@ -613,6 +617,8 @@ class SelectedRevisions:
             fail('APPROVAL_REQUIRED','Explicit recovery approval required.')
         with self.db() as db:
             plan=self.get_plan(db,self.get_op(db,op)['plan_id'])
+        from .cutover import authorize_intent
+        authorize_intent(self.s,plan['project_id'],plan['kind'])
         from .advanced import Advanced, REF_INTENTS
         from .remote_ops import RemoteOperations, INTENTS as REMOTE_INTENTS
         if plan['kind'] in REMOTE_INTENTS:

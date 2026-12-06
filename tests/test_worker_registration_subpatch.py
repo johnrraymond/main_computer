@@ -23,7 +23,7 @@ def _routes(tmp_path, monkeypatch):
 
 
 def test_removed_worker_fields_do_not_block_form():
-    html = (APP/'apps/worker-wallet-compat.html').read_text(encoding='utf-8')
+    html = (APP.parents[2]/'mcel_apps/worker/application.js').read_text(encoding='utf-8')
     js = (APP/'scripts/mcel-marketplace-worker.js').read_text(encoding='utf-8')
     segment = js.split('function buildWorkerOfferRegistrationPayload()', 1)[1].split('async function workerGetJson(', 1)[0]
     assert 'id="worker-node-id"' not in html
@@ -90,8 +90,7 @@ def test_chromium_real_page_payload_and_finish_action():
             pytest.skip(f'Chromium not installed: {exc}')
         try:
             page = browser.new_page()
-            page.set_content((APP/'apps/worker-wallet-compat.html').read_text(encoding='utf-8'))
-            page.add_script_tag(content=(APP/'scripts/dom-bindings/mcel-worker-wallet-bindings.js').read_text(encoding='utf-8'))
+            page.set_content('<body></body>')
             page.add_script_tag(content=(APP/'scripts/mcel-marketplace-worker.js').read_text(encoding='utf-8'))
             result = page.evaluate('''() => {
                 workerNetworkSession.selected_network = 'testnet';

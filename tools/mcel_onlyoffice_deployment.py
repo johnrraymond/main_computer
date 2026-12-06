@@ -71,18 +71,32 @@ def quiescent():
     require(not busy, 'STOP_ALL_MC_LANES_FIRST_PORTS_'+','.join(map(str,busy)))
 
 
-def process_listeners():
-    # Verify actual Windows listener ownership, not merely a stale PID file.
+def process_listeners(ports=None):
+    """Inventory only the requested gateway ports before testing PID uniqueness.
+
+    The default remains the all-domain inventory for global transitions. A
+    lane-local operation must not depend on another lane's listener ownership.
+    Distinct PIDs on a requested port still fail closed.
+    """
+    selected = frozenset(PORTS if ports is None else ports)
+    require(selected <= set(PORTS), 'UNKNOWN_GATEWAY_LISTENER_PORT')
+    if not selected:
+        return {}
     code = ('$ErrorActionPreference="Stop"; '
-            '@(Get-NetTCPConnection -State Listen | Where-Object {$_.LocalPort -in '+','.join(map(str,PORTS))+'} '
+            '@(Get-NetTCPConnection -State Listen | Where-Object {$_.LocalPort -in '+','.join(map(str,sorted(selected)))+'} '
             '| Select-Object LocalPort,OwningProcess) | ConvertTo-Json -Compress')
     result = subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',code],capture_output=True,text=True,timeout=45)
     require(result.returncode==0, 'WINDOWS_LISTENER_INVENTORY_FAILED')
     data=json.loads(result.stdout or '[]'); data=[data] if isinstance(data,dict) else data
     owners={}
     for row in data:
-        port,pid=int(row['LocalPort']),int(row['OwningProcess'])
-        require(port not in owners or owners[port]==pid,'AMBIGUOUS_LISTENER_OWNERSHIP_'+str(port))
+        port = int(row['LocalPort'])
+        # Defense in depth: validate scope even if the OS query returns extra rows.
+        if port not in selected:
+            continue
+        pid = int(row['OwningProcess'])
+        require(port not in owners or owners[port]==pid,
+                f'AMBIGUOUS_LISTENER_OWNERSHIP_{port} pids={owners.get(port)},{pid}')
         owners[port]=pid
     return owners
 
@@ -282,7 +296,7 @@ def configure_docker(state, root, action):
     if action=='start':
         lane_ports=[APP_PORTS[lane]+i for i in range(3)]
         if lane==policy['primary']: lane_ports.append(spec.gateway_port)
-        require(not (set(lane_ports)&set(process_listeners())), 'LANE_LISTENERS_NOT_RELEASED_'+lane)
+        require(not (set(lane_ports)&set(process_listeners(lane_ports))), 'LANE_LISTENERS_NOT_RELEASED_'+lane)
     if action=='start' and lane==policy['primary']:
         if not policy.get('image_id'):
             from tools.mcel_gateway_domains import pin_initial_image
@@ -376,9 +390,13 @@ def verify(state, root):
     spec=domain(policy['primary'] if policy.get('gateway_domain') else 'primary')
     gateway=spec.gateway_port
     expected_ports={gateway}|{APP_PORTS[lane] for lane in policy['roots']}
+    # For the legacy shared gateway also observe unregistered backend lanes.
+    # Dedicated policies have no authority over their neighbors.
+    observed_ports = expected_ports | ({APP_PORTS[lane] for lane in ('debug','safe')}
+                                      if not policy.get('gateway_domain') else set())
     deadline=time.monotonic()+180
     while True:
-        owners=process_listeners()
+        owners=process_listeners(observed_ports)
         if expected_ports<=set(owners) or time.monotonic()>=deadline: break
         time.sleep(3)
     require(expected_ports<=set(owners),'NORMAL_STARTUP_LISTENERS_NOT_READY')
@@ -457,7 +475,7 @@ def verify(state, root):
                 say('edge-currentuser-docs-trust','PASS')
             finally: browser.close()
     finally: BootstrapAuthority(state).sessions.revoke(token)
-    final_owners=process_listeners()
+    final_owners=process_listeners(observed_ports)
     require(all(final_owners.get(p)==owners[p] for p in expected_ports),
             'LISTENER_OWNERSHIP_CHANGED_DURING_VERIFY')
     verdict='PASS_NORMAL_STARTUP_REGISTERED_LANES' if len(policy['roots'])>1 else 'PASS_NORMAL_STARTUP_PRIMARY_ONLY'
@@ -667,7 +685,8 @@ def main(argv=None):
                 try:
                     fingerprints=runtime_source_fingerprints(policy)
                     report=json.loads((state/'onlyoffice-deployment-verification.json').read_text())
-                    current=process_listeners()
+                    expected_ports={domain(policy['primary'] if policy.get('gateway_domain') else 'primary').gateway_port} | {APP_PORTS[lane] for lane in policy['roots']}
+                    current=process_listeners(expected_ports)
                     matched=runtime_receipt_matches(report,policy,fingerprints,current)
                     say('runtime-verification',report['verdict'] if matched else 'RUN_VERIFY')
                 except (OSError,ValueError,KeyError,RuntimeError): say('runtime-verification','RUN_VERIFY')

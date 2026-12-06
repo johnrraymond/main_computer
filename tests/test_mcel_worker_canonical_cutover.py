@@ -33,7 +33,7 @@ def test_canonical_worker_uses_native_semantics_and_preview_remains_independent(
     for page in (promoted, preview):
         assert 'McelSemanticWorkerPorts.create' in page
         assert 'function initWorkerApp(' not in page
-        assert 'function initWorkerWalletOnly()' in page
+        assert 'function initWorkerWalletAuthority()' in page
         assert 'McelSemanticOperationalRuntime.mount' in page
 
 
@@ -74,6 +74,12 @@ def test_canonical_http_shell_and_worker_child_are_distinct(monkeypatch):
             child = response.read().decode('utf-8')
         assert 'data-mcel-worker-phase="promoted"' in child
         assert 'McelSemanticWorkerPorts.create' in child
+        # The real child response must include native form enablement, not a
+        # stale runtime from another application's shared-runtime patch.
+        stale = 'assert(n.nodeKind === "control", "enablement-control-required")'
+        corrected = 'assert(["control","form"].includes(n.nodeKind), "enablement-control-required")'
+        assert stale not in child, 'Worker child response contains the stale controls-only enablement validator'
+        assert corrected in child, 'Worker child response lacks native form enablement validation'
         assert 'data-mcel-shell-canonical-promoted="true"' not in child
         with urlopen(host + '/applications/mcel-semantic-worker', timeout=20) as response:
             diagnostic = response.read().decode('utf-8')

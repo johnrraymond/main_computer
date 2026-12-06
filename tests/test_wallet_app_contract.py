@@ -69,7 +69,7 @@ def test_worker_uses_dom_independent_signing_library():
         assert forbidden not in source
     page = render_worker_page(ROOT, canonical=True)
     assert source.strip() in page
-    assert 'function initWorkerWalletOnly()' in page
+    assert 'function initWorkerWalletAuthority()' in page
     assert 'function initWalletApp(' not in page
 
 

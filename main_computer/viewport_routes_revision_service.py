@@ -48,7 +48,24 @@ def scope_config(server):
     # Isolated writes must be explicitly configured outside the installation.
     if any(p.resolve() == root or p.resolve() in root.parents or root in p.resolve().parents for p in write):
         error('INVALID_SERVER_SCOPE', 'Isolated write roots must be outside the installation.', 503)
-    return RevisionService(root / 'runtime' / 'revision-service', read, write_roots=write, main_root=root)
+    from main_computer.revision_service.cutover import production_paths
+    production=production_paths(root)
+    return RevisionService(root / 'runtime' / 'revision-service', [*read,*production], write_roots=write, main_root=root, production_paths=production)
+
+
+def register_main_for_viewport(server):
+    """Trusted process startup, not a browser read or a migration preview."""
+    try:
+        result = scope_config(server).ensure_main_project()
+        project = result.get('project', {})
+        server.signal('revision-main-project', state=result['state'],
+                      reason=result.get('reason'), project_id=project.get('id'),
+                      path=str(server.debug_root), locked=project.get('locked'))
+        return result
+    except (RevisionError, OSError, ValueError) as exc:
+        server.signal('revision-main-project-refused', code=getattr(exc, 'code', type(exc).__name__),
+                      detail=str(exc), path=str(server.debug_root))
+        return {'state': 'refused', 'reason': getattr(exc, 'code', type(exc).__name__)}
 
 
 def fields(body, required=(), optional=()):
@@ -99,6 +116,28 @@ def dispatch(service, method, path, query, body=None):
     parts = path[len(ROOT)+1:].split('/') if path != ROOT else []
     if any(not SEGMENT.fullmatch(p) for p in parts):
         error('INVALID_PATH', 'Noncanonical revision path.')
+    if parts and parts[0]=='binaries':
+        from main_computer.revision_service.official_binaries import OfficialBinaries,publish_staged
+        svc=OfficialBinaries(service.state_root)
+        query_fields(query)
+        if method=='GET' and parts==['binaries']:return 200,{'ok':True,**svc.status()}
+        if method=='GET' and parts==['binaries','history']:return 200,{'ok':True,'releases':svc.history()}
+        if method=='POST' and len(parts)==2:
+            action=parts[1]
+            if action=='auto-update':result=svc.set_auto(fields(body,('enabled',))['enabled'])
+            elif action=='pull':fields(body);result=svc.pull_latest()
+            elif action=='select':result=svc.select(fields(body,('revision',))['revision'])
+            elif action=='publish':fields(body);result=publish_staged(svc)
+            else:error('BINARY_ROUTE_NOT_FOUND','Unknown binary operation.',404)
+            return 200,{'ok':True,**result}
+        error('BINARY_ROUTE_NOT_FOUND','Unknown binary operation.',404)
+    if method=='POST' and parts==['intents'] and isinstance(body,dict) and isinstance(body.get('project_id'),str) and ID.fullmatch(body['project_id']):
+        from main_computer.revision_service.cutover import authorize_intent
+        authorize_intent(service,body['project_id'],body.get('kind'))
+    from main_computer.revision_service.editor_bridge import dispatch_editor
+    editor_result = dispatch_editor(service, method, parts, query, body)
+    if editor_result is not None:
+        return editor_result
     from main_computer.revision_service.workspace import dispatch_workspace
     workspace_result = dispatch_workspace(service, method, parts, query)
     if workspace_result is not None:
@@ -121,7 +160,7 @@ def dispatch(service, method, path, query, body=None):
                                           'intents.restore_historical_file.isolated', 'intents.reverse_revision.isolated', 'intents.establish_checkpoint.isolated',
                                           *['intents.'+kind+'.isolated' for kind in (*REF_INTENTS,*COMPOSE_INTENTS)],
                                           'changesets.manage','changesets.plan','branches.list','shelves.list','archives.list','recovery.reflog','precise.diff','patch.export','patch.git_export','exclusions.inspect','exclusions.rules','intents.edit_ignore_rules.isolated','intents.materialize_revision_file.isolated','intents.remove_archived_file.isolated','intents.switch_branch.isolated','intents.materialize_revision_absence.isolated'],
-                         'git_writes_default': 'disabled', 'production_cutover': False}
+                         'git_writes_default': 'disabled', 'production_cutover': bool(service.production_paths)}
         if len(parts)==2 and parts[0]=='plans' and ID.fullmatch(parts[1]):
             query_fields(query)
             selected=SelectedRevisions(service)
@@ -325,8 +364,21 @@ def handle_if_revision(handler, method):
         path = urlsplit(handler.path)
         if path.fragment or path.scheme or path.netloc or '%' in path.path or '\\' in path.path:
             error('INVALID_PATH','Noncanonical revision path.')
-        service = scope_config(handler.server)
-        status, payload = dispatch(service,method,path.path,path.query,body_json(handler) if method=='POST' else None)
+        if path.path == ROOT + '/runtime-identity':
+            # Signed ingress has already admitted this request. Observe the
+            # live process without constructing a registry or probing Git.
+            if method != 'GET':
+                error('METHOD_NOT_ALLOWED', 'Runtime identity is read only.', 405)
+            query_fields(path.query)
+            status, payload = 200, {
+                'ok': True, 'schema': 'revctrl.development-runtime.v1',
+                'source_root': str(Path(__file__).resolve().parents[1]),
+                'runtime_root': str(Path(handler.server.debug_root).resolve()),
+                'pid': os.getpid(),
+            }
+        else:
+            service = scope_config(handler.server)
+            status, payload = dispatch(service,method,path.path,path.query,body_json(handler) if method=='POST' else None)
         if len(json.dumps(payload,ensure_ascii=True)) > MAX_RESPONSE:
             error('OBSERVATION_TOO_LARGE','Response exceeds revision API budget.',422)
     except RevisionError as exc:

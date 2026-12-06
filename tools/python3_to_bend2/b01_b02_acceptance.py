@@ -218,6 +218,7 @@ def drive(binary,case,limit):
     encoded=base64.b64encode(public.encode('ascii')).decode('ascii')
     port=free_port()
     def run_case(port):
+        if case=='auth_json_domain':return auth_json_domain(port,key)
         if case=='stream_capacity':return capacity_reuse(port,key,limit)
         return production_probe(port,private,case,limit)
     with reference(port,encoded):expected=run_case(port)
@@ -273,7 +274,7 @@ def bound_gate(folder,staged,build,row,*,bend,wsl,timeout,source_only):
             archive.add(src,arcname=rel,recursive=False)
         archive.add(elf,arcname='program.bin',recursive=False)
         archive.add(folder/'peer.py',arcname='peer.py',recursive=False)
-    cases=[('regression',0),('extended_frame',0),('max_frame',1048576),('fragmentation',0),('lab_isolation',0),('oversized_frame',0),('pending_capacity',16),('stream_capacity',64),('bound_endurance',24)]
+    cases=[('regression',0),('extended_frame',0),('max_frame',1048576),('fragmentation',0),('lab_isolation',0),('oversized_frame',0),('pending_capacity',16),('stream_capacity',64),('bound_endurance',24),('auth_json_domain',0)]
     script="""set -eu
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

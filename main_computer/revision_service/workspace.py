@@ -23,7 +23,7 @@ def dispatch_workspace(service, method, parts, query):
         evidence = service.git.probe(root)
         state = service.git.state(root) if evidence.get('supported') else None
         return 200, {'ok': True, 'project': project, 'repository': evidence, 'head': state,
-                     'isolated_write_scope': writable, 'production_cutover': False}
+                     'isolated_write_scope': writable, 'production_write_scope': not project['locked'] and not project['archived'] and root in service.production_paths, 'production_cutover': bool(service.production_paths)}
     if kind != 'operation-list':
         return None
     q = query_fields(query, ('before', 'limit'))

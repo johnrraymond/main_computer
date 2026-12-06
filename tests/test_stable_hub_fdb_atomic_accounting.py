@@ -315,6 +315,7 @@ def _reserve(ledger: StableHubPayoutLedgerDirectory, request: str, amount: str =
     return ledger.create_hold(
         account_id="account-one", wallet_address="0x" + "ab" * 20,
         request_id=request, session_id="sess_" + request,
+        run_id="run_" + request, partition="ring-1",
         worker_id="worker-one", selected_price={"amount": amount, "unit": "credit"},
         requester_max_price={"amount": "1", "unit": "credit"},
     )

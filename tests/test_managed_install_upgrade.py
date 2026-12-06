@@ -1,6 +1,6 @@
 from pathlib import Path
 import pytest
-from main_computer.bootstrap import upgrade as U
+from main_computer.bootstrap import upgrade as U, install_data_contract as C
 from main_computer.bootstrap.install_root import copy_clean_tree
 
 
@@ -16,7 +16,7 @@ def fixture(tmp_path, *, legacy=False):
     old = tmp_path / 'slot'
     put(old, 'main_computer/app.py', 'old')
     put(old, 'main_computer/retired.py', 'old only')
-    put(old, 'scripts/windows/post-install-manifest.json', 'old manifest')
+    U.atomic_json(old/'scripts/windows/post-install-manifest.json', {'schema':'mc.post-install-manifest.v1','build_id':'1'*32,'files':U.package_inventory(old)})
     if not legacy:
         U.write_inventory(old, U.package_inventory(old))
     put(old, 'runtime/state/slh/identity.json', 'identity')
@@ -27,7 +27,8 @@ def fixture(tmp_path, *, legacy=False):
     put(old, 'documents/my.txt', 'user doc')
     put(old, '.main_computer/worker_multisession_keys.json', 'keys')
     put(source, 'main_computer/app.py', 'new')
-    put(source, 'scripts/windows/post-install-manifest.json', 'new manifest')
+    U.atomic_json(source/C.PATH,C.declaration())
+    U.atomic_json(source/'scripts/windows/post-install-manifest.json', {'schema':'mc.post-install-manifest.v1','build_id':'2'*32,'files':U.package_inventory(source)})
     put(source, 'runtime/main-computer-runtime.json', 'default')
     return source, old
 
@@ -39,7 +40,8 @@ def test_upgrade_preserves_actual_state_and_replaces_code(tmp_path, legacy):
     tx.prepare()
     assert (old / 'main_computer/app.py').read_bytes() == b'new'
     assert not (old / 'main_computer/retired.py').exists()
-    assert (old / 'scripts/windows/post-install-manifest.json').read_bytes() == b'new manifest'
+    assert (old / 'scripts/windows/post-install-manifest.json').read_bytes() == (source/'scripts/windows/post-install-manifest.json').read_bytes()
+    assert U.read_json(old/C.PATH)==C.declaration()
     assert (old / 'runtime/main-computer-runtime.json').read_bytes() == b'my config'
     assert (old / 'runtime/state/slh/identity.json').read_bytes() == b'identity'
     assert (old / 'revision_control/index.json').read_bytes() == b'revision'
@@ -190,7 +192,7 @@ def replacement_lane(tmp_path, monkeypatch):
     monkeypatch.setattr(G, 'installed_mode', lambda r: 'debug')
     monkeypatch.setattr(D, 'state_path', lambda r: root)
     monkeypatch.setattr(D, 'read_policy', lambda p: policy)
-    monkeypatch.setattr(T, 'process_listeners', lambda: dict(listeners))
+    monkeypatch.setattr(T, 'process_listeners', lambda ports=None: {p: pid for p, pid in listeners.items() if ports is None or p in ports})
     monkeypatch.setattr(T, 'process_inventory', lambda: dict(processes))
     monkeypatch.setattr(T, 'listening', lambda p: p in listeners)
     # Use the production owner_stopped with mocked Windows inventories.

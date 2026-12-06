@@ -317,7 +317,7 @@ class Git:
 
 
 class RevisionService:
-    def __init__(self, state_root, roots, *, write_roots=(), main_root=None):
+    def __init__(self, state_root, roots, *, write_roots=(), main_root=None, production_paths=()):
         self.state_root = Path(state_root).resolve()
         self.roots = tuple(Path(p).resolve() for p in roots)
         self.write_roots = tuple(Path(p).resolve() for p in write_roots)
@@ -325,6 +325,38 @@ class RevisionService:
             fail('INVALID_SERVER_SCOPE', 'Invalid server-configured revision roots.', 503)
         self.git = Git()
         self.main_root = Path(main_root).resolve() if main_root is not None else None
+        self.production_paths = tuple(Path(p).resolve() for p in production_paths)
+        if any(not within(p,self.roots) or within(p,(self.state_root,)) for p in self.production_paths):
+            fail('INVALID_PRODUCTION_SCOPE','Production project outside authorized roots.',503)
+
+    def ensure_main_project(self):
+        """Enroll only the configured, proven checkout; never initialize Git or grant writes."""
+        if self.main_root is None:
+            return {'state': 'skipped', 'reason': 'main_root_unconfigured'}
+        root = self.boundary(str(self.main_root))
+        key = os.path.normcase(str(root))
+        with self.db() as db:
+            existing = db.execute('SELECT * FROM projects WHERE path_key=?', (key,)).fetchone()
+            if existing:
+                row, _ = self.record(db, existing['id'])
+                return {'state': 'existing', 'project': self.public(row)}
+        evidence = self.git.probe(root)
+        if not evidence.get('supported'):
+            return {'state': 'skipped', 'reason': evidence['kind']}
+        with self.db(write=True) as db:
+            existing = db.execute('SELECT * FROM projects WHERE path_key=?', (key,)).fetchone()
+            if existing:
+                row, _ = self.record(db, existing['id'])
+                return {'state': 'existing', 'project': self.public(row)}
+            pid = uuid.uuid4().hex
+            # Match the conservative incumbent migration default. A user must
+            # explicitly unlock and configure production write admission.
+            db.execute('INSERT INTO projects VALUES (?,?,?,?,?,?,?,?)',
+                       (pid, str(root), key, 'Main Computer', 1, 1, 0, time.time()))
+            return {'state': 'registered', 'project': self.public(self.record(db, pid)[0])}
+
+    def writable(self,root):
+        return root in self.production_paths or (within(root,self.write_roots) and root not in self.write_roots)
 
     def boundary(self, value):
         raw = Path(clean_text(value, 'path', 4096))
@@ -386,7 +418,19 @@ class RevisionService:
                 except RevisionError:
                     continue
                 visible.append(self.public(row))
-            return {'projects': visible, 'next_cursor': rows[limit-1]['id'] if len(rows)>limit else None}
+            result = {'projects': visible, 'next_cursor': rows[limit-1]['id'] if len(rows)>limit else None}
+            # Supply the main project separately on the first page, without
+            # changing the existing ID cursor or dropping another repository.
+            if not after and self.main_root is not None:
+                main = db.execute('SELECT * FROM projects WHERE path_key=?',
+                                  (os.path.normcase(str(self.main_root)),)).fetchone()
+                if main:
+                    try:
+                        row, _ = self.record(db, main['id'])
+                        result['main_project'] = self.public(row)
+                    except RevisionError:
+                        pass
+            return result
 
     def register(self, path, name):
         root = self.boundary(path)
@@ -445,7 +489,7 @@ class RevisionService:
             row, root = self.record(db,pid)
             if row['version'] != expected:
                 fail('STALE_VERSION', 'Project registry changed.', 412)
-            if row['locked'] or row['archived'] or not within(root, self.write_roots) or root in self.write_roots:
+            if row['locked'] or row['archived'] or not self.writable(root):
                 fail('WRITE_SCOPE_DENIED', 'Identity change requires an unlocked active project in an isolated write root.', 403)
             result = self.git.set_local_identity(root, field, value, expected_local)
             return {'project': self.public(row), **result}
@@ -458,7 +502,7 @@ class RevisionService:
             row, root = self.record(db,pid)
             if row['version'] != expected:
                 fail('STALE_VERSION', 'Project registry changed.', 412)
-            if row['locked'] or row['archived'] or not within(root, self.write_roots) or root in self.write_roots:
+            if row['locked'] or row['archived'] or not within(root,self.write_roots) or root in self.write_roots:
                 fail('WRITE_SCOPE_DENIED', 'Initialization requires an unlocked active project in an isolated write root.', 403)
             probe = self.git.probe(root)
             if probe.get('supported'):

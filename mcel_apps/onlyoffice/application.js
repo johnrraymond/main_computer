@@ -48,12 +48,22 @@ module.exports=mcel.defineApp({id:'onlyoffice',title:'ONLYOFFICE'},dsl=>{
   const upload=dsl.intent.capabilityRequest('upload-workbook',write,{operation:'upload',resultTo:files,confirmationRequired:false});
   const save=dsl.intent.capabilityRequest('save-now',write,{operation:'save',resultTo:result,confirmationRequired:false});
   const attach=dsl.intent.capabilityRequest('attach-code',comment,{operation:'attach',inputs:{language,code:text},resultTo:result,confirmationRequired:false});
+  const revisionStatus=dsl.state.derived('revision-status',text,{initial:'Open a saved file and inspect revision history.'});
+  const revisionReader=dsl.capability.external('editor-revision-reader',{risk:'external-read',description:'Group membership and saved history of the active editor file'});
+  revisionReader.operation('history','editorRevisionHistory',{result:text});
+  const revisionWriter=dsl.capability.external('editor-revision-writer',{risk:'consequential',description:'Explicit group checkpoint and non-overwriting historical copy'});
+  revisionWriter.operation('checkpoint','editorRevisionCheckpoint',{result:text});
+  revisionWriter.operation('copy','editorRevisionCopy',{inputs:{revision:text},result:text});
+  const revisionHistory=dsl.intent.capabilityRequest('editor-revision-history',revisionReader,{operation:'history',resultTo:revisionStatus});
+  const revisionCheckpoint=dsl.intent.capabilityRequest('editor-revision-checkpoint',revisionWriter,{operation:'checkpoint',resultTo:revisionStatus,confirmationRequired:true});
+  const revisionCopy=dsl.intent.capabilityRequest('editor-revision-copy',revisionWriter,{operation:'copy',inputs:{revision:text},resultTo:revisionStatus,confirmationRequired:true});
   const surface=dsl.surface.bindHtml('workspace',{bindings:{
+    "revision-history":[dsl.surface.action("editor-revision-history",{intent:revisionHistory,label:"Inspect saved revision history"}),dsl.surface.action("editor-revision-checkpoint",{intent:revisionCheckpoint,label:"Queue saved group checkpoint"}),dsl.surface.form("editor-revision-copy",{fields:{revision:text},defaults:{revision:""},intent:revisionCopy,submitLabel:"Restore revision as new copy"}),dsl.surface.text("revision-status",{value:revisionStatus,label:"Saved revision evidence"})],
     header:[],
     library:[dsl.surface.action('refresh-workbooks',{intent:refresh,label:'Refresh'}),dsl.surface.collection('workbooks',{key:'path',fields:['path','size'],state:files,select:choose,clearable:false,label:'XLSX workbooks'}),dsl.surface.form('new-workbook',{fields:{name:text},defaults:{name:''},placeholders:{name:'Automatic workbook name'},resetControl:false,intent:create,submitLabel:'New XLSX'})],
     editor:[],
     advanced:[dsl.surface.form('selected-cell-code',{fields:{language,code:text},defaults:{language:'javascript',code:''},intent:attach,submitLabel:'Attach code to selected cells'})],
     activity:[dsl.surface.text('active-workbook',{value:active}),dsl.surface.text('operation-result',{value:result}),dsl.surface.receipt('receipts')]
   }});
-  return {states:[files,selected,active,status,result,liveResult,programResult],capabilities:[read,write,comment,liveRead,liveWrite,programRead,programWrite],intents:[importFile,readProgram,saveProgram,importChat,refresh,probe,choose,open,reload,create,upload,save,attach,liveReadIntent,liveWriteIntent],surfaces:[surface]};
+  return {states:[revisionStatus,files,selected,active,status,result,liveResult,programResult],capabilities:[revisionReader,revisionWriter,read,write,comment,liveRead,liveWrite,programRead,programWrite],intents:[revisionHistory,revisionCheckpoint,revisionCopy,importFile,readProgram,saveProgram,importChat,refresh,probe,choose,open,reload,create,upload,save,attach,liveReadIntent,liveWriteIntent],surfaces:[surface]};
 });

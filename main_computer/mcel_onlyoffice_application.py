@@ -8,7 +8,7 @@ from main_computer.mcel_chat_console_host import SCRIPTS as CHAT_SCRIPTS, WORKER
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = Path('main_computer/web/applications')
-SCRIPTS = ('mcel-semantic-layout-inference.js','mcel-semantic-operational-runtime.js','mcel-onlyoffice-port.js','mcel-onlyoffice-programs.js','mcel-onlyoffice-workspace.js')
+SCRIPTS = ('mcel-semantic-layout-inference.js','mcel-semantic-operational-runtime.js','mcel-editor-revision-port.js','mcel-onlyoffice-port.js','mcel-onlyoffice-programs.js','mcel-onlyoffice-workspace.js')
 STYLES = ('mcel-semantic-workbench.css','chat-console.css','mcel-semantic-chat-console.css','mcel-onlyoffice-workspace.css')
 
 

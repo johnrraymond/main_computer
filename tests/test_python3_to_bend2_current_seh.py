@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def test_current_policy_and_coverage():
     work,meta=current.inventory(ROOT)
-    assert len(work)==76 and meta['coverage']['coverage_laws']==369
+    assert len(work)==78 and meta['coverage']['coverage_laws']==375
     assert meta['policy']['native_evidence_transferred'] is False
     assert len(parse(work[0][1]).laws)==21
     assert 'send_target_owner_refusal' in {x['name'] for x in meta['coverage']['decisions']}
@@ -26,9 +26,9 @@ def test_current_policy_and_coverage():
 def test_current_systematic():
     work,meta=current.inventory(ROOT,True)
     s=meta['systematic']
-    assert s['conditional_sites']==s['linked_conditional_sites']==89
-    assert s['new_laws']==878 and s['mutation_counts']['COUNTEREXAMPLE_FOUND']==757
-    assert len(work)==846
+    assert s['conditional_sites']==s['linked_conditional_sites']==91
+    assert s['new_laws']==878 and s['mutation_counts']['COUNTEREXAMPLE_FOUND']==769
+    assert len(work)==860
     for _,source,expected in work:
         book=parse(source);_,laws=python_evidence(source,book)
         assert all(l['nonvacuity_observed'] and not l['counterexamples'] for l in laws) if expected=='valid' else any(l['counterexamples'] for l in laws)

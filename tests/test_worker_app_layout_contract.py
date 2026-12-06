@@ -4,10 +4,8 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WORKER_HTML = REPO_ROOT / "main_computer" / "web" / "applications" / "apps" / "worker-wallet-compat.html"
-WORKER_CSS = REPO_ROOT / "main_computer" / "web" / "applications" / "styles" / "mcel-worker-wallet.css"
+WORKER_HTML = REPO_ROOT / "mcel_apps/worker/application.js"
 WORKER_JS = REPO_ROOT / "main_computer" / "web" / "applications" / "scripts" / "mcel-marketplace-worker.js"
-WORKER_BINDINGS_JS = REPO_ROOT / "main_computer" / "web" / "applications" / "scripts" / "dom-bindings" / "mcel-worker-wallet-bindings.js"
 VIEWPORT_ROUTES = REPO_ROOT / "main_computer" / "viewport_route_dispatch.py"
 VIEWPORT_ENERGY_ROUTES = REPO_ROOT / "main_computer" / "viewport_routes_energy.py"
 
@@ -38,7 +36,6 @@ def test_worker_app_keeps_buy_and_sell_concerns_in_one_clear_worker_surface() ->
 def test_worker_offer_registration_ui_posts_through_local_proxy() -> None:
     html = WORKER_HTML.read_text(encoding="utf-8")
     js = WORKER_JS.read_text(encoding="utf-8")
-    bindings = WORKER_BINDINGS_JS.read_text(encoding="utf-8")
     dispatch = VIEWPORT_ROUTES.read_text(encoding="utf-8")
     energy_routes = VIEWPORT_ENERGY_ROUTES.read_text(encoding="utf-8")
 
@@ -79,11 +76,6 @@ def test_worker_offer_registration_ui_posts_through_local_proxy() -> None:
     assert "requestMultiSessionKeySignature" in js
     assert "workerLoadMultisessionKeysForWallet" in js
 
-    assert "workerRegistrationHub" not in bindings
-    assert "workerRegistrationHubStatus" not in bindings
-    assert "workerRegistrationSummary" not in bindings
-    assert "workerRegisteredOfferId" not in bindings
-    assert "workerRegisteredPrice" not in bindings
 
     assert '"/api/applications/worker/offer-sync"' in dispatch
     assert "/api/applications/worker/register-offer" not in dispatch
@@ -121,53 +113,11 @@ def test_worker_offer_registration_ui_posts_through_local_proxy() -> None:
 
 def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys_visible() -> None:
     html = WORKER_HTML.read_text(encoding="utf-8")
-    css = WORKER_CSS.read_text(encoding="utf-8")
     js = WORKER_JS.read_text(encoding="utf-8")
-    bindings = WORKER_BINDINGS_JS.read_text(encoding="utf-8")
     dispatch = VIEWPORT_ROUTES.read_text(encoding="utf-8")
 
-    assert 'id="worker-bridge-readiness-card"' in html
-    assert 'id="worker-connect-wallet"' in html
-    assert 'id="worker-disconnect-wallet"' in html
-    removed_account_button_id = 'id="worker-create-' + 'bridge-' + 'account"'
-    removed_account_button_label = "Create / Load " + "Bridge " + "Account"
-    assert removed_account_button_id not in html
-    assert removed_account_button_label not in html
-    assert 'id="worker-recovery-card"' in html
-    assert 'id="worker-confirm-recovery"' in html
-
-    assert 'id="worker-faucet-card"' in html
-    assert 'id="worker-request-faucet"' in html
-    assert 'id="worker-faucet-readiness"' in html
-    assert 'id="worker-faucet-disabled-reason"' in html
-    assert 'id="worker-faucet-result-tx"' in html
-    assert 'id="worker-faucet-result-from"' in html
-    assert 'id="worker-faucet-result-to"' in html
-    assert 'id="worker-faucet-result-amount"' in html
-    assert 'id="worker-faucet-result-chain"' in html
-    assert 'id="worker-faucet-result-runtime"' in html
-    assert 'id="worker-hub-credit-card"' in html
-    assert 'id="worker-hub-credit-contract"' not in html
-    assert 'id="worker-hub-credit-escrow-address"' in html
-    assert 'id="worker-hub-credit-amount"' in html
-    assert 'id="worker-hub-credit-wallet-balance"' in html
-    assert 'id="worker-check-hub-credit-balance"' in html
-    assert 'id="worker-fund-hub-credit"' in html
-    assert "My Bridge Account" in html
-    assert "Money on the machine is money on the bridge." in html
-    assert "Bridge address" not in html
-    assert "Bridge contract" in html
-    assert "Hub Wallet Credit" not in html
-    assert "Fund Hub Wallet Credit" not in html
-    assert "Fund Hub Wallet Credit" not in js
-    bridge_card_end = len(html)
-    bridge_card_start = html.index('id="worker-hub-credit-card"')
-    bridge_slice = html[bridge_card_start:bridge_card_end]
-    assert "Recovery Methods" not in bridge_slice
-    assert "Multi-session Key" not in bridge_slice
-    assert "Request 1 local dev-chain credit" in html
-    assert "Request Faucet Funds" in html
-    assert "verified ethers wallet state" in html
+    for marker in ("wallet-connect", "wallet-disconnect", "wallet-faucet-request", "wallet-confirm-recovery", "wallet-request-key", "wallet-revoke-key", "wallet-check-balances", "wallet-fund", "faucetTransaction", "escrowAddress", "walletBalance"):
+        assert marker in html
     assert '"/api/xlag/dev/faucet"' in js
     assert 'WORKER_DEV_CHAIN_ID_HEX = "0x28757b2"' in js
     assert 'WORKER_DEV_CHAIN_RPC_URL = "http://127.0.0.1:18545"' in js
@@ -180,7 +130,7 @@ def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys
     assert "workerRefreshFaucetRuntimeStatus" in js
     assert "amount_credits: WORKER_FAUCET_AMOUNT_CREDITS" in js
     assert "WORKER_HUB_CREDIT_BRIDGE_ESCROW_ABI" in js
-    assert "function workerComputeHubCreditFundingReadiness()" in js
+    assert "function workerComputeHubCreditFundingReadiness(" in js
     assert "workerRefreshHubCreditBridgeConfig" in js
     assert "workerRequireBridgeContractCode" in js
     assert "provider.getCode(address)" in js
@@ -200,7 +150,6 @@ def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys
     assert "browserProvider.getBalance(walletAddress)" not in js
     assert "Check my wallet balance before funding." in js
     assert "Request Faucet Funds for this wallet before funding the bridge." in js
-    assert "0 credits available — Request Faucet Funds first" in js
     assert "Amount exceeds my wallet balance." in js
     assert "walletFunding" in js
     assert "POST" in js
@@ -208,10 +157,6 @@ def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys
     assert "xlag_dev_faucet_status" in dispatch
     assert "api-xlag-dev-faucet-status" in dispatch
 
-    assert 'id="worker-multisession-card"' in html
-    assert "Visible before wallet connection" in html
-    assert 'id="worker-request-multisession-key"' in html
-    assert 'id="worker-revoke-multisession-key"' in html
     assert "main-computer-worker-bridge-readiness-v1" in js
     assert ("bridge" + "Account") not in js
     assert ("bridge" + "_context") not in js
@@ -224,21 +169,6 @@ def test_worker_phase_one_bridge_readiness_reuses_existing_faucet_and_keeps_keys
     assert "Multi-session key requested and marked active locally." not in js
     assert "workerRandomKeyId" not in js
 
-    assert "workerRequestFaucet" in bindings
-    assert "workerHubCreditForm" in bindings
-    assert "workerHubCreditContract" not in bindings
-    assert "workerHubCreditEscrowAddress" in bindings
-    assert "workerHubCreditWalletBalance" in bindings
-    assert "workerFundHubCredit" in bindings
-    assert "workerCheckHubCreditBalance" in bindings
-    assert "workerFaucetReadiness" in bindings
-    assert "workerFaucetDisabledReason" in bindings
-    assert "workerFaucetResultTx" in bindings
-    assert "workerDisconnectWallet" in bindings
-    assert "workerRequestMultisessionKey" in bindings
-    assert "workerRevokeMultisessionKey" in bindings
-    assert ".worker-bridge-card" in css
-    assert ".worker-token-list" in css
 
     assert "not Hub-spendable" not in html
     assert "Hub-spendable" not in js
@@ -251,7 +181,6 @@ def test_worker_network_tabs_drive_selected_network_session() -> None:
     assert {'intent:choose-network', 'intent:commit-hub-choice', 'intent:select-destination',
             'intent:disconnect', 'intent:work-now', 'intent:finish-work-now'} <= ids
     js = WORKER_JS.read_text(encoding='utf-8')
-    css = WORKER_CSS.read_text(encoding='utf-8')
     dispatch = VIEWPORT_ROUTES.read_text(encoding='utf-8')
     energy_routes = VIEWPORT_ENERGY_ROUTES.read_text(encoding='utf-8')
     assert 'function workerSelectNetworkAndConnectWallet(' not in js
@@ -269,9 +198,6 @@ def test_worker_network_tabs_drive_selected_network_session() -> None:
     assert 'function workerSetSaveStatus' in js
     assert 'function workerUserFacingWalletErrorMessage' in js
     assert 'Wallet signature request was rejected.' in js
-    assert '#worker-save-status' in css
-    assert 'overflow-wrap: anywhere' in css
-    assert 'word-break: break-word' in css
     can_start_body = js[js.index('function workerNetworkCanWorkNow()'):js.index('function workerApplyNetworkPayload', js.index('function workerNetworkCanWorkNow()'))]
     assert 'Boolean(workerActiveMultisessionKey())' not in can_start_body
     assert 'workerNetworkAuthorizedWalletAddress()' in can_start_body
@@ -318,23 +244,19 @@ def test_worker_network_tabs_drive_selected_network_session() -> None:
 def test_worker_wallet_connect_and_disconnect_use_always_disconnect_cycle() -> None:
     html = WORKER_HTML.read_text(encoding="utf-8")
     js = WORKER_JS.read_text(encoding="utf-8")
-    bindings = WORKER_BINDINGS_JS.read_text(encoding="utf-8")
 
-    assert 'id="worker-connect-wallet"' in html
-    assert 'id="worker-disconnect-wallet"' in html
-    assert "workerConnectWallet" in bindings
-    assert "workerDisconnectWallet" in bindings
+    assert 'walletAction("wallet-connect"' in html
+    assert 'walletAction("wallet-disconnect"' in html
 
     assert "async function connectWorkerPrimaryWallet" in js
     assert "async function disconnectWorkerPrimaryWallet" in js
     assert "async function workerGetEthers" in js
     assert "async function workerReadWalletProviderSnapshot" in js
     assert "async function workerEnsureDevWalletChain" in js
-    bridge = js.split("function initWorkerWalletOnly()", 1)[1].split("function workerWalletOnlyContextVerified()", 1)[0]
-    assert 'bind(workerConnectWallet, "click", connectWorkerPrimaryWallet)' in bridge
-    assert 'bind(workerDisconnectWallet, "click", disconnectWorkerPrimaryWallet)' in bridge
-    assert 'node.addEventListener(event, handler)' in bridge
-    assert 'node.dataset.workerWalletBound = "true"' in bridge
+    bridge = js.split("function initWorkerWalletAuthority()", 1)[1].split("function workerWalletOnlyContextVerified()", 1)[0]
+    assert 'case "connect": await connectWorkerPrimaryWallet()' in js
+    assert 'case "disconnect": await disconnectWorkerPrimaryWallet()' in js
+    assert "workerWalletBound" not in bridge
     assert "workerWalletNextOperation()" in js
     assert "workerWalletOperationIsCurrent(token)" in js
     assert "connect.ethers.requestAccounts.start" in js

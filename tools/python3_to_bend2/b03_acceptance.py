@@ -30,7 +30,7 @@ from .b03d_generator_import import generator_import_gate
 from .coolify import discover, HUB_CONTRACT
 
 ROOT=Path(__file__).resolve().parents[2]
-REFERENCE_TESTS=('tests/test_stable_hub_fdb_atomic_accounting.py','tests/test_stable_hub_financial_privacy.py')
+REFERENCE_TESTS=('tests/test_stable_hub_fdb_atomic_accounting.py','tests/test_stable_hub_financial_privacy.py','tests/test_law_slh.py')
 
 
 def sha(b):return hashlib.sha256(b).hexdigest()

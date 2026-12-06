@@ -105,10 +105,13 @@ assert.deepEqual(result.ambiguous,[]);
     assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
 
 
-def test_worker_uses_common_attachment_boundary():
+def test_worker_uses_native_common_boundary():
+    from main_computer.mcel_worker_application import compile_worker_application
     runtime = (PLANNER.parent / 'mcel-semantic-operational-runtime.js').read_text()
     worker = (ROOT / 'main_computer/mcel_worker_application.py').read_text()
     assert 'for (const m of operationalMembers(r))' in runtime
-    assert 'attachPresentationSurface(host,surface)' in runtime
-    assert 'app.attachPresentationSurface(hubTask,walletPanel)' in worker
-    assert 'McelSemanticLayoutInference.mountOperationalPresentation(walletPanel)' not in worker
+    assert 'app.attachPresentationSurface(' not in worker
+    assert 'mountOperationalPresentation(walletPanel)' not in worker
+    ir,_=compile_worker_application(ROOT)
+    assert any(n['id']=='surface-node:worker.wallet-connect' for n in ir['surfaces'][0]['nodes'])
+    assert all(n['id']!='surface-node:worker.wallet-compat-anchor' for n in ir['surfaces'][0]['nodes'])

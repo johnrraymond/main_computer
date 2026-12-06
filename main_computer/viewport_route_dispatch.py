@@ -532,8 +532,8 @@ def _control_panel_known_ports(self) -> dict[str, int]:
     server = self.server
     config = server.config
     app_port = int(getattr(server, "server_port", 8765))
-    git_tools = getattr(server, "git_tools", None)
-    gitea_web_url = str(getattr(git_tools, "GIT_SERVER_WEB_URL", "") or "http://localhost:3000/")
+    gitea = getattr(server, "gitea", None)
+    gitea_web_url = str(getattr(gitea, "GIT_SERVER_WEB_URL", "") or "http://localhost:3000/")
     try:
         heartbeat_port = int(os.environ.get("MAIN_COMPUTER_HEARTBEAT_PORT") or app_port + 1)
     except (TypeError, ValueError):
@@ -1477,7 +1477,10 @@ def _control_panel_status(self) -> dict[str, object]:
 
     git_payload: dict[str, object]
     try:
-        git_payload = server.git_tools.git_server_status()
+        from main_computer.gitea_lifecycle import ExistingGitea
+        gitea = getattr(server,"gitea",None) or ExistingGitea(runtime_root)
+        observed = gitea.git_server_status()
+        git_payload = {k: observed.get(k) for k in ("ok","running","state","service","compose_project","compose_file_exists","docker_available","web_url")}
     except Exception as exc:
         git_payload = {"ok": False, "error": str(exc)}
 
@@ -1969,6 +1972,8 @@ def _legacy_app_child_html() -> str:
 
 
 def dispatch_get(self) -> None:
+    from main_computer.revision_service.cutover import handle_retired
+    if handle_retired(self):return
     route_path = urlsplit(self.path).path
     if route_path == "/api/applications/browser/frame":
         from main_computer.mcel_backend_browser_route import handle_browser_get
@@ -2530,6 +2535,8 @@ def _chat_console_native_execution_allowed(self) -> bool:
 
 
 def dispatch_post(self) -> None:
+    from main_computer.revision_service.cutover import handle_retired
+    if handle_retired(self):return
     if urlsplit(self.path).path == "/api/applications/worker/enrollment":
         from main_computer.mcel_worker_enrollment import handle_worker_enrollment
         handle_worker_enrollment(self)

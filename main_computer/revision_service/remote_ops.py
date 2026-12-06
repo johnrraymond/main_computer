@@ -36,7 +36,14 @@ def translated():
 
 class RemoteOperations:
     def __init__(self,a): self.a=a;self.s=a.s
-    def transport(self): return GitRemote(Targets())
+    def transport(self,target=None):
+        targets=Targets()
+        # Only server-resolved, identity-pinned fixture targets select the
+        # incumbent credential compatibility mode. Never change global targets.
+        if target and 'fixture_repository_id' in target:
+            from main_computer.revision_remote import Gitea
+            targets.gitea=Gitea(targets.env,incumbent_fixture=True)
+        return GitRemote(targets)
     def schema(self,db):
         db.execute('CREATE TABLE IF NOT EXISTS revision_remote_bindings(pid TEXT PRIMARY KEY, version INTEGER NOT NULL, target TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS revision_publication_policy(pid TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL)')
@@ -55,6 +62,8 @@ class RemoteOperations:
             if kind=='binding':
                 version=binding['version'] if binding else 0
                 if type(body['expected_binding_version']) is not int or body['expected_binding_version']!=version: fail('STALE_VERSION','Remote binding changed.',412)
+                from .live_fixture import PREFIX
+                if isinstance(body['target'],str) and body['target'].startswith(PREFIX):fail('LIVE_FIXTURE_SCOPE_DENIED','Fixture bindings are issued only by acceptance provisioning.',403)
                 target=Targets().get(body['target'])
                 db.execute('INSERT INTO revision_remote_bindings VALUES(?,?,?) ON CONFLICT(pid) DO UPDATE SET version=excluded.version,target=excluded.target',(pid,version+1,target['alias']))
                 return {'version':version+1,'target':target['alias']}
@@ -76,13 +85,17 @@ class RemoteOperations:
             if write: root=self.a.project(db,pid,version)
             binding,policy=self.config(db,pid)
         return root,binding,policy
-    def target(self,binding,write=False):
+    def target(self,binding,write=False,root=None,pid=None):
         if not binding: fail('REMOTE_NOT_CONFIGURED','Configure an explicit named remote binding.',409)
+        from .live_fixture import PREFIX, resolve
+        if binding['target'].startswith(PREFIX):return resolve(self.s,pid,binding['target'])
         targets=Targets();target=targets.get(binding['target'])
         if write:
             allowed={x.strip() for x in os.environ.get('MAIN_COMPUTER_REVISION_REMOTE_WRITE_TARGETS','').split(',') if x.strip()}
             if target['alias'] not in allowed: fail('REMOTE_WRITE_SCOPE_DENIED','Target is not explicitly enabled for isolated remote writes.',403)
-            if target['kind']=='gitea' and not target['repo'].startswith('revctrl-fixture-'):fail('REMOTE_WRITE_SCOPE_DENIED','Only named revctrl-fixture-* Gitea repositories can be mutated in 02D.',403)
+            if target['kind']=='gitea' and not target['repo'].startswith('revctrl-fixture-'):
+                from .cutover import production_target
+                production_target(self.s,root,target,targets.gitea.repository(target['owner'],target['repo']))
             if target['kind']=='https' and not target['url'].rsplit('/',1)[-1].startswith('revctrl-fixture-'):fail('REMOTE_WRITE_SCOPE_DENIED','Only explicitly named disposable HTTPS targets may be mutated in 02D.',403)
         return target
     def observe(self,pid,kind,query):
@@ -90,15 +103,17 @@ class RemoteOperations:
             root,binding,policy=self.context(pid);transport=self.transport()
             if kind=='remote-binding':return {'binding':binding,'targets':[{'alias':v['alias'],'kind':v['kind'],'owner':v.get('owner'),'repo':v.get('repo')} for v in transport.targets.inventory()]}
             if kind=='publication-policy':return {'policy':self.public_policy(policy)}
-            target=self.target(binding)
+            target=self.target(binding,pid=pid);transport=self.transport(target)
             if kind=='remote-status':return transport.compare(root,self.s.state_root,target,query['branch'])
             if target['kind']!='gitea':fail('UNSUPPORTED_TARGET','Gitea inventory requires an existing Gitea target.',422)
             if kind=='remote-repository':return {'repository':transport.targets.gitea.repository(target['owner'],target['repo'])}
             return {'items':transport.targets.gitea.inventory(target['owner'],target['repo'],query['kind'],query.get('page',1))}
     def evidence(self,pid,version,kind,params):
-        root,binding,policy=self.context(pid,version,write=True);transport=self.transport()
+        root,binding,policy=self.context(pid,version,write=True)
         self.a.check_repo(root) # retain the existing B2/C isolation and hook refusal
-        target=self.target(binding,write=kind!='fetch_remote_revision')
+        target=self.target(binding,write=kind!='fetch_remote_revision',root=root,pid=pid);transport=self.transport(target)
+        if 'fixture_repository_id' in target and (kind!='publish_revision' or params.get('branch')!='main'):
+            fail('LIVE_FIXTURE_SCOPE_DENIED','Acceptance grant authorizes only initial main publication.',403)
         if target['kind']=='test-bare':
             from urllib.parse import urlsplit, unquote
             from urllib.request import url2pathname
@@ -107,6 +122,12 @@ class RemoteOperations:
             if dest==root or dest in root.parents or root in dest.parents or (install is not None and (dest==install or dest in install.parents or install in dest.parents)):
                 fail('REMOTE_WRITE_SCOPE_DENIED','Disposable bare remote must be outside source and installation trees.',403)
         repo_info=transport.targets.gitea.repository(target['owner'],target['repo']) if target['kind']=='gitea' else None
+        if 'fixture_repository_id' in target and (not repo_info or repo_info['id']!=target['fixture_repository_id'] or repo_info.get('private') is not True or repo_info.get('empty') is not True):
+            fail('LIVE_FIXTURE_REMOTE_UNVERIFIED','Fixture must still be the exact private empty repository.',409)
+        if root in self.s.production_paths and kind!='fetch_remote_revision':
+            from .cutover import production_target
+            production_target(self.s,root,target,repo_info)
+            if kind=='provision_gitea_repository':fail('REMOTE_WRITE_SCOPE_DENIED','Production repository must already exist.',403)
         base={'binding':binding,'target':target,'remote_repository_id':repo_info['id'] if repo_info else None,'policy_digest':digest(policy)}
         if kind=='provision_gitea_repository':
             if target['kind']!='gitea' or target['owner']!=transport.targets.gitea.user: fail('PROVISION_SCOPE_DENIED','Only an approved incumbent-account repository can be provisioned.',403)
@@ -135,6 +156,7 @@ class RemoteOperations:
             return root,{**base,'ref':ref,'new_oid':revision}
         if kind in ('publish_revision','publish_checkpoint'):
             e=transport.publication(root,self.s.state_root,target,params['branch'] if kind=='publish_revision' else params['tag'],params['revision'],policy,tag=kind=='publish_checkpoint')
+            if 'fixture_repository_id' in target and e['old_oid'] is not None:fail('LIVE_FIXTURE_REMOTE_UNVERIFIED','Fixture branch must be absent.',409)
             return root,{**base,**e}
         if kind=='fetch_remote_revision':
             with transport.scratch(root,self.s.state_root) as (scratch,fmt):
@@ -174,8 +196,16 @@ class RemoteOperations:
             with self.a.db(write=True) as db:
                 self.a.project(db,plan['project_id'],plan['expected_version']);v=self.a.get_op(db,op);v['remote_child_pid']=proc.pid
                 db.execute('UPDATE revision_operations SET payload=? WHERE id=?',(canonical(v),op))
+            target=plan['evidence']['target']
+            if 'fixture_repository_id' in target:
+                from .live_fixture import active
+                # Child PID is committed before release. Serialize the release
+                # byte against revocation in a second registry transaction.
+                with self.a.db(write=True) as db:
+                    active(self.s,db,plan['project_id'],target)
+                    released=True;proc.stdin.write(b'1');proc.stdin.flush();proc.stdin.close();proc.stdin=None
             released=True
-            try:proc.communicate(b'1',timeout=105)
+            try:proc.communicate(None if 'fixture_repository_id' in target else b'1',timeout=105)
             except subprocess.TimeoutExpired:fail('REMOTE_OUTCOME_UNKNOWN','Remote child may still be active; reconcile after completion.',503)
         finally:
             if not released:proc.communicate(b'',timeout=5)
@@ -188,7 +218,7 @@ class RemoteOperations:
         with translated():
             kind=plan['kind'];expected=plan['evidence'];_,observed=self.evidence(plan['project_id'],plan['expected_version'],kind,plan)
             if observed!=expected:fail('STALE_PLAN','Remote ref, binding, policy or outgoing content changed.',412)
-            target=expected['target'];transport=self.transport();receipt={'kind':kind,'target':target,'remote_repository_id':expected['remote_repository_id'],'verified':False,'working_files_written':False,'index_changed':False}
+            target=expected['target'];transport=self.transport(target);receipt={'kind':kind,'target':target,'remote_repository_id':expected['remote_repository_id'],'verified':False,'working_files_written':False,'index_changed':False}
             if kind=='provision_gitea_repository':
                 self.prepare(op,plan,receipt)
                 # A remote HTTP request can have an unknown outcome after crash;
@@ -225,7 +255,7 @@ class RemoteOperations:
                 if transport.run(root,'rev-parse','--verify',expected['tracking_ref'])[1].strip().decode()!=expected['new_oid']:fail('REMOTE_UNVERIFIED','Tracking ref publication unverified.',409)
             if target['kind']=='gitea' and kind!='provision_gitea_repository':
                 remote_identity=transport.targets.gitea.repository(target['owner'],target['repo'])
-                if not remote_identity or remote_identity['id']!=expected['remote_repository_id']:fail('REMOTE_UNVERIFIED','Gitea repository identity changed during execution.',409)
+                if not remote_identity or remote_identity['id']!=expected['remote_repository_id'] or ('fixture_repository_id' in target and remote_identity.get('private') is not True):fail('REMOTE_UNVERIFIED','Gitea repository identity changed during execution.',409)
             with self.a.db(write=True) as db:
                 self.a.change(db,op,'succeeded',receipt={**receipt,'verified':True},remote_child_finished=True)
     def reconcile(self,op,confirm):
@@ -238,9 +268,12 @@ class RemoteOperations:
             child=value.get('remote_child_pid');marker=self.marker(op)
             if child and not value.get('remote_child_finished') and process_may_be_alive(child):fail('OPERATION_ACTIVE','Remote child may still be active.',409)
             if child and not marker.is_file():fail('RECOVERY_BLOCKED','Remote child outcome cannot be proven; no retry.',409)
-            expected=plan['evidence'];target=self.target(expected['binding'],write=plan['kind']!='fetch_remote_revision')
+            expected=plan['evidence'];target=self.target(expected['binding'],write=plan['kind']!='fetch_remote_revision',root=root,pid=plan['project_id'])
             if target!=expected['target']:fail('RECOVERY_BLOCKED','Remote target configuration changed.',409)
-            transport=self.transport();kind=plan['kind']
+            if root in self.s.production_paths and plan['kind']!='fetch_remote_revision':
+                from .cutover import production_target
+                production_target(self.s,root,target,Targets().gitea.repository(target['owner'],target['repo']) if target['kind']=='gitea' else None)
+            transport=self.transport(target);kind=plan['kind']
             if kind in ('provision_gitea_repository','create_gitea_release'):
                 # No stable pre-existing identity for create: an observed same
                 # name after interruption could be another actor's creation.

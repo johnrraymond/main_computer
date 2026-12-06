@@ -252,7 +252,7 @@ def _replacement_activity(root, mode):
     from main_computer.gateway_domains import domain
     from tools import mcel_onlyoffice_deployment as tool
     ports = set(domain(mode).ports)
-    listeners = {p: pid for p, pid in tool.process_listeners().items() if p in ports}
+    listeners = tool.process_listeners(ports)
     processes = tool.process_inventory()
     owned = {pid for pid, row in processes.items() if _owned_install_process(row, root)}
     for port, pid in listeners.items():

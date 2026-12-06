@@ -185,11 +185,12 @@ def legacy_desktop_reference(repo: Path = ROOT) -> dict:
     return {"icons": items, "svg": path_map, "css": icon_css, "launcher": launcher, "launcher_css": launcher_css, "source_sha256": hashes}
 
 
-def legacy_desktop_icon_markup(reference: dict, *, launch: bool, grouped: bool = False) -> str:
+def legacy_desktop_icon_markup(reference: dict, *, launch: bool, grouped: bool = False, excluded=()) -> str:
     result = []
     cards_by_id = {}
     routes = {app["id"]: app["route"] for app in reference["launcher"]}
     for item in reference["icons"]:
+        if item["app"] in excluded:continue
         slug, title, summary = (escape(item[key], quote=True) for key in ("app", "title", "summary"))
         # Live desktop icons are supplied exclusively by MCEL Icon.  Keep the
         # source-bound legacy SVGs in `reference` as an independent parity
@@ -215,7 +216,7 @@ def legacy_desktop_icon_markup(reference: dict, *, launch: bool, grouped: bool =
         cards_by_id[item["app"]] = markup
     if not grouped:
         return "\n".join(result)
-    arranged = [app for _, _, apps in DESKTOP_GROUPS for app in apps]
+    arranged = [app for _, _, apps in DESKTOP_GROUPS for app in apps if app not in excluded]
     if len(arranged) != len(set(arranged)) or set(arranged) != set(cards_by_id):
         raise CandidateHostError("Desktop groups must partition the canonical desktop icon inventory")
     clusters = []
@@ -225,7 +226,7 @@ def legacy_desktop_icon_markup(reference: dict, *, launch: bool, grouped: bool =
             f'<div class="desktop-cluster" data-desktop-group="{slug}"'
             f' role="group" aria-label="{escape(title, quote=True)}">'
             f'<h2 class="desktop-cluster-title">{escape(title)}</h2><div class="desktop-cluster-apps">'
-            + "\n".join(cards_by_id[app] for app in apps)
+            + "\n".join(cards_by_id[app] for app in apps if app not in excluded)
             + '</div></div>'
         )
     return '<div class="desktop-clusters">' + "\n".join(clusters) + '</div>'
@@ -260,7 +261,7 @@ def _runtime_desktop_markup(extensions: list[dict]) -> str:
     return '<div class="desktop-cluster" data-desktop-group="runtime" role="group" aria-label="Additional applications"><h2 class="desktop-cluster-title">Additional applications</h2><div class="desktop-cluster-apps">' + "".join(icons) + '</div></div>'
 
 
-def _markup(ir: dict, reference: dict, *, extensions: list[dict] | None = None) -> str:
+def _markup(ir: dict, reference: dict, *, extensions: list[dict] | None = None, excluded=()) -> str:
     records = ir["surfaces"][0]["interfaceIntent"]["regions"]
     children: dict[str | None, list[dict]] = {}
     for region in records:
@@ -291,7 +292,7 @@ def _markup(ir: dict, reference: dict, *, extensions: list[dict] | None = None) 
             body = ('''<div class="mcel-shell-overview" id="mcel-shell-overview">
              <div id="mcel-shell-desktop-overlay" class="desktop-overlay desktop-home" aria-label="Desktop application launcher">
              '''
-             + legacy_desktop_icon_markup(reference, launch=True, grouped=True).rsplit("</div>", 1)[0]
+             + legacy_desktop_icon_markup(reference, launch=True, grouped=True, excluded=excluded).rsplit("</div>", 1)[0]
              + _runtime_desktop_markup(extensions or []) + """<section class="desktop-activity" id="mcel-desktop-activity" aria-labelledby="desktop-activity-title">
                <header><h2 id="desktop-activity-title">Activity Center</h2><p id="desktop-activity-summary" aria-live="polite">Checking available activities…</p></header>
                <div class="desktop-activity-deck"><article class="desktop-activity-card" aria-live="polite" aria-atomic="true">
@@ -340,7 +341,12 @@ def render_applications_shell_candidate(
                                          "revision-control": revision_control_navigation_routes()},
                 "viewNavigationProtocol": view_navigation_protocol(),
                 "resourceNavigationProtocol": resource_navigation_protocol(registry["apps"])}
-    markup = _markup(ir, reference, extensions=extensions)
+    from main_computer.revision_service.cutover import retired
+    excluded=('git-tools',) if canonical_promoted and retired() else ()
+    if excluded:
+        registry=dict(registry)
+        registry['apps']=[a for a in registry['apps'] if a['id'] not in excluded]
+    markup = _markup(ir, reference, extensions=extensions, excluded=excluded)
     payload = json.dumps(ir, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     apps_json = json.dumps(registry, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     css = (_safe_asset(repo, CSS, tag="style") + "\n" + reference["css"] + "\n"

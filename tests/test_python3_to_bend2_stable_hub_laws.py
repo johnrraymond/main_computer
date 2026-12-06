@@ -32,7 +32,7 @@ def test_actual_source_arithmetic_is_linked_and_nonvacuous(prepared):
 
 def test_existing_proof_pipeline_accepts_all_positive_books(prepared):
     _,_,work,meta=prepared
-    assert len(meta['decision_contracts'])==32
+    assert len(meta['decision_contracts'])==35
     assert len(meta['lifecycle_laws'])==5
     assert len(work)==12
     for name,source,expectation in work:

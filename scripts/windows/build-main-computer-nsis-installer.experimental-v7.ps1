@@ -1395,31 +1395,45 @@ if (Test-Path -LiteralPath $stderrPath -PathType Leaf) {
     $stderrText = Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue
 }
 
-$combinedBootstrapOutput = "$stdoutText`n$stderrText"
-if ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("Archive verification failed", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected install-root archive verification failure; returning installer-specific exit code 61."
-    Write-LogLine -LogPath $logPath -Message "Detected install-root archive verification failure; returning installer-specific exit code 61."
-    $exitCode = 61
+# Classify the actual terminal exception, never a runtime setting printed
+# during a successful preflight. Keep the child exit code distinct from NSIS.
+function Get-BootstrapFailureResult {
+    param([int]$ChildExitCode, [string]$Output, [string]$ErrorOutput)
+    $code = $ChildExitCode
+    $reason = if ($code -eq 0) { 'PASS' } else { 'BOOTSTRAP_FAILED' }
+    if ($code -ne 0) {
+        $combined = "$Output`n$ErrorOutput"
+        $exceptions = [regex]::Matches($combined, '(?m)^(?:[A-Za-z_][A-Za-z0-9_]*\.)*(?<kind>[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)):[ \t]*(?<message>[^\r\n]*)')
+        $terminal = if ($exceptions.Count -gt 0) { $exceptions[$exceptions.Count - 1] } else { $null }
+        if ($null -ne $terminal) {
+            $kind = $terminal.Groups['kind'].Value
+            $message = $terminal.Groups['message'].Value
+            $reason = $kind
+            # Report the machine-readable token, not arbitrary exception text
+            # that may contain private paths or credentials. Raw logs stay local.
+            if ($message -cmatch '^([A-Z][A-Z0-9_]{2,})(?:\s|:|$)') { $reason = $Matches[1] }
+            if ($kind -eq 'ContainerRuntimeResolutionError') { $code = 43 }
+            elseif ($message -match '^(Archive verification failed|Could not archive existing install root)') { $code = 61; $reason = 'INSTALL_ARCHIVE_FAILED' }
+        }
+        elseif ($combined -match '(?m)^(Archive verification failed|Could not archive existing install root)') { $code = 61; $reason = 'INSTALL_ARCHIVE_FAILED' }
+        # Exit 43 is reserved for the explicit container readiness error.
+        if ($code -eq 43 -and ($null -eq $terminal -or $kind -ne 'ContainerRuntimeResolutionError')) { $code = 1 }
+    }
+    return [pscustomobject]@{child_exit_code=$ChildExitCode; wrapper_exit_code=$code; failure_code=$reason}
 }
-elseif ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("Could not archive existing install root", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected install-root archive preservation failure; returning installer-specific exit code 61."
-    Write-LogLine -LogPath $logPath -Message "Detected install-root archive preservation failure; returning installer-specific exit code 61."
-    $exitCode = 61
+$result = Get-BootstrapFailureResult -ChildExitCode $exitCode -Output $stdoutText -ErrorOutput $stderrText
+$exitCode = $result.wrapper_exit_code
+if ($exitCode -eq 61) {
+    Write-LogLine -LogPath $logPath -Message 'Detected install-root archive preservation failure; returning installer-specific exit code 61.'
+} elseif ($exitCode -eq 43) {
+    Write-LogLine -LogPath $logPath -Message 'Detected container runtime resolution failure; returning installer-specific exit code 43.'
 }
-elseif ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("ContainerRuntimeResolutionError", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected container runtime resolution failure; returning installer-specific exit code 43."
-    Write-LogLine -LogPath $logPath -Message "Detected container runtime resolution failure; returning installer-specific exit code 43."
-    $exitCode = 43
-}
-elseif ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("MAIN_COMPUTER_CONTAINER_RUNTIME=", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected container runtime selection failure; returning installer-specific exit code 43."
-    Write-LogLine -LogPath $logPath -Message "Detected container runtime selection failure; returning installer-specific exit code 43."
-    $exitCode = 43
-}
+# The maintainer can retrieve this specific execution result without guessing
+# from NSIS's generic outer exit code. Preserve all original log files.
+[ordered]@{schema='mc.installer-bootstrap-result.v1'; child_exit_code=$result.child_exit_code;
+    wrapper_exit_code=$exitCode; failure_code=$result.failure_code; log=$logPath;
+    stdout=$stdoutPath; stderr=$stderrPath} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logDir 'bootstrap-result.json') -Encoding UTF8
+Write-Host "MC INSTALL BOOTSTRAP child_exit=$($result.child_exit_code) wrapper_exit=$exitCode reason=$($result.failure_code) log=$logPath"
 
 Write-LogBlock -LogPath $logPath -Title "stdout" -Text $stdoutText
 Write-LogBlock -LogPath $logPath -Title "stderr" -Text $stderrText

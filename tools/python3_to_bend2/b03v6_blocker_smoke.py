@@ -187,26 +187,47 @@ def lean_manifest(folder,source,manifest,timeout=300):
     result=proof.kernel(book,names,timeout);result['scope']='FINITE_BODY_HASH_EQUALITY_AND_OWNER_INVENTORY_NOT_SEMANTIC_REFINEMENT';result['negative_import_rejected']=True;result['annotations_added']=sum(len(p['unsafe_annotations_added']) for p in parts)
     return result
 
-def build_object(folder,p,bend,cc,env,budget,cache):
+def build_object(folder,p,bend,cc,env,budget,cache,native_emitter=None):
     d=folder/f'part{p["id"]:03}';artifact=d/'part.o';recipe={'source_sha256':p['source_sha256'],'asset_sha256':p['asset_sha256'],'bend':split.digest(bend),'cc':split.digest(cc),'localizer':split.digest(shutil.which('objcopy')),'part_id':p['id'],'image_id':env.get('PY2BEND_IMAGE_ID'),'flags':['-std=c11','-O0','-fno-lto','-c']}
-    old=cache/folder.name/d.name if cache else None
-    if old and (old/'build.json').is_file():
+    # Stock cache entries remain valid. New optimized objects have their own
+    # explicit compiler provenance and are reusable only by the same emitter.
+    stock_recipe=recipe
+    if native_emitter is not None:
+        recipe={**stock_recipe,'native_emitter':native_emitter.identity}
+    caches=cache if isinstance(cache,(tuple,list)) else ([cache] if cache else [])
+    for root in caches:
+        old=root/folder.name/d.name
+        if not (old/'build.json').is_file():continue
         prev=json.loads((old/'build.json').read_text());obj=old/'part.o';c=old/'program.c'
-        if prev.get('status')=='PASS' and prev.get('recipe')==recipe and obj.is_file() and c.is_file() and split.digest(obj)==prev['object']['sha256'] and split.digest(c)==prev['c_sha256']:
+        compatible=prev.get('recipe') in (stock_recipe,recipe)
+        if not compatible and native_emitter is not None and prev.get('status')=='PASS':
+            compatible=native_emitter.accepts_prior(prev,stock_recipe)
+        if prev.get('status')=='PASS' and compatible and obj.is_file() and c.is_file() and split.digest(obj)==prev['object']['sha256'] and split.digest(c)==prev['c_sha256']:
+            # Reuse only hash-verified, matching source and companion inputs.
+            for n,h in {'program.bend':p['source_sha256'],**p['asset_sha256']}.items():
+                if not (old/n).is_file() or split.digest(old/n)!=h:raise ValueError('cached input drift: '+str(old/n))
+            if native_emitter is not None:native_emitter.check_output(p,c)
             shutil.copy2(obj,artifact);shutil.copy2(c,d/'program.c')
-            prev['reused_from']=str(old);prev['object']=split.elf_record(artifact);
+            prev['reused_from']=str(old);prev['object']=split.elf_record(artifact)
             if link.symbols(artifact)!={f'b03v6_part{p["id"]}'}|({'b03v_shared_scalar'} if not p['id'] else set()):raise ValueError('cached ELF symbol drift')
-            atomic_json(d/'build.json',prev);print('B03V6 PART',p['id'],'REUSED',flush=True);return prev
+            atomic_json(d/'build.json',prev);print('B03V6 PART',p['id'],'REUSED',str(old),flush=True);return prev
     row={'recipe':recipe,'stages':{},'status':'FAILED'}
+    if native_emitter is not None:
+        row['emitter_validation_report']=str(native_emitter.validation_report)
+        native_emitter.check_ready()
     # Native compiler scratch lives on the guest filesystem rather than the
     # Windows bind mount; inputs and all completed outputs are retained.
     with tempfile.TemporaryDirectory(prefix='b03v6-object-') as td:
         scratch=Path(td)
         for n in ('program.bend',*p['asset_sha256']):shutil.copy2(d/n,scratch/n)
         if split.digest(scratch/'program.bend')!=p['source_sha256'] or any(split.digest(scratch/n)!=h for n,h in p['asset_sha256'].items()):raise ValueError('compiler input drift')
-        for label,command in [('BEND_TO_C',[bend,'program.bend','-o','program.c']),('CLANG_OBJECT',[cc,'-std=c11','-O0','-fno-lto','-c','program.c','-o','part.o'])]:
+        emitter_cmd=[bend] if native_emitter is None else list(native_emitter.command)
+        for label,command in [('BEND_TO_C',[*emitter_cmd,'program.bend','-o','program.c']),('CLANG_OBJECT',[cc,'-std=c11','-O0','-fno-lto','-c','program.c','-o','part.o'])]:
             r=bake.budget_stage(d,row,label,command,cwd=scratch,env=env,budget=budget)
-            if (scratch/'program.c').is_file() and label=='BEND_TO_C' and r['status']=='PASS':shutil.copy2(scratch/'program.c',d/'program.c')
+            if label=='BEND_TO_C' and r['status']=='PASS':
+                if not (scratch/'program.c').is_file() or not (scratch/'program.c').stat().st_size:raise ValueError('Bend emitted no C for part '+str(p['id']))
+                shutil.copy2(scratch/'program.c',d/'program.c')
+                if native_emitter is not None:native_emitter.check_output(p,d/'program.c')
             if r['status']!='PASS':
                 row['status']=label+'_'+r['status']
                 error=(d/(label+'.stderr.log')).read_text(encoding='utf8',errors='replace')
@@ -217,12 +238,14 @@ def build_object(folder,p,bend,cc,env,budget,cache):
         row['exports']=localize(scratch/'part.o',p['id']);shutil.copy2(scratch/'part.o',artifact)
     row.update(status='PASS',object=split.elf_record(artifact),c_sha256=split.digest(d/'program.c'));atomic_json(d/'build.json',row);return row
 
-def build_all(folder,manifest,bend,cc,env,budget,cache=None):
+def build_all(folder,manifest,bend,cc,env,budget,cache=None,native_emitter=None):
     result={'status':'INCOMPLETE','parts':{},'stages':{}}
+    if native_emitter is not None:native_emitter.check_plan(manifest)
     # Largest units first: expose peak compiler memory blockers early.
     for p in sorted(manifest['parts'],key=lambda p:(-p['generated_declarations'],p['id'])):
         print('B03V6 PART',folder.name,p['id'],p['generated_declarations'],'BEGIN',flush=True)
-        r=build_object(folder,p,bend,cc,env,budget,cache);result['parts'][str(p['id'])]=r;atomic_json(folder/'build.json',result)
+        r=build_object(folder,p,bend,cc,env,budget,cache) if native_emitter is None else build_object(folder,p,bend,cc,env,budget,cache,native_emitter)
+        result['parts'][str(p['id'])]=r;atomic_json(folder/'build.json',result)
         if r['status']!='PASS':result['status']=f'PART_{p["id"]}_{r["status"]}';atomic_json(folder/'build.json',result);return result
     driver=folder/'driver.c';shutil.copy2(DRIVER,driver)
     cc_cmd=[cc,'-std=c11','-O0','-fno-lto','-c',str(driver),'-o',str(folder/'driver.o')]
@@ -352,7 +375,7 @@ def actual_entry_guard(folder,env,budget):
     err=(work/'EXECUTE.stderr.log').read_text();out=(work/'EXECUTE.stdout.log').read_text()
     return {'status':'PASS' if stage['exit_code']==1 and 'Temporal configured but excluded from native deployment profile' in err and not out else 'FAIL','stage':stage,'stderr':err,'stdout':out,'binary_sha256':split.digest(folder/'linked.bin'),'scope':'ACTUAL_SERVICE_ENTRY_TEMPORAL_EXCLUSION_NEGATIVE_ONLY'}
 
-def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False):
+def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False,*,native_emitter=None,full_caches=None):
     folder.mkdir(parents=True,exist_ok=False);r={'schema':'py2bend.b03v6-blocker-smoke.v1','status':'INCOMPLETE','production_promotion':False,'whole_service_proof':'NOT_ESTABLISHED','whole_service_execution':'NOT_RUN','abi':'scheduler-mailbox-v1','stages':{}}
     def save():atomic_json(folder/'report.json',r)
     def stage(name,fn):
@@ -361,7 +384,10 @@ def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False):
         except Exception as exc:row={'status':'ERROR','diagnostic':f'{type(exc).__name__}: {exc}'}
         r['stages'][name]=row;save();print('B03V6',name,row['status'],row.get('diagnostic',''),flush=True)
         if row['status'] not in ('PASS','KERNEL_OK','B03_SCOPED_SOURCE_LAWS_VERIFIED','LEAN_ADVERSARIAL_LAWS_SCOPED_OK','COMPLETE_ELF_BUILT_NOT_CERTIFIED'):
-            print('B03V6 STAGE_DIAGNOSTIC',name,json.dumps(row,default=str),flush=True)
+            if name=='FULL_BINARY':
+                failures={k:v for k,v in row.get('parts',{}).items() if v.get('status')!='PASS'}
+                print('B03V6 STAGE_DIAGNOSTIC',name,json.dumps({'status':row['status'],'failed_parts':failures,'completed':sum(v.get('status')=='PASS' for v in row.get('parts',{}).values()),'diagnostic':row.get('diagnostic'),'logs':row.get('logs'),'build_report':str(folder/'full/build.json')},default=str),flush=True)
+            else:print('B03V6 STAGE_DIAGNOSTIC',name,json.dumps(row,default=str),flush=True)
         return row
     env=dict(os.environ)
     for k in ('BENDTT','PY3_SERVICE_SOURCE_ROOT','B03V6_REFUSE_REPLY','LD_LIBRARY_PATH'):env.pop(k,None)
@@ -402,12 +428,18 @@ def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False):
             print('B03V6 PROOF_RECHECK_DEFERRED_NATIVE_BLOCKERS',flush=True)
         wanted={**native_wanted,**proof_wanted}
         r['blockers']=[n for n,s in wanted.items() if r['stages'].get(n,{}).get('status')!=s];save()
+        if native_emitter is not None and compile_despite_blockers:raise ValueError('selective full build cannot bypass blockers')
         if manifest is not None and (not r['blockers'] or compile_despite_blockers):
-            stage('FULL_BINARY',lambda:build_all(full,manifest,bend,cc,env,budget,cache));verify_plan(full,source,manifest)
+            if native_emitter is None:
+                stage('FULL_BINARY',lambda:build_all(full,manifest,bend,cc,env,budget,cache))
+            else:
+                stage('FULL_BINARY',lambda:build_all(full,manifest,bend,cc,env,budget,full_caches if full_caches is not None else cache,native_emitter))
+            verify_plan(full,source,manifest)
             if r['stages']['FULL_BINARY']['status']=='COMPLETE_ELF_BUILT_NOT_CERTIFIED':
                 guard=stage('ACTUAL_BINARY_ENTRY_GUARD',lambda:actual_entry_guard(full,env,budget))
                 if guard['status']!='PASS':r['blockers'].append('ACTUAL_BINARY_ENTRY_GUARD')
         else:r['stages']['FULL_BINARY']={'status':'BLOCKED_BY_PRECONDITIONS'}
+        if r['stages']['FULL_BINARY']['status']!='COMPLETE_ELF_BUILT_NOT_CERTIFIED' and 'FULL_BINARY' not in r['blockers']:r['blockers'].append('FULL_BINARY:'+r['stages']['FULL_BINARY']['status'])
         verify();r['source_integrity']='PASS';r['full_binary_status']=r['stages']['FULL_BINARY']['status'];r['status']='FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED' if not r['blockers'] and r['full_binary_status']=='COMPLETE_ELF_BUILT_NOT_CERTIFIED' else 'BLOCKERS_RECORDED'
         # Deliberately do not start a resident Stable Hub with unknown
         # credentials/configuration; full native endpoint acceptance is a

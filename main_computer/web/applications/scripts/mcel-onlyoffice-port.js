@@ -2,6 +2,9 @@
 (function(global){
   'use strict';
   const rules=Object.freeze({
+    'editor-revision-history':['editor-revision-reader','history','editorRevisionHistory','external-read',[]],
+    'editor-revision-checkpoint':['editor-revision-writer','checkpoint','editorRevisionCheckpoint','consequential',[]],
+    'editor-revision-copy':['editor-revision-writer','copy','editorRevisionCopy','consequential',['revision']],
     'read-program':['program-reader','read','readProgram','external-read',[]],
     'save-program':['program-writer','save','saveProgram','source-write',['request']],
     'import-file':['workbook-writer','import-file','importFile','source-write',['root','path']],
@@ -121,6 +124,14 @@
     function base64(buffer){const bytes=new Uint8Array(buffer);let text='';for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));return btoa(text);}
     async function invoke(req,settlement){if(!authorize(req))throw Error('ONLYOFFICE_CAPABILITY_REFUSED');if(busy)throw Error('ONLYOFFICE_OPERATION_IN_PROGRESS');busy=true;
       try{const a=req.arguments;switch(req.runtimeMethod){
+        case 'editorRevisionHistory':return McelEditorRevisionPort.describe(await McelEditorRevisionPort.context(fetcher,'spreadsheet',requireActive()));
+        case 'editorRevisionCheckpoint':return await McelEditorRevisionPort.checkpoint(fetcher,'spreadsheet',requireActive(),message=>global.confirm(message));
+        case 'editorRevisionCopy':{
+          const original=requireActive(),h=await McelEditorRevisionPort.historical(fetcher,'spreadsheet',original,a.revision);
+          if(closed||requireActive()!==original||!global.confirm('Restore saved workbook as a NEW XLSX copy? Active workbook stays unchanged.'))throw Error('Restoration declined or context changed');
+          const path='Restored-'+McelEditorRevisionPort.unique()+'.xlsx',r=await post('upload',{path,content_base64:McelEditorRevisionPort.base64(h.bytes)});
+          if(r.path!==path||r.content_hash!==h.sha256)throw Error('Historical workbook copy receipt invalid');return 'New historical copy saved: '+path+' — refresh Workbooks to open it. Original unchanged.';
+        }
         case 'listWorkbooks':return await list(settlement);
         case 'serverStatus':{const d=await post('status',{probe:true,timeout_s:1.5});return (d.server_probe?.ok?'Document Server reachable':'Document Server unreachable')+' · '+String(d.public_url||d.document_server_url||'');}
         case 'openWorkbook':return await open(a.path,false,settlement);

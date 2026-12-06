@@ -16,13 +16,25 @@ def dispatch_groups(service,method,parts,query,body):
     try:
         if parts==['group-capabilities'] and method=='GET':
             query_fields(query)
-            return 200,{'ok':True,'version':'0.6.0','tranche':'REVCTRL-02E','commit_modes':['manual','on_save','debounced','interval'],'publication_modes':['manual','after_commit'],'scheduler_opt_in':True,'live_source_writes':False,'production_remote_writes':False,'native_onlyoffice_history':False}
+            return 200,{'ok':True,'version':'0.6.0','tranche':'REVCTRL-02E','commit_modes':['manual','on_save','debounced','interval'],'publication_modes':['manual','after_commit'],'scheduler_opt_in':True,'live_source_writes':False,'production_remote_writes':bool(service.production_paths),'production_target_requires_pinned_private_gitea':True,'native_onlyoffice_history':False}
         if parts==['group-scheduler'] and method=='GET':
-            query_fields(query);p=Path(service.state_root)/'group-scheduler-status.json'
-            try:status=json.loads(p.read_text(encoding='utf-8'))
-            except (OSError,ValueError):status={'state':'not_observed'}
-            if status.get('state')=='running' and time.time()-status.get('updated_at',0)>180:status={**status,'state':'stale'}
-            return 200,{'ok':True,'configured':os.environ.get('MAIN_COMPUTER_REVISION_GROUPS_ENABLED')=='1','status':status}
+            query_fields(query)
+            configured=os.environ.get('MAIN_COMPUTER_REVISION_GROUPS_ENABLED')=='1'
+            paths=[Path(service.state_root)/'group-scheduler-status.json']
+            if service.main_root is not None:
+                paths.append(Path(service.main_root)/'runtime/reports/revision-control/REVCTRL-02E-scheduler.json')
+            from .group_runtime import read_scheduler_status
+            records=read_scheduler_status(paths)
+            current=[v for v in records if v.get('pid')==os.getpid()]
+            if not configured:status={'state':'disabled','pid':os.getpid()}
+            elif current:
+                status=max(current,key=lambda v:v['updated_at'])
+                if status.get('state') in ('running','starting') and time.time()-status['updated_at']>180:status={**status,'state':'stale','code':'GROUP_STATUS_EXPIRED'}
+            elif records:
+                last=max(records,key=lambda v:v['updated_at'])
+                status={'state':'stale','code':'GROUP_STATUS_PROCESS_MISMATCH','expected_pid':os.getpid(),'observed_pid':last.get('pid'),'previous_state':last.get('state'),'report':str(paths[-1])}
+            else:status={'state':'not_observed','pid':os.getpid(),'code':'GROUP_START_NOT_OBSERVED','report':str(paths[-1])}
+            return 200,{'ok':True,'configured':configured,'status':status}
         store=GroupStore(service.state_root);backend=RevisionGroupBackend(service)
         if parts==['revision-groups']:
             query_fields(query)

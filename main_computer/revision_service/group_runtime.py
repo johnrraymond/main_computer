@@ -13,7 +13,15 @@ from main_computer.revision_group_store import GroupStore, GroupError, fail
 from main_computer.revision_group_sources import SavedSources
 from main_computer.revision_group_runner import GroupRunner
 from .group_adapter import RevisionGroupBackend, source_roots
-from .service import RevisionService
+from .service import RevisionService, RevisionError
+
+
+# Serialize the scheduler's two status publications and the HTTP status reader.
+# Windows readers can deny delete-sharing, which makes an otherwise atomic
+# os.replace fail. External readers/AV are covered by bounded retry instead.
+_STATUS_LOCK = threading.RLock()
+_STATUS_FAILURES = {}
+_REPLACE_DELAYS = (0.02, 0.05, 0.1, 0.2, 0.4, 0.8)
 
 
 def atomic_json(path,value):
@@ -21,9 +29,56 @@ def atomic_json(path,value):
     try:
         fd,name=tempfile.mkstemp(prefix='.group-status-',dir=path.parent);tmp=Path(name)
         with os.fdopen(fd,'w',encoding='utf-8') as f:json.dump(value,f,sort_keys=True,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,path);tmp=None
+        for attempt in range(len(_REPLACE_DELAYS)+1):
+            try:
+                os.replace(tmp,path);tmp=None;break
+            except OSError as exc:
+                if getattr(exc,'winerror',None) not in (5,32,33) or attempt==len(_REPLACE_DELAYS):raise
+                time.sleep(_REPLACE_DELAYS[attempt])
     finally:
         if tmp is not None:tmp.unlink(missing_ok=True)
+
+
+def publish_scheduler_status(paths,record):
+    """Publish both copies independently; preserve explicit failure evidence.
+
+    A status I/O failure is not a Git execution failure. Never let it escape
+    into the worker's execution or shutdown path. Fail closed for acceptance
+    while either status copy is unwritable; retry on the next normal tick.
+    """
+    paths=tuple(Path(p) for p in paths);key=paths[0].resolve();errors=[]
+    with _STATUS_LOCK:
+        for path in paths:
+            try:atomic_json(path,record)
+            except OSError as exc:
+                errors.append({'path':str(path),'exception_type':type(exc).__name__,
+                               'errno':exc.errno,'winerror':getattr(exc,'winerror',None),
+                               'detail':str(exc)[:500]})
+        if errors:
+            effective={**record,'state':'degraded' if record['state'] in ('starting','running') else record['state'],
+                       'scheduler_state':record['state'],'status_write_errors':errors}
+            if record['state'] in ('starting','running'):effective['code']='GROUP_STATUS_WRITE_FAILED'
+            _STATUS_FAILURES[key]=effective
+        else:
+            _STATUS_FAILURES.pop(key,None);effective=record
+        return effective
+
+
+def read_scheduler_status(paths):
+    """Observe a coherent pair without holding a file open during replacement."""
+    paths=tuple(Path(p) for p in paths);records=[]
+    with _STATUS_LOCK:
+        for path in paths:
+            try:
+                value=json.loads(path.read_text(encoding='utf-8'))
+                if isinstance(value,dict) and type(value.get('updated_at')) in (int,float):records.append(value)
+            except (OSError,ValueError):pass
+        failure=_STATUS_FAILURES.get(paths[0].resolve())
+        if failure is not None:
+            # Prefer failure evidence to either older or identically timestamped
+            # disk copy. It may be the only record of a blocked/stopped runtime.
+            records.insert(0,failure)
+    return records
 
 def roots_from_env(key):
     values=[]
@@ -35,20 +90,11 @@ def roots_from_env(key):
     return values
 
 def service_for_server(server):
-    # B1's registry and isolated scopes are the governing authority. Refuse
-    # new registries or divergent constructor contracts. Reuse an existing
-    # server service instance when present; otherwise open the same database.
-    root=Path(server.debug_root).resolve();state=root/'runtime'/'revision-service'
-    if not (state/'registry.sqlite3').is_file():fail('GROUP_REGISTRY_REQUIRED','Initialize the existing revision registry first; no parallel registry created.',503)
-    for v in vars(server).values():
-        if isinstance(v,RevisionService):
-            if Path(v.state_root).resolve()!=state:fail('GROUP_REGISTRY_MISMATCH','Existing revision service uses a different registry.',503)
-            return v
-    reads=[root,*roots_from_env('MAIN_COMPUTER_REVISION_READ_ROOTS')];writes=roots_from_env('MAIN_COMPUTER_REVISION_ISOLATED_WRITE_ROOTS')
-    if not writes:fail('GROUP_WRITE_SCOPE_REQUIRED','Configure the existing isolated revision write roots.',503)
-    try:inspect.signature(RevisionService).bind(state,reads,write_roots=writes,main_root=root)
-    except TypeError:fail('GROUP_REGISTRY_CONTRACT_CHANGED','Installed RevisionService constructor requires integration review.',503)
-    return RevisionService(state,reads,write_roots=writes,main_root=root)
+    from main_computer.viewport_routes_revision_service import scope_config
+    service=scope_config(server)
+    if not service.write_roots and not service.production_paths:fail('GROUP_WRITE_SCOPE_REQUIRED','Configure existing isolated revision write roots.',503)
+    return service
+
 
 class GroupRuntime:
     def __init__(self,server,service):
@@ -65,9 +111,18 @@ class GroupRuntime:
             journal=DurableSaveJournal(roots['spreadsheet'],_key(shared_secret(server.config),b'journal'));mode=installation_mode()
         self.sources=SavedSources(self.store,roots,journal,mode);self.runner=GroupRunner(self.store,RevisionGroupBackend(service),stopping=self.stop_event.is_set)
         self.report=root/'runtime'/'reports'/'revision-control'/'REVCTRL-02E-scheduler.json'
+        self._status_error_marker=None
     def status(self,value):
         record={'tranche':'REVCTRL-02E','pid':os.getpid(),'updated_at':time.time(),**value,'report':str(self.report)}
-        atomic_json(self.store.root/'group-scheduler-status.json',record);atomic_json(self.report,record)
+        effective=publish_scheduler_status((self.store.root/'group-scheduler-status.json',self.report),record)
+        errors=effective.get('status_write_errors',[])
+        marker=tuple((e['path'],e['errno'],e['winerror']) for e in errors)
+        if marker and marker!=self._status_error_marker:
+            self.server.signal('revision-groups-status-write-failed',errors=errors,report=str(self.report))
+        elif not marker and self._status_error_marker:
+            self.server.signal('revision-groups-status-write-recovered',report=str(self.report))
+        self._status_error_marker=marker
+        return effective
     def run(self):
         previous_errors=None
         try:
@@ -86,6 +141,7 @@ class GroupRuntime:
                 self.stop_event.wait(2)
         finally:self.status({'state':'stopped'})
     def start(self):
+        self.status({'state':'starting'})
         self.thread=threading.Thread(target=self.run,name='revision-group-scheduler',daemon=True);self.thread.start()
     def stop(self):
         self.stop_event.set()
@@ -95,16 +151,27 @@ class GroupRuntime:
 
 def start_for_viewport(server):
     if os.environ.get('MAIN_COMPUTER_REVISION_GROUPS_ENABLED')!='1':return
+    existing=getattr(server,'revision_group_runtime',None)
+    if existing is not None and existing.thread is not None and existing.thread.is_alive():return
+    root=Path(server.debug_root).resolve()
+    report=root/'runtime/reports/revision-control/REVCTRL-02E-scheduler.json'
+    status_path=root/'runtime/revision-service/group-scheduler-status.json'
     try:
         from main_computer.hardened_ingress import enabled
         if not enabled() or getattr(server,'mc_gateway_verifier',None) is None:fail('GROUP_AUTHORITY_REQUIRED','Automatic groups require existing hardened gateway authority.',403)
-        service=service_for_server(server);runtime=GroupRuntime(server,service);server.revision_group_runtime=runtime;runtime.start()
-        server.signal('revision-groups-started',report=str(runtime.report))
+        service=service_for_server(server);runtime=GroupRuntime(server,service);runtime.start();server.revision_group_runtime=runtime
     except Exception as exc:
-        report=Path(server.debug_root)/'runtime/reports/revision-control/REVCTRL-02E-scheduler.json'
         code=getattr(exc,'code','GROUP_RUNTIME_START_REFUSED')
-        atomic_json(report,{'tranche':'REVCTRL-02E','state':'blocked','code':code,'detail':str(exc)[:300] if isinstance(exc,GroupError) else type(exc).__name__,'updated_at':time.time(),'report':str(report)})
-        server.signal('revision-groups-start-refused',code=code,report=str(report))
+        record={'tranche':'REVCTRL-02E','state':'blocked','code':code,
+                'detail':str(exc)[:300] if isinstance(exc,(GroupError,RevisionError)) else type(exc).__name__,
+                'exception_type':type(exc).__name__,'pid':os.getpid(),'updated_at':time.time(),'report':str(report)}
+        # Startup can fail before the store is constructed. Report the same
+        # refusal through both the admitted status route and the retained log.
+        # Attempt both independently so one unwritable path cannot hide the other.
+        effective=publish_scheduler_status((status_path,report),record)
+        server.signal('revision-groups-start-refused',code=code,detail=record['detail'],report=str(report),status_write_errors=effective.get('status_write_errors',[]))
+        return
+    server.signal('revision-groups-started',report=str(runtime.report))
 
 def stop_for_viewport(server):
     runtime=getattr(server,'revision_group_runtime',None)

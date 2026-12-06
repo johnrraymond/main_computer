@@ -34,6 +34,7 @@ GROUPS = (
     ('task-manager-reference-navigation', 11, ('test_mcel_task_manager_reference_navigation',)),
     ('workspace-address-authority', 3, ('test_mcel_workspace_address_authority',)),
     ('resource-workspace-convergence', 7, ('test_mcel_workspace_convergence_resources',)),
+    ('calculator-workspace-convergence', 26, ('test_mcel_calculator_workspace_e2b',)),
 )
 REQUIRED = {'TASK_SUBROUTE_SHARED_AUTHORITY', 'TASK_SHELL_VIEW_BRIDGE_PRESENT'}
 FORBIDDEN = {'TASK_SUBROUTE_DECLARATION_DRIFT', 'TASK_SHELL_AND_CHILD_HISTORY_WRITERS'}

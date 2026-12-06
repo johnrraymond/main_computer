@@ -402,50 +402,6 @@
       }
     }
 
-    function workerRenderWalletControls() {
-      if (typeof workerConnectWallet === "undefined") return;
-      const connected = Boolean(workerBridgeState.wallet.connected && workerBridgeState.wallet.address);
-      const busy = ["hydrating", "requesting", "stabilizing", "disconnecting"].includes(workerWalletHookState);
-      if (workerConnectWallet) {
-        workerConnectWallet.disabled = busy || connected;
-        workerConnectWallet.textContent = connected
-          ? "Connected"
-          : workerWalletHookState === "hydrating"
-            ? "Checking Wallet…"
-            : workerWalletHookState === "requesting"
-              ? "Wallet Open…"
-              : workerWalletHookState === "stabilizing"
-                ? "Finalizing…"
-                : "Connect Wallet";
-
-        if (["hydrating", "requesting", "stabilizing"].includes(workerWalletHookState)) {
-          workerConnectWallet.setAttribute("aria-busy", "true");
-        } else {
-          workerConnectWallet.removeAttribute("aria-busy");
-        }
-        workerConnectWallet.title = connected
-          ? `Connected wallet ${workerShortAddress(workerBridgeState.wallet.address)}`
-          : "Connect the Worker primary wallet through the selected browser wallet.";
-      }
-      if (workerDisconnectWallet) {
-        workerDisconnectWallet.disabled = workerWalletHookState === "disconnecting";
-        workerDisconnectWallet.textContent = workerWalletHookState === "disconnecting"
-          ? "Disconnecting…"
-          : connected
-            ? "Disconnect Wallet"
-            : "Force Disconnect / Reset";
-
-        if (workerWalletHookState === "disconnecting") {
-          workerDisconnectWallet.setAttribute("aria-busy", "true");
-        } else {
-          workerDisconnectWallet.removeAttribute("aria-busy");
-        }
-        workerDisconnectWallet.title = connected
-          ? "Disconnect the Worker wallet and revoke account permission when supported."
-          : "Clear Worker wallet state and attempt to revoke account permission.";
-      }
-    }
-
     function workerNormalizeList(items, type) {
       if (!Array.isArray(items)) return [];
       return items
@@ -519,9 +475,6 @@
       }
       workerFaucetLastResult = workerBridgeState.faucet.lastResult || null;
       workerFaucetLastError = workerBridgeState.faucet.lastError || "";
-      if (typeof workerHubCreditAmount !== "undefined" && workerHubCreditAmount) {
-        workerHubCreditAmount.value = workerBridgeState.walletFunding.amountCredits || WORKER_HUB_CREDIT_DEFAULT_AMOUNT;
-      }
     }
 
     function saveWorkerBridgeState() {
@@ -820,7 +773,7 @@
       }
     }
 
-    function workerComputeHubCreditFundingReadiness() {
+    function workerComputeHubCreditFundingReadiness(proposedAmount) {
       loadWorkerBridgeState();
 
       const wallet = workerBridgeState.wallet || {};
@@ -828,7 +781,7 @@
       const chainId = workerNormalizeChainIdHex(wallet.chainId);
       const connected = Boolean(wallet.connected && address);
       const contractAddress = workerBridgeConfigContractAddress();
-      const amountCredits = String(workerBridgeState.walletFunding.amountCredits || WORKER_HUB_CREDIT_DEFAULT_AMOUNT).trim();
+      const amountCredits = String(proposedAmount ?? (workerBridgeState.walletFunding.amountCredits || WORKER_HUB_CREDIT_DEFAULT_AMOUNT)).trim();
 
       if (workerHubCreditFundingInFlight) {
         return {
@@ -967,214 +920,17 @@
       return "Not requested";
     }
 
-    function workerRenderFaucetResult(result) {
-      const hasResult = Boolean(result);
-      if (workerFaucetResult) {
-        workerFaucetResult.hidden = !hasResult;
-      }
-      if (workerFaucetResultTx) {
-        workerFaucetResultTx.textContent = workerFaucetResultValue(result, "tx_hash");
-      }
-      if (workerFaucetResultFrom) {
-        workerFaucetResultFrom.textContent = workerFaucetResultValue(result, "from");
-      }
-      if (workerFaucetResultTo) {
-        workerFaucetResultTo.textContent = workerFaucetResultValue(result, "to");
-      }
-      if (workerFaucetResultAmount) {
-        workerFaucetResultAmount.textContent = workerFaucetResultValue(result, "amount_credits");
-      }
-      if (workerFaucetResultChain) {
-        const chainId = workerFaucetResultValue(result, "chain_id");
-        workerFaucetResultChain.textContent = chainId === "—" ? "—" : workerNormalizeChainIdHex(chainId);
-      }
-      if (workerFaucetResultRuntime) {
-        workerFaucetResultRuntime.textContent = workerFaucetResultValue(result, "runtime_source");
-      }
-    }
-
-    function workerRenderTokenList(container, items, emptyText, removeAttribute) {
-      if (!container) return;
-      container.innerHTML = "";
-      const activeItems = items.filter((item) => item.status === "active");
-      if (!activeItems.length) {
-        const empty = document.createElement("span");
-        empty.textContent = emptyText;
-        container.append(empty);
-        return;
-      }
-      activeItems.forEach((item) => {
-        const token = document.createElement("span");
-        token.className = "worker-token";
-        const label = document.createElement("span");
-        label.textContent = item.value;
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = "Remove";
-        button.setAttribute(removeAttribute, item.id);
-        token.append(label, button);
-        container.append(token);
-      });
-    }
-
+    const workerWalletListeners = new Set();
+    let workerWalletNotificationPending = false;
     function renderWorkerBridgeReadiness() {
       loadWorkerBridgeState();
       workerClearActiveMultisessionKeyIfWalletMismatch();
-      if (typeof workerPrimaryWalletStatus === "undefined") return;
-      const walletAddress = workerBridgeState.wallet.address;
-      const faucetReadiness = workerComputeFaucetReadiness();
-      const recoveryEmailCount = workerBridgeState.recoveryEmails.filter((item) => item.status === "active").length;
-      const recoveryWalletCount = workerBridgeState.recoveryWallets.filter((item) => item.status === "active").length;
-      const activeKey = workerActiveMultisessionKey();
-      const revokedKey = [...workerBridgeState.multisessionKeys].reverse().find((key) => key.status === "revoked");
-
-      if (workerPrimaryWalletStatus) {
-        workerPrimaryWalletStatus.textContent = walletAddress
-          ? `${workerShortAddress(walletAddress)}${workerBridgeState.wallet.chainId ? ` on ${workerBridgeState.wallet.chainId}` : ""}`
-          : workerWalletHookState === "hydrating"
-            ? "Checking existing browser wallet"
-            : workerWalletHookState === "requesting"
-              ? "Wallet request open; not connected"
-              : workerWalletHookState === "stabilizing"
-                ? "Finalizing ethers wallet state"
-                : workerWalletHookState === "disconnecting"
-                  ? "Force disconnecting"
-                  : "Not connected";
-      }
-      if (workerRecoveryStatus) {
-        workerRecoveryStatus.textContent = workerRecoveryMethodsReady()
-          ? `Confirmed with ${recoveryEmailCount} email / ${recoveryWalletCount} wallet method${recoveryEmailCount + recoveryWalletCount === 1 ? "" : "s"}`
-          : `${recoveryEmailCount} email / ${recoveryWalletCount} wallet method${recoveryEmailCount + recoveryWalletCount === 1 ? "" : "s"}`;
-      }
-      if (workerMultisessionStatus) {
-        workerMultisessionStatus.textContent = activeKey
-          ? (activeKey.id ? `Active ${activeKey.id}` : "Active server-side key")
-          : "No active key";
-      }
-      if (workerBridgeReadinessStatus) {
-        workerBridgeReadinessStatus.textContent = workerReadinessLabel();
-      }
-      if (workerFaucetTarget) {
-        workerFaucetTarget.textContent = faucetReadiness.address
-          ? `${workerShortAddress(faucetReadiness.address)}${faucetReadiness.chainId ? ` on ${faucetReadiness.chainId}` : ""}`
-          : "Not connected";
-      }
-      if (workerFaucetStatus) {
-        workerFaucetStatus.textContent = workerFaucetStatusText() || "Not requested";
-      }
-      if (workerFaucetTx) {
-        workerFaucetTx.textContent = workerFaucetResultValue(workerFaucetLastResult, "tx_hash");
-      }
-      if (workerRequestFaucet) {
-        workerRequestFaucet.disabled = !faucetReadiness.ready;
-        workerRequestFaucet.textContent = "Request Faucet Funds";
-        if (workerFaucetInFlight) {
-          workerRequestFaucet.setAttribute("aria-busy", "true");
-        } else {
-          workerRequestFaucet.removeAttribute("aria-busy");
-        }
-      }
-
-      const hubCreditReadiness = workerComputeHubCreditFundingReadiness();
-      const walletCreditBalance = workerBridgeState.walletFunding?.walletBalance || null;
-      const walletCreditBalanceStatus = String(workerBridgeState.walletFunding?.walletBalanceStatus || "idle");
-      const walletCreditBalanceError = String(workerBridgeState.walletFunding?.walletBalanceError || "");
-      const hubCreditBalance = workerBridgeState.walletFunding?.balance || null;
-      if (workerHubCreditWallet) {
-        workerHubCreditWallet.textContent = hubCreditReadiness.address
-          ? `${workerShortAddress(hubCreditReadiness.address)}${hubCreditReadiness.chainId ? ` on ${hubCreditReadiness.chainId}` : ""}`
-          : "Not connected";
-      }
-      if (workerHubCreditWalletBalance) {
-        if (!hubCreditReadiness.address) {
-          workerHubCreditWalletBalance.textContent = "Unavailable";
-        } else if (workerWalletCreditBalanceInFlight || walletCreditBalanceStatus === "checking") {
-          workerHubCreditWalletBalance.textContent = "Checking my wallet balance…";
-        } else if (walletCreditBalance) {
-          const source = walletCreditBalance.source === "local-rpc" ? " via local RPC" : "";
-          workerHubCreditWalletBalance.textContent = walletCreditBalance.balance_base_units === "0"
-            ? `0 credits available — Request Faucet Funds first${source}`
-            : `${walletCreditBalance.available_credits} credits available to fund${source}`;
-        } else if (walletCreditBalanceStatus === "failed" && walletCreditBalanceError) {
-          workerHubCreditWalletBalance.textContent = workerWalletBalanceErrorDetails(walletCreditBalanceError).fieldText;
-        } else {
-          workerHubCreditWalletBalance.textContent = "Check balances to load.";
-        }
-      }
-      if (workerHubCreditBalance) {
-        workerHubCreditBalance.textContent = hubCreditBalance
-          ? `${hubCreditBalance.available_credits} available / ${hubCreditBalance.held_credits} held / ${hubCreditBalance.spent_credits} spent`
-          : "Unknown";
-      }
-      if (workerHubCreditEscrowAddress) {
-        workerHubCreditEscrowAddress.textContent = workerBridgeConfigDisplayAddress();
-        workerHubCreditEscrowAddress.title = workerBridgeConfigContractAddress() || workerHubCreditBridgeConfigError || "";
-      }
-      if (workerHubCreditStatus) {
-        if (workerHubCreditFundingInFlight) {
-          workerHubCreditStatus.textContent = "Funding my bridge account…";
-        } else if (workerHubCreditBalanceInFlight || workerWalletCreditBalanceInFlight) {
-          workerHubCreditStatus.textContent = "Checking my balances…";
-        } else {
-          workerHubCreditStatus.textContent = workerBridgeState.walletFunding?.lastError
-            || workerBridgeState.walletFunding?.lastStatus
-            || "Not funded";
-        }
-      }
-      if (workerHubCreditTx) {
-        workerHubCreditTx.textContent = workerBridgeState.walletFunding?.lastTxHash || "—";
-      }
-      if (workerCheckHubCreditBalance) {
-        const checkingBalances = workerHubCreditBalanceInFlight || workerWalletCreditBalanceInFlight;
-        workerCheckHubCreditBalance.disabled = checkingBalances || !workerWalletValidAddress(hubCreditReadiness.address);
-        workerCheckHubCreditBalance.textContent = checkingBalances ? "Checking…" : "Check Balances";
-        if (checkingBalances) {
-          workerCheckHubCreditBalance.setAttribute("aria-busy", "true");
-        } else {
-          workerCheckHubCreditBalance.removeAttribute("aria-busy");
-        }
-      }
-      if (workerFundHubCredit) {
-        workerFundHubCredit.disabled = !hubCreditReadiness.ready;
-        workerFundHubCredit.textContent = workerHubCreditFundingInFlight ? "Funding…" : "Fund";
-        if (workerHubCreditFundingInFlight) {
-          workerFundHubCredit.setAttribute("aria-busy", "true");
-        } else {
-          workerFundHubCredit.removeAttribute("aria-busy");
-        }
-      }
-      workerRenderFaucetResult(workerFaucetLastResult);
-      if (workerMultisessionKeyState) {
-        workerMultisessionKeyState.textContent = activeKey ? "Active" : "No active key";
-      }
-      if (workerMultisessionKeyId) {
-        workerMultisessionKeyId.textContent = activeKey
-          ? (activeKey.id || "Stored server-side; key id redacted after creation")
-          : "—";
-      }
-      if (workerMultisessionCreatedAt) {
-        workerMultisessionCreatedAt.textContent = workerDisplayTime(activeKey?.createdAt || "");
-      }
-      if (workerMultisessionRevokedAt) {
-        workerMultisessionRevokedAt.textContent = workerDisplayTime(revokedKey?.revokedAt || "");
-      }
-      if (workerRequestMultisessionKey) {
-        workerRequestMultisessionKey.disabled = workerMultisessionInFlight || Boolean(activeKey);
-        workerRequestMultisessionKey.textContent = workerMultisessionInFlight ? "Requesting Key…" : "Request New Key";
-        if (workerMultisessionInFlight) {
-          workerRequestMultisessionKey.setAttribute("aria-busy", "true");
-        } else {
-          workerRequestMultisessionKey.removeAttribute("aria-busy");
-        }
-      }
-      if (workerRevokeMultisessionKey) {
-        workerRevokeMultisessionKey.disabled = workerMultisessionInFlight || !activeKey;
-      }
-      workerRenderWalletControls();
-      workerRenderTokenList(workerRecoveryEmailList, workerBridgeState.recoveryEmails, "No recovery emails added.", "data-worker-remove-recovery-email");
-      workerRenderTokenList(workerRecoveryWalletList, workerBridgeState.recoveryWallets, "No recovery wallets added.", "data-worker-remove-recovery-wallet");
-
-      if (document.getElementById("worker-wallet-session-context")) updateWorkerWalletSessionContext();
+      if(workerWalletNotificationPending || !workerWalletListeners.size)return;
+      workerWalletNotificationPending=true;
+      Promise.resolve().then(()=>{
+        workerWalletNotificationPending=false;
+        for(const listener of workerWalletListeners)listener();
+      });
     }
 
     function workerActiveRecoveryEmails() {
@@ -1404,8 +1160,7 @@
 
     function workerPublishWalletStatus(message) {
       workerWalletStatusMessage = String(message ?? "");
-      if (typeof workerSaveStatus !== "undefined" && workerSaveStatus)
-        workerSaveStatus.textContent = workerWalletStatusMessage;
+      renderWorkerBridgeReadiness();
     }
 
     function workerSetSaveStatus(message, {walletError = null, prefix = ""} = {}) {
@@ -2264,8 +2019,7 @@
     function workerPassiveWalletHydrationShouldRun() {
       // The native Wallet adapter may open without an injected provider.
       // Do not block its Connect button on a doomed passive ethers import.
-      if(document.getElementById("worker-wallet-session-context") &&
-         !window.ethereum && !workerWalletSelectedProvider) return false;
+      if(!window.ethereum && !workerWalletSelectedProvider) return false;
       const selected = workerNetworkKey(workerNetworkSession.selected_network);
       if (selected === WORKER_NETWORK_NONE) return false;
       if (workerNetworkSession.connection_status !== "connected") return false;
@@ -3597,6 +3351,7 @@
       try {
         const data = await workerGetJson(WORKER_NETWORK_SESSION_ENDPOINT);
         workerApplyNetworkPayload(data);
+        renderWorkerBridgeReadiness();
       } catch (error) {
         workerNetworkSession = {
           ...workerNetworkSession,
@@ -3604,6 +3359,7 @@
           connection_status: "failed",
           connection_error: error.message || String(error)
         };
+        renderWorkerBridgeReadiness();
 
       }
     }
@@ -4113,7 +3869,7 @@
     // Canonical MCEL wallet operations: initialize the wallet/MSK logic
     // without auto-connecting a Hub, synchronizing the Worker runtime, changing
     // marketplace settings, or starting background Worker supervision.
-    function initWorkerWalletOnly() {
+    function initWorkerWalletAuthority() {
       loadWorkerBridgeState();
       renderWorkerBridgeReadiness();
       const sessionLoad = workerLoadNetworkSessionFromBackend(); // read-only
@@ -4127,72 +3883,8 @@
         // EIP-6963 announcements still schedule hydration when available.
         if(window.ethereum || workerWalletSelectedProvider)
           workerSchedulePassiveWalletHydration("mcel-wallet-page-load");
-        updateWorkerWalletSessionContext();
-      });
-      const bind = (node, event, handler) => {
-        if (!node || node.dataset.workerWalletBound) return;
-        node.dataset.workerWalletBound = "true";
-        node.addEventListener(event, handler);
-      };
-      // The existing wallet handlers operate on the active Worker session,
-      // NOT on the independent saved Hub Choice. Prevent accidental signing
-      // against a stale, absent, or mismatched marketplace session.
-      const compatibilityRoot=document.querySelector(".mcel-worker-wallet-compat");
-      const protectedIds=new Set([
-        "worker-connect-wallet","worker-request-multisession-key",
-        "worker-revoke-multisession-key","worker-request-faucet","worker-fund-hub-credit"
-      ]);
-      if (compatibilityRoot) {
-        compatibilityRoot.addEventListener("click",event=>{
-          const element=event.target instanceof Element?event.target.closest("button"):null;
-          if (!element || !protectedIds.has(element.id) || workerWalletOnlyContextVerified()) return;
-          event.preventDefault();event.stopImmediatePropagation();
-          workerPublishWalletStatus("Choose a marketplace Hub and establish its matching Worker session before wallet signing, keys, or funding.");
-        },true);
-        compatibilityRoot.addEventListener("submit",event=>{
-          if(event.target?.id!=="worker-hub-credit-form" || workerWalletOnlyContextVerified())return;
-          event.preventDefault();event.stopImmediatePropagation();
-          workerPublishWalletStatus("A matching active Worker session is required before funding.");
-        },true);
-      }
-      bind(workerConnectWallet, "click", connectWorkerPrimaryWallet);
-      bind(workerDisconnectWallet, "click", disconnectWorkerPrimaryWallet);
-      bind(workerRefreshBridgeReadiness, "click", async () => {
-        loadWorkerBridgeState();
-        if (workerBridgeState.wallet.connected && workerBridgeState.wallet.address) {
-          await workerLoadMultisessionKeysForWallet(workerBridgeState.wallet.address,"manual-refresh");
-          await checkWorkerHubCreditBalance();
-        }
         renderWorkerBridgeReadiness();
-        workerRefreshFaucetRuntimeStatus();
-        await workerRefreshHubCreditBridgeConfig({force:true});
       });
-      bind(workerRequestFaucet,"click",requestWorkerFaucetCredits);
-      bind(workerHubCreditForm,"submit",event=>fundWorkerHubCredit(event,workerHubCreditAmount?.value));
-      bind(workerHubCreditAmount,"input",()=>{workerSaveHubCreditInputs(workerHubCreditAmount?.value);renderWorkerBridgeReadiness();});
-      bind(workerCheckHubCreditBalance,"click",checkWorkerHubCreditBalance);
-      bind(workerFundHubCredit,"click",event=>fundWorkerHubCredit(event,workerHubCreditAmount?.value));
-      bind(workerAddRecoveryEmailForm,"submit",event=>{
-        event.preventDefault();
-        addWorkerRecoveryMethod("email",workerRecoveryEmailInput?.value||"");
-        if(workerRecoveryEmailInput)workerRecoveryEmailInput.value="";
-      });
-      bind(workerAddRecoveryWalletForm,"submit",event=>{
-        event.preventDefault();
-        addWorkerRecoveryMethod("wallet",workerRecoveryWalletInput?.value||"");
-        if(workerRecoveryWalletInput)workerRecoveryWalletInput.value="";
-      });
-      bind(workerRecoveryEmailList,"click",event=>{
-        const node=event.target instanceof Element ? event.target.closest("[data-worker-remove-recovery-email]"):null;
-        if(node)removeWorkerRecoveryMethod("email",node.getAttribute("data-worker-remove-recovery-email")||"");
-      });
-      bind(workerRecoveryWalletList,"click",event=>{
-        const node=event.target instanceof Element ? event.target.closest("[data-worker-remove-recovery-wallet]"):null;
-        if(node)removeWorkerRecoveryMethod("wallet",node.getAttribute("data-worker-remove-recovery-wallet")||"");
-      });
-      bind(workerConfirmRecovery,"click",confirmWorkerRecoverySetup);
-      bind(workerRequestMultisessionKey,"click",requestWorkerMultisessionKey);
-      bind(workerRevokeMultisessionKey,"click",revokeWorkerMultisessionKey);
       // Typed MCEL operations invoke the established signer
       // and its MSK auto-replacement path.
       window.McelWorkerLegacyMarketplace=Object.freeze({
@@ -4214,7 +3906,7 @@
           // wallet-only mount. Refresh the wallet's own enabled/disabled state
           // before the browser harness attempts Connect Wallet. This also
           // keeps the controls disabled if the Hub session no longer matches.
-          updateWorkerWalletSessionContext();
+          renderWorkerBridgeReadiness();
           if(!workerWalletOnlyContextVerified())
             throw Error("Worker session does not match the selected marketplace Hub");
         },
@@ -4237,48 +3929,6 @@
         && current===choice && workerNetworkSession.connection_status==="connected";
     }
 
-    function updateWorkerWalletSessionContext() {
-      const label=document.getElementById("worker-wallet-session-context");
-      if(!label)return;
-      const network=workerNetworkKey(workerNetworkSession.selected_network);
-      const name=workerNetworkDisplayName(network);
-      const status=String(workerNetworkSession.connection_status||"disconnected");
-      const choice=window.__mcelWorker?.app?.readState("state:selected-network")||"none";
-      const ready=workerWalletOnlyContextVerified();
-      label.textContent="Hub Choice: "+choice+". Active Worker session: "+name+" ("+status+"). "+
-        (ready?"Marketplace wallet context verified.":"Wallet signing and funding require a matching connected marketplace Worker session.");
-      const active=workerActiveMultisessionKey();
-      const mskHint=document.getElementById("worker-msk-prerequisite");
-      const connected=workerBridgeState.wallet.connected && workerWalletValidAddress(workerBridgeState.wallet.address);
-      const sessionReason="Establish a matching connected marketplace Worker session first.";
-      const publish=(node,text)=>{if(node && node.textContent!==text)node.textContent=text;};
-      publish(mskHint,!ready?sessionReason:workerMultisessionInFlight?"Key operation in progress.":
-        !connected?"Connect a Worker wallet before requesting or revoking a multi-session key.":
-        active?"Revoke the active key before requesting a replacement.":"Ready to request a multi-session key.");
-      const faucet=workerComputeFaucetReadiness(), funding=workerComputeHubCreditFundingReadiness();
-      publish(workerFaucetDisabledReason,ready?faucet.reason:sessionReason);
-      publish(workerHubCreditDisabledReason,ready?funding.reason:sessionReason);
-      if(workerFaucetReadiness)workerFaucetReadiness.dataset.mcelReadiness=ready&&faucet.ready?"ready":"blocked";
-      if(ready) {
-        workerRenderWalletControls();
-        if(workerRequestMultisessionKey)workerRequestMultisessionKey.disabled=workerMultisessionInFlight||!!active||!connected;
-        if(workerRevokeMultisessionKey)workerRevokeMultisessionKey.disabled=workerMultisessionInFlight||!active||!connected;
-        if(workerRequestFaucet)workerRequestFaucet.disabled=!faucet.ready;
-        if(workerFundHubCredit)workerFundHubCredit.disabled=!funding.ready;
-      }
-      for(const id of ["worker-connect-wallet","worker-request-multisession-key", "worker-revoke-multisession-key","worker-request-faucet","worker-fund-hub-credit"]){
-        const button=document.getElementById(id);
-        if(button && !ready)button.disabled=true;
-      }
-    }
-
-    function refreshWorkerWalletOnly() {
-      return workerLoadNetworkSessionFromBackend().then(() => {
-        updateWorkerWalletSessionContext();
-        renderWorkerBridgeReadiness();
-      });
-    }
-
     // OP03A: presentation-independent wallet command and observation boundary.
     // All commands reuse the established signer and backend operations. Returning
     // an observation is NOT an assertion that a transaction succeeded.
@@ -4299,14 +3949,14 @@
         const key = connected ? workerActiveMultisessionKey() : null;
         const revoked = [...workerBridgeState.multisessionKeys].reverse().find(item => item.status === "revoked");
         const faucet = workerComputeFaucetReadiness();
-        const funding = workerComputeHubCreditFundingReadiness();
+        const funding = workerComputeHubCreditFundingReadiness("0.000000000000000001");
         const funds = workerBridgeState.walletFunding;
         const balance = funds.walletBalance;
         const hubBalance = funds.balance;
         const emails = recovery("email"), wallets = recovery("wallet");
         return {
           sessionReady, connected:Boolean(connected), connectReady:sessionReady && !busy && !connected && !inFlight,
-          disconnectReady:workerWalletHookState !== "disconnecting", walletAddress:connected ? str(wallet.address) : "",
+          disconnectReady:workerWalletHookState !== "disconnecting" && !inFlight, walletAddress:connected ? str(wallet.address) : "",
           chainId:connected ? str(wallet.chainId) : "", walletPhase:str(workerWalletHookState),
           walletStatus:str(workerWalletStatusMessage || workerWalletLastAction),
           sessionReason:sessionReady ? "Marketplace wallet context verified." : sessionMessage,
@@ -4325,7 +3975,7 @@
           keyState:key?"Active":"No active key",keyId:str(key?.id),keyCreated:str(key?.createdAt),keyRevoked:str(revoked?.revokedAt),
           balanceCheckReady:sessionReady && connected && !workerHubCreditBalanceInFlight && !workerWalletCreditBalanceInFlight && !inFlight,
           fundingReady:sessionReady && connected && funding.ready && !inFlight,
-          fundingReason:sessionReady?funding.reason:sessionMessage,
+          fundingReason:sessionReady?(funding.ready?"Enter an amount no greater than your reviewed wallet balance.":funding.reason):sessionMessage,
           fundingAmount:str(funds.amountCredits),escrowAddress:workerBridgeConfigDisplayAddress(),
           walletBalance:connected&&balance?str(balance.available_credits):"Unknown",
           bridgeBalance:connected&&hubBalance?str(hubBalance.available_credits):"Unknown",
@@ -4359,6 +4009,7 @@
         loadWorkerBridgeState();
         if(inFlight)throw Error("MCEL_WORKER_WALLET:operation-in-flight");
         inFlight=true;
+        renderWorkerBridgeReadiness();
         try {
           if(protectedCommands.has(command)) {
             await workerLoadNetworkSessionFromBackend();
@@ -4393,6 +4044,15 @@
         } finally {inFlight=false;renderWorkerBridgeReadiness();}
         return observe();
       }
-      return Object.freeze({observe,execute});
+      async function refreshContext(){
+        await workerLoadNetworkSessionFromBackend();
+        renderWorkerBridgeReadiness();
+      }
+      function subscribe(listener){
+        workerWalletListeners.add(listener);
+        return ()=>workerWalletListeners.delete(listener);
+      }
+      function dispose(){workerClearPassiveWalletHydrationTimers();}
+      return Object.freeze({observe,execute,refreshContext,subscribe,dispose});
     })();
     window.McelWorkerWalletAuthority = workerWalletAuthority;

@@ -5,6 +5,7 @@ function Write-PostInstallManifest {
     $paths = @(
         'pyproject.toml', 'requirements.txt', 'start_v2.bat', 'stop_v2.bat',
         'main_computer/bootstrap/cli.py', 'main_computer/bootstrap/install_root.py', 'main_computer/bootstrap/upgrade.py', 'tools/install_upgrade_recovery.py', 'main_computer/auth_bootstrap.py',
+    'main_computer/bootstrap/install_data_contract.py', 'main_computer/install_data_contract.json',
     'main_computer/bootstrap/install_migrations.py', 'main_computer/bootstrap/install_state_migrations.py', 'main_computer/navigation_receipt_migrations.py', 'main_computer/mcel_navigation_receipts.py',
         'main_computer/auth_windows_acl.py', 'main_computer/hardened_ingress.py',
         'main_computer/onlyoffice_deployment.py', 'main_computer/mcel_applications_shell_host.py',
@@ -168,7 +169,22 @@ function Invoke-InstallerPostVerification {
         $process = Start-Process -FilePath $SetupExe -ArgumentList "/VERIFYDEBUG /D=$setupRoot" -PassThru
         Wait-VerificationProcess -Process $process -Stage 'setup (click Close when complete)'
         $record.installer_exit_code = $process.ExitCode
-        if ($process.ExitCode -ne 0) { throw "VERIFY_INSTALL_SETUP_EXIT_$($process.ExitCode)" }
+        if ($process.ExitCode -ne 0) {
+            $logs = Join-Path $setupRoot 'logs'
+            $record['installer_logs'] = $logs
+            $resultPath = Join-Path $logs 'bootstrap-result.json'
+            if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+                try {
+                    $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
+                    if ($result.schema -eq 'mc.installer-bootstrap-result.v1') {
+                        $record['bootstrap_result'] = $result
+                        Write-Host "MC BUILD VERIFY BOOTSTRAP child_exit=$($result.child_exit_code) wrapper_exit=$($result.wrapper_exit_code) reason=$($result.failure_code) log=$($result.log) stderr=$($result.stderr)"
+                    }
+                } catch { Write-Warning "Could not read bootstrap result: $resultPath" }
+            }
+            Write-Host "MC BUILD VERIFY installer logs=$logs"
+            throw "VERIFY_INSTALL_SETUP_EXIT_$($process.ExitCode)"
+        }
         if ((Get-FileHash -LiteralPath $SetupExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $record.setup_sha256) { throw 'VERIFY_INSTALL_SETUP_CHANGED' }
         $debugRoot = $before.Root
         $installed = $debugRoot

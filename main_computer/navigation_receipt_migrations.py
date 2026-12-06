@@ -22,6 +22,9 @@ V1_DDL = '''CREATE TABLE exports_v1(
 V1_CHECKS = (("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='exports_v1' AND sql='" + V1_DDL.replace("'", "''") + "'", 1),)
 LEGACY_V1 = (*V1_CHECKS, ("SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'", 1))
 REGISTRY = (Migration(1, 'navigation-export-receipts-v1', (V1_DDL,), V1_CHECKS),)
+# No production revision has a reverse transition yet. Append explicit,
+# lossless owner registrations here when a new schema revision is introduced.
+REVERSE_REGISTRY = ()
 
 
 def database_path(root, library):
@@ -59,14 +62,18 @@ def logical_digest(path):
 
     No row contents are written to the installation journal.
     """
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+        return logical_digest_connection(conn)
+
+
+def logical_digest_connection(conn):
     import json
     h = hashlib.sha256()
     count = 0
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)) as conn:
-        for row in conn.execute('SELECT id,owner,request_hash,path,workbook,metadata,count,state FROM exports_v1 ORDER BY id'):
-            for value in row:
-                raw = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=True).encode('utf-8')
-                h.update(b'B' if isinstance(value, bytes) else b'J')
-                h.update(len(raw).to_bytes(8, 'big')); h.update(raw)
-            count += 1
+    for row in conn.execute('SELECT id,owner,request_hash,path,workbook,metadata,count,state FROM exports_v1 ORDER BY id'):
+        for value in row:
+            raw = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=True).encode('utf-8')
+            h.update(b'B' if isinstance(value, bytes) else b'J')
+            h.update(len(raw).to_bytes(8, 'big')); h.update(raw)
+        count += 1
     return {'rows': count, 'sha256': h.hexdigest()}

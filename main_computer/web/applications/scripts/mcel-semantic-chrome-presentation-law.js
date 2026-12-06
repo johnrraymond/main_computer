@@ -1479,31 +1479,62 @@ var McelSemanticChromePresentationLaw = (() => {
         'data-state','data-mcel-state','style','class']});
     return component;
   }
-  /* A shared SVG filter definition adds rounded normal-based specular light
-     to large, already transparent heading paint. No text nodes or wrappers
-     are moved. The filter definition is Chrome-owned and is removed by clear
-     only when the last TNG root unmounts. */
+  // Stationary glass is a foreground compositor, so CSS descendant guards
+  // cannot protect native content beneath it. Subtract the UNION of explicit
+  // exclusion boundaries, including overlapping/nested rectangles. A bounded
+  // even-odd polygon uses disjoint x slabs; repeated connectors cancel.
+  function stationaryGlassClip(width,height,rects) {
+    if(rects.length>64)return null; // fail closed: omit glass, never cover content
+    const rs=rects.map(r=>({l:Math.max(0,Math.floor(r.l)),t:Math.max(0,Math.floor(r.t)),r:Math.min(width,Math.ceil(r.r)),b:Math.min(height,Math.ceil(r.b))})).filter(r=>r.l<r.r&&r.t<r.b);
+    if(!rs.length)return 'none';
+    const xs=[...new Set(rs.flatMap(r=>[r.l,r.r]))].sort((a,b)=>a-b);
+    const pt=(x,y)=>`${x}px ${y}px`;
+    const points=[pt(0,0),pt(width,0),pt(width,height),pt(0,height),pt(0,0)];
+    for(let i=1;i<xs.length;i++){
+      const l=xs[i-1],r=xs[i];
+      const ys=rs.filter(v=>v.l<r&&v.r>l).map(v=>[v.t,v.b]).sort((a,b)=>a[0]-b[0]);
+      const merged=[];
+      for(const y of ys){const last=merged.at(-1);if(last&&y[0]<=last[1])last[1]=Math.max(last[1],y[1]);else merged.push(y);}
+      for(const [t,b] of merged){points.push(pt(l,t),pt(r,t),pt(r,b),pt(l,b),pt(l,t),pt(0,0));if(points.length>6149)return null;}
+    }
+    return `polygon(evenodd, ${points.join(', ')})`;
+  }
   function mountStationaryGlass(root,record) {
     const doc=root.ownerDocument, win=doc.defaultView;
     const glass=doc.createElement('div');
     glass.setAttribute('data-mcel-tng-stationary-glass','');
     glass.setAttribute('data-mcel-chrome-decorative','true');
-    glass.setAttribute('aria-hidden','true');
-    glass.inert=true;
-    // Root geometry only changes on layout/viewport resize; content scrolls
-    // beneath the fixed compositor layer without any JavaScript callbacks.
-    function fit() {
+    glass.setAttribute('aria-hidden','true');glass.inert=true;
+    const selector='[data-mcel-chrome-exclusion],'+unchromableSelector;
+    let frame=null,stopped=false;
+    const observed=new Set();
+    function schedule(){if(stopped||frame!==null)return;frame=win.requestAnimationFrame(()=>{frame=null;if(!stopped)fit();});}
+    const resize=new win.ResizeObserver(schedule);
+    record.defer(()=>{stopped=true;if(frame!==null)win.cancelAnimationFrame(frame);resize.disconnect();observed.clear();});
+    resize.observe(root);
+    function fit(){
       const r=root.getBoundingClientRect();
-      const x=Math.max(0,r.left), y=Math.max(0,r.top);
-      const w=Math.max(0,Math.min(win.innerWidth,r.right)-x);
-      const h=Math.max(0,Math.min(win.innerHeight,r.bottom)-y);
-      glass.style.display=root.isConnected && root.getAttribute(rootAttr)===profileId && w && h ? 'block':'none';
-      Object.assign(glass.style,{left:`${x}px`,top:`${y}px`,width:`${w}px`,height:`${h}px`});
+      const x=Math.max(0,r.left),y=Math.max(0,r.top);
+      const w=Math.max(0,Math.min(win.innerWidth,r.right)-x),h=Math.max(0,Math.min(win.innerHeight,r.bottom)-y);
+      const boundaries=[...root.querySelectorAll(selector)].filter(e=>!e.parentElement?.closest(selector));
+      const live=new Set(boundaries);
+      for(const e of observed)if(!live.has(e)){resize.unobserve(e);observed.delete(e);}
+      for(const e of live)if(!observed.has(e)){resize.observe(e);observed.add(e);}
+      const rects=boundaries.filter(e=>e.getClientRects().length&&win.getComputedStyle(e).visibility!=='hidden').map(e=>{const b=e.getBoundingClientRect();return {l:b.left-x,t:b.top-y,r:b.right-x,b:b.bottom-y};});
+      const clip=stationaryGlassClip(w,h,rects);
+      const show=root.isConnected&&root.getAttribute(rootAttr)===profileId&&w>0&&h>0&&!root.closest(selector)&&clip!==null;
+      const props={display:show?'block':'none',left:`${x}px`,top:`${y}px`,width:`${w}px`,height:`${h}px`,clipPath:clip||'none'};
+      for(const [key,value] of Object.entries(props))if(glass.style[key]!==value)glass.style[key]=value;
     }
     record.defer(()=>glass.remove());doc.body.appendChild(glass);fit();
-    const resize=new win.ResizeObserver(fit);record.defer(()=>resize.disconnect());resize.observe(root);
-    record.defer(()=>win.removeEventListener('resize',fit));win.addEventListener('resize',fit);
-    const profile=new win.MutationObserver(fit);record.defer(()=>profile.disconnect());profile.observe(root,{attributes:true,attributeFilter:[rootAttr]});
+    const events=new win.AbortController();record.defer(()=>events.abort());
+    win.addEventListener('resize',schedule,{signal:events.signal});
+    win.addEventListener('scroll',e=>{if(!e.target?.closest?.(selector))schedule();},{capture:true,passive:true,signal:events.signal});
+    const observer=new win.MutationObserver(records=>{
+      if(records.some(r=>r.attributeName===rootAttr||r.attributeName===unchromableAttr||r.attributeName==='data-mcel-chrome-exclusion'||!r.target.closest?.(selector)||r.target.matches?.(selector)))schedule();
+    });
+    record.defer(()=>observer.disconnect());
+    observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:[rootAttr,unchromableAttr,'data-mcel-chrome-exclusion','style','class','hidden']});
   }
 
   // Chrome owns all optical paint. A one-column LCD raster is stretched

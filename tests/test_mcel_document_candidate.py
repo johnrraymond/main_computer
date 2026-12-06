@@ -2,6 +2,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 import json
 import hashlib
 import ast
@@ -87,16 +89,31 @@ def browser():
         try: yield b
         finally: b.close()
 
+@pytest.fixture(scope='module')
+def document_origin():
+    html=render_document_candidate().replace('</head>',STUB+'</head>').encode()
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def do_GET(self):
+            if urlsplit(self.path).path!='/applications/document':self.send_error(404);return
+            self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Content-Length',str(len(html)));self.end_headers();self.wfile.write(html)
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler);thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:yield f'http://127.0.0.1:{server.server_port}/applications/document'
+    finally:server.shutdown();server.server_close();thread.join()
+
 @pytest.fixture
-def page(browser):
+def page(browser,document_origin):
     page=browser.new_page(viewport={'width':1440,'height':1000});errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
-    page.set_content(render_document_candidate().replace('</head>',STUB+'</head>'))
-    page.wait_for_timeout(500)
-    assert 'ready' in page.locator('#mcel-workbench-status').inner_text()
-    page.evaluate('window.app=__mcelWorkbench.app;window.s=app.getDocumentSurface("surface-node:document.draft")')
-    yield page
-    page.close();assert not errors,errors
+    try:
+        page.goto(document_origin,wait_until='load')
+        page.wait_for_function("document.querySelector('#mcel-workbench-status')?.textContent.includes('ready') && window.__mcelWorkbench?.app")
+        page.evaluate('window.app=__mcelWorkbench.app;window.s=app.getDocumentSurface("surface-node:document.draft");window.__fixtureDocumentIdentity=crypto.randomUUID()')
+        identity=page.evaluate('window.__fixtureDocumentIdentity')
+        yield page
+        assert page.evaluate('window.__fixtureDocumentIdentity')==identity,'Document editor unexpectedly remounted'
+        assert not errors,errors
+    finally:page.close()
 
 
 def execute(page, name, args=None, success=True):
@@ -177,6 +194,7 @@ def test_workspace_scroll_outline_and_chrome_boundary(page):
     old=canvas.bounding_box()['width'];page.get_by_role('button',name='Library / outline').click();assert canvas.bounding_box()['width']>old
     old=canvas.bounding_box()['width'];page.get_by_role('button',name='Document AI',exact=True).click();assert canvas.bounding_box()['width']>old
     page.wait_for_function("getComputedStyle(document.querySelector('[data-mcel-tng-stationary-glass]')).clipPath.includes('evenodd')")
+    assert canvas.get_attribute("data-mcel-chrome-exclusion") is not None
     before=page.evaluate('s.getState().html');page.get_by_role('button',name='Zoom in',exact=True).click();assert page.evaluate('s.getState().html')==before
     assert page.locator('.mc-page').first.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(255, 254, 250)'
 

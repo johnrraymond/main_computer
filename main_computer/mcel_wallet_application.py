@@ -9,7 +9,7 @@ from main_computer.mcel_knowledge.semantic_composition import P3_POLICY,synthesi
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=Path('mcel_apps/wallet/application.js')
 BASE=Path('main_computer/web/applications')
-ASSETS=('mcel-diagnostic-early-bootstrap.js','mcel-semantic-layout-inference.js',
+ASSETS=('mcel-diagnostic-early-bootstrap.js','mcel-resource-navigation.js','mcel-semantic-layout-inference.js',
         'mcel-semantic-value-updaters.js','mcel-semantic-operational-runtime.js','mcel-semantic-wallet-ports.js')
 
 
@@ -44,7 +44,10 @@ def render_wallet_page(repo=ROOT):
  try {
    const data=JSON.parse(document.getElementById("mcel-generated-data").textContent);
    const port=McelSemanticWalletPorts.create();
-   const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),data.ir,{capabilities:port,composition:data.composition,presentation:"expert",labelGeneratedNodes:true,inlineActivity:true,...data.presentation,
+   function initialHub(key,allowed,fallback){try{const v=localStorage.getItem(key);if(allowed.includes(v))return v;}catch(_){}return fallback;}
+   const walletWorkspaceAddress=window.location.pathname==="/applications/wallet";
+   const walletAddressDefaults={network:initialHub("mcel.wallet.hub-choice.v1",["mainnet","testnet","test","dev"],"dev"),historyNetwork:initialHub("mcel.wallet.history-hub-choice.v1",["all","mainnet","testnet","test","dev"],"all")};
+   const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),data.ir,{capabilities:port,composition:data.composition,presentation:"expert",labelGeneratedNodes:true,inlineActivity:true,...data.presentation,walletWorkspaceAddress,walletAddressDefaults,
      regionTitles:{collection:"",results:"",controls:"",queries:"",operations:""},collectionMessages:{
        "surface-node:wallet.observed-records":{pending:"Loading archived evidence. Use the History query or Refresh.",empty:"No archived records match these filters. Try clearing filters or refreshing observations."},
        "surface-node:wallet.all-wallets":{pending:"Discovering wallets…",empty:"No wallet addresses discovered. Connect a browser wallet or monitor an address."},
@@ -85,7 +88,7 @@ def render_wallet_page(repo=ROOT):
        if(pref.allowed.includes(value))try{window.localStorage.setItem(pref.key,value);}catch(error){console.warn("MCEL Wallet Hub preference could not be saved",String(error));}
      }
    });
-   void schedule(async()=>{try{await Promise.all(hubPreferences.map(pref=>run(pref.intent,{key:rememberedHub(pref)})));}finally{restoringHubs=false;}await run("background-discover");await refresh();await run("background-identities");await run("background-network-health");});
+   void schedule(async()=>{try{if(!walletWorkspaceAddress || hubPreferences.some(pref=>!pref.allowed.includes(app.readState(pref.state))))await Promise.all(hubPreferences.map(pref=>run(pref.intent,{key:rememberedHub(pref)})));}finally{restoringHubs=false;}await run("background-discover");await refresh();if(app.readState("state:view")==="organization-slh")await run("background-organization");await run("background-identities");await run("background-network-health");});
    root.addEventListener("mcel:parity-operation",event=>{
      if(event.detail?.phase!=="settled")return;
      const intent=event.detail.intentId.replace("intent:","");

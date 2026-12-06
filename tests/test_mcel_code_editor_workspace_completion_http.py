@@ -4,7 +4,7 @@ This is intentionally separate from the short storage/authority regression gate.
 All resources and operations are disposable browser fixtures.
 """
 from urllib.parse import urlencode, urlsplit, parse_qs
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, sync_playwright
 from main_computer.mcel_applications_shell_host import render_applications_shell_candidate
 from main_computer.mcel_semantic_other_apps_host import render_semantic_page
 from test_mcel_code_editor_repository import scoped_html, state
@@ -45,11 +45,18 @@ def test_explorer_handoff_restores_exact_repository_and_active_file():
             p.goto(ORIGIN+'/applications/file-explorer?'+urlencode({'root':'workspace','directory':'one/src'}),wait_until='domcontentloaded')
             f=frame('file-explorer');nav('choose-entry',{'key':'one/src/a.js'},'selected')
             before=p.evaluate('history.length')
-            # Trigger the real application intent; the source iframe will retire.
-            f.evaluate('()=>{void __mcelWorkbench.app.execute("intent:open-with");}')
+            # The real intent may retire its own frame before Playwright can
+            # acknowledge evaluation. Only tolerate that exact transport race;
+            # destination and history assertions below remain mandatory.
+            try:
+                f.evaluate('()=>{void __mcelWorkbench.app.execute("intent:open-with");}')
+            except Error as exc:
+                if 'Frame was detached' not in str(exc) or not f.is_detached():
+                    raise
             p.wait_for_url(ORIGIN+'/applications/code-editor?repo=one&file=src%2Fa.js',wait_until='commit');g=frame('code-editor')
             g.wait_for_function('__mcelWorkbench.app.documentWorkspaceState().activeFile==="src/a.js"',polling=250)
             assert state(g)['openFiles']==['src/a.js'] and g.evaluate('__editorModel.value')=='one A\n'
+            assert parse_qs(urlsplit(p.url).query)=={'repo':['one'],'file':['src/a.js']}
             assert p.evaluate('history.length')==before+1
             assert g.evaluate('__editorEffects')==[]
             p.go_back(wait_until='domcontentloaded');f=frame('file-explorer')

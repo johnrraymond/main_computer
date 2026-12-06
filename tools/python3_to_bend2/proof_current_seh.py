@@ -20,10 +20,10 @@ from tools import seh_lifetime_certify as lifetime
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_PINS = {
-    'main_computer/seh/proof_current_coverage.py': '52a78da2f11926cc49a404387a018669e6fea1c6f32754fe01cdf8315cedde57',
-    'main_computer/seh/proof_current_systematic.py': '3ff9053272ac3432924f2ae652510fbbd914fcddaa78ace6ee067775027c8571',
+    'main_computer/seh/proof_current_coverage.py': '4c00b0077853371f27fc64d8080c10d3002ec7c8a63e7d660805582901e9d649',
+    'main_computer/seh/proof_current_systematic.py': 'aec37fc5761faded84804ccb0ee5bfbb3ad95f822fbe9460877e185dc584a0f5',
 }
-EXPECTED_SITES = 89
+EXPECTED_SITES = 91
 
 
 def reviewed_policy(root):

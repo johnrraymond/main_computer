@@ -7,7 +7,7 @@ from main_computer.mcel_applications_registry import attach_inert_presentation
 ROOT = Path(__file__).resolve().parents[1]
 WEB = Path('main_computer/web/applications')
 SCRIPTS = ('mcel-resource-navigation.js','mcel-document-engine.js','mcel-element-registry.js','mcel-elements-core.js',
-           'mcel-document-surface-element.js','mcel-semantic-layout-inference.js','mcel-semantic-operational-runtime.js','mcel-document-epub.js','mcel-document-candidate-port.js','mcel-document-workspace.js')
+           'mcel-document-surface-element.js','mcel-semantic-layout-inference.js','mcel-semantic-operational-runtime.js','mcel-document-epub.js','mcel-editor-revision-port.js','mcel-document-candidate-port.js','mcel-document-workspace.js')
 STYLES = ('document.css','mcel-semantic-workbench.css','mcel-document-surface-element.css','mcel-document-workspace.css')
 
 

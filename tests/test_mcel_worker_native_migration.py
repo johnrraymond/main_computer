@@ -32,12 +32,14 @@ def test_worker_native_source_has_generated_layout_and_distinct_authorities():
         "capability:worker-policy-control", "capability:worker-slh-target-control",
         "capability:worker-marketplace-observer", "capability:worker-marketplace-settings",
         "capability:worker-marketplace-actions", "capability:worker-enrollment",
+        "capability:worker-wallet-observer", "capability:worker-wallet-control",
     }
     assert {intent["id"] for intent in ir["intents"] if intent["risk"] == "consequential"} == {
         "intent:select-destination", "intent:commit-hub-choice", "intent:disconnect", "intent:save-policy",
         "intent:save-slh-target", "intent:retry-hub", "intent:save-seller", "intent:save-requester",
         "intent:register-offer", "intent:work-now", "intent:finish-work-now", "intent:pause-selling",
         "intent:request-enrollment", "intent:observe-enrollment",
+        *["intent:wallet-"+name for name in ("refresh","connect","disconnect","faucet","add-email","add-wallet","remove-email","remove-wallet","confirm-recovery","request-key","revoke-key","check-balances","fund")],
     }
 
 
@@ -48,13 +50,13 @@ def test_worker_semantic_page_uses_live_mcel_runtime_without_legacy_worker_owner
     assert "McelSemanticOperationalRuntime.mount" in page
     assert "McelSemanticWorkerPorts.create" in page
     assert "mcel.generated-composition.v1" in page
-    # Wallet is a compatibility adapter, not a second legacy Worker app.
-    assert 'function initWorkerWalletOnly()' in page
-    assert 'initWorkerWalletOnly();' in page
+    # Wallet uses native semantic nodes and typed capability ports.
+    assert 'function initWorkerWalletAuthority()' in page
+    assert 'initWorkerWalletAuthority();' in page
     assert 'initWorkerApp();' not in page
-    assert 'id="worker-connect-wallet"' in page
-    assert 'id="worker-request-multisession-key"' in page
-    assert 'id="worker-fund-hub-credit"' in page
+    assert 'surface-node:worker.wallet-connect' in page
+    assert 'surface-node:worker.wallet-request-key' in page
+    assert 'surface-node:worker.wallet-fund' in page
     assert 'data-mcel-worker-phase="candidate"' in page
     routes = (ROOT / 'main_computer/viewport_route_dispatch.py').read_text(encoding='utf-8')
     assert 'route_path == "/applications/mcel-semantic-worker"' in routes

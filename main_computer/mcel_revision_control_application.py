@@ -76,7 +76,7 @@ def render_revision_control_page(repo: Path=ROOT,*,initial_view=None):
 <body class="mcel-workbench-page"><div id="mcel-workbench" aria-label="Revision Control"></div><div id="mcel-workbench-status" role="status" aria-live="polite"></div>
 <script type="application/json" id="mcel-workbench-ir">{payload(ir)}</script>
 <script type="application/json" id="mcel-workbench-plan">{payload(plan)}</script>
-<script type="application/json" id="mcel-revision-navigation">{payload({'routes':routes,'initialPath':routes[initial_view or 'overview']})}</script>
+<script type="application/json" id="mcel-revision-navigation">{payload({'routes':routes,'initialPath':routes[initial_view or 'overview'],'groups':[{'label':'Repository','values':[v for v in routes if v not in ('repositories','groups','operations','binaries')]},{'label':'Management','values':['repositories','groups','operations','binaries']}]})}</script>
 {scripts}
 <script>window.__mcelAppMountReady=McelRevisionControlBootstrap.start();</script></body></html>'''
     return attach_inert_presentation(page,repo,'revision-control','mcel-workbench',promoted=True)

@@ -48,10 +48,17 @@ def test_destination_requires_all_native_opening_modes():
 def test_promoted_shell_exposes_canonical_href_for_every_launcher_link():
     _, catalog = compile_applications_shell()
     page = render_applications_shell_candidate(canonical_promoted=True)
-    assert page.count('class="desktop-icon"') == 20
-    assert page.count('data-mcel-destination-id="applications.') == 20
-    for app in catalog['apps']:
-        assert f'href="{app["route"]}"' in page or app['id'] == 'desktop'
+    import re
+    from pathlib import Path
+    from main_computer.mcel_applications_registry import read_registry
+    from main_computer.revision_service.cutover import retired
+    expected = {app['id']: app['route'] for app in catalog['apps']}
+    expected.update({app['id']: app['route'] for app in read_registry(Path(__file__).resolve().parents[1]).get('runtimeApps', []) if app.get('launcher') is True})
+    if retired(): expected.pop('git-tools', None)
+    expected.pop('desktop', None)
+    observed = re.findall(r'data-mcel-destination-id="applications\.([^"]+)" href="([^"]+)"', page)
+    assert len(observed) == len(expected), {'expected': expected, 'observed': observed}
+    assert dict(observed) == expected
     assert 'data-shell-launch="chat-console" data-mcel-destination-id="applications.chat-console" href="/applications/chat-console"' in page
 
 

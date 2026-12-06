@@ -101,6 +101,8 @@ def _witness_before(owner, path):
 def run(root, logical_root, *, carried=None):
     root, logical_root = Path(root).absolute(), Path(logical_root).absolute()
     check_ancestry(root)
+    from .install_data_contract import validate_shipped
+    validate_shipped(root)
     check_ancestry(root / RECEIPT)
     check_ancestry(root / PENDING)
     if (root / PENDING).exists() or (root / RECEIPT).exists():
@@ -199,6 +201,8 @@ def validate_receipt(root, report=None, *, logical_root=None, prestart=False, ca
 
 def validate_installed(root, *, prestart=False):
     root = Path(root).absolute()
+    from .install_data_contract import validate_shipped
+    validate_shipped(root)
     path = root / 'runtime/main-computer-install.json'
     _plain_file(path)
     record = read_json(path)

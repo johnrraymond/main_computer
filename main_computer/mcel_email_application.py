@@ -11,7 +11,7 @@ SOURCE = Path('mcel_apps/email/application.js')
 WEB = Path('main_computer/web/applications')
 SCRIPTS = ('mcel-diagnostic-early-bootstrap.js', 'mcel-semantic-layout-inference.js',
            'mcel-semantic-value-updaters.js', 'mcel-semantic-operational-runtime.js',
-           'mcel-semantic-email-ports.js', 'mcel-semantic-modal-subprogram.js',
+           'mcel-resource-navigation.js', 'mcel-semantic-email-ports.js', 'mcel-semantic-modal-subprogram.js',
            'mcel-semantic-email-credential-modal.js', 'mcel-email-managed-servers.js')
 
 
@@ -74,7 +74,33 @@ def render_email_page(repo=ROOT):
   const selectedAccount=()=>app.readState('state:selected-account');
   const selectedFolder=()=>app.readState('state:selected-folder');
   async function selectHost(name,key){hostSelection=true;try{await execute(name,{key});}finally{hostSelection=false;}}
-  async function switchMailbox(account,requestedFolder=null,version=selectionVersion){
+  const base='/applications/email', nav=window.McelResourceNavigation;
+  let initialAddress=null, invalidAddress=false, binding=null;
+  function decodeAddress(href){
+   const u=new URL(nav.workspaceAddress('email',href),'https://mcel.invalid');
+   const account=u.searchParams.get('account');
+   return account?{account,folder:account==='unified'?'':'folder:'+JSON.stringify([account.slice(8),u.searchParams.get('folder')])}:null;
+  }
+  try{const u=new URL(location.href);if(u.pathname===base){u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');initialAddress=decodeAddress(u.pathname+u.search);}}catch(_){invalidAddress=true;}
+  function observed(target){return !!target&&port.navRows().some(row=>row.id===target.account)&&(target.account==='unified'||port.validFolder(target.account,target.folder));}
+  function publish(account,destination,mode){
+   if(!binding||invalidAddress)return;
+   let href=base;
+   if(destination.account!==null){try{href=nav.buildWorkspaceAddress('email',base,account==='unified'?{account}:{account,folder:destination.folder});}catch(_){return;}}
+   if(binding.getAddress()!==href)binding.commit(href,mode);
+  }
+  function restoreAddress(href){
+   const target=decodeAddress(href);
+   if(disposed||port.isWriting()||composeQueued||credentials.isOpen()||credentials.isBusy()||['compose','servers'].includes(app.readState('state:mail-view')))return false;
+   if(target&&!observed(target))return false;
+   const account=target?.account||port.preferred('');if(!account)return false;
+   invalidAddress=false;initialAddress=null;
+   const version=++selectionVersion;port.cancelRead();managedOrigin=null;
+   void enqueue(async()=>{while(port.isBusy()&&!disposed&&version===selectionVersion)await new Promise(r=>setTimeout(r,25));if(disposed||version!==selectionVersion)return;if(selectedAccount()!==account)await selectHost('choose-account',account);await switchMailbox(account,target?.folder??null,version,null);},version);
+   return true;
+  }
+  binding=nav.bindWorkspaceAddress('email',restoreAddress);
+  async function switchMailbox(account,requestedFolder=null,version=selectionVersion,historyMode='push'){
    const current=()=>!disposed&&version===selectionVersion&&selectedAccount()===account;
    if(!account||!current())return;
    await execute('view',{mode:'connecting'});if(!current())return;
@@ -84,6 +110,7 @@ def render_email_page(repo=ROOT):
    if(selectedFolder()!==folder)await selectHost('choose-folder',folder);
    if(!current())return;
    const destination=port.setLocation(account,folder);
+   if(historyMode!==null)publish(account,destination,historyMode);
    if(account==='servers'){await execute('view',{mode:'servers'});if(current())managed.enter(managedOrigin);managedOrigin=null;say('Mail server management');return;}
    managed.leave();
    if(destination.account===null){await execute('view',{mode:'add'});ready();return;}
@@ -112,13 +139,20 @@ def render_email_page(repo=ROOT):
    enrolled:()=>{const v=++selectionVersion;void enqueue(async()=>{await connect(v);},v);}});
   async function reconcile(version=selectionVersion){
    if(version!==selectionVersion)return;
+   if(invalidAddress){say('Invalid email workspace address');return;}
+   if(initialAddress){
+    if(!observed(initialAddress)){say('Requested email workspace unavailable');return;}
+    const target=initialAddress;initialAddress=null;
+    if(selectedAccount()!==target.account)await selectHost('choose-account',target.account);
+    if(version===selectionVersion)await switchMailbox(target.account,target.folder,version,'replace');return;
+   }
    const prior=selectedAccount(),key=port.preferred(prior);
    if(!key)return;
    if(key!==prior)await selectHost('choose-account',key);
-   if(version===selectionVersion)await switchMailbox(key,null,version);
+   if(version===selectionVersion)await switchMailbox(key,null,version,binding.getAddress()===null?'replace':'push');
   }
   async function connect(version=selectionVersion){
-   try{await execute('inventory');if(version!==selectionVersion)return;connected=true;failures=0;nextPoll=0;await reconcile(version);if(version===selectionVersion&&app.readState('state:mail-view')!=='connecting')ready();}
+   try{await execute('inventory');while(initialAddress&&!observed(initialAddress)&&port.hasInventoryPending()&&!disposed&&version===selectionVersion){await new Promise(r=>setTimeout(r,1000));if(disposed||version!==selectionVersion)return;await execute('inventory');}if(version!==selectionVersion)return;connected=true;failures=0;nextPoll=0;await reconcile(version);if(version===selectionVersion&&!initialAddress&&!invalidAddress&&app.readState('state:mail-view')!=='connecting')ready();}
    catch(error){if(version!==selectionVersion||error instanceof SupersededRead)return;connected=false;nextPoll=Date.now()+Math.min(300000,60000*2**Math.min(failures++,3));throw error;}
   }
   if(profile)root.addEventListener('click',event=>{
@@ -175,7 +209,7 @@ def render_email_page(repo=ROOT):
     const account=selectedAccount(),folder=name==='choose-folder'?selectedFolder():null;
     // A click on a stale folder from a prior account must never route mail there.
     if(folder!==null&&!port.validFolder(account,folder))return;
-    const version=++selectionVersion;managedOrigin=null;
+    const version=++selectionVersion;managedOrigin=null;initialAddress=null;invalidAddress=false;
     if(profile)trace('ui.selection',{operation:name});
     clearAttachments();port.cancelRead();say(account==='add'?'Opening account setup…':'Loading selected mailbox…');
     void enqueue(async()=>{while(port.isBusy()&&!disposed&&version===selectionVersion)await new Promise(r=>setTimeout(r,25));if(version===selectionVersion)await switchMailbox(account,folder,version);},version);return;
@@ -237,7 +271,7 @@ def render_email_page(repo=ROOT):
    if(port.inventoryPollDue()&&(!port.mailPollDue()||inventoryTurn)){inventoryTurn=false;poll();}
    else if(port.mailPollDue()){if(profile)trace('poll.dispatch');inventoryTurn=true;void enqueue(async()=>{await execute('refresh');if(version===selectionVersion){await execute('page');await execute('credential-availability');ready();}},version);}
   },1000);
-  window.addEventListener('pagehide',()=>{disposed=true;port.cancelRead();clearInterval(timer);clearInterval(progressTimer);credentials.dispose();managed.dispose();app.unmount();},{once:true});
+  window.addEventListener('pagehide',()=>{disposed=true;binding.release();port.cancelRead();clearInterval(timer);clearInterval(progressTimer);credentials.dispose();managed.dispose();app.unmount();},{once:true});
  }catch(error){notice.textContent='MCEL Email unavailable: '+String(error.message||error);}
 })();</script></body></html>'''
     return attach_inert_presentation(page, repo, 'email', 'mcel-workbench', promoted=True)

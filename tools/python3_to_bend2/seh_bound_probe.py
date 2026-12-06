@@ -101,6 +101,37 @@ def accepted(conn):
     return raw
 
 
+
+def auth_json_domain(port,key):
+    rows={}; seen=set()
+    for path in ('/v1/seh/slh','/v1/seh/lab/slh/id/'+'a'*32):
+        for raw in ('[]','null','0','true','\"text\"','{}','{'):
+            with ws(port,path) as conn:
+                challenge_msg=json.loads(conn.recv(timeout=5))
+                require(challenge_msg['type']=='seh.auth.challenge','missing challenge')
+                nonce=challenge_msg['statement']['nonce']
+                require(nonce not in seen,'nonce reused');seen.add(nonce)
+                conn.send(raw)
+                result=closed(conn)
+                require(result==[1008,'SLH_IDENTITY_REJECTED'],f'auth domain {path} {raw!r}: {result!r}')
+                rows[path+':'+raw]=result
+            eventually(port,False)
+    with ws(port) as conn:
+        conn.send(proof(key,challenge(conn,seen)));accepted(conn);eventually(port,True)
+        conn.send('[]')
+        try:
+            conn.recv(timeout=8)
+        except ConnectionClosed:
+            pass
+        else:
+            raise RuntimeError('invalid post-auth envelope did not close tunnel')
+    rows['recovery']=eventually(port,False)[0]
+    with ws(port) as conn:
+        conn.send(proof(key,challenge(conn,seen)));rows['reconnect']=accepted(conn)
+        eventually(port,True)
+    eventually(port,False)
+    return rows
+
 def observe(port,key,*,candidate=False):
     rows={}; seen=set()
     foreign,_=generate_identity()

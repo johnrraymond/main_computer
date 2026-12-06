@@ -186,3 +186,89 @@ def migrate(path: Path, migrations, *, target=None, legacy_v1=None):
         raise
     finally:
         conn.close()
+
+
+@dataclass(frozen=True)
+class ReverseMigration:
+    """Explicit, owner-certified transition from revision N to N-1.
+
+    Preconditions must rule out data that cannot be represented at N-1.
+    The owner's witness must cover all non-regenerable semantic information.
+    """
+    revision: int
+    forward_checksum: str
+    statements: tuple[str, ...]
+    prechecks: tuple[tuple[str, int], ...]
+    checks: tuple[tuple[str, int], ...]
+
+    @property
+    def checksum(self):
+        payload = (self.revision, self.forward_checksum, self.statements, self.prechecks, self.checks)
+        return hashlib.sha256(json.dumps(payload, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+
+
+def reverse_registry(migrations, reverses):
+    entries = _registry(migrations)
+    result = {}
+    for r in reverses:
+        if (type(r.revision) is not int or not 2 <= r.revision <= len(entries)
+                or r.revision in result or r.forward_checksum != entries[r.revision-1].checksum
+                or not r.statements or not r.prechecks or not r.checks):
+            raise MigrationError(f'INVALID_REVERSE_REGISTRATION: {r.revision}')
+        result[r.revision] = r
+    return result
+
+
+def downgrade(path, migrations, reverses, *, target, witness):
+    """Cold staged copy only. No implicit downgrade or legacy de-adoption.
+
+    All reverse transitions, checks, row witness and ledger changes commit
+    together. Forward history checksums retain their original definitions.
+    """
+    entries = _registry(migrations)
+    reverse = reverse_registry(entries, reverses)
+    if type(target) is not int or not 1 <= target <= len(entries):
+        raise MigrationError(f'UNKNOWN_TARGET_REVISION: {target!r}')
+    path = Path(path)
+    conn = sqlite3.connect(path.resolve().as_uri()+'?mode=rw', uri=True, timeout=10, isolation_level=None)
+    try:
+        conn.execute('PRAGMA foreign_keys=ON')
+        conn.execute('PRAGMA synchronous=FULL')
+        conn.execute('BEGIN IMMEDIATE')
+        current = _history(conn, entries)
+        if current != len(entries) or current < target:
+            raise MigrationError(f'REVERSE_SOURCE_REVISION_MISMATCH: current={current} expected={len(entries)} target={target}')
+        missing = [n for n in range(current, target, -1) if n not in reverse]
+        if missing:
+            raise MigrationError(f'REVERSE_MIGRATION_NOT_REGISTERED: revisions={missing}')
+        _validate(conn, entries[current-1])
+        before = witness(conn)
+        reverted = []
+        for n in range(current, target, -1):
+            r = reverse[n]
+            _validate_checks(conn, n, r.prechecks)
+            conn.set_authorizer(_authorizer)
+            try:
+                for i, sql in enumerate(r.statements, 1):
+                    try:
+                        conn.execute(sql)
+                    except sqlite3.Error as exc:
+                        raise MigrationError(f'REVERSE_SQL_FAILED revision={n} statement={i}: {exc}') from exc
+            finally:
+                conn.set_authorizer(None)
+            _validate_checks(conn, n, r.checks)
+            _validate(conn, entries[n-2])
+            conn.execute(f'DELETE FROM {LEDGER} WHERE revision=?', (n,))
+            if _history(conn, entries) != n-1 or witness(conn) != before:
+                raise MigrationError(f'REVERSE_DATA_PRESERVATION_FAILED: revision={n}')
+            reverted.append(n)
+        _integrity(conn)
+        conn.commit()
+        return {'from_revision':current, 'to_revision':target, 'applied':[], 'reverted':reverted,
+                'status':'PASS', 'store':path.name}
+    except BaseException:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+    finally:
+        conn.close()

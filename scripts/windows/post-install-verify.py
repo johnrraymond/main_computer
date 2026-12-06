@@ -26,6 +26,7 @@ INSTALL_MANIFEST = 'runtime/main-computer-install.json'
 REQUIRED = frozenset({
     'pyproject.toml', 'requirements.txt', 'start_v2.bat', 'stop_v2.bat',
     'main_computer/bootstrap/cli.py', 'main_computer/bootstrap/install_root.py', 'main_computer/bootstrap/upgrade.py', 'tools/install_upgrade_recovery.py', 'main_computer/auth_bootstrap.py',
+    'main_computer/bootstrap/install_data_contract.py', 'main_computer/install_data_contract.json',
     'main_computer/bootstrap/install_migrations.py', 'main_computer/bootstrap/install_state_migrations.py', 'main_computer/navigation_receipt_migrations.py', 'main_computer/mcel_navigation_receipts.py',
     'main_computer/auth_windows_acl.py', 'main_computer/hardened_ingress.py',
     'main_computer/onlyoffice_deployment.py', 'main_computer/mcel_applications_shell_host.py',

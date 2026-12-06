@@ -29,7 +29,7 @@ REVIEWED = {
     '.dockerignore': '39c588e033b0857ab9e062f6cecbe134f0024de1ff1ab7320906200c4fa79501',
     'deploy/seh/Dockerfile': 'a043e2f82c6f14359550eb908d18ecba98719a7f3f7f823e254076ff9bf39079',
     'main_computer/seh/__init__.py': 'e1e8a4f8d8ae0d6fdd731372b721d6682b4023171e9d386c87c45c8cefa50055',
-    RELAY: 'c1b74908c517791db060cbe126c41a54d78f554dfe93b80a2d6e6198a4116ed4',
+    RELAY: '18aeb6f1dca30571a8100930d4a3264dfcb4e14435f75287b64f4a298b82d0ac',
     WRITER: '724bef6def9f25e6d9edb1960aaa2c2d03b800d90edac5bc3d0f94d154e5b6c1',
     'main_computer/slh/authenticator.py': 'cf6cd22975c2346d9dc9e0d9d02194d0f0e04312aca1ae7a6a7a61ded90dbc74',
     SPEC: '0b5203ba45ce6b785cdcb78b5771e0991f502c16ba04333ee71736bf35dc90bc',

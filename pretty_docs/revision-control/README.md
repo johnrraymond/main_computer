@@ -23,3 +23,7 @@ The proposed application identity is `revision-control`, package `mcel_apps/revi
 - One service authority for repository operations and Gitea access; shared scoped workspace for editor ingestion.
 - Respect the active MCEL navigation campaign. Isolated development can proceed; production route integration and cutover require the navigation contract to be ready. See `pretty_docs/mcel/navigation-law-v1.md` and `pretty_docs/mcel/navigation-e1c-durable-export-receipts.md`.
 - No backend rewrite for its own sake; preserve working execution paths and improve boundaries where necessary. Keep system snapshot recovery and editor save-concurrency controls until a separate equivalence decision establishes otherwise.
+
+## Official binary revisions
+
+See [REVCTRL-BIN02 — official distribution](revctrl-bin02-official-distribution.md). Binaries is a native Revision Control location; Auto Update defaults on.

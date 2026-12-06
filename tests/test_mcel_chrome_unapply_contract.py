@@ -31,3 +31,16 @@ def test_failed_cleanup_refuses_incoming(page):
 def test_controller_gate(page):
     result=page.evaluate('''()=>{const ctl=McelUnifiedPresentationController,events=[];window.McelSemanticPresentationBridge=bridge;window.McelLabStyleLaw=styleLaw;window.McelSemanticColorPresentation={mount:()=>({status:'applied',report:()=>({status:'applied'})})};window.McelSemanticFormPresentationLaw={apply:()=>({status:'applied-in-isolated-lab-frame'})};window.McelSemanticChromePresentationLaw={apply:input=>{events.push('apply:'+input.profile);return law.apply(input)},unapply:root=>{events.push('unapply');return law.unapply(root)}};ctl.mountOperationalColor({root:a});ctl.applyOperationalPresentation({root:a,appId:'probe',ir:{},profiles:{theme:'theme-machine',form:'form-current',chrome:tng}});events.length=0;const overlay=document.querySelector('[data-mcel-tng-stationary-glass]'),remove=overlay.remove;overlay.remove=()=>{throw Error('injected cleanup')};const fail=ctl.setPreferredChrome(vulcan),first=[...events];overlay.remove=remove;events.length=0;const retry=ctl.setPreferredChrome(vulcan),second=[...events];ctl.release(a);return [fail.status,fail.phase,first,retry.status,second];}''')
     assert result==['refused','unapply',['unapply'],'applied',['unapply','apply:chrome-vulcan']],result
+
+
+def test_stationary_glass_dynamic_boundary_and_cleanup(page):
+    page.evaluate("""()=>{const e=document.createElement('div');e.id='native-boundary';e.setAttribute('data-mcel-chrome-exclusion','');e.style.cssText='width:100px;height:40px';a.querySelector('section').append(e);if(apply(a,tng).status!=='applied')throw Error('TNG mount refused');}""")
+    glass=page.locator('[data-mcel-tng-stationary-glass]')
+    page.wait_for_function("document.querySelector('[data-mcel-tng-stationary-glass]')?.style.clipPath.includes('evenodd')")
+    before=glass.evaluate('e=>e.style.clipPath')
+    page.evaluate("document.querySelector('#native-boundary').style.width='180px'")
+    page.wait_for_function("before=>document.querySelector('[data-mcel-tng-stationary-glass]')?.style.clipPath!==before",arg=before)
+    page.evaluate("document.querySelector('#native-boundary').removeAttribute('data-mcel-chrome-exclusion')")
+    page.wait_for_function("document.querySelector('[data-mcel-tng-stationary-glass]')?.style.clipPath==='none'")
+    assert page.evaluate('law.unapply(a).status')=='unapplied'
+    assert glass.count()==0

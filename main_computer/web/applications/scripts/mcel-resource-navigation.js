@@ -19,6 +19,12 @@
   // Portable addresses are separate from physical placement and grants.
   const addressFields = Object.freeze({
     "task-manager": ["query","limit","includeConnections"],
+    "email": ["account","folder"],
+    "worker": ["view"],
+    "revision-control": ["project"],
+    "slh": [],
+    "wallet": ["view","network","historyNetwork"],
+    "calculator": ["mode","expression","xMin","xMax","yMin","yMax"],
     "onlyoffice": ["workbook"], "chat-console": ["thread"],
     "document": ["document"], "terminal": ["session"], "code-editor": ["repo","file"], "file-explorer": ["root","directory","search","preview"]
   });
@@ -27,17 +33,27 @@
     const u=new URL(href,"https://mcel.invalid"), base="/applications/"+appId;
     require(href.split("?")[0]===u.pathname,"workspace-path-normalization-forbidden");
     if(u.search)for(const pair of u.search.slice(1).split("&")){require(pair.includes("="),"workspace-field-invalid");decodeURIComponent(pair.replace(/\+/g," "));}
-    require(own(addressFields,appId)&&u.origin==="https://mcel.invalid"&&(u.pathname===base||appId==="task-manager"&&["server-processes","all-processes","connections","hardware","operations"].some(v=>u.pathname===base+"/"+v)),"workspace-route-invalid");
+    require(own(addressFields,appId)&&u.origin==="https://mcel.invalid"&&(u.pathname===base||appId==="slh"&&["local","workers","local/workers","network","network/workers","remote-seh"].some(v=>u.pathname===base+"/"+v)||appId==="task-manager"&&["server-processes","all-processes","connections","hardware","operations"].some(v=>u.pathname===base+"/"+v)||appId==="revision-control"&&["changes","history","branches","integrate","change-sets","shelves","patches","archives","remote","groups","operations","repositories","exclusions","recovery","binaries"].some(v=>u.pathname===base+"/"+v)),"workspace-route-invalid");
     const params=new URLSearchParams(), seen=new Set();
     for(const [k,v] of u.searchParams){
       require(addressFields[appId].includes(k)&&!seen.has(k)&&!/[\x00-\x1f\x7f]/.test(v),"workspace-field-invalid");seen.add(k);
       const pathValue=Array.from(v).length<=512&&!/[\\:]/.test(v)&&(!v||v.split("/").every(part=>part&&part!=="."&&part!==".."));
-      const valid=k==="repo"?(v==="."||!!v&&pathValue):k==="file"?pathValue:k==="document"?(pathValue||/^new:[0-9a-f]{32}$/.test(v)):k==="session"||k==="root"?identifier(v):k==="directory"?pathValue:k==="preview"?!!v&&pathValue:k==="search"?v.trim().length>0&&Array.from(v).length<=256:k==="query"?Array.from(v).length<=512:k==="limit"?/^(?:[5-9]|[1-9][0-9]|100)$/.test(v):k==="includeConnections"?["true","false"].includes(v):k==="workbook"?v.length>0&&Array.from(v).length<=256&&!/[\\:]/.test(v)&&v.split("/").every(part=>part&&!part.startsWith("."))&&/\.xlsx$/i.test(v):/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(v);
+      const valid=appId==="revision-control"?/^[0-9a-f]{32}$/.test(v):appId==="wallet"?(k==="view"?["portfolio","wallet-details","transfer","organization-slh","history"].includes(v):k==="network"?["mainnet","testnet","test","dev"].includes(v):["all","mainnet","testnet","test","dev"].includes(v)):appId==="worker"?["hub-choice","worker","requester"].includes(v):appId==="email"?(k==="account"?/^(?:unified|account:[A-Za-z0-9][A-Za-z0-9._:-]{0,149})$/.test(v):["inbox","starred","sent","drafts","all","spam","trash"].includes(v)):appId==="calculator"?(k==="mode"?["basic","graphing","symbolic","help"].includes(v):k==="expression"?v.trim().length>0&&Array.from(v).length<=512:/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(v)&&Number.isFinite(Number(v))):k==="repo"?(v==="."||!!v&&pathValue):k==="file"?pathValue:k==="document"?(pathValue||/^new:[0-9a-f]{32}$/.test(v)):k==="session"||k==="root"?identifier(v):k==="directory"?pathValue:k==="preview"?!!v&&pathValue:k==="search"?v.trim().length>0&&Array.from(v).length<=256:k==="query"?Array.from(v).length<=512:k==="limit"?/^(?:[5-9]|[1-9][0-9]|100)$/.test(v):k==="includeConnections"?["true","false"].includes(v):k==="workbook"?v.length>0&&Array.from(v).length<=256&&!/[\\:]/.test(v)&&v.split("/").every(part=>part&&!part.startsWith("."))&&/\.xlsx$/i.test(v):/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(v);
       require(valid,"workspace-value-invalid");params.set(k,v);
     }
     require(!seen.size||appId!=="task-manager"||[base,base+"/server-processes",base+"/all-processes",base+"/connections",base+"/hardware"].includes(u.pathname),"workspace-fields-not-applicable");
     require(appId!=="file-explorer"||!seen.size||seen.has("root"),"workspace-root-required");
     require(appId!=="code-editor"||!seen.size||seen.has("repo"),"workspace-repository-required");
+    if(appId==="email"&&seen.size){
+      const account=params.get("account");
+      require(account==="unified"?!seen.has("folder"):!!account&&seen.has("folder"),"workspace-email-folder-invalid");
+    }
+    if(appId==="calculator"&&seen.size){
+      const mode=params.get("mode"),expression=seen.has("expression"),bounds=["xMin","xMax","yMin","yMax"];
+      require(seen.has("mode"),"workspace-calculator-mode-required");
+      require(!expression||mode==="basic"||mode==="graphing","workspace-calculator-expression-forbidden");
+      require(mode==="graphing"&&expression?bounds.every(k=>seen.has(k))&&Number(params.get("xMin"))<Number(params.get("xMax"))&&Number(params.get("yMin"))<Number(params.get("yMax")):bounds.every(k=>!seen.has(k)),"workspace-calculator-bounds-invalid");
+    }
     const sorted=new URLSearchParams();for(const k of addressFields[appId])if(params.has(k))sorted.set(k,params.get(k));
     return u.pathname+(sorted.size?"?"+sorted:"");
   }

@@ -9,12 +9,15 @@ from .remote_ops import RemoteOperations, INTENTS, translated
 def dispatch_remote(service,method,parts,query,body):
     from main_computer.viewport_routes_revision_service import fields, query_fields, integer, ID
     with translated():
+        from .live_fixture import dispatch_fixture
+        fixture_result=dispatch_fixture(service,method,parts,query,body)
+        if fixture_result is not None:return fixture_result
         from .group_routes import dispatch_groups
         group_result=dispatch_groups(service,method,parts,query,body)
         if group_result is not None:return group_result
         if parts==['remote-capabilities'] and method=='GET':
             query_fields(query)
-            return 200,{'ok':True,'version':'0.5.0','tranche':'REVCTRL-02D','intents':list(INTENTS),'features':['gitea.health','gitea.lifecycle.read','remote.binding','remote.status','remote.repository','remote.inventory','publication.policy','publication.outgoing_scan'],'production_writes':False,'mirroring_writes':False}
+            return 200,{'ok':True,'version':'0.5.0','tranche':'REVCTRL-02D','intents':list(INTENTS),'features':['gitea.health','gitea.lifecycle.read','remote.binding','remote.status','remote.repository','remote.inventory','publication.policy','publication.outgoing_scan'],'production_writes':bool(service.production_paths),'production_target_requires_pinned_private_gitea':True,'mirroring_writes':False}
         if parts in (['gitea'],['gitea','lifecycle']) and method=='GET':
             query_fields(query)
             if parts==['gitea']:

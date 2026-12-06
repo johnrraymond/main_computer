@@ -68,7 +68,7 @@ def fingerprint(root):
 def owner_stopped(root, mode):
     from tools import mcel_onlyoffice_deployment as tool
     ports = set(domain(mode).ports)
-    if ports & set(tool.process_listeners()) or any(tool.listening(p) for p in ports):
+    if ports & set(tool.process_listeners(ports)) or any(tool.listening(p) for p in ports):
         raise RuntimeError('GATEWAY_DOMAIN_LISTENERS_STILL_RUNNING_' + mode)
     # A dormant listener is not proof the supervisor cannot resurrect it.
     for row in tool.process_inventory().values():

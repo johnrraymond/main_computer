@@ -186,7 +186,9 @@ def ledger(m, root, store):
 def reserve(l, amount, request='effect-one'):
     return l.create_hold(account_id='effect-account', wallet_address=WALLET, request_id=request,
                          session_id='effect-session', worker_id='effect-worker',
-                         selected_price={'amount': str(amount), 'unit': 'credit'})
+                         selected_price={'amount': str(amount), 'unit': 'credit'},
+                         run_id='effect-run', partition='effect-partition',
+                         requester_max_price={'amount': str(amount), 'unit': 'credit'})
 
 
 def balance(store):

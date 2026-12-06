@@ -31,6 +31,7 @@ ASSETS = (
     "main_computer/web/applications/scripts/mcel-semantic-layout-inference.js",
     "main_computer/web/applications/scripts/mcel-semantic-value-updaters.js",
     "main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js",
+    "main_computer/web/applications/scripts/mcel-resource-navigation.js",
     "main_computer/web/applications/scripts/mcel-semantic-seh-deployment-ports.js",
     "main_computer/web/applications/scripts/mcel-semantic-slh-ports.js",
     "main_computer/web/applications/scripts/mcel-semantic-slh-network-ports.js",
@@ -347,6 +348,23 @@ const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-wor
     navigationChrome:document.getElementById("mcel-slh-navigation-context"),
     signalSchedulerIntegration:true,
     signalSchedulerStartEnabled:{json.dumps(start_certified("slh"))}}});
+// Target links keep real hrefs. In the canonical shell, the parent owns
+// history and mounts a fresh target; no signer or operation is replayed.
+let shellNavigation=null;
+try{{if(window.parent!==window && window.parent.__mcelApplicationsShell?.canonicalPromoted)
+  shellNavigation=McelResourceNavigation.bindWorkspaceAddress("slh");}}catch{{}}
+if(shellNavigation){{
+  const navigateTarget=event=>{{
+    const link=event.target?.closest?.("a[data-slh-target]");
+    if(!link||event.defaultPrevented||event.button!==0||event.ctrlKey||event.shiftKey||
+       event.metaKey||event.altKey||link.target||link.hasAttribute("download"))return;
+    event.preventDefault();
+    if(!shellNavigation.navigate(link.getAttribute("href")))
+      setStatusMessage("SLH navigation refused by the application shell");
+  }};
+  document.addEventListener("click",navigateTarget);
+  app.onDispose(()=>{{document.removeEventListener("click",navigateTarget);shellNavigation.release();}});
+}}
 diagnosticState.mount="completed";
 recordDiagnostic("semantic-mount","completed");
 const scopeKey=identityKey;

@@ -1597,6 +1597,11 @@ class StableHubPayoutLedgerDirectory:
                     or int(existing.get("credit_wei", "0")) != amount
                     or str(existing.get("unit")) != str(price.get("unit"))):
                     raise StableHubWorkerSessionError("request_hold_conflict")
+                if (existing.get("wallet_address") != normalize_address(wallet_address)
+                    or existing.get("run_id") != str(run_id)
+                    or existing.get("partition") != str(partition)
+                    or existing.get("requester_max_price") != dict(maximum or {})):
+                    raise StableHubWorkerSessionError("request_hold_intent_conflict")
                 if existing.get("status") != "held":
                     raise StableHubWorkerSessionError("request_hold_already_finalized")
                 return dict(existing)
@@ -1823,6 +1828,11 @@ class StableHubPayoutLedgerDirectory:
                         or committed_hold.get("credit_wei") != str(amount_wei)
                         or committed_hold.get("unit") != price.get("unit")):
                         raise StableHubWorkerSessionError("request_charge_hold_inconsistent")
+                if hold_id and "intent_version" in existing_charge:
+                    if (committed_hold.get("run_id") != str(run_id)
+                        or committed_hold.get("partition") != str(partition)
+                        or committed_hold.get("requester_max_price") != dict(max_price or {})):
+                        raise StableHubWorkerSessionError("request_charge_hold_inconsistent")
                 return {
                     "charge": dict(existing_charge),
                     "worker_earning": dict(existing_earning) if isinstance(existing_earning, dict) else {},
@@ -1865,6 +1875,10 @@ class StableHubPayoutLedgerDirectory:
                         != normalize_address(wallet_address))
                     or held < amount_wei):
                     raise StableHubWorkerSessionError("request_hold_missing_or_mismatched")
+                if (reservation.get("run_id") != str(run_id)
+                    or reservation.get("partition") != str(partition)
+                    or reservation.get("requester_max_price") != dict(max_price or {})):
+                    raise StableHubWorkerSessionError("request_hold_intent_conflict")
             spendable = held if hold_id else available
             if spendable < amount_wei:
                 self._event(
@@ -2037,7 +2051,20 @@ class StableHubPayoutLedgerDirectory:
         with self._lock:
             data = self.store.load()
             earnings = data.setdefault("worker_earnings", {})
+            requested_ids = sorted(set(str(item) for item in (earning_ids or []) if str(item)))
             selected_ids = [str(item) for item in (earning_ids or []) if str(item)]
+            if key:
+                for claim in data.setdefault("worker_claims", {}).values():
+                    if isinstance(claim, dict) and claim.get("worker_id") == worker_id and claim.get("idempotency_key") == key:
+                        if "claim_intent_version" in claim:
+                            if (claim.get("claim_intent_version") != 1
+                                or claim.get("requested_earning_ids") != requested_ids):
+                                raise StableHubWorkerSessionError("worker_claim_idempotency_conflict")
+                        elif requested_ids and requested_ids != sorted(set(claim.get("earning_ids") or [])):
+                            # Historic claims did not retain the original selector.
+                            # An explicit retry may only name the recorded earnings.
+                            raise StableHubWorkerSessionError("worker_claim_idempotency_conflict")
+                        return dict(claim)
             if not selected_ids:
                 selected_ids = [
                     eid
@@ -2047,10 +2074,6 @@ class StableHubPayoutLedgerDirectory:
                     and earning.get("claim_status") == "unclaimed"
                     and earning.get("status") == "earned"
                 ]
-            if key:
-                for claim in data.setdefault("worker_claims", {}).values():
-                    if isinstance(claim, dict) and claim.get("worker_id") == worker_id and claim.get("idempotency_key") == key:
-                        return dict(claim)
             if not selected_ids:
                 return {
                     "claim_id": _stable_digest_id("claim-empty", self.cluster_id, worker_id, key or "no-unclaimed-earnings"),
@@ -2114,6 +2137,8 @@ class StableHubPayoutLedgerDirectory:
                 "worker_id": worker_id,
                 "worker_node_id": worker_id,
                 "earning_ids": claimable_ids,
+                "claim_intent_version": 1,
+                "requested_earning_ids": requested_ids,
                 "amount": credit_wei_to_decimal_text(amount_wei),
                 "unit": unit,
                 "claimed_credits": credit_wei_to_whole_credits_floor(amount_wei),

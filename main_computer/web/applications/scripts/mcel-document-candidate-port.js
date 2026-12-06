@@ -4,6 +4,9 @@
   const nodeId='surface-node:document.draft';
   const base='/api/applications/docs/';
   const rules=Object.freeze({
+    'editor-revision-history':['editor-revision-reader','history','editorRevisionHistory','external-read',[]],
+    'editor-revision-checkpoint':['editor-revision-writer','checkpoint','editorRevisionCheckpoint','consequential',[]],
+    'editor-revision-copy':['editor-revision-writer','copy','editorRevisionCopy','consequential',['revision']],
     'list-documents':['document-reader','list','listDocuments','external-read',[]],
     'open-document':['document-reader','open','openDocument','external-read',['path']],
     'open-scratchpad':['document-reader','scratchpad','openScratchpad','external-read',[]],
@@ -96,6 +99,17 @@
       try{
         const a=req.arguments;
         switch(req.runtimeMethod){
+          case 'editorRevisionHistory':return McelEditorRevisionPort.describe(await McelEditorRevisionPort.context(fetcher,'document',active?.path??null));
+          case 'editorRevisionCheckpoint':if(!active||dirty(surface().getState()))throw Error('Save the current document first');return await McelEditorRevisionPort.checkpoint(fetcher,'document',active.path,confirm,active.token);
+          case 'editorRevisionCopy':{
+            if(!active)throw Error('Open a document first');const original=active.path;
+            const h=await McelEditorRevisionPort.historical(fetcher,'document',original,a.revision),record=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(h.bytes));
+            if(record.path!==original||record.format!==1||typeof record.html!=='string'||!record.layout)throw Error('Historical document identity mismatch');
+            const html=surface().validateImport(record.html),meta=checkedMetadata(record.metadata||{});
+            if(closed||active.path!==original||!confirm('Restore this saved revision as a NEW document? Current document stays unchanged.'))throw Error('Restoration declined or context changed');
+            const path='new:'+McelEditorRevisionPort.unique();const r=await post('candidate-draft/write',{path,expected_token:'',html,layout:record.layout,metadata:meta,revision:{restored_from:a.revision,sha256:h.sha256}});
+            if(r.path!==path||!r.token)throw Error('Historical copy receipt invalid');return 'New historical copy saved: '+path+' — refresh the Library to open it. Original unchanged.';
+          }
           case 'listDocuments':{const data=await post('files',{});const rows=(data.documents||[]).map(x=>({path:String(x.path),title:String(x.title||x.path),kind:String(x.kind||'text')}));known=new Map(rows.map(x=>[x.path,x]));return rows;}
           case 'openDocument':return await open(a.path);
           case 'openScratchpad':return await open('');

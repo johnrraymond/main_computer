@@ -1,7 +1,8 @@
-"""Native, read-only Windows DACL verification for already-private auth files.
+"""Native Windows private DACL verification and recovery object protection.
 
-No ACL verdict is cached. An unknown ACL or API error requires the existing
-repair and verification path. This module does not grant permissions.
+No ACL verdict is cached. Auth callers retain their existing repair policy;
+recovery callers can create protected directories and secure new files without
+launching PowerShell or icacls. Every native write is independently verified.
 """
 from __future__ import annotations
 
@@ -92,3 +93,83 @@ def already_private(path, owner: str, *, directory: bool) -> bool:
     finally:
         if sd:
             local_free(sd)
+
+
+def _private_sddl(owner: str, *, directory: bool) -> str:
+    import re
+    if not re.fullmatch(r'S-1-\d+(?:-\d+)+', owner) or owner in {'S-1-5-18', 'S-1-5-32-544'}:
+        raise PermissionError('RECOVERY_INVALID_WINDOWS_OWNER_SID')
+    flags = 'OICI' if directory else ''
+    # Explicit protected DACL, full file control only for the current OS
+    # token SID, LocalSystem and BUILTIN Administrators. No other ACEs.
+    return 'D:P' + ''.join(f'(A;{flags};0x1f01ff;;;{sid})' for sid in
+                           (owner, 'S-1-5-18', 'S-1-5-32-544'))
+
+
+def _native_private(path, owner: str, *, directory: bool, create: bool) -> None:
+    if os.name != 'nt':
+        raise OSError('Windows DACL API required')
+    import ctypes as c
+    from ctypes import wintypes as w
+    from pathlib import Path
+    path = Path(path)
+    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+        raise PermissionError('RECOVERY_REFUSES_REPARSE_POINT')
+    if create and not directory:
+        raise ValueError('Only new directories can be created here')
+    if not create and (not path.is_file() or directory or path.stat().st_nlink != 1):
+        raise PermissionError('RECOVERY_PRIVATE_FILE_REQUIRED')
+    api = c.WinDLL('advapi32', use_last_error=True)
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    ptr = c.c_void_p
+    dword = w.DWORD
+    local_free = kernel.LocalFree
+    local_free.argtypes = [ptr]
+    local_free.restype = ptr
+
+    def bind(dll, name, args, result=w.BOOL):
+        fn = getattr(dll, name)
+        fn.argtypes = args
+        fn.restype = result
+        return fn
+
+    convert = bind(api, 'ConvertStringSecurityDescriptorToSecurityDescriptorW',
+                   [w.LPCWSTR, dword, c.POINTER(ptr), c.POINTER(dword)])
+    sd = ptr()
+    if not convert(_private_sddl(owner, directory=directory), 1, c.byref(sd), None):
+        raise PermissionError(f'RECOVERY_ACL_DESCRIPTOR_FAILED: path={path} winerror={c.get_last_error()}')
+    try:
+        if create:
+            # Set the DACL at creation, before any user data is written; no
+            # transient directory inheriting an untrusted parent's ACL.
+            class SecurityAttributes(c.Structure):
+                _fields_ = [('length', dword), ('descriptor', ptr), ('inherit_handle', w.BOOL)]
+            attrs = SecurityAttributes(c.sizeof(SecurityAttributes), sd, False)
+            mkdir = bind(kernel, 'CreateDirectoryW', [w.LPCWSTR, c.POINTER(SecurityAttributes)])
+            if not mkdir(str(path), c.byref(attrs)):
+                err = c.get_last_error()
+                if err in (80, 183):
+                    raise FileExistsError(f'RECOVERY_PRIVATE_DIRECTORY_EXISTS: {path}')
+                raise PermissionError(f'RECOVERY_ACL_CREATE_FAILED: path={path} winerror={err}')
+        else:
+            get_dacl = bind(api, 'GetSecurityDescriptorDacl', [ptr, c.POINTER(w.BOOL), c.POINTER(ptr), c.POINTER(w.BOOL)])
+            present, defaulted, dacl = w.BOOL(), w.BOOL(), ptr()
+            if not get_dacl(sd, c.byref(present), c.byref(dacl), c.byref(defaulted)) or not present.value or not dacl:
+                raise PermissionError(f'RECOVERY_ACL_DESCRIPTOR_INVALID: {path}')
+            set_acl = bind(api, 'SetNamedSecurityInfoW', [w.LPWSTR, c.c_int, dword, ptr, ptr, ptr, ptr], dword)
+            # SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION.
+            result = set_acl(str(path), 1, 0x80000004, None, None, dacl, None)
+            if result:
+                raise PermissionError(f'RECOVERY_ACL_APPLY_FAILED: path={path} winerror={result}')
+    finally:
+        local_free(sd)
+    if not already_private(path, owner, directory=directory):
+        raise PermissionError(f'RECOVERY_ACL_NOT_PRIVATE: {path}')
+
+
+def create_private_directory(path, owner: str) -> None:
+    _native_private(path, owner, directory=True, create=True)
+
+
+def protect_private_file(path, owner: str) -> None:
+    _native_private(path, owner, directory=False, create=False)

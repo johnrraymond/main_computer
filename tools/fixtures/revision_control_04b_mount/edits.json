@@ -1,0 +1,14 @@
+{
+  "schema": "revctrl04b.mount.v1",
+  "files": [
+    {
+      "path": "main_computer/viewport_routes_revision_service.py",
+      "edits": [
+        {
+          "before": "        service = scope_config(handler.server)\n        status, payload = dispatch(service,method,path.path,path.query,body_json(handler) if method=='POST' else None)\n",
+          "after": "        if path.path == ROOT + '/runtime-identity':\n            # Signed ingress has already admitted this request. Observe the\n            # live process without constructing a registry or probing Git.\n            if method != 'GET':\n                error('METHOD_NOT_ALLOWED', 'Runtime identity is read only.', 405)\n            query_fields(path.query)\n            status, payload = 200, {\n                'ok': True, 'schema': 'revctrl.development-runtime.v1',\n                'source_root': str(Path(__file__).resolve().parents[1]),\n                'runtime_root': str(Path(handler.server.debug_root).resolve()),\n                'pid': os.getpid(),\n            }\n        else:\n            service = scope_config(handler.server)\n            status, payload = dispatch(service,method,path.path,path.query,body_json(handler) if method=='POST' else None)\n"
+        }
+      ]
+    }
+  ]
+}
