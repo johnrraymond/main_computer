@@ -43,7 +43,39 @@ markers = [
 ]
 
 [tool.pyright]
+include = [
+  "*.py",
+  "main_computer",
+  "mcel_apps",
+  "tools",
+  "tests",
+  "scripts",
+  "docker",
+  "deploy",
+  "nanojev",
+  "py2bend",
+  "game_projects",
+]
 exclude = [
-  "runtime/state/**",
-  "**/evidence-workspace/**",
+  "**/.*",
+  "**/node_modules",
+  "**/__pycache__",
+  "**/venv",
+  "**/env",
+  "**/build",
+  "**/dist",
+  "**/*.egg-info",
+  "**/runtime",
+  "**/reports",
+  "**/evidence-workspace",
+  "**/diagnostics_output*",
+  "**/harness_output*",
+  "**/* - Copy",
+  "**/main_computer_test",
+  "tools/patching/reports",
+  "deploy/local-platform/generated",
+  "deploy/scheduler-lab/output",
+  "game_projects/**/assets",
+  "game_projects/**/builds",
+  "game_projects/**/data",
 ]

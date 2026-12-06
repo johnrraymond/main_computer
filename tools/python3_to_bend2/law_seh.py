@@ -80,6 +80,18 @@ def census(root):
     return result
 
 
+def python_wire(folder):
+    from .seh_bound_probe import reference,auth_json_domain
+    from main_computer.slh.authenticator import generate_identity
+    import base64,socket
+    path=Path(folder);path.mkdir(parents=True,exist_ok=False)
+    key,pub=generate_identity();encoded=base64.b64encode(pub.encode()).decode()
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+    with reference(port,encoded):rows=auth_json_domain(port,key)
+    r={'status':'PASS','observed':rows};atomic_json(path/'report.json',r);return r
+
+
 def run(root,folder,*,source_only=False,timeout=600,new_laws_only=False):
     root=Path(root).resolve();folder=Path(folder).resolve();folder.mkdir(parents=True,exist_ok=False)
     report={'schema':'py2bend.law-seh.v1','status':'INCOMPLETE','production_promotion':False,'law_sufficiency':'NOT_ESTABLISHED','whole_service_proof':'NOT_ESTABLISHED','obligations':OBLIGATIONS,'stages':{},'blockers':[],'new_laws_only':new_laws_only}
@@ -129,17 +141,7 @@ def run(root,folder,*,source_only=False,timeout=600,new_laws_only=False):
     stage('current_seh',lambda:current.run(root,folder/'current_seh',args),'SEH_CURRENT_SOURCE_ONLY_PREPARED' if source_only else 'SEH_CURRENT_SCOPED_LAWS_VERIFIED')
     stage('adversarial',lambda:adversarial.run(root,folder/'adversarial',source_only,timeout),'SOURCE_ONLY_PREPARED' if source_only else 'LEAN_ADVERSARIAL_LAWS_SCOPED_OK')
     if not source_only:
-        def python_wire():
-            from .seh_bound_probe import reference,auth_json_domain
-            from main_computer.slh.authenticator import generate_identity
-            import base64,socket
-            path=folder/'python_wire';path.mkdir()
-            key,pub=generate_identity();encoded=base64.b64encode(pub.encode()).decode()
-            with socket.socket() as sock:
-                sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-            with reference(port,encoded):rows=auth_json_domain(port,key)
-            r={'status':'PASS','observed':rows};atomic_json(path/'report.json',r);return r
-        stage('python_wire',python_wire,'PASS')
+        stage('python_wire',lambda:python_wire(folder/'python_wire'),'PASS')
         stage('native',lambda:native.run(root,folder/'native',timeout=timeout),'B01_B02_SCOPED_NATIVE_PASS')
     drift=[rel for rel,digest in before.items() if not (root/rel).is_file() or effects.sha((root/rel).read_bytes())!=digest]
     report['source_integrity']='PASS' if not drift else 'FAIL'
