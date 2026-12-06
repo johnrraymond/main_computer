@@ -1,0 +1,9 @@
+# Scoped toolchain and existing SEH/Stable Hub reference-test dependencies.
+pytest==9.0.2
+psutil==7.2.2
+cryptography==46.0.4
+websockets==16.0
+eth-account==0.13.7
+foundationdb==7.4.6
+PyYAML==6.0.3
+jsonschema==4.26.0

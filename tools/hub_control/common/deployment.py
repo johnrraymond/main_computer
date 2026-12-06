@@ -73,7 +73,9 @@ def _powershell_single_quote(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def _render_git_commit_push_command(changes: list[dict[str, str]]) -> str:
+def _render_git_commit_push_command(
+    changes: list[dict[str, str]], *, commit_message: str = "Update Hub deployment source"
+) -> str:
     paths: list[str] = []
     seen: set[str] = set()
     for item in changes:
@@ -89,7 +91,7 @@ def _render_git_commit_push_command(changes: list[dict[str, str]]) -> str:
     rendered_paths = " ".join(_powershell_single_quote(path) for path in paths)
     return (
         f"git add -- {rendered_paths}; "
-        f"if ($LASTEXITCODE -eq 0) {{ git commit --only -m 'Update Hub deployment source' -- {rendered_paths} }}; "
+        f"if ($LASTEXITCODE -eq 0) {{ git commit --only -m {_powershell_single_quote(commit_message)} -- {rendered_paths} }}; "
         "if ($LASTEXITCODE -eq 0) { git push origin HEAD }"
     )
 
