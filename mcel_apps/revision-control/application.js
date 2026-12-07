@@ -2,21 +2,36 @@
 const mcel=require("@mcel/app");
 module.exports=mcel.defineApp({id:"revision-control",title:"Revision Control"},dsl=>{
  const t=dsl.field.text();const row=dsl.field.record({id:t,title:t,detail:t,status:t});const rows=dsl.field.list(row,{key:"id"});
- const contextShape=dsl.field.record({repository:t,branch:t,revision:t,authority:t,status:t});
+ const UNIT=Object.freeze({"preserve-selected":"changes-preview","preserve-precise":"changes-preview","shelf-selected":"changes-preview","archive-selected":"changes-preview","restore-file":"history-content","reverse-revision":"history-content","checkpoint":"history-content","create-branch":"branches","rename-branch":"branches","switch-branch":"branches","retire-branch":"branches","integrate-revision":"integrate","integrate-branch":"integrate","materialize-file":"integrate","materialize-absence":"integrate","preserve-changeset":"change-sets","create-shelf":"shelves","restore-shelf-file":"shelves","retire-shelf":"shelves","apply-patch":"patches","apply-portable":"patches","apply-exported":"patches","create-archive":"archives","remove-archived":"archives","restore-archived":"archives","fetch-remote":"remote","publish-origin":"remote-publish","publish-local-gitea":"remote-publish","publish-all":"remote-publish","edit-ignore":"exclusions","stop-tracking":"exclusions","recover-revision":"recovery","publish-revision":"remote-advanced","publish-tag":"remote-advanced","provision-remote":"remote-advanced","create-release":"remote-advanced"});
+ const SCOPES=["none","operations","changes-preview","history-content","branches","integrate","change-sets","shelves","patches","archives","remote","remote-publish","exclusions","recovery","remote-advanced"],PHASES=["none","queued","running","verifying","succeeded","partial","failed","cancelled","recovery","unknown"];
+ const contextShape=dsl.field.record({repository:t,branch:t,revision:t,lock:t.oneOf(["unknown","locked","unlocked","archived"]),authority:t,status:t});
  const binaryShape=dsl.field.record({autoUpdate:dsl.field.boolean(),manual:dsl.field.boolean(),publisherAvailable:dsl.field.boolean(),remote:t,active:t,status:t,installed:t});
- const reviewShape=dsl.field.record({status:t,objective:t,scope:t,effects:t,evidence:t,approval:t});
+ const reviewShape=dsl.field.record({status:t.oneOf(["NO PLAN","REVIEWED","SUBMITTED"]),scope:t.oneOf(SCOPES),effect:t,objective:t,revision:t,targets:t,origin:t,gitea:t,changes:t,expires:t,operation:t,scopeRaw:t,evidenceRaw:t,approval:t});
+ const progressShape=dsl.field.record({phase:t.oneOf(PHASES),scope:t.oneOf(SCOPES),operation:t,objective:t,origin:t,gitea:t,revision:t,outcome:t,observation:t,evidenceRaw:t});
+ const emptyReview={status:"NO PLAN",scope:"none",effect:"",objective:"",revision:"",targets:"",origin:"",gitea:"",changes:"",expires:"",operation:"",scopeRaw:"",evidenceRaw:"",approval:""};
+ const emptyProgress={phase:"none",scope:"none",operation:"",objective:"",origin:"",gitea:"",revision:"",outcome:"",observation:"",evidenceRaw:""};
  const views=["overview","changes","history","branches","integrate","change-sets","shelves","patches","archives","remote","groups","operations","repositories","exclusions","recovery","binaries"];const view=dsl.state.rendererLocal("view",t.oneOf(views),{initial:"overview"});
- const definitions={"projects":"rows","context":"context","review":"review","result":"text","overview-history":"rows","overview-operations":"rows","overview-copy":"constant","changes":"rows","basket":"rows","diff":"text","history":"rows","revision-detail":"text","comparison":"text","file-comparison":"text","historical-content":"text","branches":"rows","integration-copy":"constant","changesets":"rows","shelves":"rows","patch-result":"text","archives":"rows","binding":"text","remote-status":"text","gitea-health":"text","remote-inventory":"text","publication-policy":"text","groups":"rows","group-detail":"text","members":"rows","scheduler":"text","group-history":"rows","group-content":"text","group-jobs":"rows","operations":"rows","operation-detail":"text","identity":"text","exclusion-info":"text","ignore-info":"text","recovery":"rows","binary-state":"binary","binary-history":"rows"};const state={},shape={},allStates=[view],intents=[];
- for(const [id,kind] of Object.entries(definitions)){const type=kind==="binary"?binaryShape:kind==="rows"?rows:kind==="review"?reviewShape:kind==="context"?contextShape:t;shape[id]=type;
- state[id]=kind==="constant"?dsl.state.rendererLocal(id,t,{initial:id==="overview-copy"?"Select an enrolled repository. Local saves, preservation and remote publication are separate. Production writes require explicit exact-project authorization.":"Integration creates a verified commit without replacing working files. Materialize selected historical bytes separately. Conflicting paths are refused."}):dsl.state.derived(id,type);allStates.push(state[id]);}
+ const definitions={"configured-remotes":"text","origin-preflight-result":"text","gitea-preflight-result":"text","projects":"rows","context":"context","review":"review","result":"text","operation-progress":"progress","overview-history":"rows","overview-operations":"rows","overview-copy":"constant","changes":"rows","basket":"rows","diff":"text","history":"rows","revision-detail":"text","comparison":"text","file-comparison":"text","historical-content":"text","branches":"rows","integration-copy":"constant","changesets":"rows","shelves":"rows","patch-result":"text","archives":"rows","binding":"text","remote-status":"text","gitea-health":"text","remote-inventory":"text","groups":"rows","group-detail":"text","members":"rows","scheduler":"text","group-history":"rows","group-content":"text","group-jobs":"rows","operations":"rows","operation-detail":"text","identity":"text","exclusion-info":"text","ignore-info":"text","recovery":"rows","binary-state":"binary","binary-history":"rows"};const state={},shape={},allStates=[view],intents=[];
+ for(const [id,kind] of Object.entries(definitions)){const type=kind==="binary"?binaryShape:kind==="rows"?rows:kind==="progress"?progressShape:kind==="review"?reviewShape:kind==="context"?contextShape:t;shape[id]=type;
+ state[id]=kind==="constant"?dsl.state.rendererLocal(id,t,{initial:id==="overview-copy"?"Select an enrolled repository. Local saves, preservation and remote publication are separate. Production writes require explicit exact-project authorization.":"Integration creates a verified commit without replacing working files. Materialize selected historical bytes separately. Conflicting paths are refused."}):dsl.state.derived(id,type,kind==="review"?{initial:emptyReview}:kind==="progress"?{initial:emptyProgress}:{});allStates.push(state[id]);}
  const selections={"project":"projects","file":"changes","revision":"history","branch":"branches","changeset":"changesets","shelf":"shelves","archive":"archives","group":"groups","member":"members","group-revision":"group-history","job":"group-jobs","operation":"operations","lost":"recovery"};const choose={};for(const [id,source] of Object.entries(selections)){state[id]=dsl.state.rendererLocal(id,t,{initial:""});allStates.push(state[id]);choose[id]=dsl.intent.selectFromCollection("choose-"+id,state[source],state[id]);intents.push(choose[id]);}
  const nav=dsl.intent.selectView("switch-view",view);intents.push(nav);
  const reader=dsl.capability.external("revision-observer",{risk:"external-read",description:"Bounded revision registry, history, evidence and immutable planning"});
  const writer=dsl.capability.external("revision-executor",{risk:"consequential",description:"Explicitly confirmed revision-service effects; server authority remains decisive"});
  const byId={};function schema(fields){return Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,Array.isArray(v)?t.oneOf(v):v==="boolean"?dsl.field.boolean():t]));}
- for(const o of [{"id":"load-projects","target":"projects","inputs":{},"args":{},"risk":"external-read"},{"id":"more-projects","target":"projects","inputs":{},"args":{},"risk":"external-read"},{"id":"read-context","target":"context","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"approve-plan","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"discard-plan","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"overview-history","target":"overview-history","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"overview-operations","target":"overview-operations","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"load-changes","target":"changes","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"more-changes","target":"changes","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"toggle-file","target":"basket","inputs":{},"args":{"project":"project","file":"file"},"risk":"external-read"},{"id":"clear-basket","target":"basket","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"preview-diff","target":"diff","inputs":{},"args":{"project":"project","file":"file"},"risk":"external-read"},{"id":"preserve-selected","target":"review","inputs":{"message":"text","source":["worktree","index"]},"args":{"project":"project"},"risk":"external-read"},{"id":"preserve-precise","target":"review","inputs":{"message":"text","choices":"text"},"args":{"project":"project","file":"file"},"risk":"external-read"},{"id":"shelf-selected","target":"review","inputs":{"name":"text","message":"text","source":["worktree","index"]},"args":{"project":"project"},"risk":"external-read"},{"id":"archive-selected","target":"review","inputs":{"name":"text","message":"text","source":["worktree","index"]},"args":{"project":"project"},"risk":"external-read"},{"id":"load-history","target":"history","inputs":{"path":"text","search":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"more-history","target":"history","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"inspect-revision","target":"revision-detail","inputs":{},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"compare-revisions","target":"comparison","inputs":{"before":"text","after":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"compare-file","target":"file-comparison","inputs":{"before":"text","after":"text","path":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"read-content","target":"historical-content","inputs":{"path":"text","offset":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"restore-file","target":"review","inputs":{"path":"text","historical_path":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"reverse-revision","target":"review","inputs":{"paths":"text","message":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"checkpoint","target":"review","inputs":{"name":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"load-branches","target":"branches","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-branch","target":"review","inputs":{"name":"text","revision":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"rename-branch","target":"review","inputs":{"new_name":"text"},"args":{"project":"project","branch":"branch"},"risk":"external-read"},{"id":"switch-branch","target":"review","inputs":{},"args":{"project":"project","branch":"branch"},"risk":"external-read"},{"id":"retire-branch","target":"review","inputs":{},"args":{"project":"project","branch":"branch"},"risk":"external-read"},{"id":"integrate-revision","target":"review","inputs":{"revision":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"integrate-branch","target":"review","inputs":{"revision":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"materialize-file","target":"review","inputs":{"revision":"text","path":"text","expected_sha256":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"materialize-absence","target":"review","inputs":{"revision":"text","path":"text","expected_sha256":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"load-changesets","target":"changesets","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-changeset","target":"result","inputs":{"name":"text","paths":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"update-changeset","target":"result","inputs":{"name":"text","paths":"text"},"args":{"project":"project","changeset":"changeset"},"risk":"consequential"},{"id":"close-changeset","target":"result","inputs":{},"args":{"project":"project","changeset":"changeset"},"risk":"consequential"},{"id":"preserve-changeset","target":"review","inputs":{"source":["worktree","index"],"message":"text"},"args":{"project":"project","changeset":"changeset"},"risk":"external-read"},{"id":"load-shelves","target":"shelves","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-shelf","target":"review","inputs":{"name":"text","paths":"text","source":["worktree","index"],"message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"restore-shelf-file","target":"review","inputs":{"path":"text"},"args":{"project":"project","shelf":"shelf"},"risk":"external-read"},{"id":"retire-shelf","target":"review","inputs":{},"args":{"project":"project","shelf":"shelf"},"risk":"external-read"},{"id":"export-patch","target":"patch-result","inputs":{"before":"text","after":"text","paths":"text","format":["git","portable"]},"args":{"project":"project"},"risk":"external-read"},{"id":"apply-patch","target":"review","inputs":{"data":"text","paths":"text","reverse":["false","true"],"message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"apply-portable","target":"review","inputs":{"patch":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"apply-exported","target":"review","inputs":{"message":"text","reverse":["false","true"]},"args":{"project":"project"},"risk":"external-read"},{"id":"load-archives","target":"archives","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-archive","target":"review","inputs":{"name":"text","paths":"text","source":["worktree","index"],"message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"remove-archived","target":"review","inputs":{"path":"text","expected_sha256":"text"},"args":{"project":"project","archive":"archive"},"risk":"external-read"},{"id":"restore-archived","target":"review","inputs":{"path":"text"},"args":{"project":"project","archive":"archive"},"risk":"external-read"},{"id":"load-binding","target":"binding","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"bind-target","target":"result","inputs":{"target":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"remote-status","target":"remote-status","inputs":{"branch":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"fetch-remote","target":"review","inputs":{"branch":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"publish-revision","target":"review","inputs":{"branch":"text","revision":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"publish-tag","target":"review","inputs":{"tag":"text","revision":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"provision-remote","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-release","target":"review","inputs":{"tag":"text","revision":"text","title":"text","draft":["true","false"]},"args":{"project":"project"},"risk":"external-read"},{"id":"gitea-health","target":"gitea-health","inputs":{},"args":{},"risk":"external-read"},{"id":"remote-inventory","target":"remote-inventory","inputs":{"kind":["branches","tags","releases","push_mirrors","branch_protections","hooks"],"page":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"load-policy","target":"publication-policy","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"set-policy","target":"result","inputs":{"blocked_names":"text","deny_patterns":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"load-groups","target":"groups","inputs":{},"args":{},"risk":"external-read"},{"id":"group-detail","target":"group-detail","inputs":{},"args":{"group":"group"},"risk":"external-read"},{"id":"load-members","target":"members","inputs":{},"args":{"group":"group"},"risk":"external-read"},{"id":"create-group","target":"result","inputs":{"name":"text","kind":["document","spreadsheet"],"source":"text","path":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"add-member","target":"result","inputs":{"kind":["document","spreadsheet"],"source":"text","path":"text"},"args":{"group":"group"},"risk":"consequential"},{"id":"rename-group","target":"result","inputs":{"name":"text"},"args":{"group":"group"},"risk":"consequential"},{"id":"group-policy","target":"result","inputs":{"commit":["manual","on_save","debounced","interval"],"quiet_seconds":"text","max_delay_seconds":"text","publication":["manual","after_commit"],"branch":"text"},"args":{"group":"group"},"risk":"consequential"},{"id":"pause-group","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"resume-group","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"group-checkpoint","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"archive-group","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"group-scheduler","target":"scheduler","inputs":{},"args":{},"risk":"external-read"},{"id":"group-history","target":"group-history","inputs":{},"args":{"group":"group","member":"member"},"risk":"external-read"},{"id":"group-content","target":"group-content","inputs":{"offset":"text"},"args":{"group":"group","member":"member","revision":"group-revision"},"risk":"external-read"},{"id":"group-jobs","target":"group-jobs","inputs":{},"args":{"group":"group"},"risk":"external-read"},{"id":"retry-job","target":"result","inputs":{},"args":{"group":"group","job":"job"},"risk":"consequential"},{"id":"finish-local-job","target":"result","inputs":{},"args":{"group":"group","job":"job"},"risk":"consequential"},{"id":"load-operations","target":"operations","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"more-operations","target":"operations","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"inspect-operation","target":"operation-detail","inputs":{},"args":{"project":"project","operation":"operation"},"risk":"external-read"},{"id":"cancel-operation","target":"result","inputs":{},"args":{"project":"project","operation":"operation"},"risk":"consequential"},{"id":"reconcile-operation","target":"result","inputs":{},"args":{"project":"project","operation":"operation"},"risk":"consequential"},{"id":"register-project","target":"result","inputs":{"path":"text","name":"text"},"args":{},"risk":"consequential"},{"id":"initialize-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"lock-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"unlock-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"archive-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"restore-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"read-identity","target":"identity","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"set-identity","target":"result","inputs":{"field":["user.name","user.email"],"value":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"inspect-exclusions","target":"exclusion-info","inputs":{"paths":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"read-ignore","target":"ignore-info","inputs":{"path":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"edit-ignore","target":"review","inputs":{"path":"text","lines":"text","newline":["lf","crlf"],"terminal_newline":["true","false"]},"args":{"project":"project"},"risk":"external-read"},{"id":"stop-tracking","target":"review","inputs":{"paths":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"load-recovery","target":"recovery","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"recover-revision","target":"review","inputs":{"name":"text"},"args":{"project":"project","lost":"lost"},"risk":"external-read"},{"id":"binary-status","target":"binary-state","inputs":{},"args":{},"risk":"external-read"},{"id":"binary-auto-update","target":"binary-state","inputs":{"autoUpdate":"boolean"},"args":{},"risk":"consequential"},{"id":"binary-pull-latest","target":"binary-state","inputs":{},"args":{},"risk":"consequential"},{"id":"binary-history","target":"binary-history","inputs":{},"args":{},"risk":"external-read"},{"id":"binary-select","target":"binary-state","inputs":{"revision":"text"},"args":{},"risk":"consequential"},{"id":"binary-publish","target":"binary-state","inputs":{},"args":{},"risk":"consequential"}]){const cap=o.risk==="consequential"?writer:reader;const inputs=schema(o.inputs),args=Object.fromEntries(Object.entries(o.args).map(([k,v])=>[k,state[v]]));
+ for(const o of [{"id":"load-projects","target":"projects","inputs":{},"args":{},"risk":"external-read"},{"id":"more-projects","target":"projects","inputs":{},"args":{},"risk":"external-read"},{"id":"read-context","target":"context","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"refresh-operation-result","target":"operation-progress","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"approve-plan","target":"review","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"observe-review","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"discard-plan","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"overview-history","target":"overview-history","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"overview-operations","target":"overview-operations","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"load-changes","target":"changes","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"more-changes","target":"changes","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"toggle-file","target":"basket","inputs":{},"args":{"project":"project","file":"file"},"risk":"external-read"},{"id":"clear-basket","target":"basket","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"preview-diff","target":"diff","inputs":{},"args":{"project":"project","file":"file"},"risk":"external-read"},{"id":"preserve-selected","target":"review","inputs":{"message":"text","source":["worktree","index"]},"args":{"project":"project"},"risk":"external-read"},{"id":"preserve-precise","target":"review","inputs":{"message":"text","choices":"text"},"args":{"project":"project","file":"file"},"risk":"external-read"},{"id":"shelf-selected","target":"review","inputs":{"name":"text","message":"text","source":["worktree","index"]},"args":{"project":"project"},"risk":"external-read"},{"id":"archive-selected","target":"review","inputs":{"name":"text","message":"text","source":["worktree","index"]},"args":{"project":"project"},"risk":"external-read"},{"id":"load-history","target":"history","inputs":{"path":"text","search":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"more-history","target":"history","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"inspect-revision","target":"revision-detail","inputs":{},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"compare-revisions","target":"comparison","inputs":{"before":"text","after":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"compare-file","target":"file-comparison","inputs":{"before":"text","after":"text","path":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"read-content","target":"historical-content","inputs":{"path":"text","offset":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"restore-file","target":"review","inputs":{"path":"text","historical_path":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"reverse-revision","target":"review","inputs":{"paths":"text","message":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"checkpoint","target":"review","inputs":{"name":"text"},"args":{"project":"project","revision":"revision"},"risk":"external-read"},{"id":"load-branches","target":"branches","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-branch","target":"review","inputs":{"name":"text","revision":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"rename-branch","target":"review","inputs":{"new_name":"text"},"args":{"project":"project","branch":"branch"},"risk":"external-read"},{"id":"switch-branch","target":"review","inputs":{},"args":{"project":"project","branch":"branch"},"risk":"external-read"},{"id":"retire-branch","target":"review","inputs":{},"args":{"project":"project","branch":"branch"},"risk":"external-read"},{"id":"integrate-revision","target":"review","inputs":{"revision":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"integrate-branch","target":"review","inputs":{"revision":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"materialize-file","target":"review","inputs":{"revision":"text","path":"text","expected_sha256":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"materialize-absence","target":"review","inputs":{"revision":"text","path":"text","expected_sha256":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"load-changesets","target":"changesets","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-changeset","target":"result","inputs":{"name":"text","paths":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"update-changeset","target":"result","inputs":{"name":"text","paths":"text"},"args":{"project":"project","changeset":"changeset"},"risk":"consequential"},{"id":"close-changeset","target":"result","inputs":{},"args":{"project":"project","changeset":"changeset"},"risk":"consequential"},{"id":"preserve-changeset","target":"review","inputs":{"source":["worktree","index"],"message":"text"},"args":{"project":"project","changeset":"changeset"},"risk":"external-read"},{"id":"load-shelves","target":"shelves","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-shelf","target":"review","inputs":{"name":"text","paths":"text","source":["worktree","index"],"message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"restore-shelf-file","target":"review","inputs":{"path":"text"},"args":{"project":"project","shelf":"shelf"},"risk":"external-read"},{"id":"retire-shelf","target":"review","inputs":{},"args":{"project":"project","shelf":"shelf"},"risk":"external-read"},{"id":"export-patch","target":"patch-result","inputs":{"before":"text","after":"text","paths":"text","format":["git","portable"]},"args":{"project":"project"},"risk":"external-read"},{"id":"apply-patch","target":"review","inputs":{"data":"text","paths":"text","reverse":["false","true"],"message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"apply-portable","target":"review","inputs":{"patch":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"apply-exported","target":"review","inputs":{"message":"text","reverse":["false","true"]},"args":{"project":"project"},"risk":"external-read"},{"id":"load-archives","target":"archives","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-archive","target":"review","inputs":{"name":"text","paths":"text","source":["worktree","index"],"message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"remove-archived","target":"review","inputs":{"path":"text","expected_sha256":"text"},"args":{"project":"project","archive":"archive"},"risk":"external-read"},{"id":"restore-archived","target":"review","inputs":{"path":"text"},"args":{"project":"project","archive":"archive"},"risk":"external-read"},{"id":"load-binding","target":"binding","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"bind-target","target":"result","inputs":{"target":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"remote-status","target":"remote-status","inputs":{"branch":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"fetch-remote","target":"review","inputs":{"branch":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"discover-remotes","target":"configured-remotes","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"origin-preflight","target":"origin-preflight-result","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"publish-all","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"publish-origin","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"gitea-preflight","target":"gitea-preflight-result","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"publish-local-gitea","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"publish-revision","target":"review","inputs":{"branch":"text","revision":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"publish-tag","target":"review","inputs":{"tag":"text","revision":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"provision-remote","target":"review","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"create-release","target":"review","inputs":{"tag":"text","revision":"text","title":"text","draft":["true","false"]},"args":{"project":"project"},"risk":"external-read"},{"id":"gitea-health","target":"gitea-health","inputs":{},"args":{},"risk":"external-read"},{"id":"remote-inventory","target":"remote-inventory","inputs":{"kind":["branches","tags","releases","push_mirrors","branch_protections","hooks"],"page":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"load-groups","target":"groups","inputs":{},"args":{},"risk":"external-read"},{"id":"group-detail","target":"group-detail","inputs":{},"args":{"group":"group"},"risk":"external-read"},{"id":"load-members","target":"members","inputs":{},"args":{"group":"group"},"risk":"external-read"},{"id":"create-group","target":"result","inputs":{"name":"text","kind":["document","spreadsheet"],"source":"text","path":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"add-member","target":"result","inputs":{"kind":["document","spreadsheet"],"source":"text","path":"text"},"args":{"group":"group"},"risk":"consequential"},{"id":"rename-group","target":"result","inputs":{"name":"text"},"args":{"group":"group"},"risk":"consequential"},{"id":"group-policy","target":"result","inputs":{"commit":["manual","on_save","debounced","interval"],"quiet_seconds":"text","max_delay_seconds":"text","publication":["manual","after_commit"],"branch":"text"},"args":{"group":"group"},"risk":"consequential"},{"id":"pause-group","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"resume-group","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"group-checkpoint","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"archive-group","target":"result","inputs":{},"args":{"group":"group"},"risk":"consequential"},{"id":"group-scheduler","target":"scheduler","inputs":{},"args":{},"risk":"external-read"},{"id":"group-history","target":"group-history","inputs":{},"args":{"group":"group","member":"member"},"risk":"external-read"},{"id":"group-content","target":"group-content","inputs":{"offset":"text"},"args":{"group":"group","member":"member","revision":"group-revision"},"risk":"external-read"},{"id":"group-jobs","target":"group-jobs","inputs":{},"args":{"group":"group"},"risk":"external-read"},{"id":"retry-job","target":"result","inputs":{},"args":{"group":"group","job":"job"},"risk":"consequential"},{"id":"finish-local-job","target":"result","inputs":{},"args":{"group":"group","job":"job"},"risk":"consequential"},{"id":"load-operations","target":"operations","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"more-operations","target":"operations","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"inspect-operation","target":"operation-detail","inputs":{},"args":{"project":"project","operation":"operation"},"risk":"external-read"},{"id":"cancel-operation","target":"result","inputs":{},"args":{"project":"project","operation":"operation"},"risk":"consequential"},{"id":"reconcile-operation","target":"result","inputs":{},"args":{"project":"project","operation":"operation"},"risk":"consequential"},{"id":"register-project","target":"result","inputs":{"path":"text","name":"text"},"args":{},"risk":"consequential"},{"id":"initialize-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"lock-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"unlock-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"archive-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"restore-project","target":"result","inputs":{},"args":{"project":"project"},"risk":"consequential"},{"id":"read-identity","target":"identity","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"set-identity","target":"result","inputs":{"field":["user.name","user.email"],"value":"text"},"args":{"project":"project"},"risk":"consequential"},{"id":"inspect-exclusions","target":"exclusion-info","inputs":{"paths":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"read-ignore","target":"ignore-info","inputs":{"path":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"edit-ignore","target":"review","inputs":{"path":"text","lines":"text","newline":["lf","crlf"],"terminal_newline":["true","false"]},"args":{"project":"project"},"risk":"external-read"},{"id":"stop-tracking","target":"review","inputs":{"paths":"text","message":"text"},"args":{"project":"project"},"risk":"external-read"},{"id":"load-recovery","target":"recovery","inputs":{},"args":{"project":"project"},"risk":"external-read"},{"id":"recover-revision","target":"review","inputs":{"name":"text"},"args":{"project":"project","lost":"lost"},"risk":"external-read"},{"id":"binary-status","target":"binary-state","inputs":{},"args":{},"risk":"external-read"},{"id":"binary-auto-update","target":"binary-state","inputs":{"autoUpdate":"boolean"},"args":{},"risk":"consequential"},{"id":"binary-pull-latest","target":"binary-state","inputs":{},"args":{},"risk":"consequential"},{"id":"binary-history","target":"binary-history","inputs":{},"args":{},"risk":"external-read"},{"id":"binary-select","target":"binary-state","inputs":{"revision":"text"},"args":{},"risk":"consequential"},{"id":"binary-publish","target":"binary-state","inputs":{},"args":{},"risk":"consequential"}]){const cap=o.risk==="consequential"?writer:reader;const inputs=schema(o.inputs),args=Object.fromEntries(Object.entries(o.args).map(([k,v])=>[k,state[v]]));
  cap.operation(o.id,o.id.replace(/-([a-z])/g,(_,c)=>c.toUpperCase()),{inputs:{...inputs,...Object.fromEntries(Object.keys(args).map(k=>[k,t]))},result:shape[o.target],risk:o.risk});
  byId[o.id]=dsl.intent.capabilityRequest(o.id,cap,{operation:o.id,inputs,arguments:args,resultTo:state[o.target],...(o.risk==="consequential"?{confirmationRequired:true}:{})});intents.push(byId[o.id]);}
+ const cond=(state,path,equals)=>({state,path,equals});
+ const all=(...conditions)=>({all:conditions}),any=(...conditions)=>({any:conditions});
+ const P=state["operation-progress"],R=state.review;
+ const locked=cond(state.context,"lock","locked"),unlocked=cond(state.context,"lock","unlocked");
+ const active=any(...["queued","running","verifying"].map(p=>cond(P,"phase",p)));
+ const idle=any(...PHASES.filter(p=>!["queued","running","verifying"].includes(p)).map(p=>cond(P,"phase",p)));
+ const approveLabels={"push-both":"Approve and push to both destinations","push-origin":"Approve and push to GitHub","push-gitea":"Approve and push to Gitea","commit-selected":"Approve and commit selected files"};
+ const approveDefault="Approve and execute exact plan";
+ const awaiting=u=>all(cond(R,"scope",u),cond(R,"status","REVIEWED"));
+ const progressHere=u=>all(cond(P,"scope",u),cond(R,"status","NO PLAN"));
  const bindings={binaries:[
  dsl.surface.form("binary-auto-update",{label:"Auto Update",fields:{autoUpdate:dsl.field.boolean()},defaults:{autoUpdate:true},resetControl:false,submitLabel:"Apply Auto Update",intent:byId["binary-auto-update"],acceptResult:{autoUpdate:{state:state["binary-state"],field:"autoUpdate",pick:"autoUpdate",whenIntent:byId["binary-status"]}}}),
  dsl.surface.action("binary-pull-latest",{intent:byId["binary-pull-latest"],label:"Pull Latest"}),
@@ -27,10 +42,9 @@ module.exports=mcel.defineApp({id:"revision-control",title:"Revision Control"},d
  dsl.surface.form("binary-select",{label:"Select or roll back revision",fields:{revision:t},defaults:{revision:""},resetControl:false,submitLabel:"Select verified revision",intent:byId["binary-select"],enabledWhen:{state:state["binary-state"],path:"manual",equals:true}}),
  dsl.surface.action("binary-publish",{intent:byId["binary-publish"],label:"Publish staged official release",enabledWhen:{state:state["binary-state"],path:"publisherAvailable",equals:true}})
  ],context:[dsl.surface.action("load-projects",{intent:byId["load-projects"],label:"Refresh repositories"}),dsl.surface.action("more-projects",{intent:byId["more-projects"],label:"More repositories"}),dsl.surface.collection("repository-list",{state:state.projects,key:"id",fields:["title","status","detail"],select:choose.project,clearable:true,label:"Repository",rowLayout:{identity:["title"],description:"detail",metadata:["status"],selectOnRow:true}}),dsl.surface.action("select-view",{intent:nav})],
- "repository-context":[dsl.surface.text("repository-context",{value:state.context,label:"Selected repository · branch · revision · write authority"})],
- approval:[dsl.surface.text("review",{value:state.review,label:"Immutable plan · inspect scope and effects"}),dsl.surface.action("approve-plan",{intent:byId["approve-plan"],label:"Approve and execute exact plan",enabledWhen:{state:state.review,path:"status",equals:"REVIEWED"}}),dsl.surface.action("discard-plan",{intent:byId["discard-plan"],label:"Discard unapproved plan"})],
- activity:[dsl.surface.text("operation-result",{value:state.result,label:"Durable operation result"}),dsl.surface.receipt("activity")]};
- for(const [v,items] of Object.entries({
+ "repository-context":[dsl.surface.text("repository-context",{value:state.context,label:"Repository"}),dsl.surface.action("unlock-project",{intent:byId["unlock-project"],label:"Unlock repository",when:locked}),dsl.surface.action("lock-project",{intent:byId["lock-project"],label:"Lock repository",when:unlocked})],
+ activity:[dsl.surface.text("activity-progress",{value:P,label:"Operation in progress",when:active}),dsl.surface.text("operation-result",{value:state.result,label:"Last direct action"}),dsl.surface.receipt("activity")]};
+ const itemsByUnit={
   "overview": [
     {
       "kind": "action",
@@ -665,6 +679,45 @@ module.exports=mcel.defineApp({id:"revision-control",title:"Revision Control"},d
   "remote": [
     {
       "kind": "action",
+      "id": "discover-remotes",
+      "label": "Discover configured Git remotes",
+      "inputs": {},
+      "defaults": {}
+    },
+    {
+      "kind": "text",
+      "id": "configured-remotes-info",
+      "target": "configured-remotes",
+      "label": "Configured Git destinations"
+    },
+    {
+      "kind": "action",
+      "id": "origin-preflight",
+      "label": "Test GitHub origin access (no push)",
+      "inputs": {},
+      "defaults": {}
+    },
+    {
+      "kind": "text",
+      "id": "origin-preflight-info",
+      "target": "origin-preflight-result",
+      "label": "GitHub authentication preflight"
+    },
+    {
+      "kind": "action",
+      "id": "gitea-preflight",
+      "label": "Test configured local Gitea access (no push)",
+      "inputs": {},
+      "defaults": {}
+    },
+    {
+      "kind": "text",
+      "id": "gitea-preflight-info",
+      "target": "gitea-preflight-result",
+      "label": "Local Gitea authentication preflight"
+    },
+    {
+      "kind": "action",
       "id": "load-binding",
       "label": "Refresh remote binding",
       "inputs": {},
@@ -716,54 +769,25 @@ module.exports=mcel.defineApp({id:"revision-control",title:"Revision Control"},d
   ],
   "remote-publish": [
     {
-      "kind": "form",
-      "id": "publish-revision",
-      "label": "Review outgoing revisions and publication",
-      "inputs": {
-        "branch": "text",
-        "revision": "text"
-      },
-      "defaults": {
-        "branch": "main",
-        "revision": ""
-      }
-    },
-    {
-      "kind": "form",
-      "id": "publish-tag",
-      "label": "Review checkpoint publication",
-      "inputs": {
-        "tag": "text",
-        "revision": "text"
-      },
-      "defaults": {}
-    },
-    {
       "kind": "action",
-      "id": "provision-remote",
-      "label": "Review private Gitea provisioning",
+      "id": "publish-origin",
+      "label": "Review push to GitHub",
       "inputs": {},
       "defaults": {}
     },
     {
-      "kind": "form",
-      "id": "create-release",
-      "label": "Review Gitea release",
-      "inputs": {
-        "tag": "text",
-        "revision": "text",
-        "title": "text",
-        "draft": [
-          "true",
-          "false"
-        ]
-      },
-      "defaults": {
-        "tag": "",
-        "revision": "",
-        "title": "",
-        "draft": "true"
-      }
+      "kind": "action",
+      "id": "publish-local-gitea",
+      "label": "Review push to Gitea",
+      "inputs": {},
+      "defaults": {}
+    },
+    {
+      "kind": "action",
+      "id": "publish-all",
+      "label": "Review Push All",
+      "inputs": {},
+      "defaults": {}
     }
   ],
   "remote-host": [
@@ -805,34 +829,6 @@ module.exports=mcel.defineApp({id:"revision-control",title:"Revision Control"},d
       "id": "remote-inventory-result",
       "target": "remote-inventory",
       "label": "Remote inventory"
-    }
-  ],
-  "remote-policy": [
-    {
-      "kind": "action",
-      "id": "load-policy",
-      "label": "Read publication security policy",
-      "inputs": {},
-      "defaults": {}
-    },
-    {
-      "kind": "text",
-      "id": "publication-policy-result",
-      "target": "publication-policy",
-      "label": "Effective security policy"
-    },
-    {
-      "kind": "form",
-      "id": "set-policy",
-      "label": "Replace additional publication policy",
-      "inputs": {
-        "blocked_names": "text",
-        "deny_patterns": "text"
-      },
-      "defaults": {
-        "blocked_names": "",
-        "deny_patterns": "{}"
-      }
     }
   ],
   "groups": [
@@ -1130,20 +1126,6 @@ module.exports=mcel.defineApp({id:"revision-control",title:"Revision Control"},d
     },
     {
       "kind": "action",
-      "id": "lock-project",
-      "label": "Lock selected project",
-      "inputs": {},
-      "defaults": {}
-    },
-    {
-      "kind": "action",
-      "id": "unlock-project",
-      "label": "Unlock selected project",
-      "inputs": {},
-      "defaults": {}
-    },
-    {
-      "kind": "action",
       "id": "archive-project",
       "label": "Archive selected project",
       "inputs": {},
@@ -1277,11 +1259,75 @@ module.exports=mcel.defineApp({id:"revision-control",title:"Revision Control"},d
       },
       "defaults": {}
     }
+  ],
+  "remote-advanced": [
+    {
+      "kind": "form",
+      "id": "publish-revision",
+      "label": "Review push to bound Gitea target",
+      "inputs": {
+        "branch": "text",
+        "revision": "text"
+      },
+      "defaults": {
+        "branch": "main",
+        "revision": ""
+      }
+    },
+    {
+      "kind": "form",
+      "id": "publish-tag",
+      "label": "Review checkpoint publication",
+      "inputs": {
+        "tag": "text",
+        "revision": "text"
+      },
+      "defaults": {}
+    },
+    {
+      "kind": "action",
+      "id": "provision-remote",
+      "label": "Review private Gitea provisioning",
+      "inputs": {},
+      "defaults": {}
+    },
+    {
+      "kind": "form",
+      "id": "create-release",
+      "label": "Review Gitea release",
+      "inputs": {
+        "tag": "text",
+        "revision": "text",
+        "title": "text",
+        "draft": [
+          "true",
+          "false"
+        ]
+      },
+      "defaults": {
+        "tag": "",
+        "revision": "",
+        "title": "",
+        "draft": "true"
+      }
+    }
   ]
-}))bindings[v]=items.map(n=>{
+};
+ for(const [v,items] of Object.entries(itemsByUnit))bindings[v]=items.map(n=>{
  if(n.kind==="text")return dsl.surface.text(n.id,{value:state[n.target],label:n.label});
  if(n.kind==="collection")return dsl.surface.collection(n.id,{state:state[n.target],key:"id",fields:["title","status","detail"],...(n.select?{select:choose[n.select],clearable:true,rowLayout:{identity:["title"],description:"detail",metadata:["status"],selectOnRow:true}}:{}),label:n.label});
  if(n.kind==="form")return dsl.surface.form(n.id,{label:n.label,fields:schema(n.inputs),defaults:Object.fromEntries(Object.entries(n.inputs).map(([k,v])=>[k,n.defaults[k]??(Array.isArray(v)?v[0]:"")])),resetControl:false,submitLabel:n.label,intent:byId[n.id]});
- return dsl.surface.action(n.id,{intent:byId[n.id],label:n.label});});
+ return dsl.surface.action(n.id,{intent:byId[n.id],label:n.label,...(v==="remote-publish"?{when:all(unlocked,idle,any(cond(R,"status","NO PLAN"),cond(R,"status","REVIEWED")))}:{})});});
+ // Every existing plan producer must retain an accessible approval surface.
+ // Publication is the first fully redesigned unit; other forms keep their existing ordering.
+ for(const u of new Set(Object.values(UNIT))){
+   bindings[u]=[dsl.surface.action(u+"-unlock",{intent:byId["unlock-project"],label:"Unlock repository to continue",when:locked}),...bindings[u],
+    dsl.surface.text(u+"-review",{value:R,label:"Review operation",when:awaiting(u)}),
+    dsl.surface.action(u+"-approve",{intent:byId["approve-plan"],label:approveDefault,labelByState:{state:R,path:"effect",labels:approveLabels,fallback:approveDefault},when:all(awaiting(u),idle)}),
+    dsl.surface.action(u+"-discard",{intent:byId["discard-plan"],label:"Discard plan",when:awaiting(u)}),
+    dsl.surface.text(u+"-submission",{value:R,label:"Operation submitted",when:all(cond(R,"scope",u),cond(R,"status","SUBMITTED"))}),
+    dsl.surface.text(u+"-run",{value:P,label:"Execution and result",when:progressHere(u)})];
+ }
+ bindings["operations-detail"].push(dsl.surface.text("operations-progress",{value:P,label:"Latest operation",when:any(...PHASES.filter(p=>p!=="none").map(p=>cond(P,"phase",p)))}));
  const surface=dsl.surface.bindHtml("application",{bindings});return {states:allStates,capabilities:[reader,writer],intents,surfaces:[surface]};
 });

@@ -58,7 +58,7 @@ class Git:
     def __init__(self):
         self.executable = shutil.which('git')
 
-    def command(self, root, args, *, global_config=False, index_path=None, hooks_path=None):
+    def command(self, root, args, *, global_config=False, index_path=None, hooks_path=None, commit_identity=None):
         if not self.executable:
             fail('GIT_UNAVAILABLE', 'Git executable not available.', 503)
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
@@ -71,14 +71,17 @@ class Git:
         # remote helpers, diffs or filters from a user command.
         argv = [self.executable, '--no-optional-locks', '-c', 'core.fsmonitor=false',
                 '-c', 'core.untrackedCache=false', '-C', str(root), *args]
+        if commit_identity is not None:
+            for role in ('AUTHOR','COMMITTER'):
+                env['GIT_'+role+'_NAME']=commit_identity['name']; env['GIT_'+role+'_EMAIL']=commit_identity['email']
         if index_path is not None:
             env['GIT_INDEX_FILE'] = str(index_path)
         if hooks_path is not None:
             argv[1:1] = ['-c', 'core.hooksPath=' + str(hooks_path), '-c', 'commit.gpgSign=false']
         return argv, env
 
-    def run(self, root, *args, allow=(0,), global_config=False, index_path=None, stdin_data=None, hooks_path=None, output_limit=None):
-        argv, env = self.command(root,args,global_config=global_config,index_path=index_path,hooks_path=hooks_path)
+    def run(self, root, *args, allow=(0,), global_config=False, index_path=None, stdin_data=None, hooks_path=None, output_limit=None, commit_identity=None):
+        argv, env = self.command(root,args,global_config=global_config,index_path=index_path,hooks_path=hooks_path,commit_identity=commit_identity)
         with (tempfile.TemporaryFile() if stdin_data is not None else nullcontext()) as input_file:
             if stdin_data is not None:
                 input_file.write(stdin_data)
@@ -317,7 +320,7 @@ class Git:
 
 
 class RevisionService:
-    def __init__(self, state_root, roots, *, write_roots=(), main_root=None, production_paths=()):
+    def __init__(self, state_root, roots, *, write_roots=(), main_root=None, production_paths=(), checkout_root=None):
         self.state_root = Path(state_root).resolve()
         self.roots = tuple(Path(p).resolve() for p in roots)
         self.write_roots = tuple(Path(p).resolve() for p in write_roots)
@@ -325,15 +328,17 @@ class RevisionService:
             fail('INVALID_SERVER_SCOPE', 'Invalid server-configured revision roots.', 503)
         self.git = Git()
         self.main_root = Path(main_root).resolve() if main_root is not None else None
+        # The running installation is not necessarily the user source checkout.
+        self.checkout_root = Path(checkout_root).resolve() if checkout_root is not None else self.main_root
         self.production_paths = tuple(Path(p).resolve() for p in production_paths)
         if any(not within(p,self.roots) or within(p,(self.state_root,)) for p in self.production_paths):
             fail('INVALID_PRODUCTION_SCOPE','Production project outside authorized roots.',503)
 
     def ensure_main_project(self):
         """Enroll only the configured, proven checkout; never initialize Git or grant writes."""
-        if self.main_root is None:
+        if self.checkout_root is None:
             return {'state': 'skipped', 'reason': 'main_root_unconfigured'}
-        root = self.boundary(str(self.main_root))
+        root = self.boundary(str(self.checkout_root))
         key = os.path.normcase(str(root))
         with self.db() as db:
             existing = db.execute('SELECT * FROM projects WHERE path_key=?', (key,)).fetchone()
@@ -349,8 +354,8 @@ class RevisionService:
                 row, _ = self.record(db, existing['id'])
                 return {'state': 'existing', 'project': self.public(row)}
             pid = uuid.uuid4().hex
-            # Match the conservative incumbent migration default. A user must
-            # explicitly unlock and configure production write admission.
+            # Enrollment never unlocks an existing project or publishes work.
+            # The user explicitly unlocks the exact admitted source checkout.
             db.execute('INSERT INTO projects VALUES (?,?,?,?,?,?,?,?)',
                        (pid, str(root), key, 'Main Computer', 1, 1, 0, time.time()))
             return {'state': 'registered', 'project': self.public(self.record(db, pid)[0])}
@@ -395,7 +400,8 @@ class RevisionService:
 
     def public(self, row):
         result = {k: (bool(row[k]) if k in ('locked', 'archived') else row[k]) for k in ('id','path','name','version','locked','archived','created_at')}
-        result['is_main_computer'] = self.main_root is not None and Path(row['path']) == self.main_root
+        result['is_main_computer'] = self.checkout_root is not None and Path(row['path']) == self.checkout_root
+        result['write_scope_admitted'] = self.writable(Path(row['path']))
         return result
 
     def record(self, db, project_id):
@@ -421,9 +427,9 @@ class RevisionService:
             result = {'projects': visible, 'next_cursor': rows[limit-1]['id'] if len(rows)>limit else None}
             # Supply the main project separately on the first page, without
             # changing the existing ID cursor or dropping another repository.
-            if not after and self.main_root is not None:
+            if not after and self.checkout_root is not None:
                 main = db.execute('SELECT * FROM projects WHERE path_key=?',
-                                  (os.path.normcase(str(self.main_root)),)).fetchone()
+                                  (os.path.normcase(str(self.checkout_root)),)).fetchone()
                 if main:
                     try:
                         row, _ = self.record(db, main['id'])

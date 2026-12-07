@@ -198,7 +198,7 @@ class Advanced:
             out.append({'path':p,'ignored':ignored,'source':parts[0].decode('utf-8','replace') if matched else None,'pattern':pattern})
         return out
     def precise(self,pid,path):
-        root=self.read_root(pid);path=historical_path(path);self.a.check_repo(root)
+        root=self.read_root(pid);path=historical_path(path);self.a.check_repo(root,incumbent_hooks=True)
         state=self.s.git.state(root);base=tree_entry(self.s,root,state['head_oid'],path) if state['head_oid'] else None
         before=blob(self.s,root,base);after=file_bytes(safe_path(root,path),MAX_FILE)
         if before is None or after is None: fail('UNSUPPORTED_SELECTION','Precise selection currently requires an existing tracked text file.')
@@ -267,13 +267,15 @@ class Advanced:
             return e,{path:data},original,index,tree
         # Historical composition: use exact parent/target blobs and preserve
         # working files; never invoke merge drivers or checkout machinery.
-        state=self.a.check_repo(root);head=state['head_oid']
+        from . import incumbent_hook
+        state=self.a.check_repo(root,incumbent_hooks=True);head=state['head_oid']
+        hook_policy=incumbent_hook.discover(self.s,root,admit=True)
         if not head: fail('UNBORN_HEAD','Historical integration requires a parent revision.',409)
         gd=root/'.git';original=file_bytes(gd/'index',MAX_INDEX);config=signature(file_bytes(gd/'config',MAX_INDEX))
         objfmt=self.git(root,'rev-parse','--show-object-format').strip().decode()
         index=parse_entries(self.git(root,'ls-files','--stage','-z'));tree=self.tree(root,head)
-        identity=self.s.git.identity(root)['identity'];name,email=identity['user.name']['local'],identity['user.email']['local']
-        if not name or not email or '@' not in email or any(c in name+email for c in '\r\n<>') or any(c.isspace() for c in email): fail('IDENTITY_REQUIRED','Configure repository-local identity.',422)
+        from .origin_publication import commit_identity
+        name,email=commit_identity(self.s,root)
         changes={};extra={}
         if kind=='apply_revision_patch':
             patch=p['patch'];reverse=p.get('reverse',False)
@@ -334,7 +336,7 @@ class Advanced:
             if total>MAX_TOTAL: fail('CONTENT_TOO_LARGE','Composition exceeds selected content budget.',422)
             selected.append({'path':path,'base':list(base) if base else None,'index':list(staged) if staged else None,'target':list(entry) if entry else None,'content_sha256':signature(data),'preserved_worktree_sha256':signature(current)})
         if self.s.git.state(root)!=state or signature(file_bytes(gd/'index',MAX_INDEX))!=signature(original) or signature(file_bytes(gd/'config',MAX_INDEX))!=config: fail('STALE_PLAN','Repository changed during observation.',412)
-        return {'state':state,'index_sha256':signature(original),'config_sha256':config,'object_format':objfmt,'identity':{'name':name,'email':email},'selected':selected,**extra},content,original,index,tree
+        return {'state':state,'index_sha256':signature(original),'config_sha256':config,'object_format':objfmt,'identity':{'name':name,'email':email},'selected':selected,'pre_commit_hook':hook_policy,**extra},content,original,index,tree
     def plan_composition(self,pid,version,kind,**params):
         root=self.write_root(pid,version);params['message']=clean_text(params['message'],'commit message',1024)
         e,*_=self.composition(root,kind,params)

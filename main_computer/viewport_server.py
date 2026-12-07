@@ -77,6 +77,8 @@ class ViewportServer(ThreadingHTTPServer):
         require_local_viewport_bind(server_address[0], container_internal=True)
         super().__init__(server_address, ViewportHandler)
         self.debug_root = Path.cwd().resolve()
+        # Explicitly enable exact user-source discovery for this real host.
+        self.revision_discover_user_checkout = True
         self.control_root = _control_root_path(self.debug_root)
         config = _load_saved_hub_runtime_config(config, self.debug_root)
         config = apply_dev_chain_runtime_config(config, self.debug_root)

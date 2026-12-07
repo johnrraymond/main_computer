@@ -1917,6 +1917,7 @@ _SEMANTIC_CANONICAL_APPLICATIONS = {
     "email": "email",
     "worker": "worker",
     "revision-control": "revision-control",
+    "web-studio": "web-studio",
 }
 from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
 
@@ -2162,6 +2163,9 @@ def dispatch_get(self) -> None:
         elif name == "onlyoffice":
             from main_computer.mcel_onlyoffice_application import render_onlyoffice_page
             page = render_onlyoffice_page()
+        elif name == "web-studio":
+            from main_computer.mcel_web_studio_application import render_web_studio_page
+            page = render_web_studio_page()
         elif name == "revision-control":
             from main_computer.mcel_revision_control_application import render_revision_control_page
             page = render_revision_control_page(initial_view=initial_view)
@@ -2311,6 +2315,10 @@ def dispatch_get(self) -> None:
         return
     if route_path == "/api/applications/deployment/controllers":
         self._handle_deployment_controllers()
+        return
+    if route_path in {"/api/applications/web-studio/projects", "/api/applications/web-studio/projects/open"}:
+        from main_computer.web_studio_project_routes import handle_web_studio_projects
+        handle_web_studio_projects(self, "GET")
         return
     if route_path == "/api/applications/websites/sites":
         self._handle_websites_sites()
@@ -2754,6 +2762,10 @@ def dispatch_post(self) -> None:
         return
     if route_path in {"/api/applications/website-builder/chat", "/api/applications/website-builder/chat/edit"}:
         self._handle_website_builder_chat_edit()
+        return
+    if route_path in {"/api/applications/web-studio/projects/create", "/api/applications/web-studio/projects/save", "/api/applications/web-studio/projects/archive", "/api/applications/web-studio/projects/preview", "/api/applications/web-studio/projects/preview/release"}:
+        from main_computer.web_studio_project_routes import handle_web_studio_projects
+        handle_web_studio_projects(self, "POST")
         return
     if route_path == "/api/applications/websites/site/create":
         self._handle_websites_site_create()

@@ -124,6 +124,13 @@ var McelAppSurfaceRegistry = (() => {
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Canonical paired notebook layout with shared execution runtime. Live provider, tool and streaming evidence remain separately required."
     },
+    "web-studio": {
+      appId: "web-studio", label: "Web Studio", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:web-studio.application", contractId: "web-studio.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "WS01 canonical foundation only; website-domain operational acceptance is pending."
+    },
     "revision-control": {
       appId: "revision-control", label: "Revision Control", state: "surface-aware",
       conformanceRequired: true, maturity: "runtime-baseline",

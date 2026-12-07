@@ -516,6 +516,11 @@ function Assert-RepoPayloadStagingIntegrity {
     )
 
     $criticalPayloadFiles = @(
+        @{ RelativePath = "scripts/windows/installer-recovery.ps1"; RequiredMarkers = @("installer-recovery.py", "venv_python") },
+        @{ RelativePath = "scripts/windows/installer-recovery.py"; RequiredMarkers = @("install_backup.main", "install_restore.main", "install_rollback.main") },
+        @{ RelativePath = "tools/install_backup.py"; RequiredMarkers = @("backup_create") },
+        @{ RelativePath = "tools/install_restore.py"; RequiredMarkers = @("restore_apply") },
+        @{ RelativePath = "tools/install_rollback.py"; RequiredMarkers = @("S.apply") },
         @{
             RelativePath = "scripts/main-computer-start-stop.ps1"
             RequiredMarkers = @(
@@ -1375,16 +1380,161 @@ Write-Host ""
 
 Write-LogBlock -LogPath $logPath -Title "command" -Text "$($powershellCommand.Source) $argumentLine"
 
-$process = Start-Process `
-    -FilePath $powershellCommand.Source `
-    -ArgumentList $argumentLine `
-    -Wait `
-    -PassThru `
-    -NoNewWindow `
-    -RedirectStandardOutput $stdoutPath `
-    -RedirectStandardError $stderrPath
+# RC04I1: keep the existing redirected logs and Start-Process -Wait contract.
+# Only project recognized progress records onto the installer details window.
+# Arbitrary command lines, paths, URLs, exception text and pip -vvv noise stay
+# in the existing diagnostic files, not in the UI.
+function Get-InstallerProgressLine {
+    param([AllowEmptyString()][string]$Line)
+    $lineText = $Line.Trim()
+    switch -Regex ($lineText) {
+        '^Verifying managed Python:' { return 'Verifying managed Python' }
+        '^Provisioning managed CPython' { return 'Provisioning managed Python' }
+        '^Downloading:' { return 'Downloading managed Python prerequisite' }
+        '^Using cached download:' { return 'Using cached prerequisite' }
+        '^Handing off to Python bootstrap driver:' { return 'Starting Python bootstrap' }
+        '^Starting Python-owned Main Computer golden path install\.' { return 'Preparing Main Computer installation' }
+        '^MC INSTALL STOP (debug|safe|unleashed) (BEGIN|PASS|ALREADY_STOPPED)(?:\s|$)' { return "Stopping selected installation: $($Matches[2])" }
+        '^MC UPGRADE journal=' { return 'Preparing upgrade recovery point' }
+        '^MC UPGRADE directory ACLs copied=(\d+/\d+)' { return "Preserving directory permissions: $($Matches[1])" }
+        '^MC UPGRADE state copied=(\d+/\d+)' { return "Preserving user files: $($Matches[1])" }
+        '^MC UPGRADE preserved user files=(\d+)' { return "Preserved user files: $($Matches[1])" }
+        '^MC UPGRADE (INSTALLED_AWAITING_VERIFICATION|PREPARED|COMMITTED|ABORTED|FAILED|FAILED_BEFORE_REPLACEMENT)(?:\s|$)' { return "Upgrade: $($Matches[1])" }
+        '^MC INSTALL MIGRATIONS BEGIN' { return 'Checking and migrating persistent data' }
+        '^MC INSTALL MIGRATIONS PASS stores=(\d+)' { return "Persistent data migrations: PASS ($($Matches[1]) stores)" }
+        '^MC INSTALL MIGRATIONS FAIL' { return 'Persistent data migration failed; see diagnostic log' }
+        '^MC USER FILE MIGRATE ' { return 'Migrating a user file (original retained)' }
+        '^MC USER FILE REACTIVATE ' { return 'Recovering preserved user work' }
+        '^Existing install root found\. Preserving' { return 'Archiving previous installation' }
+        '^Zip verified:' { return 'Installation archive verified' }
+        '^Building clean install export' { return 'Building installation export' }
+        '^Extracting install tree' { return 'Extracting installation files' }
+        '^Using existing virtual environment:' { return 'Using existing Python environment' }
+        '^Removing incomplete virtual environment:' { return 'Replacing incomplete Python environment' }
+        '^\S.* -m venv --without-pip(?:\s|$)' { return 'Creating Python environment' }
+        '^Seeding pip from wheel:' { return 'Installing pip from local wheel' }
+        '^Pip requirements log:' { return 'Installing Python requirements' }
+        '^Pip install log:' { return 'Installing Main Computer Python package' }
+        '^Collecting ([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?=\s|[<>=!~;\[]|$)' { return "Collecting $($Matches[1])" }
+        '^Installing collected packages:' { return 'Installing collected Python packages' }
+        '^Installing build dependencies(?:\s|:|$)' { return 'Installing Python build dependencies' }
+        '^Getting requirements to build editable(?:\s|:|$)' { return 'Resolving editable package build requirements' }
+        '^Preparing editable metadata(?:\s|:|$)' { return 'Preparing editable package metadata' }
+        '^Building editable for main-computer-test' { return 'Building Main Computer package' }
+        '^Successfully installed main-computer-test(?:-[A-Za-z0-9_.+-]+)?(?:\s|$)' { return 'Main Computer package installed' }
+        '^Successfully installed\s' { return 'Python package installation completed' }
+        '^Main Computer CLI:' { return 'Main Computer CLI created' }
+        '^Pip check log:' { return 'Checking Python dependencies' }
+        '^No broken requirements found\.$' { return 'Dependency check: PASS' }
+        '^main_computer import ok$' { return 'Main Computer import: PASS' }
+        '^Skipping Mathics optional dependency install' { return 'Skipping optional Mathics install' }
+        '^\S.* -m tools\.mcel_gateway_domains provision(?:\s|$)' { return 'Provisioning gateway domain' }
+        '^MC GATEWAY DOMAIN PROVISIONED (debug|safe|unleashed)$' { return "Gateway provisioned: $($Matches[1])" }
+        '^Python-owned golden path install complete\.$' { return 'Python bootstrap complete' }
+        '^App start skipped' { return 'Application startup deferred to launcher' }
+        '^ERROR:|^\[FAIL\]|^Traceback \(most recent call last\):' { return 'Bootstrap reported an error; see diagnostic log' }
+    }
+    return $null
+}
 
-$exitCode = [int]$process.ExitCode
+function Write-InstallerProgressLine {
+    param([AllowEmptyString()][string]$Line, $State)
+    $message = Get-InstallerProgressLine -Line $Line
+    if ($null -ne $message -and $message -ne $State.Last) {
+        $State.Last = $message
+        Write-Host "MC INSTALL $message"
+    }
+}
+
+function Read-InstallerProgressFile {
+    param($Tail, $State, [switch]$Final)
+    if ($null -eq $Tail.Reader) {
+        if (-not (Test-Path -LiteralPath $Tail.Path -PathType Leaf)) { return }
+        $stream = [IO.File]::Open($Tail.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+            ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { $Tail.Reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true) }
+        catch { $stream.Dispose(); throw }
+    }
+    # Read only new characters. Buffer unfinished records between polls so a
+    # split write cannot expose an unrecognized suffix or replay a whole file.
+    $buffer = New-Object char[] 4096
+    $limit = if ($Final) { [int]::MaxValue } else { 16 }
+    for ($i = 0; $i -lt $limit; $i++) {
+        $count = $Tail.Reader.Read($buffer, 0, $buffer.Length)
+        if ($count -eq 0) { break }
+        $text = $Tail.Pending + [string]::new($buffer, 0, $count)
+        $lines = @($text -split "`n")
+        for ($j = 0; $j -lt ($lines.Count - 1); $j++) {
+            if (-not $Tail.Discard) { Write-InstallerProgressLine -Line $lines[$j] -State $State }
+            $Tail.Discard = $false
+        }
+        $Tail.Pending = $lines[$lines.Count - 1]
+        if ($Tail.Pending.Length -gt 16384) { $Tail.Pending = ''; $Tail.Discard = $true }
+    }
+    if ($Final -and -not $Tail.Discard -and $Tail.Pending.Length -gt 0) {
+        Write-InstallerProgressLine -Line $Tail.Pending -State $State
+        $Tail.Pending = ''
+    }
+}
+
+function Invoke-BootstrapWithLiveOutput {
+    param([string]$Executable, [string]$Arguments, [string]$StdoutPath, [string]$StderrPath,
+        [int]$HeartbeatSeconds = 10)
+    $worker = [PowerShell]::Create()
+    $tails = @(
+        [pscustomobject]@{Path=$StdoutPath; Reader=$null; Pending=''; Discard=$false; Disabled=$false},
+        [pscustomobject]@{Path=$StderrPath; Reader=$null; Pending=''; Discard=$false; Disabled=$false}
+    )
+    $state = [pscustomobject]@{Last='Launching Python bootstrap'}
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $lastHeartbeat = 0.0
+    Write-Host "MC INSTALL $($state.Last)"
+    try {
+        # The runspace only performs the original synchronous launch. In
+        # particular -Wait is retained (Windows process-tree wait), while the
+        # calling runspace can stream logs and heartbeats into nsExec.
+        $launch = {
+            param($Exe, $ArgLine, $OutPath, $ErrPath)
+            $ErrorActionPreference = 'Stop'
+            $process = Start-Process -FilePath $Exe -ArgumentList $ArgLine -Wait -PassThru -NoNewWindow `
+                -RedirectStandardOutput $OutPath -RedirectStandardError $ErrPath
+            [int]$process.ExitCode
+        }
+        [void]$worker.AddScript($launch.ToString()).AddArgument($Executable).AddArgument($Arguments).AddArgument($StdoutPath).AddArgument($StderrPath)
+        $async = $worker.BeginInvoke()
+        do {
+            foreach ($tail in $tails) {
+                if ($tail.Disabled) { continue }
+                try { Read-InstallerProgressFile -Tail $tail -State $state }
+                catch {
+                    $tail.Disabled = $true
+                    Write-Host 'MC INSTALL Live log display unavailable for one stream; original diagnostic log retained.'
+                }
+            }
+            $elapsed = $clock.Elapsed.TotalSeconds
+            if (($elapsed - $lastHeartbeat) -ge $HeartbeatSeconds) {
+                Write-Host ('MC INSTALL RUNNING elapsed={0}s last={1}' -f [int]$elapsed, $state.Last)
+                $lastHeartbeat = $elapsed
+            }
+            if (-not $async.IsCompleted) { Start-Sleep -Milliseconds 200 }
+        } while (-not $async.IsCompleted)
+        $result = @($worker.EndInvoke($async))
+        foreach ($tail in $tails) {
+            if ($tail.Disabled) { continue }
+            try { Read-InstallerProgressFile -Tail $tail -State $state -Final }
+            catch { Write-Host 'MC INSTALL Final live log display unavailable; original diagnostic log retained.' }
+        }
+        if ($worker.HadErrors -or $result.Count -ne 1) { throw 'Could not obtain bootstrap child exit code.' }
+        return [int]$result[0]
+    }
+    finally {
+        foreach ($tail in $tails) { if ($null -ne $tail.Reader) { $tail.Reader.Dispose() } }
+        $worker.Dispose()
+    }
+}
+
+$exitCode = Invoke-BootstrapWithLiveOutput -Executable $powershellCommand.Source -Arguments $argumentLine `
+    -StdoutPath $stdoutPath -StderrPath $stderrPath
 
 $stdoutText = ""
 $stderrText = ""
@@ -1439,14 +1589,7 @@ Write-LogBlock -LogPath $logPath -Title "stdout" -Text $stdoutText
 Write-LogBlock -LogPath $logPath -Title "stderr" -Text $stderrText
 Write-LogBlock -LogPath $logPath -Title "exit" -Text "Exit code: $exitCode"
 
-if (-not [string]::IsNullOrWhiteSpace($stdoutText)) {
-    Write-Host $stdoutText
-}
-if (-not [string]::IsNullOrWhiteSpace($stderrText)) {
-    Write-Host ""
-    Write-Host "[stderr]"
-    Write-Host $stderrText
-}
+# Raw stdout/stderr are retained in the logs above, not replayed to NSIS.
 
 if ($exitCode -ne 0) {
     Write-Host ""
@@ -1514,6 +1657,17 @@ Var UpgradeRadio
 Var FreshRadio
 Var CancelRadio
 Var UpgradeDialog
+Var RecoveryAction
+Var RevertRadio
+Var BackupRadio
+Var RestoreRadio
+Var PortableRadio
+Var RecoveryDialog
+Var RecoveryPath
+Var RecoveryPathText
+Var RecoveryBrowse
+Var PackageRoot
+Var ExistingSlotAtSelection
 Var ModeDialog
 Var ModeRadioUnleashed
 Var ModeRadioDebug
@@ -1532,6 +1686,7 @@ Var ContainerRuntimeName
 
 Page custom ModePage ModePageLeave
 Page custom ExistingInstallPage ExistingInstallPageLeave
+Page custom RecoveryPathPage RecoveryPathPageLeave
 Page custom ContainerRuntimePage ContainerRuntimePageLeave
 Page instfiles
 
@@ -1545,6 +1700,8 @@ Function .onInit
   StrCpy $ContainerRuntimeName ""
   StrCpy $VerifyDebugRun "0"
   StrCpy $InstallAction "new"
+  StrCpy $RecoveryAction ""
+  StrCpy $RecoveryPath ""
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/VERIFYDEBUG" $1
@@ -1643,32 +1800,72 @@ FunctionEnd
 
 Function ExistingInstallPage
   StrCpy $InstallAction "new"
+  StrCpy $RecoveryAction ""
+  StrCpy $RecoveryPath ""
+  StrCpy $ExistingSlotAtSelection "0"
   IfFileExists "$ResolvedInstallRoot\*.*" existing_install 0
-  Abort
-  existing_install:
+  ${If} $VerifyDebugRun == "1"
+    Abort
+  ${EndIf}
   nsDialogs::Create 1018
   Pop $UpgradeDialog
   ${If} $UpgradeDialog == error
     SetErrorLevel 2
     Quit
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 24u "Main Computer - $ShortcutModeName is already installed. Setup will stop this installation after you confirm."
+  ${NSD_CreateLabel} 0 0 100% 20u "Install Main Computer - $ShortcutModeName in an empty slot."
   Pop $0
-  ${NSD_CreateRadioButton} 0 30u 100% 12u "Upgrade existing installation (recommended)"
+  ${NSD_CreateRadioButton} 0 26u 100% 12u "Install Main Computer"
   Pop $UpgradeRadio
   ${NSD_Check} $UpgradeRadio
-  ${NSD_CreateLabel} 12u 44u 88% 24u "Replace software and retain user state and identity. Ambiguous legacy program-folder edits are kept in the recovery archive."
+  ${NSD_CreateRadioButton} 0 48u 100% 12u "Install and restore portable user data"
+  Pop $PortableRadio
+  ${NSD_CreateLabel} 12u 64u 88% 36u "Install first, then preview and restore documents and workbooks from a backup. Accounts, credentials and transaction authorities are not transferred."
   Pop $0
-  ${NSD_CreateRadioButton} 0 74u 100% 12u "Fresh software installation"
+  nsDialogs::Show
+  Return
+  existing_install:
+  StrCpy $ExistingSlotAtSelection "1"
+  nsDialogs::Create 1018
+  Pop $UpgradeDialog
+  ${If} $UpgradeDialog == error
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 20u "Choose an operation. Setup will stop this installation after you confirm."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 24u 100% 12u "Upgrade existing installation (recommended)"
+  Pop $UpgradeRadio
+  ${NSD_Check} $UpgradeRadio
+  ${NSD_CreateRadioButton} 0 40u 100% 12u "Revert to previous version (preserve newer work)"
+  Pop $RevertRadio
+  ${NSD_CreateRadioButton} 0 56u 100% 12u "Back up user data (no software replacement)"
+  Pop $BackupRadio
+  ${NSD_CreateRadioButton} 0 72u 100% 12u "Restore user data (same installation)"
+  Pop $RestoreRadio
+  ${NSD_CreateRadioButton} 0 88u 100% 12u "Restore portable user data (clean target only)"
+  Pop $PortableRadio
+  ${NSD_CreateRadioButton} 0 104u 100% 12u "Fresh software installation (archive current tree)"
   Pop $FreshRadio
-  ${NSD_CreateLabel} 12u 88u 88% 24u "Archive the existing local tree and install a fresh copy. External accounts and shared data are not erased."
-  Pop $0
-  ${NSD_CreateRadioButton} 0 118u 100% 12u "Cancel installation"
+  ${NSD_CreateRadioButton} 0 120u 100% 12u "Cancel installation"
   Pop $CancelRadio
+  ${If} $VerifyDebugRun == "1"
+    EnableWindow $RevertRadio 0
+    EnableWindow $BackupRadio 0
+    EnableWindow $RestoreRadio 0
+    EnableWindow $PortableRadio 0
+  ${EndIf}
   nsDialogs::Show
 FunctionEnd
 
 Function ExistingInstallPageLeave
+  StrCmp $ExistingSlotAtSelection "1" existing_selection
+  ${NSD_GetState} $PortableRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "portable"
+  ${EndIf}
+  Return
+  existing_selection:
   ${NSD_GetState} $CancelRadio $0
   ${If} $0 == ${BST_CHECKED}
     SetErrorLevel 2
@@ -1677,12 +1874,88 @@ Function ExistingInstallPageLeave
   ${NSD_GetState} $FreshRadio $0
   ${If} $0 == ${BST_CHECKED}
     StrCpy $InstallAction "fresh"
+    Return
+  ${EndIf}
+  StrCpy $InstallAction "upgrade"
+  ${If} $VerifyDebugRun == "1"
+    Return
+  ${EndIf}
+  ${NSD_GetState} $RevertRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "revert"
+  ${EndIf}
+  ${NSD_GetState} $BackupRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "backup"
+  ${EndIf}
+  ${NSD_GetState} $RestoreRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "restore"
+  ${EndIf}
+  ${NSD_GetState} $PortableRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "portable"
+  ${EndIf}
+  ${If} $RecoveryAction != ""
+    StrCpy $InstallAction "maintenance"
+  ${EndIf}
+FunctionEnd
+
+Function RecoveryPathPage
+  ${If} $RecoveryAction == ""
+  ${OrIf} $RecoveryAction == "revert"
+    Abort
+  ${EndIf}
+  nsDialogs::Create 1018
+  Pop $RecoveryDialog
+  ${If} $RecoveryDialog == error
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${If} $RecoveryAction == "backup"
+    ${NSD_CreateLabel} 0 0 100% 32u "Choose a backup destination outside Main Computer storage. Setup creates a verified backup directory. Use a separate disk for disk-failure recovery."
   ${Else}
-    StrCpy $InstallAction "upgrade"
+    ${NSD_CreateLabel} 0 0 100% 32u "Choose the existing backup directory containing manifest.json. Setup will preview the selected data before asking permission to restore."
+  ${EndIf}
+  Pop $0
+  ${NSD_CreateText} 0 40u 100% 14u "$RecoveryPath"
+  Pop $RecoveryPathText
+  SendMessage $RecoveryPathText 0x00CF 1 0
+  ${NSD_CreateButton} 0 60u 50% 16u "Browse for folder..."
+  Pop $RecoveryBrowse
+  ${NSD_OnClick} $RecoveryBrowse BrowseRecoveryFolder
+  ${NSD_CreateLabel} 0 84u 100% 36u "Backups contain registered install-local data only. Shared identity, external repositories, Docker volumes and remote financial state are excluded. The selected installation may stop and restart."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function BrowseRecoveryFolder
+  Pop $0
+  nsDialogs::SelectFolderDialog "Select backup folder" "$RecoveryPath"
+  Pop $0
+  ${If} $0 != "error"
+    StrCpy $RecoveryPath $0
+    ${NSD_SetText} $RecoveryPathText $RecoveryPath
+  ${EndIf}
+FunctionEnd
+
+Function RecoveryPathPageLeave
+  ${If} $RecoveryPath == ""
+    MessageBox MB_ICONEXCLAMATION "Select a backup folder before continuing."
+    Abort
+  ${EndIf}
+  ${If} $RecoveryAction != "backup"
+    IfFileExists "$RecoveryPath\manifest.json" backup_found 0
+    MessageBox MB_ICONEXCLAMATION "Select the backup directory containing manifest.json."
+    Abort
+    backup_found:
   ${EndIf}
 FunctionEnd
 
 Function ContainerRuntimePage
+  ${If} $InstallAction == "maintenance"
+    Abort
+  ${EndIf}
   nsDialogs::Create 1018
   Pop $ContainerRuntimeDialog
 
@@ -1760,31 +2033,44 @@ Section "Install Main Computer package files" SecInstall
     Abort "Verification requires Debug mode."
   ${EndIf}
   SetShellVarContext current
-  SetOutPath "$INSTDIR"
+  InitPluginsDir
+  StrCpy $PackageRoot "$INSTDIR"
+  ${If} $InstallAction == "maintenance"
+    StrCpy $PackageRoot "$PLUGINSDIR\recovery"
+  ${EndIf}
+  SetOutPath "$PackageRoot"
 
-  DetailPrint "Installing Main Computer package files to $INSTDIR"
+  DetailPrint "Preparing Main Computer package files at $PackageRoot"
   DetailPrint "Selected mode: $ShortcutModeName"
   DetailPrint "Container runtime selection: $ContainerRuntimeName"
   DetailPrint "Resolved install root: $ResolvedInstallRoot"
 
-  RMDir /r "$INSTDIR\payload\main_computer_test"
-  Delete "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1"
-  Delete "$INSTDIR\installer-package.json"
+  ${If} $InstallAction != "maintenance"
+    RMDir /r "$INSTDIR\payload\main_computer_test"
+    Delete "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1"
+    Delete "$INSTDIR\installer-package.json"
+  ${EndIf}
 
   File "${StageRoot}\Install-MainComputer-from-Package.nsis-experimental-v7.ps1"
   File "${StageRoot}\installer-package.json"
 
-  SetOutPath "$INSTDIR\payload"
+  SetOutPath "$PackageRoot\payload"
   File /r "${StageRoot}\payload\main_computer_test"
 
-  SetOutPath "$INSTDIR"
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  SetOutPath "$PackageRoot"
+  ${If} $InstallAction != "maintenance"
+    WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ${EndIf}
 SectionEnd
 
 Section "Run Main Computer Python installer" SecBootstrap
   SetShellVarContext current
-  SetOutPath "$INSTDIR"
+  SetOutPath "$PackageRoot"
   Call ResolveSelectedInstallRoot
+  ${If} $InstallAction == "maintenance"
+    Call RunSetupRecovery
+    Goto bootstrap_done
+  ${EndIf}
 
   DetailPrint "Checking host requirements and running the packaged Main Computer Python installer."
   DetailPrint "Mode: $ShortcutModeName"
@@ -1816,7 +2102,46 @@ Section "Run Main Computer Python installer" SecBootstrap
   DetailPrint "Creating shortcut: Main Computer - $ShortcutModeName"
   DetailPrint "Shortcut target: $ResolvedInstallRoot\start_v2.bat -OpenBrowser"
   Call CreateMainComputerModeShortcuts
+  ${If} $RecoveryAction == "portable"
+    Call RunSetupRecovery
+  ${EndIf}
+  bootstrap_done:
 SectionEnd
+
+Function RunSetupRecovery
+  ; The backup directory comes only from the native folder picker. Append
+  ; a dot component so a drive-root trailing slash cannot escape a quote.
+  ${If} $RecoveryAction == "revert"
+    StrCpy $RecoveryPath "$PLUGINSDIR"
+  ${EndIf}
+  Delete "$PLUGINSDIR\recovery-ticket.json"
+  DetailPrint "Previewing $RecoveryAction for $ShortcutModeName"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PackageRoot\payload\main_computer_test\scripts\windows\installer-recovery.ps1" -Mode "$InstallModeKey" -Action "$RecoveryAction" -Phase preview -RecoveryPath "$RecoveryPath\." -Ticket "$PLUGINSDIR\recovery-ticket.json"'
+  Pop $0
+  ${If} $0 != "0"
+    SetErrorLevel 1
+    Abort "Recovery preview failed. See the installer details and retained diagnostics."
+  ${EndIf}
+  ${If} $RecoveryAction == "backup"
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Create the verified backup at the selected destination? The selected installation may be stopped and restarted." IDYES approved
+  ${ElseIf} $RecoveryAction == "revert"
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Revert $ShortcutModeName to the preceding verified software? Incompatible newer work is retained separately. Review the preview in Details before confirming." IDYES approved
+  ${Else}
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Restore the selected user data into $ShortcutModeName? Current affected data will be retained separately. Review the preview in Details before confirming." IDYES approved
+  ${EndIf}
+  Delete "$PLUGINSDIR\recovery-ticket.json"
+  SetErrorLevel 2
+  Abort "Recovery cancelled before applying changes. Any completed fresh installation remains installed."
+  approved:
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PackageRoot\payload\main_computer_test\scripts\windows\installer-recovery.ps1" -Mode "$InstallModeKey" -Action "$RecoveryAction" -Phase apply -RecoveryPath "$RecoveryPath\." -Ticket "$PLUGINSDIR\recovery-ticket.json"'
+  Pop $0
+  Delete "$PLUGINSDIR\recovery-ticket.json"
+  ${If} $0 != "0"
+    SetErrorLevel 1
+    Abort "Recovery failed. See installer details and retained diagnostics; do not remove recovery archives."
+  ${EndIf}
+  DetailPrint "Selected recovery operation completed successfully."
+FunctionEnd
 
 Section "Uninstall"
   SetShellVarContext current

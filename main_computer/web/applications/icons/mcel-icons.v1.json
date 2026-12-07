@@ -2597,6 +2597,29 @@
           }
         }
       ]
+    },
+    {
+      "id": "application.web-studio",
+      "family": "application",
+      "label": "Web Studio",
+      "shapes": [
+        {
+          "tag": "rect",
+          "attrs": {
+            "x": "2",
+            "y": "3",
+            "width": "20",
+            "height": "18",
+            "rx": "2"
+          }
+        },
+        {
+          "tag": "path",
+          "attrs": {
+            "d": "M2 8h20M9 8v13M12 12h7M12 16h5"
+          }
+        }
+      ]
     }
   ]
 }

@@ -1,4 +1,4 @@
-"""Rollback software, never historical application data.
+"""Revert software, preserving current compatible data and deferred user work.
 
 Compatible retained RC04 packages only. Explicit owner-registered reverse
 migrations run on staged data; unknown data contracts fail closed.
@@ -20,6 +20,7 @@ import sqlite3
 from uuid import uuid4
 
 from . import data_recovery as R, upgrade as U, install_state_migrations as M, install_data_contract as C
+from . import user_file_lifecycle as F
 from .install_root import install_archive_root, managed_installs_root, safe_name
 from .python_runtime import tool_paths
 from main_computer.gateway_domains import domain, same_path
@@ -330,7 +331,9 @@ def plan(root, journal=None, *, active=False):
     return {'root':root, 'previous':previous, 'upgrade':upgrade, 'source_journal':journal,
             'current':current,'target':target, 'current_package':current_package,'target_package':target_package,
             'current_build':current_build,'target_build':target_build,
-            'current_contract':current_contract,'target_contract':target_contract}
+            'current_contract':current_contract,'target_contract':target_contract,
+            'current_user_contract':F.read_contract(root,current_package),
+            'target_user_contract':F.read_contract(previous,target_package)}
 
 
 def summary(p):
@@ -339,6 +342,7 @@ def summary(p):
             'current_venv':p['current']['venv_root'], 'target_venv':p['target']['venv_root'],
             'migration_compatibility':{'owner':C.OWNER, 'current_revision':C.verify_declaration(p['current_contract']),
                 'target_revision':C.verify_declaration(p['target_contract']), 'cold_store_validation_required':True},
+            'user_file_policy':'retain compatible; preserve incompatible in displaced tree; restore verified original if available',
             'external_state':'retained; never rewound', 'financial_replay':False, 'writes':False}
 
 
@@ -534,10 +538,14 @@ def undo(root,work,journal,record,metadata):
             if U.read_json(read_file(root,U.PENDING)).get('journal') != str(journal):
                 raise RuntimeError('ROLLBACK_STARTUP_MARKER_REQUIRED')
             check_payload(root,root,record['target_package'],record.get('target_state',record['state']),record['target'])
+            if 'target_deferred_sha256' in record and F.marker_hash(root)!=record['target_deferred_sha256']:
+                raise RuntimeError('ROLLBACK_DEFERRED_INDEX_CHANGED')
             if failed.exists(): raise RuntimeError('ROLLBACK_FAILED_TREE_EXISTS')
             root.rename(failed)
         prior.rename(root)
     check_payload(root,root,record['current_package'],record['state'],record['current'])
+    if 'source_deferred_sha256' in record and F.marker_hash(root)!=record['source_deferred_sha256']:
+        raise RuntimeError('ROLLBACK_ORIGINAL_DEFERRED_INDEX_CHANGED')
     metadata.publish(record,undo=True)
     save(journal,record,'ABORTED')
 
@@ -575,6 +583,8 @@ def apply(root, lifecycle, metadata, journal=None, *, checkpoint=lambda phase: N
             raise RuntimeError('ROLLBACK_PREFLIGHT_CHANGED')
         state = user_files(root,p['current_package'])
         scopes = validate_data(root,root,p['previous'],state,p['current_contract'])
+        source_deferred_hash = F.marker_hash(root)
+        F.pending(root,root)
         with step('check-staging-disk-space', root=work):
             needed = sum((p['previous']/rel).stat().st_size for rel in p['target_package']) + sum((root/rel).stat().st_size for rel in state)
             if shutil.disk_usage(work).free < needed:
@@ -595,6 +605,9 @@ def apply(root, lifecycle, metadata, journal=None, *, checkpoint=lambda phase: N
             dst=stage/rel; dst.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(read_file(p['previous'],rel),dst)
         target_state=stage_data(stage,root,scopes,state,p['current_contract'],p['target_contract'])
+        with step('select-compatible-user-files', root=stage):
+            target_state,deferred,target_deferred_hash=F.revert(root,p['previous'],stage,target_state,p['upgrade'],
+                p['current_user_contract'],p['target_user_contract'],record['id'])
         target_record=dict(p['target'],install_migration_receipt_sha256=U.sha(stage/M.RECEIPT))
         record['target']=target_record
         # Only the receipt binding changes from the verified historical record.
@@ -605,13 +618,18 @@ def apply(root, lifecycle, metadata, journal=None, *, checkpoint=lambda phase: N
         validate_data(stage,root,p['previous'],target_state,p['target_contract'])
         lifecycle.stopped()
         check_payload(root,root,p['current_package'],state,p['current'])
-        save(j,record,'COMMITTING',state=state,target_state=target_state,migration_scopes=scopes)
+        if F.marker_hash(root)!=source_deferred_hash or F.marker_hash(stage)!=target_deferred_hash:
+            raise RuntimeError('ROLLBACK_DEFERRED_INDEX_CHANGED')
+        save(j,record,'COMMITTING',state=state,target_state=target_state,migration_scopes=scopes,
+             deferred_user_files=deferred,source_deferred_sha256=source_deferred_hash,target_deferred_sha256=target_deferred_hash)
         with step('retain-displaced-software', root=root):
             root.rename(work/'displaced'); checkpoint('after-displace')
         with step('publish-rollback-tree', root=root):
             stage.rename(root); checkpoint('after-publish')
         metadata.publish(record); checkpoint('after-metadata')
         check_payload(root,root,p['target_package'],target_state,target_record)
+        if F.marker_hash(root)!=target_deferred_hash:
+            raise RuntimeError('ROLLBACK_DEFERRED_INDEX_CHANGED')
         save(j,record,'COMMITTED',startup_verified=None)
     except Exception as exc:
         if record['status']=='COMMITTING': undo(root,work,j,record,metadata)
@@ -619,8 +637,12 @@ def apply(root, lifecycle, metadata, journal=None, *, checkpoint=lambda phase: N
         # Never remove an unexpected marker from another operation.
         release(root,j,lock)
         if stopped and record['was_running']:
-            with step('restart-original-installation', root=root):
-                lifecycle.start()
+            try:
+                with step('restart-original-installation', root=root):
+                    lifecycle.start()
+            except Exception as restart_error:
+                save(j, record, 'ABORTED', error=str(exc), restart_error=str(restart_error))
+                raise RuntimeError(f'ROLLBACK_ABORT_RESTART_FAILED: original_error={exc}; restart_error={restart_error}; journal={j}') from exc
         raise
     # Once startup is possible, never automatically undo the selected tree.
     checkpoint('after-commit')
@@ -632,7 +654,7 @@ def apply(root, lifecycle, metadata, journal=None, *, checkpoint=lambda phase: N
         save(j,record,'COMMITTED',startup_verified=False,startup_error=str(exc)); raise
     save(j,record,'COMMITTED',startup_verified=True,finished_at=R.now())
     return {**summary(p),'writes':True,'journal':str(j),'displaced':str(work/'displaced'),
-            'state_files_preserved':len(state),'startup_verified':True}
+            'state_files_preserved':len(state),'deferred_user_files':deferred,'startup_verified':True}
 
 
 @stage('read-active-journal')
@@ -674,6 +696,8 @@ def recover(root,lifecycle,metadata,*,execute=False,pid_alive=U.installer_pid_al
         elif status=='COMMITTED' and (root/U.PENDING).exists():
             lifecycle.stopped()
             check_payload(root,root,record['target_package'],record.get('target_state',record['state']),record['target'])
+            if 'target_deferred_sha256' in record and F.marker_hash(root)!=record['target_deferred_sha256']:
+                raise RuntimeError('ROLLBACK_DEFERRED_INDEX_CHANGED')
             metadata.publish(record)
         elif status not in ('COMMITTED','ABORTED'):
             raise RuntimeError('ROLLBACK_UNKNOWN_JOURNAL_STATE')

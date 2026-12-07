@@ -23,18 +23,6 @@ NAME=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z')
 BRANCH=re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,127}\Z')
 OID=re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
 MAX_OUTPUT=2*1024*1024
-MAX_COMMITS=128
-MAX_OBJECTS=4000
-MAX_BLOB=16*1024*1024
-MAX_SCAN=64*1024*1024
-DEFAULT_PATTERNS={
-    'private_key':rb'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----',
-    'aws_access_key':rb'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b',
-    'github_token':rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,})\b',
-    'credential_assignment':rb'(?i)\b(?:api[_-]?key|access[_-]?token|password|secret[_-]?key)\s*[:=]\s*["\'][^"\'\r\n]{12,}["\']',
-}
-# An intentionally conservative baseline. Not a replacement for detect-secrets.
-BLOCKED_NAMES=('.env','local.secrets','id_rsa','id_ed25519','credentials.json')
 
 class RemoteError(Exception):
     def __init__(self,code,message,status=422):
@@ -61,7 +49,19 @@ def safe_root(root):
             count+=1; q=Path(folder)/n; st=q.lstat()
             if count>20000: refuse('METADATA_TOO_LARGE','Repository metadata exceeds inspection budget.')
             if q.is_symlink() or getattr(st,'st_file_attributes',0)&0x400 or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)): refuse('INDIRECT_METADATA','Indirect Git metadata refused.')
-    if any((gd/x).exists() for x in ('commondir','objects/info/alternates','shallow','worktrees')): refuse('UNSUPPORTED_REPOSITORY','Alternate, shallow or linked repositories are not supported.')
+    # A primary checkout may own linked worktrees. Their administrative
+    # directory is not an alternate object store or an indirect Git directory.
+    # Remote operations use the primary object store through a scratch bare
+    # repository and never follow the worktrees' gitdir pointer files.
+    # Keep the full metadata walk above, including worktrees, so symlinks,
+    # reparse points and the inspection budget remain governed.
+    for entry, reason in (
+        ('commondir', 'Separate common Git directory'),
+        ('objects/info/alternates', 'Alternate Git object store'),
+        ('shallow', 'Shallow Git history'),
+    ):
+        if (gd/entry).exists():
+            refuse('UNSUPPORTED_REPOSITORY', reason+' is not supported for remote operations.')
     return p
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -70,14 +70,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class Gitea:
     """Incumbent loopback account; never changes or mints credentials.
 
-    Only the independently admitted live-fixture workflow may reuse the
-    existing legacy default. Ordinary and production targets still require
-    explicit non-default credentials. Never try a second credential after a
+    Only independently admitted live fixtures and the exact configured
+    Main Computer loopback checkout may reuse the incumbent legacy default.
+    Other targets still require explicit non-default credentials. Never try a second credential after a
     refusal, and never expose a credential in evidence.
     """
-    def __init__(self,env=None,*,incumbent_fixture=False):
+    def __init__(self,env=None,*,incumbent_fixture=False,incumbent_checkout=False):
         self.env=os.environ if env is None else env
         self._incumbent_fixture=incumbent_fixture
+        self._incumbent_checkout=incumbent_checkout
         port=self.env.get('MAIN_COMPUTER_GITEA_HTTP_PORT','3000')
         if not port.isdigit() or not 1<=int(port)<=65535: refuse('INVALID_GITEA_CONFIG','Invalid existing Gitea port.',503)
         self.base='http://localhost:'+str(int(port))
@@ -92,7 +93,7 @@ class Gitea:
             return 'configured-token',token
         if password and password!=default:
             return 'configured-password',password
-        if self._incumbent_fixture:
+        if self._incumbent_fixture or self._incumbent_checkout:
             # Legacy provisioner uses this exact value for the incumbent local
             # account when no override is configured. Reuse, not reprovision.
             return 'incumbent-local-default',default
@@ -231,6 +232,11 @@ class GitRemote:
         if not self.executable: refuse('GIT_UNAVAILABLE','Git executable not available.',503)
         return [self.executable,'--no-optional-locks','-C',str(repo),*args]
     def run(self,repo,*args,target=None,objects=None,allow=(0,),limit=MAX_OUTPUT,timeout=15,stdin=None):
+        from main_computer.revision_publication_diagnostics import stage
+        command=args[0] if args and args[0] in {'rev-parse','init','check-ref-format','cat-file','ls-remote','merge-base','symbolic-ref','rev-list'} else 'other'
+        with stage('git.'+command):
+            return self._run(repo,*args,target=target,objects=objects,allow=allow,limit=limit,timeout=timeout,stdin=stdin)
+    def _run(self,repo,*args,target=None,objects=None,allow=(0,),limit=MAX_OUTPUT,timeout=15,stdin=None):
         # Spool output to disk, not unbounded memory. No credentials or raw
         # remote stdout/stderr enter public error or operation receipts.
         with tempfile.TemporaryFile() as out:
@@ -281,7 +287,7 @@ class GitRemote:
             elif self.run(repo,'merge-base','--is-ancestor',local,remote,allow=(0,1))[0]==0:status='behind'
             else:status='diverged'
             return {'local_oid':local,'remote_oid':remote,'ref':ref,'state':status,'target':target['alias']}
-    def publication(self,root,state,target,branch,revision,policy,*,tag=False):
+    def publication(self,root,state,target,branch,revision,policy,*,tag=False,allow_current=False):
         with self.scratch(root,state) as (repo,fmt):
             new=self.exact(repo,revision,fmt);ref=self.branch(repo,branch) if not tag else 'refs/tags/'+branch
             if tag:
@@ -290,60 +296,29 @@ class GitRemote:
                 if local[0] or local[1].strip().decode()!=new: refuse('TAG_NOT_PROVEN','Only an exact local lightweight checkpoint may be published.',409)
             old=self.remote_ref(repo,target,ref)
             if tag and old is not None: refuse('REMOTE_TAG_EXISTS','Never overwrite a published tag.',409)
-            if old==new: refuse('ALREADY_PUBLISHED','Remote already points to approved revision.',409)
+            if old==new:
+                if allow_current and not tag:
+                    return {'target':target,'ref':ref,'old_oid':old,'new_oid':new,'outgoing_commits':[],
+                            'publication_contract':'incumbent-security-v1','content_inspection':'not_performed_by_revision_control'}
+                refuse('ALREADY_PUBLISHED','Remote already points to approved revision.',409)
             if old is not None:
                 if len(old)!=len(new) or self.run(repo,'cat-file','-e',old,allow=(0,1,128))[0]: refuse('FETCH_REQUIRED','Remote revision is not present locally; fetch first.',409)
                 if self.run(repo,'merge-base','--is-ancestor',old,new,allow=(0,1))[0]: refuse('NON_FAST_FORWARD','Publication would rewrite or diverge from remote history.',409)
             args=[new]+(['^'+old] if old else [])
-            commits=self.run(repo,'rev-list','--max-count='+str(MAX_COMMITS+1),*args)[1].decode().splitlines()
-            if not commits or len(commits)>MAX_COMMITS: refuse('OUTGOING_LIMIT','Outgoing history exceeds bounded publication plan.',422)
-            result=self.scan(repo,commits,policy)
-            return {'target':target,'ref':ref,'old_oid':old,'new_oid':new,'outgoing_commits':commits,'security':result,'policy_digest':digest(policy)}
-    def scan(self,repo,commits,policy):
-        # Scan every complete tree of each outgoing commit; this is conservative
-        # about older content, including secrets added then removed. Dedupe
-        # blob reads but always inspect each path. No raw matches returned.
-        if not isinstance(policy,dict) or set(policy)!= {'version','blocked_names','deny_patterns'}: refuse('INVALID_SECURITY_POLICY','Invalid persisted publication policy.',503)
-        patterns=dict(DEFAULT_PATTERNS)
-        for n,pattern in policy['deny_patterns'].items():patterns[n]=pattern.encode()
-        blocked=set(BLOCKED_NAMES)|set(policy['blocked_names']);seen=set();size=0;findings=[];entries=0;deadline=time.monotonic()+25
-        for commit in commits:
-            commit_data=self.run(repo,'cat-file','commit',commit)[1]
-            for rule,pattern in patterns.items():
-                if (re.search(pattern,commit_data) if rule in DEFAULT_PATTERNS else pattern in commit_data): findings.append({'rule':rule,'commit':commit,'path':'<commit metadata>'})
-            for row in self.run(repo,'ls-tree','-r','-z',commit)[1].split(b'\0'):
-                if not row:continue
-                entries+=1
-                if entries>20000 or time.monotonic()>deadline:refuse('SECURITY_SCAN_LIMIT','Publication scan exceeds bounded time or tree-entry budget.')
-                meta,path=row.split(b'\t',1);mode,kind,blob=meta.split(b' ');blob=blob.decode();p=path.decode('utf-8','replace')
-                if mode not in (b'100644',b'100755') or kind!=b'blob': refuse('UNSUPPORTED_PUBLICATION_ENTRY','Publication includes a symlink or submodule; explicit governance required.')
-                basename=p.rsplit('/',1)[-1].casefold()
-                if any((re.search(pat,path) if key in DEFAULT_PATTERNS else pat in path) for key,pat in patterns.items()):
-                    findings.append({'rule':'credential_in_path','commit':commit,'path':'<redacted path '+hashlib.sha256(path).hexdigest()[:16]+'>'});p='<redacted path '+hashlib.sha256(path).hexdigest()[:16]+'>'
-                if p.startswith(('.gitea/workflows/','.github/workflows/')):findings.append({'rule':'unreviewed_remote_workflow','commit':commit,'path':p})
-                if basename in blocked or basename.endswith(('.pem','.key','.p12','.pfx')):findings.append({'rule':'blocked_path','commit':commit,'path':p})
-                if blob in seen:continue
-                seen.add(blob)
-                if len(seen)>MAX_OBJECTS:refuse('SECURITY_SCAN_LIMIT','Publication object count exceeds scanner budget.')
-                length=int(self.run(repo,'cat-file','-s',blob)[1]);size+=length
-                if length>MAX_BLOB or size>MAX_SCAN:refuse('SECURITY_SCAN_LIMIT','Publication content exceeds scanner budget.')
-                raw=self.run(repo,'cat-file','blob',blob,limit=MAX_BLOB)[1]
-                from main_computer.revision_office_security import inspect_saved_content, OfficeScanError
+            # Retain exact outgoing commit identities for existing approval and
+            # group-publication consumers; spool traversal without a count cap.
+            from main_computer.revision_publication_diagnostics import stage, count
+            with stage('git.outgoing_rev_list'), tempfile.TemporaryFile() as out:
                 try:
-                    expanded,office_findings=inspect_saved_content(path.decode('utf-8','replace'),raw,patterns,DEFAULT_PATTERNS)
-                except OfficeScanError:
-                    refuse('OFFICE_SECURITY_UNVERIFIED','Compressed or embedded publication content cannot be safely inspected.',409)
-                size+=expanded
-                if size>MAX_SCAN:refuse('SECURITY_SCAN_LIMIT','Expanded Office content exceeds publication scan budget.')
-                for finding in office_findings:
-                    findings.append({'rule':finding['rule'],'commit':commit,'path':p,'entry_id':finding['entry_id']})
-                for rule,pattern in patterns.items():
-                    # Custom policy patterns are literal byte sequences, not
-                    # untrusted executable regexes; builtin patterns only regex.
-                    match=re.search(pattern,raw) if rule in DEFAULT_PATTERNS else pattern in raw
-                    if match:findings.append({'rule':rule,'commit':commit,'path':p})
-                if len(findings)>=64:refuse('SECURITY_SCAN_BLOCKED','Publication blocked by security policy (finding limit).',409)
-        return {'status':'blocked' if findings else 'passed','findings':findings,'unique_blobs':len(seen),'bytes_scanned':size,'scanner':'bounded_builtin_and_literal_policy','full_production_security_certified':False}
+                    r=subprocess.run(self.argv(repo,('rev-list',*args)),env=self.env(),stdout=out,stderr=subprocess.DEVNULL,timeout=600,check=False)
+                except subprocess.TimeoutExpired:refuse('REMOTE_TIMEOUT','Outgoing history traversal timed out.',503)
+                except OSError:refuse('GIT_UNAVAILABLE','Git history traversal unavailable.',503)
+                if r.returncode:refuse('GIT_REMOTE_REFUSED','Outgoing history traversal failed.',409)
+                out.seek(0);commits=[oid(line.strip().decode('ascii')) for line in out]
+            if not commits:refuse('OUTGOING_HISTORY_UNVERIFIED','Expected outgoing history.',409)
+            count('outgoing_commits',len(commits))
+            return {'target':target,'ref':ref,'old_oid':old,'new_oid':new,'outgoing_commits':commits,
+                    'publication_contract':'incumbent-security-v1','content_inspection':'not_performed_by_revision_control'}
     def push_args(self,repo,e):
         # Lease pins exact destination state; independent ancestry verification
         # forbids an actual non-fast-forward. No force, matching or implicit tags.

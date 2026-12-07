@@ -56,19 +56,6 @@ def test_fetch_then_explicit_local_integration(setup,monkeypatch):
     op,_=execute(s,intent(s,pid,'integrate_revision',revision=incoming,message='Integrate fetched revision'));assert op['state']=='succeeded',op;assert git(a,'show','HEAD:old.txt')==b'remote update'
 
 
-def test_policy_refuses_outgoing_historical_secret(setup,monkeypatch):
-    s,a,r,pid=fixture(setup,monkeypatch);head=oid(a);assert execute(s,intent(s,pid,'publish_revision',branch='main',revision=head))[0]['state']=='succeeded'
-    (a/'old.txt').write_bytes(b'-----BEGIN PRIVATE KEY-----\nfixture');git(a,'add','old.txt');git(a,'commit','-m','fixture secret');(a/'old.txt').write_bytes(b'clean');git(a,'add','old.txt');git(a,'commit','-m','remove fixture')
-    p=intent(s,pid,'publish_revision',branch='main',revision=oid(a));assert p['evidence']['security']['status']=='blocked'
-    op,_=execute(s,p);assert op['state']=='failed' and op['code']=='SECURITY_SCAN_BLOCKED',op;assert oid(r,'refs/heads/main')==head
-
-
-def test_policy_change_invalidates_existing_plan(setup,monkeypatch):
-    s,a,r,pid=fixture(setup,monkeypatch);p=intent(s,pid,'publish_revision',branch='main',revision=oid(a));path=ROOT+'/repositories/'+pid+'/publication-policy'
-    result=dispatch(s,'POST',path,'',{'expected_version':1,'expected_policy_version':0,'blocked_names':['unused.txt'],'deny_patterns':{'fixture':'not-a-real-secret'}})[1]['policy'];assert result['version']==1 and 'not-a-real-secret' not in json.dumps(result)
-    op,_=execute(s,p);assert op['state']=='failed' and op['code']=='STALE_PLAN',op;assert not git(r,'for-each-ref')
-
-
 def test_remote_mutation_requires_explicit_disposable_target(setup,monkeypatch):
     s,a,r,pid=fixture(setup,monkeypatch);monkeypatch.delenv('MAIN_COMPUTER_REVISION_REMOTE_WRITE_TARGETS')
     with pytest.raises(RevisionError) as e:intent(s,pid,'publish_revision',branch='main',revision=oid(a))

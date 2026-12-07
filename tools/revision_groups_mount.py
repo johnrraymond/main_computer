@@ -42,24 +42,10 @@ def lifecycle(text):
     old='        server.server_close()';new='        stop_for_viewport(server)\n'+old
     return inside(text,node,old,new,'scheduler-stop')
 
-def security(text):
-    node=function(text,'scan','GitRemote');old="                raw=self.run(repo,'cat-file','blob',blob,limit=MAX_BLOB)[1]\n"
-    new=old+'''                from main_computer.revision_office_security import inspect_saved_content, OfficeScanError
-                try:
-                    expanded,office_findings=inspect_saved_content(path.decode('utf-8','replace'),raw,patterns,DEFAULT_PATTERNS)
-                except OfficeScanError:
-                    refuse('OFFICE_SECURITY_UNVERIFIED','Compressed or embedded publication content cannot be safely inspected.',409)
-                size+=expanded
-                if size>MAX_SCAN:refuse('SECURITY_SCAN_LIMIT','Expanded Office content exceeds publication scan budget.')
-                for finding in office_findings:
-                    findings.append({'rule':finding['rule'],'commit':commit,'path':p,'entry_id':finding['entry_id']})
-'''
-    return inside(text,node,old,new,'office-publication-security')
-
 def prepare(root):
     changes=[]
     if not (root/'main_computer/revision_service/selected.py').is_file() or not (root/'main_computer/revision_service/remote_ops.py').is_file():raise RuntimeError('MOUNT_REFUSED_MISSING_ACCEPTED_D_SOURCE')
-    for relative,fn in [('main_computer/revision_service/remote_routes.py',route),('main_computer/viewport_server.py',lifecycle),('main_computer/revision_remote.py',security)]:
+    for relative,fn in [('main_computer/revision_service/remote_routes.py',route),('main_computer/viewport_server.py',lifecycle)]:
         path=root/relative
         if not path.is_file():raise RuntimeError('MOUNT_REFUSED_MISSING_SOURCE:'+relative)
         original=path.read_bytes();text=original.decode('utf-8');newline='\r\n' if '\r\n' in text else '\n'

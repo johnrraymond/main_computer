@@ -199,6 +199,12 @@
       "order": 45
     },
     {
+      "path": "website-builder-wb01-mcel-migration.md",
+      "title": "Website Builder — WB01 MCEL Authority Audit and Migration Contract",
+      "kind": "markdown",
+      "order": 1906
+    },
+    {
       "path": "mcel-lab-blueprint-studio.md",
       "title": "MCEL Lab Blueprint Studio",
       "kind": "markdown",
@@ -803,6 +809,48 @@
       "title": "Secure External Hub — Real Relay Deployment and Acceptance",
       "kind": "markdown",
       "order": 1905
+    },
+    {
+      "path": "web-studio/README.md",
+      "title": "Web Studio — Product Specification and Charter",
+      "kind": "markdown",
+      "order": 1907
+    },
+    {
+      "path": "web-studio/requirements.md",
+      "title": "Web Studio — User and Application Requirements",
+      "kind": "markdown",
+      "order": 1908
+    },
+    {
+      "path": "web-studio/authority.md",
+      "title": "Web Studio — Application Authority and Coexistence",
+      "kind": "markdown",
+      "order": 1909
+    },
+    {
+      "path": "web-studio/acceptance.md",
+      "title": "Web Studio — Migration and Operational Acceptance",
+      "kind": "markdown",
+      "order": 1910
+    },
+    {
+      "path": "web-studio/ws02-project-management.md",
+      "title": "Web Studio — WS02 Project Management and Open Gates",
+      "kind": "markdown",
+      "order": 1911
+    },
+    {
+      "path": "web-studio/ws03-authoring.md",
+      "title": "Web Studio — WS03 Visual and Source Authoring",
+      "kind": "markdown",
+      "order": 1912
+    },
+    {
+      "path": "web-studio/ws04-preview.md",
+      "title": "Web Studio — WS04 Isolated Website Preview",
+      "kind": "markdown",
+      "order": 1913
     }
   ]
 }

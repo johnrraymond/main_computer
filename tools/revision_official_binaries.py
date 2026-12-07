@@ -4,6 +4,7 @@ Private signing key is read only by this local operator command, never by HTTP.
 from __future__ import annotations
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -65,7 +66,12 @@ def prepare(svc, sequence, inputs, signing_key):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='cmd',required=True)
-    for cmd in ('status','pull-latest','history','safe-mode','publish'):sub.add_parser(cmd)
+    for cmd in ('status','pull-latest','history','safe-mode','review'):sub.add_parser(cmd)
+    publish=sub.add_parser('publish');publish.add_argument('--approval',required=True)
+    acceptance=sub.add_parser('accept-receiver');acceptance.add_argument('--approval',required=True)
+    signed=sub.add_parser('stage-prepared');signed.add_argument('--sequence',type=int,required=True);signed.add_argument('--signing-key',type=Path,required=True);signed.add_argument('--admit-scoped-testing',action='store_true',required=True)
+    enroll=sub.add_parser('enroll-key');enroll.add_argument('signing_key',type=Path)
+    gen=sub.add_parser('generate-key');gen.add_argument('signing_key',type=Path)
     public=sub.add_parser('public-key');public.add_argument('signing_key',type=Path)
     mode=sub.add_parser('auto-update');mode.add_argument('enabled',choices=['on','off'])
     sel=sub.add_parser('select');sel.add_argument('revision')
@@ -74,17 +80,40 @@ def main(argv=None):
         st.add_argument('--'+name,type=Path,required=True);st.add_argument('--'+name+'-evidence',type=Path,required=True);st.add_argument('--'+name+'-source-revision',required=True)
     a=p.parse_args(argv);svc=OfficialBinaries(ROOT/'runtime/revision-service')
     try:
-        if a.cmd=='public-key':
+        from main_computer.revision_service import binary_publication as bp
+        if a.cmd=='generate-key':
+            path=a.signing_key.expanduser().absolute()
+            if any(path==parent or parent in path.parents for parent in (ROOT,ROOT.parent/'mc_binaries')) or path.parent.resolve()!=path.parent:
+                fail('PUBLISHER_KEY_LOCATION_REFUSED','Private key must be outside both repositories, in a protected existing directory.',403)
+            key=Ed25519PrivateKey.generate()
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,'wb') as stream:stream.write(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()));stream.flush();os.fsync(stream.fileno())
+            r={'status':'PRIVATE_KEY_CREATED','ed25519_public_key':bp.pubhex(key.public_key())}
+        elif a.cmd=='enroll-key':
+            key=bp.private_key(ROOT,a.signing_key);trust=ROOT/bp.TRUST_REL
+            prior=json.loads(bp.read_small(trust));public=bp.pubhex(key.public_key())
+            if prior not in ({'ed25519_public_key':None},{'ed25519_public_key':public}):fail('PUBLISHER_KEY_ROTATION_REFUSED','Key rotation requires a separate trust migration.',409)
+            if prior['ed25519_public_key'] is None:atomic_write(trust,raw_manifest({'ed25519_public_key':public}))
+            r={'status':'PUBLIC_KEY_ENROLLED_LOCALLY','ed25519_public_key':public}
+            if not bp.committed(ROOT,bp.TRUST_REL,trust.read_bytes()):r['commit_push_command']=bp.command_for(ROOT,[bp.TRUST_REL],'Enroll official binary publisher public key')
+        elif a.cmd=='stage-prepared':r=bp.Publication(ROOT,policy=svc).stage(a.sequence,a.signing_key)
+        elif a.cmd=='review':r=bp.Publication(ROOT,policy=svc).review()
+        elif a.cmd=='accept-receiver':r=bp.Publication(ROOT,policy=svc).accept_receiver(a.approval)
+        elif a.cmd=='status':r=bp.observation(ROOT,svc)
+        elif a.cmd=='public-key':
             k=serialization.load_pem_private_key(a.signing_key.read_bytes(),password=None)
             if not isinstance(k,Ed25519PrivateKey):fail('INVALID_PUBLISHER_KEY','Expected Ed25519 key.')
             r={'ed25519_public_key':k.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw).hex()}
         elif a.cmd=='prepare':r=prepare(svc,a.sequence,{n:(getattr(a,n),getattr(a,n+'_evidence'),getattr(a,n+'_source_revision')) for n in NAMES},a.signing_key)
         elif a.cmd=='auto-update':r=svc.set_auto(a.enabled=='on')
         elif a.cmd=='select':r=svc.select(a.revision)
-        elif a.cmd=='publish':r=publish_staged(svc)
+        elif a.cmd=='publish':r=publish_staged(svc,root=ROOT,approval=a.approval)
         elif a.cmd=='history':r={'releases':svc.history()}
         else:r=getattr(svc,a.cmd.replace('-','_'))()
-        print(json.dumps({'ok':True,**r},indent=2));return 0
+        command=r.pop('commit_push_command',None)
+        print(json.dumps({'ok':True,**r},indent=2))
+        if command:print('\nBIN03B_GIT_COMMIT_PUSH_COMMAND:\n'+command,flush=True)
+        return 0
     except RevisionError as exc:print(json.dumps(exc.payload()));return 2
     except (OSError,ValueError,TypeError,KeyError) as exc:print(json.dumps({'ok':False,'code':'OFFICIAL_BINARY_OPERATION_FAILED','message':str(exc)}));return 2
 

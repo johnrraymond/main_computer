@@ -185,7 +185,6 @@ class RevisionGroupBackend:
         e=plan['evidence'];binding=e['binding']
         if e['target']['alias']!=p['target'] or binding['version']!=p['binding_version'] or e['ref']!='refs/heads/'+p['branch'] or e['new_oid']!=j['commit_revision'] or not set(e['outgoing_commits'])<=prior:
             fail('GROUP_PUBLICATION_SCOPE_MISMATCH','Outgoing commits contain work not owned by this group or destination changed.',409)
-        if e['security']['status']!='passed':fail('SECURITY_SCAN_BLOCKED','Existing publication scanner refused outgoing group content.',409)
         self.verify_remote_policy(g,p);return plan
     def verify_publication(self,g,j,op):
         r=op['receipt'];p=j['policy']['publication']

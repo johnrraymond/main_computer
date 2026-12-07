@@ -16,3 +16,12 @@
   --desktop-icon-panel: rgba(101,200,230,.18);
   --desktop-icon-ink: #051321;
 }
+
+.desktop-icon[data-app="web-studio"] {
+  --desktop-icon-accent: #80d9b4;
+  --desktop-icon-accent-bright: #c5f9e1;
+  --desktop-icon-border: rgba(128,217,180,.52);
+  --desktop-icon-glow: rgba(128,217,180,.44);
+  --desktop-icon-panel: rgba(128,217,180,.18);
+  --desktop-icon-ink: #051b13;
+}

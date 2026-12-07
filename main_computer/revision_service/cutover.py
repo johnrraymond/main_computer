@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 # Never replace files or switch the running installation's worktree. Selected
 # commits may update its index and HEAD through the already journaled authority.
-INSTALL_INTENTS=frozenset({'preserve_selected_work','preserve_changeset','preserve_precise_work','establish_checkpoint','create_branch','publish_revision','publish_checkpoint','fetch_remote_revision'})
+INSTALL_INTENTS=frozenset({'preserve_selected_work','preserve_changeset','preserve_precise_work','establish_checkpoint','create_branch','publish_revision','publish_all','publish_checkpoint','fetch_remote_revision'})
 
 
 def retired():return os.environ.get('MAIN_COMPUTER_REVISION_LEGACY_RETIRED')=='1'
@@ -46,7 +46,7 @@ def production_paths(root):
 def authorize_intent(service,pid,kind):
     from .service import fail
     with service.db() as db:_,root=service.record(db,pid)
-    if root==service.main_root and root in service.production_paths and (not isinstance(kind,str) or kind not in INSTALL_INTENTS):
+    if root in (service.main_root, service.checkout_root) and root in service.production_paths and (not isinstance(kind,str) or kind not in INSTALL_INTENTS):
         fail('INSTALLATION_WORKTREE_PROTECTED','Running installation permits preservation and publication only; worktree replacement and checkout refused.',403)
 
 

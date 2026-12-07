@@ -21,7 +21,7 @@ from .binaries import atomic_write, temporary, fingerprint, verify_blob, sha, ra
 from .service import RevisionError, fail
 
 SOURCE_REMOTE = 'https://github.com/johnrraymond/main_computer'
-REPOSITORY = 'johnrraymond/main_computer_executables'
+REPOSITORY = 'johnrraymond/mc_binaries'
 API = 'https://api.github.com/repos/' + REPOSITORY
 REMOTE = 'https://github.com/' + REPOSITORY
 TRUST = Path(__file__).with_name('official_binary_trust.json')
@@ -143,7 +143,7 @@ class OfficialBinaries:
         return m
     def snapshot(self,db):
         auto,active,high,_=self.policy(db)
-        return {'autoUpdate':auto,'manual':not auto,'active':active or '', 'highest_sequence':high,'remote':REMOTE,'source_remote':SOURCE_REMOTE,'status':'RECEIVER' if auto else 'MANUAL','native_service':'NOT_SERVICE_CERTIFIED','publisher_available':not auto and publisher_available()}
+        return {'autoUpdate':auto,'manual':not auto,'active':active or '', 'highest_sequence':high,'remote':REMOTE,'source_remote':SOURCE_REMOTE,'status':'RECEIVER' if auto else 'MANUAL','native_service':'NOT_SERVICE_CERTIFIED','publisher_available':False, 'publication_phase':'BIN03B'}
     def status(self):
         with self.transaction() as db: state=self.snapshot(db)
         if state['active']:
@@ -228,25 +228,12 @@ def publisher_available():
     return bool(os.environ.get('MAIN_COMPUTER_OFFICIAL_BINARY_GITHUB_TOKEN') and shutil.which('gh'))
 
 
-def publish_staged(svc):
-    """Explicit publish of a pre-signed fixed staging directory; never called by pull."""
+def publish_staged(svc, *, root=None, approval=None):
+    """Only BIN03B verified preparation and exact explicit approval may publish."""
     with svc.transaction() as db:
         svc.manual(db)
         if not publisher_available():fail('OFFICIAL_PUBLISHER_REQUIRED','Publisher token and GitHub CLI required.',403)
-        stage=svc.root/'publish-staging'
-        raw=(stage/'manifest.json').read_bytes();sig=(stage/'manifest.sig').read_bytes();m=manifest(raw,sig,svc.public_key())
-        for name,row in m['artifacts'].items():
-            verify_blob(stage/(name+'-linux-x86_64'),row)
-            if fingerprint(stage/(name+'-verification.json'))!=(row['evidence_size'],row['evidence_sha256']):fail('OFFICIAL_EVIDENCE_MISMATCH','Staged evidence differs.',409)
-        env={k:v for k,v in os.environ.items() if k not in ('GH_TOKEN','GITHUB_TOKEN','GH_ENTERPRISE_TOKEN','GITHUB_ENTERPRISE_TOKEN','GH_REPO','GH_HOST')}
-        env.update(GH_TOKEN=os.environ['MAIN_COMPUTER_OFFICIAL_BINARY_GITHUB_TOKEN'],GH_PROMPT_DISABLED='1',GH_HOST='github.com')
-        def gh(*args):
-            result=subprocess.run([shutil.which('gh'), 'release',*args,'--repo',REPOSITORY],env=env,capture_output=True,timeout=1800,check=False)
-            if result.returncode:fail('OFFICIAL_PUBLICATION_FAILED',f'GitHub release operation {args[0]} exited {result.returncode}; inspect draft before retry.',503)
-        # New tag only. Draft until all assets upload; never overwrite an existing release.
-        gh('create',m['tag'],'--draft','--title',m['tag'],'--notes','Signed Main Computer Safe Mode testing release')
-        gh('upload',m['tag'],*(str(stage/f) for f in FILES))
-        gh('edit',m['tag'],'--draft=false','--latest')
-    state=svc.pull_latest()
-    if state['active']!=sha(raw):fail('OFFICIAL_PUBLICATION_UNCONFIRMED','Published release is not the observed latest signed revision.',409)
-    return state
+    if root is None or approval is None:
+        fail('BINARY_PUBLICATION_APPROVAL_REQUIRED','BIN03B requires signed verified preparation and an exact reviewed approval; legacy staging cannot publish.',409)
+    from .binary_publication import Publication
+    return Publication(root,policy=svc).publish(approval)

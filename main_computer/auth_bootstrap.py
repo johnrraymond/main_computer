@@ -1003,6 +1003,9 @@ class BootstrapHandler(BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.close_connection = True
         self.send_header('Cache-Control', 'no-store')
+        failure = getattr(self, '_revision_gateway_failure', None)
+        if failure is not None:
+            self.send_header('X-MC-Revision-Gateway', failure)
         timing = getattr(self, '_proxy_timing', None)
         if timing is not None:
             self.send_header('Server-Timing', timing)
@@ -1183,6 +1186,8 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                 return
             size = int(lengths[0])
         conn = http.client.HTTPConnection('127.0.0.1', port, timeout=60 if HARDENED else 10)
+        revision_intent = method == 'POST' and urlsplit(path).path == '/api/revision/intents'
+        phase = 'request_preparation'
         try:
             # The browser session is represented ONLY by our fresh signed
             # assertion. Never relay Cookie or client-supplied gateway headers.
@@ -1231,7 +1236,9 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                     session=self._session_cookie(), method=method, path=path,
                     body=payload, host=headers['Host'])
             upstream_started = time.perf_counter()
+            phase = 'backend_send'
             conn.request(method, path, body=payload if method == 'POST' else None, headers=headers)
+            phase = 'backend_response_headers'
             response = conn.getresponse()
             headers_at = time.perf_counter()
             kind = response.getheader('Content-Type', 'application/octet-stream')
@@ -1243,6 +1250,7 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                 and (route == '/applications' or route.startswith('/applications/'))
                 and kind.split(';', 1)[0].strip().lower() == 'text/html')
             limit = 32 * 1024 * 1024 if large_html else 2_000_000
+            phase = 'backend_response_body'
             data = response.read(limit + 1)
             if len(data) > limit:
                 self._json(HTTPStatus.BAD_GATEWAY, {'ok': False, 'error': 'BACKEND_RESPONSE_TOO_LARGE'})
@@ -1252,10 +1260,20 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                                   f'upstream;dur={(headers_at-upstream_started)*1000:.2f}, '
                                   f'body;dur={(received_at-headers_at)*1000:.2f}, '
                                   f'gateway;dur={(received_at-started)*1000:.2f}')
+            phase = 'client_response'
             self._send(response.status, data, kind=kind)
-        except (OSError, TimeoutError, http.client.HTTPException):
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
+            if revision_intent:
+                reason = ('timeout' if isinstance(exc, TimeoutError) else
+                          'connection_refused' if isinstance(exc, ConnectionRefusedError) else
+                          'remote_disconnected' if isinstance(exc, http.client.RemoteDisconnected) else
+                          'connection_reset' if isinstance(exc, ConnectionResetError) else
+                          'http_protocol_error' if isinstance(exc, http.client.HTTPException) else 'os_error')
+                self._revision_gateway_failure = (f'v1;phase={phase};reason={reason};'
+                    f'elapsed_ms={int((time.perf_counter()-started)*1000)};timeout_s={conn.timeout}')
             self._backend_unavailable(method)
         finally:
+            self._revision_gateway_failure = None
             self._proxy_timing = None
             conn.close()
 

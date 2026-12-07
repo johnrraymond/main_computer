@@ -4169,7 +4169,10 @@
             if(rowSelection){
               const selectRow=()=>void execute(selection.id,{[parameter.sourceName]:key});
               row.addEventListener("click",event=>{
-                if(event.target.closest("button,a,input,select,textarea,summary,details"))return;
+                const control=event.target.closest("button,a,input,select,textarea,summary,details");
+                // Chrome/layout may place the collection within a disclosure.
+                // Only nested controls owned by this row consume its click.
+                if(control && row.contains(control))return;
                 selectRow();
               });
               row.addEventListener("keydown",event=>{

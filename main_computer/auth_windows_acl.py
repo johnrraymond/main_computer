@@ -173,3 +173,99 @@ def create_private_directory(path, owner: str) -> None:
 
 def protect_private_file(path, owner: str) -> None:
     _native_private(path, owner, directory=False, create=False)
+
+
+def _directory_security(path, *, source=None):
+    """Read or copy native owner/group and discretionary ACL, verifying ACEs."""
+    if os.name != 'nt':
+        raise OSError('Windows directory security API required')
+    import ctypes as c
+    from ctypes import wintypes as w
+    from pathlib import Path
+    from main_computer.bootstrap.install_root import windows_long_path
+    import stat
+    api = c.WinDLL('advapi32', use_last_error=True)
+    ptr = c.c_void_p
+    dw = w.DWORD
+    def bind(name, args):
+        fn = getattr(api, name)
+        fn.argtypes, fn.restype = args, w.BOOL
+        return fn
+    get = bind('GetFileSecurityW', [w.LPCWSTR, dw, ptr, dw, c.POINTER(dw)])
+    set_ = bind('SetFileSecurityW', [w.LPCWSTR, dw, ptr])
+    control = bind('GetSecurityDescriptorControl', [ptr, c.POINTER(w.WORD), c.POINTER(dw)])
+    get_dacl = bind('GetSecurityDescriptorDacl', [ptr, c.POINTER(w.BOOL), c.POINTER(ptr), c.POINTER(w.BOOL)])
+    get_owner = bind('GetSecurityDescriptorOwner', [ptr, c.POINTER(ptr), c.POINTER(w.BOOL)])
+    get_group = bind('GetSecurityDescriptorGroup', [ptr, c.POINTER(ptr), c.POINTER(w.BOOL)])
+    get_ace = bind('GetAce', [ptr, dw, c.POINTER(ptr)])
+    get_info = bind('GetAclInformation', [ptr, ptr, dw, c.c_int])
+    valid_sid = bind('IsValidSid', [ptr])
+    sid_length = api.GetLengthSid
+    sid_length.argtypes, sid_length.restype = [ptr], dw
+    class AclSize(c.Structure):
+        _fields_ = [('count', dw), ('used', dw), ('free', dw)]
+    def fail(operation, p):
+        error = c.get_last_error()
+        raise PermissionError(f'UPGRADE_DIRECTORY_ACL_COPY_FAILED: operation={operation} path={p} winerror={error} detail={c.FormatError(error).strip()}')
+    def read(p):
+        native = windows_long_path(p)
+        st = os.lstat(native)
+        if not stat.S_ISDIR(st.st_mode) or getattr(st, 'st_file_attributes', 0) & 0x400:
+            raise PermissionError(f'UPGRADE_DIRECTORY_ACL_UNSAFE_PATH: {p}')
+        size = dw()
+        if get(native, 7, None, 0, c.byref(size)) or c.get_last_error() != 122 or not size.value:
+            fail('query-size', p)
+        buf = c.create_string_buffer(size.value)
+        if not get(native, 7, buf, size.value, c.byref(size)):
+            fail('read', p)
+        flags, revision = w.WORD(), dw()
+        if not control(buf, c.byref(flags), c.byref(revision)):
+            fail('read-control', p)
+        present, defaulted, acl = w.BOOL(), w.BOOL(), ptr()
+        if not get_dacl(buf, c.byref(present), c.byref(acl), c.byref(defaulted)):
+            fail('read-dacl', p)
+        if not present.value or not acl:
+            raise PermissionError(f'UPGRADE_DIRECTORY_ACL_NULL_OR_ABSENT: {p}')
+        info = AclSize()
+        if not get_info(acl, c.byref(info), c.sizeof(info), 2):
+            fail('read-ace-count', p)
+        aces = []
+        for i in range(info.count):
+            ace = ptr()
+            if not get_ace(acl, i, c.byref(ace)) or not ace:
+                fail('read-ace', p)
+            length = w.WORD.from_address(ace.value + 2).value
+            if length < 4 or length > info.used:
+                raise PermissionError(f'UPGRADE_DIRECTORY_ACL_INVALID_ACE: {p} index={i}')
+            aces.append(c.string_at(ace, length))
+        def sid(fn, name):
+            value = ptr()
+            if not fn(buf, c.byref(value), c.byref(defaulted)) or not value or not valid_sid(value):
+                fail(name, p)
+            return c.string_at(value, sid_length(value))
+        return buf, (sid(get_owner, 'read-owner'), sid(get_group, 'read-group'),
+                     bool(flags.value & 0x1000), tuple(aces))
+    if source is None:
+        return read(path)[1]
+    descriptor, expected = read(source)
+    _, before = read(path)
+    if before != expected:
+        # Copy source descriptor without reconstructing or broadening its rules.
+        # Only request owner/group writes if they actually differ.
+        mask = 4 | (1 if before[0] != expected[0] else 0) | (2 if before[1] != expected[1] else 0)
+        if not set_(windows_long_path(path), mask, descriptor):
+            fail('apply', path)
+    _, observed = read(path)
+    if expected != observed:
+        raise PermissionError(f'UPGRADE_DIRECTORY_ACL_VERIFY_FAILED: source={source} destination={path} '
+                              f'expected_protected={expected[2]} observed_protected={observed[2]} '
+                              f'expected_aces={len(expected[3])} observed_aces={len(observed[3])} '
+                              f'owner_match={expected[0]==observed[0]} group_match={expected[1]==observed[1]}')
+
+
+def directory_security_signature(path):
+    return _directory_security(path)
+
+
+def copy_directory_security(source, destination):
+    _directory_security(destination, source=source)

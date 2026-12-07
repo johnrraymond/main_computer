@@ -1,5 +1,7 @@
 # SC08B01–B02 — Affix-conditioned numerical execution pilot
 
+**Historical B01–B02 implementation record.** The updated executable is documented in [SC08B03–B04 experiment status](SC08B03_B04_EXPERIMENT_STATUS.md). Its current options, metrics, context and recovery behavior supersede the historical operational instructions below. The original evidence contract remains.
+
 This executable pilot follows `SC08_AFFIX_COMPETITIVE_RESEARCH.md`. It supersedes the old SET1 JSON realization experiment as the route to live competitive research, without modifying its historical evidence or its existing command. It is not a certificate that the governing game or research requirements have been achieved.
 
 ## Mechanism

@@ -177,6 +177,14 @@
       "route": "/applications/revision-control",
       "mount": "semantic",
       "launcher": true
+    },
+    {
+      "id": "web-studio",
+      "title": "Web Studio",
+      "description": "Canonical website authoring workspace (foundation)",
+      "route": "/applications/web-studio",
+      "mount": "semantic",
+      "launcher": true
     }
   ]
 }

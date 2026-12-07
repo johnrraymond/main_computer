@@ -1,6 +1,6 @@
 # SC08 — Competitive affix research and autonomous Space Captain qualification
 
-Status: consolidated governing requirements and proposed experimental protocol; supersedes the unapplied SC08B research requirements docs patch. Not a claim of implementation or feasibility. 2026-12-06.
+Status: governing requirements and experimental protocol, 2026-12-06. The live B01–B02 probe has positive mechanical addressability evidence. B03–B04 technical corrections are documented in [SC08B03–B04 experiment status](SC08B03_B04_EXPERIMENT_STATUS.md); this does not certify the full requirements. The original problem definition and research gates below are unchanged.
 
 ## 1. Operator requirements: the problem to solve
 
@@ -117,8 +117,24 @@ Gate thresholds, required effect sizes, replication counts, computational budget
 
 ## 10. Relationship to existing research and evidence
 
-`AI17_STRATEGIC_DECISION_BAKEOFF.md` establishes the synthetic qualification boundary and calls for actual game candidate futures. Retain its evidence and limitations. `fixtures/sc08_set1/README.md` identifies the immutable original fixture and references `game_projects/webgl-demo/requirements/space-captain-sc08-set1-honest-experiment.md`. That game-side document was not present in the supplied NanoJev snapshot; this specification records the operator requirements recovered from the discussion, not a line-by-line replacement of the unavailable original. Reconcile both documents when the game tree is available; flag any conflict explicitly.
+`AI17_STRATEGIC_DECISION_BAKEOFF.md` establishes the synthetic qualification boundary and calls for actual game candidate futures. Retain its evidence and limitations. `fixtures/sc08_set1/README.md` identifies the immutable original fixture and references `game_projects/webgl-demo/requirements/space-captain-sc08-set1-honest-experiment.md`. The game-side document is now available in the separate game export. It is preserved as historical pilot evidence with a supersession notice: its generated-JSON rules, fresh reference rejection and heuristic/shadow execution are not the governing SC08B experiment. Its original problem and distinct scientific gates remain applicable.
 
 Earlier SC08 honest-v2/v3 runs encountered admission, runner initialization, time-limit and JSON presentation failures. The v3 run completed 400 tokens naturally but recorded one model call and zero game runs. These are infrastructure observations, not evidence against affix effectiveness. The former two-factor authored-rule/heuristic and shadow-head experiment cannot certify the new requirements. Retain historical artifacts; mark the old implementation historical rather than silently treating it as the new experiment. The first task is the real closed-loop authority integration, not mass description generation.
 
-This document establishes requirements and a testable protocol only. No production code, game laws, checkpoint or historical evidence is changed by its installation.
+This document establishes requirements and a testable protocol. See the status document for live evidence, technical changes, acceptance boundaries, and remaining requirements. The B03–B04 patch changes the experiment bridge and harness, not SC07AB/SC07CD laws, trained checkpoints or historical evidence.
+
+## B05 implementation status
+
+See `SC08B05_PERSISTENT_RESEARCH.md` for the persistent multi-start study scheduler, paired dictionary statistics, isolated acceleration qualification, current live evidence and outstanding gates. B05 implements the instrument without certifying dictionary knowledge or strategic superiority. The B03/B04 execution runner remains unchanged.
+
+## B06A/B implementation status
+
+See `SC08B06A_B06B_ACCELERATION.md`. Engineering work packages B06A/B investigate execution cost and numerical discrepancies and implement exact sequential reuse. These packages do not certify B06 statistical inference or B12 complexity. The original trained head, complete raw/verbatim completion conditioning, no-parsing interface, authoritative game laws, paired Monte Carlo design and prior evidence remain unchanged. Actual acceleration and complete competitive campaigns require live qualification.
+
+## B06C implementation status
+
+See `SC08B06C_REUSE_AND_RECONSTRUCTION.md`. The user's live B06AB exact sequential cache passed sampled exact qualification; padded/equal-length batching and shared-prefix computation did not. B06C audits committed input reuse, measures exact-cache use in matched actual game prefixes, profiles synchronized overhead and tests held-out candidate-score reconstruction without gameplay admission. These are engineering diagnostics, not B06 dictionary inference or B12 linear-scaling certification. No previous study or execution authority is replaced. Full competitive campaigns and all outstanding scientific gates remain required.
+
+## B06D implementation status
+
+See `SC08B06D_COMMERCE_RECONSTRUCTION.md` for bounded 181-candidate commerce experiments, online label acquisition, exhaustive validation, paired affix checks and group-level resumption. B06C preliminary reconstruction supports a larger pilot, not production admission. B06D does not certify statistical inference, asymptotic complexity or approximate gameplay; existing study and execution authorities remain unchanged.

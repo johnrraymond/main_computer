@@ -22,8 +22,8 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def test_native_package_and_route_contract():
     ir=compile_revision_control(ROOT); routes=revision_control_navigation_routes()
-    assert len(routes)==16 and len(ir['effects'])==105
-    assert len(ir['intents'])==119
+    assert len(routes)==16 and len(ir['effects'])==111
+    assert len(ir['intents'])==125
     app=next(x for x in read_registry(ROOT)['runtimeApps'] if x['id']=='revision-control')
     assert app['launcher'] and app['mount']=='semantic' and app['route']==routes['overview']
     assert get_icon('application.revision-control')['family']=='application'
@@ -118,7 +118,8 @@ def test_browser_preserves_only_selected_work(browser,host):
         page.evaluate('window.__fixtureConfirm=true');
         try:execute(page,'approve-plan')
         except Exception as e:raise AssertionError({'error':str(e),'url':page.url,'requests':requests,'backend_errors':errors,'page_errors':page_errors}) from e
-        op=json.loads(observe(page,'result'));r=wait(s,op['id'],timeout=90);assert r['state']=='succeeded',r
+        until(page,'()=>window.__mcelWorkbench.app.readState("state:operation-progress")?.phase==="succeeded"')
+        op_id=observe(page,'operation-progress')['operation'];r=wait(s,op_id,timeout=90);assert r['state']=='succeeded',r
         assert git(a,'show','HEAD:both.txt')==b'selected\n' and git(a,'show','HEAD:old.txt')==b'original\n' and git(a,'show',':old.txt')==b'unrelated\n'
         execute(page,'switch-view',{'choice':'operations'});until(page,'()=>window.__mcelWorkbench.app.readState("state:operations")?.length===1')
         assert page.url==url+'/applications/revision-control/operations?project='+p

@@ -1,0 +1,53 @@
+"use strict";
+/* Canonical project workspace orchestration; MCEL owns forms and presentation. */
+var McelWebStudioBootstrap = (() => {
+  async function start(){
+    const root=document.getElementById('mcel-workbench'),status=document.getElementById('mcel-workbench-status');
+    let app,port,address,owner,closed=false,restoring=false,acceptedHref='/applications/web-studio',chain=Promise.resolve();
+    const notice=text=>{status.textContent=text;};
+    const control=()=>root.querySelector('form[data-intent="intent:save-file"] textarea[name="body"]');
+    const readDraft=()=>control()?.value||'';
+    const restoreDraft=value=>{const el=control();if(el){el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));}};
+    try{
+      const read=id=>JSON.parse(document.getElementById(id).textContent),nav=McelResourceNavigation;
+      const path='/applications/web-studio',href=site=>nav.buildWorkspaceAddress('web-studio',path,site?{site}:{});
+      let shell=null;try{if(parent!==window)shell=parent.__mcelApplicationsShell;}catch(_){}
+      const design=McelWebStudioDesign.create({host:()=>root.querySelector('[data-mcel-region="interface-region:web-studio.source"]'),notice,onChange:()=>notice('Unsaved visual draft · stage and save or discard before leaving')});
+      const preview=McelWebStudioPreview.create({host:()=>root.querySelector('[data-mcel-region="interface-region:web-studio.preview"]'),release:token=>port.releasePreview(token),notice});
+      port=McelWebStudioPorts.create({readDraft,restoreDraft,notice,design,preview});
+      app=McelSemanticOperationalRuntime.mount(root,read('mcel-workbench-ir'),{expectedAppId:'web-studio',presentation:'expert',workspacePlan:read('mcel-workbench-plan'),labelGeneratedNodes:true,capabilities:port,collectionSelectionResets:{'intent:choose-site':['state:source']}});
+      window.__mcelWorkbench=Object.freeze({app,appId:'web-studio'});
+      const run=(id,args={})=>app.execute('intent:'+id,args);
+      const state=id=>app.readState('state:'+id);
+      const report=receipt=>{if(receipt?.disposition!=='completed'&&receipt?.disposition!=='selected')notice('Web Studio · '+String(receipt?.reason||receipt?.disposition||'Operation refused'));return receipt;};
+      const canDepart=()=>!restoring&&port.canDepart();
+      const refreshSource=()=>{const v=state('source');if(control())control().readOnly=!v?.editable||port.active();if(v)notice(v.status+(v.revision?' · revision '+v.revision.slice(0,12):'')+(port.dirty()?' · unsaved draft':''));};
+      refreshSource();
+      const updateDirty=()=>{if(port.dirty())notice('Unsaved source draft · save or discard before leaving');};
+      root.addEventListener('input',updateDirty);
+      async function resolve(site){
+        if(closed)return;
+        restoring=true;root.inert=true;
+        try{const listed=report(await run('list-sites'));if(closed||listed.disposition!=='completed')return;
+          if(site&&!(state('sites')||[]).some(v=>v.id===site)){if(state('site'))await run('choose-site',{key:''});await run('open-site');notice('Addressed website unavailable: '+site);return;}
+          if((state('site')||'')!==site){const chosen=report(await run('choose-site',{key:site}));if(chosen.disposition!=='selected')return;}
+          const result=report(await run('open-site'));if(result.disposition==='completed')refreshSource();
+        }finally{restoring=false;if(!closed)root.inert=false;}
+      }
+      function restore(target){if(!canDepart()){notice('Navigation refused: save or discard draft first.');if(!shell)address.commit(acceptedHref,'replace');return false;}const site=new URL(target,'https://mcel.invalid').searchParams.get('site')||'';acceptedHref=target;restoring=true;root.inert=true;chain=chain.catch(()=>{}).then(()=>resolve(site));return true;}
+      address=nav.bindWorkspaceAddress('web-studio',restore,()=>acceptedHref);
+      port.setAddressCommit(site=>{if(restoring)return true;const next=href(site);if(!address.commit(next))return false;acceptedHref=next;return true;});
+      function selection(e){if(closed||e.detail?.intentId!=='intent:choose-site'||restoring)return;const site=e.detail.value;if(control())control().readOnly=true;root.inert=true;restoring=true;chain=chain.catch(()=>{}).then(async()=>{try{const result=report(await run('open-site'));if(result.disposition==='completed')refreshSource();}finally{restoring=false;if(!closed)root.inert=false;}});}
+      function settled(e){if(closed||e.detail?.disposition!=='completed')return;const id=e.detail.intentId;if(['intent:open-site','intent:open-file','intent:open-design','intent:stage-design','intent:discard-draft','intent:save-file'].includes(id)){refreshSource();return;}if(id!=='intent:create-site'&&id!=='intent:archive-site')return;const created=port.takeCreated(),archived=port.takeArchived();if(!created&&!archived)return;const target=created||'';const next=href(target);if(!address.commit(next)){notice('Project mutation completed; refresh inventory to reconcile the address.');return;}acceptedHref=next;restoring=true;root.inert=true;chain=chain.catch(()=>{}).then(()=>resolve(target));}
+      root.addEventListener('mcel:collection-selection',selection);root.addEventListener('mcel:parity-operation',settled);
+      if(shell){owner=shell.registerResourceNavigation(window,{bindingId:'web-studio-workspace',isCurrent:()=>!closed&&root.isConnected,isDirty:()=>!canDepart(),authorize:()=>false,deliver:()=>({status:'refused',effect:'none'}),dispose:()=>{},workspaceAddress:()=>acceptedHref});if(!owner)throw Error('Web Studio departure guard enrollment refused');}
+      const unload=e=>{if(!canDepart()){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',unload);
+      app.onDispose(()=>{closed=true;window.removeEventListener('beforeunload',unload);root.removeEventListener('input',updateDirty);root.removeEventListener('mcel:collection-selection',selection);root.removeEventListener('mcel:parity-operation',settled);owner?.release();address.release();port.dispose();});
+      const u=new URL(location.href);u.searchParams.delete('mcel-shell-child');u.searchParams.delete('mcel-task');
+      acceptedHref=u.protocol.startsWith('http')?nav.workspaceAddress('web-studio',path+u.search):href('');
+      if(!address.commit(acceptedHref,'replace'))throw Error('Initial Web Studio address refused');
+      await resolve(new URL(acceptedHref,'https://mcel.invalid').searchParams.get('site')||'');return true;
+    }catch(error){try{app?.unmount();}catch(_){}if(!app){port?.dispose();address?.release();owner?.release();}status.dataset.error='true';notice('Web Studio unavailable: '+String(error.message||error));return false;}
+  }
+  return Object.freeze({start});
+})();

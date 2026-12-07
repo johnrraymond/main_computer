@@ -43,29 +43,12 @@ def test_exact_initial_and_incremental_publication(repos):
     local,remote,state,t,target,first=repos
     second=commit(local,'second',b'next bytes\n');idx=(local/'.git/index').read_bytes();refs=git(local,'show-ref')
     p=t.publication(local,state,target,'main',second,POLICY)
-    assert p['old_oid'] is None and set(p['outgoing_commits'])=={first,second} and p['security']['status']=='passed'
+    assert p['old_oid'] is None and set(p['outgoing_commits'])=={first,second} and p['content_inspection']=='not_performed_by_revision_control'
     push(local,state,t,p);assert git(remote,'rev-parse','refs/heads/main').decode()==second
     assert (local/'.git/index').read_bytes()==idx and git(local,'show-ref')==refs
     third=commit(local,'third',b'more\n');p=t.publication(local,state,target,'main',third,POLICY)
     assert p['old_oid']==second and p['outgoing_commits']==[third];push(local,state,t,p)
     assert t.compare(local,state,target,'main')['state']=='equal'
-
-
-def test_outgoing_secret_removed_later_still_blocked(repos):
-    local,remote,state,t,target,first=repos
-    push(local,state,t,t.publication(local,state,target,'main',first,POLICY))
-    value=b'-----BEGIN PRIVATE KEY-----\nfictional fixture only';secret=commit(local,'secret fixture',value);last=commit(local,'removed',b'ordinary\n')
-    p=t.publication(local,state,target,'main',last,POLICY)
-    assert p['security']['status']=='blocked' and any(f['commit']==secret and f['rule']=='private_key' for f in p['security']['findings'])
-    assert value.decode() not in json.dumps(p) and git(remote,'rev-parse','refs/heads/main').decode()==first
-
-
-def test_policy_and_commit_metadata_scan(repos):
-    local,remote,state,t,target,first=repos
-    latest=commit(local,'contains fixture_marker',b'normal\n');policy={'version':1,'blocked_names':['file.txt'],'deny_patterns':{'fixture_rule':'fixture_marker'}}
-    p=t.publication(local,state,target,'main',latest,policy);assert p['security']['status']=='blocked' and p['policy_digest']==digest(policy)
-    assert {'blocked_path','fixture_rule'}<={x['rule'] for x in p['security']['findings']}
-    assert 'fixture_marker' not in json.dumps(p)
 
 
 def test_concurrent_remote_advance_refuses_exact_lease(repos):

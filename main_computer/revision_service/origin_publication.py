@@ -1,0 +1,67 @@
+"""Trusted checkout origin publication using isolated transport and incumbent Git credentials."""
+from __future__ import annotations
+import base64
+from main_computer.revision_remote import GitRemote, refuse
+from .publication_preflight import CheckoutGit, origin_target, trusted, effective_identity
+from .service import fail
+
+
+def resolve_origin(service, root, destination):
+    if not trusted(service, root):
+        fail('REMOTE_WRITE_SCOPE_DENIED', 'GitHub origin publication is restricted to the admitted user checkout.', 403)
+    actual = origin_target(CheckoutGit(), root)
+    if destination != actual:
+        fail('STALE_DESTINATION', 'Configured origin differs from the approved destination.', 412)
+    return {'alias':'origin','kind':'github-origin','url':'https://'+actual+'.git','destination':actual}
+
+
+class OriginTransport(GitRemote):
+    def __init__(self, root, target):
+        super().__init__(); self.root=root; self.target=target; self._authorization=None
+
+    def authorization(self):
+        if self._authorization is None:
+            # Only the trusted source checkout may invoke its configured helper.
+            # Never carry local/global Git config into the network scratch repo.
+            git=CheckoutGit(); git.TIMEOUT=60
+            if origin_target(git,self.root)!=self.target['destination']:
+                fail('STALE_DESTINATION','Origin changed before credential acquisition.',412)
+            rc,raw=git.run(self.root,'credential','fill',stdin_data=('url='+self.target['url']+'\n\n').encode(),allow=tuple(range(256)),output_limit=16384)
+            if rc: refuse('CREDENTIAL_REQUIRED','Existing GitHub credential helper did not return a credential.',403)
+            fields={}
+            for line in raw.splitlines():
+                key,sep,value=line.partition(b'=')
+                if sep: fields[key]=value
+            if fields.get(b'protocol')!=b'https' or fields.get(b'host')!=b'github.com' or not fields.get(b'username') or not fields.get(b'password'):
+                refuse('CREDENTIAL_REQUIRED','Expected an existing HTTPS GitHub credential.',403)
+            self._authorization='Basic '+base64.b64encode(fields[b'username']+b':'+fields[b'password']).decode('ascii')
+        return self._authorization
+
+    def env(self,target=None,*,objects=None):
+        if target is None: return super().env(objects=objects)
+        if target!=self.target: refuse('REMOTE_NOT_AUTHORIZED','Origin transport target changed.',403)
+        env=super().env({'kind':'https'},objects=objects)
+        n=int(env['GIT_CONFIG_COUNT']); env['GIT_CONFIG_COUNT']=str(n+1)
+        env['GIT_CONFIG_KEY_'+str(n)]='http.extraHeader'
+        env['GIT_CONFIG_VALUE_'+str(n)]='Authorization: '+self.authorization()
+        return env
+
+    def push_args(self,repo,e):
+        # The existing publication planner proves ancestry and binds the exact
+        # outgoing commits. Lease enforces the approved old ref; never rewrite.
+        return super().push_args(repo,e)
+
+
+def commit_identity(service,root):
+    if trusted(service,root):
+        identities=effective_identity(CheckoutGit(),root)
+        a,c=identities['author'],identities['committer']
+        if a['available'] and c['available'] and (a['name'],a['email'])==(c['name'],c['email']):
+            name,email=a['name'],a['email']
+        else: fail('IDENTITY_REQUIRED','Configure matching effective author and committer identities.',422)
+    else:
+        identity=service.git.identity(root)['identity']
+        name,email=identity['user.name']['local'],identity['user.email']['local']
+    if not name or not email or '@' not in email or any(c in name+email for c in '\r\n<>') or any(c.isspace() for c in email):
+        fail('IDENTITY_REQUIRED','Configure a valid commit identity.',422)
+    return name,email

@@ -11,6 +11,13 @@ from main_computer.revision_service import RevisionService
 def checkout(tmp_path, monkeypatch):
     for name in ('MAIN_COMPUTER_REVISION_READ_ROOTS','MAIN_COMPUTER_REVISION_ISOLATED_WRITE_ROOTS','MAIN_COMPUTER_REVISION_PRODUCTION_PROJECTS'):
         monkeypatch.delenv(name,raising=False)
+    # Reproduce the Windows failure on any host: a valid unrelated home
+    # checkout must never override an explicitly isolated server context.
+    home=tmp_path/'home';home.mkdir()
+    user_checkout=home/'main_computer';user_checkout.mkdir()
+    subprocess.run(['git','init','--template=','--initial-branch=main',str(user_checkout)],check=True,capture_output=True)
+    subprocess.run(['git','-C',str(user_checkout),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','--allow-empty','-m','Unrelated home HEAD'],check=True,capture_output=True)
+    monkeypatch.setattr(Path,'home',classmethod(lambda cls: home))
     root=tmp_path/'checkout';root.mkdir()
     subprocess.run(['git','init','--template=','--initial-branch=main',str(root)],check=True,capture_output=True)
     events=[]
@@ -22,6 +29,8 @@ def test_startup_registration_preserves_git_and_permissions(checkout):
     config=(root/'.git/config').read_bytes()
     s=scope_config(server)
     assert s.list()['projects']==[]
+    assert s.checkout_root==root and Path.home()/'main_computer' not in s.roots
+    assert not s.writable(Path.home()/'main_computer')
     result=register_main_for_viewport(server);p=result['project']
     assert result['state']=='registered' and p['name']=='Main Computer' and p['is_main_computer']
     assert p['locked'] and not p['archived'] and not s.writable(root)

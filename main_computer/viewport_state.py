@@ -222,6 +222,7 @@ APPLICATION_ROUTE_NAMES = {
     "email",
     "git-tools",
     "revision-control",
+    "web-studio",
     "code-editor",
     "file-explorer",
     "browser",
@@ -291,6 +292,8 @@ def _application_route_target(path: str) -> str | None:
         return candidate if parts[0] == "applications" else None
     if len(parts) > 4:
         return None
+    if candidate == "web-studio":
+        return candidate if len(parts) == 2 else None
     if candidate == "revision-control":
         from main_computer.mcel_navigation_contract import revision_control_navigation_routes
         canonical = "/applications/" + "/".join(parts[1:])

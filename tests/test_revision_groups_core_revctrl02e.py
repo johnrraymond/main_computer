@@ -12,9 +12,8 @@ import pytest
 from main_computer.revision_group_store import GroupStore,GroupError,MANUAL,sha
 from main_computer.revision_group_runner import GroupRunner,scheduler_lock
 from main_computer.revision_group_sources import SavedSources
-from main_computer.revision_office_security import inspect_office,OfficeScanError
 from main_computer.onlyoffice_durable_journal import DurableSaveJournal
-from tools.revision_groups_mount import route,lifecycle,security
+from tools.revision_groups_mount import route,lifecycle
 
 class Clock:
     value=1000
@@ -155,20 +154,6 @@ def test_actual_ordered_workbook_save_journal_and_mismatch(tmp_path):
     j=s.enqueue(g['id'],manual=True,version=1);assert list(s.snapshots(j).values())==[new]
 
 
-def test_compressed_office_secret_and_redacted_entry():
-    raw=xlsx('fixture-secret-marker');assert b'fixture-secret-marker' not in raw
-    n,f=inspect_office('Book.xlsx',raw,{'fixture':b'fixture-secret-marker'},set());assert n>0 and f[0]['rule']=='fixture' and 'fixture-secret-marker' not in json.dumps(f)
-
-
-def test_office_external_relationship_and_opaque_archives_refused():
-    with pytest.raises(OfficeScanError):inspect_office('archive.zip',xlsx('clean'),{},set())
-    f=io.BytesIO()
-    with zipfile.ZipFile(f,'w') as z:
-        z.writestr('[Content_Types].xml','<Types/>');z.writestr('xl/workbook.xml','<workbook/>');z.writestr('xl/_rels/workbook.xml.rels','<Relationships><Relationship TargetMode="External"/></Relationships>')
-    with pytest.raises(OfficeScanError):inspect_office('Book.xlsx',f.getvalue(),{},set())
-    with pytest.raises(OfficeScanError):inspect_office('Book.xlsx',b'not-a-package',{},set())
-
-
 def test_guarded_mount_syntax_and_idempotence():
     import ast
     r="""def dispatch_remote(service,method,parts,query,body):
@@ -182,21 +167,7 @@ def test_guarded_mount_syntax_and_idempotence():
     finally:
         server.server_close()
 """;assert lifecycle(lifecycle(l))==lifecycle(l);ast.parse(lifecycle(l))
-    t="""class GitRemote:
-    def scan(self):
-        for x in y:
-            for z in w:
-                raw=self.run(repo,'cat-file','blob',blob,limit=MAX_BLOB)[1]
-""";assert security(security(t))==security(t);ast.parse(security(t))
     with pytest.raises(RuntimeError):route(r.replace('with translated():','with other():'))
-
-
-def test_decoded_editor_html_split_secret():
-    from main_computer.revision_office_security import inspect_saved_content
-    data=json.dumps({'format':1,'html':'<p>fixture&#45;<b>secret</b>&#45;marker</p>','layout':{}}).encode()
-    assert b'fixture-secret-marker' not in data
-    n,rows=inspect_saved_content('draft.json',data,{'fixture':b'fixture-secret-marker'},set())
-    assert n>0 and rows==[{'rule':'fixture','entry_id':'decoded-draft'}]
 
 
 def test_member_addition_and_archive_pending_refusal(env):

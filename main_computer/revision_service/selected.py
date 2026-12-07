@@ -19,6 +19,7 @@ import time
 import uuid
 
 from .service import RevisionError, clean_text, fail, within
+from . import incumbent_hook
 
 MAX_FILES = 64
 MAX_FILE = 16 * 1024 * 1024
@@ -178,20 +179,19 @@ class SelectedRevisions:
     def git(self, root, *args, **kw):
         return self.s.git.run(root, *args, **kw)[1]
 
-    def check_repo(self, root):
+    def check_repo(self, root, *, incumbent_hooks=False):
         gd=root/'.git'
         verify_direct_metadata(root)
         self.s.git.require(root)
         for name in ('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply','sequencer','BISECT_START','index.lock','shallow'):
             if (gd / name).exists():
                 fail('REPOSITORY_BUSY', 'Repository has an unfinished operation or unsupported history.', 409)
-        # Do not bypass project security hooks. B2 has no governed hook runner.
-        hooks = gd / 'hooks'
-        if hooks.exists() and (hooks.is_symlink() or any(not p.name.endswith('.sample') for p in hooks.iterdir())):
-            fail('HOOK_POLICY_UNSUPPORTED', 'Configured repository hooks require governed integration.', 422)
+        # Selected commits execute the incumbent hook; publication only admits
+        # that known pre-commit hook (it does not create a commit).
+        incumbent_hook.discover(self.s,root,admit=incumbent_hooks)
         raw = self.git(root, 'config', '--local', '--no-includes', '--name-only', '--null', '--list')
         keys = [k.lower() for k in raw.split(b'\0') if k]
-        if any(k in (b'core.hookspath', b'core.splitindex', b'core.sparsecheckout', b'index.sparse', b'commit.gpgsign', b'core.attributesfile') or k.startswith((b'author.',b'committer.')) or k.startswith(b'extensions.') and k != b'extensions.objectformat' for k in keys):
+        if any(k in (b'core.splitindex', b'core.sparsecheckout', b'index.sparse', b'commit.gpgsign', b'core.attributesfile') or k.startswith((b'author.',b'committer.')) or k.startswith(b'extensions.') and k != b'extensions.objectformat' for k in keys):
             fail('UNSUPPORTED_COMMIT_CONFIG', 'Repository requires configuration support not available in B2.', 422)
         rc, auto = self.s.git.run(root, 'config', '--local', '--bool', '--get', 'core.autocrlf', allow=(0,1))
         if not rc and auto.strip() != b'false':
@@ -208,7 +208,8 @@ class SelectedRevisions:
 
     def snapshot(self, root, paths, source, revision=None, *, allow_unchanged=False):
         deadline=time.monotonic()+20
-        state = self.check_repo(root)
+        state = self.check_repo(root,incumbent_hooks=True)
+        hook_policy = incumbent_hook.discover(self.s,root,admit=True)
         gd = root / '.git'
         before_index = file_bytes(gd / 'index', MAX_INDEX)
         before_config = file_bytes(gd / 'config', MAX_INDEX)
@@ -217,10 +218,8 @@ class SelectedRevisions:
             fail('UNSUPPORTED_OBJECT_FORMAT', 'Unsupported Git object format.', 422)
         index = parse_entries(self.git(root, 'ls-files','--stage','-z'))
         tree = parse_entries(self.git(root, 'ls-tree','-r','-z',state['head_oid']), tree=True) if state['head_oid'] else {}
-        identity = self.s.git.identity(root)['identity']
-        name, email = identity['user.name']['local'], identity['user.email']['local']
-        if not name or not email or '@' not in email or any(c in name+email for c in '\r\n<>') or any(c.isspace() for c in email):
-            fail('IDENTITY_REQUIRED', 'Configure a valid repository-local commit identity.', 422)
+        from .origin_publication import commit_identity
+        name,email=commit_identity(self.s,root)
         if source=='historical':
             from .historical_ops import reverse_entries
             from .history import blob
@@ -300,7 +299,7 @@ class SelectedRevisions:
             selected.append(item)
         if signature(file_bytes(gd/'index', MAX_INDEX)) != signature(before_index) or signature(file_bytes(gd/'config', MAX_INDEX)) != signature(before_config) or self.s.git.state(root) != state:
             fail('STALE_PLAN', 'Repository changed during observation.', 412)
-        evidence = {'state':state,'index_sha256':signature(before_index),'config_sha256':signature(before_config),'object_format':objfmt,'identity':{'name':name,'email':email},'selected':selected}
+        evidence = {'state':state,'index_sha256':signature(before_index),'config_sha256':signature(before_config),'object_format':objfmt,'identity':{'name':name,'email':email},'selected':selected,'pre_commit_hook':hook_policy}
         return evidence, content, before_index, index, tree
 
     def plan(self, pid, expected_version, paths, source, message, *, revision=None, changeset=None):
@@ -312,7 +311,7 @@ class SelectedRevisions:
         with self.db() as db:
             root = self.project(db,pid,expected_version)
         evidence, *_ = self.snapshot(root, sorted(paths),source,revision)
-        payload = {'id':uuid.uuid4().hex,'kind':'reverse_revision' if source=='historical' else 'preserve_selected_work','project_id':pid,'expected_version':expected_version,'source':source,'message':message,'evidence':evidence,'expires_at':time.time()+TTL,'security_scan':'local_only_not_publication_scanned' if root in self.s.production_paths else 'not_implemented_isolated_only','push':False}
+        payload = {'id':uuid.uuid4().hex,'kind':'reverse_revision' if source=='historical' else 'preserve_selected_work','project_id':pid,'expected_version':expected_version,'source':source,'message':message,'evidence':evidence,'expires_at':time.time()+TTL,'security_scan':'incumbent_pre_commit_hook' if evidence['pre_commit_hook'] else 'no_pre_commit_hook_configured','push':False}
         if source=='historical':
             payload.update(revision=revision,effects={'working_files_unchanged':True,'new_compensating_commit':True,'selected_index_updated':True})
         if changeset is not None:
@@ -373,7 +372,7 @@ class SelectedRevisions:
                     return self.get_op(db,row['id']), False
                 from .cutover import INSTALL_INTENTS
                 root=self.project(db,plan['project_id'],plan['expected_version'])
-                if root==self.s.main_root and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
+                if root in (self.s.main_root,self.s.checkout_root) and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
                 self.check_changeset(db,plan)
                 if time.time()>plan['expires_at']:
                     fail('PLAN_EXPIRED','Create a fresh revision plan.',412)
@@ -439,7 +438,7 @@ class SelectedRevisions:
                         plan = self.get_plan(db,value['plan_id'])
                         root = self.project(db,plan['project_id'],plan['expected_version'])
                         from .cutover import INSTALL_INTENTS
-                        if root==self.s.main_root and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
+                        if root in (self.s.main_root,self.s.checkout_root) and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
                         self.change(db,op,'running')
                     from .advanced import Advanced, REF_INTENTS, COMPOSE_INTENTS
                     from .remote_ops import RemoteOperations, INTENTS as REMOTE_INTENTS
@@ -518,10 +517,15 @@ class SelectedRevisions:
             tree_oid = run('write-tree',index_path=commit_index).strip().decode('ascii')
             if parse_entries(run('ls-tree','-r','-z',tree_oid),tree=True)!=next_tree or parse_entries(run('ls-files','--stage','-z',index_path=next_index))!=next_entries:
                 fail('TREE_UNVERIFIED','Prepared tree or index differs from intended effects.',409)
+            # commit-tree itself never invokes pre-commit. Execute the known
+            # incumbent against the same private index used for the exact tree.
+            hook_result = incumbent_hook.run(self.s,root,expected.get('pre_commit_hook'),commit_index,hooks)
+            if run('write-tree',index_path=commit_index).strip().decode('ascii') != tree_oid:
+                fail('TREE_UNVERIFIED','Pre-commit hook changed the approved tree.',409)
             args = ['commit-tree',tree_oid]
             if head: args += ['-p',head]
             if expected.get('additional_parent'): args += ['-p',expected['additional_parent']]
-            commit_oid = run(*args,stdin_data=(plan['message']+'\n').encode()).strip().decode('ascii')
+            commit_oid = run(*args,stdin_data=(plan['message']+'\n').encode(),commit_identity=expected['identity']).strip().decode('ascii')
             # Verify selected blob bytes and exact commit structure before ref mutation.
             for entry in expected['selected']:
                 if entry['target'] and sha(run('cat-file','blob',entry['target'][1],output_limit=MAX_FILE)) != entry['content_sha256']:
@@ -550,7 +554,7 @@ class SelectedRevisions:
                     created = True
                     f.write(new_index); f.flush(); os.fsync(f.fileno())
                 ref='refs/heads/'+expected['state']['branch']
-                receipt={'old_head':head,'new_head':commit_oid,'tree':tree_oid,'ref':ref,'old_index_sha256':signature(original),'new_index_sha256':sha(new_index),'selected_count':len(paths)}
+                receipt={'old_head':head,'new_head':commit_oid,'tree':tree_oid,'ref':ref,'old_index_sha256':signature(original),'new_index_sha256':sha(new_index),'selected_count':len(paths),'pre_commit_hook':hook_result}
                 if plan['source']=='composition':
                     receipt.update(kind=plan['kind'],working_files_written=False,**{k:expected[k] for k in ('integrated_revision','additional_parent','merge_base') if k in expected})
                 if plan['kind']=='reverse_revision':

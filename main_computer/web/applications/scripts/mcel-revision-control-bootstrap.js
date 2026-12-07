@@ -22,13 +22,20 @@
     workspaceViewAddress:projectView,commitWorkspaceView:path=>{const href=projectView(path);if(!address?.commit(href))return false;acceptedHref=href;remember();return true;},
     beforeAddressableView:()=>port.canDepart(),addressableViewGroups:nav.groups});
    global.__mcelWorkbench=Object.freeze({app,appId:"revision-control"});
-   let closed=false,epoch=0,chain=Promise.resolve(),timer=null;
+   let closed=false,epoch=0,chain=Promise.resolve(),timer=null,refreshingOperation=false,refreshingLifecycle=false,lastLifecycle=0;
    const read=name=>app.readState("state:"+name);
    const run=async (name,args={})=>{if(closed)return;const out=await app.execute("intent:"+name,args);if(out?.disposition==="failed"||out?.disposition?.startsWith("refused"))status.textContent="Revision Control · "+name+": "+(out.reason||out.disposition);return out;};
+   async function refreshOperation(force=false){
+    if(closed||restoring||refreshingOperation||document.hidden||!read("project")||(!force&&!port.needsOperationRefresh())||app.workspaceOperationPending())return;
+    refreshingOperation=true;try{await run("refresh-operation-result");}finally{refreshingOperation=false;}
+   }
    const load=async (ticket,context=false)=>{
     if(closed||ticket!==epoch)return;
     const project=read("project"),view=read("view");
-    if(context&&project){await run("read-context");if(ticket!==epoch)return;}
+    if(context&&project){const result=await run("read-context");if(ticket!==epoch)return;
+      if(result?.disposition==='completed')status.textContent="Revision Control · "+read("context").status;
+    }
+    if(context&&project&&ticket===epoch){await run("observe-review");if(ticket!==epoch)return;await refreshOperation(true);lastLifecycle=Date.now();}
     if(view==="binaries"){await run("binary-status");return;}
     if(view==="groups"){await run("load-groups");return;}
     if(!project||!read("context")?.status?.startsWith("Repository observed"))return;
@@ -40,28 +47,39 @@
       else if(read('file'))await run('preview-diff');
     }
     else if(view==="history")await run("load-history",{path:"",search:""});
-    else{const names={branches:"load-branches","change-sets":"load-changesets",shelves:"load-shelves",archives:"load-archives",remote:"load-binding",operations:"load-operations",recovery:"load-recovery"};if(names[view])await run(names[view]);}
+    else if(view==="remote"){await run("discover-remotes");if(ticket===epoch)await run("load-binding");}
+    else{const names={branches:"load-branches","change-sets":"load-changesets",shelves:"load-shelves",archives:"load-archives",operations:"load-operations",recovery:"load-recovery"};if(names[view])await run(names[view]);}
    };
    function schedule(context=false){const ticket=++epoch;chain=chain.catch(()=>{}).then(()=>load(ticket,context)).catch(e=>{status.textContent="Revision Control · "+String(e?.message||e);});}
    function selection(e){const name=e.detail.intentId;
-    if(name==="intent:choose-project"){changesStale=false;if(!restoring)schedule(true);}
-    else if(name!=="intent:choose-operation"&&read("project"))queueMicrotask(()=>{if(!closed&&!port.hasReview())run("discard-plan").catch(()=>{});});
+    if(name==="intent:choose-project"){changesStale=false;status.textContent=e.detail.value?"Revision Control · observing selected repository…":"Revision Control ready · select a repository";if(!restoring)schedule(true);}
+    else if(name!=="intent:choose-operation"&&read("project"))queueMicrotask(()=>{if(!closed&&!port.hasReview()&&port.lifecycleIdle())run("observe-review").catch(()=>{});});
     if(name==="intent:choose-group"&&e.detail.value){queueMicrotask(async()=>{if(closed||read("group")!==e.detail.value)return;await run("group-detail");if(read("group")===e.detail.value)await run("load-members");});}
     if(name==="intent:choose-file"&&e.detail.value)queueMicrotask(()=>{if(!closed&&read("file")===e.detail.value&&read("view")==="changes")run("preview-diff").catch(()=>{});});
    }
-   function transition(){port.invalidateReview();if(!restoring){if(shell)acceptedHref=projectView(nav.routes[read('view')]);if(read('project'))queueMicrotask(()=>run('discard-plan').catch(()=>{}));schedule();}}
+   function transition(){port.invalidateReview();if(!restoring){if(shell)acceptedHref=projectView(nav.routes[read('view')]);if(read('project'))queueMicrotask(()=>run('observe-review').catch(()=>{}));schedule();}}
    root.addEventListener("mcel:collection-selection",selection);root.addEventListener("mcel:view-transition",transition);
-   function settled(e){const {intentId,phase,disposition}=e.detail||{};if(phase!=="settled"||disposition!=="completed")return;
+   function settled(e){const {intentId,phase,disposition}=e.detail||{};if(phase!=="settled")return;
+    if(intentId==="intent:choose-project" && (disposition==="failed"||disposition?.startsWith("refused"))){
+      const last=app.receipts().at(-1);status.textContent="Repository selection refused · "+(last?.reason||disposition)+" · finish pending work or discard the reviewed plan, then retry.";
+    }
+    if(disposition!=="completed"){if(intentId!=="intent:observe-review"&&read("project")&&!port.hasReview())queueMicrotask(()=>run("observe-review").catch(()=>{}));return;}
     if(intentId==="intent:approve-plan")changesStale=true;
+    if(intentId!=="intent:approve-plan"&&read("review")?.status==="REVIEWED"&&!port.hasReview())queueMicrotask(()=>run("observe-review").catch(()=>{}));
+    if(intentId==="intent:refresh-operation-result"&&read("review")?.status==="SUBMITTED")queueMicrotask(()=>{if(!closed&&read("review")?.status==="SUBMITTED")run("observe-review").catch(()=>{});});
+    if(["intent:lock-project","intent:unlock-project","intent:archive-project","intent:restore-project","intent:initialize-project"].includes(intentId)&&read("project"))queueMicrotask(()=>run("observe-review").catch(()=>{}));
+    if(["intent:approve-plan","intent:cancel-operation","intent:reconcile-operation","intent:read-context"].includes(intentId))queueMicrotask(()=>refreshOperation().catch(()=>{}));
     if(intentId==='intent:load-changes'&&!automaticChangeLoad&&!port.compatibleChanges()){
       const ticket=epoch,project=read('project');queueMicrotask(async()=>{if(closed||epoch!==ticket||read('project')!==project)return;await run('clear-basket');if(epoch===ticket&&read('file'))await run('choose-file',{key:''});});
     }
-    if(["intent:approve-plan","intent:toggle-file","intent:clear-basket","intent:load-changes","intent:create-changeset","intent:update-changeset","intent:close-changeset","intent:bind-target","intent:set-policy"].includes(intentId)){queueMicrotask(()=>{if(!closed&&read("project"))run("discard-plan").catch(()=>{});});}
+    if(["intent:toggle-file","intent:clear-basket","intent:load-changes","intent:create-changeset","intent:update-changeset","intent:close-changeset","intent:bind-target"].includes(intentId)){queueMicrotask(()=>{if(!closed&&read("project"))run("observe-review").catch(()=>{});});}
     if(["intent:create-changeset","intent:update-changeset","intent:close-changeset"].includes(intentId))queueMicrotask(()=>run("load-changesets").catch(()=>{}));
     if(intentId==="intent:bind-target")queueMicrotask(()=>run("load-binding").catch(()=>{}));
-    if(intentId==="intent:set-policy")queueMicrotask(()=>run("load-policy").catch(()=>{}));
     if(intentId==="intent:register-project")queueMicrotask(()=>run("load-projects").catch(()=>{}));
-    if(["intent:initialize-project","intent:lock-project","intent:unlock-project","intent:archive-project","intent:restore-project"].includes(intentId))schedule(true);
+    if(["intent:initialize-project","intent:lock-project","intent:unlock-project","intent:archive-project","intent:restore-project"].includes(intentId)){
+      // Re-observe both the registry row and its versioned workspace authority.
+      const ticket=++epoch;chain=chain.catch(()=>{}).then(async()=>{if(closed||ticket!==epoch)return;await run("load-projects");if(ticket===epoch)await load(ticket,true);});
+    }
     if(["intent:create-group","intent:add-member","intent:rename-group","intent:group-policy","intent:pause-group","intent:resume-group","intent:group-checkpoint","intent:archive-group","intent:retry-job","intent:finish-local-job"].includes(intentId))queueMicrotask(async()=>{if(closed)return;await run("load-groups");if(read("group")){await run("group-detail");await run("load-members");await run("group-jobs");}});
    }
    root.addEventListener("mcel:parity-operation",settled);
@@ -116,7 +134,15 @@
    if(shell){owner=shell.registerResourceNavigation(global,{bindingId:'revision-control-workspace',isCurrent:()=>!closed&&root.isConnected,isDirty:()=>!canDepart(),authorize:()=>false,deliver:()=>({status:'refused',effect:'none'}),dispose:()=>{},workspaceAddress:()=>acceptedHref});if(!owner)throw Error('Revision Control departure guard enrollment refused');}
    const unload=e=>{if(!canDepart()){e.preventDefault();e.returnValue='';}};
    global.addEventListener('beforeunload',unload);
-   timer=setInterval(()=>{if(!closed&&!restoring&&!document.hidden&&read("view")==="operations"&&read("project"))run("load-operations").catch(()=>{});},5000);
+   async function refreshLifecycle(){
+    if(closed||restoring||document.hidden||!read("project")||app.workspaceOperationPending()||refreshingLifecycle||!port.lifecycleIdle()||Date.now()-lastLifecycle<20000)return;
+    refreshingLifecycle=true;const ticket=epoch,p=read("project");try{
+      await run("read-context");if(closed||ticket!==epoch||read("project")!==p)return;
+      await run("observe-review");if(closed||ticket!==epoch||read("project")!==p)return;
+      await refreshOperation(true);lastLifecycle=Date.now();
+    }finally{refreshingLifecycle=false;}
+   }
+   timer=setInterval(async()=>{await refreshLifecycle().catch(()=>{});await refreshOperation().catch(()=>{});if(!closed&&!restoring&&!document.hidden&&read("view")==="operations"&&read("project")&&!app.workspaceOperationPending())run("load-operations").catch(()=>{});},3000);
    app.onDispose(()=>{closed=true;++epoch;clearInterval(timer);global.removeEventListener('beforeunload',unload);owner?.release();address.release();root.removeEventListener("mcel:collection-selection",selection);root.removeEventListener("mcel:view-transition",transition);root.removeEventListener("mcel:parity-operation",settled);port.dispose();});
    if(!address.commit(initialHref,'replace'))throw Error('Initial Revision Control address refused');remember();
    restoring=true;root.inert=true;await resolveProject(++epoch);

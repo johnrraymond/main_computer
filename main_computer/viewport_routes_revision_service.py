@@ -36,6 +36,24 @@ def error(code, message, status=400):
     raise RevisionError(code, message, status)
 
 
+def user_source_checkout(installation):
+    """One exact per-user checkout, not a recursive home-directory grant."""
+    candidate = Path.home() / 'main_computer'
+    try:
+        if (not candidate.is_dir() or candidate.resolve() != candidate or candidate.is_symlink()
+                or getattr(candidate.lstat(), 'st_file_attributes', 0) & 0x400):
+            return None
+        marker = candidate / '.git'
+        if (not marker.is_dir() or marker.is_symlink()
+                or getattr(marker.lstat(), 'st_file_attributes', 0) & 0x400):
+            return None
+        if candidate != installation and (candidate in installation.parents or installation in candidate.parents):
+            return None
+        return candidate
+    except (OSError, RuntimeError):
+        return None
+
+
 def scope_config(server):
     root = Path(server.debug_root).resolve()
     def paths(name):
@@ -50,7 +68,18 @@ def scope_config(server):
         error('INVALID_SERVER_SCOPE', 'Isolated write roots must be outside the installation.', 503)
     from main_computer.revision_service.cutover import production_paths
     production=production_paths(root)
-    return RevisionService(root / 'runtime' / 'revision-service', [*read,*production], write_roots=write, main_root=root, production_paths=production)
+    # Home discovery is a trusted host choice, never an implicit property of
+    # arbitrary service contexts (fixtures, migration tools, isolated hosts).
+    checkout=user_source_checkout(root) if getattr(server, 'revision_discover_user_checkout', False) is True else None
+    if checkout is not None:
+        # Explicit operator configuration (including an empty value) wins.
+        # Otherwise admit only the ordinary user checkout for local preservation.
+        # Registry lock and all remote target/credential/security gates remain.
+        if 'MAIN_COMPUTER_REVISION_PRODUCTION_PROJECTS' not in os.environ:
+            production=[checkout]
+        read.append(checkout)
+    return RevisionService(root / 'runtime' / 'revision-service', [*read,*production], write_roots=write,
+                           main_root=root, checkout_root=checkout, production_paths=production)
 
 
 def register_main_for_viewport(server):
@@ -60,7 +89,7 @@ def register_main_for_viewport(server):
         project = result.get('project', {})
         server.signal('revision-main-project', state=result['state'],
                       reason=result.get('reason'), project_id=project.get('id'),
-                      path=str(server.debug_root), locked=project.get('locked'))
+                      path=project.get('path', str(server.debug_root)), locked=project.get('locked'))
         return result
     except (RevisionError, OSError, ValueError) as exc:
         server.signal('revision-main-project-refused', code=getattr(exc, 'code', type(exc).__name__),
@@ -117,19 +146,38 @@ def dispatch(service, method, path, query, body=None):
     if any(not SEGMENT.fullmatch(p) for p in parts):
         error('INVALID_PATH', 'Noncanonical revision path.')
     if parts and parts[0]=='binaries':
-        from main_computer.revision_service.official_binaries import OfficialBinaries,publish_staged
-        svc=OfficialBinaries(service.state_root)
+        from main_computer.revision_service.official_binaries import OfficialBinaries,publish_staged,publisher_available
+        from main_computer.revision_service.binary_publication import Publication,publication_root,observation
+        from main_computer.revision_service.native_preparation import Preparation
+        svc=OfficialBinaries(service.state_root);root=publication_root(service)
         query_fields(query)
-        if method=='GET' and parts==['binaries']:return 200,{'ok':True,**svc.status()}
+        if method=='GET' and parts==['binaries']:return 200,{'ok':True,**observation(root,svc)}
         if method=='GET' and parts==['binaries','history']:return 200,{'ok':True,'releases':svc.history()}
         if method=='POST' and len(parts)==2:
             action=parts[1]
             if action=='auto-update':result=svc.set_auto(fields(body,('enabled',))['enabled'])
             elif action=='pull':fields(body);result=svc.pull_latest()
             elif action=='select':result=svc.select(fields(body,('revision',))['revision'])
-            elif action=='publish':fields(body);result=publish_staged(svc)
+            elif action=='prepare':
+                fields(body)
+                if root is None:error('BINARY_PUBLICATION_SCOPE_REFUSED','Publish Preparation requires the admitted user source checkout.',403)
+                Preparation(root,policy=svc).prepare(no_build=True)
+                result=svc.status()
+            elif action=='publication-review':
+                fields(body)
+                if root is None:error('BINARY_PUBLICATION_SCOPE_REFUSED','Publication requires the admitted user source checkout.',403)
+                if not publisher_available():error('OFFICIAL_PUBLISHER_REQUIRED','Publisher token and GitHub CLI required.',403)
+                return 200,{'ok':True,**Publication(root,policy=svc).review()}
+            elif action=='publish':
+                # Legacy no-approval call must remain refused (including when a
+                # credential exists). No browser-selected repository or key.
+                fields(body,optional=('approval',))
+                if not body.get('approval'):publish_staged(svc)
+                if root is None:error('BINARY_PUBLICATION_SCOPE_REFUSED','Publication requires the admitted user source checkout.',403)
+                receipt=publish_staged(svc,root=root,approval=body['approval'])
+                result={**svc.status(),'publication_operation':receipt}
             else:error('BINARY_ROUTE_NOT_FOUND','Unknown binary operation.',404)
-            return 200,{'ok':True,**result}
+            return 200,{'ok':True,**observation(root,svc,result)}
         error('BINARY_ROUTE_NOT_FOUND','Unknown binary operation.',404)
     if method=='POST' and parts==['intents'] and isinstance(body,dict) and isinstance(body.get('project_id'),str) and ID.fullmatch(body['project_id']):
         from main_computer.revision_service.cutover import authorize_intent

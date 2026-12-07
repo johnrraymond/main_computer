@@ -502,3 +502,33 @@ def test_shipped_contract_must_match_registry(tmp_path):
     with pytest.raises(RuntimeError,match='CONTRACT_REGISTRY_DRIFT'):
         M.run(root,root)
     assert not (root/M.PENDING).exists()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires native Windows DACL APIs')
+def test_rollback_carry_directory_acls_native_long_paths(setup, monkeypatch):
+    from main_computer import auth_windows_acl as A, auth_bootstrap as auth
+    root, old, journal, meta, life = setup
+    secret = root/'runtime/state/private'
+    A.create_private_directory(secret, auth._sid())
+    nested = secret/('x'*60)/('y'*60)
+    os.makedirs(U.windows_long_path(nested), exist_ok=True)
+    with open(U.windows_long_path(nested/'credential.bin'), 'wb') as f:
+        f.write(b'keep')
+    witnesses = {str(p.relative_to(root)): A.directory_security_signature(p)
+                 for p in (root, root/'runtime', secret, nested.parent, nested)}
+    original = subprocess.run
+    def guarded(args, *a, **kw):
+        if isinstance(args, (list,tuple)) and Path(args[0]).name.lower() in ('powershell.exe','pwsh.exe'):
+            pytest.fail(f'Unexpected PowerShell ACL copy: {args}')
+        return original(args,*a,**kw)
+    original_copy = U.copy_directory_acls
+    def native_only(*a, **kw):
+        with monkeypatch.context() as m:
+            m.setattr(subprocess,'run',guarded)
+            return original_copy(*a,**kw)
+    monkeypatch.setattr(U,'copy_directory_acls',native_only)
+    result = S.apply(root,life,meta)
+    assert result['startup_verified']
+    assert all(A.directory_security_signature(root/rel)==sig for rel,sig in witnesses.items())
+    with open(U.windows_long_path(nested/'credential.bin'),'rb') as f:
+        assert f.read()==b'keep'

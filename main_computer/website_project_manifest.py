@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import threading
+from functools import wraps
 import html
 import json
 import os
@@ -3031,6 +3033,44 @@ def ensure_website_project_artifacts(
         runtime_path.write_text(DEFAULT_PAGE_RUNTIME_JS, encoding="utf-8")
 
 
+# Shared in-process serialization for the website project authority, including
+# legacy callers. A revision is an observation of the editable project bytes,
+# not a timestamp or a client-supplied path.
+_PROJECT_LOCK = threading.RLock()
+
+class WebsiteRevisionConflict(WebsiteProjectError):
+    pass
+
+
+def _project_serialized(fn):
+    @wraps(fn)
+    def call(*args, **kwargs):
+        with _PROJECT_LOCK:
+            return fn(*args, **kwargs)
+    return call
+
+
+def _website_revision(project):
+    digest = hashlib.sha256()
+    digest.update(project.id.encode('ascii'))
+    for name in ('site.json', 'index.html', 'style.css', 'script.js', 'builder.json', PAGE_RUNTIME_OUTPUT.as_posix()):
+        path = project.path / name
+        if path.is_symlink() or not path.resolve().is_relative_to(project.path.resolve()):
+            raise WebsiteProjectError('Website artifact escaped project: ' + name)
+        digest.update(name.encode('utf-8') + b'\0')
+        if path.exists():
+            digest.update(b'present' + hashlib.sha256(path.read_bytes()).digest())
+        else:
+            digest.update(b'absent')
+    return digest.hexdigest()
+
+
+def _require_website_revision(project, expected):
+    if expected is not None and (not isinstance(expected, str) or expected != _website_revision(project)):
+        raise WebsiteRevisionConflict('Website changed since opening; preserve draft and reopen before saving.')
+
+
+@_project_serialized
 def create_website_project(
     repo_root: Path,
     site_id: object,
@@ -3238,16 +3278,19 @@ def remove_website_local_platform_registration(repo_root: Path, site_id: object)
     }
 
 
+@_project_serialized
 def archive_website_project(
     repo_root: Path,
     site_id: object,
     *,
     regenerate_compose: bool = True,
+    expected_revision: str | None = None,
 ) -> dict[str, Any]:
     clean_id = validate_site_id(site_id)
     if clean_id in PROTECTED_ARCHIVE_SITE_IDS:
         raise WebsiteProjectError("Hub Site is protected and cannot be archived.")
     project = load_website_project(repo_root, clean_id)
+    _require_website_revision(project, expected_revision)
     archive_dir = _archive_folder_for_site(repo_root, clean_id)
     archived_at = utc_now()
     archive_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -3286,6 +3329,7 @@ def archive_website_project(
     }
 
 
+@_project_serialized
 def create_local_platform_website_project(
     repo_root: Path,
     site_id: object,
@@ -3358,6 +3402,7 @@ def load_website_project(repo_root: Path, site_id: object) -> WebsiteProject:
     )
 
 
+@_project_serialized
 def list_website_projects(repo_root: Path, *, ensure_defaults: bool = True) -> list[WebsiteProject]:
     if ensure_defaults:
         ensure_default_website_projects(repo_root)
@@ -3374,10 +3419,12 @@ def list_website_projects(repo_root: Path, *, ensure_defaults: bool = True) -> l
     return sorted(projects, key=lambda project: (default_order.get(project.id, 1000), project.name.lower(), project.id))
 
 
+@_project_serialized
 def read_website_project_files(repo_root: Path, site_id: object) -> dict[str, Any]:
     project = load_website_project(repo_root, site_id)
     return {
         "site": project.to_dict(repo_root),
+        "revision": _website_revision(project),
         "html": _read_optional_text(project.path / "index.html"),
         "css": _read_optional_text(project.path / "style.css"),
         "js": _read_optional_text(project.path / "script.js"),
@@ -3400,6 +3447,7 @@ def _coerce_limited_text(value: object, field: str) -> str:
     return text
 
 
+@_project_serialized
 def save_website_project_files(
     repo_root: Path,
     site_id: object,
@@ -3408,8 +3456,10 @@ def save_website_project_files(
     css: object | None = None,
     js: object | None = None,
     builder: object | None = None,
+    expected_revision: str | None = None,
 ) -> WebsiteProject:
     project = load_website_project(repo_root, site_id)
+    _require_website_revision(project, expected_revision)
     html_text = _coerce_limited_text(html, "index.html") if html is not None else None
     css_text = _coerce_limited_text(css, "style.css") if css is not None else None
     js_text = _coerce_limited_text(js, "script.js") if js is not None else None

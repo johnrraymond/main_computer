@@ -36,6 +36,15 @@ def _isolate_local_platform_and_docker_state(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(website_project_manifest, "_site_web_port_can_bind", lambda port: True)
 
 
+
+@pytest.fixture(params=["docker", r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"], ids=["bare-docker", "absolute-windows-docker"])
+def docker_mutation_executable(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> str:
+    executable = request.param
+    runtime = ContainerRuntime("docker", (executable,), (executable, "compose"), "test")
+    monkeypatch.setattr(website_project_manifest, "resolve_container_runtime", lambda **kwargs: runtime)
+    return executable
+
+
 def _find_free_generated_port_pair() -> tuple[int, int]:
     for prod_port in range(32000, 34000, 2):
         first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -584,7 +593,9 @@ def test_website_publish_plan_is_manifest_driven_and_dry_run_safe(monkeypatch, t
     assert plan["service"] == "hub-local"
     assert plan["url"] == "http://localhost:18080/"
     assert plan["compose_project"] == "main-computer-website-hub-site"
-    assert plan["compose_path"].endswith("runtime/websites/hub-site/.main-computer/local-platform/docker-compose.yml")
+    assert Path(plan["compose_path"]) == (
+        tmp_path / "runtime" / "websites" / "hub-site" / ".main-computer" / "local-platform" / "docker-compose.yml"
+    )
     assert "-p" in plan["command"]
     assert "main-computer-website-hub-site" in plan["command"]
     assert "--force-recreate" not in plan["command"]
@@ -1162,6 +1173,7 @@ def test_website_publish_plan_marks_expected_site_port_owner_reconcilable(
 def test_publish_website_repairs_stale_local_platform_site_port_owner_before_compose(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    docker_mutation_executable: str,
 ) -> None:
     list_website_projects(tmp_path)
     state = {"removed": False}
@@ -1191,7 +1203,7 @@ def test_publish_website_repairs_stale_local_platform_site_port_owner_before_com
 
     def fake_run_docker_mutation(command: list[str], timeout_s: float = 15.0) -> dict[str, object]:
         docker_commands.append(command)
-        assert command == ["docker", "rm", "-f", "main-computer-local-platform-hub-local-1"]
+        assert command == [docker_mutation_executable, "rm", "-f", "main-computer-local-platform-hub-local-1"]
         state["removed"] = True
         return {"ok": True, "returncode": 0, "stdout": "", "stderr": ""}
 
@@ -1212,7 +1224,7 @@ def test_publish_website_repairs_stale_local_platform_site_port_owner_before_com
     assert result["site_web_port_repair"]["removed_containers"] == [
         "main-computer-local-platform-hub-local-1"
     ]
-    assert docker_commands == [["docker", "rm", "-f", "main-computer-local-platform-hub-local-1"]]
+    assert docker_commands == [[docker_mutation_executable, "rm", "-f", "main-computer-local-platform-hub-local-1"]]
     assert result["plan"]["site_web_port_preflight"]["status"] == "available"
 
 
@@ -1711,6 +1723,7 @@ def _configure_directus_connection_for_publish(tmp_path: Path, *, mode: str = "u
 def test_directus_reuse_removes_stale_container_but_keeps_volumes(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    docker_mutation_executable: str,
 ) -> None:
     _configure_directus_connection_for_publish(tmp_path, mode="use_existing")
     monkeypatch.setattr(
@@ -1746,12 +1759,13 @@ def test_directus_reuse_removes_stale_container_but_keeps_volumes(
     assert result["ok"] is True
     assert result["removed_containers"] == ["main-computer-local-platform-zzzzz-directus-1"]
     assert result["removed_volumes"] == []
-    assert commands == [["docker", "rm", "-f", "main-computer-local-platform-zzzzz-directus-1"]]
+    assert commands == [[docker_mutation_executable, "rm", "-f", "main-computer-local-platform-zzzzz-directus-1"]]
 
 
 def test_directus_overwrite_removes_matching_containers_and_selected_volumes(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    docker_mutation_executable: str,
 ) -> None:
     _configure_directus_connection_for_publish(tmp_path, mode="overwrite_existing")
     monkeypatch.setattr(
@@ -1797,10 +1811,10 @@ def test_directus_overwrite_removes_matching_containers_and_selected_volumes(
     ]
     assert result["removed_volumes"] == ["zzzzz_directus_database", "zzzzz_directus_uploads"]
     assert commands == [
-        ["docker", "rm", "-f", "main-computer-local-platform-zzzzz-directus-1"],
-        ["docker", "rm", "-f", "main-computer-local-platform-unleashed-zzzzz-directus-1"],
-        ["docker", "volume", "rm", "zzzzz_directus_database"],
-        ["docker", "volume", "rm", "zzzzz_directus_uploads"],
+        [docker_mutation_executable, "rm", "-f", "main-computer-local-platform-zzzzz-directus-1"],
+        [docker_mutation_executable, "rm", "-f", "main-computer-local-platform-unleashed-zzzzz-directus-1"],
+        [docker_mutation_executable, "volume", "rm", "zzzzz_directus_database"],
+        [docker_mutation_executable, "volume", "rm", "zzzzz_directus_uploads"],
     ]
     refreshed = website_project_manifest.load_website_project(tmp_path, "zzzzz")
     connection = refreshed.manifest["backend"]["cms"]["local_connection"]

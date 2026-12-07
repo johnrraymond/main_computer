@@ -2,18 +2,22 @@
 
 ## Status
 
+**WS00 successor decision (2026-12-06):** [Web Studio](web-studio/README.md) (`web-studio`) is the independently registered target MCEL application. Website Builder (`website-builder`) remains the incumbent native application until accepted retirement. Existing machine-readable IDs in this document are incumbent requirements and migration traceability, not a direction to register a canonical package under the incumbent ID. New implementation requirements are governed by [Web Studio requirements](web-studio/requirements.md) and [migration and acceptance](web-studio/acceptance.md). The WB01 findings and domain requirements remain binding as inherited obligations. No runtime enrollment is performed by WS00.
+
 This is the documentation-first requirements contract for Website Builder and the saved websites under `runtime/websites/<site-id>`.
 
-The current implementation already has a Website Builder app, selectable saved sites, a GrapesJS design surface, draft/local/dev/remote preview lanes, local server publishing, remote Coolify publishing controls, blog/runtime setup, Directus/SQLite integration, site manifests, generated site server runtime files, and tests around website projects, publish targets, generated compose files, blog runtime setup, and golden website path smokes. It now has a dedicated Website Builder semantic adapter registered with the MCEL domain-adapter registry for the bounded WebsiteProject authoring, runtime setup, publish-lane preflight, and Git Tools handoff scope.
+WB01 (2026-12-06), baseline `main_computer_test-20261206-155056.zip`, establishes the documentation-first migration contract. See [WB01 authority audit and migration gates](website-builder-wb01-mcel-migration.md). This is not a promotion or an implementation patch.
 
-So this document must be read as:
+The incumbent is a native Website Builder with a registered semantic adapter, saved website project manifests, GrapesJS, draft/local/dev/remote preview lanes, publishing controls, blog/runtime setup, Directus/SQLite and generated site runtimes. The adapter declares 12 intents and eight objects; injected-runtime tests establish bounded intent behavior, not canonical MCEL mounting or live service execution.
 
 ```text
-current: semantic-runtime Website Builder + saved website project manifests + local/dev/remote publish lanes
-proven scope: site authoring, runtime configuration, publish-lane preflight/receipts, website evidence, and Git Tools handoff preparation
+current: native application + scope-limited semantic adapter
+canonical paired application package: absent
+production MCEL operational acceptance: not established
+target: separate canonical Web Studio (web-studio); no native fallback at any stage
 ```
 
-The requirements registry parses this document. MCEL Lab and the repository truth audit compare it with app blueprints, adapter coverage, surface policy, runtime evidence, and acceptance evidence. This document is specification evidence, not implementation proof.
+The requirements registry parses this document. Existing machine-readable identifiers are retained where they identify incumbent contracts; legacy identifiers do not authorize continued legacy implementation. `current_adapter_status: executable` on incumbent intents describes declared adapter coverage, not proof of live capability. The target is governed by MCEL authoring, Navigation Law, Form Law, shared presentation and Chrome apply/unapply. Do not promote the runtime or registry on documentation alone.
 
 ## Roadmap use cases
 
@@ -124,9 +128,9 @@ layout_implications:
   - visit buttons must show which lane they open
 ```
 
-### Use case 4: hand website changes to Git Tools
+### Use case 4: hand website changes to Revision Control
 
-A website edit changes repository files. The user should be able to hand those website-scoped changes to Git Tools, select exactly which site files belong in a commit, commit them locally, and push through the existing governed local-Gitea workflow.
+A website edit changes repository files. The user should be able to hand those website-scoped changes to Revision Control, select exactly which site files belong in a commit, commit them locally, and push through the existing governed local-Gitea workflow.
 
 ```mcel-use-case
 id: website-builder.use-case.git-tools-handoff
@@ -139,19 +143,15 @@ user_goal: >
   Tools for file selection, commit, and governed push rather than hiding Git
   mutation inside Website Builder.
 current_support:
-  - Website Builder has Git history/review controls.
-  - Git Tools already has a governed local-Gitea push workflow.
+  - Native Website Builder has direct Git history/review/mutation controls.
+  - Legacy prepareGitToolsHandoff declares website-scoped changed-file basket evidence.
   - website project files live under repository-relative runtime/websites/<site-id>.
-current_support:
-  - website-scoped changed-file basket evidence
-  - explicit handoff preparation from Website Builder to Git Tools
-  - Git Tools remains the owner for commit and governed push execution
-  - Git Tools governed push receipt can be linked back to the website project
+  - Revision Control has governed repository operations; website integration is not yet established.
 acceptance:
   - Website Builder does not silently commit or push when saving a site.
   - Website-scoped changes can be filtered to runtime/websites/<site-id>.
-  - Selected website files can be handed to Git Tools for add/commit.
-  - Git Tools owns governed push evidence.
+  - Selected website files can be handed to Revision Control for add/commit.
+  - Revision Control owns governed push evidence.
   - Website Builder may display Git receipts but does not pretend they are page preview state.
 layout_implications:
   - Git evidence is secondary to editing and publishing
@@ -163,13 +163,13 @@ layout_implications:
 id: website-builder
 title: Website Builder and Websites
 status: specified
-current_runtime_status: fullApplicationSemanticReady
+current_runtime_status: scope-limited-semantic-runtime
 current_semantic_runtime_scope: website-builder-site-authoring-publish-handoff-v1
 target_runtime_status: full-application-semantic-runtime
 dominant_object: WebsiteProject
 primary_user_goal: >
   Edit saved websites, configure optional site runtime layers, preview and
-  publish to explicit lanes, and hand repository changes to Git Tools without
+  publish to explicit lanes, and hand repository changes to Revision Control without
   confusing author-owned source, generated runtime evidence, deployment targets,
   or remote sync.
 current_sources:
@@ -224,7 +224,7 @@ id: website-builder.form.action.author-preview-publish
 app: website-builder
 status: specified
 primitive: action
-meaning: The user selects a website, edits content or style, previews draft output, saves source artifacts, configures runtime layers, publishes to an explicit lane, or hands work to Git Tools.
+meaning: The user selects a website, edits content or style, previews draft output, saves source artifacts, configures runtime layers, publishes to an explicit lane, or hands work to Revision Control.
 relationships:
   - Edit and save actions mutate only the selected website source artifacts.
   - Preview actions derive evidence without publishing.
@@ -242,7 +242,7 @@ status: specified
 primitive: work-surface
 meaning: The primary stable work surface for selecting a website project, authoring source, inspecting preview evidence, configuring runtime state, and preparing publish or handoff actions.
 relationships:
-  - Enables site selection, content/style editing, source save, draft preview, runtime setup review, publish preflight, and Git Tools handoff.
+  - Enables site selection, content/style editing, source save, draft preview, runtime setup review, publish preflight, and Revision Control handoff.
   - Keeps author-owned source, generated evidence, runtime setup, and publish state connected to the selected website project.
   - Presents deployment evidence as a governed extension of the authoring workflow.
 constraints:
@@ -334,14 +334,15 @@ data/content.sqlite               local content database artifact
 .main-computer/runtime/app.py     packaged site server runtime
 runtime.json/page-runtime.json    runtime evidence receipts
 dist/data/publish-manifest.json   publishable content evidence
-Git Tools                         repository commit/push evidence
+Revision Control                         repository commit/push evidence
 ```
 
 The product law is:
 
 ```text
 Website Builder owns site editing, runtime setup, preview, and publish planning.
-Git Tools owns repository add/commit/push evidence.
+Revision Control owns repository add/commit/push evidence, history, restore and reversal.
+The superseded incumbent rule was "Git Tools owns repository add/commit/push evidence"; it is retained here only as a historical contract reference.
 Saving, previewing, publishing, committing, and pushing are separate user actions.
 ```
 
@@ -485,13 +486,16 @@ aspect: git
 object: WebsiteChangeSet
 requirement: >
   Website Builder may show website-scoped Git evidence, but add/commit/push
-  workflows should be delegated to Git Tools so repository mutation follows the
-  governed Git Tools receipts and recovery model.
+  workflows, historical inspection, restore, accept-head and reversal must be delegated
+  to Revision Control under its existing registered-repository authority and receipts.
+  Resolve the site scope to the actual repository and selected paths; do not assume
+  a website is a separate repository.
 acceptance:
   - Website save does not commit.
   - Website publish does not push to Git.
-  - Website-scoped changed files can be handed to Git Tools.
-  - Git Tools push receipts can be linked back to the website project.
+  - Website-scoped changed files can be handed to Revision Control.
+  - Revision Control push receipts can be linked back to the website project.
+  - Direct website Git mutation endpoint and UI are retired after equivalent delegated operations pass acceptance.
 ```
 
 ```mcel-requirement
@@ -528,15 +532,118 @@ requirement: >
   adapter can derive website state, expose site/edit/runtime/publish intents,
   preflight risky actions, produce receipts, and classify recovery paths.
 current_state: >
-  Website Builder has a working app and website project model, but no dedicated
-  adapter is registered with the MCEL domain-adapter registry.
+  A dedicated adapter is registered, but the incumbent is native and the canonical
+  application package and live operational binding have not been established.
 acceptance:
   - Adapter derives selected site, dirty state, lane state, runtime state, and
     publish target state.
   - Adapter marks read-only, local mutation, remote mutation, and Git handoff
     intents separately.
   - MCEL truth gate does not report fullApplicationSemanticReady until all
-    required intents are covered.
+    required intents are covered by the canonical package, real bound operations,
+    observed effects, and pure-cutover acceptance.
+```
+
+## WB01 canonical migration laws
+
+```mcel-requirement
+id: website-builder.canonical-application
+app: website-builder
+status: specified
+type: product-law
+aspect: architecture
+object: WebsiteProject
+requirement: >
+  The paired HTML/JavaScript MCEL package is the sole application authority after cutover. GrapesJS and preview are bounded engines; website artifacts remain independent.
+acceptance:
+  - Compile canonical source and bind actual capability ports.
+  - Native shell, navigation, presentation and fallback are absent at cutover.
+```
+
+```mcel-requirement
+id: website-builder.identity-and-drafts
+app: website-builder
+status: specified
+type: product-law
+aspect: source
+object: WebsiteProject
+requirement: >
+  All reads, drafts, writes and asynchronous receipts are bound to immutable site identity and selection generation.
+acceptance:
+  - Reject stale responses; never associate site A content with site B.
+  - Preserve dirty drafts or require explicit save/discard before departure.
+  - Create and archive are explicit backend operations; protected hub-site cannot be archived.
+```
+
+```mcel-requirement
+id: website-builder.preview-isolation
+app: website-builder
+status: specified
+type: product-law
+aspect: preview
+object: WebsitePreview
+requirement: >
+  Untrusted authored scripts execute outside application authority; same-origin access plus script execution must not defeat sandbox isolation.
+acceptance:
+  - Preview cannot access parent application state, credentials or mutation capabilities.
+  - Preview cannot save or deploy.
+```
+
+```mcel-requirement
+id: website-builder.publish-planning-pure
+app: website-builder
+status: specified
+type: product-law
+aspect: publishing
+object: WebsitePublishPlan
+requirement: >
+  Planning is read-only. Save and confirmed deployment are separate effects; deploy the exact saved revision and lane admitted by the plan.
+acceptance:
+  - Dry run cannot save source or mutate deployments, CMS, Git or targets.
+  - Reject stale plan or changed site/lane; receipt distinguishes execution from verification.
+```
+
+```mcel-requirement
+id: website-builder.backend-truth
+app: website-builder
+status: specified
+type: product-law
+aspect: runtime
+object: WebsiteRuntimeContract
+requirement: >
+  Production requests must never substitute fixture success for backend failure or missing binding.
+acceptance:
+  - Runtime layer discovery, intent persistence and installation return actual receipts or explicit failures.
+  - Unavailable runtime or deployment modes are not advertised as executable.
+```
+
+```mcel-requirement
+id: website-builder.canonical-lifecycle
+app: website-builder
+status: specified
+type: product-law
+aspect: architecture
+object: WebsiteProject
+requirement: >
+  Use shared MCEL navigation, form, presentation, and lifecycle authority; no competing history or styling.
+acceptance:
+  - Restore resource identity through observed inventory without replaying mutations.
+  - Dispose editors, listeners, timers and requests on unmount.
+  - Outgoing chrome unapply succeeds before incoming apply.
+```
+
+```mcel-requirement
+id: website-builder.generated-edit-scope
+app: website-builder
+status: specified
+type: product-law
+aspect: ai-editing
+object: WebsiteEditProposal
+requirement: >
+  AI website authoring is confined to the selected project; review and validation precede writes under the existing requirements policy.
+acceptance:
+  - Never modify builder implementation from website authoring.
+  - Reject stale proposals or surface explicit conflict resolution.
 ```
 
 ## Layout regions
@@ -731,13 +838,13 @@ status: planned
 region: repository-evidence-handoff
 role: advanced-evidence
 responsibility: >
-  Show website-scoped repository paths, Git history references, Git Tools
+  Show website-scoped repository paths, Git history references, Revision Control
   handoff state, and commit/push evidence as advanced information.
 owns:
   - website-scoped changed files
   - Git history references
-  - handoff to Git Tools
-  - commit/push receipts from Git Tools
+  - handoff to Revision Control
+  - commit/push receipts from Revision Control
 must_show:
   - repository-relative paths under runtime/websites/<site-id>
   - whether Git evidence is local history or remote push evidence
@@ -768,6 +875,8 @@ layout_laws:
 ```
 
 ## Intents
+
+The legacy `prepareGitToolsHandoff` identifier is preserved solely to describe the incumbent adapter. WB07 replaces it with the canonical Revision Control handoff; it must not remain a second operational path. The additional capability obligations and acceptance gates are enumerated in the WB01 ledger.
 
 ```mcel-intent
 id: website-builder.intent.list-sites
@@ -977,7 +1086,7 @@ requires:
   - working tree status
 produces:
   - website-scoped changed-file basket
-  - suggested Git Tools action
+  - suggested delegated revision action (incumbent adapter still names Git Tools)
 ```
 
 ```mcel-intent
@@ -995,9 +1104,10 @@ requires:
   - validation result
   - full-file replacement payload
 preflight:
-  - patch paths stay under selected site or explicitly approved shared source
+  - patch paths stay under the selected site; application source changes belong to Code Editor
+  - proposal base revision and draft generation still match the selected website
   - new_patch-compatible artifact exists
-  - user reviews replacement summary
+  - user reviews replacement summary before application; incumbent guarded auto-apply is a policy discrepancy
 produces:
   - changed site files
   - patch receipt
@@ -1027,7 +1137,7 @@ requires:
   - save does not publish
   - preview does not publish
   - publish does not commit
-  - commit/push is delegated to Git Tools or an explicit advanced Git workflow
+  - all repository mutations are delegated to Revision Control
   - each action produces its own status or receipt
 ```
 
@@ -1062,10 +1172,10 @@ app: website-builder
 status: specified
 type: acceptance
 requires:
-  - Website Builder domain adapter derives selected site state
-  - adapter exposes read, draft, save, preview, runtime setup, publish, and Git handoff intents
+  - canonical application derives selected site state through actual bound capabilities
+  - canonical application exposes read, draft, save, preview, runtime setup, publish, and Revision Control handoff intents
   - remote publish intents require confirmation and recovery receipts
-  - MCEL truth gate reports fullApplicationSemanticReady only after every required intent is covered
+  - MCEL truth gate reports fullApplicationSemanticReady only after canonical mounting, real operational evidence and every required acceptance gate are proven
 ```
 
 ## MCEL Lab findings this document should generate
@@ -1077,12 +1187,11 @@ status: open
 aspect: semantic-runtime
 severity: medium
 problem: >
-  Website Builder has a real project/publish model, but no dedicated
-  website-builder-semantic-adapter.js is registered with the MCEL truth gate.
+  The dedicated adapter is present but the canonical MCEL package, production
+  operational bindings and pure-cutover acceptance are missing.
 desired_behavior: >
-  MCEL Lab should compare this requirements document to a Website Builder domain
-  adapter that derives selected site state, lane state, runtime state, publish
-  target evidence, receipts, and recovery coverage.
+  MCEL Lab must distinguish incumbent adapter coverage from canonical application
+  compilation, operational mounting, actual effects and recovery receipts.
 ```
 
 ```mcel-finding
@@ -1108,7 +1217,7 @@ aspect: git-integration
 severity: medium
 problem: >
   Website edits naturally produce repository file changes, but the requirements
-  need a clear handoff from Website Builder to Git Tools for selected-file
+  need a clear handoff from Website Builder to Revision Control for selected-file
   commit and governed push.
 desired_behavior: >
   Website Builder should produce a website-scoped changed-file basket that Git
@@ -1136,10 +1245,12 @@ desired_behavior: >
 
 `pretty_docs/website-builder-remote-coolify-publishing.md` remains the operator runbook for remote Coolify publishing. This requirements document is the product/specification contract that tells MCEL what Website Builder and saved websites are supposed to mean.
 
-`pretty_docs/mcel-git-tools-requirements.md` remains the Git Tools contract. Website Builder should not duplicate the governed local-Gitea push workflow; it should hand website-scoped repository changes to Git Tools when commit or push evidence is needed.
+`pretty_docs/revision-control/requirements.md` and `pretty_docs/revision-control/api-replacement-matrix.md` govern Revision Control. The legacy Git Tools document and identifier names are historical references, not target authority.
 
 
 ## Runtime diagnosis contract
+
+The following existing selectors are incumbent diagnostic bindings, not canonical HTML/CSS requirements. WB09 must rebind them to the canonical semantic surfaces without weakening usability or overlay checks.
 
 ```mcel-runtime-check
 id: website-builder.runtime-check.default-primary-preview

@@ -63,7 +63,7 @@ class DevelopmentEndpoint:
                 except BaseException:
                     raw.close()
                     raise
-        conn = LocalTLS(HOST, PORT, context=self.context, timeout=90)
+        conn = LocalTLS(HOST, PORT, context=self.context, timeout=getattr(self,'request_timeout',90))
         headers = {'Host': f'{HOST}:{PORT}'}
         if cookie: headers['Cookie'] = cookie
         if body is not None: headers.update({'Origin': ORIGIN, 'Content-Type': 'application/json'})

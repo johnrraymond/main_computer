@@ -84,20 +84,9 @@ def test_automatic_commit_preserves_claimed_bytes_across_new_save(setup,tmp_path
 
 def test_group_publication_reuses_exact_remote_authority(setup,tmp_path,monkeypatch):
     s,a,pid,store,b,g,src,doc,_,remote=create_group(setup,tmp_path,monkeypatch,remote=True)
-    g=group_policy(s,g,pub={'target':'fixture','binding_version':1,'policy_version':0,'branch':'main'});content=write_doc(doc,'published group content');src.poll();j=drain(store,b,g)
+    g=group_policy(s,g,pub={'target':'fixture','binding_version':1,'policy_version':1,'branch':'main'});content=write_doc(doc,'published group content');src.poll();j=drain(store,b,g)
     assert j['publication_operation_id'] and j['commit_operation_id'] and j['publication_operation_id']!=j['commit_operation_id']
     assert git(remote,'rev-parse','refs/heads/main').strip().decode()==j['commit_revision'] and git(remote,'show','refs/heads/main:draft.json')==content
-
-
-def test_compressed_workbook_security_blocks_push_preserves_local_commit(setup,tmp_path,monkeypatch):
-    s,a,pid,store,b,g,src,doc,book,remote=create_group(setup,tmp_path,monkeypatch,workbook=True,remote=True)
-    call(s,'POST','/repositories/'+pid+'/publication-policy',{'expected_version':1,'expected_policy_version':0,'blocked_names':[],'deny_patterns':{'fixture':'fixture-compressed-marker'}})
-    g=group_policy(s,g,pub={'target':'fixture','binding_version':1,'policy_version':1,'branch':'main'})
-    raw=xlsx('fixture-compressed-marker');assert b'fixture-compressed-marker' not in raw
-    token=src.journal.issue(book,mode='dev',key='fixture-key');src.journal.commit(book,mode='dev',key='fixture-key',userdata=token,data=raw)
-    write_doc(doc,'safe');src.poll();j=drain(store,b,g,terminal='blocked')
-    assert j['error']['code']=='SECURITY_SCAN_BLOCKED' and j['commit_revision'] and git(a,'show','HEAD:Book.xlsx')==raw and not git(remote,'for-each-ref')
-    value=call(s,'POST','/revision-groups/'+g['id']+'/jobs/'+j['id']+'/finish-local-only',{'expected_version':g['version'],'confirm':True})['job'];assert value['publication_disposition']=='explicitly_skipped'
 
 
 def test_foreign_repository_changes_refused_and_source_preserved(setup,tmp_path,monkeypatch):

@@ -126,17 +126,20 @@ def copy_directory_acls(old, stage, relatives):
         while parent != Path('.'):
             dirs.add(parent.as_posix())
             parent = parent.parent
-    ordered = sorted(dirs, key=lambda x: (x.count('/'), x))
-    code = ("$ErrorActionPreference='Stop'; $v=ConvertFrom-Json ([Console]::In.ReadToEnd()); "
-            "foreach($r in $v.dirs){ $a=$v.old; $b=$v.stage; "
-            "if($r){$a=Join-Path $a $r; $b=Join-Path $b $r}; "
-            "[IO.Directory]::CreateDirectory($b)|Out-Null; "
-            "Set-Acl -LiteralPath $b -AclObject (Get-Acl -LiteralPath $a) }")
-    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', code],
-                            input=json.dumps({'old':str(old), 'stage':str(stage), 'dirs':ordered}),
-                            capture_output=True, text=True)
-    if result.returncode:
-        raise RuntimeError('UPGRADE_DIRECTORY_ACL_COPY_FAILED')
+    from main_computer.auth_windows_acl import copy_directory_security
+    ordered = sorted(dirs, key=lambda x: (len(Path(x).parts), x))
+    for i, rel in enumerate(ordered, 1):
+        source, destination = old / rel, stage / rel
+        try:
+            check_ancestry(source)
+            check_ancestry(destination)
+            os.makedirs(windows_long_path(destination), exist_ok=True)
+            copy_directory_security(source, destination)
+        except OSError as exc:
+            raise RuntimeError(f'UPGRADE_DIRECTORY_ACL_COPY_FAILED: source={source} '
+                               f'destination={destination}; {exc}') from exc
+        if i == 1 or i % 100 == 0 or i == len(ordered):
+            print(f'MC UPGRADE directory ACLs copied={i}/{len(ordered)} current={rel or "."}', flush=True)
 
 
 def copy_user_files(old, stage, selected):
@@ -159,7 +162,7 @@ def copy_user_files(old, stage, selected):
                                          '/R:0', '/W:0', '/XJ', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'],
                                         capture_output=True, text=True)
                 if result.returncode >= 8:
-                    raise RuntimeError(f'UPGRADE_STATE_COPY_FAILED: {parent}')
+                    raise RuntimeError(f'UPGRADE_STATE_COPY_FAILED: source={parent} destination={batch[0][2].parent} exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}')
             else:
                 for _, source, dest in batch:
                     shutil.copy2(source, dest)
@@ -347,9 +350,11 @@ class Upgrade:
             # tree and its schema untouched; no live database rollback needed.
             from .install_state_migrations import run as migrate_state
             migration_receipt = migrate_state(self.stage, self.root, carried=carried['carried_files'])
+            from . import user_file_lifecycle as F
+            file_receipt = F.upgrade(self.root, self.stage, carried['carried_files'], incoming)
             # Complete copy verified before old root is moved. Keep the old
             # tree intact even if the new tree later fails to bootstrap.
-            self.save('STAGED', **carried, package_files=len(incoming), migration_receipt=migration_receipt)
+            self.save('STAGED', **carried, package_files=len(incoming), migration_receipt=migration_receipt, user_file_receipt=file_receipt)
             print(f'MC UPGRADE preserved user files={len(carried["carried_files"])} legacy archived paths={len(carried["legacy_software_or_ambiguous_paths_archived"])}', flush=True)
             atomic_json(self.stage / PENDING, {'journal': str(self.journal)})
             def before_move(zip_path, moved_path):
@@ -359,6 +364,8 @@ class Upgrade:
                 for rel, digest in carried['carried_files'].items():
                     if sha(self.root / rel) != digest:
                         raise RuntimeError('UPGRADE_SOURCE_STATE_CHANGED: ' + rel)
+                if F.marker_hash(self.root) != file_receipt['source_pending_sha256']:
+                    raise RuntimeError('UPGRADE_DEFERRED_INDEX_CHANGED')
                 self.save('MOVE_PENDING', archive=str(zip_path), previous=str(moved_path))
             protect_existing_install_root(self.root, before_move=before_move)
             self.save('OLD_PRESERVED')
@@ -423,6 +430,13 @@ def verify_carried_state(root, journal):
         from .install_state_migrations import validate_receipt
         receipt = validate_receipt(root, record['migration_receipt'], prestart=True, carried=record['carried_files'])
         migrated = {row['path']: row['after_sha256'] for row in receipt['stores']}
+    if 'user_file_receipt' in record:
+        from . import user_file_lifecycle as F
+        F.verify_upgrade(root, previous, record['user_file_receipt'])
+        for rel, row in record['user_file_receipt']['changes'].items():
+            if rel in migrated:
+                raise RuntimeError('UPGRADE_FILE_OWNER_COLLISION: ' + rel)
+            migrated[rel] = row['after_sha256']
     for rel, digest in record['carried_files'].items():
         if (Path(rel).is_absolute() or '\\' in rel or ':' in rel or any(x in ('', '.', '..') for x in rel.split('/'))):
             raise RuntimeError('UPGRADE_INVALID_CARRIED_PATH')

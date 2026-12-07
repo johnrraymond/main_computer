@@ -1,5 +1,7 @@
 # SC08 Set 1 — Evidence contract and local experimental pilot
 
+**Historical pilot (superseded for new SC08B research).** The original governing problem below is retained. The current governing requirements are `nanojev/SC08_AFFIX_COMPETITIVE_RESEARCH.md`; current status and operational commands are `nanojev/SC08B03_B04_EXPERIMENT_STATUS.md`. The old JSON realization, heuristic control, shadow head and Ollama configuration below are preserved as historical methodology, not the active experiment. SC08B uses raw or verbatim completion as conditioning, the existing trained numerical head as actual decision authority, and the same game law for fixture worlds. No linguistic parsing.
+
 ## Governing problem
 
 Space Captain must play without a human. Its inhabitants encounter unfamiliar rules, acquire, retain, exchange and exploit value, learn and share knowledge, and continue to act when command is transferred between a human and an AI. An affix is the full ordered 88-word representation of a 100-byte random seed, not a dictionary word-to-power lookup. The generator determines the realization. The authoritative game, not its description, measures the consequences. Interaction may amplify, suppress or override the effective expression of an affix. The eventual objective is generalizable, transferable intelligence; no result in this pilot establishes that objective.

@@ -4,7 +4,7 @@ The dictionary and one_affix.json are immutable experimental reference material.
 
 ## Governing research direction (2026-12-06)
 
-See [SC08 — Competitive affix research and autonomous Space Captain qualification](../../SC08_AFFIX_COMPETITIVE_RESEARCH.md) for the original problem and eight exposed-universe capabilities, prior evidence and transfer hypothesis, operator requirements, no-parsing law, raw/completion comparison, mathematical-head authority, Monte Carlo populations, persistent dictionary morphing and retention, power, complexity and feasibility gates. This specification governs the next implementation. It does not certify that the existing harness implements it.
+See [SC08 — Competitive affix research and autonomous Space Captain qualification](../../SC08_AFFIX_COMPETITIVE_RESEARCH.md) for the original problem and eight exposed-universe capabilities, prior evidence and transfer hypothesis, operator requirements, no-parsing law, raw/completion comparison, mathematical-head authority, Monte Carlo populations, persistent dictionary morphing and retention, power, complexity and feasibility gates. This specification governs the research. See [SC08B03–B04 experiment status](../../SC08B03_B04_EXPERIMENT_STATUS.md) for the current fixture-based, no-parsing harness, actual positive live evidence and outstanding gates. `grand_strategy_fixture.json` is an optional seeded-world initialization profile, not an alternative implementation of the game laws.
 
 ## Historical harness
 

@@ -27,3 +27,5 @@ The proposed application identity is `revision-control`, package `mcel_apps/revi
 ## Official binary revisions
 
 See [REVCTRL-BIN02 — official distribution](revctrl-bin02-official-distribution.md). Binaries is a native Revision Control location; Auto Update defaults on.
+
+See [REVCTRL-BIN03A — Publish Preparation](revctrl-bin03a-publish-preparation.md) for the local compile-to-copy phase and sibling `mc_binaries` repository. Publication is a separate phase.

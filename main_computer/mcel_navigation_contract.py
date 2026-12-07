@@ -42,6 +42,8 @@ def validate_workspace_query(path: str, query: str) -> bool:
                 valid = (key == "query" and len(value) <= 512 or key == "limit" and bool(re.fullmatch(r"(?:[5-9]|[1-9][0-9]|100)", value)) or key == "includeConnections" and value in ("true", "false"))
             elif path == "/applications/revision-control" or path in {"/applications/revision-control/" + v for v in REVISION_CONTROL_VIEWS[1:]}:
                 valid = key == "project" and bool(re.fullmatch(r"[0-9a-f]{32}", value))
+            elif path == "/applications/web-studio":
+                valid = key == "site" and bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}[a-z0-9]", value))
             elif path == "/applications/calculator":
                 valid = (key == "mode" and value in ("basic", "graphing", "symbolic", "help") or
                          key == "expression" and 0 < len(value) <= 512 and bool(value.strip()) or

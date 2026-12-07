@@ -1,0 +1,8 @@
+{
+  "stockAdd": {"ore": 4, "energy": 8, "food": 4, "parts": 2, "equipment": 2},
+  "fleetAdd": 1,
+  "populationAdd": 5,
+  "capacityAdd": 0,
+  "creditsAdd": 10,
+  "laneCapacity": 12
+}
