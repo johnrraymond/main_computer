@@ -29,6 +29,8 @@ RELEASE_CRITICAL_TESTS = (
     "tests/test_export_main_computer_test.py",
     "tests/test_project_health_check.py",
     "tests/test_release_preflight.py",
+    "tests/test_release_acceptance.py",
+    "tests/test_release_certification_checks.py",
     "tests/test_executor_preflight.py",
     "tests/test_dev_chain_wallet_smoke_guide_script.py",
     "tests/test_viewport_onlyoffice.py",
@@ -133,6 +135,7 @@ class PreflightReport:
     repo_root: str
     elapsed_s: float
     steps: tuple[StepResult, ...]
+    source_manifest_before_sha256: str | None = None
 
 
 def repo_root_from_args(value: str | Path) -> Path:
@@ -236,6 +239,7 @@ def run_preflight(
     include_executor: bool = False,
     max_source_bytes: int = DEFAULT_MAX_SOURCE_BYTES,
     timeout: int = DEFAULT_COMMAND_TIMEOUT_SECONDS,
+    bind_source: bool = False,
 ) -> PreflightReport:
     started = time.perf_counter()
     root = repo_root_from_args(repo_root)
@@ -246,6 +250,7 @@ def run_preflight(
         include_executor=include_executor,
         max_source_bytes=max_source_bytes,
     )
+    before = source_manifest_digest(build_source_manifest(root)) if bind_source else None
     results = tuple(run_step(step, cwd=root, timeout=timeout) for step in steps)
     ok = bool(results) and all(result.ok for result in results)
     return PreflightReport(
@@ -253,6 +258,7 @@ def run_preflight(
         repo_root=str(root),
         elapsed_s=round(time.perf_counter() - started, 4),
         steps=results,
+        source_manifest_before_sha256=before,
     )
 
 
@@ -409,6 +415,26 @@ def safe_platform_evidence() -> dict[str, str]:
     }
 
 
+def source_manifest_digest(manifest):
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def complete_preflight_steps(pre, root):
+    if not isinstance(pre, dict) or pre.get('ok') is not True or pre.get('repo_root') != '.':
+        return False
+    steps = pre.get('steps')
+    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        return False
+    names = [s.get('name') for s in steps]
+    if names not in (['source-health', 'release-critical-tests'], ['source-health', 'release-critical-tests', 'executor-preflight']):
+        return False
+    expected = build_steps(root, python_executable='python', include_executor=len(steps) == 3)
+    return all(s.get('ok') is True and type(s.get('returncode')) is int and s['returncode'] == 0
+               and s.get('command') == list(portable_command_for_report(e.command))
+               for s,e in zip(steps, expected))
+
+
+
 def build_release_evidence(
     repo_root: Path | str,
     report: PreflightReport,
@@ -420,10 +446,17 @@ def build_release_evidence(
     if created.tzinfo is None:
         created = created.replace(tzinfo=dt.timezone.utc)
     created = created.astimezone(dt.timezone.utc)
+    manifest = build_source_manifest(root)
+    before = report.source_manifest_before_sha256
+    source_unchanged = before is not None and before == source_manifest_digest(manifest)
+    preflight = preflight_report_to_evidence(report)
+    complete = report.ok and source_unchanged and complete_preflight_steps(preflight,root)
     return {
         "schema": REPORT_SCHEMA,
         "created_at": created.isoformat().replace("+00:00", "Z"),
-        "release_status": "candidate-preflight-passed" if report.ok else "candidate-preflight-failed",
+        "release_status": "candidate-preflight-passed" if complete else "diagnostic-only" if report.ok else "candidate-preflight-failed",
+        "source_manifest_before_sha256": before,
+        "source_manifest_unchanged": source_unchanged,
         "repo": {
             "name": root.name,
             "root": ".",
@@ -433,14 +466,14 @@ def build_release_evidence(
             "version": platform.python_version(),
         },
         "platform": safe_platform_evidence(),
-        "preflight": preflight_report_to_evidence(report),
+        "preflight": preflight,
         "known_not_release_ready_exclusions": list(KNOWN_NOT_RELEASE_READY_EXCLUSIONS),
         "source_manifest_scope": "clean-source-exclusions-applied",
         "source_manifest_policy": {
             "name": "clean-release-source",
             "description": "Hashes portable source files and skips local state, generated reports, debug captures, and virtual environments.",
         },
-        "source_manifest": build_source_manifest(root),
+        "source_manifest": manifest,
     }
 
 
@@ -542,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
         include_executor=args.include_executor,
         max_source_bytes=args.max_source_bytes,
         timeout=args.timeout,
+        bind_source=args.write_report,
     )
 
     report_path: Path | None = None

@@ -5,6 +5,9 @@
  * This implementation is Lab-only until operational acceptance. */
 var McelSemanticFormPresentationLaw = (() => {
   "use strict";
+  // Asset re-injection must not create a second Form authority in this realm.
+  if(typeof window!=="undefined" && window.McelSemanticFormPresentationLaw?.clear)
+    return window.McelSemanticFormPresentationLaw;
   const schema = "mcel.semantic-form-presentation.v1";
   const profiles = Object.freeze([
     {id:"form-current",label:"Current (preserve)",description:"Retain the existing form of each theme and chrome."},
@@ -22,6 +25,29 @@ var McelSemanticFormPresentationLaw = (() => {
   const refusalAttr = "data-mcel-form-shape-refused";
   const scopeAttr = "data-mcel-form-presentation-root";
   const runtimeViews = new WeakMap();
+  const scopeIdAttr = "data-mcel-form-presentation-owner";
+  const ownerProperty="__mcelFormPresentationOwner";
+  const realmOwner={};
+  let nextScope = 0;
+  function clear(root) {
+    if(!root)return false;
+    const foreign=root[ownerProperty];
+    if(foreign&&foreign.owner!==realmOwner)return foreign.clear(root);
+    const context=runtimeViews.get(root);
+    if (!context) return false;
+    runtimeViews.delete(root);
+    if(root[ownerProperty]?.owner===realmOwner)delete root[ownerProperty];
+    root.removeEventListener("mcel:view-transition",context.listener);
+    if (typeof McelSemanticLayoutInference !== "undefined")
+      McelSemanticLayoutInference.clearFormShapeLayout(root);
+    for (const el of new Set([root,...context.elements,...root.querySelectorAll(`[${targetAttr}],[${cornerAttr}],[${nestedPaintAttr}],[${refusalAttr}]`)])) {
+      for (const attr of [targetAttr,cornerAttr,nestedPaintAttr,refusalAttr]) el.removeAttribute(attr);
+    }
+    root.removeAttribute(scopeAttr);root.removeAttribute(scopeIdAttr);
+    root.removeAttribute("data-mcel-form-profile");
+    context.sheet?.remove();
+    return true;
+  }
   const legacyCurrent = Object.freeze({
     "theme-machine": ["22px","999px","999px","999px"],
     "theme-local": ["22px","14px","30px","999px"],
@@ -158,15 +184,32 @@ var McelSemanticFormPresentationLaw = (() => {
         !result.targets.some(t => t.kind === "region"))
       return {schema,status:"refused",reason:"Source-bound controls and regions required",diagnostics:result?.diagnostics};
     const doc = root.ownerDocument, computed = doc.defaultView.getComputedStyle.bind(doc.defaultView);
+    // A Lab parent may apply to a child document. Transfer only this root's
+    // Form lease instead of stacking a second realm's styles and listeners.
+    const foreign=root[ownerProperty];
+    if(foreign&&foreign.owner!==realmOwner)foreign.clear(root);
     // Recover authored geometry before computing the next shape profile.
     // Never carry the previous profile's padding into the next solve.
     if (typeof McelSemanticLayoutInference !== "undefined")
       McelSemanticLayoutInference.clearFormShapeLayout(root);
-    let sheet = doc.getElementById(styleId);
+    let context=runtimeViews.get(root);
+    if (!context) {
+      let scopeId;
+      do{scopeId=String(++nextScope);}while(doc.querySelector(`[${scopeIdAttr}="${scopeId}"]`));
+      const listener=()=>{
+        const current=runtimeViews.get(root);
+        if(root.isConnected && current?.request) apply(current.request);
+      };
+      context={scopeId,listener,sheet:null,elements:[],request:null};
+      runtimeViews.set(root,context);
+      root[ownerProperty]={owner:realmOwner,clear};
+      root.addEventListener("mcel:view-transition",listener);
+    }
+    let sheet=context.sheet;
     if (sheet) sheet.disabled = true;
     // Remove *only* Form's own runtime attributes; never disturb Theme's identity
     // or its color projection. Idempotent across profile changes.
-    for (const el of [root,...root.querySelectorAll(`[${targetAttr}],[${cornerAttr}],[${nestedPaintAttr}],[${refusalAttr}]`)]) {
+    for (const el of new Set([root,...context.elements,...root.querySelectorAll(`[${targetAttr}],[${cornerAttr}],[${nestedPaintAttr}],[${refusalAttr}]`)])) {
       el.removeAttribute(targetAttr);el.removeAttribute(cornerAttr);
       el.removeAttribute(nestedPaintAttr);el.removeAttribute(refusalAttr);
     }
@@ -201,8 +244,9 @@ var McelSemanticFormPresentationLaw = (() => {
     }
     for (const [el,kind] of targets) el.setAttribute(targetAttr,kind);
     root.setAttribute(scopeAttr,"true");
+    root.setAttribute(scopeIdAttr,context.scopeId);
     root.setAttribute("data-mcel-form-profile",id);
-    const scope = `[${scopeAttr}="true"]`;
+    const scope = `[${scopeAttr}="true"]:where([${scopeIdAttr}="${context.scopeId}"])`;
     // Theme Law previously suppressed these shadows. Retain that baseline,
     // but make Form the sole owner of the edge/elevation treatment.
     // Form owns geometry, not Chrome's specular elevation. When the source-
@@ -232,7 +276,11 @@ var McelSemanticFormPresentationLaw = (() => {
       `border-radius:${radiusFor(id,"field")}!important;}`+
       `}`;
     }
-    if (!sheet) {sheet=doc.createElement("style");sheet.id=styleId;doc.head.appendChild(sheet);}
+    if (!sheet) {
+      sheet=doc.createElement("style");
+      sheet.id=doc.getElementById(styleId)?`${styleId}-${context.scopeId}`:styleId;
+      context.sheet=sheet;doc.head.appendChild(sheet);
+    }
     sheet.textContent=css;sheet.disabled=false;
     // Group corner paint uses the chosen *computed* control radius. Shape
     // containment never changes scroll ownership or hides overflow.
@@ -278,13 +326,9 @@ var McelSemanticFormPresentationLaw = (() => {
     // The operational runtime declares view transitions explicitly. Re-solve
     // once for newly revealed semantic regions (e.g. Calculator Graphing),
     // not by polling the DOM or observing every attribute mutation.
-    if (!runtimeViews.has(root)) {
-      root.addEventListener("mcel:view-transition", () => {
-        const request=runtimeViews.get(root);
-        if (root.isConnected && request) apply(request);
-      });
-    }
-    runtimeViews.set(root,{root,ir,bridge,bindingModel,profile:id});
+    context.elements=[...new Set([...targets.keys(),...cornerGroups.map(g=>g.element),
+      ...nestedPaint.map(e=>e.element),...layout.violations.map(v=>v.node).filter(Boolean)])];
+    context.request={root,ir,bridge,bindingModel,profile:id};
     return {schema,status:"applied-in-isolated-lab-frame",profile:id,
       shapeLayout:layout,
       regions:result.targets.filter(t=>t.kind==="region").length,
@@ -304,7 +348,7 @@ var McelSemanticFormPresentationLaw = (() => {
       try{oracle?.endMutationSource?.(root,token);}catch(_){}
     }
   }
-  return Object.freeze({schema,profiles,normalize,legacyCss,apply,cornerAwareGroups});
+  return Object.freeze({schema,profiles,normalize,legacyCss,apply,clear,cornerAwareGroups});
 })();
 if (typeof window !== "undefined") window.McelSemanticFormPresentationLaw = McelSemanticFormPresentationLaw;
 if (typeof module !== "undefined" && module.exports) module.exports = McelSemanticFormPresentationLaw;

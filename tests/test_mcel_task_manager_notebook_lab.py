@@ -16,24 +16,18 @@ def test_original_lab_witness_is_bitwise_derived_from_independent_ir():
 
 def test_host_wiring_opt_in_only_and_existing_operations_preserved():
     app = (lab.ROOT / 'main_computer/web/applications.html').read_text()
-    entry = (lab.SCRIPTS / 'task-manager.js').read_text()
-    refresh = (lab.SCRIPTS / 'task-manager-operations.js').read_text()
     bridge = (lab.SCRIPTS / 'mcel-task-manager-notebook-bridge.js').read_text()
-    assert app.index('mcel-task-manager-notebook-bridge.js') < app.index('applications/scripts/task-manager.js')
+    assert not (lab.SCRIPTS / 'task-manager.js').exists()
+    assert not (lab.SCRIPTS / 'task-manager-operations.js').exists()
+    assert '@include applications/scripts/task-manager.js' not in app
     assert app.index('mcel-view-transition.js') < app.index('mcel-tab-workspace.js')
-    assert 'McelTaskManagerNotebookLab.optInHost(taskManagerApp)' in entry
     # Patch 10 records bridge delivery receipts and independently describes each stream.
-    assert 'labBridge.publish(taskManagerSnapshotCache,"available",undefined,{streams:labStreams})' in refresh
-    assert 'failedBridge.publish(null,"failed",undefined,{streams:' in refresh
-    assert 'taskManagerStatus.dataset.mcelLabRefusal' in refresh
     assert 'mcel_task_notebook' in bridge and '=== "lab"' in bridge
     assert 'fetch(' not in bridge and 'setInterval(' not in bridge and 'localStorage' not in bridge
-    assert 'server_shutdown' in entry and 'runTaskAction(' in entry
-    assert 'setTaskNotebookTab(button.dataset.taskTab' in entry
     router = (lab.SCRIPTS / 'app-routing.js').read_text(encoding='utf-8')
-    assert 'taskManagerLabRouteSuffix()' in router
-    assert 'const routeTarget = nextPath + taskManagerLabRouteSuffix()' in router
-    assert 'window.McelTaskManagerNotebookLab?.unmount(taskManagerApp)' in router
+    assert 'taskManagerLabRouteSuffix()' not in router
+    assert 'initTaskManagerApp()' not in router
+    assert '"task-manager"' in router.split('const semanticCanonicalApps = new Set(',1)[1].split(');',1)[0]
 
 
 def test_browser_lab_mount_and_exact_rollback(tmp_path):

@@ -22,6 +22,7 @@ ASSETS = [
     'main_computer/web/applications/scripts/chat-thread-store.js',
     'main_computer/web/applications/scripts/chat-thread-controller.js',
     'main_computer/web/applications/scripts/chat-console-state.js',
+    'main_computer/web/applications/scripts/mcel-resource-navigation.js',
     'main_computer/web/applications/scripts/chat-console.js',
     # The calculator embeds the *shared* semantic Chat Console. The promoted
     # standalone HTML must load the same composition runtime as the main SPA.
@@ -119,7 +120,7 @@ def render_expanded_page(repo: Path = ROOT, *, promoted: bool = False) -> str:
    root.addEventListener('mcel:view-transition',event=>{
      if(event.detail?.stateId!=='state:mode')return;
      port.setCalculatorMode(event.detail?.value);
-     if(event.detail?.value!=='symbolic')return;
+     if(event.detail?.value!=='symbolic'||event.detail?.workspaceRestore===true)return;
      status.textContent='Loading Mathics…';
      status.removeAttribute('data-error');
      void port.prepareMathics().then(()=>{
@@ -129,7 +130,7 @@ def render_expanded_page(repo: Path = ROOT, *, promoted: bool = False) -> str:
        status.textContent='Mathics unavailable: '+String(error?.message||error);
      });
    });
-   const app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation:'expert'});
+   const app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation:'expert',calculatorWorkspaceAddress:location.pathname==='/applications/calculator'});
    window.MCELDiagnosticsCounterWidget?.mountSemantic(ir.application.appId,root,ir,chatLayoutIr);
    window.__mcelExpanded=Object.freeze({app,appId:ir.application.appId});
    status.textContent='Semantic Calculator ready';

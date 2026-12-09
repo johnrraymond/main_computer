@@ -10,8 +10,8 @@ application:
   intended_implementation: mcel-generated
   source_of_truth:
     backend: main_computer/task_manager.py
-    frontend: main_computer/web/applications/apps/task-manager.html
-    controller: main_computer/web/applications/scripts/task-manager-operations.js
+    frontend: mcel_apps/task-manager/application.html
+    controller: mcel_apps/task-manager/application.js
     semantics_adapter: main_computer/web/applications/scripts/task-manager-mcel.js
     experiment_documentation: pretty_docs/mcel-task-manager-notebook-semantic-dsl-baseline.md
   rules:

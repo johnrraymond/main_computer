@@ -13,7 +13,7 @@ from main_computer.mcel_semantic_application_shell import validate_semantic_appl
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'tools/fixtures/mcel_candidates/file-explorer-candidate/application.js'
-TARGET=ROOT/'main_computer/web/applications/scripts/mcel-file-explorer-candidate-ir.js'
+TARGET=ROOT/'tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-candidate-ir.js'
 
 def build():
     report=compile_dsl_application(SOURCE,write_candidate=False)

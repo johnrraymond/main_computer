@@ -5,11 +5,15 @@ param(
     [string]$StageRoot = "",
     [string]$MakeNsisCompiler = "",
     [switch]$IncludeRevisionControl,
-    [switch]$IncludePatchingTools
+    [switch]$IncludePatchingTools,
+    [Alias("VerifyInstallOnDisposableWindows")]
+    [switch]$VerifyDebugInstall
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "installer-post-verification.ps1")
 
 function Write-Section {
     param([Parameter(Mandatory = $true)][string]$Title)
@@ -398,6 +402,13 @@ function Invoke-SplitExportComposition {
             Where-Object { $_.Name -match '^main_computer_test-nanojev-[0-9]{8}-[0-9]{6}\.zip$' }
     )
 
+    $py2bendArchives = @(
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-py2bend-*.zip" |
+            Where-Object { $_.Name -match '^main_computer_test-py2bend-[0-9]{8}-[0-9]{6}\.zip$' }
+    )
+    if ($py2bendArchives.Count -ne 1) {
+        Fail "Installer composition expected exactly one fresh Py2Bend export ZIP under $zipRoot."
+    }
     if ($mainArchives.Count -ne 1) {
         Fail "Installer composition expected exactly one fresh main export ZIP under $zipRoot; found $($mainArchives.Count)."
     }
@@ -415,6 +426,7 @@ function Invoke-SplitExportComposition {
     }
 
     $requiredComposedPaths = @(
+        "tools/python3_to_bend2/__main__.py",
         "main_computer/game_web_loader.py",
         "game_projects/webgl-demo/game.json",
         "game_projects/webgl-demo/web/apps/webgl.html"
@@ -436,7 +448,9 @@ function Invoke-SplitExportComposition {
     $gameHash = (Get-FileHash -LiteralPath $gameArchives[0].FullName -Algorithm SHA256).Hash
     $nanojevHash = (Get-FileHash -LiteralPath $nanojevArchives[0].FullName -Algorithm SHA256).Hash
 
+    $py2bendHash = (Get-FileHash -LiteralPath $py2bendArchives[0].FullName -Algorithm SHA256).Hash
     Write-Host "Installer split export composition ready:"
+    Write-Host "  py2bend: $($py2bendArchives[0].FullName) sha256=$py2bendHash"
     Write-Host "  main: $($mainArchives[0].FullName) sha256=$mainHash"
     Write-Host "  game: $($gameArchives[0].FullName) sha256=$gameHash"
     Write-Host "  nanojev: $($nanojevArchives[0].FullName) sha256=$nanojevHash"
@@ -450,6 +464,8 @@ function Invoke-SplitExportComposition {
         GameArchiveSha256 = $gameHash
         NanoJevArchive = $nanojevArchives[0].FullName
         NanoJevArchiveSha256 = $nanojevHash
+        Py2BendArchive = $py2bendArchives[0].FullName
+        Py2BendArchiveSha256 = $py2bendHash
     }
 }
 
@@ -500,6 +516,13 @@ function Assert-RepoPayloadStagingIntegrity {
     )
 
     $criticalPayloadFiles = @(
+        @{ RelativePath = "main_computer/bootstrap/installed_verification.py"; RequiredMarkers = @("def verify_installed", "VERIFY_READINESS_NATIVE_FAILED") },
+        @{ RelativePath = "main_computer/bootstrap/data_recovery.py"; RequiredMarkers = @("verify_installed(self.root, self.mode, runner=native)") },
+        @{ RelativePath = "scripts/windows/installer-recovery.ps1"; RequiredMarkers = @("installer-recovery.py", "venv_python") },
+        @{ RelativePath = "scripts/windows/installer-recovery.py"; RequiredMarkers = @("install_backup.main", "install_restore.main", "install_rollback.main") },
+        @{ RelativePath = "tools/install_backup.py"; RequiredMarkers = @("backup_create") },
+        @{ RelativePath = "tools/install_restore.py"; RequiredMarkers = @("restore_apply") },
+        @{ RelativePath = "tools/install_rollback.py"; RequiredMarkers = @("S.apply") },
         @{
             RelativePath = "scripts/main-computer-start-stop.ps1"
             RequiredMarkers = @(
@@ -615,6 +638,9 @@ param(
     [string]$ContainerRuntime = "docker",
 
     [string]$InstallRoot = "",
+
+    [ValidateSet("new", "upgrade", "fresh")]
+    [string]$InstallAction = "new",
 
     [switch]$AllowReHome,
 
@@ -1290,6 +1316,7 @@ $bootstrapArgs = @(
     "-RepoRoot", $payloadRoot,
     "-RuntimeProfile", $RuntimeProfile,
     "-Mode", $Mode,
+    "-InstallAction", $InstallAction,
     "-ContainerRuntime", $EffectiveContainerRuntime
 )
 
@@ -1355,16 +1382,161 @@ Write-Host ""
 
 Write-LogBlock -LogPath $logPath -Title "command" -Text "$($powershellCommand.Source) $argumentLine"
 
-$process = Start-Process `
-    -FilePath $powershellCommand.Source `
-    -ArgumentList $argumentLine `
-    -Wait `
-    -PassThru `
-    -NoNewWindow `
-    -RedirectStandardOutput $stdoutPath `
-    -RedirectStandardError $stderrPath
+# RC04I1: keep the existing redirected logs and Start-Process -Wait contract.
+# Only project recognized progress records onto the installer details window.
+# Arbitrary command lines, paths, URLs, exception text and pip -vvv noise stay
+# in the existing diagnostic files, not in the UI.
+function Get-InstallerProgressLine {
+    param([AllowEmptyString()][string]$Line)
+    $lineText = $Line.Trim()
+    switch -Regex ($lineText) {
+        '^Verifying managed Python:' { return 'Verifying managed Python' }
+        '^Provisioning managed CPython' { return 'Provisioning managed Python' }
+        '^Downloading:' { return 'Downloading managed Python prerequisite' }
+        '^Using cached download:' { return 'Using cached prerequisite' }
+        '^Handing off to Python bootstrap driver:' { return 'Starting Python bootstrap' }
+        '^Starting Python-owned Main Computer golden path install\.' { return 'Preparing Main Computer installation' }
+        '^MC INSTALL STOP (debug|safe|unleashed) (BEGIN|PASS|ALREADY_STOPPED)(?:\s|$)' { return "Stopping selected installation: $($Matches[2])" }
+        '^MC UPGRADE journal=' { return 'Preparing upgrade recovery point' }
+        '^MC UPGRADE directory ACLs copied=(\d+/\d+)' { return "Preserving directory permissions: $($Matches[1])" }
+        '^MC UPGRADE state copied=(\d+/\d+)' { return "Preserving user files: $($Matches[1])" }
+        '^MC UPGRADE preserved user files=(\d+)' { return "Preserved user files: $($Matches[1])" }
+        '^MC UPGRADE (INSTALLED_AWAITING_VERIFICATION|PREPARED|COMMITTED|ABORTED|FAILED|FAILED_BEFORE_REPLACEMENT)(?:\s|$)' { return "Upgrade: $($Matches[1])" }
+        '^MC INSTALL MIGRATIONS BEGIN' { return 'Checking and migrating persistent data' }
+        '^MC INSTALL MIGRATIONS PASS stores=(\d+)' { return "Persistent data migrations: PASS ($($Matches[1]) stores)" }
+        '^MC INSTALL MIGRATIONS FAIL' { return 'Persistent data migration failed; see diagnostic log' }
+        '^MC USER FILE MIGRATE ' { return 'Migrating a user file (original retained)' }
+        '^MC USER FILE REACTIVATE ' { return 'Recovering preserved user work' }
+        '^Existing install root found\. Preserving' { return 'Archiving previous installation' }
+        '^Zip verified:' { return 'Installation archive verified' }
+        '^Building clean install export' { return 'Building installation export' }
+        '^Extracting install tree' { return 'Extracting installation files' }
+        '^Using existing virtual environment:' { return 'Using existing Python environment' }
+        '^Removing incomplete virtual environment:' { return 'Replacing incomplete Python environment' }
+        '^\S.* -m venv --without-pip(?:\s|$)' { return 'Creating Python environment' }
+        '^Seeding pip from wheel:' { return 'Installing pip from local wheel' }
+        '^Pip requirements log:' { return 'Installing Python requirements' }
+        '^Pip install log:' { return 'Installing Main Computer Python package' }
+        '^Collecting ([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?=\s|[<>=!~;\[]|$)' { return "Collecting $($Matches[1])" }
+        '^Installing collected packages:' { return 'Installing collected Python packages' }
+        '^Installing build dependencies(?:\s|:|$)' { return 'Installing Python build dependencies' }
+        '^Getting requirements to build editable(?:\s|:|$)' { return 'Resolving editable package build requirements' }
+        '^Preparing editable metadata(?:\s|:|$)' { return 'Preparing editable package metadata' }
+        '^Building editable for main-computer-test' { return 'Building Main Computer package' }
+        '^Successfully installed main-computer-test(?:-[A-Za-z0-9_.+-]+)?(?:\s|$)' { return 'Main Computer package installed' }
+        '^Successfully installed\s' { return 'Python package installation completed' }
+        '^Main Computer CLI:' { return 'Main Computer CLI created' }
+        '^Pip check log:' { return 'Checking Python dependencies' }
+        '^No broken requirements found\.$' { return 'Dependency check: PASS' }
+        '^main_computer import ok$' { return 'Main Computer import: PASS' }
+        '^Skipping Mathics optional dependency install' { return 'Skipping optional Mathics install' }
+        '^\S.* -m tools\.mcel_gateway_domains provision(?:\s|$)' { return 'Provisioning gateway domain' }
+        '^MC GATEWAY DOMAIN PROVISIONED (debug|safe|unleashed)$' { return "Gateway provisioned: $($Matches[1])" }
+        '^Python-owned golden path install complete\.$' { return 'Python bootstrap complete' }
+        '^App start skipped' { return 'Application startup deferred to launcher' }
+        '^ERROR:|^\[FAIL\]|^Traceback \(most recent call last\):' { return 'Bootstrap reported an error; see diagnostic log' }
+    }
+    return $null
+}
 
-$exitCode = [int]$process.ExitCode
+function Write-InstallerProgressLine {
+    param([AllowEmptyString()][string]$Line, $State)
+    $message = Get-InstallerProgressLine -Line $Line
+    if ($null -ne $message -and $message -ne $State.Last) {
+        $State.Last = $message
+        Write-Host "MC INSTALL $message"
+    }
+}
+
+function Read-InstallerProgressFile {
+    param($Tail, $State, [switch]$Final)
+    if ($null -eq $Tail.Reader) {
+        if (-not (Test-Path -LiteralPath $Tail.Path -PathType Leaf)) { return }
+        $stream = [IO.File]::Open($Tail.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+            ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { $Tail.Reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true) }
+        catch { $stream.Dispose(); throw }
+    }
+    # Read only new characters. Buffer unfinished records between polls so a
+    # split write cannot expose an unrecognized suffix or replay a whole file.
+    $buffer = New-Object char[] 4096
+    $limit = if ($Final) { [int]::MaxValue } else { 16 }
+    for ($i = 0; $i -lt $limit; $i++) {
+        $count = $Tail.Reader.Read($buffer, 0, $buffer.Length)
+        if ($count -eq 0) { break }
+        $text = $Tail.Pending + [string]::new($buffer, 0, $count)
+        $lines = @($text -split "`n")
+        for ($j = 0; $j -lt ($lines.Count - 1); $j++) {
+            if (-not $Tail.Discard) { Write-InstallerProgressLine -Line $lines[$j] -State $State }
+            $Tail.Discard = $false
+        }
+        $Tail.Pending = $lines[$lines.Count - 1]
+        if ($Tail.Pending.Length -gt 16384) { $Tail.Pending = ''; $Tail.Discard = $true }
+    }
+    if ($Final -and -not $Tail.Discard -and $Tail.Pending.Length -gt 0) {
+        Write-InstallerProgressLine -Line $Tail.Pending -State $State
+        $Tail.Pending = ''
+    }
+}
+
+function Invoke-BootstrapWithLiveOutput {
+    param([string]$Executable, [string]$Arguments, [string]$StdoutPath, [string]$StderrPath,
+        [int]$HeartbeatSeconds = 10)
+    $worker = [PowerShell]::Create()
+    $tails = @(
+        [pscustomobject]@{Path=$StdoutPath; Reader=$null; Pending=''; Discard=$false; Disabled=$false},
+        [pscustomobject]@{Path=$StderrPath; Reader=$null; Pending=''; Discard=$false; Disabled=$false}
+    )
+    $state = [pscustomobject]@{Last='Launching Python bootstrap'}
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $lastHeartbeat = 0.0
+    Write-Host "MC INSTALL $($state.Last)"
+    try {
+        # The runspace only performs the original synchronous launch. In
+        # particular -Wait is retained (Windows process-tree wait), while the
+        # calling runspace can stream logs and heartbeats into nsExec.
+        $launch = {
+            param($Exe, $ArgLine, $OutPath, $ErrPath)
+            $ErrorActionPreference = 'Stop'
+            $process = Start-Process -FilePath $Exe -ArgumentList $ArgLine -Wait -PassThru -NoNewWindow `
+                -RedirectStandardOutput $OutPath -RedirectStandardError $ErrPath
+            [int]$process.ExitCode
+        }
+        [void]$worker.AddScript($launch.ToString()).AddArgument($Executable).AddArgument($Arguments).AddArgument($StdoutPath).AddArgument($StderrPath)
+        $async = $worker.BeginInvoke()
+        do {
+            foreach ($tail in $tails) {
+                if ($tail.Disabled) { continue }
+                try { Read-InstallerProgressFile -Tail $tail -State $state }
+                catch {
+                    $tail.Disabled = $true
+                    Write-Host 'MC INSTALL Live log display unavailable for one stream; original diagnostic log retained.'
+                }
+            }
+            $elapsed = $clock.Elapsed.TotalSeconds
+            if (($elapsed - $lastHeartbeat) -ge $HeartbeatSeconds) {
+                Write-Host ('MC INSTALL RUNNING elapsed={0}s last={1}' -f [int]$elapsed, $state.Last)
+                $lastHeartbeat = $elapsed
+            }
+            if (-not $async.IsCompleted) { Start-Sleep -Milliseconds 200 }
+        } while (-not $async.IsCompleted)
+        $result = @($worker.EndInvoke($async))
+        foreach ($tail in $tails) {
+            if ($tail.Disabled) { continue }
+            try { Read-InstallerProgressFile -Tail $tail -State $state -Final }
+            catch { Write-Host 'MC INSTALL Final live log display unavailable; original diagnostic log retained.' }
+        }
+        if ($worker.HadErrors -or $result.Count -ne 1) { throw 'Could not obtain bootstrap child exit code.' }
+        return [int]$result[0]
+    }
+    finally {
+        foreach ($tail in $tails) { if ($null -ne $tail.Reader) { $tail.Reader.Dispose() } }
+        $worker.Dispose()
+    }
+}
+
+$exitCode = Invoke-BootstrapWithLiveOutput -Executable $powershellCommand.Source -Arguments $argumentLine `
+    -StdoutPath $stdoutPath -StderrPath $stderrPath
 
 $stdoutText = ""
 $stderrText = ""
@@ -1375,44 +1547,51 @@ if (Test-Path -LiteralPath $stderrPath -PathType Leaf) {
     $stderrText = Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue
 }
 
-$combinedBootstrapOutput = "$stdoutText`n$stderrText"
-if ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("Archive verification failed", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected install-root archive verification failure; returning installer-specific exit code 61."
-    Write-LogLine -LogPath $logPath -Message "Detected install-root archive verification failure; returning installer-specific exit code 61."
-    $exitCode = 61
+# Classify the actual terminal exception, never a runtime setting printed
+# during a successful preflight. Keep the child exit code distinct from NSIS.
+function Get-BootstrapFailureResult {
+    param([int]$ChildExitCode, [string]$Output, [string]$ErrorOutput)
+    $code = $ChildExitCode
+    $reason = if ($code -eq 0) { 'PASS' } else { 'BOOTSTRAP_FAILED' }
+    if ($code -ne 0) {
+        $combined = "$Output`n$ErrorOutput"
+        $exceptions = [regex]::Matches($combined, '(?m)^(?:[A-Za-z_][A-Za-z0-9_]*\.)*(?<kind>[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)):[ \t]*(?<message>[^\r\n]*)')
+        $terminal = if ($exceptions.Count -gt 0) { $exceptions[$exceptions.Count - 1] } else { $null }
+        if ($null -ne $terminal) {
+            $kind = $terminal.Groups['kind'].Value
+            $message = $terminal.Groups['message'].Value
+            $reason = $kind
+            # Report the machine-readable token, not arbitrary exception text
+            # that may contain private paths or credentials. Raw logs stay local.
+            if ($message -cmatch '^([A-Z][A-Z0-9_]{2,})(?:\s|:|$)') { $reason = $Matches[1] }
+            if ($kind -eq 'ContainerRuntimeResolutionError') { $code = 43 }
+            elseif ($message -match '^(Archive verification failed|Could not archive existing install root)') { $code = 61; $reason = 'INSTALL_ARCHIVE_FAILED' }
+        }
+        elseif ($combined -match '(?m)^(Archive verification failed|Could not archive existing install root)') { $code = 61; $reason = 'INSTALL_ARCHIVE_FAILED' }
+        # Exit 43 is reserved for the explicit container readiness error.
+        if ($code -eq 43 -and ($null -eq $terminal -or $kind -ne 'ContainerRuntimeResolutionError')) { $code = 1 }
+    }
+    return [pscustomobject]@{child_exit_code=$ChildExitCode; wrapper_exit_code=$code; failure_code=$reason}
 }
-elseif ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("Could not archive existing install root", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected install-root archive preservation failure; returning installer-specific exit code 61."
-    Write-LogLine -LogPath $logPath -Message "Detected install-root archive preservation failure; returning installer-specific exit code 61."
-    $exitCode = 61
+$result = Get-BootstrapFailureResult -ChildExitCode $exitCode -Output $stdoutText -ErrorOutput $stderrText
+$exitCode = $result.wrapper_exit_code
+if ($exitCode -eq 61) {
+    Write-LogLine -LogPath $logPath -Message 'Detected install-root archive preservation failure; returning installer-specific exit code 61.'
+} elseif ($exitCode -eq 43) {
+    Write-LogLine -LogPath $logPath -Message 'Detected container runtime resolution failure; returning installer-specific exit code 43.'
 }
-elseif ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("ContainerRuntimeResolutionError", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected container runtime resolution failure; returning installer-specific exit code 43."
-    Write-LogLine -LogPath $logPath -Message "Detected container runtime resolution failure; returning installer-specific exit code 43."
-    $exitCode = 43
-}
-elseif ($exitCode -ne 0 -and $combinedBootstrapOutput.IndexOf("MAIN_COMPUTER_CONTAINER_RUNTIME=", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    Write-Host ""
-    Write-Host "Detected container runtime selection failure; returning installer-specific exit code 43."
-    Write-LogLine -LogPath $logPath -Message "Detected container runtime selection failure; returning installer-specific exit code 43."
-    $exitCode = 43
-}
+# The maintainer can retrieve this specific execution result without guessing
+# from NSIS's generic outer exit code. Preserve all original log files.
+[ordered]@{schema='mc.installer-bootstrap-result.v1'; child_exit_code=$result.child_exit_code;
+    wrapper_exit_code=$exitCode; failure_code=$result.failure_code; log=$logPath;
+    stdout=$stdoutPath; stderr=$stderrPath} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logDir 'bootstrap-result.json') -Encoding UTF8
+Write-Host "MC INSTALL BOOTSTRAP child_exit=$($result.child_exit_code) wrapper_exit=$exitCode reason=$($result.failure_code) log=$logPath"
 
 Write-LogBlock -LogPath $logPath -Title "stdout" -Text $stdoutText
 Write-LogBlock -LogPath $logPath -Title "stderr" -Text $stderrText
 Write-LogBlock -LogPath $logPath -Title "exit" -Text "Exit code: $exitCode"
 
-if (-not [string]::IsNullOrWhiteSpace($stdoutText)) {
-    Write-Host $stdoutText
-}
-if (-not [string]::IsNullOrWhiteSpace($stderrText)) {
-    Write-Host ""
-    Write-Host "[stderr]"
-    Write-Host $stderrText
-}
+# Raw stdout/stderr are retained in the logs above, not replayed to NSIS.
 
 if ($exitCode -ne 0) {
     Write-Host ""
@@ -1462,6 +1641,7 @@ function Write-NsisDefinition {
 
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
+!include "FileFunc.nsh"
 
 Unicode true
 Name "Main Computer"
@@ -1473,6 +1653,24 @@ ShowUninstDetails show
 SetCompressor /SOLID lzma
 XPStyle on
 
+Var VerifyDebugRun
+Var VerifyOperation
+Var VerifyRunId
+Var VerifyRejectCode
+Var InstallAction
+Var UpgradeRadio
+Var FreshRadio
+Var UpgradeDialog
+Var RecoveryAction
+Var RevertRadio
+Var BackupRadio
+Var RestoreRadio
+Var RecoveryDialog
+Var RecoveryPath
+Var RecoveryPathText
+Var RecoveryBrowse
+Var PackageRoot
+Var ExistingSlotAtSelection
 Var ModeDialog
 Var ModeRadioUnleashed
 Var ModeRadioDebug
@@ -1490,6 +1688,8 @@ Var ContainerRuntimeArg
 Var ContainerRuntimeName
 
 Page custom ModePage ModePageLeave
+Page custom ExistingInstallPage ExistingInstallPageLeave
+Page custom RecoveryPathPage RecoveryPathPageLeave
 Page custom ContainerRuntimePage ContainerRuntimePageLeave
 Page instfiles
 
@@ -1501,6 +1701,188 @@ Function .onInit
   StrCpy $ShouldCreateDesktopShortcut "1"
   StrCpy $ContainerRuntimeArg ""
   StrCpy $ContainerRuntimeName ""
+  StrCpy $VerifyDebugRun "0"
+  StrCpy $InstallAction "new"
+  StrCpy $RecoveryAction ""
+  StrCpy $RecoveryPath ""
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/VERIFYDEBUG" $1
+  ${IfNot} ${Errors}
+    StrCpy $VerifyDebugRun "1"
+    StrCpy $InstallModeKey "debug"
+    StrCpy $InstallModeArg "Debug"
+    StrCpy $ShortcutModeName "Debug"
+    Call ResolveSelectedInstallRoot
+  ${EndIf}
+  StrCpy $VerifyOperation ""
+  ClearErrors
+  ${GetOptions} $0 "/VERIFYOP=" $1
+  ${IfNot} ${Errors}
+    StrCpy $VerifyOperation $1
+    Call ConfigureVerificationOperation
+  ${Else}
+    ; Unattended execution without a selected operation must never default
+    ; to a new Unleashed installation.
+    IfSilent 0 normal_init
+    SetErrorLevel 2
+    Quit
+    normal_init:
+  ${EndIf}
+FunctionEnd
+
+; Debug acceptance entry point. Ordinary interactive pages are unchanged.
+; All five paths enter the SAME sections and recovery preview/apply code.
+Function ConfigureVerificationOperation
+  StrCpy $VerifyRejectCode "20" ; Debug-only guard
+  ${If} $VerifyDebugRun != "1"
+    Goto invalid_verify_operation
+  ${EndIf}
+  StrCpy $VerifyRejectCode "21" ; operation name
+  ${If} $VerifyOperation != "install"
+  ${AndIf} $VerifyOperation != "upgrade"
+  ${AndIf} $VerifyOperation != "revert"
+  ${AndIf} $VerifyOperation != "backup"
+  ${AndIf} $VerifyOperation != "restore"
+    Goto invalid_verify_operation
+  ${EndIf}
+  StrCpy $VerifyRejectCode "22" ; run token
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/VERIFYRUN=" $VerifyRunId
+  IfErrors invalid_verify_operation
+  StrLen $1 $VerifyRunId
+  StrCmp $1 "12" 0 invalid_verify_operation
+  StrCpy $2 0
+  verify_id_loop:
+    StrCpy $3 $VerifyRunId 1 $2
+    ; Require a fixed-length lower-case hex token, never an arbitrary path.
+    StrCpy $4 "0123456789abcdef"
+    StrCpy $5 0
+    verify_hex_loop:
+      StrCpy $6 $4 1 $5
+      StrCmp $6 "" invalid_verify_operation
+      StrCmpS $3 $6 verify_hex_ok
+      IntOp $5 $5 + 1
+      Goto verify_hex_loop
+    verify_hex_ok:
+    IntOp $2 $2 + 1
+    IntCmp $2 12 verify_id_done verify_id_loop invalid_verify_operation
+  verify_id_done:
+  StrCpy $VerifyRejectCode "23" ; isolated staging root
+  ; Ignore any /D override for the automated lane. Use a new isolated
+  ; short package directory; never replace the shared Setup payload.
+  StrCpy $INSTDIR "$PROFILE\.mcv\$VerifyRunId"
+  System::Call 'kernel32::GetFileAttributesW(w "$PROFILE\.mcv") i.r1'
+  ${If} $1 != -1
+    IntOp $2 $1 & 0x410
+    ${If} $2 != 16
+      Goto invalid_verify_operation
+    ${EndIf}
+  ${EndIf}
+  IfFileExists "$INSTDIR" invalid_verify_operation 0
+  IfFileExists "$INSTDIR\*.*" invalid_verify_operation 0
+  StrCpy $VerifyRejectCode "24" ; existing-slot policy
+  StrCpy $ShouldCreateDesktopShortcut "0"
+  StrCpy $ExistingSlotAtSelection "0"
+  IfFileExists "$ResolvedInstallRoot\*.*" 0 +2
+  StrCpy $ExistingSlotAtSelection "1"
+  ${If} $VerifyOperation == "install"
+    StrCpy $InstallAction "new"
+    ${If} $ExistingSlotAtSelection == "1"
+      ClearErrors
+      ${GetOptions} $0 "/VERIFYFRESH" $1
+      IfErrors invalid_verify_operation
+      StrCpy $InstallAction "fresh"
+    ${EndIf}
+  ${ElseIf} $VerifyOperation == "upgrade"
+    StrCmp $ExistingSlotAtSelection "1" 0 invalid_verify_operation
+    StrCpy $InstallAction "upgrade"
+  ${Else}
+    StrCpy $RecoveryAction $VerifyOperation
+    StrCpy $InstallAction "maintenance"
+    ${If} $ExistingSlotAtSelection != "1"
+      ; Restore into an empty slot follows the existing portable route.
+      StrCmp $VerifyOperation "restore" 0 invalid_verify_operation
+      StrCpy $RecoveryAction "portable"
+      StrCpy $InstallAction "new"
+    ${EndIf}
+    ${If} $VerifyOperation != "revert"
+      ; The runner supplies the absolute path as data, not a shell fragment.
+      StrCpy $VerifyRejectCode "25" ; recovery path validation
+      ReadEnvStr $RecoveryPath "MC_SETUP_VERIFY_BACKUP_PATH"
+      StrCmp $RecoveryPath "" invalid_verify_operation
+      StrCpy $2 0
+      verify_path_loop:
+        StrCpy $3 $RecoveryPath 1 $2
+        StrCmp $3 "" verify_path_done
+        StrCmp $3 '$\"' invalid_verify_operation
+        StrCmp $3 "$\r" invalid_verify_operation
+        StrCmp $3 "$\n" invalid_verify_operation
+        IntOp $2 $2 + 1
+        Goto verify_path_loop
+      verify_path_done:
+      ; NSIS GetFullPathName fails when the path's parent does not exist.
+      ; Backup intentionally accepts a new nested destination. Use Win32
+      ; lexical normalization instead; the production recovery authority
+      ; still verifies ancestry, ownership and the destination before writes.
+      ; Use a register, never interpolate the supplied path into call syntax.
+      StrCpy $3 $RecoveryPath
+      System::Call 'kernel32::GetFullPathNameW(w r3, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r2'
+      StrCmp $2 "0" invalid_verify_operation
+      IntCmpU $2 ${NSIS_MAX_STRLEN} invalid_verify_operation +1 invalid_verify_operation
+      StrCmp $1 $RecoveryPath 0 invalid_verify_operation
+      ${If} $VerifyOperation == "restore"
+        StrCpy $VerifyRejectCode "26" ; restore manifest
+        IfFileExists "$RecoveryPath\manifest.json" 0 invalid_verify_operation
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  StrCpy $VerifyRejectCode "27" ; runtime selection
+  ${If} $InstallAction != "maintenance"
+    ClearErrors
+    ${GetOptions} $0 "/VERIFYRUNTIME=" $ContainerRuntimeArg
+    IfErrors invalid_verify_operation
+    ${If} $ContainerRuntimeArg == "docker"
+      StrCpy $ContainerRuntimeName "Docker Desktop"
+    ${ElseIf} $ContainerRuntimeArg == "podman"
+      StrCpy $ContainerRuntimeName "Podman"
+    ${Else}
+      Goto invalid_verify_operation
+    ${EndIf}
+  ${EndIf}
+  StrCpy $VerifyRejectCode "28" ; staging creation
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  IfErrors invalid_verify_operation
+  ; Keep the details window visible; skip only selection pages. Explicit
+  ; operation arguments supply the confirmation for the Debug test.
+  SetAutoClose true
+  Return
+  invalid_verify_operation:
+  SetErrorLevel $VerifyRejectCode
+  Quit
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $VerifyOperation != ""
+    ClearErrors
+    FileOpen $0 "$INSTDIR\setup-verification.txt" w
+    IfErrors verify_receipt_failed
+    FileWrite $0 "$VerifyRunId|debug|$VerifyOperation|$InstallAction|$RecoveryAction$\r$\n"
+    FileClose $0
+    IfErrors verify_receipt_failed
+    SetErrorLevel 0
+    Return
+    verify_receipt_failed:
+    SetErrorLevel 3
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  ${If} $VerifyOperation != ""
+    SetErrorLevel 1
+  ${EndIf}
 FunctionEnd
 
 Function ResolveSelectedInstallRoot
@@ -1508,6 +1890,9 @@ Function ResolveSelectedInstallRoot
 FunctionEnd
 
 Function ModePage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
   nsDialogs::Create 1018
   Pop $ModeDialog
 
@@ -1539,6 +1924,11 @@ Function ModePage
     ${NSD_Check} $ModeRadioSafe
   ${Else}
     ${NSD_Check} $ModeRadioUnleashed
+  ${EndIf}
+
+  ${If} $VerifyDebugRun == "1"
+    EnableWindow $ModeRadioUnleashed 0
+    EnableWindow $ModeRadioSafe 0
   ${EndIf}
 
   ${If} $ShouldCreateDesktopShortcut == "1"
@@ -1574,10 +1964,169 @@ Function ModePageLeave
     StrCpy $ShouldCreateDesktopShortcut "0"
   ${EndIf}
 
+  ${If} $VerifyDebugRun == "1"
+  ${AndIf} $InstallModeKey != "debug"
+    MessageBox MB_ICONSTOP "Verification requires Debug mode."
+    Abort
+  ${EndIf}
   Call ResolveSelectedInstallRoot
 FunctionEnd
 
+Function ExistingInstallPage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
+  StrCpy $InstallAction "new"
+  StrCpy $RecoveryAction ""
+  StrCpy $RecoveryPath ""
+  StrCpy $ExistingSlotAtSelection "0"
+  IfFileExists "$ResolvedInstallRoot\*.*" existing_install 0
+  ${If} $VerifyDebugRun == "1"
+    Abort
+  ${EndIf}
+  nsDialogs::Create 1018
+  Pop $UpgradeDialog
+  ${If} $UpgradeDialog == error
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 20u "Install Main Computer - $ShortcutModeName in an empty slot."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 26u 100% 12u "Install"
+  Pop $UpgradeRadio
+  ${NSD_Check} $UpgradeRadio
+  ${NSD_CreateRadioButton} 0 48u 100% 12u "Restore"
+  Pop $RestoreRadio
+  ${NSD_CreateLabel} 12u 64u 88% 36u "Restore installs Main Computer first, then recovers portable documents and workbooks. Accounts and transaction authorities are not transferred."
+  Pop $0
+  nsDialogs::Show
+  Return
+  existing_install:
+  StrCpy $ExistingSlotAtSelection "1"
+  nsDialogs::Create 1018
+  Pop $UpgradeDialog
+  ${If} $UpgradeDialog == error
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 20u "Choose an operation for the selected installation."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 24u 100% 12u "Upgrade"
+  Pop $UpgradeRadio
+  ${NSD_Check} $UpgradeRadio
+  ${NSD_CreateRadioButton} 0 40u 100% 12u "Revert"
+  Pop $RevertRadio
+  ${NSD_CreateRadioButton} 0 56u 100% 12u "Backup"
+  Pop $BackupRadio
+  ${NSD_CreateRadioButton} 0 72u 100% 12u "Restore"
+  Pop $RestoreRadio
+  ${NSD_CreateRadioButton} 0 88u 100% 12u "Install"
+  Pop $FreshRadio
+  ${NSD_CreateLabel} 12u 104u 88% 26u "Install creates a fresh installation and archives the current one. Backup and Restore do not replace software."
+  Pop $0
+  ${If} $VerifyDebugRun == "1"
+    EnableWindow $RevertRadio 0
+    EnableWindow $BackupRadio 0
+    EnableWindow $RestoreRadio 0
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function ExistingInstallPageLeave
+  StrCmp $ExistingSlotAtSelection "1" existing_selection
+  ${NSD_GetState} $RestoreRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "portable"
+  ${EndIf}
+  Return
+  existing_selection:
+  ${NSD_GetState} $FreshRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $InstallAction "fresh"
+    Return
+  ${EndIf}
+  StrCpy $InstallAction "upgrade"
+  ${If} $VerifyDebugRun == "1"
+    Return
+  ${EndIf}
+  ${NSD_GetState} $RevertRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "revert"
+  ${EndIf}
+  ${NSD_GetState} $BackupRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "backup"
+  ${EndIf}
+  ${NSD_GetState} $RestoreRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $RecoveryAction "restore"
+  ${EndIf}
+  ${If} $RecoveryAction != ""
+    StrCpy $InstallAction "maintenance"
+  ${EndIf}
+FunctionEnd
+
+Function RecoveryPathPage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
+  ${If} $RecoveryAction == ""
+  ${OrIf} $RecoveryAction == "revert"
+    Abort
+  ${EndIf}
+  nsDialogs::Create 1018
+  Pop $RecoveryDialog
+  ${If} $RecoveryDialog == error
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${If} $RecoveryAction == "backup"
+    ${NSD_CreateLabel} 0 0 100% 32u "Choose a backup destination outside Main Computer storage. Setup creates a verified backup directory. Use a separate disk for disk-failure recovery."
+  ${Else}
+    ${NSD_CreateLabel} 0 0 100% 32u "Choose the existing backup directory containing manifest.json. Setup will preview the selected data before asking permission to restore."
+  ${EndIf}
+  Pop $0
+  ${NSD_CreateText} 0 40u 100% 14u "$RecoveryPath"
+  Pop $RecoveryPathText
+  SendMessage $RecoveryPathText 0x00CF 1 0
+  ${NSD_CreateButton} 0 60u 50% 16u "Browse for folder..."
+  Pop $RecoveryBrowse
+  ${NSD_OnClick} $RecoveryBrowse BrowseRecoveryFolder
+  ${NSD_CreateLabel} 0 84u 100% 36u "Backups contain registered documents, workbooks, local configuration and consistency records only. Software, identity, repository trees and external state are excluded. The selected installation may stop and restart."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function BrowseRecoveryFolder
+  Pop $0
+  nsDialogs::SelectFolderDialog "Select backup folder" "$RecoveryPath"
+  Pop $0
+  ${If} $0 != "error"
+    StrCpy $RecoveryPath $0
+    ${NSD_SetText} $RecoveryPathText $RecoveryPath
+  ${EndIf}
+FunctionEnd
+
+Function RecoveryPathPageLeave
+  ${If} $RecoveryPath == ""
+    MessageBox MB_ICONEXCLAMATION "Select a backup folder before continuing."
+    Abort
+  ${EndIf}
+  ${If} $RecoveryAction != "backup"
+    IfFileExists "$RecoveryPath\manifest.json" backup_found 0
+    MessageBox MB_ICONEXCLAMATION "Select the backup directory containing manifest.json."
+    Abort
+    backup_found:
+  ${EndIf}
+FunctionEnd
+
 Function ContainerRuntimePage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
+  ${If} $InstallAction == "maintenance"
+    Abort
+  ${EndIf}
   nsDialogs::Create 1018
   Pop $ContainerRuntimeDialog
 
@@ -1649,54 +2198,85 @@ Function un.RemoveMainComputerModeShortcuts
 FunctionEnd
 
 Section "Install Main Computer package files" SecInstall
+  ${If} $VerifyDebugRun == "1"
+  ${AndIf} $InstallModeKey != "debug"
+    SetErrorLevel 2
+    Abort "Verification requires Debug mode."
+  ${EndIf}
   SetShellVarContext current
-  SetOutPath "$INSTDIR"
+  InitPluginsDir
+  StrCpy $PackageRoot "$INSTDIR"
+  ${If} $InstallAction == "maintenance"
+    StrCpy $PackageRoot "$PLUGINSDIR\recovery"
+  ${EndIf}
+  SetOutPath "$PackageRoot"
 
-  DetailPrint "Installing Main Computer package files to $INSTDIR"
+  DetailPrint "Preparing Main Computer package files at $PackageRoot"
   DetailPrint "Selected mode: $ShortcutModeName"
   DetailPrint "Container runtime selection: $ContainerRuntimeName"
   DetailPrint "Resolved install root: $ResolvedInstallRoot"
 
-  RMDir /r "$INSTDIR\payload\main_computer_test"
-  Delete "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1"
-  Delete "$INSTDIR\installer-package.json"
+  ${If} $InstallAction != "maintenance"
+    RMDir /r "$INSTDIR\payload\main_computer_test"
+    Delete "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1"
+    Delete "$INSTDIR\installer-package.json"
+  ${EndIf}
 
   File "${StageRoot}\Install-MainComputer-from-Package.nsis-experimental-v7.ps1"
   File "${StageRoot}\installer-package.json"
 
-  SetOutPath "$INSTDIR\payload"
+  SetOutPath "$PackageRoot\payload"
   File /r "${StageRoot}\payload\main_computer_test"
 
-  SetOutPath "$INSTDIR"
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  SetOutPath "$PackageRoot"
+  ${If} $InstallAction != "maintenance"
+    WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ${EndIf}
 SectionEnd
 
 Section "Run Main Computer Python installer" SecBootstrap
   SetShellVarContext current
-  SetOutPath "$INSTDIR"
+  SetOutPath "$PackageRoot"
   Call ResolveSelectedInstallRoot
+  ${If} $InstallAction == "maintenance"
+    Call RunSetupRecovery
+    Goto bootstrap_done
+  ${EndIf}
 
   DetailPrint "Checking host requirements and running the packaged Main Computer Python installer."
   DetailPrint "Mode: $ShortcutModeName"
+  DetailPrint "Installation action: $InstallAction"
   DetailPrint "Container runtime selection: $ContainerRuntimeName"
   DetailPrint "Install root: $ResolvedInstallRoot"
   DetailPrint "Installer diagnostics will be written under: $INSTDIR\logs"
   DetailPrint "A Docker-compatible container runtime is required. Git, OpenSSH Client, and Ollama will be installed or repaired when missing."
 
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1" -RuntimeProfile test -Mode "$InstallModeArg" -ContainerRuntime "$ContainerRuntimeArg" -InstallRoot "$ResolvedInstallRoot" -VerboseBootstrap'
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-MainComputer-from-Package.nsis-experimental-v7.ps1" -RuntimeProfile test -Mode "$InstallModeArg" -InstallAction "$InstallAction" -ContainerRuntime "$ContainerRuntimeArg" -InstallRoot "$ResolvedInstallRoot" -VerboseBootstrap'
   Pop $0
 
   StrCmp $0 "0" bootstrap_ok
   StrCmp $0 "43" bootstrap_runtime_failed
   StrCmp $0 "61" bootstrap_archive_failed
+    ${If} $VerifyOperation != ""
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
     MessageBox MB_ICONSTOP "Main Computer installer failed with exit code $0.$\r$\n$\r$\nThis was not classified as a container runtime failure. See installer details and log files under:$\r$\n$INSTDIR\logs"
     Abort "Main Computer installer failed with exit code $0. See $INSTDIR\logs."
 
   bootstrap_runtime_failed:
+    ${If} $VerifyOperation != ""
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
     MessageBox MB_ICONSTOP "Main Computer installer failed with exit code $0.$\r$\n$\r$\nContainer runtime selection: $ContainerRuntimeName.$\r$\nNo selected Docker-compatible container runtime is ready.$\r$\n$\r$\nDocker Desktop: install/start Docker Desktop for Windows.$\r$\nPodman: install/initialize Podman, then select Podman on the runtime page.$\r$\n$\r$\nSee installer details and log files under:$\r$\n$INSTDIR\logs"
     Abort "Main Computer installer failed with exit code $0. See $INSTDIR\logs."
 
   bootstrap_archive_failed:
+    ${If} $VerifyOperation != ""
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
     MessageBox MB_ICONSTOP "Main Computer installer failed with exit code $0.$\r$\n$\r$\nThe existing install root could not be archived and verified before replacement, so it was left in place.$\r$\n$\r$\nThis is not a Docker/Podman runtime failure. Close running Main Computer windows and rerun the installer, or remove the managed install slot manually after backing up anything you need.$\r$\n$\r$\nSee installer details and log files under:$\r$\n$INSTDIR\logs"
     Abort "Main Computer installer failed with exit code $0. See $INSTDIR\logs."
 
@@ -1705,7 +2285,55 @@ Section "Run Main Computer Python installer" SecBootstrap
   DetailPrint "Creating shortcut: Main Computer - $ShortcutModeName"
   DetailPrint "Shortcut target: $ResolvedInstallRoot\start_v2.bat -OpenBrowser"
   Call CreateMainComputerModeShortcuts
+  ${If} $RecoveryAction == "portable"
+    Call RunSetupRecovery
+  ${EndIf}
+  bootstrap_done:
 SectionEnd
+
+Function RunSetupRecovery
+  ; The backup directory comes only from the native folder picker. Append
+  ; a dot component so a drive-root trailing slash cannot escape a quote.
+  ${If} $RecoveryAction == "revert"
+    StrCpy $RecoveryPath "$PLUGINSDIR"
+  ${EndIf}
+  Delete "$PLUGINSDIR\recovery-ticket.json"
+  DetailPrint "Previewing $RecoveryAction for $ShortcutModeName"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PackageRoot\payload\main_computer_test\scripts\windows\installer-recovery.ps1" -Mode "$InstallModeKey" -Action "$RecoveryAction" -Phase preview -RecoveryPath "$RecoveryPath\." -Ticket "$PLUGINSDIR\recovery-ticket.json"'
+  Pop $0
+  ${If} $0 != "0"
+    SetErrorLevel 1
+    ${If} $VerifyOperation != ""
+      Quit
+    ${EndIf}
+    Abort "Recovery preview failed. See the installer details and retained diagnostics."
+  ${EndIf}
+  ${If} $VerifyOperation != ""
+    Goto approved
+  ${EndIf}
+  ${If} $RecoveryAction == "backup"
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Create the verified backup at the selected destination? The selected installation may be stopped and restarted." IDYES approved
+  ${ElseIf} $RecoveryAction == "revert"
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Revert $ShortcutModeName to the preceding verified software? Incompatible newer work is retained separately. Review the preview in Details before confirming." IDYES approved
+  ${Else}
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Restore the selected user data into $ShortcutModeName? Current affected data will be retained separately. Review the preview in Details before confirming." IDYES approved
+  ${EndIf}
+  Delete "$PLUGINSDIR\recovery-ticket.json"
+  SetErrorLevel 2
+  Abort "Recovery cancelled before applying changes. Any completed fresh installation remains installed."
+  approved:
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PackageRoot\payload\main_computer_test\scripts\windows\installer-recovery.ps1" -Mode "$InstallModeKey" -Action "$RecoveryAction" -Phase apply -RecoveryPath "$RecoveryPath\." -Ticket "$PLUGINSDIR\recovery-ticket.json"'
+  Pop $0
+  Delete "$PLUGINSDIR\recovery-ticket.json"
+  ${If} $0 != "0"
+    SetErrorLevel 1
+    ${If} $VerifyOperation != ""
+      Quit
+    ${EndIf}
+    Abort "Recovery failed. See installer details and retained diagnostics; do not remove recovery archives."
+  ${EndIf}
+  DetailPrint "Selected recovery operation completed successfully."
+FunctionEnd
 
 Section "Uninstall"
   SetShellVarContext current
@@ -1729,6 +2357,7 @@ SectionEnd
 }
 
 $repoRoot = Resolve-FullPath (Get-RepoRoot)
+if ($VerifyDebugInstall) { Assert-DebugInstallTarget | Out-Null }
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = Get-PyProjectVersion -RepoRoot $repoRoot
 }
@@ -1763,6 +2392,11 @@ $splitComposition = Invoke-SplitExportComposition -RepoRoot $repoRoot -Compositi
 
 Copy-RepoPayload -RepoRoot $splitComposition.RepoRoot -PayloadRoot $payloadRoot
 $payloadIntegrity = Assert-RepoPayloadStagingIntegrity -RepoRoot $splitComposition.RepoRoot -PayloadRoot $payloadRoot
+$postInstallManifest = Write-PostInstallManifest -PayloadRoot $payloadRoot -Version $Version
+if ($VerifyDebugInstall) {
+    $verificationSetupRoot = Get-DebugSetupRoot -BuildId $postInstallManifest.BuildId
+    Assert-DebugSetupPathBudget -PayloadRoot $payloadRoot -SetupRoot $verificationSetupRoot
+}
 
 # The composed repository has now been copied into the NSIS payload. Remove the
 # temporary split-export workspace so only the installer payload is compiled.
@@ -1790,12 +2424,17 @@ $packageJson = [ordered]@{
             fileName = [System.IO.Path]::GetFileName($splitComposition.GameArchive)
             sha256 = $splitComposition.GameArchiveSha256
         }
+        py2bend = [ordered]@{
+            fileName = [System.IO.Path]::GetFileName($splitComposition.Py2BendArchive)
+            sha256 = $splitComposition.Py2BendArchiveSha256
+        }
         nanojev = [ordered]@{
             fileName = [System.IO.Path]::GetFileName($splitComposition.NanoJevArchive)
             sha256 = $splitComposition.NanoJevArchiveSha256
         }
     }
     payloadIntegrityVerified = $payloadIntegrity
+    postInstallVerification = [ordered]@{ buildId = $postInstallManifest.BuildId; manifestSha256 = $postInstallManifest.Sha256; script = "scripts/windows/verify-main-computer-installation.ps1" }
     hostRequirementsPolicy = [ordered]@{
         containerRuntime = "required; installer shows a separate required Docker Desktop or Podman choice page; setup-maker environment variables are ignored; fail with runtime-specific install guidance when unusable"
         podmanCompose = "installed into the Main Computer Python venv from requirements.txt and pinned through PODMAN_COMPOSE_PROVIDER when Podman is selected so Podman does not delegate Compose to Docker Desktop"
@@ -1851,3 +2490,7 @@ if (-not (Test-Path -LiteralPath $expectedExe -PathType Leaf)) {
 
 Write-Section "Experimental NSIS installer ready (v7)"
 Write-Host $expectedExe
+
+if ($VerifyDebugInstall) {
+    Invoke-InstallerPostVerification -SetupExe $expectedExe -Manifest $postInstallManifest -OutputRoot (Join-Path $repoRoot "runtime/reports/post-install-build-verification")
+}

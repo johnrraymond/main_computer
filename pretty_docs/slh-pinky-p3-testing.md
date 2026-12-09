@@ -1,5 +1,7 @@
 # SLH Pinky Promise P3 — Fixed-Price Assessment and Windows Verification
 
+> **Historical phase/laboratory scope:** Pricing, fixture amounts, signer/configuration prerequisites and acceptance status below describe the original test scope, not current production policy or a required production recipient identity. See the [current governing Pinky Promise specification](slh-pinky-promise-economy.md) for V2, automatic protected signer authority and live release criteria. Do not reinterpret historical results as live settlement.
+
 **Scope:** P3 is a durable obligation journal for completed **direct** intra-organization secure-model work. It does **not** move funds, reserve money, debit a Worker, contact Stable Hub, claim Reserve receipt, or satisfy full laboratory exit.
 
 ## Governing rules

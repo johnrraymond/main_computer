@@ -1597,6 +1597,11 @@ class StableHubPayoutLedgerDirectory:
                     or int(existing.get("credit_wei", "0")) != amount
                     or str(existing.get("unit")) != str(price.get("unit"))):
                     raise StableHubWorkerSessionError("request_hold_conflict")
+                if (existing.get("wallet_address") != normalize_address(wallet_address)
+                    or existing.get("run_id") != str(run_id)
+                    or existing.get("partition") != str(partition)
+                    or existing.get("requester_max_price") != dict(maximum or {})):
+                    raise StableHubWorkerSessionError("request_hold_intent_conflict")
                 if existing.get("status") != "held":
                     raise StableHubWorkerSessionError("request_hold_already_finalized")
                 return dict(existing)
@@ -1762,6 +1767,72 @@ class StableHubPayoutLedgerDirectory:
             if isinstance(existing_charge, dict):
                 if worker_id and not isinstance(existing_earning, dict):
                     raise StableHubWorkerSessionError("request_charge_earning_inconsistent")
+                # The legacy charge ID does not encode the hold, wallet,
+                # beneficiary, unit, run or partition. A receipt is not an
+                # authorization to substitute any of those fields on replay.
+                if existing_charge.get("hold_id") != hold_id:
+                    raise StableHubWorkerSessionError("request_charge_conflict")
+                expected = {
+                    "account_id": clean_account, "request_id": request_id,
+                    "session_id": session_id, "run_id": str(run_id),
+                    "worker_id": earning_account_id, "worker_account_id": earning_account_id,
+                    "worker_node_id": worker_id, "unit": price.get("unit"),
+                    "hold_id": hold_id, "amount": credit_wei_to_decimal_text(amount_wei),
+                }
+                if (existing_charge.get("charge_id") != charge_id
+                    or existing_charge.get("status") != "charged"
+                    or existing_charge.get("charged_credit_wei") != str(amount_wei)
+                    or existing_charge.get("worker_earning_id") != earning_id):
+                    raise StableHubWorkerSessionError("request_charge_conflict")
+                for field, value in expected.items():
+                    if existing_charge.get(field) != value:
+                        raise StableHubWorkerSessionError("request_charge_conflict")
+                    if existing_earning.get(field) != value:
+                        raise StableHubWorkerSessionError("request_charge_earning_inconsistent")
+                if (existing_earning.get("earning_id") != earning_id
+                    or existing_earning.get("charge_id") != charge_id
+                    or existing_earning.get("earned_credit_wei") != str(amount_wei)
+                    or existing_earning.get("status") not in {"earned", "paid"}):
+                    raise StableHubWorkerSessionError("request_charge_earning_inconsistent")
+                # New receipts bind fields not retained in historic charge
+                # records. Never backfill a missing historic value from a retry.
+                if "intent_version" in existing_charge:
+                    if (existing_charge.get("intent_version") != 1
+                        or existing_charge.get("partition") != str(partition)
+                        or existing_charge.get("requester_max_price") != dict(max_price or {})):
+                        raise StableHubWorkerSessionError("request_charge_conflict")
+                # The original charge audit is already persisted atomically,
+                # including the wallet. Do not trust a mutable account record
+                # or caller-controlled metadata as historical wallet evidence.
+                charge_audits = [event for event in data.get("bridge_audit", {}).values()
+                                 if event.get("event_type") == "hub.request.charged"
+                                 and event.get("reference_id") == charge_id]
+                if len(charge_audits) != 1:
+                    raise StableHubWorkerSessionError("request_charge_audit_inconsistent")
+                audit = charge_audits[0]
+                if (audit.get("wallet_address") != normalize_address(wallet_address)
+                    or audit.get("account_id") != clean_account
+                    or audit.get("worker_node_id") != worker_id
+                    or audit.get("amount_wei") != str(amount_wei)):
+                    raise StableHubWorkerSessionError("request_charge_conflict")
+                if hold_id:
+                    committed_hold = data.get("payout_holds", {}).get(hold_id)
+                    if (not isinstance(committed_hold, dict)
+                        or committed_hold.get("status") != "charged"
+                        or committed_hold.get("hold_id") != hold_id
+                        or committed_hold.get("account_id") != clean_account
+                        or committed_hold.get("wallet_address") != normalize_address(wallet_address)
+                        or committed_hold.get("request_id") != request_id
+                        or committed_hold.get("session_id") != session_id
+                        or committed_hold.get("worker_id") != worker_id
+                        or committed_hold.get("credit_wei") != str(amount_wei)
+                        or committed_hold.get("unit") != price.get("unit")):
+                        raise StableHubWorkerSessionError("request_charge_hold_inconsistent")
+                if hold_id and "intent_version" in existing_charge:
+                    if (committed_hold.get("run_id") != str(run_id)
+                        or committed_hold.get("partition") != str(partition)
+                        or committed_hold.get("requester_max_price") != dict(max_price or {})):
+                        raise StableHubWorkerSessionError("request_charge_hold_inconsistent")
                 return {
                     "charge": dict(existing_charge),
                     "worker_earning": dict(existing_earning) if isinstance(existing_earning, dict) else {},
@@ -1783,7 +1854,11 @@ class StableHubPayoutLedgerDirectory:
                 if str(prior.get("charge_id") or "") != charge_id:
                     raise StableHubWorkerSessionError("request_charge_conflict")
 
+            if isinstance(existing_earning, dict):
+                raise StableHubWorkerSessionError("request_charge_earning_inconsistent")
             account = self._ensure_account(data, account_id=clean_account, wallet_address=wallet_address)
+            if normalize_address(account.get("wallet_address") or account.get("owner_address") or "") != normalize_address(wallet_address):
+                raise StableHubWorkerSessionError("request_account_wallet_mismatch")
             available = int(account.get("available_credit_wei", "0") or 0)
             held = int(account.get("held_credit_wei", "0") or 0)
             reservation = data.setdefault("payout_holds", {}).get(hold_id) if hold_id else None
@@ -1800,6 +1875,10 @@ class StableHubPayoutLedgerDirectory:
                         != normalize_address(wallet_address))
                     or held < amount_wei):
                     raise StableHubWorkerSessionError("request_hold_missing_or_mismatched")
+                if (reservation.get("run_id") != str(run_id)
+                    or reservation.get("partition") != str(partition)
+                    or reservation.get("requester_max_price") != dict(max_price or {})):
+                    raise StableHubWorkerSessionError("request_hold_intent_conflict")
             spendable = held if hold_id else available
             if spendable < amount_wei:
                 self._event(
@@ -1857,6 +1936,9 @@ class StableHubPayoutLedgerDirectory:
                 "released_credit_wei": "0",
                 "released_credits_display": "0",
                 "worker_earning_id": earning_id,
+                "intent_version": 1,
+                "partition": str(partition),
+                "requester_max_price": dict(max_price or {}),
                 "status": "charged",
                 "created_at": now,
                 "metadata": {
@@ -1969,7 +2051,20 @@ class StableHubPayoutLedgerDirectory:
         with self._lock:
             data = self.store.load()
             earnings = data.setdefault("worker_earnings", {})
+            requested_ids = sorted(set(str(item) for item in (earning_ids or []) if str(item)))
             selected_ids = [str(item) for item in (earning_ids or []) if str(item)]
+            if key:
+                for claim in data.setdefault("worker_claims", {}).values():
+                    if isinstance(claim, dict) and claim.get("worker_id") == worker_id and claim.get("idempotency_key") == key:
+                        if "claim_intent_version" in claim:
+                            if (claim.get("claim_intent_version") != 1
+                                or claim.get("requested_earning_ids") != requested_ids):
+                                raise StableHubWorkerSessionError("worker_claim_idempotency_conflict")
+                        elif requested_ids and requested_ids != sorted(set(claim.get("earning_ids") or [])):
+                            # Historic claims did not retain the original selector.
+                            # An explicit retry may only name the recorded earnings.
+                            raise StableHubWorkerSessionError("worker_claim_idempotency_conflict")
+                        return dict(claim)
             if not selected_ids:
                 selected_ids = [
                     eid
@@ -1979,10 +2074,6 @@ class StableHubPayoutLedgerDirectory:
                     and earning.get("claim_status") == "unclaimed"
                     and earning.get("status") == "earned"
                 ]
-            if key:
-                for claim in data.setdefault("worker_claims", {}).values():
-                    if isinstance(claim, dict) and claim.get("worker_id") == worker_id and claim.get("idempotency_key") == key:
-                        return dict(claim)
             if not selected_ids:
                 return {
                     "claim_id": _stable_digest_id("claim-empty", self.cluster_id, worker_id, key or "no-unclaimed-earnings"),
@@ -2046,6 +2137,8 @@ class StableHubPayoutLedgerDirectory:
                 "worker_id": worker_id,
                 "worker_node_id": worker_id,
                 "earning_ids": claimable_ids,
+                "claim_intent_version": 1,
+                "requested_earning_ids": requested_ids,
                 "amount": credit_wei_to_decimal_text(amount_wei),
                 "unit": unit,
                 "claimed_credits": credit_wei_to_whole_credits_floor(amount_wei),

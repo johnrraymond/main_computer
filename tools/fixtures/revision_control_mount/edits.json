@@ -1,0 +1,151 @@
+{
+  "schema": "revctrl03.mount.v1",
+  "files": [
+    {
+      "path": "main_computer/mcel_navigation_contract.py",
+      "edits": [
+        {
+          "before": "    return {view: resolve_destination(make_destination(\n        \"applications.task-manager.\" + suffix,\n        \"/applications/task-manager/\" + suffix))\n        for suffix, view in TASK_MANAGER_VIEW_TABS.items()}\n",
+          "after": "    return {view: resolve_destination(make_destination(\n        \"applications.task-manager.\" + suffix,\n        \"/applications/task-manager/\" + suffix))\n        for suffix, view in TASK_MANAGER_VIEW_TABS.items()}\n\n\n# Revision Control workspace addresses are shared by admission, shell and child.\nREVISION_CONTROL_VIEWS = ('overview', 'changes', 'history', 'branches', 'integrate', 'change-sets', 'shelves', 'patches', 'archives', 'remote', 'groups', 'operations', 'repositories', 'exclusions', 'recovery')\n\ndef revision_control_navigation_routes() -> dict[str, str]:\n    return {view: resolve_destination(make_destination(\n        \"applications.revision-control.\" + view,\n        \"/applications/revision-control\" + (\"/\" + view if view != \"overview\" else \"\")))\n        for view in REVISION_CONTROL_VIEWS}\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/viewport_state.py",
+      "edits": [
+        {
+          "before": "    \"chat-console\",\n    \"ai-control\",\n    \"email\",\n    \"git-tools\",\n    \"code-editor\",\n    \"file-explorer\",\n    \"browser\",\n    \"game-editor\",\n",
+          "after": "    \"chat-console\",\n    \"ai-control\",\n    \"email\",\n    \"git-tools\",\n    \"revision-control\",\n    \"code-editor\",\n    \"file-explorer\",\n    \"browser\",\n    \"game-editor\",\n"
+        },
+        {
+          "before": "    if candidate == \"browser\":\n        return candidate if parts[0] == \"applications\" else None\n    if len(parts) > 4:\n        return None\n    if candidate == \"slh\":\n        # The SLH application owns the canonical set of operational views.\n        # The parent shell only decides whether each route has a native child.\n        from main_computer.mcel_slh_application import ROUTES as SLH_ROUTES\n",
+          "after": "    if candidate == \"browser\":\n        return candidate if parts[0] == \"applications\" else None\n    if len(parts) > 4:\n        return None\n    if candidate == \"revision-control\":\n        from main_computer.mcel_navigation_contract import revision_control_navigation_routes\n        canonical = \"/applications/\" + \"/\".join(parts[1:])\n        return candidate if canonical in revision_control_navigation_routes().values() else None\n    if candidate == \"slh\":\n        # The SLH application owns the canonical set of operational views.\n        # The parent shell only decides whether each route has a native child.\n        from main_computer.mcel_slh_application import ROUTES as SLH_ROUTES\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/viewport_route_dispatch.py",
+      "edits": [
+        {
+          "before": "    \"terminal\": \"terminal\",\n    \"onlyoffice\": \"onlyoffice\",\n    \"email\": \"email\",\n    \"worker\": \"worker\",\n}\nfrom main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS\n\n_SEMANTIC_TASK_TABS = TASK_MANAGER_VIEW_TABS\n",
+          "after": "    \"terminal\": \"terminal\",\n    \"onlyoffice\": \"onlyoffice\",\n    \"email\": \"email\",\n    \"worker\": \"worker\",\n    \"revision-control\": \"revision-control\",\n}\nfrom main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS\n\n_SEMANTIC_TASK_TABS = TASK_MANAGER_VIEW_TABS\n"
+        },
+        {
+          "before": "    if semantic is None:\n        return None\n    if len(parts) == 2:\n        return semantic, None\n    if semantic == \"task-manager\" and len(parts) == 3 and parts[2] in _SEMANTIC_TASK_TABS:\n        return semantic, _SEMANTIC_TASK_TABS[parts[2]]\n    return None\n\n",
+          "after": "    if semantic is None:\n        return None\n    if len(parts) == 2:\n        return semantic, None\n    if semantic == \"revision-control\" and len(parts) == 3:\n        from main_computer.mcel_navigation_contract import REVISION_CONTROL_VIEWS\n        return (semantic, parts[2]) if parts[2] in REVISION_CONTROL_VIEWS[1:] else None\n    if semantic == \"task-manager\" and len(parts) == 3 and parts[2] in _SEMANTIC_TASK_TABS:\n        return semantic, _SEMANTIC_TASK_TABS[parts[2]]\n    return None\n\n"
+        },
+        {
+          "before": "            page = render_email_page()\n        elif name == \"onlyoffice\":\n            from main_computer.mcel_onlyoffice_application import render_onlyoffice_page\n            page = render_onlyoffice_page()\n        elif name == \"worker\":\n            from main_computer.mcel_worker_application import render_worker_page\n            page = render_worker_page(canonical=True)\n        else:\n",
+          "after": "            page = render_email_page()\n        elif name == \"onlyoffice\":\n            from main_computer.mcel_onlyoffice_application import render_onlyoffice_page\n            page = render_onlyoffice_page()\n        elif name == \"revision-control\":\n            from main_computer.mcel_revision_control_application import render_revision_control_page\n            page = render_revision_control_page(initial_view=initial_view)\n        elif name == \"worker\":\n            from main_computer.mcel_worker_application import render_worker_page\n            page = render_worker_page(canonical=True)\n        else:\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/mcel_applications_registry.py",
+      "edits": [
+        {
+          "before": "from main_computer.mcel_phase2c_candidate_host import CandidateHostError\n\nREGISTRY_PATH = Path(\"tools/fixtures/mcel_semantic_applications_shell/registry.json\")\nCANONICAL_ROUTE_PATH = Path(\"main_computer/viewport_state.py\")\nSEMANTIC_APPS = frozenset({\"calculator\", \"file-explorer\", \"task-manager\", \"code-editor\", \"chat-console\", \"slh\", \"worker\", \"wallet\", \"document\", \"onlyoffice\", \"terminal\", \"email\"})\nPROPERTIES = (\"theme\", \"form\", \"chrome\")\nPOLICY_SCHEMA = \"mcel.presentation-policy.v1\"\nSELECTION_SCHEMA = \"mcel.presentation-selection.v1\"\nHOOK_JS = Path(\"main_computer/web/applications/scripts/mcel-application-presentation-registry.js\")\n",
+          "after": "from main_computer.mcel_phase2c_candidate_host import CandidateHostError\n\nREGISTRY_PATH = Path(\"tools/fixtures/mcel_semantic_applications_shell/registry.json\")\nCANONICAL_ROUTE_PATH = Path(\"main_computer/viewport_state.py\")\nSEMANTIC_APPS = frozenset({\"calculator\", \"file-explorer\", \"task-manager\", \"code-editor\", \"chat-console\", \"slh\", \"worker\", \"wallet\", \"document\", \"onlyoffice\", \"terminal\", \"email\", \"revision-control\"})\nPROPERTIES = (\"theme\", \"form\", \"chrome\")\nPOLICY_SCHEMA = \"mcel.presentation-policy.v1\"\nSELECTION_SCHEMA = \"mcel.presentation-selection.v1\"\nHOOK_JS = Path(\"main_computer/web/applications/scripts/mcel-application-presentation-registry.js\")\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/mcel_applications_shell_host.py",
+      "edits": [
+        {
+          "before": "import json\nfrom pathlib import Path, PureWindowsPath\n\nfrom main_computer.mcel_dsl_compiler import compile_dsl_application\nfrom main_computer.mcel_navigation_contract import make_destination, task_manager_navigation_routes, view_navigation_protocol, resource_navigation_protocol\nfrom main_computer.mcel_icon import render_icon\nfrom main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError\nimport re\n\n",
+          "after": "import json\nfrom pathlib import Path, PureWindowsPath\n\nfrom main_computer.mcel_dsl_compiler import compile_dsl_application\nfrom main_computer.mcel_navigation_contract import make_destination, task_manager_navigation_routes, revision_control_navigation_routes, view_navigation_protocol, resource_navigation_protocol\nfrom main_computer.mcel_icon import render_icon\nfrom main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError\nimport re\n\n"
+        },
+        {
+          "before": "                   if entry.get(\"launcher\") is True] if canonical_promoted else [])\n    if extensions:\n        registry = dict(registry)\n        registry[\"apps\"] = [*registry[\"apps\"], *extensions]\n    registry = {**registry, \"viewRoutes\": {\"task-manager\": task_manager_navigation_routes()},\n                \"viewNavigationProtocol\": view_navigation_protocol(),\n                \"resourceNavigationProtocol\": resource_navigation_protocol(registry[\"apps\"])}\n    markup = _markup(ir, reference, extensions=extensions)\n    payload = json.dumps(ir, ensure_ascii=False, separators=(\",\", \":\")).replace(\"<\", \"\\\\u003c\")\n",
+          "after": "                   if entry.get(\"launcher\") is True] if canonical_promoted else [])\n    if extensions:\n        registry = dict(registry)\n        registry[\"apps\"] = [*registry[\"apps\"], *extensions]\n    registry = {**registry, \"viewRoutes\": {\"task-manager\": task_manager_navigation_routes(),\n                                         \"revision-control\": revision_control_navigation_routes()},\n                \"viewNavigationProtocol\": view_navigation_protocol(),\n                \"resourceNavigationProtocol\": resource_navigation_protocol(registry[\"apps\"])}\n    markup = _markup(ir, reference, extensions=extensions)\n    payload = json.dumps(ir, ensure_ascii=False, separators=(\",\", \":\")).replace(\"<\", \"\\\\u003c\")\n"
+        }
+      ]
+    },
+    {
+      "path": "tools/fixtures/mcel_semantic_applications_shell/registry.json",
+      "edits": [
+        {
+          "before": "      \"description\": \"Backend Chromium browser for localhost and web pages\",\n      \"route\": \"/applications/browser\",\n      \"mount\": \"legacy\",\n      \"launcher\": true\n    }\n  ]\n}\n",
+          "after": "      \"description\": \"Backend Chromium browser for localhost and web pages\",\n      \"route\": \"/applications/browser\",\n      \"mount\": \"legacy\",\n      \"launcher\": true\n    },\n    {\n      \"id\": \"revision-control\",\n      \"title\": \"Revision Control\",\n      \"description\": \"Local revisions, remote publication and document revision groups\",\n      \"route\": \"/applications/revision-control\",\n      \"mount\": \"semantic\",\n      \"launcher\": true\n    }\n  ]\n}\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/web/applications/icons/mcel-icons.v1.json",
+      "edits": [
+        {
+          "before": "            \"d\": \"m12 2.5 3.1 6.3 7 1-5 5 .9 7L12 18l-6 3.8.9-7-5-5 7-1z\"\n          }\n        }\n      ]\n    }\n  ]\n}\n",
+          "after": "            \"d\": \"m12 2.5 3.1 6.3 7 1-5 5 .9 7L12 18l-6 3.8.9-7-5-5 7-1z\"\n          }\n        }\n      ]\n    },\n    {\n      \"id\": \"application.revision-control\",\n      \"family\": \"application\",\n      \"label\": \"Revision Control\",\n      \"shapes\": [\n        {\n          \"tag\": \"path\",\n          \"attrs\": {\n            \"d\": \"M3 7l9-5 9 5-9 5z\"\n          }\n        },\n        {\n          \"tag\": \"path\",\n          \"attrs\": {\n            \"d\": \"M3 12l9 5 9-5\"\n          }\n        },\n        {\n          \"tag\": \"path\",\n          \"attrs\": {\n            \"d\": \"M3 17l9 5 9-5\"\n          }\n        }\n      ]\n    }\n  ]\n}\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/web/applications/styles/mcel-runtime-browser-icon.css",
+      "edits": [
+        {
+          "before": "  --desktop-icon-glow: rgba(110,176,255,.44);\n  --desktop-icon-panel: rgba(110,176,255,.18);\n  --desktop-icon-ink: #051321;\n}\n",
+          "after": "  --desktop-icon-glow: rgba(110,176,255,.44);\n  --desktop-icon-panel: rgba(110,176,255,.18);\n  --desktop-icon-ink: #051321;\n}\n\n.desktop-icon[data-app=\"revision-control\"] {\n  --desktop-icon-accent: #65c8e6;\n  --desktop-icon-accent-bright: #b9efff;\n  --desktop-icon-border: rgba(101,200,230,.52);\n  --desktop-icon-glow: rgba(101,200,230,.44);\n  --desktop-icon-panel: rgba(101,200,230,.18);\n  --desktop-icon-ink: #051321;\n}\n"
+        }
+      ]
+    },
+    {
+      "path": "tests/test_mcel_icon.py",
+      "edits": [
+        {
+          "before": "\ndef test_registry_is_complete_and_semantic():\n    icons = load_registry()[\"icons\"]\n    assert len(icons) == 108\n    assert len(icon_ids(family=\"application\")) == 21\n    assert len(icon_ids(family=\"frober\")) == 14\n    assert set(icon[\"family\"] for icon in icons) == ICON_FAMILIES\n    assert len({i[\"id\"] for i in icons}) == len(icons)\n    assert {\"status.pass\", \"status.fail\", \"action.run\", \"action.apply\", \"action.enable\", \"action.disable\", \"frober.layout\", \"resource.folder\"}.issubset(icon_ids())\n",
+          "after": "\ndef test_registry_is_complete_and_semantic():\n    icons = load_registry()[\"icons\"]\n    assert len(icons) == 108\n    assert len(icon_ids(family=\"application\")) == 22\n    assert \"application.revision-control\" in icon_ids(family=\"application\")\n    assert len(icon_ids(family=\"frober\")) == 14\n    assert set(icon[\"family\"] for icon in icons) == ICON_FAMILIES\n    assert len({i[\"id\"] for i in icons}) == len(icons)\n    assert {\"status.pass\", \"status.fail\", \"action.run\", \"action.apply\", \"action.enable\", \"action.disable\", \"frober.layout\", \"resource.folder\"}.issubset(icon_ids())\n"
+        },
+        {
+          "before": "\n\ndef test_exact_original_desktop_drawing_geometry_preserved():\n    old = legacy_desktop_reference(ROOT)\n    assert set(old[\"svg\"]) | {\"browser\"} == {id.removeprefix(\"application.\") for id in icon_ids(family=\"application\")}\n    for app_id, drawing in old[\"svg\"].items():\n        source = ET.fromstring(f\"<root>{drawing}</root>\")\n        new = get_icon(\"application.\" + app_id)[\"shapes\"]\n        assert [(element.tag, element.attrib) for element in source] == [\n",
+          "after": "\n\ndef test_exact_original_desktop_drawing_geometry_preserved():\n    old = legacy_desktop_reference(ROOT)\n    assert set(old[\"svg\"]) | {\"browser\", \"revision-control\"} == {id.removeprefix(\"application.\") for id in icon_ids(family=\"application\")}\n    for app_id, drawing in old[\"svg\"].items():\n        source = ET.fromstring(f\"<root>{drawing}</root>\")\n        new = get_icon(\"application.\" + app_id)[\"shapes\"]\n        assert [(element.tag, element.attrib) for element in source] == [\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/viewport_routes_revision_service.py",
+      "edits": [
+        {
+          "before": "        error('INVALID_PATH', 'Noncanonical revision path.')\n    parts = path[len(ROOT)+1:].split('/') if path != ROOT else []\n    if any(not SEGMENT.fullmatch(p) for p in parts):\n        error('INVALID_PATH', 'Noncanonical revision path.')\n    from main_computer.revision_service.remote_routes import dispatch_remote\n    remote_result = dispatch_remote(service, method, parts, query, body)\n    if remote_result is not None:\n        return remote_result\n",
+          "after": "        error('INVALID_PATH', 'Noncanonical revision path.')\n    parts = path[len(ROOT)+1:].split('/') if path != ROOT else []\n    if any(not SEGMENT.fullmatch(p) for p in parts):\n        error('INVALID_PATH', 'Noncanonical revision path.')\n    from main_computer.revision_service.workspace import dispatch_workspace\n    workspace_result = dispatch_workspace(service, method, parts, query)\n    if workspace_result is not None:\n        return workspace_result\n    from main_computer.revision_service.remote_routes import dispatch_remote\n    remote_result = dispatch_remote(service, method, parts, query, body)\n    if remote_result is not None:\n        return remote_result\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js",
+      "edits": [
+        {
+          "before": "          item.input.addEventListener(\"change\",()=>void execute(intent.id,{[params[0].sourceName]:item.input.value}));\n          // When the author declares a navigation landmark, its individual\n          // semantic destinations are the control. Keep the selector as a\n          // private event/state adapter instead of displaying duplicate UI.\n          const navigationSwitcher=expert && region?.purpose===\"navigation\" &&\n            params[0].schema.enum.length<=6;\n          if(navigationSwitcher){\n            // Keep the canonical source control mounted as a hidden state\n            // adapter. Color Law must bind the intent's operation status here,\n            // not to the first visible navigation destination.\n            item.input.setAttribute(\"data-mcel-navigation-state-adapter\",\"\");\n            item.wrap.hidden=true;\n            holder.append(item.wrap);\n          } else holder.append(item.wrap);\n          if (expert && params[0].schema.enum.length <= 6) {\n            const addressable=addressableView?.intent===intent;\n            const bar=elt(\"div\",{\"role\":\"group\",\"aria-label\":\"Application \"+fmt(ref(intent.viewTransition.target))+\"s\",\"data-mcel-mode-tabs\":\"\"});\n            // Group semantics belong to the container; item semantics belong\n            // to the individual switchers. Pointer interaction is not inherited.\n            const buttons=[];\n",
+          "after": "          item.input.addEventListener(\"change\",()=>void execute(intent.id,{[params[0].sourceName]:item.input.value}));\n          // When the author declares a navigation landmark, its individual\n          // semantic destinations are the control. Keep the selector as a\n          // private event/state adapter instead of displaying duplicate UI.\n          const addressable=addressableView?.intent===intent;\n          const navigationSwitcher=expert && region?.purpose===\"navigation\" &&\n            (addressable || params[0].schema.enum.length<=6);\n          if(navigationSwitcher){\n            // Keep the canonical source control mounted as a hidden state\n            // adapter. Color Law must bind the intent's operation status here,\n            // not to the first visible navigation destination.\n            item.input.setAttribute(\"data-mcel-navigation-state-adapter\",\"\");\n            item.wrap.hidden=true;\n            holder.append(item.wrap);\n          } else holder.append(item.wrap);\n          if (expert && (addressable || params[0].schema.enum.length <= 6)) {\n            const bar=elt(\"div\",{\"role\":\"group\",\"aria-label\":\"Application \"+fmt(ref(intent.viewTransition.target))+\"s\",\"data-mcel-mode-tabs\":\"\"});\n            // Group semantics belong to the container; item semantics belong\n            // to the individual switchers. Pointer interaction is not inherited.\n            const buttons=[];\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-app-surface-registry.js",
+      "edits": [
+        {
+          "before": "      conformanceRequired: true, maturity: \"runtime-baseline\",\n      surfaceId: \"surface:chat-console.application\", contractId: \"chat-console.contract.default.app-health\",\n      requiredLayerIds: BASELINE_LAYER_IDS,\n      notes: \"Canonical paired notebook layout with shared execution runtime. Live provider, tool and streaming evidence remain separately required.\"\n    },\n    \"task-manager\": {\n      appId: \"task-manager\", label: \"Task Manager\", state: \"surface-aware\",\n      conformanceRequired: true, maturity: \"runtime-baseline\",\n",
+          "after": "      conformanceRequired: true, maturity: \"runtime-baseline\",\n      surfaceId: \"surface:chat-console.application\", contractId: \"chat-console.contract.default.app-health\",\n      requiredLayerIds: BASELINE_LAYER_IDS,\n      notes: \"Canonical paired notebook layout with shared execution runtime. Live provider, tool and streaming evidence remain separately required.\"\n    },\n    \"revision-control\": {\n      appId: \"revision-control\", label: \"Revision Control\", state: \"surface-aware\",\n      conformanceRequired: true, maturity: \"runtime-baseline\",\n      surfaceId: \"surface:revision-control.application\", contractId: \"revision-control.contract.default.app-health\",\n      requiredLayerIds: BASELINE_LAYER_IDS,\n      notes: \"Canonical paired-source operational workspace; installed HTTPS, editor integration and production mutation authorization remain unproven.\"\n    },\n    \"task-manager\": {\n      appId: \"task-manager\", label: \"Task Manager\", state: \"surface-aware\",\n      conformanceRequired: true, maturity: \"runtime-baseline\",\n"
+        }
+      ]
+    },
+    {
+      "path": "main_computer/mcel_acceptance_bindings.json",
+      "edits": [
+        {
+          "before": "  \"schema\": \"mcel-acceptance-bindings-v1\",\n  \"version\": \"mcel-acceptance-bindings-v1\",\n  \"description\": \"Executable pytest bindings for currently enforceable MCEL acceptance contracts. Requirements documents remain the contract authority.\",\n  \"bindings\": [\n    {\n      \"id\": \"file-explorer.binding.acceptance.read-only-browse-preview\",\n      \"appId\": \"file-explorer\",\n      \"acceptanceContractId\": \"file-explorer.acceptance.read-only-browse-preview\",\n",
+          "after": "  \"schema\": \"mcel-acceptance-bindings-v1\",\n  \"version\": \"mcel-acceptance-bindings-v1\",\n  \"description\": \"Executable pytest bindings for currently enforceable MCEL acceptance contracts. Requirements documents remain the contract authority.\",\n  \"bindings\": [\n    {\n      \"id\": \"revision-control.binding.acceptance.canonical-isolated\",\n      \"appId\": \"revision-control\",\n      \"acceptanceContractId\": \"revision-control.acceptance.canonical-isolated\",\n      \"runner\": \"pytest\",\n      \"selectors\": [\"tests/test_revision_control_revctrl03.py\"],\n      \"notes\": \"Paired source, exact authority, launcher, real isolated revision operations and browser fixture; installed HTTPS remains independently required.\"\n    },\n    {\n      \"id\": \"file-explorer.binding.acceptance.read-only-browse-preview\",\n      \"appId\": \"file-explorer\",\n      \"acceptanceContractId\": \"file-explorer.acceptance.read-only-browse-preview\",\n"
+        }
+      ]
+    },
+    {
+      "path": "tests/test_mcel_shell_details_result_cleanup.py",
+      "edits": [
+        {
+          "before": "    page=_page(browser,render_applications_shell_candidate(canonical_promoted=True))\n    try:\n        page.evaluate('history.pushState = () => {}')\n        apps=page.evaluate('window.__mcelApplicationsShell.availableApplications()')\n        assert len(apps)==22\n        for app in apps:\n            assert page.evaluate('(id)=>window.__mcelApplicationsShell.select(id,true)',app)\n            assert page.locator('#mcel-shell-active-title').count()==0\n            assert page.locator('#mcel-shell-open-apps, .mcel-shell-apps-trigger').count()==0\n",
+          "after": "    page=_page(browser,render_applications_shell_candidate(canonical_promoted=True))\n    try:\n        page.evaluate('history.pushState = () => {}')\n        apps=page.evaluate('window.__mcelApplicationsShell.availableApplications()')\n        assert len(apps)==23\n        for app in apps:\n            assert page.evaluate('(id)=>window.__mcelApplicationsShell.select(id,true)',app)\n            assert page.locator('#mcel-shell-active-title').count()==0\n            assert page.locator('#mcel-shell-open-apps, .mcel-shell-apps-trigger').count()==0\n"
+        }
+      ]
+    }
+  ]
+}

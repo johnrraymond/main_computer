@@ -221,12 +221,12 @@
     return byExtension[suffix] || "plaintext";
   }
 
-  function uriForPath(path) {
-    const safePath = String(path || "untitled.txt")
-      .replace(/\\/g, "/")
-      .replace(/^\/+/, "")
-      .replace(/\.\./g, "__");
-    return window.monaco.Uri.parse(`${EDITOR_URI_SCHEME}${encodeURI(safePath)}`);
+  function uriForPath(path,scope) {
+    const scoped=typeof scope==="string"&&/^[a-f0-9]{64}$/.test(scope);
+    const raw=String(path || "untitled.txt").replace(/\\/g,"/").replace(/^\/+/,"");
+    const safePath=scoped?raw:raw.replace(/\.\./g,"__");
+    const owner=scoped?scope+"/":"";
+    return window.monaco.Uri.parse(`${EDITOR_URI_SCHEME}${owner}${safePath.split("/").map(encodeURIComponent).join("/")}`);
   }
 
   // Monaco paints its own canvas and token layers, so shell CSS cannot
@@ -265,6 +265,7 @@
 
     const session = activeSession;
     activeSession = null;
+    session.flushView?.();
     session.chromeThemeObserver?.disconnect();
     session.subscriptions.forEach((subscription) => {
       try {
@@ -347,7 +348,7 @@
         const path = String(options.path || "untitled.txt");
         const language = normalizeLanguage(options.language, path);
         const value = String(options.value ?? "");
-        const uri = uriForPath(path);
+        const uri = uriForPath(path,options.scope);
         const existingModel = monaco.editor.getModel(uri);
         const model = existingModel || monaco.editor.createModel(value, language, uri);
         if (existingModel && existingModel.getValue() !== value) existingModel.setValue(value);
@@ -368,8 +369,22 @@
           })
         ];
 
+        // Use bounded numeric view data, not a serialized model or worker.
+        const view=options.initialView;
+        if(view&&typeof view==='object'){
+          editor.setPosition?.({lineNumber:view.lineNumber,column:view.column});
+          editor.setScrollPosition?.({scrollTop:view.scrollTop,scrollLeft:view.scrollLeft});
+        }
+        let viewTimer=null;
+        const flushView=()=>{
+          if(viewTimer!==null){clearTimeout(viewTimer);viewTimer=null;}
+          if(typeof options.onView!=='function')return;
+          try{const p=editor.getPosition?.();if(p)options.onView({lineNumber:p.lineNumber,column:p.column,scrollTop:editor.getScrollTop?.()||0,scrollLeft:editor.getScrollLeft?.()||0});}catch(_){}
+        };
+        const queueView=()=>{if(viewTimer===null)viewTimer=setTimeout(flushView,200);};
+        if(typeof options.onView==='function')for(const event of ['onDidChangeCursorPosition','onDidScrollChange'])if(typeof editor[event]==='function')subscriptions.push(editor[event](queueView));
         activeSession = {
-          editor,
+          editor,scope:options.scope,flushView,
           model,
           host,
           path,
@@ -434,7 +449,7 @@
     const path = String(options.path || activeSession.path || "untitled.txt");
     const language = normalizeLanguage(options.language, path);
     const value = String(options.value ?? "");
-    const uri = uriForPath(path);
+    const uri = uriForPath(path,activeSession.scope);
     let model = window.monaco.editor.getModel(uri);
     if (!model) model = window.monaco.editor.createModel(value, language, uri);
     if (model.getValue() !== value) model.setValue(value);

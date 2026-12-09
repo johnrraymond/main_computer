@@ -4,8 +4,8 @@
   "label": "Secure Local Hub",
   "route": "/applications/slh",
   "rootSelector": "#mcel-workbench",
-  "dominantObject": "Observed SLH service and Worker Bank availability",
-  "purpose": "Read actual SLH status without starting the service or fabricating worker records",
+  "dominantObject": "Target-scoped organization identities and SLH/SEH lifecycle",
+  "purpose": "Inspect and administer selected local, network SLH or remote SEH under existing authorization boundaries",
   "aspects": [
     "overview",
     "form",

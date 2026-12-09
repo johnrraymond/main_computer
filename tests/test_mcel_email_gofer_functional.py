@@ -124,7 +124,7 @@ def test_report_and_no_mutation_retry(tmp_path):
     assert not row['manual_sync'] and not row['manual_prefetch'] and not row['manual_provider_renewal']
 
 
-@pytest.mark.parametrize('argv',[[],['--suite','renewal'],['--suite','outage'],['--suite','all','--authorize-test-mail'],['--suite','core','--authorize-test-mail','--authorize-gofer-restart']])
+@pytest.mark.parametrize('argv',[[],['--suite','renewal'],['--suite','outage'],['--suite','all','--authorize-test-mail']])
 def test_explicit_authorization(argv):
     with pytest.raises(SystemExit): f.main(argv)
 
@@ -234,3 +234,104 @@ def test_retry_waits_for_actual_delivery_or_bounded_timeout(tmp_path,monkeypatch
         with pytest.raises(f.Blocked,match='AUTOMATIC_HEADER_SYNC_NOT_OBSERVED'):run()
         assert observations==[0,5,10,15]
     assert r.data['outgoing_observations']['attachments']['jobs'][0]['next_retry_scheduled']
+
+
+def test_authorized_core_preflight_recovery_option(monkeypatch):
+    monkeypatch.setattr(f,'run',lambda args: args.authorize_gofer_restart)
+    assert f.main(['--suite','core','--authorize-test-mail','--authorize-gofer-restart']) is True
+    assert f.main(['--suite','core','--authorize-test-mail']) is False
+
+
+@pytest.mark.parametrize('continuing',[False,True])
+def test_open_inbox_timeout_preserves_failure_and_sanitized_witness(tmp_path,continuing):
+    from types import SimpleNamespace
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    class Frame:
+        def wait_for_function(self,*a,**kw):
+            assert kw['polling']==250
+            raise BrowserTimeout('private fixture subject')
+        def evaluate(self,*a):return {'state_exact_match':True,'dom_visible':False}
+    receiver=SimpleNamespace(frame=Frame(),completed_searches=[({'account':'b','folder':'inbox','query':''},{'messages':[{'id':'1','subject':'private fixture subject'}]}),({'account':'a','folder':'inbox','query':''},{'messages':[{'id':'1','subject':'private fixture subject'}]})])
+    report=f.Results(tmp_path,'core')
+    def run():f.wait_open_inbox_update(report,receiver,'b','1','private fixture subject',1,continue_after_live_update_failure=continuing)
+    if continuing:run()
+    else:
+        with pytest.raises(BrowserTimeout):run()
+    assert report.data['checks']['open-inbox-autonomous-ui-update']['status']=='FAIL'
+    assert report.data['open_inbox_update_timeout']['completed_inbox_snapshots']==1
+    assert report.data['open_inbox_update_timeout']['snapshot_contains_exact_message']
+    assert 'private fixture subject' not in report.path.read_text()
+    report.check('later-independent-test','PASS')
+    assert report.finish()==1
+
+
+def test_open_inbox_non_timeout_not_deferred(tmp_path):
+    from types import SimpleNamespace
+    class Frame:
+        def wait_for_function(self,*a,**kw):raise RuntimeError('unexpected')
+    with pytest.raises(RuntimeError):
+        f.wait_open_inbox_update(f.Results(tmp_path,'core'),SimpleNamespace(frame=Frame()),'b','1','subject',1,continue_after_live_update_failure=True)
+
+
+@pytest.mark.parametrize('failure', ['before-send','attempted','acknowledged','sender-close','receiver-focus','receiver-close','projection','no-failure'])
+def test_rfc_live_update_lane_isolated_and_never_resends(tmp_path,monkeypatch,failure):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from playwright.sync_api import Error as BrowserError
+    events=[]
+    class Frame:
+        def wait_for_function(self,*a,**kw):
+            if 'polling' in kw and failure=='projection':raise BrowserError('private subject or credential')
+        def evaluate(self,*a):return {'state_exact_match':False}
+    class Receiver:
+        frame=Frame()
+        completed_searches=[]
+        def folder(self,*a):events.append('receiver-ready')
+        def bring_to_front(self):
+            if failure=='receiver-focus':raise BrowserError('private')
+            events.append('focus')
+        @property
+        def page(self):return self
+    class Sender:
+        def send(self,report,lane,*a):
+            events.append('send')
+            if failure=='before-send':raise BrowserError('private')
+            report.attempt(lane)
+            if failure=='attempted':raise BrowserError('private')
+            report.confirmed(lane)
+            if failure=='acknowledged':raise BrowserError('private')
+    @contextmanager
+    def native(*a):
+        role='receiver' if not events else 'sender'
+        yield Receiver() if role=='receiver' else Sender()
+        if failure==role+'-close':raise BrowserError('private')
+    def observe(report,lane,*a,**kw):
+        with report.stage(lane):events.append('delivery')
+        return ('1','mid')
+    monkeypatch.setattr(f,'native',native)
+    monkeypatch.setattr(f,'outgoing_snapshot',lambda *a:{})
+    monkeypatch.setattr(f,'observe_delivery',observe)
+    report=f.Results(tmp_path,'rfc')
+    f.live_update(report,None,None,[('a','a@example.test',{}),('b','b@example.test',{})],'original',1,1,continue_after_live_update_failure=True)
+    assert events.count('send')==1
+    assert events.count('delivery')==(0 if failure=='before-send' else 1)
+    if failure in ('attempted','acknowledged','sender-close','before-send'):
+        assert report.data['checks']['live-update-submission']['status']=='FAIL'
+    if failure=='before-send':assert report.data['checks']['live-update-local-delivery']['status']=='BLOCKED'
+    if failure=='receiver-focus':assert report.data['checks']['open-inbox-autonomous-ui-update']['status']=='BLOCKED'
+    if failure=='projection':assert report.data['checks']['open-inbox-autonomous-ui-update']['status']=='FAIL'
+    report.check('subsequent-attachment-test','PASS')
+    assert report.finish()==(0 if failure=='no-failure' else 1)
+    assert 'private' not in report.path.read_text()
+
+
+def test_atomic_live_update_still_fails_fast(tmp_path,monkeypatch):
+    from contextlib import contextmanager
+    from playwright.sync_api import Error as BrowserError
+    @contextmanager
+    def native(*a):
+        raise BrowserError('unavailable')
+        yield
+    monkeypatch.setattr(f,'native',native)
+    with pytest.raises(BrowserError):
+        f.live_update(f.Results(tmp_path,'core'),None,None,[('a','a@example.test',{}),('b','b@example.test',{})],'original',1,1)

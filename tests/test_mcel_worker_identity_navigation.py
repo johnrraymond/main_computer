@@ -54,12 +54,20 @@ def test_identity_semantics_preserve_worker_authority():
         assert intentions['intent:'+action]['risk']=='external-read'
     assert intentions['intent:request-enrollment']['risk']=='consequential'
     assert not any('admin-approve' in x['id'] for x in ir['intents'])
-    assert {c['id'] for c in ir['capabilities']} == {
+    capabilities = {c['id']: c for c in ir['capabilities']}
+    assert set(capabilities) == {
         'capability:worker-observer', 'capability:worker-hub-choice-control',
         'capability:worker-destination-control', 'capability:worker-policy-control',
         'capability:worker-slh-target-control', 'capability:worker-marketplace-observer',
-        'capability:worker-marketplace-settings', 'capability:worker-marketplace-actions', 'capability:worker-enrollment'
+        'capability:worker-marketplace-settings', 'capability:worker-marketplace-actions', 'capability:worker-enrollment',
+        'capability:worker-wallet-observer', 'capability:worker-wallet-control'
     }
+    for name, risk in (('worker-wallet-observer', 'external-read'),
+                       ('worker-wallet-control', 'consequential')):
+        capability = capabilities['capability:' + name]
+        assert capability['risk'] == risk
+        assert capability['operations']
+        assert all(op['risk'] == risk for op in capability['operations'])
 
 
 def test_worker_identity_inventory_is_guarded_and_separate_from_worker_observation():

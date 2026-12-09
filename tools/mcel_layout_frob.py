@@ -664,10 +664,10 @@ def _paired_observe(browser, markup, width, output=None):
         # monitoring snapshot is asynchronous; without this read-only wait the
         # baseline can show a dynamic Select button before the composed page
         # has received its first response, producing a false missing-control.
-        if page.evaluate('window.__mcelWorkbench?.appId === "semantic-task-manager"'):
+        if page.evaluate('window.__mcelWorkbench?.appId === "task-manager"'):
             page.wait_for_function("""() => Array.isArray(window.__mcelWorkbench?.app?.readState("state:processes")) &&
               window.__mcelWorkbench.app.readState("state:processes").length > 0""",timeout=6000)
-        if page.evaluate('window.__mcelWorkbench?.appId === "semantic-file-manager"'):
+        if page.evaluate('window.__mcelWorkbench?.appId === "file-explorer"'):
             page.locator('[data-mcel-explorer-navigation] [data-mcel-folder-tree]').wait_for(timeout=6000)
         observed=page.evaluate(_PAIRED_MEASURE)
         if output is not None:

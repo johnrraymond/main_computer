@@ -532,8 +532,8 @@ def _control_panel_known_ports(self) -> dict[str, int]:
     server = self.server
     config = server.config
     app_port = int(getattr(server, "server_port", 8765))
-    git_tools = getattr(server, "git_tools", None)
-    gitea_web_url = str(getattr(git_tools, "GIT_SERVER_WEB_URL", "") or "http://localhost:3000/")
+    gitea = getattr(server, "gitea", None)
+    gitea_web_url = str(getattr(gitea, "GIT_SERVER_WEB_URL", "") or "http://localhost:3000/")
     try:
         heartbeat_port = int(os.environ.get("MAIN_COMPUTER_HEARTBEAT_PORT") or app_port + 1)
     except (TypeError, ValueError):
@@ -1477,7 +1477,10 @@ def _control_panel_status(self) -> dict[str, object]:
 
     git_payload: dict[str, object]
     try:
-        git_payload = server.git_tools.git_server_status()
+        from main_computer.gitea_lifecycle import ExistingGitea
+        gitea = getattr(server,"gitea",None) or ExistingGitea(runtime_root)
+        observed = gitea.git_server_status()
+        git_payload = {k: observed.get(k) for k in ("ok","running","state","service","compose_project","compose_file_exists","docker_available","web_url")}
     except Exception as exc:
         git_payload = {"ok": False, "error": str(exc)}
 
@@ -1913,14 +1916,12 @@ _SEMANTIC_CANONICAL_APPLICATIONS = {
     "onlyoffice": "onlyoffice",
     "email": "email",
     "worker": "worker",
+    "revision-control": "revision-control",
+    "web-studio": "web-studio",
 }
-_SEMANTIC_TASK_TABS = {
-    "server-processes": "server-processes",
-    "all-processes": "all-processes",
-    "connections": "connections",
-    "hardware": "cpu-gpu",
-    "operations": "operations",
-}
+from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
+
+_SEMANTIC_TASK_TABS = TASK_MANAGER_VIEW_TABS
 
 
 def _semantic_canonical_route(path: str) -> tuple[str, str | None] | None:
@@ -1932,6 +1933,9 @@ def _semantic_canonical_route(path: str) -> tuple[str, str | None] | None:
         return None
     if len(parts) == 2:
         return semantic, None
+    if semantic == "revision-control" and len(parts) == 3:
+        from main_computer.mcel_navigation_contract import REVISION_CONTROL_VIEWS
+        return (semantic, parts[2]) if parts[2] in REVISION_CONTROL_VIEWS[1:] else None
     if semantic == "task-manager" and len(parts) == 3 and parts[2] in _SEMANTIC_TASK_TABS:
         return semantic, _SEMANTIC_TASK_TABS[parts[2]]
     return None
@@ -1969,6 +1973,8 @@ def _legacy_app_child_html() -> str:
 
 
 def dispatch_get(self) -> None:
+    from main_computer.revision_service.cutover import handle_retired
+    if handle_retired(self):return
     route_path = urlsplit(self.path).path
     if route_path == "/api/applications/browser/frame":
         from main_computer.mcel_backend_browser_route import handle_browser_get
@@ -2157,6 +2163,12 @@ def dispatch_get(self) -> None:
         elif name == "onlyoffice":
             from main_computer.mcel_onlyoffice_application import render_onlyoffice_page
             page = render_onlyoffice_page()
+        elif name == "web-studio":
+            from main_computer.mcel_web_studio_application import render_web_studio_page
+            page = render_web_studio_page()
+        elif name == "revision-control":
+            from main_computer.mcel_revision_control_application import render_revision_control_page
+            page = render_revision_control_page(initial_view=initial_view)
         elif name == "worker":
             from main_computer.mcel_worker_application import render_worker_page
             page = render_worker_page(canonical=True)
@@ -2303,6 +2315,10 @@ def dispatch_get(self) -> None:
         return
     if route_path == "/api/applications/deployment/controllers":
         self._handle_deployment_controllers()
+        return
+    if route_path in {"/api/applications/web-studio/projects", "/api/applications/web-studio/projects/open", "/api/applications/web-studio/projects/runtime", "/api/applications/web-studio/projects/publishing", "/api/applications/web-studio/projects/assets"}:
+        from main_computer.web_studio_project_routes import handle_web_studio_projects
+        handle_web_studio_projects(self, "GET")
         return
     if route_path == "/api/applications/websites/sites":
         self._handle_websites_sites()
@@ -2527,6 +2543,12 @@ def _chat_console_native_execution_allowed(self) -> bool:
 
 
 def dispatch_post(self) -> None:
+    from main_computer.revision_service.cutover import handle_retired
+    if handle_retired(self):return
+    if urlsplit(self.path).path == "/api/applications/worker/enrollment":
+        from main_computer.mcel_worker_enrollment import handle_worker_enrollment
+        handle_worker_enrollment(self)
+        return
     if urlsplit(self.path).path == "/api/applications/browser/control":
         from main_computer.mcel_backend_browser_route import handle_browser_post
         handle_browser_post(self)
@@ -2740,6 +2762,10 @@ def dispatch_post(self) -> None:
         return
     if route_path in {"/api/applications/website-builder/chat", "/api/applications/website-builder/chat/edit"}:
         self._handle_website_builder_chat_edit()
+        return
+    if route_path in {"/api/applications/web-studio/projects/ai/propose", "/api/applications/web-studio/projects/create", "/api/applications/web-studio/projects/save", "/api/applications/web-studio/projects/archive", "/api/applications/web-studio/projects/preview", "/api/applications/web-studio/projects/preview/release", "/api/applications/web-studio/projects/runtime", "/api/applications/web-studio/projects/publishing"}:
+        from main_computer.web_studio_project_routes import handle_web_studio_projects
+        handle_web_studio_projects(self, "POST")
         return
     if route_path == "/api/applications/websites/site/create":
         self._handle_websites_site_create()
@@ -3004,6 +3030,9 @@ def dispatch_post(self) -> None:
     if self.path == "/api/applications/git/server/mirror/setup":
         self._handle_git_server_mirror_setup()
         return
+    if self.path == "/api/applications/editor/repository/resolve":
+        self._handle_editor_repository_resolve()
+        return
     if self.path == "/api/applications/editor/files":
         self._handle_editor_files()
         return
@@ -3027,6 +3056,9 @@ def dispatch_post(self) -> None:
         return
     if self.path == "/api/applications/file-explorer/list":
         self._handle_file_explorer_list()
+        return
+    if self.path == "/api/applications/file-explorer/code-address":
+        self._handle_file_explorer_code_address()
         return
     if self.path == "/api/applications/file-explorer/read":
         self._handle_file_explorer_read()
@@ -3133,6 +3165,9 @@ def dispatch_post(self) -> None:
         return
     if self.path.startswith("/api/applications/game-editor/"):
         self._handle_game_editor_post()
+        return
+    if self.path == "/api/applications/editor/aider/status":
+        self._handle_editor_aider_status()
         return
     if self.path == "/api/applications/aider/prepare":
         self._handle_aider_prepare()

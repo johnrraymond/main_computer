@@ -362,7 +362,7 @@
           app: "email",
           label: "Email",
           route: "/applications/email",
-          rootSelector: "#email-app",
+          rootSelector: "#mcel-workbench",
           status: "high-risk-domain-ready",
           priority: 90,
           point: "Read, search, compose, and manage email accounts while preventing accidental send, delete, sync, or credential exposure.",

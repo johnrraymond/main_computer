@@ -3,7 +3,7 @@ Read-only checkpoint survey plus exact-policy replay of one sealed 0137 block.
 No alignment, no changes to the original solver or checkpoint, no holdout scoring.
 """
 from __future__ import annotations
-import argparse, math, tempfile, time, shutil, json, threading
+import argparse, math, tempfile, time, shutil, json, threading, gc, traceback
 from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
@@ -101,34 +101,60 @@ def log_rows(path):
         elif k.endswith('_STEP') and x.get('accepted'):steps[s]=x
     return [row_from_trial(s,trials[s],steps[s]) for s in sorted(steps) if s in trials and s in commits]
 
+def release_diagnostic_memory(device, stage):
+    """Drop unreferenced diagnostic allocations, never live solver tensors."""
+    gc.collect()
+    if torch.device(device).type=='cuda':
+        torch.cuda.synchronize(device)
+        torch.cuda.empty_cache()
+        free,total=torch.cuda.mem_get_info(device)
+        emit('MEMORY',{'stage':stage,'allocated_bytes':torch.cuda.memory_allocated(device),'reserved_bytes':torch.cuda.memory_reserved(device),'free_bytes':free,'total_bytes':total})
+
 class WeightTrace:
-    """Full actual FP32 displacement, streamed into disk-backed arrays. No sampled weights."""
+    """Exact FP32 states and FP64 increments, bounded unbuffered file I/O.
+
+    Avoid multi-GB resident memory mappings competing with WDDM shared memory.
+    Scratch files are private, and only one CHUNK of each vector is read at a time.
+    """
     def __init__(self,ps,path):
-        self.ps=ps;self.n=sum(p.numel() for p in ps);self.prev=np.memmap(path/'weights.bin',mode='w+',dtype=np.float32,shape=(self.n,));self.delta=np.memmap(path/'delta.bin',mode='w+',dtype=np.float64,shape=(self.n,));self.ready=False;self.previous_norm=None
-        self.capture(initial=True)
+        self.ps=ps;self.n=sum(p.numel() for p in ps);self.ready=False;self.previous_norm=None
+        self.prev=(path/'weights.bin').open('w+b',buffering=0)
+        try:
+            self.delta=(path/'delta.bin').open('w+b',buffering=0)
+            try:self.capture(initial=True)
+            except BaseException:self.delta.close();raise
+        except BaseException:self.prev.close();raise
+    @staticmethod
+    def read_at(f,offset,n,dtype):
+        f.seek(offset);size=n*np.dtype(dtype).itemsize;raw=f.read(size);need(len(raw)==size,'TRACE_SHORT_READ');return np.frombuffer(raw,dtype=dtype)
+    @staticmethod
+    def write_at(f,offset,z):
+        f.seek(offset);raw=memoryview(np.ascontiguousarray(z)).cast('B');need(f.write(raw)==len(raw),'TRACE_SHORT_WRITE')
     @torch.no_grad()
     def capture(self,initial=False):
         off=0;total=dot=last=0.;changed=0;tensors=[]
         for p in self.ps:
             v=p.detach().reshape(-1);energy=dp=oldenergy=0.;count=0
             for i in range(0,v.numel(),CHUNK):
-                z=v[i:i+CHUNK].cpu().numpy();j=off+i;sl=slice(j,j+len(z))
+                z=v[i:i+CHUNK].cpu().numpy();j=off+i;n=len(z)
                 if not initial:
-                    dx=z.astype(np.float64)-self.prev[sl].astype(np.float64);old=self.delta[sl] if self.ready else None
+                    dx=z.astype(np.float64)-self.read_at(self.prev,j*4,n,np.float32).astype(np.float64)
                     energy+=float(np.dot(dx,dx));count+=int(np.count_nonzero(dx))
-                    if old is not None:dp+=float(np.dot(dx,old));oldenergy+=float(np.dot(old,old))
-                    self.delta[sl]=dx
-                self.prev[sl]=z
+                    if self.ready:
+                        old=self.read_at(self.delta,j*8,n,np.float64);dp+=float(np.dot(dx,old));oldenergy+=float(np.dot(old,old))
+                    self.write_at(self.delta,j*8,dx)
+                self.write_at(self.prev,j*4,z)
             off+=v.numel();total+=energy;dot+=dp;last+=oldenergy;changed+=count
             if not initial:tensors.append({'eligible':v.numel(),'changed':count,'l2':math.sqrt(energy),'previous_cosine':float(np.clip(dp/math.sqrt(energy*oldenergy),-1,1)) if energy*oldenergy>EPS else None})
         self.prev.flush();self.delta.flush()
         if initial:return None
         n=math.sqrt(total);pn=math.sqrt(last);c=float(np.clip(dot/(n*pn),-1,1)) if self.ready and n*pn>EPS else None
-        cancel=1-math.sqrt(max(0,total+last+2*dot))/(n+pn) if self.ready and n+pn>EPS else None
+        cancel=1-math.sqrt(max(0,total+last+2*dot))/(n+pn) if self.ready and n*pn>EPS else None
         self.ready=True;self.previous_norm=n
         return {'eligible':self.n,'changed':changed,'l2':n,'previous_cosine':c,'pair_cancellation':cancel,'tensors':tensors}
     def close(self):
-        self.prev.flush();self.delta.flush();self.prev._mmap.close();self.delta._mmap.close()
+        try:self.prev.close()
+        finally:self.delta.close()
 
 @torch.no_grad()
 def anchors(d,blocks):
@@ -168,8 +194,12 @@ def changes(old,new,prior_delta=None):
 class Observer:
     def __init__(self,d,banks,refs,op,target,segments,targetop,tt,root,weighttrace,margin_readout):
         self.d=d;self.banks=banks;self.refs=refs;self.op=op;self.target=target;self.segments=segments;self.targetop=targetop;self.tt=tt;self.root=root;self.w=weighttrace;self.margin_readout=margin_readout;self.prev={};self.deltas={};self.rows=[]
-    @torch.no_grad()
     def capture(self,step,phase,accepted=True):
+        info=self._capture(step,phase,accepted)
+        release_diagnostic_memory(self.d.device,f"{phase} {step}: after observation")
+        return info
+    @torch.no_grad()
+    def _capture(self,step,phase,accepted=True):
         mark(f'{phase} {step}: functional readout');start=time.monotonic();r=(self.op.values().double()-self.target).cpu().numpy();t=(self.targetop.values().double()-self.tt).cpu().numpy();margins=self.margin_readout();signed=np.array([v['signed_margin']-v['threshold'] for v in margins],dtype=np.float64);vec={'functional':r,'targeted':t,'signed_target_margin':signed};poles={};arrays={}
         for k,blocks in self.banks.items():
             mark(f'{phase} {step}: {k} polar readout');x=anchors(self.d,blocks);p,z=self.refs[k].measure(x);poles[k]=p;arrays[k+'_hidden']=x
@@ -241,7 +271,19 @@ def live(a,s):
                 measured=fit_rows(replay);observed={x['step']:x for x in obs.rows if x['phase']=='replay' and x.get('weights')};need(all(math.isclose(x['weight_l2'],observed[x['step']]['weights']['l2'],rel_tol=1e-4,abs_tol=1e-9) for x in measured),'WEIGHT_TRACE_NORM_DRIFT');endpoint_match=replay['state_sha256']==s.blocks[a.start+10][1]['state_sha256'];comparison=[{'step':x['step'],'original':x,'replay':y,'residual_close':H.close(x['common_residual'],y['common_residual']),'targeted_close':H.close(x['targeted_residual'],y['targeted_residual']),'alpha_equal':x['alpha']==y['alpha'],'accuracy_equal':x['accuracy']==y['accuracy'],'weight_norm_close':math.isclose(x['weight_l2'],y['weight_l2'],rel_tol=.02,abs_tol=1e-8),'kl_close':H.close(x['kl'],y['kl'])} for x,y in zip(expected_rows,measured)];replay_ok=len(measured)==10 and all(x['step']==x['replay']['step'] and all(x[k] for k in ('residual_close','targeted_close','alpha_equal','accuracy_equal','weight_norm_close','kl_close')) for x in comparison) and replay['final_counts']==expected['final_counts'] and replay['guard_pass'];L.atomic(out/'replay.json',{'solver':replay,'comparisons':comparison,'endpoint_exact_hash_match':endpoint_match,'trajectory_match':replay_ok,'diagnostic_overhead_in_solver_clock':True})
             finally:w.close()
         L.atomic(out/'observations.json',obs.rows);summary=summarize_replay(obs.rows)
-    finally:H.emit=original_emit;mark('restoring and verifying original reference');original.restore();need(s.c.A.state_hash(d.ps)==h,'ORIGINAL_RESTORE_FAILED')
+    except BaseException as failure:
+        H.emit=original_emit
+        # A failed JVP traceback can retain large tensors. Release completed frames
+        # before attempting restoration, and never replace the original failure.
+        traceback.clear_frames(failure.__traceback__)
+        try:
+            mark('failure cleanup and reference restoration');release_diagnostic_memory(d.device,'failure cleanup');original.restore();need(s.c.A.state_hash(d.ps)==h,'ORIGINAL_RESTORE_FAILED')
+            emit('FAILURE_RESTORE',{'reference_restored':True})
+        except BaseException as restore_failure:
+            emit('FAILURE_RESTORE',{'reference_restored':False,'error':str(restore_failure),'source_checkpoints_written':False,'process_must_exit':True})
+        raise
+    else:
+        H.emit=original_emit;mark('restoring and verifying original reference');release_diagnostic_memory(d.device,'before final restoration');original.restore();need(s.c.A.state_hash(d.ps)==h,'ORIGINAL_RESTORE_FAILED')
     original_w=wobble([r for r in s.rows if r['step']>=51]);block_w=wobble([r for r in s.rows if a.start<r['step']<=a.start+10]);summary['weight_geometry_replay_qualified']=bool(replay_ok);summary['polar_causality_established']=False
     mark('hashing diagnostic evidence and finalizing result');assets={p.name:L.sha(p) for p in out.iterdir() if p.is_file() and p.name not in ('result.json','observations-progress.json')};report={'identity':L.digest(s.ident),'status':'WOBBLE_DIAGNOSTIC_COMPLETE' if replay_ok else 'REPLAY_DIVERGED_DIAGNOSTIC_ONLY','original_wobble':original_w,'original_replay_block_wobble':block_w,'replay_wobble':wobble(fit_rows(replay)),'replay_endpoint_exact_hash_match':endpoint_match,'replay_trajectory_match':replay_ok,'diagnostics':summary,'reference_restored':True,'alignment_performed':False,'production_modified':False,'confirmation_accessed':False,'fresh_accessed':False,'assets':assets};L.atomic(out/'result.json',report);emit('RESULT',{'report':str(out/'result.json'),'status':report['status'],'original_wobble':original_w['observed_wobble'],'replay_match':replay_ok,'endpoint_exact_hash_match':endpoint_match,'diagnostics':summary})
 
@@ -256,6 +298,23 @@ def selftest(device):
             with torch.no_grad():p.sub_(torch.tensor([1.,0.,0.],device=device))
             b=w.capture();need(b['previous_cosine']==-1 and b['pair_cancellation']==1,'OPPOSING_DIRECTION')
         finally:w.close()
+    # Exercise multiple chunks and independent tensors; compare every actual
+    # increment against an explicit FP64 reference, including zero updates.
+    global CHUNK
+    old_chunk=CHUNK;CHUNK=2
+    try:
+        ps=(torch.nn.Parameter(torch.arange(7,dtype=torch.float32,device=device)),torch.nn.Parameter(torch.arange(3,dtype=torch.float32,device=device)))
+        prior=np.concatenate([v.detach().cpu().numpy().astype(np.float64) for v in ps]);last=None
+        with tempfile.TemporaryDirectory() as t:
+            w=WeightTrace(ps,Path(t))
+            try:
+                for scale in (.25,-.5,0.,.125):
+                    with torch.no_grad():
+                        for j,v in enumerate(ps):v.add_(torch.arange(v.numel(),device=device)*scale*(j+1))
+                    now=np.concatenate([v.detach().cpu().numpy().astype(np.float64) for v in ps]);dx=now-prior;res=w.capture();need(res['changed']==int(np.count_nonzero(dx)) and math.isclose(res['l2'],norm(dx),rel_tol=1e-12,abs_tol=1e-12),'STREAMED_TRACE_NORM');expected=cosine(dx,last) if last is not None else None;actual=res['previous_cosine'];need((expected is None and actual is None) or (expected is not None and actual is not None and math.isclose(expected,actual,abs_tol=1e-12)),'STREAMED_TRACE_COSINE');prior=now;last=dx
+                need((Path(t)/'weights.bin').stat().st_size==40 and (Path(t)/'delta.bin').stat().st_size==80,'STREAMED_TRACE_SIZE')
+            finally:w.close()
+    finally:CHUNK=old_chunk
     rng=np.random.default_rng(138);x=rng.normal(size=(3,8,5));ref=PolarReference(x);m,z=ref.measure(x);need(m['anchor_relative_rms']==0 and m['gram_relative_rms']==0 and m['axis_relative_rms']==0,'REFERENCE_ZERO');q,_=np.linalg.qr(rng.normal(size=(5,5)));m2,z2=ref.measure(x@q);need(m2['gram_relative_rms']<1e-12 and m2['anchor_relative_rms']>.1 and m2['axis_relative_rms']>.1,'ROTATION_DISTINGUISHED_FROM_GRAM');c,dx=changes(np.array([1.,-1.,1.]),np.array([-1.,1.,2.]));need(c['target_crossings']==2,'CROSSINGS');c,_=changes(np.array([-1.,1.,2.]),np.array([1.,-1.,1.]),dx);need(c['previous_increment_cosine']<-.999,'INCREMENT_REVERSAL');
     class Toy(torch.nn.Module):
         def __init__(self):super().__init__();self.p=torch.nn.Parameter(torch.tensor([1.,2.,3.],device=device))
@@ -271,7 +330,7 @@ def selftest(device):
             with torch.no_grad():model.p[0].sub_(1.)
             obs.capture(2,'replay');summary=summarize_replay(obs.rows);need(summary['negative_weight_cosine_count']==1 and summary['signed_target_margin_crossings']==2 and summary['families']['diagnostic_anchor_relative_rms']['final']==0,'OBSERVER_END_TO_END');need(len(list(root.glob('*.npz')))==3,'OBSERVATION_ARTIFACTS')
         finally:w.close()
-    emit('SELFTEST',{'device':device,'observer_end_to_end':True,'period_two_detected':True,'flat_control_rejected':True,'full_weight_delta':True,'opposition_detected':True,'reference_zero':True,'orthogonal_rotation_detected':True,'gram_rotation_invariance':True,'signed_crossing_detected':True,'live_qwen':False})
+    emit('SELFTEST',{'device':device,'observer_end_to_end':True,'period_two_detected':True,'flat_control_rejected':True,'full_weight_delta':True,'bounded_streaming_trace':True,'opposition_detected':True,'reference_zero':True,'orthogonal_rotation_detected':True,'gram_rotation_invariance':True,'signed_crossing_detected':True,'live_qwen':False})
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('command',choices=('audit','selftest','run','logs'));p.add_argument('--device',choices=('cpu','cuda'));p.add_argument('--root',default='../runtime/reports/gamer-v1');p.add_argument('--output');p.add_argument('--start',type=int,default=90);p.add_argument('--log',action='append',help='console log for CPU-only descriptive analysis; repeat for multiple files');a=p.parse_args();a.device=a.device or ('cpu' if a.command in ('selftest','logs') else 'cuda');need(a.device!='cuda' or torch.cuda.is_available(),'CUDA_REQUIRED')

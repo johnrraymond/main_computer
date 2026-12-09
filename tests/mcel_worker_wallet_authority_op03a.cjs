@@ -1,0 +1,25 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const store=new Map();
+const ctx=vm.createContext({console,localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)},window:null,document:{getElementById:()=>null},Date, setTimeout,clearTimeout});ctx.window=ctx;ctx.__mcelWorker={app:{readState:()=>"testnet"}};
+vm.runInContext(fs.readFileSync('main_computer/web/applications/scripts/mcel-marketplace-worker.js','utf8'),ctx);
+(async()=>{
+ const authority=ctx.McelWorkerWalletAuthority;
+ let row=authority.observe();assert.equal(row.connected,false);assert.equal(row.sessionReady,false);
+ assert.equal(row.recoveryConfirmed,false);
+ row=await authority.execute('add-email',{value:'user@example.test'});assert.equal(row.recoveryEmails.length,1);assert.equal(row.recoveryEmails[0].value,'user@example.test');assert.match(row.walletStatus,/added locally/);
+ row=await authority.execute('confirm-recovery');assert.equal(row.recoveryConfirmed,true);
+ row=await authority.execute('remove-email',{id:row.recoveryEmails[0].id});assert.equal(row.recoveryConfirmed,false);assert.equal(row.recoveryEmails.length,0);
+ row=await authority.execute('add-wallet',{value:'0x'+'ab'.repeat(20)});assert.equal(row.recoveryWallets.length,1);
+ await assert.rejects(authority.execute('add-wallet',{value:'bad'}),/invalid-recovery-wallet/);
+ await assert.rejects(authority.execute('fund',{amountCredits:'0'}),/invalid-funding-amount/);
+ await assert.rejects(authority.execute('faucet',{ignored:'x'}),/invalid-command-or-arguments/);
+ vm.runInContext('workerLoadNetworkSessionFromBackend=async()=>{}; connectWorkerPrimaryWallet=async()=>{throw Error("unexpected signer")};',ctx);
+ await assert.rejects(authority.execute('connect'),/matching-connected-marketplace-session-required/);
+ vm.runInContext('workerNetworkSession.selected_network="testnet";workerNetworkSession.connection_status="connected";',ctx);
+ assert.equal(authority.observe().connectReady,true);
+ vm.runInContext('connectWorkerPrimaryWallet=async()=>workerSetPrimaryWalletState({connected:true,address:"0x"+"ab".repeat(20),chainId:"0x28757b2"});',ctx);
+ row=await authority.execute('connect');assert.equal(row.connected,true);assert.equal(row.keyRequestReady,true);
+ vm.runInContext('fundWorkerHubCredit=async(event,amount)=>{if(event!==undefined)throw Error("DOM event leaked");workerSaveHubCreditInputs(amount)};',ctx);
+ row=await authority.execute('fund',{amountCredits:'2.50'});assert.equal(row.fundingAmount,'2.50');
+ console.log('OP03A authority smoke PASS: no DOM bindings, recovery state, validation, mismatch denial, explicit funding amount');
+})().catch(e=>{console.error(e);process.exitCode=1;});

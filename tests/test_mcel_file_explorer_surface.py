@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "main_computer" / "web" / "applications"
 SCRIPTS = WEB / "scripts"
 APP_SHELL = ROOT / "main_computer" / "web" / "applications.html"
-FILE_EXPLORER_HTML = WEB / "apps" / "file-explorer.html"
-FILE_EXPLORER_JS = SCRIPTS / "file-explorer.js"
-SURFACE_JS = SCRIPTS / "mcel-file-explorer-surface.js"
+FILE_EXPLORER_HTML = ROOT / "tools/fixtures/mcel_file_explorer_retired/apps/file-explorer.html"
+FILE_EXPLORER_JS = ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/file-explorer.js"
+SURFACE_JS = ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-surface.js"
 DOC = ROOT / "pretty_docs" / "mcel-file-explorer-surface.md"
 
 
@@ -47,7 +47,7 @@ def load_surface_stack(body: str) -> str:
           "mcel-surface-extractors.js",
           "mcel-file-explorer-surface.js"
         ]) {{
-          vm.runInNewContext(fs.readFileSync({json.dumps(str(SCRIPTS))} + "/" + name, "utf8"), sandbox, {{filename: name}});
+          vm.runInNewContext(fs.readFileSync((name === "mcel-file-explorer-surface.js" ? {json.dumps(str(ROOT))} : "") + (name === "mcel-file-explorer-surface.js" ? "/tools/fixtures/mcel_file_explorer_retired/scripts/" : {json.dumps(str(SCRIPTS))} + "/") + name, "utf8"), sandbox, {{filename: name}});
         }}
         const surface = sandbox.McelFileExplorerSurface;
         {body}
@@ -55,14 +55,15 @@ def load_surface_stack(body: str) -> str:
     )
 
 
-def test_file_explorer_surface_files_are_wired_without_new_visible_panel() -> None:
+def test_retired_file_explorer_surface_remains_an_independent_proof_specimen() -> None:
     assert SURFACE_JS.exists()
     assert DOC.exists()
 
     app_shell = APP_SHELL.read_text(encoding="utf-8")
-    assert "mcel-file-explorer-surface.js" in app_shell
-    assert "file-explorer.js" in app_shell
-    assert app_shell.index("mcel-file-explorer-surface.js") < app_shell.index("file-explorer.js")
+    assert "@include applications/scripts/mcel-file-explorer-surface.js" not in app_shell
+    assert "@include applications/scripts/file-explorer.js" not in app_shell
+    assert "@include applications/apps/file-explorer.html" not in app_shell
+    assert FILE_EXPLORER_JS.is_file()  # independent historical parity oracle
 
     html = FILE_EXPLORER_HTML.read_text(encoding="utf-8")
     assert 'data-mcel-surface-id="file-explorer.surface.primary"' in html

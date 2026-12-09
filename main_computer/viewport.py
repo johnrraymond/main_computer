@@ -52,14 +52,17 @@ def serve(config: MainComputerConfig, host: str = "127.0.0.1", port: int = 8765,
         fallback=config.fallback,
     )
     server.worker_runtime_supervisor.start(wait_for_initial_reconcile=True)
+    from main_computer.revision_service.group_runtime import start_for_viewport, stop_for_viewport
     print(f"Main Computer viewport: http://{host}:{server.server_port}")
     print("Press Ctrl+C to stop.")
     try:
+        start_for_viewport(server)
         server.serve_forever()
     except KeyboardInterrupt:
         server.signal("server-interrupt")
         print("\nViewport stopped.")
     finally:
+        stop_for_viewport(server)
         server.worker_runtime_supervisor.stop()
         if _viewport_pid_path(control_root) == viewport_pid_file:
             _clear_viewport_pid_file(viewport_pid_file)

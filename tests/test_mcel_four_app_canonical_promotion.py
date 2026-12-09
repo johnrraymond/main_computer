@@ -22,8 +22,8 @@ from main_computer.viewport_server import ViewportServer
 
 CASES = {
     "calculator": ("calculator", "mcel-expanded-ir"),
-    "file-explorer": ("semantic-file-manager", "mcel-workbench-ir"),
-    "task-manager": ("semantic-task-manager", "mcel-workbench-ir"),
+    "file-explorer": ("file-explorer", "mcel-workbench-ir"),
+    "task-manager": ("task-manager", "mcel-workbench-ir"),
     "code-editor": ("code-editor", "mcel-workbench-ir"),
 }
 CANDIDATES = {

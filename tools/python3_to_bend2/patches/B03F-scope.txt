@@ -1,0 +1,9 @@
+B03F scope and local validation
+Baseline: B03-current-compiler.zip with B03E2 and B03E3 applied.
+No production application edits; no acceptance-gate weakening.
+Local: 5 focused pytest tests passed; compiled C object-store ABI; 288 int.to_bytes comparisons; HTTP error body/header comparison for GET/HEAD; compiler emitted the new five-case native probe and all three existing incremental probes. Native Bend ELF verification NOT performed here.
+Actual entry project_attempt: REJECTED, profile STABLE_HUB_WITHOUT_TEMPORAL.
+Next blocker: main_computer/stable_hub.py:916:28: bytes(generator) requires streaming binary consumption. Further closure may remain.
+Scope restrictions: Condition backed by scheduler-native RLock only; timed waits up to 86400 seconds, millisecond clock. FDB-linked argumentless waits retain prior routing. Exception constructors admit direct field assignments and ASCII upper/lower on argument values, not arbitrary Python effects. HTTP error replies cover ASCII 4xx/5xx under existing linked HTTP wire limitations. Immutable bytes support integer counts, list/tuple, bytes, indexing, slicing, concatenation and int.to_bytes within existing native bounds; no general bytearray or generator conversion. Existing text domain remains ASCII.
+Native focused gate, if desired: python -m tools.python3_to_bend2.b03f_closure --wsl
+Actual entry is known to fail translation at present; do not rerun full acceptance on account of this patch.

@@ -17,7 +17,7 @@ FIT_CONTRACT_JS = SCRIPTS / "mcel-surface-fit-contract.js"
 SELF_DIAGNOSIS_JS = SCRIPTS / "mcel-self-diagnosis.js"
 CONFORMANCE_JS = SCRIPTS / "mcel-app-surface-conformance.js"
 DOCUMENT_SURFACE_JS = SCRIPTS / "mcel-document-editor-surface.js"
-FILE_EXPLORER_SURFACE_JS = SCRIPTS / "mcel-file-explorer-surface.js"
+FILE_EXPLORER_SURFACE_JS = ROOT / "tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-surface.js"
 DOC = ROOT / "pretty_docs" / "mcel-surface-fit-contract.md"
 
 

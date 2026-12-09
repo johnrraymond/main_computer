@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -258,12 +259,47 @@ class OllamaProvider(LLMProvider):
         )
         return self._chat_streaming(url, payload, think_policy_metadata=think_policy_metadata)
 
+    def chat_with_tools(
+        self, messages: Sequence[dict[str, Any]], *, tools: Sequence[dict[str, Any]],
+    ) -> ChatResponse:
+        """Explicit native single-call transport, not an executor.
+
+        Returns completed tool calls in metadata["tool_calls"] with empty content,
+        or final text. The caller owns schema/authorization checks, execution,
+        receipts and continuation. Text-only chat retains its existing contract.
+        """
+        if not tools or not all(
+            isinstance(t, dict) and t.get("type") == "function"
+            and isinstance(t.get("function"), dict)
+            and isinstance(t["function"].get("name"), str)
+            and t["function"]["name"].strip()
+            and isinstance(t["function"].get("parameters"), dict)
+            for t in tools
+        ):
+            raise ValueError("native tools require explicit function schemas")
+        names = [t["function"]["name"] for t in tools]
+        if len(set(names)) != len(names):
+            raise ValueError("duplicate native tool name")
+        if not messages or not all(
+            isinstance(m, dict) and m.get("role") in ("system", "user", "assistant", "tool")
+            and isinstance(m.get("content"), str) for m in messages
+        ):
+            raise ValueError("native messages require explicit roles and text content")
+        resolved_think, metadata = resolve_ollama_think_choice(self.think)
+        payload = {"model": self.model, "messages": deepcopy(list(messages)),
+                   "stream": True, "think": resolved_think, "tools": deepcopy(list(tools))}
+        if self.options:
+            payload["options"] = deepcopy(self.options)
+        return self._chat_streaming(f"{self.base_url.rstrip('/')}/api/chat", payload,
+                                    think_policy_metadata=metadata, native_tool_mode=True)
+
     def _chat_streaming(
         self,
         url: str,
         payload: dict[str, Any],
         *,
         think_policy_metadata: dict[str, Any] | None = None,
+        native_tool_mode: bool = False,
     ) -> ChatResponse:
         self._fallback_log(
             f"request stream=true model={self.model} messages={len(payload.get('messages') or [])} url={url}"
@@ -326,6 +362,7 @@ class OllamaProvider(LLMProvider):
         first_ms: int | None = None
         content_parts: list[str] = []
         thinking_parts: list[str] = []
+        native_calls: list[dict[str, Any]] = []
         events: list[dict[str, Any]] = []
         terminal_event: dict[str, Any] | None = None
         line_count = 0
@@ -399,6 +436,7 @@ class OllamaProvider(LLMProvider):
             if (
                 thinking_only_s > 0
                 and content_chars == 0
+                and not native_calls
                 and thinking_chars >= 1000
                 and now - first_model_stream_at > thinking_only_s
             ):
@@ -551,7 +589,10 @@ class OllamaProvider(LLMProvider):
                     if not raw_line:
                         continue
                     line_count += 1
-                    text = raw_line.decode("utf-8", errors="replace").strip()
+                    try:
+                        text = raw_line.decode("utf-8", errors="strict" if native_tool_mode else "replace").strip()
+                    except UnicodeDecodeError:
+                        raise_terminal_stream_error("native_tool_protocol_error", "Invalid native stream UTF-8")
                     if not text:
                         continue
                     raw_line_byte_count = (
@@ -575,8 +616,22 @@ class OllamaProvider(LLMProvider):
                         raw_line=text,
                     )
                     try:
-                        data: dict[str, Any] = json.loads(text)
-                    except json.JSONDecodeError as exc:
+                        if native_tool_mode:
+                            def unique_pairs(pairs):
+                                obj = {}
+                                for key, value in pairs:
+                                    if key in obj:
+                                        raise ValueError("duplicate JSON key")
+                                    obj[key] = value
+                                return obj
+                            def reject_constant(value):
+                                raise ValueError("nonfinite JSON constant")
+                            data = json.loads(text, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+                        else:
+                            data = json.loads(text)
+                    except ValueError as exc:
+                        if native_tool_mode:
+                            raise_terminal_stream_error("native_tool_protocol_error", "Invalid native stream JSON")
                         self._fallback_log(f"non-json stream line: {text[:400]}")
                         self._diagnostic_log(
                             "ollama stream json decode failed",
@@ -595,6 +650,8 @@ class OllamaProvider(LLMProvider):
                     )
                     if len(events) < 50:
                         events.append(data)
+                    if native_tool_mode and not isinstance(data, dict):
+                        raise_terminal_stream_error("native_tool_protocol_error", "Expected native stream object")
                     stream_error = data.get("error")
                     if stream_error:
                         raise_terminal_stream_error(
@@ -603,6 +660,31 @@ class OllamaProvider(LLMProvider):
                             f"and {sum(len(part) for part in thinking_parts)} thinking chars: {stream_error}",
                         )
                     message = data.get("message", {})
+                    if native_tool_mode:
+                        if (not isinstance(message, dict) or message.get("role", "assistant") != "assistant"
+                                or not isinstance(message.get("content", ""), str)
+                                or type(data.get("done")) is not bool or data.get("model") != self.model):
+                            raise_terminal_stream_error("native_tool_protocol_error", "Invalid native stream envelope")
+                        calls = message.get("tool_calls", [])
+                        if not isinstance(calls, list):
+                            raise_terminal_stream_error("native_tool_protocol_error", "Invalid native tool call list")
+                        for call in calls:
+                            # Scope: a single complete function call per inference turn.
+                            # Never merge fragments or execute an ambiguous/partial call.
+                            fn = call.get("function") if isinstance(call, dict) else None
+                            if (native_calls or not isinstance(fn, dict)
+                                    or set(call) - {"function", "id", "type"}
+                                    or call.get("type", "function") != "function"
+                                    or ("id" in call and (not isinstance(call["id"], str) or not call["id"]))
+                                    or set(fn) - {"name", "arguments", "index"}
+                                    or not isinstance(fn.get("name"), str) or not fn["name"].strip()
+                                    or not isinstance(fn.get("arguments"), dict)
+                                    or ("index" in fn and (type(fn["index"]) is not int or fn["index"] != 0))):
+                                raise_terminal_stream_error("native_tool_protocol_error", "Expected one complete native function call")
+                            native_calls.append(deepcopy(call))
+                            if first_model_stream_at is None:
+                                first_model_stream_at = time.monotonic()
+                            mark_stream_activity("response")
                     thinking = str(message.get("thinking", "") or "")
                     content = str(message.get("content", "") or "")
                     if (thinking or content) and first_model_stream_at is None:
@@ -724,7 +806,7 @@ class OllamaProvider(LLMProvider):
         duration_ms = int((time.monotonic() - started) * 1000)
         final_content = "".join(content_parts)
         final_thinking = "".join(thinking_parts)
-        if nonstream_response and final_content and not saw_done:
+        if not native_tool_mode and nonstream_response and final_content and not saw_done:
             saw_done = True
         if not saw_done:
             elapsed_since_first_stream = (
@@ -780,7 +862,11 @@ class OllamaProvider(LLMProvider):
                 f"could be generated; prompt_eval_count={terminal_prompt_eval_count}, "
                 f"eval_count={terminal_eval_count}, partial_content={final_content!r}",
             )
-        if not final_content and (final_thinking or terminal_eval_count > 0):
+        if native_tool_mode and native_calls and (final_content.strip() or terminal_done_reason not in ("stop", "tool_calls")):
+            raise_terminal_stream_error("native_tool_protocol_error", "Mixed or incomplete native tool response")
+        if native_tool_mode and not native_calls and not final_content.strip():
+            raise_terminal_stream_error("generated_tokens_no_visible_response", "Native inference returned neither text nor a tool call")
+        if not final_content and not native_calls and (final_thinking or terminal_eval_count > 0):
             if final_thinking:
                 fault_type = "thinking_only_no_visible_final_response"
                 evidence = f"{len(final_thinking)} thinking char(s)"
@@ -833,6 +919,8 @@ class OllamaProvider(LLMProvider):
                 "prompt_eval_count": terminal_prompt_eval_count,
                 "total_duration": terminal_total_duration,
                 **thinking_metadata,
+                **({"tool_calls": native_calls, "response_kind": "tool_call" if native_calls else "text"}
+                   if native_tool_mode else {}),
             },
         )
 
@@ -886,7 +974,9 @@ class OllamaProvider(LLMProvider):
             path = Path(self.diagnostic_log_file)
             path.parent.mkdir(parents=True, exist_ok=True)
             record = self._format_limited_diagnostic_record(label, payload, **metadata)
-            with path.open("a", encoding="utf-8", errors="replace") as handle:
+            # The formatter budgets UTF-8 bytes including LF. Disable platform CRLF
+            # translation so the on-disk record respects the same byte limit.
+            with path.open("a", encoding="utf-8", errors="replace", newline="\n") as handle:
                 handle.write(record)
         except Exception:
             return
@@ -918,7 +1008,9 @@ class OllamaProvider(LLMProvider):
             path = Path(self.diagnostic_log_file)
             path.parent.mkdir(parents=True, exist_ok=True)
             record = self._format_limited_human_diagnostic_record(label, fields)
-            with path.open("a", encoding="utf-8", errors="replace") as handle:
+            # The formatter budgets UTF-8 bytes including LF. Disable platform CRLF
+            # translation so the on-disk record respects the same byte limit.
+            with path.open("a", encoding="utf-8", errors="replace", newline="\n") as handle:
                 handle.write(record)
         except Exception:
             return

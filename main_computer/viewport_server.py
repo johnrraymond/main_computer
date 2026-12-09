@@ -77,6 +77,8 @@ class ViewportServer(ThreadingHTTPServer):
         require_local_viewport_bind(server_address[0], container_internal=True)
         super().__init__(server_address, ViewportHandler)
         self.debug_root = Path.cwd().resolve()
+        # Explicitly enable exact user-source discovery for this real host.
+        self.revision_discover_user_checkout = True
         self.control_root = _control_root_path(self.debug_root)
         config = _load_saved_hub_runtime_config(config, self.debug_root)
         config = apply_dev_chain_runtime_config(config, self.debug_root)
@@ -127,19 +129,36 @@ class ViewportServer(ThreadingHTTPServer):
         )
         self.task_manager = TaskManagerService(self.debug_root, default_port=int(self.server_port), control_root=self.control_root)
         self.conductor = ConductorService(self.debug_root)
-        self.git_tools = GitToolsService(self.debug_root)
+        from main_computer.gitea_lifecycle import ExistingGitea
+        from main_computer.revision_service.cutover import retired
+        self.gitea = ExistingGitea(self.debug_root)
+        if not retired():
+            self.git_tools = GitToolsService(self.debug_root)
         self.revisions = RevisionControl(self.debug_root, self.debug_root / "revision_control")
         self.debug_asset_revisions = DebugAssetRevisionControl(
             self.debug_assets_root,
             self.debug_root / "debug_asset_revisions",
         )
         self.aider_web_context = AiderWebContextStore(self.debug_root / "aider_web_context")
+        self._editor_aider_stores = {}
+        self._editor_aider_lock = threading.RLock()
         self.astrometric_renderer = AstrometricRendererService(self.debug_root)
         self.game_gpu_forge = GameGpuForgeService(self.debug_root)
         self.aider_jobs = AiderActionJobRegistry(self)
         self.worker_runtime_lock = threading.RLock()
         self.worker_runtime_service = WorkerRuntimeService(self)
         self.worker_runtime_supervisor = WorkerRuntimeSupervisor(self.worker_runtime_service)
+
+    def editor_aider_store(self, repository):
+        with self._editor_aider_lock:
+            store = self._editor_aider_stores.get(repository.scope)
+            if store is None:
+                store = AiderWebContextStore(
+                    self.debug_root / "aider_web_context" / "repositories" / repository.scope,
+                    default_repo_dir=str(repository.path),
+                )
+                self._editor_aider_stores[repository.scope] = store
+            return store
 
     def server_close(self) -> None:
         try:
@@ -209,12 +228,16 @@ class ViewportHandler(
     def do_GET(self) -> None:
         from main_computer.hardened_ingress import admit
         if admit(self, 'GET'):
-            dispatch_get(self)
+            from main_computer.viewport_routes_revision_service import handle_if_revision
+            if not handle_if_revision(self, 'GET'):
+                dispatch_get(self)
 
     def do_POST(self) -> None:
         from main_computer.hardened_ingress import admit
         if admit(self, 'POST'):
-            dispatch_post(self)
+            from main_computer.viewport_routes_revision_service import handle_if_revision
+            if not handle_if_revision(self, 'POST'):
+                dispatch_post(self)
 
 def _provider_name(self: ViewportServer) -> str:
     return self.computer.provider.name
@@ -272,6 +295,12 @@ def serve(config: MainComputerConfig, host: str = "127.0.0.1", port: int = 8765,
         name="viewport-heartbeat-watchdog", daemon=True)
     _heartbeat_thread.start()
     server.worker_runtime_supervisor.start(wait_for_initial_reconcile=True)
+    from main_computer.viewport_routes_revision_service import register_main_for_viewport
+    register_main_for_viewport(server)
+    from main_computer.revision_service.group_runtime import start_for_viewport, stop_for_viewport
+    start_for_viewport(server)
+    from main_computer.revision_service.binary_runtime import start_receiver, stop_receiver
+    binary_receiver = start_receiver(server, safe_mode=config.safe_mode)
     print(f"Main Computer viewport: http://{host}:{server.server_port}")
     print("Press Ctrl+C to stop.")
     try:
@@ -292,4 +321,6 @@ def serve(config: MainComputerConfig, host: str = "127.0.0.1", port: int = 8765,
         if _viewport_pid_path(control_root) == viewport_pid_file:
             _clear_viewport_pid_file(viewport_pid_file)
         server.signal("server-stop")
+        stop_receiver(binary_receiver)
+        stop_for_viewport(server)
         server.server_close()

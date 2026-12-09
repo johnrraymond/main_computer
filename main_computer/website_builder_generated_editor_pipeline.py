@@ -345,6 +345,8 @@ def terminal_decision_schema() -> dict[str, Any]:
                 "path": "candidate file path copied from SITE_INDEX",
                 "exact_text": "literal substring copied from that file",
                 "role": "answer_support | edit_target | context | preservation",
+                "occurrence_index": 1,
+                "context_exact_text": "optional larger literal substring containing exact_text when needed",
                 "reason": "why this evidence matters",
             }
         ],
@@ -363,6 +365,57 @@ def terminal_decision_schema() -> dict[str, Any]:
             ],
         },
     }
+
+
+def generated_editor_response_schema(stage: str, *, paths: list[str]) -> dict[str, Any]:
+    """Provider-level structure only; semantic validators remain authoritative."""
+    string = {"type": "string"}
+    boolean = {"type": "boolean"}
+
+    def enum(*values):
+        return {"type": "string", "enum": list(values)}
+
+    def obj(properties, optional=()):
+        return {"type": "object", "properties": properties,
+                "required": [key for key in properties if key not in optional],
+                "additionalProperties": False}
+
+    def array(items):
+        return {"type": "array", "items": items}
+
+    path = enum(*paths) if paths else string
+    if stage == "terminal_decision":
+        literal = {"exact_text": string, "occurrence_index": {"type": "integer", "minimum": 1},
+                   "context_exact_text": string, "reason": string}
+        optional = ("occurrence_index", "context_exact_text", "reason")
+        evidence = obj({"path": path, "role": enum("answer_support", "edit_target", "context", "preservation"),
+                        **literal}, optional)
+        anchor = obj({"id": string, "role": enum("edit_target", "context", "preservation"), **literal}, optional)
+        edit = obj({"target_file": path, "requested_change": string, "anchors": array(anchor)})
+        return obj({"mode": enum(TERMINAL_CARD_MODE), "terminal_class": enum(*sorted(ALLOWED_TERMINAL_CLASSES)),
+                    "answer": string, "evidence": array(evidence), "edit": edit}, ("edit",))
+    if stage == "grounding":
+        from rag_generated_editor_claim_grounding_smoke import (
+            ALLOWED_CLAIM_KINDS, ALLOWED_VERIFICATION_STATUSES, ALLOWED_IF_UNVERIFIED,
+            ALLOWED_CHECK_INTENTS, ALLOWED_CHECK_KINDS,
+        )
+        preserve = obj({"id": string, "description": string, "evidence_exact_text": string, "critical": boolean})
+        claim = obj({"id": string, "claim": string, "kind": enum(*sorted(ALLOWED_CLAIM_KINDS)),
+                     "used_by_edit": boolean, "verification_status": enum(*sorted(ALLOWED_VERIFICATION_STATUSES)),
+                     "if_unverified": enum(*sorted(ALLOWED_IF_UNVERIFIED)),
+                     "trusted_rule_id": string, "local_probe_id": string}, ("trusted_rule_id", "local_probe_id"))
+        uncertainty = obj({"id": string, "description": string,
+                           "impact": enum("none", "warning", "block_generation", "block_promotion")})
+        check = obj({"id": string, "intent": enum(*sorted(ALLOWED_CHECK_INTENTS)),
+                     "kind": enum(*sorted(ALLOWED_CHECK_KINDS)), "value": string, "critical": boolean})
+        return obj({"mode": enum("claim_grounding_card"), "target_file": path, "evidence_exact_text": string,
+                    "intended_change": string, "preserve": array(preserve), "claims": array(claim),
+                    "uncertainties": array(uncertainty), "checks": array(check),
+                    "generation_recommendation": obj({"allowed": boolean, "reason": string})})
+    if stage == "patch_proposal":
+        return obj({"mode": enum("claim_grounded_patch_proposal"), "target_file": path,
+                    "patched_source": string, "grounding_ids_used": array(string)})
+    raise ValueError(f"Unknown generated-editor stage: {stage}")
 
 
 def make_terminal_decision_prompt(*, user_prompt: str, site_index: dict[str, Any]) -> str:
@@ -410,9 +463,23 @@ def call_model_json(
     ollama_url: str,
     timeout_seconds: float,
     num_predict: int,
-    format_mode: str,
+    format_mode: str | dict[str, Any],
     think_mode: str,
 ) -> tuple[dict[str, Any] | None, dict[str, Any], str]:
+    if isinstance(format_mode, dict):
+        schema_instruction = "Use the exact keys and enum values in this response JSON Schema. "
+        schema_instruction += "Omit optional fields that do not apply; do not copy illustrative placeholders. "
+        if stage_name == "terminal_decision":
+            schema_instruction += "For a non-edit terminal decision omit edit. "
+        schema_text = schema_instruction + "\n" + json.dumps(format_mode, separators=(",", ":"))
+        # Replace the illustrative sample, including its generic target path,
+        # rather than presenting two potentially contradictory output formats.
+        prefix, marker, rest = prompt.partition("\nJSON shape:\n")
+        if marker and "\n" in rest:
+            _, suffix = rest.split("\n", 1)
+            prompt = prefix + "\n" + schema_text + "\n" + suffix
+        else:
+            prompt += "\n\n" + schema_text
     write_text(output_dir / f"{stage_name}_prompt.txt", prompt)
     raw_path = output_dir / f"{stage_name}_raw.txt"
     try:
@@ -620,6 +687,8 @@ def validate_terminal_card(
             candidate_paths=candidate_paths,
             path_value=evidence.get("path"),
             exact_text=evidence.get("exact_text"),
+            occurrence_index=evidence.get("occurrence_index"),
+            context_exact_text=evidence.get("context_exact_text"),
         )
         if verified is None:
             issues.extend(f"evidence {index}: {issue}" for issue in literal_issues)
@@ -844,7 +913,7 @@ def _copy_workspace_for_dry_run(*, workspace: Path, dry_run_root: Path) -> list[
     return copied
 
 
-def run_new_patch_dry_run(*, workspace: Path, artifact_path: Path) -> dict[str, Any]:
+def run_new_patch_dry_run(*, workspace: Path, artifact_path: Path, private_parent: Path | None = None) -> dict[str, Any]:
     patch_tool = workspace / "new_patch.py"
     if not patch_tool.is_file():
         return {
@@ -857,7 +926,7 @@ def run_new_patch_dry_run(*, workspace: Path, artifact_path: Path) -> dict[str, 
             "stderr": "new_patch.py is not installed in the staged workspace",
         }
 
-    dry_run_root = Path(tempfile.mkdtemp(prefix="wb-ge-dryrun-")).resolve()
+    dry_run_root = Path(tempfile.mkdtemp(prefix="wb-ge-dryrun-", dir=private_parent)).resolve()
     copied_files = _copy_workspace_for_dry_run(workspace=workspace, dry_run_root=dry_run_root)
     shutil.copy2(patch_tool, dry_run_root / "new_patch.py")
 
@@ -870,6 +939,7 @@ def run_new_patch_dry_run(*, workspace: Path, artifact_path: Path) -> dict[str, 
         stderr=subprocess.PIPE,
         encoding="utf-8",
         errors="replace",
+        **({"timeout": 120} if private_parent is not None else {}),
     )
     return {
         "ok": proc.returncode == 0,
@@ -1204,7 +1274,11 @@ def run_generated_editor_pipeline(
     max_index_file_chars: int,
     excerpt_context_lines: int,
     max_evidence_chars: int,
+    private_dry_run: bool = False,
+    cancellation_check=None,
 ) -> dict[str, Any]:
+    check_cancel = cancellation_check or (lambda: None)
+    check_cancel()
     output_dir.mkdir(parents=True, exist_ok=True)
     workspace = output_dir / "selected_site_workspace"
 
@@ -1228,6 +1302,7 @@ def run_generated_editor_pipeline(
     write_json(output_dir / "site_index.json", site_index)
 
     terminal_prompt = make_terminal_decision_prompt(user_prompt=user_prompt, site_index=site_index)
+    check_cancel()
     terminal_card, terminal_call_report, terminal_raw = call_model_json(
         stage_name="terminal_decision",
         prompt=terminal_prompt,
@@ -1236,10 +1311,12 @@ def run_generated_editor_pipeline(
         ollama_url=ollama_url,
         timeout_seconds=timeout_seconds,
         num_predict=terminal_num_predict,
-        format_mode=format_mode,
+        format_mode=(generated_editor_response_schema("terminal_decision", paths=[entry["path"] for entry in site_index["candidate_files"]])
+                     if format_mode == "schema" else format_mode),
         think_mode=think_mode,
     )
 
+    check_cancel()
     terminal_validation = validate_terminal_card(
         card=terminal_card,
         workspace=workspace,
@@ -1329,6 +1406,7 @@ def run_generated_editor_pipeline(
     write_json(output_dir / "verified_edit_evidence.json", evidence)
 
     grounding_prompt = make_grounding_prompt(evidence)
+    check_cancel()
     grounding_card, grounding_call_report, grounding_raw = call_model_json(
         stage_name="grounding",
         prompt=grounding_prompt,
@@ -1337,9 +1415,11 @@ def run_generated_editor_pipeline(
         ollama_url=ollama_url,
         timeout_seconds=timeout_seconds,
         num_predict=grounding_num_predict,
-        format_mode=format_mode,
+        format_mode=(generated_editor_response_schema("grounding", paths=[evidence["target_file"]])
+                     if format_mode == "schema" else format_mode),
         think_mode=think_mode,
     )
+    check_cancel()
     grounding_result = validate_grounding_card(grounding_card, evidence)
     grounding_report = {
         "ok": grounding_result.ok,
@@ -1363,6 +1443,7 @@ def run_generated_editor_pipeline(
         return generated_editor_report
 
     patch_prompt = make_patch_prompt(evidence, grounding_card if isinstance(grounding_card, dict) else {})
+    check_cancel()
     patch_proposal, patch_call_report, patch_raw = call_model_json(
         stage_name="patch_proposal",
         prompt=patch_prompt,
@@ -1371,9 +1452,11 @@ def run_generated_editor_pipeline(
         ollama_url=ollama_url,
         timeout_seconds=timeout_seconds,
         num_predict=patch_num_predict,
-        format_mode=format_mode,
+        format_mode=(generated_editor_response_schema("patch_proposal", paths=[evidence["target_file"]])
+                     if format_mode == "schema" else format_mode),
         think_mode=think_mode,
     )
+    check_cancel()
     patch_result, patch_diff = validate_patch_proposal(
         proposal=patch_proposal,
         card=grounding_card if isinstance(grounding_card, dict) else {},
@@ -1483,9 +1566,11 @@ def run_generated_editor_pipeline(
         write_json(output_dir / "generated_editor_report.json", generated_editor_report)
         return generated_editor_report
 
+    check_cancel()
     dry_run_report = run_new_patch_dry_run(
         workspace=workspace,
         artifact_path=Path(artifact_report["artifact_path"]),
+        **({"private_parent": output_dir} if private_dry_run else {}),
     )
     write_json(output_dir / "new_patch_dry_run.json", dry_run_report)
     generated_editor_report["dry_run"] = {

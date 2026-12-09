@@ -1,6 +1,6 @@
 """Task Manager incumbent-contract vs paired-semantic functional acceptance.
 
-The incumbent's checked-in UI/handler contracts are the independent oracle.
+The retired incumbent’s frozen DOM and handler inventory are the independent oracle.
 The paired semantic UI runs in a real Chromium browser against an entirely
 in-memory, request-logging transport. Consequential requests are *simulated*,
 never sent to a real process, controller, schedule store, or host. Reports do
@@ -23,10 +23,9 @@ from tools.mcel_phase2b_browser import launch_semantic_browser
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = Path('runtime/reports/mcel-task-manager-functional-parity/report.json')
-INCUMBENT_HTML = Path('main_computer/web/applications/apps/task-manager.html')
-INCUMBENT_JS = Path('main_computer/web/applications/scripts/task-manager.js')
-INCUMBENT_OPERATIONS = Path('main_computer/web/applications/scripts/task-manager-operations.js')
-CANDIDATE_JS = Path('tools/fixtures/mcel_semantic_other_apps/task-manager/application.js')
+INCUMBENT_HTML = Path('tools/fixtures/mcel_task_manager_retired_dom/specimen.html')
+INCUMBENT_CONTRACT = Path('tools/fixtures/mcel_task_manager_retired_dom/contract.json')
+CANDIDATE_JS = Path('mcel_apps/task-manager/application.js')
 PORT_JS = Path('main_computer/web/applications/scripts/mcel-semantic-read-ports.js')
 RUNTIME_JS = Path('main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js')
 
@@ -73,12 +72,15 @@ def _text(repo:Path, relative:Path)->str:
 
 
 def source_inventory(repo:Path, *, overrides:dict[str,str]|None=None)->dict[str,Any]:
-    source={str(path):_text(repo,path) for path in (INCUMBENT_HTML,INCUMBENT_JS,INCUMBENT_OPERATIONS,CANDIDATE_JS,PORT_JS,RUNTIME_JS)}
+    source={str(path):_text(repo,path) for path in (INCUMBENT_HTML,INCUMBENT_CONTRACT,CANDIDATE_JS,PORT_JS,RUNTIME_JS)}
     source.update(overrides or {})
     ir=compile_semantic_app('task-manager',repo)
     ids={i['id'] for i in ir.get('intents',[])}
     html=source[str(INCUMBENT_HTML)]
-    incumbent=source[str(INCUMBENT_JS)]+'\n'+source[str(INCUMBENT_OPERATIONS)]
+    contract=json.loads(source[str(INCUMBENT_CONTRACT)])
+    if contract.get('schema')!='mcel.retired-task-manager-contract.v1':
+        raise ValueError('invalid retired Task Manager contract')
+    incumbent=set(contract['handlerSignatures'])
     features={}
     for feature in FEATURES:
         missing_dom=[key for key in feature.markup if not re.search(r'\bid\s*=\s*["\']'+re.escape(key)+r'["\']',html)]
@@ -272,8 +274,8 @@ def browser_comparison(repo:Path, *, observer=None, promoted=False)->dict:
                   row.get_attribute('data-record-key')==key)
         if observer: observer(page, 'filtered-process-refresh')
         # Security: forging a selection cannot authorize a PID mutation.
-        forged=page.evaluate('''()=>{const p=McelSemanticReadPorts.create({appId:'semantic-task-manager'});
-          return p.authorize({appId:'semantic-task-manager',intentId:'intent:terminate-process',
+        forged=page.evaluate('''()=>{const p=McelSemanticReadPorts.create({appId:'task-manager'});
+          return p.authorize({appId:'task-manager',intentId:'intent:terminate-process',
             effectId:'effect:terminate-process.request',capabilityId:'capability:task-control',
             operation:'terminate',runtimeMethod:'terminateObservedProcess',risk:'consequential',
             arguments:{selected:'43121:forged'}})}''')
@@ -311,7 +313,7 @@ def browser_comparison(repo:Path, *, observer=None, promoted=False)->dict:
         # inside a 170px results column. Require readable gauges and an actual
         # primary workspace; otherwise functional parity is not sufficient.
         telemetry=page.evaluate('''() => {
-          const node=document.querySelector('[data-mcel-node="surface-node:semantic-task-manager.hardware-overview"]');
+          const node=document.querySelector('[data-mcel-node="surface-node:task-manager.hardware-overview"]');
           const region=node?.closest('[data-mcel-region]');
           return { values:Object.fromEntries([...document.querySelectorAll('[data-mcel-metric]')]
             .map(card=>[card.dataset.mcelMetric,card.querySelector('[data-mcel-metric-value]')?.textContent])),
@@ -438,8 +440,8 @@ def run(repo:Path,report_path:Path)->int:
     report={'schema':'mcel.task-manager-functional-parity-frob.v1','scope':'isolated-browser-and-source-read-only-to-production',
             'canonicalRoute':'/applications/task-manager','candidateRoute':'/applications/mcel-semantic-task-manager',
             'promotionAuthorized':False,'liveWindowsParity':'UNVERIFIED','designApproval':'UNVERIFIED',
-            'evidenceLimits':['Incumbent DOM/handler source is verified but not executed in this browser run',
-              'Browser expectations are incumbent-source contracts, not simultaneous hosted incumbent observations',
+            'evidenceLimits':['Retired incumbent DOM and historical handler inventory are source witnesses only; no retired controller is executed',
+              'Browser expectations are frozen incumbent-source contracts, not simultaneous hosted incumbent observations',
               'All network responses and consequential effects are simulated in memory; no Windows process/server modified',
               'Live AI, real telemetry, exact Windows process birth time, durable schedule store and host authority are not certified',
               'Canonical promotion and human approval remain separate gates']}

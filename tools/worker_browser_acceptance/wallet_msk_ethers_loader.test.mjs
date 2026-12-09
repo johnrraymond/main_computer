@@ -1,4 +1,4 @@
-// Regression: the native MCEL Worker embeds wallet.js WITHOUT wallet.html's
+// Regression: the native MCEL Worker embeds mcel-wallet-msk-signing.js without the shell’s
 // global ethers UMD loader. Connect Wallet imports ethers as ESM instead.
 // Run with ordinary node --test. The import URL is replaced in-memory by a
 // local ESM fixture, so no CDN or browser wallet is contacted.
@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {webcrypto} from 'node:crypto'
 
-const source = readFileSync(new URL('../../main_computer/web/applications/scripts/wallet.js', import.meta.url), 'utf8')
-const workerSource = readFileSync(new URL('../../main_computer/web/applications/scripts/worker.js', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../../main_computer/web/applications/scripts/mcel-wallet-msk-signing.js', import.meta.url), 'utf8')
+const workerSource = readFileSync(new URL('../../main_computer/web/applications/scripts/mcel-marketplace-worker.js', import.meta.url), 'utf8')
 const address = '0x1234567890abcdef1234567890abcdef12345678'
 const pinnedModuleUrl = 'https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm'
 const fakeEsmUrl = 'data:text/javascript,' + encodeURIComponent(`
@@ -39,7 +39,7 @@ function loadWallet({globalEthers=false,chainId='0x28757b1'}={}) {
   assert.ok(source.includes(assignment))
   const testSource = source.replace(assignment,
     `const WALLET_WORKER_ETHERS_ESM_URL = ${JSON.stringify(fakeEsmUrl)};`)
-  // The classic wallet.js script is evaluated with the exact mocked loader
+  // The classic mcel-wallet-msk-signing.js script is evaluated with the exact mocked loader
   // substitution. All signing preconditions and message construction run.
   new Function('window','TextEncoder','Date','console',testSource)(window,TextEncoder,Date,console)
   return {calls,window}
@@ -68,7 +68,7 @@ test('MSK signs on Testnet without global window.ethers (native MCEL route)',asy
   assert.equal(calls.signed.length,2,'both requests reach signing through the ESM loader')
 })
 
-test('standalone Wallet continues using its existing global ethers loader',async()=>{
+test('shared signing library continues using the existing global ethers loader',async()=>{
   const {window,calls} = loadWallet({globalEthers:true})
   const signed=await window.MainComputerWalletLibrary.requestMultiSessionKeySignature({requestContext})
   assert.equal(signed.message.chain_id,'0x28757b1')

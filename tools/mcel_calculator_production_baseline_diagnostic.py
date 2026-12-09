@@ -18,10 +18,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCTION_HTML = Path('main_computer/web/applications/apps/calculator.html')
 PRODUCTION_PROJECTION_SOURCE = Path('mcel_apps/calculator/application.js')
-PRODUCTION_BINDINGS = Path('main_computer/web/applications/scripts/dom-bindings/calculator.js')
-PRODUCTION_JS = Path('main_computer/web/applications/scripts/calculator.js')
 OUTPUT = Path('runtime/reports/mcel-calculator-production-baseline/report.json')
 # This is a *whole applications page*, not a dedicated Calculator page.  Only
 # retain the bounded prefix needed to observe the Calculator subtree.

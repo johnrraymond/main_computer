@@ -189,7 +189,8 @@ def test_write_release_evidence_report_records_preflight_and_source_manifest(tmp
     assert report_path.name == "rc-20260510-123456Z.json"
     data = json.loads(report_path.read_text(encoding="utf-8"))
     assert data["schema"] == "main-computer.release-candidate-report.v1"
-    assert data["release_status"] == "candidate-preflight-passed"
+    assert data["release_status"] == "diagnostic-only"
+    assert data["source_manifest_unchanged"] is False
     assert data["repo"] == {"name": tmp_path.name, "root": "."}
     assert data["python"] == {
         "implementation": preflight.platform.python_implementation(),

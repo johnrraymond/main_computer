@@ -109,13 +109,21 @@ def test_hub_choices_and_slh_target_are_separate_from_navigation_and_authorizati
             radios=page.locator('[data-mcel-radio-choices] input[type="radio"]')
             assert [radio.input_value() for radio in radios.all()] == ['none','mainnet','testnet','test','dev','slh']
             assert radios.nth(2).is_checked()
-            assert page.locator('#worker-multisession-card').is_visible()
+            # OP03B migrated the legacy card into native semantic controls.
+            key_nodes = [page.locator(f'[data-mcel-node="surface-node:worker.{name}"]')
+                         for name in ('wallet-key-reason', 'wallet-request-key',
+                                      'wallet-revoke-key', 'wallet-key-result')]
+            for node in key_nodes:
+                assert node.count() == 1, f'Missing native key control: {node}'
+                assert node.is_visible(), f'Testnet key control hidden: {node}'
+            assert page.locator('#worker-multisession-card').count() == 0
             assert not page.locator('input[name="hubUrl"]').is_visible()
             assert all(req['method']=='GET' for req in page.evaluate('window.workerRequests'))
 
             page.locator('[data-mcel-radio-choices] input[value="slh"]').check()
             assert nav.nth(0).inner_text()=='Hub Choice\nSLH/SEH'
-            assert not page.locator('#worker-multisession-card').is_visible()
+            for node in key_nodes:
+                assert not node.is_visible(), f'SLH key control unexpectedly visible: {node}'
             page.wait_for_function('''() => window.workerRequests.some(r=>r.method==='POST' &&
               r.address.endsWith('/settings') && r.body.mcelHubChoice==='slh')''')
             page.wait_for_function('''() => window.__mcelWorker?.app.readState('state:slh-target')?.hubUrl==='https://configured.example:8899' ''')
@@ -268,7 +276,7 @@ def test_none_to_mainnet_persists_and_wallet_panel_stays_inside_hub_workarea():
             page.wait_for_timeout(100)
             assert page.locator('input[value="mainnet"]').is_checked()
             assert nav.inner_text() == 'Hub Choice\nMainnet'
-            wallet = page.locator('#mcel-wallet-staging')
+            wallet = page.locator('[data-mcel-region="interface-region:generated-task-wallet-readiness"]')
             assert wallet.is_visible()
             assert wallet.evaluate('''node => Boolean(node.closest('[data-mcel-region]')) &&
                 Boolean(node.closest('#mcel-workbench'))''')

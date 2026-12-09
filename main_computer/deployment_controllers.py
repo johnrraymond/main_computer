@@ -221,11 +221,12 @@ def normalize_controller_registry_data(data: object) -> dict[str, Any]:
     return {"schema_version": 1, "controllers": controllers}
 
 
-def load_deployment_controller_registry(repo_root: Path) -> DeploymentControllerRegistry:
+def load_deployment_controller_registry(repo_root: Path, *, persist: bool = True) -> DeploymentControllerRegistry:
     path = deployment_controllers_path(repo_root)
     if not path.exists():
         data = default_controller_data()
-        save_deployment_controller_registry(repo_root, data)
+        if persist:
+            save_deployment_controller_registry(repo_root, data)
     else:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -233,7 +234,7 @@ def load_deployment_controller_registry(repo_root: Path) -> DeploymentController
             raise DeploymentControllerError(f"Invalid deployment controller registry JSON: {path}") from exc
 
     normalized = normalize_controller_registry_data(data)
-    if not path.exists() or data != normalized:
+    if persist and (not path.exists() or data != normalized):
         save_deployment_controller_registry(repo_root, normalized)
     controllers = tuple(_controller_from_dict(raw) for raw in normalized["controllers"])
     return DeploymentControllerRegistry(controllers=controllers)
@@ -268,7 +269,7 @@ def upsert_deployment_controller(repo_root: Path, controller: dict[str, Any]) ->
 
 
 def publish_target_defaults(repo_root: Path) -> dict[str, Any]:
-    registry = load_deployment_controller_registry(repo_root)
+    registry = load_deployment_controller_registry(repo_root, persist=False)
     remote_defaults = registry.defaults_for("remote-prod")
     remote_default = next((controller for controller in remote_defaults if not controller.local), None)
     return {

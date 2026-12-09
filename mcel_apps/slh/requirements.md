@@ -1,60 +1,103 @@
-# Secure Local Hub — First MCEL semantic slice
+# Secure Local Hub — canonical MCEL administration
 
-Authoritative operator workflows are in `pretty_docs/secure-local-hub-administrator-manual.md`; backend truth is in `pretty_docs/slh-backend-current-capabilities.md`. `application.js` declares the executable semantic intents and states. MCEL synthesizes the workspace. This is a **local MCEL semantic application**, with identity discovery and a bounded, user-initiated **Login Administrator** workflow. For a truly unestablished local organization, that click performs protected first-administrator bootstrap, safe loopback configuration if necessary, ORG activation, and signed login without asking for an Admin ID/Name/P256 form. An established organization never grants an additional administrator merely because login was attempted. This is not evidence of a running service or production-host acceptance. Login/Logout availability is supported by bounded, read-only refreshes of the local-service overview, available identities, and session state on authentication transitions and while the browser page is visible. A successfully signed-out session must expose Login Administrator again; refreshing identities must preserve any still-available operator selection. These observations never authorize an administrator grant or start an SLH service.
+`mcel_apps/slh/application.js` is the executable semantic source; `main_computer/mcel_slh_application.py` compiles and hosts the P3 workspace. The same application serves This Computer, Network SLH and Remote SEH. Opening the application is observation-only; consequential operations require an explicit operator action and the appropriate target and backend authorization. Local identity selection is not administrator authorization. A remote connection must not confer local authority. Software Authenticator disclosure is identity-scoped. Deployment, enrollment, identity lifecycle and service controls remain bounded by the existing service ports and backend. An empty unverified Worker display is not evidence of zero Workers. The source-only host-bound package has no scaffold contract or runtime dependencies. Retired scaffold files and the superseded network application are pending guarded physical removal. No live acceptance is inferred from enrollment or isolated tests.
 
-The scaffold compatibility files under `contracts/` and `src/` are **inactive placeholders**; the canonical route is generated directly from the compiled JavaScript and its verified composition. No hand-authored HTML controls, worker values, or visual layout are authority.
+Operator and backend references: `pretty_docs/secure-local-hub-administrator-manual.md` and `pretty_docs/slh-backend-current-capabilities.md`.
 
 ```mcel-app
 id: slh
 title: Secure Local Hub
-status: implemented-first-slice
+status: implemented
 current_runtime_status: structural-only
-primary_user_goal: Understand real SLH availability without assuming that missing evidence means zero Workers.
+target_runtime_status: scope-limited-semantic-runtime
+dominant_object: Target-scoped organization identities and SLH/SEH lifecycle
+primary_user_goal: Inspect and administer explicitly selected local or remote services using authorized identities.
+current_sources:
+  - mcel_apps/slh/application.js
+  - main_computer/mcel_slh_application.py
+verification: Isolated composition and authority tests; live operational acceptance separate.
 ```
 
 ```mcel-use-case
-id: slh.use-case.observe
+id: slh.use-case.manage-target
 app: slh
-user_goal: See whether the resident loopback service can be verified, then inspect its observed initialization and organization states.
-acceptance: A real observation populates derived state with provenance; an absent service remains UNREACHABLE without side effects.
+status: implemented
+type: administration
+primary_object: Selected administration target
+user_goal: Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.
+acceptance: One compiled semantic application; distinct target context and no implicit service startup.
 ```
 
 ```mcel-region
 id: slh.region.generated
 app: slh
+status: implemented
+region: Generated workspace
 role: generated-application-surface
-responsibility: Compose MCEL-authored status observations; no developer-authored geometry or widget layout.
+responsibility: Compose identity selection, target controls, identity administration, SEH lifecycle and evidence without authored HTML layout.
 ```
 
 ```mcel-requirement
 id: slh.requirement.nonfiction
 app: slh
+status: implemented
 type: safety
-requirement: Never fabricate a Worker or infer an empty fleet from an inaccessible authenticated inventory.
-acceptance: Unauthenticated worker inventory remains AUTH_REQUIRED or NOT_OBSERVED with an empty unverified display.
+aspect: observation
+object: Worker inventory
+requirement: Never fabricate Workers or infer an empty fleet from an inaccessible authenticated inventory.
+acceptance: Unauthenticated inventory is AUTH_REQUIRED or NOT_OBSERVED with unobserved counts.
+```
+
+```mcel-requirement
+id: slh.requirement.target-authority
+app: slh
+status: implemented
+type: safety
+aspect: authorization
+object: Administration target and identity
+requirement: Keep local, network and remote SEH authority separate; explicit identity selection is not authentication.
+acceptance: Read and consequential capabilities remain distinct; mismatched targets are refused by the existing adapter and services.
 ```
 
 ```mcel-intent
-id: slh.intent.refresh-overview
+id: slh.intent.observe
 app: slh
-risk: external-read
-requires: Already-running local service, or a truthful unavailable result.
-produces: Typed, source-attributed observation.
+status: implemented
+intent: Refresh identity and lifecycle observations
+risk: read-only
+requires: Existing observation boundary; unavailable is a valid result.
+produces: Typed source-attributed observation.
+```
+
+```mcel-intent
+id: slh.intent.administer
+app: slh
+status: implemented
+intent: Explicit identity, organization and SEH administration
+risk: security-sensitive
+requires: Explicit operator action, correct target and backend authority for the operation.
+produces: Bounded operation result or explicit refusal.
 ```
 
 ```mcel-acceptance
-id: slh.acceptance.first-slice
+id: slh.acceptance.canonical-operations
 app: slh
+status: specified
 requires:
-  - Valid generated composition without authored layout or HTML binding
-  - No startup, control mutations, credentials, or admin authority
-  - Unreachable and invalid local SLH service fail closed
-  - Native canonical Overview and Worker Bank links
+  - Valid P3 semantic composition without authored HTML or layout
+  - Canonical route and three target contexts with one semantic application identity
+  - Distinct observation and consequential capability declarations
+  - Unobserved inventory is not a verified empty fleet
+  - Target-scoped identity and lifecycle controls with no implicit administrative authority
+  - Isolated regression proof distinct from live service acceptance
 ```
 
 ```mcel-finding
-id: slh.finding.scope
+id: slh.finding.live-acceptance
 app: slh
-status: first-slice-only
-finding: Worker inventory requires a later authenticated read boundary, and actual admin operations remain deferred.
+status: open
+aspect: evidence
+severity: info
+problem: Source enrollment and isolated acceptance do not prove current live service behavior.
+desired_behavior: Admit live operational evidence separately; retain structural-only package certification until the applicable gate passes.
 ```

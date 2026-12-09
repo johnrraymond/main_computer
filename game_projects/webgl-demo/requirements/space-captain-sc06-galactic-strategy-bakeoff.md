@@ -1,0 +1,54 @@
+# SC06 — Galactic Strategy and Intelligence Bakeoff
+
+## Governing objective
+
+Co-design game mechanics and intelligence. Every admitted strategic mechanic must have an explicit causal law, legal orders, actor-visible observations, projected consequences under that same law, actor-specific objectives and competitive evidence. Do not admit a mechanic on the strength of a graphical representation, AI agreement alone, or a scripted victory. Do not introduce difficulty multipliers or grant an AI access to actual hidden enemy material state. Equal-rule intelligence competence, not guaranteed player victories, is the target. Explicit scenario asymmetries are part of the experiment and the planners exchange seats.
+
+SC06 is a standalone laboratory extending the SC05 mock, not a replacement for the production game or its warp laws. Preserve SC02–SC05 and the AI17 checkpoint.
+
+## Scope and shared laws
+
+`tools/gameplay-prototype/campaign/galaxy/strategy.js` is the authority for the experiment. It generates 10,000 stars with stable seeded x/y/z positions, parent links inside 100 regional clusters, regional graph links and gateway IDs. The 12 powers govern regions rather than simulating every star individually. It uses regional food, ore, energy, industry, population, fleets, damage and unrest; separate legitimacy and regime-security indices; research level and doctrine; trade payments and physical aggregate inventories; supply costs; military losses, captures, raids, revolts; offers, pacts, breaches and intelligence reports. Resource production, consumption, transport, stock limits and taxation are explicit rules. The compact units are experimental abstractions, not units of production-game physics. Known ownership and offers/pacts are public. Other power finances, tech and military state are estimated from limited observations; reconnaissance grants a temporary verified view, decoys can distort unverified fleet estimates. No external intelligence source is needed.
+
+`execute` checks the action against the same legal generator for manual and automated orders. `projected` invokes the same execute and economy laws on a cloned perceived state. Candidate generation uses common heuristic shortlisting (at least one option per available action kind plus a bounded set of additional candidates). The human laboratory UI can access the full legal order set. The shortlist is itself a candidate bottleneck to evaluate before production admission. Actors take one turn each in rotating seat order. Projection is sequential and deterministic, not a full simultaneous stochastic world model.
+
+## Eight planners
+
+- Heuristic: rank legal alternatives by explicit immediate preferences.
+- Exact: exact weighted utility of two projected outcomes (no enemy response and a heuristic opponent response), not a globally optimal strategy.
+- Learned: actual retained AI17 head ranking the same 19-feature representation, verified against retained predictions before execution. The normalized strategic vector is an experimental mapping of territorial/technological progress, fleet/regime security, population/legitimacy, resources and diplomatic standing. No new training, no substitution of fixture weights unless explicitly requested.
+- Lookahead: short beam over four first actions and up to five second actions, with multi-turn projection.
+- Adversarial: bounded search over candidate enemy replies including hold, followed by second-step planning. It is not an exhaustive minimax solution or guarantee against all enemy strategies.
+- Hierarchical: choose a strategic priority (security, logistics, recruitment, research, commerce, expansion) and apply it to operational alternatives. This is a minimal two-level policy, not independently simulated governmental institutions or subordinate commanders.
+- Adaptive: change action priorities using observed previous-turn utility and own material losses, not a newly trained adaptive model. It does not yet identify detailed enemy plans.
+- Composite: combine bounded adverse-response search, strategic priority and adaptation.
+
+The first five AI17 utility components are deliberately reused, but their galactic semantics differ from the AI17 training cases. Retained numerical parity proves faithful execution, not transfer accuracy. The tournament measures one-step agreement/regret, competitive outcomes and runtime separately. A long-horizon planner can rationally disagree with the one-step control.
+
+## Mechanic families
+
+Baseline: range-based direct travel plus regional corridors; inventories; supply-dependent combat; institutions and revolts; persistent commitments; limited intelligence; branching research; delegated command. One-factor alternatives: free/corridor navigation, abstract/network economy, attrition/maneuver warfare, centralized/regime politics, transactional/coalition diplomacy, perfect/deceptive intelligence, linear/specialized research, centralized/autonomous command. The variants change shared rules, not only AI scores. Command variants alter mobilization and subordinate relief behavior as well as priority weighting. The coalition and multifront examinations include a third independent power with a fixed heuristic policy. Other examinations use two competing powers and one neutral region. Political indices do not yet constitute separate rulers, institutions and populations with independent policy authorities; add these after the first experiment. Technology models offensive and defensive doctrine, not a full research tree.
+
+## Experiment design
+
+1. Screen: 28 unordered planner pairs × 8 exams × 8 seeded arenas × 2 seat assignments = 3,584 games.
+2. Mechanics: 17 profiles (baseline plus 16 one-factor variants) × 8 exams × 8 screening seeds × 2 seat assignments, using top two screened planners = 2,176 games.
+3. Confirmation: 10 unordered pairs among the top five screened planners × 8 exams × 32 disjoint confirmation seeds × 2 seat assignments = 5,120 games.
+
+Total 10,880 matched games. Examinations: economic, asymmetric, regime, deception, coalition, technology, multifront, complete campaign. Screening/confirmation games are compact 8/9-region arenas with 2/3 powers, 16 rounds (32 for campaign). They are not 10,880 full-galaxy runs. The separate full-galaxy scale test executes all eight modes in one 12-power galaxy and the SC05 narrative policy, 24 rounds by default (configurable to 120). Pilot is only two exams, one seed per split, five rounds, 220 matches; it cannot establish superiority. The rank uses paired-seat wins and objective gain; it compares the declared objective-specific outcome scales, not universal welfare. The asymmetric scenario deliberately varies starting assets; mirrored seats separate planner strength from that advantage.
+
+Mechanic screening reports all variants; it does not automatically select the most entertaining mechanic. Confirmation uses baseline, not mechanics selected from the same screening sample. A later factorial confirmation is needed for interactions between winning mechanic variants. Evaluate gameplay using human opponents and deliberate exploit tests before declaring human-level competence.
+
+## Cross-scale contract
+
+`bridge.js` attaches the 18 real SC05 location IDs to stable star IDs in Fractured Frontier (region 0). Every shared turn executes one galactic round and one local order using original SC05/SC04 authority. A galactic shortage, regional ownership change or infrastructure damage creates a bounded local supply/damage pressure and can open a local investigation. A local public or negotiated settlement changes the regional owner's legitimacy and unrest; a confidential settlement moves the index in the other direction. Strategic indices and local stock are different abstraction scales; the conversion is a pressure signal, not a double-counted physical shipment. Cross-scale changes are logged explicitly. No travel from SC05 into the other 99 regions, promotion-based command authority, full territory polygons, save-game migration, or second detailed local theater is implemented yet. The UI grants experimental simultaneous power-0 and local captain control; it is not the eventual progression mechanic.
+
+## Reports and execution
+
+From repo root run `node .\game_projects\webgl-demo\tools\gameplay-prototype\campaign\galaxy\smoke.js`. Then from `nanojev` use the NanoJev Python interpreter with `-u -m tools.nanojev_sc06_galaxy_bakeoff`. The runner validates the AI17 qualification and checkpoint hash and verifies all 400 retained choices plus 120 retained game projections. It checks new galactic feature, utility and inference parity on 32 contexts, emits transfer agreement and regret, and runs the scale and tournament tests. `--pilot` reduces scope; `--fixture-only` is explicitly unqualified. `--scale-turns 120` exercises the full local horizon; `--resume <report-directory>` resumes with the same flags and source/configuration/model hash. A completed row is journaled to `campaigns.jsonl`; an interrupted partial row must be inspected before resuming (malformed journals fail closed, not silently repaired). Console includes stage, case, seed, rule profile, matched planners, margins and elapsed time; errors include expected/observed parity details or scenario, turn and traceback. `report.json` contains stage rankings, per-examination performance, material/political event counters, action histograms, latency and one-step regret, and separate `scale.json` contains bridge evidence. No new model downloads or retraining. All generated reports reside under `runtime/reports/space-captain-sc06`.
+
+UI: open `game_projects/webgl-demo/tools/gameplay-prototype/campaign/galaxy/index.html`. Select overlays, rotate, tilt, zoom, inspect regions, choose a mechanic profile, delegate or issue strategic orders, and choose SC05 local actions. Load qualified model.json from the runner for learned grand strategy; the local browser captain NPCs remain exact. Browser smoke supports `--embedded` explicitly for environments that block local navigation; default verifies actual HTTP script loading using a disposable local server.
+
+## Admission and limitations
+
+Require legal-order enforcement, finite nonnegative assets, deterministic replay, observation masks, variant behavior, model parity, valid cross-scale consequences and complete evidence. The experiment does not certify production integration, AI17 competence on the new galactic domain, political institutions, complete logistics, asymmetrical strategy against skilled human adversaries, or enjoyment. The user should examine the relative scores, decisive trajectories and repetitive/exploitable behavior, not automatically promote an architecture from a win-rate column. A strong second iteration should use longer matched campaigns, true separate actors, more comprehensive candidate generation and an adversarial human-play gate.

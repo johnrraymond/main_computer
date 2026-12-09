@@ -31,10 +31,11 @@ def test_missing_incumbent_control_never_counts_as_pass():
 
 
 def test_missing_incumbent_handler_never_counts_as_pass():
-    script=frob._text(frob.ROOT,frob.INCUMBENT_OPERATIONS)
-    changed=script.replace('async function createTaskSchedule()', 'async function removedScheduleFn()')
-    assert changed!=script
-    record=frob.source_inventory(frob.ROOT,overrides={str(frob.INCUMBENT_OPERATIONS):changed})
+    contract=json.loads(frob._text(frob.ROOT,frob.INCUMBENT_CONTRACT))
+    original=contract['handlerSignatures'][:]
+    contract['handlerSignatures']=[v for v in original if 'createTaskSchedule' not in v]
+    assert contract['handlerSignatures']!=original
+    record=frob.source_inventory(frob.ROOT,overrides={str(frob.INCUMBENT_CONTRACT):json.dumps(contract)})
     assert record['features']['schedule-create']['status']=='UNVERIFIED'
     assert any('createTaskSchedule' in v for v in record['features']['schedule-create']['incumbent']['missingHandlerSignatures'])
 

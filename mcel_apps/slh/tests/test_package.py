@@ -11,3 +11,6 @@ def test_package_catalog_is_valid():
     assert record.valid and record.title == "Secure Local Hub"
     manifest = json.loads((repo / "mcel_apps/slh/mcel.app.json").read_text())
     assert manifest["conformance"]["currentMode"] == "structural-only"
+    assert manifest["nativeRoute"] == "/applications/slh"
+    assert manifest["authoring"]["source"] == "application.js"
+    assert manifest["projection"]["hostBoundRuntimeActive"] is True

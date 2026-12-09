@@ -2,7 +2,6 @@
   "use strict";
 
   const SOURCE_FILE = "main_computer/web/applications/scripts/git-tools-project-workflow.js";
-  const LEGACY_SOURCE_FILE = "main_computer/web/applications/scripts/task-manager.js";
 
   const EVIDENCE_STEP_IDS = new Set([
     "find_repository_root",
@@ -477,7 +476,6 @@
       ready: true,
       ownerApp: "git-tools",
       sourceFile: SOURCE_FILE,
-      legacySourceFile: LEGACY_SOURCE_FILE,
       ownershipStatus: "project-workflow-boundary-extracted",
       contracts: [
         "wizard action visibility is not owned by Task Manager",
@@ -491,7 +489,6 @@
 
   global.GitToolsProjectWorkflow = Object.freeze({
     SOURCE_FILE,
-    LEGACY_SOURCE_FILE,
     EVIDENCE_STEP_IDS,
     ATTENTION_STEP_IDS,
     USER_ACTION_KINDS,

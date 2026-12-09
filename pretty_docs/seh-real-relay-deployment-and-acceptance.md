@@ -8,6 +8,8 @@
 > yet connected the complete lifecycle; do not treat its queued deployment or
 > local `/healthz` as authenticated SLH/SEH readiness.
 
+> **Governing laws:** [SEH governing laws and sufficiency acceptance](seh-governing-laws.md) defines the current formal obligations and acceptance boundary.
+
 ## Status and scope
 
 This phase implements an **actual SEH WebSocket relay service**, an outbound SLH-to-SEH tunnel, and an SEH client adapter for the existing walletless Managed Worker. It does not depend on the future SLH administration UI. The SLH keeps its wallet keys, device registry, and pinned TLS private key. The SEH knows only a **public** SLH P-256 relay identity and opaque traffic frames.

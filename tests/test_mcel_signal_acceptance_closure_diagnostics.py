@@ -56,6 +56,7 @@ def test_empty_module_does_not_count_as_pass(monkeypatch):
 
 
 def test_full_acceptance_keeps_all_original_test_modules():
-    assert len(task.FULL_TESTS)==8
-    assert len(task.SMOKE_TESTS)==6
+    assert len(task.FULL_TESTS)==9
+    assert "tests/test_mcel_task_manager_reference_navigation.py" in task.FULL_TESTS
+    assert len(task.SMOKE_TESTS)==7
     assert all(Path(item.split('::')[0]).is_file() for item in task.FULL_TESTS)

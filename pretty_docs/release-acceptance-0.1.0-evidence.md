@@ -1,6 +1,6 @@
 # Main Computer 0.1.0 — Acceptance Evidence Register
 
-Revision 5 · November 25, 2026 · R01 closed; R02 public preflight and isolated recovery PASS
+Revision 6 · December 8, 2026 · RC05A2 functional PASS; RC04 scoped receipts PASS; final candidate open
 
 [Governing gates](release-acceptance-0.1.0.md) · [Patch plan](release-acceptance-0.1.0-patch-plan.md)
 
@@ -8,7 +8,46 @@ Revision 5 · November 25, 2026 · R01 closed; R02 public preflight and isolated
 
 This is a durable index of operator-reported acceptance results and inspected patch contracts, not a new execution report. Preserve the original JSON/log files under their runtime paths, copying redacted versions into the candidate evidence directory before subsequent tests overwrite them. The operator supplied Hub redeploy Git revision and selected live contract hashes for the November 25 results; full source/build/report fingerprints and candidate binding remain outstanding. A pass is valid for its stated test scope, not for a larger untested workflow. Do not store secrets, MSKs, cookies, private state, or unnecessary personal information in release evidence. The public resident wallet address is retained here as an operational comparison anchor; redact it from publicly distributed release materials if unnecessary.
 
-## E-013A — Resident Mainnet financial startup (latest observation)
+## Current evidence index — December 8, 2026
+
+Operator-supplied RC05A2 audit: `runtime/reports/rc05a/113a8f7d33244b2fab20d837524bec3f/report.json`; `AUDIT_COMPLETE`, `PASS_FUNCTIONAL_ACCEPTANCE`, 15/15 P0 gates, 40/40 criteria. Source witness unchanged during the audit (5,288 files); no live tests or financial replay executed; `release_approval: false`. The report enumerates original proof paths/hashes and applicable criteria. There are 36 `HISTORICAL_VALID_CANDIDATE_PROVENANCE_REQUIRED` and six `SCOPED_SOURCE_EQUIVALENT_CANDIDATE_BINDING_REQUIRED` records, zero missing/invalid proofs, zero unverified historical scopes, zero changed/unclassified dependency paths. Preserve each original report, original timestamps and scoped proof policy; do not rerun economic actions merely to generate new dates. P0-15 remains subject to the existing candidate-specific browser freshness rule.
+
+### RC04 — actual Windows installer lifecycle
+
+`SCOPED_RECEIPTS_PASS`; `all_five_operations_observed: true`. The audit independently records six named path receipts (the fresh install plus the five lifecycle operations). The supplied audit indexes the original reports; this documentation patch has not replayed installation or independently opened every original runtime artifact.
+
+- Campaign: `runtime/reports/setup-functional/44ae4674501e4503b8033677ec2efe37/report.json` (SHA-256 `c91efca4a0e64d408969b4e9f9b1e4249c891dc6cba5371c4dac5b3aa3bddb31`).
+- Tested build: `2e1c40ec73e941e0a7a477e7e6b03ffe`; Setup SHA-256 `790bd407c21df9db12bc6a35e2996f438fd5f12fb39dcaa63035c6cf050562fe`; manifest SHA-256 `f6b115a66b230fa94b53914d36db39865dd23cad0f17dcf0364b82cd66e0b953`.
+
+| Operation | Receipt under `runtime/reports/setup-path-verification/` | SHA-256 |
+| --- | --- | --- |
+| install | `b63ba14db9184886a35b9d1bd02d9de2.json` | `dd406c5d02e3d13c37040ed8ef5dbf603612aac3e1bbae2e61f250ad565cadb0` |
+| backup | `f1403662c3244db5a7f7a767b4f3e8d3.json` | `50907541517f1bd8f698a5cbfe6388c6a496f8dfce1b529d7fae6e075b00157b` |
+| upgrade | `fe3a0ac71f18423f96cac5e31168f1ee.json` | `68f34f66023617691b0078a74f51341b7f8471880316a8e277f63ffa1c3bff1c` |
+| restore | `ab50e43c5bc540cc8d8f6b5704d45910.json` | `f7e8f599853ba0481e58c365f34f3e367882b7d9ed9be839adf51d534fe72c6d` |
+| revert | `ad7dbf329d63409b809e5cc0592bacae.json` | `02bc2da3ffa88e1769cea58fdc7cf67115e853201ec885158934da4db63143d0` |
+| reupgrade | `1ac35886b82748fe8c20ddea07dcc46a.json` | `d1e73984e31b33b708d89248a726d620cc1160a0da3b16c0653bafba3786e157` |
+
+Candidate binding required. Audit checks recorded path receipts, not a new installation, archived native logs or full backup payload replay. The missing final validators are instrumentation work, not a reason to rerun the successful campaign.
+
+### Other located receipts and limitations
+
+| Area | Original report | Scope / disposition |
+| --- | --- | --- |
+| Gateway isolated real TLS | `runtime/reports/gateway-domain-acceptance/df9e3b3b086847a0a21a89f9c386e658.json` | HISTORICAL_SCOPED_PASS; isolated real TLS; candidate binding required |
+| Gofer outage | `runtime/reports/mcel_email_cm06_acceptance/52f8829fd70c15f125fcbc63/report.json` | PASS; live disposable fixture; real worker process death; existing Gofer stop/start; optional remote service outage; candidate binding required; live-ui-interruption-recovery: NOT_CERTIFIED; local-principal-isolation: INSTALLATION_WIDE_GOFER_NOT_CERTIFIED; network-partition: NOT_CERTIFIED; production-mail: NOT_CERTIFIED; remote-endpoint-outage: PASS_STOP_START_AND_SINGLE_SUBMISSION; supervised-MC-backend-restart: NOT_CERTIFIED |
+| SLH integrated stress | `runtime/reports/slh-seh-lab/20261030-225831-231c66/report.json` | PASS; stress-integrated; candidate binding required; cloud_coolify: NOT_TESTED; external_bridge: NOT_TESTED; public_wss: NOT_TESTED; settlement: LAB_LEDGER_ONLY |
+| SLH lab exit | `runtime/reports/slh-seh-lab/20261112-201509-5ea71c/exit-evidence/exit-report.json` | NOT_ACCEPTED; LOCAL_LAB_ONLY_SYNTHETIC_FUNDS_NO_REAL_BRIDGE; candidate binding required |
+
+Live read-only gateway-domain receipt and SLH transport soak receipt were not located by this audit. This does not establish they never ran, that production is failing, or that a new mandatory soak gate exists. Review original scope before any new work. Gofer is installation-scoped; a session/transaction boundary and independent mailbox accounts are different requirements. No multi-local-user mailbox ACL requirement has been established. The existing Email full-functional harness has a restart path; locate its completed receipt before repeating it. Wallet backend recovery tests and functional economic proof are not substitutes for every advertised Wallet-specific live transfer; verify applicability before requesting new evidence. No confirmed Wallet or Email operational defect is established by these findings.
+
+### Application and release authority
+
+The application machine gate reports BLOCKED on the audit's canonical inventory (24 routes), stale/missing admitted truth evidence, incomplete requirements and acceptance bindings. The blocker rows overlap; they are not a defect count. Current source has package-local proof and acceptance discovery, while the release requirements consumer builds the central registry. The active release plan specifies targeted integration and regression repair, then receipt reconciliation. Final candidate certification also requires the substantive lifecycle and critical-review validators. No requirements are waived and no completed receipt is rewritten here.
+
+**Current decision: NOT YET CERTIFIED.** See the [active release patch plan](release-acceptance-0.1.0-patch-plan.md) for remaining work. Everything below is retained historical evidence, not a current queue.
+
+## E-013A — Resident Mainnet financial startup (historical observation)
 
 Command: `python -m tools.slh_seh_lab.org_msk_passthrough --resident`
 
@@ -187,7 +226,7 @@ All 26 assertions passed: isolated relay target; worker/requester pending, unaut
 
 **R01 final disposition:** COMPLETE. R02 is next. These are operator-reported results recorded from the conversation, not independently rerun by the documentation patch. Candidate provenance remains to be bound.
 
-## Open release evidence queue
+## Historical release evidence queue (November 24; superseded by December 8 index)
 
 | Next | Gate/subgate | Status |
 | --- | --- | --- |
@@ -280,6 +319,6 @@ Operator regression command: `python -m pytest -q tests/test_stable_hub_fdb_atom
 
 Namespace: `main-computer-hub-smoke-crash-recovery-c2479467b4d151c6`; victim smoke-hub3, survivor smoke-hub1. Pre-balance: 1 credit available, 0 held, 0 spent; after acceptance: 0.488 available, 0.512 held, 0 spent. All five proof assertions true: `accepted_session_failed`, `captain_balance_restored`, `no_charge_or_worker_earning`, `owner_process_killed`, `survivor_released_exactly_one_hold`. Actual FDB and actual owner process death; synthetic isolated funds. This certifies the tested recovery scenario, not loss of an entire FDB cluster or all possible restart/settlement failures.
 
-## R02 disposition and remaining work
+## Historical R02 disposition (November 25; superseded by December 8 index)
 
 The November 25 ORG passthrough rerun passed 16/16, resident Mainnet preflight passed 7/7 (`READY`, zero credit, marketplace disabled, no connected Workers), and deployed isolated SEH employment rerun passed 26/26. Preserve these scoped results; they do not establish separate Testnet ORG readiness or actual funded network employment. R01 remains complete. R02 public read-only network and isolated process-death subgates pass; remaining evidence queue above governs. Release remains NOT YET CERTIFIED. No tests or deployments were performed by this documentation update.

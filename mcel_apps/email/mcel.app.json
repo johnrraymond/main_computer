@@ -4,19 +4,11 @@
   "title": "Email",
   "template": {
     "id": "mcel.host-bound-authoritative-application",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "requirements": "requirements.md",
   "blueprint": "blueprint.json",
-  "contracts": {
-    "domain": "contracts/domain.js",
-    "intents": "contracts/intents.js",
-    "adapter": "contracts/adapter.js",
-    "surface": "contracts/surface.js",
-    "layout": "contracts/layout.js",
-    "observation": "contracts/observation.js",
-    "acceptance": "contracts/acceptance.js"
-  },
+  "contracts": {},
   "tests": {
     "root": "tests",
     "acceptanceBindings": "tests/mcel_acceptance_bindings.json"
@@ -25,11 +17,11 @@
     "currentMode": "structural-only",
     "targetMode": "semantic-runtime-proven",
     "missingBridges": [
-      "live-secure-Gofer-backend-acceptance",
-      "live-provider-authorization-and-mailbox-acceptance",
-      "native-shell-live-browser-acceptance"
+      "provider-coverage-beyond-tested-fixtures",
+      "local-principal-isolation",
+      "full-supervised-backend-restart-and-live-ui-interruption-recovery"
     ],
-    "scope": "Canonical native MCEL Email using the managed Gofer backend"
+    "scope": "Canonical native MCEL Email; CM04\u2013CM06 scoped live evidence remains separate from package certification; public managed mail deployment deferred."
   },
   "authoring": {
     "schema": "mcel.application-authoring.v1",
@@ -47,5 +39,7 @@
     "promotionEligible": false,
     "promotionExecuted": true,
     "truthStatus": "structural-only"
-  }
+  },
+  "runtime": {},
+  "nativeRoute": "/applications/email"
 }

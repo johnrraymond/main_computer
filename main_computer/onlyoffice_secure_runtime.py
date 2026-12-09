@@ -190,7 +190,9 @@ def fetch_edited_document(handler, edited_url: str) -> bytes:
     public_url = getattr(handler, '_onlyoffice_browser_document_server_url', None)
     if callable(public_url):
         public = urlsplit(public_url())
-        if (public.scheme == 'https' and public.hostname == 'onlyoffice.main-computer.localhost'
+        from main_computer.gateway_domains import domain
+        docs = domain(os.environ.get('MAIN_COMPUTER_PRIMARY_OWNER', 'dev'))
+        if (public.scheme == 'https' and public.hostname == docs.docs_host
                 and not public.username and not public.password and not public.path.rstrip('/')
                 and not public.query and not public.fragment):
             allowed.add(origin(public))

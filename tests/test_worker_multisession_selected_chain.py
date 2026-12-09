@@ -1,7 +1,7 @@
 """Exercise the real browser signing function with a mocked EIP-1193 provider.
 
 No wallet, RPC, Hub or network access is required. The Node VM runs the same
-wallet.js that is included in the Worker application.
+mcel-wallet-msk-signing.js that is included in the Worker application.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 
-WALLET_JS = Path(__file__).resolve().parents[1] / "main_computer/web/applications/scripts/wallet.js"
-WORKER_JS = Path(__file__).resolve().parents[1] / "main_computer/web/applications/scripts/worker.js"
+WALLET_JS = Path(__file__).resolve().parents[1] / "main_computer/web/applications/scripts/mcel-wallet-msk-signing.js"
+WORKER_JS = Path(__file__).resolve().parents[1] / "main_computer/web/applications/scripts/mcel-marketplace-worker.js"
 ADDRESS = "0x0960ae2272cc522e1c7cb8ce7f3d0603cf99d8c4"
 NODE = shutil.which("node")
 
@@ -59,7 +59,7 @@ const window = {
   ethers: {BrowserProvider},
 };
 const context = vm.createContext({window, TextEncoder, Date, Math, console, BigInt});
-vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), context, {filename: 'wallet.js'});
+vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), context, {filename: 'mcel-wallet-msk-signing.js'});
 (async () => {
   let result = null, error = null;
   try {

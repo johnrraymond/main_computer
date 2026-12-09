@@ -15,31 +15,14 @@ from tools.python3_to_bend2.__main__ import main
 
 
 class NativeTransportTests(unittest.TestCase):
-    def test_windows_probe_transmits_exact_source_without_windows_path(self):
-        data = b'import Base\r\n# UTF-8 \xc3\xa9\n'
+    def test_direct_wsl_is_retired_without_launch(self):
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp, 'source with spaces.bend')
-            path.write_bytes(data)
-            with patch.object(native.sys, 'platform', 'win32'), patch.object(
-                native.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'ALL PROOFS CHECK\n', b'')
-            ) as invoke:
-                result = native.run_standalone(path, wsl=True, check_only=True)
-            args, kwargs = invoke.call_args
-            self.assertEqual(args[0][:6], ['wsl.exe', '--cd', '/', '--exec', 'sh', '-c'])
-            self.assertEqual(args[0][-2:], ['bend', '--check-only'])
-            self.assertNotIn(str(path), args[0])
-            self.assertNotIn('wslpath', args[0])
-            self.assertEqual(kwargs['input'], data)
-            self.assertEqual(result.stdout, 'ALL PROOFS CHECK\n')
-
-    def test_preflight_preserves_wsl_diagnostic(self):
-        diagnostic = 'No installed distributions.'
-        with patch.object(native.sys, 'platform', 'win32'), patch.object(native.shutil, 'which', return_value='wsl.exe'), patch.object(
-            native.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', diagnostic.encode('utf-16-le'))
-        ):
-            result = native.preflight('bend', wsl=True)
-        self.assertFalse(result.ready)
-        self.assertIn(diagnostic, result.detail)
+            path = Path(temp, 'source.bend'); path.write_bytes(b'import Base\n')
+            with patch.object(native.sys, 'platform', 'win32'), patch.object(native.subprocess, 'run') as invoke:
+                with self.assertRaisesRegex(OSError, 'DIRECT_WSL_RETIRED'):
+                    native.run_standalone(path, wsl=True, check_only=True)
+                self.assertFalse(native.preflight('bend', wsl=True).ready)
+                invoke.assert_not_called()
 
     def test_preflight_blocks_all_emitted_cases_once(self):
         with patch.object(native, 'preflight', return_value=native.Preflight(False, 'NO_COMPILER')) as probe, patch.object(native, 'run_standalone') as runner:

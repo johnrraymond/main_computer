@@ -156,7 +156,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(patch_inventory))}, "utf8"), con
 
 def test_git_tools_patch_inventory_loads_before_legacy_bridge() -> None:
     html = (WEB_ROOT / "applications.html").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     legacy_bridge = (SCRIPTS / "git-tools-legacy-ui-bridge.js").read_text(encoding="utf-8")
     status_refresh_bridge = (SCRIPTS / "git-tools-status-refresh-bridge.js").read_text(encoding="utf-8")
     git_tools = (SCRIPTS / "git-tools.js").read_text(encoding="utf-8")
@@ -164,7 +164,6 @@ def test_git_tools_patch_inventory_loads_before_legacy_bridge() -> None:
 
     assert "<!-- @include applications/scripts/git-tools-patch-inventory.js -->" in html
     assert html.index("git-tools-status-api.js") < html.index("git-tools-patch-inventory.js")
-    assert html.index("git-tools-patch-inventory.js") < html.index("task-manager.js")
     assert html.index("git-tools-patch-inventory.js") < html.index("git-tools.js")
 
     assert "git-tools.patch-inventory" in patch_inventory
@@ -176,11 +175,6 @@ def test_git_tools_patch_inventory_loads_before_legacy_bridge() -> None:
     assert "async function runGitPatchDryRun()" in patch_inventory
     assert "GitToolsStatusApi" not in patch_inventory or "gitToolsStatusApi()" in patch_inventory
 
-    assert "function renderGitPatchGroups(data)" not in task_manager
-    assert "async function refreshGitPatches()" not in task_manager
-    assert "async function previewGitPatch()" not in task_manager
-    assert "async function loadGitDryRun()" not in task_manager
-    assert "async function runGitPatchDryRun()" not in task_manager
     assert "refreshGitPatches()" in status_refresh_bridge
     assert "GitToolsLegacyUiBridge" in git_tools
 

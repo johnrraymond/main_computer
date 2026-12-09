@@ -105,8 +105,8 @@ def test_lab_app_selector_reuses_one_live_presentation_pipeline():
           const menu=document.getElementById('mcel-semantic-preview-app');
           const cases=[
             ['calculator','mcel-expanded-root','mcel-expanded-ir','calculator','/applications/calculator'],
-            ['file-manager','mcel-workbench','mcel-workbench-ir','semantic-file-manager','/applications/file-explorer'],
-            ['task-manager','mcel-workbench','mcel-workbench-ir','semantic-task-manager','/applications/task-manager'],
+            ['file-manager','mcel-workbench','mcel-workbench-ir','file-explorer','/applications/file-explorer'],
+            ['task-manager','mcel-workbench','mcel-workbench-ir','task-manager','/applications/task-manager'],
             ['code-editor','mcel-workbench','mcel-workbench-ir','semantic-code-editor','/applications/code-editor'],
             ['slh','mcel-workbench','mcel-generated-data','slh','/applications/slh']
           ];
@@ -138,10 +138,9 @@ def test_lab_app_selector_reuses_one_live_presentation_pipeline():
             assert entry['route'].startswith(entry['expected']+'?'),entry
             assert entry['status']=='applied-in-isolated-lab-frame',entry
             assert entry['chrome']=='chrome-tng-side-rails',entry
-            if entry['selection'] == 'slh':
-                assert entry['appId'] == 'slh', entry
-            else:
-                assert entry['appId'].startswith('semantic-'), entry
+            expected_app = {'calculator':'calculator', 'file-manager':'file-explorer',
+                            'task-manager':'task-manager', 'code-editor':'semantic-code-editor', 'slh':'slh'}
+            assert entry['appId'] == expected_app[entry['selection']], entry
             assert (entry['composition']=='mcel.generated-composition.v1') is (entry['selection']=='slh'),entry
         assert result['targetRoute']=='/applications/slh/network?mcel-shell-child=1&mcel_lab_theme_preview=1'
         assert result['finalSrc']=='about:blank' and result['hidden'] and not result['enabled'],result

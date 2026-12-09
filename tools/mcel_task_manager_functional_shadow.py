@@ -35,7 +35,7 @@ ENABLE_JS = '''async () => {
 
 def summary(page) -> dict[str, Any]:
     raw = page.evaluate('''() => window.MCELReactivityShadowOracle?.report() || null''')
-    apps = [a for a in (raw or {}).get('apps', []) if a.get('appId') == 'semantic-task-manager']
+    apps = [a for a in (raw or {}).get('apps', []) if a.get('appId') == 'task-manager']
     app = apps[0] if len(apps) == 1 else {}
     stats = app.get('stats', {})
     producers=app.get('correlation',{}).get('producers',{})
@@ -179,7 +179,7 @@ def polling_pressure(repo: Path = ROOT) -> dict[str, Any]:
                           recovered['latest']==['failed','completed'] and recovered['mutations']==0,
                           'requestCount':recovered['requests'],'lastReceipts':recovered['latest']})
             plugin = page.evaluate('''() => MCELReactivityShadowOracle.report()''')
-            app = next((x for x in plugin['apps'] if x['appId']=='semantic-task-manager'), {})
+            app = next((x for x in plugin['apps'] if x['appId']=='task-manager'), {})
             revisions=app.get('correlation',{}).get('operations',[])
             monitorRevisions=[op for op in revisions if op.get('origin')=='monitor-poll']
             steps.append({'phase':'oracle-revision-correlation',
@@ -214,7 +214,7 @@ def polling_pressure(repo: Path = ROOT) -> dict[str, Any]:
 def evaluate(plugin: dict | None, stages: list[dict], browser: dict, collector_errors: list[str],
              pressure: dict) -> dict:
     failures = list(collector_errors)
-    apps = [a for a in (plugin or {}).get('apps',[]) if a.get('appId')=='semantic-task-manager']
+    apps = [a for a in (plugin or {}).get('apps',[]) if a.get('appId')=='task-manager']
     if (plugin or {}).get('oracleVersion')!=2: failures.append('ORACLE_VERSION_MISMATCH')
     if len(apps)!=1: failures.append('EXPECTED_ONE_TASK_MANAGER_SESSION')
     if (plugin or {}).get('productionSchedulerChanged') is not False: failures.append('PRODUCTION_SCHEDULER_CHANGED')
@@ -281,7 +281,7 @@ def run(repo: Path=ROOT, *, pressure: bool=True) -> dict:
     browser=browser_comparison(repo,observer=collector,promoted=True)
     polling=polling_pressure(repo) if pressure else {'status':'NOT_RUN','steps':[]}
     result={'schema':SCHEMA, 'generatedAt':datetime.now(timezone.utc).isoformat(),
-            'appId':'semantic-task-manager','source':'promoted Task Manager semantic runtime with in-memory backend',
+            'appId':'task-manager','source':'promoted Task Manager semantic runtime with in-memory backend',
             'functional':{'status':browser.get('status'),'scenarioCount':len(browser.get('cases',[])),
                           'cases':browser.get('cases',[]),'pageErrors':browser.get('pageErrors',[]),
                           'mockedEffectsOnly':True},

@@ -1,0 +1,956 @@
+{
+  "version": "BC01.1",
+  "policy": "Research inventory only. Coolify resources admitted as incumbent finalists; not automatically certified. No weakness closure by smoke alone.",
+  "weaknesses": [
+    {
+      "id": "W01",
+      "description": "Computation tied to application or host process",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W02",
+      "description": "Work relocation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W03",
+      "description": "General remote execution contract",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W04",
+      "description": "CPU/GPU access",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W05",
+      "description": "Process-bound sessions",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W06",
+      "description": "Resource discovery and allocation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W07",
+      "description": "Durable execution",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W08",
+      "description": "Interrupted operation recovery",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W09",
+      "description": "Duplicate consequential operations",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W10",
+      "description": "Long-running composition",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W11",
+      "description": "Cancellation pause resume",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W12",
+      "description": "Persistent process coordination",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W13",
+      "description": "Concurrent state updates",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W14",
+      "description": "Implementation coupling",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W15",
+      "description": "Universal capability discovery",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W16",
+      "description": "Automatic composition",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W17",
+      "description": "Structured result exchange",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W18",
+      "description": "Backend substitution",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W19",
+      "description": "Composite delegation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W20",
+      "description": "Lifecycle contract consistency",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W21",
+      "description": "Fragmented information",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W22",
+      "description": "Semantic relationships",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W23",
+      "description": "Artifact discovery",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W24",
+      "description": "Provenance",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W25",
+      "description": "Result reuse",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W26",
+      "description": "Dataset duplication",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W27",
+      "description": "Large data transport",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W28",
+      "description": "Process-bound browser sessions",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W29",
+      "description": "Remote session lifecycle",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W30",
+      "description": "Browser-bound game interaction",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W31",
+      "description": "Authoritative game simulation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W32",
+      "description": "Human AI shared environment",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W33",
+      "description": "Rendering contract consistency",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W34",
+      "description": "Session restoration relocation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W35",
+      "description": "Local AI observation state",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W36",
+      "description": "Distributed AI tracing",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W37",
+      "description": "Persistent AI objectives",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W38",
+      "description": "AI capability selection",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W39",
+      "description": "Multiple AI participants",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W40",
+      "description": "AI result verification",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W41",
+      "description": "AI access to living environments",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W42",
+      "description": "Specialized verification",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W43",
+      "description": "Cross-service conformance",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W44",
+      "description": "Fault injection",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W45",
+      "description": "Independent numerical verification",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W46",
+      "description": "Environment reproduction",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W47",
+      "description": "Continuous composition verification",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W48",
+      "description": "Specialized deployment integration",
+      "classification": "OBSERVED_PRELIMINARY"
+    },
+    {
+      "id": "W49",
+      "description": "Service recovery",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W50",
+      "description": "Resource-aware placement",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W51",
+      "description": "Competing controllers",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W52",
+      "description": "Distributed observability",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W53",
+      "description": "Live workload relocation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W54",
+      "description": "Backup restoration certification",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W55",
+      "description": "Authorization granularity",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W56",
+      "description": "Scoped delegation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W57",
+      "description": "Credential duplication",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W58",
+      "description": "Tenant isolation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W59",
+      "description": "Revocation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W60",
+      "description": "Mutable state ownership",
+      "classification": "SUSPECTED"
+    },
+    {
+      "id": "W61",
+      "description": "Consequential audit",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W62",
+      "description": "Capability pricing",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W63",
+      "description": "Specialized procurement",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W64",
+      "description": "Resource cost attribution",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W65",
+      "description": "Cost performance optimization",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W66",
+      "description": "Provenance settlement",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W67",
+      "description": "Independent internet search",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W68",
+      "description": "Physical device control",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W69",
+      "description": "Desired state reconciliation",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W70",
+      "description": "Realtime subscriptions",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W71",
+      "description": "Distributed filesystem availability",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W72",
+      "description": "Cross-device sync",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W73",
+      "description": "Analytical query execution",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W74",
+      "description": "External integrations",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W75",
+      "description": "Declarative deployment reconstruction",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W76",
+      "description": "Unified telemetry",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W77",
+      "description": "Disaster recovery",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W78",
+      "description": "Private networking",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W79",
+      "description": "Collaborative realtime state",
+      "classification": "UNPROVEN"
+    },
+    {
+      "id": "W80",
+      "description": "Reactive computation",
+      "classification": "UNPROVEN"
+    }
+  ],
+  "families": {
+    "event": [
+      {
+        "name": "NATS JetStream",
+        "status": "SMOKE_IMPLEMENTED"
+      },
+      {
+        "name": "Valkey",
+        "status": "SMOKE_IMPLEMENTED"
+      },
+      {
+        "name": "Redis",
+        "status": "SMOKE_IMPLEMENTED"
+      },
+      {
+        "name": "RabbitMQ",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Kafka",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Zenoh",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "MQTT",
+        "status": "NOT_RUN"
+      }
+    ],
+    "durable_execution": [
+      {
+        "name": "Conductor",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Temporal",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Restate",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Windmill",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "n8n",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Node-RED",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Prefect",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Dagster",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Activepieces",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Huginn",
+        "status": "NOT_RUN"
+      }
+    ],
+    "compute": [
+      {
+        "name": "Worker",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Ray",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Dask",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Jupyter Enterprise Gateway",
+        "status": "NOT_RUN"
+      }
+    ],
+    "composition": [
+      {
+        "name": "MCEL",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "MCP",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Dapr",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Apache Camel",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "LangGraph",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Flowise",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Dify",
+        "status": "NOT_RUN"
+      }
+    ],
+    "actors": [
+      {
+        "name": "Ray Actors",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Orleans",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Akka",
+        "status": "NOT_RUN"
+      }
+    ],
+    "ai": [
+      {
+        "name": "Incumbent AI",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "LiteLLM",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Langfuse",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Ollama",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "vLLM",
+        "status": "NOT_RUN"
+      }
+    ],
+    "browser": [
+      {
+        "name": "Incumbent Browser",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Browserless",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Steel",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Playwright",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Scramjet",
+        "status": "NOT_RUN"
+      }
+    ],
+    "sessions": [
+      {
+        "name": "Kasm",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Guacamole",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Selkies",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Sunshine",
+        "status": "NOT_RUN"
+      }
+    ],
+    "simulation": [
+      {
+        "name": "Incumbent simulation",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Nakama",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Godot",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Gazebo",
+        "status": "NOT_RUN"
+      }
+    ],
+    "scientific": [
+      {
+        "name": "Astrometric",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "GYOTO",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "EinsteinPy",
+        "status": "NOT_RUN"
+      }
+    ],
+    "construction": [
+      {
+        "name": "GPU Forge",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Blender",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Godot",
+        "status": "NOT_RUN"
+      }
+    ],
+    "knowledge": [
+      {
+        "name": "Incumbent retrieval",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Qdrant",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Oxigraph",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Neo4j",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "pgvector",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Chroma",
+        "status": "NOT_RUN"
+      }
+    ],
+    "exchange": [
+      {
+        "name": "Arrow Flight",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "gRPC",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "HTTP",
+        "status": "NOT_RUN"
+      }
+    ],
+    "persistence": [
+      {
+        "name": "PostgreSQL",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "SQLite",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "FoundationDB",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "MariaDB",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "CouchDB",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Supabase",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Appwrite",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "PocketBase",
+        "status": "NOT_RUN"
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "Garage",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "SeaweedFS",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Ceph",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Longhorn",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Syncthing",
+        "status": "NOT_RUN"
+      }
+    ],
+    "search": [
+      {
+        "name": "SearXNG",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Meilisearch",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Typesense",
+        "status": "NOT_RUN"
+      }
+    ],
+    "analytics": [
+      {
+        "name": "DuckDB",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "ClickHouse",
+        "status": "NOT_RUN"
+      }
+    ],
+    "physical": [
+      {
+        "name": "Home Assistant",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "ESPHome",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "MQTT",
+        "status": "NOT_RUN"
+      }
+    ],
+    "identity": [
+      {
+        "name": "Authentik",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Authelia",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Keycloak",
+        "status": "NOT_RUN"
+      }
+    ],
+    "network": [
+      {
+        "name": "WireGuard",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Headscale",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Traefik",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Caddy",
+        "status": "NOT_RUN"
+      }
+    ],
+    "reconciliation": [
+      {
+        "name": "Flux",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Argo CD",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Ansible",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "OpenTofu",
+        "status": "NOT_RUN"
+      }
+    ],
+    "observability": [
+      {
+        "name": "Prometheus",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Grafana",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Loki",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "OpenTelemetry",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "SigNoz",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Uptime Kuma",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Gatus",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Netdata",
+        "status": "NOT_RUN"
+      }
+    ],
+    "backup": [
+      {
+        "name": "Restic",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "BorgBackup",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Kopia",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Velero",
+        "status": "NOT_RUN"
+      }
+    ],
+    "communication": [
+      {
+        "name": "Gofer",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Matrix",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Jitsi",
+        "status": "NOT_RUN"
+      }
+    ],
+    "verification": [
+      {
+        "name": "MCEL Lab",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Playwright",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Schemathesis",
+        "status": "NOT_RUN"
+      }
+    ],
+    "deployment": [
+      {
+        "name": "SLH/SEH",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Coolify",
+        "status": "NOT_RUN"
+      }
+    ],
+    "revision": [
+      {
+        "name": "Revision Control",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Gitea",
+        "status": "NOT_RUN"
+      }
+    ],
+    "economics": [
+      {
+        "name": "Worker",
+        "status": "NOT_RUN"
+      },
+      {
+        "name": "Stable Hub",
+        "status": "NOT_RUN"
+      }
+    ]
+  },
+  "first_tranche": {
+    "family": "event",
+    "weakness_relevance": [
+      "W08",
+      "W12",
+      "W13",
+      "W17",
+      "W70",
+      "W80"
+    ],
+    "tested_scope": "authenticated append, ordered independent replay and graceful restart survival; no exactly-once, HA, live subscriptions, workload orchestration or managed integration claims"
+  }
+}

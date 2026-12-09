@@ -62,7 +62,7 @@ ISOLATED_REPORTS={
  'code-editor':'runtime/reports/mcel-code-editor-full-functional/report.json',
 }
 APPLICATION_SOURCES={
- 'file-manager':'tools/fixtures/mcel_semantic_other_apps/file-manager/application.js',
+ 'file-manager':'mcel_apps/file-explorer/application.js',
  'calculator':'mcel_apps/calculator/application.js',
  'code-editor':'mcel_apps/code-editor/application.js',
 }
@@ -121,7 +121,7 @@ def _host_document_diagnostic(app: str, expected: str, *, status: int | None,
     if body==expected_bytes:
         result.update(status='PASS_EXACT',reason='CANONICAL_BYTES_MATCH')
         return result
-    identities={'file-manager':'semantic-file-manager',
+    identities={'file-manager':'file-explorer',
                 'calculator':'calculator','code-editor':'code-editor'}
     result['reason']=('PARENT_SHELL_RETURNED_FOR_NATIVE_CHILD'
                       if parent_shell is not None and body==parent_shell else
@@ -662,7 +662,7 @@ def _single_app(browser, app, base, repo, storage_state=None,
             served=page.evaluate('''id=>{const el=document.querySelector(id);
                 return JSON.parse(el?.textContent||'null')?.application?.appId||null}''',
                 '#mcel-expanded-ir' if app=='calculator' else '#mcel-workbench-ir')
-            if served != {'file-manager':'semantic-file-manager','calculator':'calculator',
+            if served != {'file-manager':'file-explorer','calculator':'calculator',
                           'code-editor':'code-editor'}[app]:
                 raise RuntimeError('HOSTED_APP_ID_DRIFT')
         reports={role:page.evaluate(f'window.{_app_handle(app)}.app.signalCandidateReport()')

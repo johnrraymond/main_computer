@@ -11,15 +11,16 @@ from pathlib import Path
 
 from main_computer.mcel_applications_registry import attach_inert_presentation, CONTROLLER_JS
 from main_computer.mcel_signal_scheduler_rollout import start_certified
+from main_computer.mcel_navigation_contract import task_manager_navigation_routes
 from main_computer.mcel_terminal_application import TERMINAL_SCRIPTS, TERMINAL_CSS
 from main_computer.mcel_dsl_compiler import compile_dsl_application
 from main_computer.mcel_knowledge.semantic_template_pipeline import plan_semantic_workspace, verify_semantic_workspace_plan
 from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError
 
 APPS = {
-    "file-manager": ("semantic-file-manager", {"load-roots", "choose-root", "browse", "enter-directory", "search", "choose-entry", "preview-entry", "open-with"},
+    "file-manager": ("file-explorer", {"load-roots", "choose-root", "browse", "enter-directory", "search", "choose-entry", "preview-entry", "open-with", "open-repository"},
                      {"filesystem-read", "application-navigation"}),
-    "task-manager": ("semantic-task-manager", {"refresh", "choose-process", "choose-all-process", "choose-schedule", "server-status", "switch-view", "refresh-all", "refresh-connections", "refresh-hardware", "list-schedules", "task-ai", "terminate-process", "kill-process", "start-server", "restart-server", "shutdown-server", "create-schedule", "delete-schedule", "run-schedule"}, {"monitor", "task-control", "task-scheduling"}),
+    "task-manager": ("task-manager", {"refresh", "choose-process", "choose-all-process", "choose-schedule", "server-status", "switch-view", "refresh-all", "refresh-connections", "refresh-hardware", "list-schedules", "task-ai", "terminate-process", "kill-process", "start-server", "restart-server", "shutdown-server", "create-schedule", "delete-schedule", "run-schedule"}, {"monitor", "task-control", "task-scheduling"}),
     "code-editor": ("code-editor", {"list-files", "select-file", "open-source", "browse-directory", "save-source", "prepare-reviewed-change", "apply-reviewed-change", "preview-aider-plan", "aider-context", "aider-jobs", "run-aider", "archive-aider-context", "reset-aider-context", "load-aider-archive", "list-component-docs", "choose-component-doc", "read-component-doc", "read-component-doc-viewport-config", "run-component-doc-script", "inspect-scm-component-contract", "inspect-scm-route-contract", "check-studio-draft", "preview-studio-serialization", "studio-runtime-mount", "studio-runtime-validate", "studio-runtime-serialize", "studio-runtime-repair", "studio-runtime-stage", "studio-runtime-commit", "studio-runtime-route-enter", "studio-runtime-route-leave", "studio-runtime-evidence", "studio-runtime-replay", "studio-proof-list", "studio-proof-select", "studio-proof-inspect", "studio-proof-export", "studio-regression-run", "studio-repair-packet"}, {"source-reader", "source-writer", "reviewer", "review-applier", "aider-preview", "aider-context", "aider-control", "component-docs", "sandboxed-viewport", "scm-definition", "studio-source-tools", "scm-runtime", "scm-proof"}),
 }
 ROUTE_PREFIX = "/applications/mcel-semantic-"
@@ -48,10 +49,8 @@ def compile_semantic_app(name: str, repo: Path = ROOT) -> dict:
     if name not in APPS:
         raise CandidateHostError("Unknown semantic application")
     app_id, expected_intents, expected_caps = APPS[name]
-    # A single canonical package owns the Code Editor.  The older paired
-    # semantic fixture is not consulted by the live host.
-    source = (repo / "mcel_apps/code-editor/application.js" if name == "code-editor"
-              else repo / SOURCE_ROOT / name / "application.js")
+    # Each live host reads its canonical paired package; no legacy fixture fallback.
+    source = repo / "mcel_apps" / ("file-explorer" if name == "file-manager" else name) / "application.js"
     report = compile_dsl_application(source)
     if not report.valid or report.normalized_ir is None:
         raise CandidateHostError(f"Invalid paired source for {name}: {report.diagnostics}")
@@ -87,6 +86,15 @@ def compile_semantic_app(name: str, repo: Path = ROOT) -> dict:
             raise CandidateHostError("Capability operation missing or mismatched")
     if len(effects) != sum(i.get("operationKind") == "capability" for i in intents.values()):
         raise CandidateHostError("Undeclared effects detected")
+    if name == "task-manager":
+        # Contract/IR drift is an authoring failure, not a second runtime map.
+        route_views = task_manager_navigation_routes()
+        view_intent = intents["intent:switch-view"]
+        view_state = next(s for s in ir["states"] if s["id"] == "state:view")
+        if (list(route_views) != view_intent["input"][0]["schema"]["enum"] or
+                list(route_views) != view_state["schema"]["enum"] or
+                view_state["initial"] != next(iter(route_views))):
+            raise CandidateHostError("Task Manager addressable view declaration mismatch")
     if name == "code-editor":
         # The Code Editor host owns its external-job policy. MCEL only
         # interprets the generic document-editor contract; it never matches
@@ -115,12 +123,10 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     # Paired semantic application sources are the only authorities for the
     # verified workspace plan. Document-centric apps use declared docking
     # preferences, while existing data-monitoring plans remain unchanged.
-    workspace_enabled = name in {"task-manager", "file-manager", "code-editor"}
-    plan = plan_semantic_workspace(ir, repo) if workspace_enabled else None
-    if plan is not None:
-        verify_semantic_workspace_plan(ir, plan, repo)
-    plan_payload = json.dumps(plan, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c") if plan else "null"
-    plan_markup = f'<script type="application/json" id="mcel-workbench-plan">{plan_payload}</script>' if workspace_enabled else ""
+    plan = plan_semantic_workspace(ir, repo)
+    verify_semantic_workspace_plan(ir, plan, repo)
+    plan_payload = json.dumps(plan, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    plan_markup = f'<script type="application/json" id="mcel-workbench-plan">{plan_payload}</script>'
     def script(path):
         content = (repo / path).read_text(encoding="utf-8")
         if "</script" in content.lower():
@@ -134,25 +140,23 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
     title = {"file-manager":"File Manager", "task-manager":"Task Manager", "code-editor":"Code Editor"}[name]
     # Only the old canonical Task Manager notebook has deep-link tabs.
     # Translate a bookmarked tab to its semantic renderer-local view state.
-    if initial_view not in (None, "server-processes", "all-processes", "connections", "cpu-gpu", "operations") or (name != "task-manager" and initial_view is not None):
+    routes = task_manager_navigation_routes() if name == "task-manager" else {}
+    if initial_view is not None and initial_view not in routes:
         raise CandidateHostError("Invalid canonical initial view")
     initial_view_payload = json.dumps(initial_view)
-    navigation_routes_payload = json.dumps({
-        "server-processes": "/applications/task-manager/server-processes",
-        "all-processes": "/applications/task-manager/all-processes",
-        "connections": "/applications/task-manager/connections",
-        "cpu-gpu": "/applications/task-manager/hardware",
-        "operations": "/applications/task-manager/operations",
-    } if name == "task-manager" and promoted else None)
+    navigation_routes_payload = json.dumps(routes if promoted and routes else None)
     ready_label = "Semantic application ready" if promoted else "Semantic candidate ready"
     context_label = "MCEL application" if promoted else "Candidate · Original application unchanged"
-    assets = (*DIAGNOSTIC_ASSETS, *((WORKSPACE_LAYOUT_ASSET,) if workspace_enabled else ()),
+    assets = (*DIAGNOSTIC_ASSETS, WORKSPACE_LAYOUT_ASSET,
               *((DOCUMENT_WORKBENCH_ASSET,) if plan and plan.get("documentWorkbench") else ()), *ASSETS, *(("main_computer/web/applications/scripts/mcel-scm.js", "main_computer/web/applications/scripts/code-editor-scm-manifest.js", "main_computer/web/applications/scripts/mcel-sandboxed-viewport.js") if name == "code-editor" else ()))
     assets = list(assets)
     if name == "code-editor":
         assets.extend(TERMINAL_SCRIPTS)
+        assets.append("main_computer/web/applications/scripts/mcel-code-editor-workspace.js")
     if promoted and (repo / CONTROLLER_JS).is_file():
         assets.insert(assets.index("main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js"), str(CONTROLLER_JS))
+    if name in {"task-manager", "file-manager", "code-editor"}:
+        assets.insert(0, "main_computer/web/applications/scripts/mcel-resource-navigation.js")
     scripts = "\n".join(script(x) for x in assets)
     initial_canvas = '<meta name="color-scheme" content="dark">' if name == "code-editor" else ""
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">{initial_canvas}<meta name="viewport" content="width=device-width,initial-scale=1">
@@ -162,22 +166,25 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
 <script type="application/json" id="mcel-workbench-ir">{payload}</script>
 {plan_markup}
 {scripts}
-<script>(function(){{"use strict";
+<script>window.__mcelAppMountReady=(async function(){{"use strict";
  const status=document.getElementById("mcel-workbench-status");
  try{{const ir=JSON.parse(document.getElementById("mcel-workbench-ir").textContent);
- const port=McelSemanticReadPorts.create({{appId:ir.application.appId}});
- const workspacePlan=document.getElementById("mcel-workbench-plan") ? JSON.parse(document.getElementById("mcel-workbench-plan").textContent) : undefined;
- const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,presentation:"expert",workspacePlan:workspacePlan||undefined,
-    terminalPort:window.McelTerminalPort?.create(),
-    navigationContextLabel:"{context_label}",navigationRoutes:{navigation_routes_payload},
-    signalSchedulerIntegration:{str(name == "task-manager" or (name == "code-editor" and promoted)).lower()},
-    signalSchedulerStartEnabled:{str(promoted and ((name == "task-manager" and start_certified("semantic-task-manager")) or (name == "code-editor" and start_certified("code-editor")))).lower()}}});
- window.__mcelWorkbench=Object.freeze({{app,appId:ir.application.appId}});
+ const repositoryWorkspace={str(name == "code-editor" and promoted).lower()}&&location.pathname==='/applications/code-editor'?await McelCodeEditorWorkspace.prepare(document.getElementById("mcel-workbench"),status):null;
+ {'const port=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository});' if name == 'code-editor' else 'const port=McelSemanticReadPorts.create({appId:ir.application.appId});'}
+ const workspacePlan=JSON.parse(document.getElementById("mcel-workbench-plan").textContent);
  const initialView={initial_view_payload};
- if(initialView && initialView!=="server-processes") app.execute("intent:switch-view",{{choice:initialView}}).catch(e=>{{status.dataset.error="true";status.textContent="Initial view refused: "+String(e?.message||e);}});
+ const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,editorWorkspace:repositoryWorkspace?.options,presentation:"expert",workspacePlan,expectedAppId:{json.dumps(APPS[name][0])},
+    terminalPort:window.McelTerminalPort?.create(repositoryWorkspace?{{repository:repositoryWorkspace.repository}}:{{}}),fileWorkspaceAddress:{str(name == "file-manager" and promoted).lower()}&&location.pathname==='/applications/file-explorer',
+    navigationContextLabel:"{context_label}",navigationRoutes:{navigation_routes_payload},
+    initialNavigationPath:{json.dumps(routes.get(initial_view) if promoted and initial_view else None)},
+    signalSchedulerIntegration:{str(name == "task-manager" or (name == "code-editor" and promoted)).lower()},
+    signalSchedulerStartEnabled:{str(promoted and ((name == "task-manager" and start_certified("task-manager")) or (name == "code-editor" and start_certified("code-editor")))).lower()}}});
+ window.__mcelWorkbench=Object.freeze({{app,appId:ir.application.appId}});
+ if(!{str(promoted).lower()} && initialView && initialView!=="server-processes") app.execute("intent:switch-view",{{choice:initialView}}).catch(e=>{{status.dataset.error="true";status.textContent="Initial view refused: "+String(e?.message||e);}});
  status.textContent={json.dumps(ready_label)};
+ if(repositoryWorkspace)await repositoryWorkspace.mount(app);
  }}catch(e){{status.dataset.error="true";status.textContent="Semantic candidate refused: "+String(e?.message||e);}}
  }})();</script></body></html>'''
 
     # Registry is queried on the promoted page, after the accepted app mount.
-    return attach_inert_presentation(page, repo, "file-explorer" if name == "file-manager" else name, "mcel-workbench", promoted=promoted)
+    return attach_inert_presentation(page, repo, "file-explorer" if name == "file-manager" else name, "mcel-workbench", promoted=promoted, mount_pending=name == "code-editor")

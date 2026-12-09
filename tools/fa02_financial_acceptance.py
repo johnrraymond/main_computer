@@ -7,6 +7,7 @@ on Mainnet. Supported offer expiry and native Testnet settlement are separate la
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -80,6 +81,34 @@ def valid_failed_work(row):
         return False
 
 
+def valid_expiry_evidence(row, c):
+    proof=c['submission_response']; offer=c['offer_identity']; cp=row['cancellation_checkpoint']
+    basis=c['expiry_basis']; status=c['http_status']
+    session_identity={'error':'work_session_not_found','session_id':c['offer_id'],
+                      'hub_id':cp['owner_hub'],'cluster_id':cp['cluster_id']}
+    reads=cp['session_reads']
+    return (offer['session_id']==c['offer_id'] and offer['request_id']==row['request_id']
+            and isinstance(offer['run_id'],str) and bool(offer['run_id'])
+            and cp['offer']==offer and cp['request_id']==row['request_id']
+            and cp['owner_hub']=='testnetb-hub1' and cp['cluster_id']=='main-computer-testnet-hubs'
+            and cp['stage']=='verified' and cp['expiry_basis']==basis and cp['submission_response']==proof
+            and cp['before']==c['before'] and cp['after']==c['after']
+            and cp['offer_age_ms']==c['offer_age_ms'] and type(c['offer_age_ms']) is int and c['offer_age_ms']>=0
+            and all(cp[k] is True for k in ('session_absent_before_ack','session_absent_after_ack','late_ack_refused','empty_claim'))
+            and all(c[k] is True for k in ('session_absent_before_ack','session_absent_after_ack'))
+            and cp['late_ack_refusal']=={'received_type':'worker.work.accepted',
+                'error':'worker.work.accepted does not match a pending offer.'}
+            and all(any(x['phase']==phase and x['verified'] is True and x['response']['status']==404
+                        and x['identity']==session_identity for x in reads) for phase in ('before_ack','after_ack'))
+            and proof['status']==status
+            and ((basis=='hub_timeout_response' and status==504 and proof['kind']=='json_object'
+                     and proof['hub_timeout']=={'error':'worker_offer_timeout','request_id':row['request_id'],
+                                               'hub_id':cp['owner_hub'],'cluster_id':cp['cluster_id']})
+                 or (basis=='elapsed_timeout_and_hub_fence' and status in (None,408,502,503,504)
+                     and 'hub_timeout' not in proof and proof['kind'] in ('transport_error','empty','non_json','non_object_json','json_object')
+                     and c['offer_age_ms']>=int(1000*(r03.CANCEL_OFFER_TIMEOUT_SECONDS+r03.CANCEL_EXPIRY_MARGIN_SECONDS)))))
+
+
 def valid_cancelled_offer(row):
     try:
         checks=row['checks']; c=checks['fa02_cancelled_offer']; money=c['before']
@@ -91,7 +120,7 @@ def valid_cancelled_offer(row):
                 and all(checks[k]['status']=='PASS' for k in r03.FA02_CANCEL_GATES)
                 and not any(x['status'] in ('FAIL','BLOCKED') for x in checks.values())
                 and row['msk_cleanup']=={'org':'PASS','requester':'PASS'} and not row.get('session_id')
-                and c['scope']=='preacceptance-offer-expiry' and c['http_status']==504 and c['reason']=='worker_offer_timeout'
+                and c['scope']=='preacceptance-offer-expiry' and c['reason']=='worker_offer_timeout' and valid_expiry_evidence(row,c)
                 and re.fullmatch(r'sess_[A-Za-z0-9_-]+',c['offer_id']) is not None
                 and all(c[k] is True for k in ('offer_expired','no_accepted_session','late_ack_refused','no_charge','no_earning','empty_claim'))
                 and money==c['after'] and set(money)=={'available_credit_wei','held_credit_wei','spent_credit_wei'}
@@ -173,10 +202,96 @@ def isolated_recovery():
     return report
 
 
-def _negative_work(scope, validator, flag):
-    # Existing valid report is enough; never retry an ambiguous submitted job.
+CANCEL_SCOPE = 'deployed-testnet-preacceptance-offer-cancellation'
+CLEANUP_GATES = ('worker_withdrawal','disposable_worker_revocation','disposable_msk_revocation','primary_seh_preserved')
+
+
+def _run_report(run_id):
+    if not isinstance(run_id,str) or not re.fullmatch(r'[0-9a-f]{24}',run_id):
+        raise RuntimeError('FA02_INVALID_RUN_ID')
+    path=ROOT/'runtime/reports/mcel_worker_employment_acceptance'/run_id/'report.json'
+    raw=path.read_bytes(); row=json.loads(raw)
+    if row.get('run_id')!=run_id:
+        raise RuntimeError('FA02_RUN_ID_MISMATCH')
+    return row,hashlib.sha256(raw).hexdigest()
+
+
+def cancellation_baseline(row, baseline):
+    """Clear only the retry interlock, never certify historical cancellation."""
+    try:
+        checks=row['checks']; wallet=checks['requester_funding']['wallet_address']
+        if not (row['schema']=='mcel.worker.employment.acceptance.v1' and row['network']=='testnet'
+                and row['scope']==CANCEL_SCOPE and row['paid_submission_attempted'] is True
+                and row['paid_outcome']=='SUBMISSION_UNCERTAIN' and not row.get('session_id')
+                and row['status'] in ('FAIL','BLOCKED') and row['request_id']=='r03-'+row['run_id']
+                and checks['requester_funding']['status']=='PASS'
+                and checks['public_marketplace_registration']['status']=='PASS'
+                and checks['public_marketplace_registration']['owner_hub']=='testnetb-hub1'
+                and row['requester_replenishment']['status']=='NOT_NEEDED'
+                and row['msk_cleanup']=={'org':'PASS','requester':'PASS'}
+                and all(checks[k]['status']=='PASS' for k in CLEANUP_GATES)
+                and re.fullmatch(r'0x[0-9a-f]{40}',wallet)):
+            raise ValueError('unverified cleanup or submission')
+        cp=row.get('cancellation_checkpoint')
+        if cp:
+            if cp['request_id']!=row['request_id'] or cp['owner_hub']!='testnetb-hub1' or cp['cluster_id']!='main-computer-testnet-hubs':
+                raise ValueError('checkpoint identity')
+            expected=cp['before']
+        else:
+            if not valid_failed_work(baseline) or baseline['checks']['requester_funding']['wallet_address']!=wallet:
+                raise ValueError('unverified legacy baseline')
+            expected=baseline['checks']['fa02_failed_accounting']['after']
+        if (set(expected)!={'available_credit_wei','held_credit_wei','spent_credit_wei'}
+                or any(type(v) is not int or v<0 for v in expected.values()) or expected['held_credit_wei']!=0
+                or expected['available_credit_wei']<r03.AMOUNT
+                or int(checks['requester_funding']['available_credit_wei'])!=expected['available_credit_wei']):
+            raise ValueError('baseline mismatch')
+        return wallet,expected
+    except (KeyError,TypeError,ValueError,AttributeError) as exc:
+        raise RuntimeError('FA02_CANCELLATION_RECONCILIATION_REFUSED') from exc
+
+
+def _read_reconciliation_balance(wallet):
+    from tools.worker_captain_reserve_siphon import _runtime
+    from main_computer.hub_networks import load_hub_network_registry, resolve_profile_runtime_defaults
+    from main_computer.hub_cli_live_session import issue_cli_multisession_authorization
+    runtime=_runtime(ROOT)
+    if runtime.wallet.address.lower()!=wallet:
+        raise RuntimeError('FA02_RECONCILIATION_WALLET_MISMATCH')
+    profile=resolve_profile_runtime_defaults(load_hub_network_registry().get('testnet'),repo_root=ROOT)
+    url=r03.hub_url('testnetb-hub1','testnet'); client=r03.reader(url)
+    hub=r03.identity(client,profile,'testnetb-hub1')
+    auth=issue_cli_multisession_authorization(url,wallet=runtime.wallet,stable_identity=hub,
+        post_json=lambda p,b:client.request('POST',p,b),origin='fa02-cancellation-reconciliation')
+    key=auth['multisession_key_id']
+    try:
+        current=r03.balance(client,wallet,key)
+    finally:
+        r03.revoke(client,wallet,runtime.wallet.private_key,key,hub)
+    return current
+
+
+def reconcile_cancellation(run_id, baseline_id):
+    row,digest=_run_report(run_id)
+    baseline,baseline_digest=_run_report(baseline_id) if baseline_id else (None,None)
+    wallet,expected=cancellation_baseline(row,baseline)
+    current=_read_reconciliation_balance(wallet)
+    if current!=expected:
+        raise RuntimeError('FA02_CANCELLATION_ACCOUNTING_CHANGED')
+    proof={'schema':'main-computer.fa02.cancellation-reconciliation.v1','status':'PASS_RETRY_INTERLOCK_ONLY',
+           'network':'testnet','run_id':run_id,'source_sha256':digest,'baseline_run_id':baseline_id,
+           'baseline_sha256':baseline_digest,'wallet_address':wallet,'before':expected,'after':current,
+           'cleanup_verified':True,'diagnostic_msk_revoked':True,'historical_cancellation_verified':False}
+    path=ROOT/BASE/f'cancellation-reconciliation-{run_id}.json'
+    save(path,proof)
+    print('FA02 CANCELLATION_RECONCILED report='+str(path),flush=True)
+    return proof
+
+
+def _negative_work(scope, validator, flag, *, reconcile_run=None, baseline_run=None):
     from tools.worker_consolidated_acceptance import candidates, exclusive
     with exclusive(ROOT/BASE/'testnet-failure.lock'):
+        blocked=[]
         for path in candidates(ROOT):
             row=json.loads(path.read_text(encoding='utf-8'))
             if row.get('scope')!=scope:
@@ -184,17 +299,29 @@ def _negative_work(scope, validator, flag):
             if validator(row):
                 print('FA02 NEGATIVE_WORK_REUSED report='+str(path),flush=True)
                 return row
-            if row.get('paid_submission_attempted') or row.get('requester_replenishment',{}).get('status') in ('ATTEMPTING','UNVERIFIED') or any(row.get('checks',{}).get(k,{}).get('status') in ('FAIL','BLOCKED') for k in ('worker_withdrawal','disposable_worker_revocation','disposable_msk_revocation','primary_seh_preserved')):
-                raise RuntimeError('FA02 prior negative-work attempt requires reconciliation; no automatic repeat: '+str(path))
-        return r03.run(r03.parse(['--network','testnet','--authorize-paid-work',flag]))
+            if row.get('paid_submission_attempted') or row.get('requester_replenishment',{}).get('status') in ('ATTEMPTING','UNVERIFIED') or any(row.get('checks',{}).get(k,{}).get('status') in ('FAIL','BLOCKED') for k in CLEANUP_GATES):
+                blocked.append((path,row))
+        proof=None
+        if blocked:
+            if (scope!=CANCEL_SCOPE or len(blocked)!=1 or not reconcile_run
+                    or blocked[0][1].get('run_id')!=reconcile_run
+                    or blocked[0][0].parent.name!=reconcile_run):
+                raise RuntimeError('FA02 prior negative-work attempt requires reconciliation; no automatic repeat: '+str(blocked[0][0]))
+            proof=reconcile_cancellation(reconcile_run,baseline_run)
+        elif reconcile_run:
+            raise RuntimeError('FA02_RECONCILIATION_RUN_NOT_BLOCKING')
+        options=r03.parse(['--network','testnet','--authorize-paid-work',flag])
+        if proof: options.previous_cancellation_reconciliation=proof
+        return r03.run(options)
 
 
 def failed_work():
     return _negative_work('deployed-testnet-intentional-worker-failure',valid_failed_work,'--fa02-failed-work')
 
 
-def cancelled_work():
-    return _negative_work('deployed-testnet-preacceptance-offer-cancellation',valid_cancelled_offer,'--fa02-cancelled-offer')
+def cancelled_work(reconcile_run=None, baseline_run=None):
+    return _negative_work(CANCEL_SCOPE,valid_cancelled_offer,'--fa02-cancelled-offer',
+                          reconcile_run=reconcile_run,baseline_run=baseline_run)
 
 
 def main(argv=None):
@@ -204,7 +331,11 @@ def main(argv=None):
     p.add_argument('--authorize-testnet-settlement',action='store_true')
     p.add_argument('--source-run')
     p.add_argument('--funding-run')
+    p.add_argument('--reconcile-cancellation-run',metavar='RUN_ID')
+    p.add_argument('--baseline-run',metavar='VERIFIED_FAILED_WORK_RUN_ID')
     args=p.parse_args(argv)
+    if (args.reconcile_cancellation_run or args.baseline_run) and (args.suite!='testnet-cancellation' or not args.reconcile_cancellation_run):
+        p.error('reconciliation options require --suite testnet-cancellation and --reconcile-cancellation-run')
     if args.suite in ('testnet-failure','testnet-cancellation'):
         if not args.authorize_testnet_work:
             p.error('Testnet negative work requires --authorize-testnet-work (bounded automatic funding)')
@@ -220,7 +351,7 @@ def main(argv=None):
         p.error('settlement options require --suite testnet-settlement')
     if args.suite=='recovery':
         return 0 if valid_recovery(isolated_recovery(),'durability') else 2
-    row=failed_work() if args.suite=='testnet-failure' else cancelled_work()
+    row=failed_work() if args.suite=='testnet-failure' else cancelled_work(args.reconcile_cancellation_run,args.baseline_run)
     print('FA02',row['status'],'report='+str(r03.save_report(row)),flush=True)
     validator=valid_failed_work if args.suite=='testnet-failure' else valid_cancelled_offer
     return 0 if validator(row) else 2

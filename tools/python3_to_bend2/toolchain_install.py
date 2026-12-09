@@ -1,4 +1,4 @@
-"""Explicit WSL setup of the pinned compiler, proof kernel and C model checker.
+"""Explicit WSL setup of the pinned compiler, proof kernel, SEH peer and C model checker.
 
 Installation is separate from proof checking: normal verification never downloads
 an installer or silently changes the compiler. The upstream kernel builds itself
@@ -92,6 +92,65 @@ printf 'BEND_INSTALL lean %s\n' "$lean_version"
 echo BEND_INSTALL DEPENDENCIES_READY
 '''
 
+# The acceptance peer runs with the default WSL user's python3, not the
+# Windows virtual environment. Keep these ranges aligned with pyproject.toml.
+_PEER_CHECK = """from importlib.metadata import version
+import cryptography
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from websockets.sync.client import connect
+for name, lower, upper in (("cryptography", 42, 49), ("websockets", 13, 17)):
+    installed = version(name)
+    major = int(installed.split(".")[0])
+    if not lower <= major < upper:
+        raise RuntimeError(f"{name} {installed} outside [{lower}, {upper})")
+    print(f"BEND_INSTALL_PEER {name} {installed}")
+# Check that the crypto backend can actually generate the keys used by the peer.
+Ed25519PrivateKey.generate()
+print("BEND_INSTALL_PEER VERIFIED")
+"""
+_PEER_PIP_MISSING = 42
+_PEER_INSTALL = r'''set -eu
+check=$2
+if python3 -c "$check"; then exit 0; fi
+if ! python3 -m pip --version >/dev/null 2>&1; then
+    echo BEND_INSTALL_PEER PIP_MISSING >&2
+    exit 42
+fi
+# Modern Debian/Ubuntu Python is externally managed. Only the explicit
+# installer may opt into a user-site installation; never run pip as WSL root
+# on behalf of a different default user.
+set -- --user
+if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
+    set -- "$@" --break-system-packages
+fi
+python3 -m pip install "$@" 'cryptography>=42,<49' 'websockets>=13,<17'
+python3 -c "$check"
+'''
+
+_PEER_APT = r'''set -eu
+if ! command -v apt-get >/dev/null 2>&1; then
+    echo BEND_INSTALL_PEER: apt-get unavailable; install pip for python3 first >&2
+    exit 1
+fi
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends python3-pip
+'''
+
+
+def _print_result(result):
+    if result.stdout:
+        print(result.stdout.rstrip(), flush=True)
+    if result.stderr:
+        print(result.stderr.rstrip(), file=sys.stderr, flush=True)
+
+
+def install_peer(timeout, bend='bend'):
+    """Retired: peer dependencies are installed in the Docker image."""
+    print('DIRECT_WSL_RETIRED: use python -m tools.python3_to_bend2 docker build', file=sys.stderr)
+    return False
+
+
 _CBMC_PROBE_SCRIPT = r'''set -eu
 checker=$1
 command -v "$checker" >/dev/null 2>&1
@@ -160,43 +219,21 @@ _PROBE = b'''import Base\n\nlaw setup_reflexivity:\n  for +x: Bool\n  {x == x : 
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Install Bend/Lean in WSL and CBMC in Docker.')
-    parser.add_argument('--wsl', action='store_true', required=True)
-    parser.add_argument('--bend', default='bend')
+    """Install the Docker toolchain, or independently provision the CBMC image."""
+    parser = argparse.ArgumentParser(description='Install the Py2Bend Docker toolchain; direct WSL installation is retired.')
+    parser.add_argument('--wsl', action='store_true', help='retired')
+    parser.add_argument('--peer-only', action='store_true', help='retired')
+    parser.add_argument('--cbmc-only', action='store_true')
     parser.add_argument('--docker', default='docker')
     parser.add_argument('--timeout', type=int, default=1800)
     opts = parser.parse_args(argv)
-    if opts.timeout <= 0:
-        parser.error('--timeout must be positive')
-    if sys.platform != 'win32':
-        print('BEND_INSTALL_GATE FAILED WSL_ONLY_AVAILABLE_ON_WINDOWS', file=sys.stderr)
+    if opts.wsl or opts.peer_only:
+        print('DIRECT_WSL_RETIRED: use python -m tools.python3_to_bend2 docker build', file=sys.stderr)
         return 2
-    try:
-        print('BEND_INSTALL BEGIN (WSL Bend/Lean and isolated Docker CBMC; network access may be required)', flush=True)
-        result = native._wsl(_INSTALL, opts.bend, timeout=opts.timeout)
-        if result.stdout:
-            print(result.stdout.rstrip(), flush=True)
-        if result.stderr:
-            print(result.stderr.rstrip(), file=sys.stderr, flush=True)
-        if result.returncode or 'BEND_INSTALL DEPENDENCIES_READY' not in result.stdout.splitlines():
-            print('BEND_INSTALL_GATE FAILED')
-            return 2
-        print('BEND_INSTALL checking-independent-kernel', flush=True)
-        # Do not certify a user-supplied BENDTT override as our installed kernel.
-        checked = native._wsl('unset BENDTT\n' + native._RUN, opts.bend, '--verdict',
-                              source=_PROBE, timeout=opts.timeout)
-        status = verdict(checked, wsl=True)
-        print('BEND_INSTALL_KERNEL', status)
-        if status != 'KERNEL_VERIFIED':
-            print(checked.stdout.rstrip())
-            print(checked.stderr.rstrip(), file=sys.stderr)
-            print('BEND_INSTALL_GATE FAILED')
-            return 2
-        if not install_cbmc(opts.timeout, opts.docker):
-            print('BEND_INSTALL_GATE FAILED')
-            return 2
-        print('BEND_INSTALL_GATE VERIFIED')
-        return 0
-    except (OSError, subprocess.SubprocessError) as error:
-        print(f'BEND_INSTALL_GATE FAILED {error}', file=sys.stderr)
-        return 2
+    if opts.timeout <= 0: parser.error('--timeout must be positive')
+    if opts.cbmc_only: return 0 if install_cbmc(opts.timeout, opts.docker) else 2
+    from .docker_toolchain import main as docker_main
+    return docker_main(['--docker', opts.docker, 'build'])
+
+
+if __name__=='__main__': raise SystemExit(main())

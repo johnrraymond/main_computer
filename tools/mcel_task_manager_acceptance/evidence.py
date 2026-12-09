@@ -106,8 +106,8 @@ ROWS=(
 
 
 def source_ledger(repo:Path):
-    legacy=(repo/'main_computer/web/applications/apps/task-manager.html').read_text(encoding='utf-8')
-    p3=(repo/'mcel_apps/task-manager/application.js').read_text(encoding='utf-8')
+    legacy=(repo/'tools/fixtures/mcel_task_manager_retired_dom/specimen.html').read_text(encoding='utf-8')
+    p3=(repo/'tools/fixtures/mcel_task_manager_generated_p3/application.js').read_text(encoding='utf-8')
     port=(repo/'main_computer/web/applications/scripts/mcel-semantic-read-ports.js').read_text(encoding='utf-8')
     checks={
       'overview-parameters':('id="task-limit"' in legacy and 'id="task-include-connections"' in legacy,

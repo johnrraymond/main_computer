@@ -6,6 +6,7 @@ accounting independently of Playwright, which has separate acceptance tests.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from main_computer.mcel_calculator_host_bound_profile import (
@@ -39,7 +40,7 @@ def test_observer_does_not_rglob_entire_repo_and_ignores_mutable_state(
 ) -> None:
     from main_computer import mcel_host_bound_browser_observation as browser
 
-    profile = build_calculator_browser_observation_profile()
+    profile = replace(build_calculator_browser_observation_profile(), retired_reason=None)
     app_source = tmp_path / "mcel_apps" / "calculator" / "application.js"
     app_source.parent.mkdir(parents=True)
     app_source.write_text("export default 'source';\n", encoding="utf-8")
@@ -71,7 +72,7 @@ def test_observer_rejects_changes_to_authoritative_app_source(
 ) -> None:
     from main_computer import mcel_host_bound_browser_observation as browser
 
-    profile = build_calculator_browser_observation_profile()
+    profile = replace(build_calculator_browser_observation_profile(), retired_reason=None)
     app_source = tmp_path / "mcel_apps" / "calculator" / "application.js"
     app_source.parent.mkdir(parents=True)
     app_source.write_text("original", encoding="utf-8")

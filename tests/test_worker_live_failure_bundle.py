@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
+from types import SimpleNamespace
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -121,11 +123,13 @@ def test_cli_packages_existing_evidence_without_running_worker(tmp_path,capsys):
 
 def test_runner_automatically_packages_failed_attempt(tmp_path,monkeypatch,capsys):
     from tools import mcel_worker_live_functional_acceptance as live
+    from tools import fa12_harness_preflight as preflight
+    from tools.fa12_supervisor import Attempt
+    monkeypatch.setattr(preflight,'preflight_valid',lambda root:True)
+    monkeypatch.setattr(live,'Attempt',lambda root,gate:Attempt(tmp_path/'fa12',gate))
     class Response:
         status=200
-        def __enter__(self): return self
-        def __exit__(self,*args): return False
-        def read(self,*args): return b'<html data-mcel-shell-canonical-promoted="true"></html>'
+        def body(self): return b'<html data-mcel-shell-canonical-promoted="true"></html>'
     def fail_gate(gate, evidence_path, timeout, url, **kwargs):
         evidence_path.write_text(json.dumps({
             'schema':'mcel.worker.native-live-evidence.v1','gate':gate,
@@ -137,7 +141,8 @@ def test_runner_automatically_packages_failed_attempt(tmp_path,monkeypatch,capsy
                 'lastAction':'apply-policy','errorKind':'save-postcondition-timeout'}}
         }),encoding='utf-8')
         return 1,'exited-1'
-    monkeypatch.setattr(live,'urlopen',lambda *a,**k:Response())
+    monkeypatch.setattr(live, 'authenticated_request', lambda base: nullcontext(
+        SimpleNamespace(get=lambda *a, **k: Response())))
     monkeypatch.setattr(live,'invoke_node',fail_gate)
     target=tmp_path/'report.json'
     rc=live.main(['--action','run','--gate','work-cycle','--authorize-wallet-signing',

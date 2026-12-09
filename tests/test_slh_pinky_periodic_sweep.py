@@ -53,7 +53,7 @@ class Wallet:
     def reconcile(self):
         account=self.ledger.get_account(wallet_account_id(WALLET))
         return {'state':'CURRENT','binding':{'wallet_address':WALLET,
-            'hub_url':'http://127.0.0.1:1','tls_sha256':None,
+            'hub_url':'http://127.0.0.1:1','tls_sha256':None,'trust_mode':'LAB_ONLY',
             'cluster_id':self.ledger.cluster_id,
             'chain_id':str(self.ledger.topology.network['chain_id'])},
             'balance':{'available_credit_wei':account['available_credit_wei']}}
@@ -242,3 +242,21 @@ def test_actual_private_fulfillment_creates_batchable_debt(env):
         assert ledger.get_account(wallet_account_id(RESERVE))['available_credits_display']=='0.2'
     finally:
         fixture.doCleanups()
+
+
+def test_pending_sweep_not_redirected_after_reserve_identity_change(env):
+    private,ledger,wallet,reader=env
+    private.assess(2)
+    sweeper=PinkySweep(private,wallet,reader_factory=lambda *args:reader)
+    reader.lost_once=True
+    with pytest.raises(SLHError):
+        sweeper.sweep()
+    original=ledger.store.load()['pinky_reserve_sweeps'].copy()
+    with patch.dict(os.environ,{RESERVE_ENV:'0x'+'a'*40}):
+        with pytest.raises(SLHError,match='PINKY_PENDING_SWEEP_BINDING_MISMATCH'):
+            sweeper.sweep()
+    assert sweeper.status()['pending_sweeps']==1
+    assert sweeper.status()['outstanding_count']==2
+    assert ledger.store.load()['pinky_reserve_sweeps']==original
+    assert sweeper.sweep()['status']=='CONFIRMED'
+    assert ledger.store.load()['pinky_reserve_sweeps']==original

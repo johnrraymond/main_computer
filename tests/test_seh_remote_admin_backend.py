@@ -403,6 +403,8 @@ def test_admin_with_real_signature_cannot_escape_seh_identity_boundary(live_admi
         ('POST','/v1/admin/root/identities',{}),
         ('POST','/v1/accounting/sweep',{}),
         ('POST','/v1/work',{}),
+        ('POST','/v1/marketplace/work/requests',{}),
+        ('GET','/v1/marketplace/work/requests/fa09-probe',None),
         ('GET','/v1/wallets',None),
         ('POST','/v1/local/organization/disable',{}),
         ('POST','/v1/local/organization/stop',{}),

@@ -149,15 +149,11 @@ class MultipleInheritanceTests(unittest.TestCase):
                 self.assertNotIn('Process.run(', generated)
                 self.assertNotIn('python_compat', generated)
 
-    def test_bootstrap_requires_explicit_windows_wsl(self):
-        with self.assertRaisesRegex(RuntimeError, 'Windows Python'):
-            bootstrap_bend_wsl()
-        fake = subprocess.CompletedProcess(args=[], returncode=0,
-            stdout='bend 2.0.40\nPYBEND_PATH=/home/test/.bend/bin/bend\n', stderr='')
-        with patch('tools.python3_to_bend2.inheritance.sys.platform', 'win32'):
-            with patch('tools.python3_to_bend2.inheritance.subprocess.run', return_value=fake) as invoke:
-                self.assertEqual(bootstrap_bend_wsl(), '/home/test/.bend/bin/bend')
-                self.assertEqual(invoke.call_args[0][0][:3], ['wsl.exe', 'sh', '-lc'])
+    def test_direct_wsl_bootstrap_retired(self):
+        with patch('tools.python3_to_bend2.inheritance.subprocess.run') as invoke:
+            with self.assertRaisesRegex(RuntimeError, 'DIRECT_WSL_RETIRED'):
+                bootstrap_bend_wsl()
+            invoke.assert_not_called()
 
     def test_bend_execution_gate_is_not_source_gate(self):
         self.assertEqual(run_smoke(bend='__nonexistent_bend__'), 2)

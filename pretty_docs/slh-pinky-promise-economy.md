@@ -1,123 +1,51 @@
 # SLH Pinky Promise: Idle-Compute Funding and Local Secure Model Access
 
-**Status:** Governing economic architecture and implementation contract. P3 adds an atomic, durable, fixed 0.1-credit **assessment ledger** for locally completed P2 secure-model requests. This is **not** evidence of an organization-wallet debit, a live Reserve bridge, or a delayed settlement contract. The existing local paid-work lab uses synthetic funds; see [SLH laboratory exit](slh-seh-laboratory-exit.md) and [P3 verification](slh-pinky-p3-testing.md).
+**Status:** Current governing economic specification, reconciled with the December 2, 2026 source. The active policy is `local_reference_20_percent_v2`. This document defines economic behavior, not a claim of live release certification. The [historical V1 specification](slh-pinky-promise-economy-v1-historical.md) is retained solely to interpret earlier records.
 
-**Authority:** This document defines the meaning of **Pinky Promise** for Secure Local Hub (SLH) organizations. Earlier references to a generic "pink-promise charge," a fee for every local route ticket, a floating market-price lookup, or an automatic percentage withheld from public marketplace earnings must be interpreted according to this specification. The current target pricing rule is **fixed-per-request v1**, not dynamic quote discovery.
+## Economic objective
 
-## Thesis and two separate transactions
+An organization operates its own authenticated SLH. Its enrolled Workers may sell eligible idle capacity on the public marketplace, earning credits owned by the organization. Its authorized Requesters may consume private local computation. Public earnings and private use are separate transactions.
 
-An organization operates its own authenticated SLH, with enrolled **Workers** that supply compute and **Requesters** that consume authorized compute. The scheduler protects local demand and permits eligible *idle* Worker capacity to earn credits by selling compute through the existing Stable Hub marketplace. The SLH controls an **organization marketplace wallet address**; physical Workers do not need to hold marketplace wallet keys.
+**Pinky Promise is the organization's contribution to the Main Computer Reserve for qualifying successfully fulfilled private computation.** The organization pays from its own credits. It is not a deduction from public earnings, a payment to an officer, or a charge to the individual requester or physical Worker. The Reserve is the beneficiary; its officers' authority to administer assets does not establish that their personal wallet accounts are the beneficiary.
 
-That earnings activity is **not itself the Pinky Promise payment event**. Earnings accumulate under the organization wallet, subject to real Hub settlement, fees, holds, and withdrawal/bridge rules.
-
-The **Pinky Promise** becomes due when a requester obtains **secure model access successfully fulfilled locally by an organizational Worker**. The local job is not routed through the public marketplace. For a simple, stable reference, **one standard open-market request is assigned a reference value of 1 credit, associated with 1,000 output tokens**. The intra-organization Pinky Promise assessment is **10% of that fixed reference value = 0.1 credit per qualifying completed local request**. The organization, not the individual requester or Worker, owes this contribution to the **Main Computer Reserve** and funds it from its organization-controlled credits. Public-market earnings are a separate transaction.
-
-| Activity | Trigger | Economic effect |
+| Operation | Trigger | Economic consequence |
 | --- | --- | --- |
-| Public sale of idle organizational compute | A Stable Hub job is authorized, performed, and financially settled | Earn available credits for the SLH organization wallet under the actual Hub ledger; **no Pinky Promise assessment merely for earning** |
-| Private secure model access inside the organization | An authenticated qualifying request completes with a verified local service result | Commit **0.1 credit per request** (10% of the fixed 1-credit reference price); neither prompt nor response is disclosed to the public Hub |
-| Pinky Promise sweep | Periodic SLH timer finds accumulated unpaid obligations and spendable wallet credits | Make one aggregate, idempotent Hub-ledger transfer to the configured Reserve-controlled wallet |
+| Public idle-compute sale | Actual authorized marketplace fulfillment and settlement | Organization earns credits; no Pinky assessment for the public job |
+| Private computation | Distinct authorized qualifying local request successfully fulfilled | One durable obligation to the Reserve under the captured policy and price |
+| Periodic sweep | Outstanding obligations, current spendable credits, authorized organization signer and valid Reserve destination | Aggregate transfer of credits into the Reserve; clear only confirmed obligations |
 
-This is **not** a universal 10% tax on all local SLH traffic, not a 10% slice of public Worker earnings, and not a charge to the local requester unless the organization separately adopts a requester-billing policy. A request is an authorized, distinct secure-model service transaction, not a transport packet, streaming chunk, retry, session renewal, or route ticket.
+## Current assessment — V2
 
-## Fixed reference price — policy v1
+- Policy ID: `local_reference_20_percent_v2`; default enabled, with explicit administrator disable/enable and revision controls.
+- Reference: the selected eligible Worker's normal marketplace quote captured for the private request, not a fixed one-credit tariff. No external price lookup or prompt/token inspection is required. Current `ManagedScheduler.private_quote()` converts the quote to integer credit wei, rounding up; it computes `(reference_credit_wei + 4) // 5` (20%, rounded up).
+- A 1-credit quote produces a 0.2-credit obligation; a 0.5-credit quote produces a 0.1-credit obligation. Ten distinct successful requests at a 1-credit quote produce 2 credits of obligations. These are examples, not a flat charge or a deduction from earnings.
+- Persist the request identity, result hash, selected quote, policy ID/revision and exact amount atomically with successful fulfillment. No liability for admission alone, retries, failed/refused/canceled or uncertain work, public earnings, or work outside the qualifying policy.
+- Historical `fixed_per_request_v1` obligations retain their original 0.1-credit amounts. Do not reprice or rewrite existing obligations or pending sweeps.
+- An administrator may disable future assessments with acknowledgement and expected revision. Existing obligations remain payable. Marketplace participation and resource policy remain independent; no automatic opt-in, implied service entitlement change, or new spending authority follows from enabling Pinky Promise.
 
-| Unit or event | v1 policy value |
-| --- | ---: |
-| Open-market **reference** for one standard request | **1 credit** |
-| Reference output quantity | **1,000 output tokens** |
-| Pinky Promise rate | **10%** |
-| Pinky Promise assessment for one qualifying local request | **0.1 credit** |
-| Ten separate qualifying completed local requests | **1.0 credit total** |
+Sources: `main_computer/slh/pinky_promise.py`, `main_computer/slh/managed_gateway.py`, `main_computer/slh/private_requests.py`. See [administrator manual](secure-local-hub-administrator-manual.md) and [current backend capabilities](slh-backend-current-capabilities.md).
 
-The 1,000-output-token figure anchors the reference price; it is **not** a requirement to count output tokens, submit prompt content, obtain a real-time external quote, or charge a new 0.1 credit for every additional 1,000 tokens within the same request. For **v1**, each qualifying completed intra-organization request creates **one 0.1-credit obligation**, regardless of its actual output-token count. A future change for unusually large requests, request limits, or token-based billing requires an explicit **versioned policy revision**, not an implicit multiplier. The 1-credit reference is the accounting convention for this Pinky Promise, not an assertion that all live public marketplace offers currently charge exactly 1 credit.
+## Settlement: required outcome and current implementation
 
-Record the **pricing policy identifier/version**, fixed 1-credit reference, 0.1-credit assessment, request ID, successful-fulfillment evidence and obligation ID. Do **not** build a per-request market-price discovery service or depend on a live rate quote to assess v1. Exact decimal or integer minor-unit arithmetic must represent 0.1 credit without floating-point drift; verify that the authoritative credit system supports the selected unit before allowing settlement.
+The required economic outcome is an actual authorized payment from the organization into the Main Computer Reserve, accurately recorded and not repeated. The existing implementation settles on the authoritative Stable Hub credit ledger; this is not a native-currency withdrawal, a burn, or an assertion that an on-chain Reserve contract received native currency. No requirement equates the Reserve's credit account with the Captain wallet, the funding source, or any other officer's account. The Hub credit recipient is the network-specific genesis Reserve contract identity resolved through the same canonical contract registry used for native settlement. This credits the Reserve’s Hub account; it does not transfer native currency or establish an outgoing credit-redemption mechanism.
 
-## Default operating behavior and organizational choice
+The Organization Service's `PinkySweep` attempts settlement at startup and every 300 seconds while the private Worker service is active. It reconciles available credits, batches up to 1,000 whole persisted obligations within that balance, prioritizes a pending batch, and signs a stable sweep ID, amount, scope, source and recipient with the bound organization wallet. The Hub atomically debits the organization, credits the configured Reserve account, records paired ledger entries and stores the authoritative receipt. The SLH confirms only on a matching receipt. Missing or ambiguous responses leave the batch pending for the same signed intent; configuration changes must not redirect a pending payment.
 
-**Intended product default after authorized setup:** Keep the Pinky Promise **enabled at 10%** and make an administrator-approved portion of otherwise idle Worker capacity eligible for marketplace work. This provides a normal way for the organization to acquire the credits needed for secure model access. The scheduler should be capable of adapting the public idle allocation to the organization's verified earnings, outstanding obligations, and resource constraints rather than assuming all machines or all idle time can be sold.
+**Reserve identity:** SLH and Stable Hub resolve `xlag-bridge-reserve` from the existing network contract registry using the verified network binding or trusted Hub topology. Public Testnet and Mainnet ignore the former `MAIN_COMPUTER_RESERVE_WALLET_ADDRESS` setting. No second address, wallet, private key or Captain-recipient relationship is required. A missing or invalid contract entry blocks payment without erasing debt. A previously prepared pending batch whose recipient differs from the canonical identity remains pending for reconciliation; it is never redirected. The old environment input remains only for explicitly local Dev/smoke laboratory fixtures. The live acceptance harness verifies deployed contract code and chain identity, then probes every accepted Hub and ingress with a signed nonpayable intent before funding. Existing deployed Hubs and SLH processes must run the updated code.
 
-**The organization may explicitly remove/disable the Pinky Promise through an authorized administrative policy decision.** This is a deliberate choice, not an automatic consequence of insufficient wallet funds. Disabling it affects *future eligible local services* from the effective policy revision onward; it cannot erase obligations already committed. The administrator must see the consequences, including loss of the normal Reserve-contribution arrangement, before approving the change. Whether other Main Computer service entitlements then change is a separate service-policy decision, **not specified or enforced here**.
+The payer uses the existing protected organization signer (`resolve_organization_signer`); `SLH_PINKY_SWEEP_SIGNER_FILE` is a compatibility/legacy import input, not a mandatory manually supplied file for automatic protected provisioning. A marketplace MSK is not a payment signature. Keep keys protected; neither the Worker nor SEH receives them. The recipient does not sign an incoming payment. The Captain may separately fund a disposable acceptance organization through existing authorized funding machinery; this does not determine the payment's recipient.
 
-The economic default creates a strong reason to contribute idle compute; it is not an assertion that physically idle machines must work, that every organization will earn enough, or that buying/transferring credits from another authorized source is impossible. Worker opt-in/eligibility, device security, administrator consent, actual capability, job reservations, private holdout, and marketplace authorization remain controlling constraints. Do not expose Worker capacity or a wallet secret simply because this is the intended default.
+**Known implementation constraint:** the current Hub transfer handler accepts positive sweep totals divisible by 0.1 credit, whereas V2 assessment uses credit-wei rounding. Other totals can be refused; retain them as outstanding rather than round, forgive or misreport them. General arbitrary-price settlement is not established by the bounded 0.5-credit acceptance fixture. This is an implementation discrepancy, not authorization to change the economic assessment in a test.
 
-**Current implementation distinction:** The existing Organization Service marketplace controller is **disabled by default** until the administrator configures participation and installs proper Hub authorization. Existing scheduler defaults (`private_first`, `max_public_percent=75`, `min_private_idle_percent=25`) are capacity limits, **not** a Pinky Promise balance-target mechanism and not a guarantee of marketplace sale. The earning-by-default policy described above is a *target for configured organizations*, not a statement that the current service already automatically opts organizations into public trading. See [scheduler policy](slh-scheduler-policy-phase2d.md) and [integrated lab](slh-seh-integrated-hub-lab.md).
+## Acceptance and invariants
 
-## End-to-end transaction flow
+For release P0-12, prove the documented operation, not a particular governance arrangement:
 
-```text
-Enrolled organizational Workers -- idle capacity / scheduler --> Stable Hub paid market
-                         |                                       |
-                         |                           finalized Worker earnings
-                         |                                       v
-                         |                         SLH organization wallet
-                         |                                       |
-Authenticated local Requester -> SLH -> eligible private Worker     |
-                         |              |                         |
-                         |      secure model result               |
-                         v              v                         |
-                  fixed 1-credit reference                         |
-                         |                                        |
-              Pinky Promise = 0.1 credit                           |
-                         |                                        |
-                  durable obligation                               |
-                         |                              periodic SLH sweep
-                         +-------------------------------+--------+
-                                                         |
-                             one signed, idempotent aggregate transfer
-                                                         |
-                                                         v
-                                Reserve-controlled credit account (Hub ledger)
-```
+1. Verify the current policy and qualifying fulfillment, exact assessment, exclusion of nonqualifying events and replay without duplicate obligation. Preserve privacy, prior obligations on disable and fail-closed behavior on missing authority.
+2. If Reserve settlement is enabled for release, use an explicitly authorized funded Testnet organization, verify a qualifying obligation and submit the existing signed aggregate sweep to the deployed Hub's verified Reserve account.
+3. Verify the Hub's confirmed atomic receipt (network, organization, Reserve destination, amount, sweep ID), corresponding payer debit and durable local confirmation/cleared obligation. Replay the exact signed intent and confirm identical receipt and unchanged payer balance, with no second local sweep. Isolated backend tests must verify both ledger entries, the actual recipient balance increment and no duplicate credit. An independent live recipient portfolio is optional corroboration, not required and not a reason to obtain Reserve signing credentials. Distinguish receipt-based live proof from independently observed recipient balance.
+4. Exercise insufficient funds, failures, uncertainty, restart/retry and privacy in the appropriate existing regression scope. Do not certify synthetic local credits as live Testnet funds, nor test-only prices as economic policy. Keep Mainnet separately authorized and preserve unresolved journals before any repeat expenditure.
 
-The **SEH** is a remote transport relay when needed. It is not a pricing authority, marketplace wallet custodian, issuer of organizational obligations, or recipient of the Pinky Promise. Private prompts, model weights, and responses remain within the authorized private execution path.
+Current live acceptance command: `python -m tools.slh_seh_lab.live_economy --lane reserve-sweep --authorize-testnet-reserve-sweep`. A nonpayable runtime preflight must precede funding; a real deployment refusal remains a blocker. No Captain-recipient equality, independent Reserve-wallet authorization, new wallet creation, governance vote, or on-chain payout is a Pinky Promise acceptance criterion.
 
-## Pricing, commitment, and settlement contract
-
-1. **Authorize private access.** Authenticate the requester and permitted model/capability, reserve the actual local Worker, and bind a unique request ID. The request must be identified as *locally fulfilled secure model access*, not simply any local network packet or a ticket that was issued but never used.
-2. **Apply the fixed reference schedule.** Use the versioned `fixed_per_request_v1` policy: one standard market-reference request is 1 credit (reference 1,000 output tokens), and each qualifying local completed request is assessed 0.1 credit. Record the policy version and price constants with the request; **no live market quote, model-by-model price matching, or token metering is needed for v1**. If the pricing policy is unavailable or unrecognized, fail closed rather than invent a price.
-3. **Commit on verified fulfillment.** Once the service reaches its defined successful/chargeable terminal state, commit exactly one assessment with the versioned fixed-price policy snapshot. Authentication or route issuance alone does not generate a completed-use payment. Failed, refused, timed-out, or cancelled requests require an explicit no-charge/uncertain-outcome rule; never equate an unknown outcome with successful fulfillment.
-4. **Compute the obligation.** `pinky_promise_due = 0.1 credit × qualifying_completed_request_count`; one unique completed local request contributes exactly `0.1 credit`. Use deterministic fixed-point or integer minor-unit arithmetic, not a floating-point accumulation or a dynamic quote. This is an organizational liability, *not* a debit from the requester's account unless separately agreed.
-5. **Accumulate locally.** Every successful eligible request commits exactly 0.1 credit to the P3 obligation journal. No payment is initiated for that request. The balance of unpaid obligations accumulates until a periodic sweep.
-6. **Sweep periodically.** The Organization Service checks every 300 seconds (and on service start). With an authorized wallet signer and a configured Main Computer Reserve destination, it selects whole unpaid 0.1-credit obligations up to its freshly reconciled spendable Hub balance and submits **one aggregate transfer**. If short of funds, the remainder stays due. There are no per-request payments, notices, or marketplace price inquiries.
-7. **Update the existing Hub credit bridge/accounting.** A wallet-signed aggregate instruction to the Stable Hub debits the organization account and credits the configured Reserve account atomically in the authoritative Hub ledger, using a stable sweep ID. The Hub returns its recorded receipt; only then does the SLH mark the batch confirmed. A missing response leaves a pending batch for retry with the **same** sweep ID. This internal credit transfer is not a blockchain withdrawal or proof that an external XLag Reserve smart contract received funds. The internal Reserve-controlled account must be configured and its ownership validated by the operator. No credit burn or extra settlement contract is implied.
-
-**Illustrative accounting (P4 rule, not production payment attestation):** The organization has **500 settled credits** earned selling idle compute. It fulfills **20 separate qualifying local secure-model requests** without buying them on the public marketplace. At **0.1 credit each**, the SLH commits **2 credits total** in Pinky Promise obligations and, after authorized periodic sweep, transfers **2 credits** to the configured Reserve account, leaving **498 credits** before other activity. A **single** qualifying request would instead contribute **0.1 credit**, not 2 credits. These contributions are not withheld from public earnings and do not debit the local requesters.
-
-## Trust, accounting, and failure invariants
-
-- **Separate identities:** requester, physical Worker, organization, marketplace account/wallet address, and Reserve are distinct parties. Workers never receive the organization's marketplace private key or signing authority for the Reserve payment.
-- **Two ledgers / one reconciliation:** marketplace earnings and public charge settlements are authoritative at the Stable Hub/underlying credit system; local fulfilled-use obligations are authoritative in the SLH's durable private-use journal until confirmed and reconciled through the authorized bridge. Journal entries cannot mint external credits.
-- **No private-data disclosure:** accounting evidence may include request/obligation IDs, successful-fulfillment status, pricing policy version, fixed reference price and 0.1-credit assessment, but not the confidential prompt, response, hidden Worker data or private model artifacts. No token-content inspection or external price query is necessary. External Hub sees only the public paid-work and necessary aggregate settlement/payment records.
-- **No phantom work or fees:** unpublished private usage cannot be cryptographically proven by the public Hub. The organization explicitly undertakes to report eligible successful use honestly; this honesty commitment is why the name **Pinky Promise** matters.
-- **Exactly once at each boundary:** one fulfilled request creates at most one obligation. Many obligations map to one sweep. One sweep ID creates at most one Hub-ledger debit and corresponding Reserve credit. The SLH retries a pending batch without changing its ID or amount; errors never mark local obligations paid.
-- **Insufficient funds and outages:** hold the obligation as pending with age and amount; do not spend the same available credit twice, debit a Worker wallet, fabricate a transfer, or silently claim the Promise was fulfilled. Service admission restrictions or debt grace-period policy require separate explicit specification.
-- **Local priority:** already-authorized public jobs are not interrupted to service local work; public capacity is limited to scheduler-eligible idle resources with the configured private reserve and resource protection.
-
-## Laboratory acceptance still required
-
-The existing paid-work lab demonstrates synthetic-funded Hub credit settlement. P2 and P3 implement private computation and fixed assessment; **P4 implements periodic aggregate transfers into the configured Reserve-controlled Hub account**, with focused tests. Full real-service economic acceptance is still required before the fail-closed [laboratory-exit](slh-seh-laboratory-exit.md) gate can be cleared. There is no dynamic market quote or per-request Reserve transfer in v1.
-
-Require at minimum: one successful qualifying local request with exactly **0.1-credit** obligation and one Reserve receipt; ten distinct successful requests with exactly **1.0 credit** total obligation; token counts above and below 1,000 **without repricing the same request**; public earnings funding a previously insufficient wallet; a request failure with no fee; retry/replay of the same local request with no duplicate charge; crash before/after assessment and transfer submission; Hub downtime and eventual confirmation; an attempted transfer with inadequate spendable balance; administrator removal of the Promise with prior commitments preserved; unknown or missing pricing-policy revision fails closed; and a privacy check that no local content crosses SEH or public Hub. Some have focused P2–P4 tests; the complete multi-Hub Windows economic acceptance remains **NOT ACCEPTED** until it is executed and evidenced.
-
-## Related specifications
-
-- [SLH Administrator and Operator Manual](secure-local-hub-administrator-manual.md)
-- [SLH scheduler and private holdout](slh-scheduler-policy-phase2d.md)
-- [Managed Worker/Requester specification](secure-worker-managed-mode-spec.md)
-- [SLH–SEH integrated paid-work lab](slh-seh-integrated-hub-lab.md)
-- [Compute Credit settlement architecture](hub-compute-credit-settlement-phase0.md)
-
-## P4 implementation: periodic aggregate Pinky Promise sweep
-
-**Implementation state (October 31, 2026):** The Organization Service now runs a five-minute batch sweeper when its private Worker service is active. P3 assessment does not contact the Hub. The sweeper reads settled spendable balance from P1's authenticated Hub wallet binding and collects up to 1,000 whole unpaid obligations per sweep, never more than the available balance. The Hub performs a wallet-signed atomic transfer from the organization wallet account to the **configured Reserve wallet account** in its existing credit ledger. Both balances and an idempotent receipt are recorded there; the SLH stores the receipt and paid-item mapping locally. No Worker, Requester or other organization receives an announcement.
-
-**Explicit operator configuration, required before the first transfer:**
-
-- `MAIN_COMPUTER_RESERVE_WALLET_ADDRESS`: the real, administrator-confirmed Reserve-controlled wallet address. Set the same address in the Stable Hub process and the SLH Organization Service environment. The implementation does not invent a Reserve wallet or choose an arbitrary destination.
-- `SLH_PINKY_SWEEP_SIGNER_FILE`: on the SLH machine only, the path to the protected hexadecimal private key for **the exact organization wallet already bound in P1**. The Worker/MSK authorization is not a spending key and is not reused for transfers. Keep this file out of the repository, logs, Workers and SEH; lock its permissions to the Organization Service account. A signer must be explicitly provisioned by an authorized administrator; the SLH never generates a substitute key.
-
-When either parameter, valid wallet authorization, correct signer, or a reachable Hub is missing, no transfer is made. The debt remains outstanding. After initial configuration the sweeper runs unattended. Administrator-only `GET /v1/accounting/sweeps` reads its local status; `POST /v1/accounting/sweep` requests a sweep immediately for diagnostics, without changing the normal cadence. Both use the organization's existing device-session authorization. These are local accounting controls, not notifications to Requesters.
-
-**Accounting boundaries:** `CONFIRMED` means the specified Reserve-controlled wallet has received credits on the authoritative Stable Hub ledger, not that an on-chain XLag contract has received them. A policy requirement for actual chain settlement would be a separate explicit capability and must not be inferred from this receipt. The existing Hub's atomic backend protects the shared balances; the stable sweep ID protects retries and crashes. The private SQLite sweep journal does not become a competing source of spendable credit. Pending batches take priority over preparing new ones. The P0 laboratory-exit blocker remains in place pending integrated Windows/failure/three-Hub acceptance.
+Related: [release acceptance](release-acceptance-0.1.0.md), [release patch plan](release-acceptance-0.1.0-patch-plan.md), [historical shared-Hub integration](slh-pinky-shared-hub-integration.md), [SLH laboratory exit](slh-seh-laboratory-exit.md).

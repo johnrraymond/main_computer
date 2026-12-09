@@ -119,6 +119,11 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
     for node in nodes:
         if "visibleWhen" in node:
             check_condition(node["visibleWhen"])
+        if "enabledWhen" in node:
+            if node["nodeKind"] not in {"control", "form"}:
+                raise ValueError("Enablement condition requires an operation")
+            if node["nodeKind"] == "form":
+                check_condition(node["enabledWhen"])
     if not nodes or len({n["id"] for n in nodes}) != len(nodes):
         raise ValueError("P1 requires uniquely identified executable nodes")
     if policy == POLICY and any(i.get("risk") not in {"local-state", "external-read"} or
@@ -157,6 +162,14 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
                 policy != P3_POLICY or
                 intents.get(_ref(forms[0].get("intent")), {}).get("risk") != "consequential"):
                 raise ValueError("Task requires one consequential form and one selected reference")
+            for member in members:
+                task_owners[member["id"]] = authored
+        elif role == "operational":
+            members = [by_node[m["ref"]] for m in authored["members"]]
+            if (policy != P3_POLICY or not any(n["nodeKind"] in {"control", "form"} for n in members) or
+                    not any(n["nodeKind"] in {"state-value", "collection"} for n in members) or
+                    any(n["nodeKind"] not in {"control", "form", "state-value", "collection"} for n in members)):
+                raise ValueError("Operational region requires declared operations and observations")
             for member in members:
                 task_owners[member["id"]] = authored
         elif role == "inspector":
@@ -306,8 +319,26 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
             # Like navigation disclosures, task and command groups preserve
             # authored semantic ownership. Separate tasks must not merge into
             # one giant card merely because their nodes share a node kind.
-            for authored in declared_intent.get("regions", []):
-                if authored.get("role") != ("inspector" if recipe == "inspection" else recipe):
+            declared_regions = declared_intent.get("regions", [])
+            if recipe == "task":
+                # Operational dependencies are semantic relationships, never app IDs.
+                operational = {r["id"]: r for r in declared_regions if r.get("role") == "operational"}
+                after = {rid: set() for rid in operational}
+                for relation in declared_intent.get("relations", []):
+                    source, target = _ref(relation["from"]), _ref(relation["to"])
+                    if relation["kind"] == "informs" and source in operational and target in operational:
+                        after[target].add(source)
+                ordered, emitted = [], set()
+                while len(emitted) < len(operational):
+                    ready = [rid for rid in operational if rid not in emitted and after[rid] <= emitted]
+                    if not ready:
+                        raise ValueError("Cyclic operational region dependencies")
+                    # A prerequisite provider precedes independent peers where possible.
+                    chosen = min(ready, key=lambda rid: (not any(rid in deps for deps in after.values()), rid))
+                    ordered.append(operational[chosen]); emitted.add(chosen)
+                declared_regions = ordered + [r for r in declared_regions if r.get("role") != "operational"]
+            for authored in declared_regions:
+                if authored.get("role") not in ({"task", "operational"} if recipe == "task" else {"inspector" if recipe == "inspection" else recipe}):
                     continue
                 member_ids = [m["ref"] for m in authored["members"] if m["ref"] in groups[recipe]]
                 if not member_ids:

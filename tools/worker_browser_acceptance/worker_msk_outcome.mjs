@@ -6,7 +6,7 @@ const MSK_EVENTS = new Set([
   'revoke.start', 'revoke.signature.created', 'revoke.local.response', 'revoke.hub.verified', 'revoke.failed',
 ])
 
-// The viewport embeds wallet.js once at Python module import. Applying a
+// The viewport embeds mcel-wallet-msk-signing.js once at Python module import. Applying a
 // source patch without restarting that server leaves its old signer running.
 // Probe the SERVED, executable builder before any wallet approval or signature.
 export async function assertServedWorkerMskContract(page) {
@@ -35,8 +35,8 @@ export async function assertServedWorkerMskContract(page) {
     return true
   }
   throw new Error('Served Worker wallet signer lacks the native MCEL ethers loader, signed user_slug, or valid chain schema. ' +
-    'The viewport embeds wallet.js at server startup: restart the local Main Computer viewport server ' +
-    'after applying the wallet.js patch, then rerun acceptance. No MSK signature was requested.')
+    'The viewport embeds mcel-wallet-msk-signing.js at server startup: restart the local Main Computer viewport server ' +
+    'after applying the mcel-wallet-msk-signing.js patch, then rerun acceptance. No MSK signature was requested.')
 }
 
 export function workerMskEvent(text) {

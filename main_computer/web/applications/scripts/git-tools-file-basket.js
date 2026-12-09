@@ -208,7 +208,7 @@
         sourceConcern: "concern.file-basket",
         sourceFile: SOURCE_FILE,
         ownershipStatus: "extracted-git-tools-boundary",
-        ownershipNote: "Git Tools file-basket model/view glue is extracted into git-tools-file-basket.js; task-manager.js keeps only compatibility wrappers while callers are strangled."
+        ownershipNote: "Git Tools file-basket model/view glue is extracted into git-tools-file-basket.js; the retired Task Manager controller is absent."
       });
     } catch (error) {
       console.warn("Could not build MCEL file basket model.", error);

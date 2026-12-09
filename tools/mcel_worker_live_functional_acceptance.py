@@ -33,6 +33,7 @@ from urllib.request import Request, urlopen
 
 from tools import worker_browser_acceptance as legacy
 from tools.worker_live_failure_bundle import build_failure_bundle
+from tools.fa12_supervisor import Attempt, supervised
 
 ROOT = Path(__file__).resolve().parents[1]
 from tools.mcel_functional_auth import ORIGIN, secure_target, authenticated_request
@@ -43,6 +44,41 @@ DEFAULT_REPORT = Path('runtime/reports/mcel-worker-live-functional/report.json')
 GATES = ('wallet-msk', 'offer-registration', 'work-cycle', 'requester-enforcement')
 SCHEMA = 'mcel.worker.live-functional.v1'
 MAX_CREDIT_CEILING = 2
+# The campaign exercises the existing real browser work-cycle once. These
+# isolated witnesses complement the live withdrawal and authorization probes;
+# they cannot stand in for the actual browser/Hub work or its cleanup.
+CAMPAIGN_TESTS = (
+    'tests/test_worker_multisession_selected_chain.py::test_rejects_wrong_network_without_signing_or_switching',
+    'tests/test_worker_multisession_selected_chain.py::test_network_change_during_signature_discards_authorization',
+    'tests/test_worker_offer_authenticated_p54h.py::test_wrong_posted_network_is_rejected_before_authentication',
+    'tests/test_worker_offer_authenticated_p54h.py::test_explicit_wrong_msk_id_does_not_fallback_to_another_cached_key',
+    'tests/test_worker_offer_authenticated_p54h.py::test_wrong_chain_private_msk_does_not_authorize_offer',
+    'tests/test_stable_hub_worker_live_session.py::test_graceful_worker_close_ack_waits_for_durable_cleanup',
+    'tests/test_stable_hub_worker_market.py::test_market_directory_excludes_closed_over_budget_missing_capability_and_full_workers',
+)
+CAMPAIGN_MARKS = ('freshMskIssued', 'testnetMskValidated', 'wrongChainMskRefused',
+                  'hubMskRevoked', 'revokedMskRefused', 'workerWithdrawn',
+                  'workOverrideCleared', 'sellerPolicyRestored', 'destinationRestored',
+                  'withdrawalSustained')
+
+
+def valid_campaign_tests(row):
+    from tools.fa04_seh_acceptance import tests_valid
+    return tests_valid(row, CAMPAIGN_TESTS, {t.split('::')[1] for t in CAMPAIGN_TESTS})
+
+
+def verify_marketplace_campaign(row, *, historical=False):
+    if not verify_evidence(row, 'work-cycle', require_canonical=True, historical=historical)[0]:
+        return False
+    if (row.get('marketplaceCampaign') != 'FA05-v1' or row.get('campaignCleanup') != 'VERIFIED'
+            or row.get('campaignSpendAttempted') is not True
+            or row.get('campaignPaidSubmissionAttempted') is not True
+            or not isinstance(row.get('captainFundingPreflight'), dict)
+            or row['captainFundingPreflight'].get('verified') is not True
+            or not valid_campaign_tests(row.get('campaignGuardTests'))):
+        return False
+    marks = row.get('proofs', {})
+    return all(marks.get(k) is True for k in (*CAMPAIGN_MARKS, 'walletConnected'))
 
 
 def valid_native_url(value: str) -> str:
@@ -57,6 +93,9 @@ def fingerprint() -> str:
                 'tools/mcel_functional_auth.py',
                 'tools/worker_browser_acceptance/secure_functional_auth.mjs',
                 'main_computer/mcel_worker_application.py',
+                'main_computer/mcel_wallet_application.py',
+                'mcel_apps/wallet/application.js',
+                'main_computer/web/applications/scripts/mcel-semantic-wallet-ports.js',
                 'tools/mcel_worker_live_functional_acceptance.py',
                 'tools/worker_browser_acceptance/mcel_live_acceptance.mjs',
                 'tools/worker_browser_acceptance/canonical_worker_surface.mjs',
@@ -66,13 +105,21 @@ def fingerprint() -> str:
                 'tools/worker_browser_acceptance/mcel_live_msk_inspection.mjs',
                 'tools/worker_browser_acceptance/metamask_sidepanel_cdp.mjs',
                 'tools/worker_browser_acceptance/create_wallet.mjs',
+                'tools/worker_browser_acceptance/metamask_onboarding.mjs',
+                'tools/worker_browser_acceptance/metamask_cached_unlock.mjs',
+                'tools/worker_browser_acceptance/fa12_observer.mjs',
+                'tools/worker_browser_acceptance/fa12_funding.mjs',
+                'tools/worker_browser_acceptance/fa12_funding_worker.mjs',
+                'tools/fa12_supervisor.py',
+                'tools/fa12_harness_preflight.py',
+                'tools/worker_browser_acceptance/fa12_fixture.mjs',
                 'tools/worker_browser_acceptance/native_acceptance.mjs',
                 'tools/worker_browser_acceptance/worker_work_cycle.mjs',
                 'tools/worker_captain_funding_preflight.py',
                 'tools/worker_captain_reserve_siphon.py',
                 'tools/worker_browser_acceptance/worker_wallet_approvals.mjs',
-                'main_computer/web/applications/scripts/wallet.js',
-                'main_computer/web/applications/scripts/worker.js',
+                'main_computer/web/applications/scripts/mcel-wallet-msk-signing.js',
+                'main_computer/web/applications/scripts/mcel-marketplace-worker.js',
                 'main_computer/web/applications/scripts/mcel-semantic-worker-ports.js',
                 'main_computer/requester_spend_guard.py',
                 'main_computer/mcel_worker_enrollment.py',
@@ -81,7 +128,9 @@ def fingerprint() -> str:
                 'main_computer/viewport_routes_energy.py',
                 'main_computer/viewport_route_dispatch.py',
                 'main_computer/web/applications/scripts/chat-console.js',
-                'mcel_apps/worker/application.js' ):
+                'mcel_apps/worker/application.js',
+                'tools/fa04_seh_acceptance.py',
+                *(t.split('::')[0] for t in CAMPAIGN_TESTS)):
         digest.update(rel.encode() + b'\0')
         item = ROOT / rel
         digest.update(hashlib.sha256(item.read_bytes()).digest() if item.exists() else b'MISSING')
@@ -115,7 +164,7 @@ def safe_stage(row: dict | None) -> str:
     return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}', value) else 'NOT_AVAILABLE'
 
 
-def verify_evidence(row: dict, gate: str, *, require_canonical: bool = False) -> tuple[bool, str]:
+def verify_evidence(row: dict, gate: str, *, require_canonical: bool = False, historical: bool = False) -> tuple[bool, str]:
     if not isinstance(row, dict) or row.get('schema') != 'mcel.worker.native-live-evidence.v1':
         return False, 'wrong-evidence-schema'
     if row.get('gate') != gate or row.get('surface') != 'native-mcel' or row.get('network') != 'testnet':
@@ -129,7 +178,7 @@ def verify_evidence(row: dict, gate: str, *, require_canonical: bool = False) ->
     try:
         when = datetime.fromisoformat(str(row['verifiedAt']).replace('Z', '+00:00'))
         age = datetime.now(timezone.utc) - when
-        if when.tzinfo is None or not timedelta(seconds=-120) <= age <= timedelta(minutes=60):
+        if when.tzinfo is None or age < timedelta(seconds=-120) or (not historical and age > timedelta(minutes=60)):
             return False, 'stale-or-future-live-evidence'
     except (KeyError, TypeError, ValueError):
         return False, 'missing-live-verification-time'
@@ -163,7 +212,35 @@ def verify_evidence(row: dict, gate: str, *, require_canonical: bool = False) ->
     return True, 'verified'
 
 
-def provision_fresh_live_wallet(*, node: str, node_dir: Path, extension_dir: Path) -> tuple[Path, Path, Path]:
+def wallet_preparation_category(output: str) -> str:
+    # Fixed classifications only; Node errors may contain sensitive form data.
+    for marker, category in (
+        ('Real MetaMask extension service worker did not start', 'extension-worker-unavailable'),
+        ('MetaMask onboarding incomplete', 'onboarding-incomplete'),
+        ('MetaMask SRP import refused', 'recovery-phrase-import-refused'),
+        ('MetaMask import refused', 'wallet-import-refused'),
+        ('MetaMask wallet-home verification refused', 'wallet-identity-unverified'),
+        ('MetaMask terms dialog refused', 'terms-dialog-refused'),
+        ('MetaMask Windows Hello deferral refused', 'windows-hello-deferral-refused'),
+        ('MetaMask data-sharing opt-out refused', 'data-sharing-opt-out-refused'),
+        ('MetaMask page selection refused', 'extension-page-selection-refused'),
+        ('MetaMask onboarding refused', 'onboarding-refused'),
+        ('Test wallet is invalid', 'wallet-file-invalid'),
+        ('Executable doesn\'t exist', 'browser-executable-missing'),
+        ('Target page, context or browser has been closed', 'browser-closed'),
+        ('TimeoutError', 'browser-timeout'),
+        ('Timeout ', 'browser-timeout'),
+    ):
+        if marker in output:
+            return category
+    return classify_node_startup_failure(output)
+
+
+class WalletPreparationFailed(ValueError):
+    """Contains only a fixed, non-secret stage and failure classification."""
+
+
+def provision_fresh_live_wallet(*, node: str, node_dir: Path, extension_dir: Path, observation_dir: Path | None = None) -> tuple[Path, Path, Path]:
     """Onboard a new test-only account without overwriting any existing wallet.
 
     Preserve the isolated state if signing or remote revocation later fails:
@@ -175,7 +252,9 @@ def provision_fresh_live_wallet(*, node: str, node_dir: Path, extension_dir: Pat
         raise ValueError('Refusing symlinked isolated live wallet directory')
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder = Path(tempfile.mkdtemp(prefix='wallet-msk-', dir=root))
-    wallet_file = folder / 'wallet.json'
+    # The authoritative Node factory accepts only a wallet.json destination.
+    # Isolation is supplied by the unique parent, not a different basename.
+    wallet_file = folder / legacy.WALLET_FILE.name
     profile_dir = folder / 'chromium-profile'
     marker_file = folder / 'profile-wallet-address.txt'
     base_env = {**os.environ,
@@ -189,11 +268,24 @@ def provision_fresh_live_wallet(*, node: str, node_dir: Path, extension_dir: Pat
     # Do not leak seed material in console output or crash diagnostics.
     for command, limit, stage in (([node, str(node_dir / 'create_wallet.mjs')], 45, 'generation'),
                                   ([node, str(node_dir / 'native_acceptance.mjs')], 300, 'onboarding')):
-        outcome = subprocess.run(command, cwd=node_dir, env=base_env,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                 check=False, timeout=limit)
+        if observation_dir is not None:
+            code, category, _ = supervised(command, cwd=node_dir, env=base_env,
+                folder=observation_dir, phase=stage, timeout=limit,
+                required=('metamask',) if stage=='onboarding' else (),
+                heartbeat=stage=='onboarding', classify=wallet_preparation_category)
+            if code != 0:
+                raise WalletPreparationFailed('fresh-disposable-wallet-' + stage + '-failed-' + category)
+            continue
+        try:
+            outcome = subprocess.run(command, cwd=node_dir, env=base_env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     check=False, timeout=limit)
+        except subprocess.TimeoutExpired:
+            raise WalletPreparationFailed('fresh-disposable-wallet-' + stage + '-failed-process-timeout') from None
         if outcome.returncode:
-            raise ValueError('fresh-disposable-wallet-' + stage + '-failed')
+            raw = b'\n'.join(x for x in (outcome.stdout, outcome.stderr) if isinstance(x, bytes))
+            category = wallet_preparation_category(raw.decode('utf-8', errors='replace'))
+            raise WalletPreparationFailed('fresh-disposable-wallet-' + stage + '-failed-' + category)
     try:
         public = json.loads(wallet_file.read_text(encoding='utf-8'))['address']
         marker = marker_file.read_text(encoding='utf-8').strip()
@@ -282,10 +374,11 @@ def safe_node_missing_module(stderr: str) -> str:
     return name if re.fullmatch(r'[A-Za-z0-9_.-]{1,100}\.(?:mjs|js|json)', name) else 'unidentified'
 
 
-def invoke_node(gate: str, report_path: Path, timeout: int, url: str,
+def _invoke_node(gate: str, report_path: Path, timeout: int, url: str,
                 *, authorize_signing: bool, authorize_offer: bool,
                 authorize_spend: bool, authorize_settings: bool,
-                fresh_disposable_wallet: bool = False) -> tuple[int | None, str]:
+                fresh_disposable_wallet: bool = False,
+                marketplace_campaign: bool = False, attempt: Attempt) -> tuple[int | None, str]:
     executable = legacy.shutil.which('node')
     if not executable:
         return None, 'Node.js missing'
@@ -332,8 +425,14 @@ def invoke_node(gate: str, report_path: Path, timeout: int, url: str,
             if gate not in ('wallet-msk', 'offer-registration', 'work-cycle'):
                 return None, 'fresh-wallet-unsupported-gate'
             try:
-                wallet_file, profile_dir, marker_file = provision_fresh_live_wallet(
-                    node=executable, node_dir=node_dir, extension_dir=extension_dir)
+                from tools.fa12_harness_preflight import take_prepared_wallet
+                prepared=take_prepared_wallet(ROOT,attempt)
+                if prepared is None:
+                    prepared=provision_fresh_live_wallet(node=executable,node_dir=node_dir,
+                        extension_dir=extension_dir,observation_dir=attempt.folder)
+                wallet_file, profile_dir, marker_file=prepared
+            except WalletPreparationFailed as exc:
+                return None, str(exc)
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 reason = str(exc)
                 if reason not in ('fresh-disposable-wallet-generation-failed',
@@ -354,7 +453,20 @@ def invoke_node(gate: str, report_path: Path, timeout: int, url: str,
                 return None, 'Cached browser profile and disposable wallet do not match'
     else:
         extension_dir = ''
+    # Only public profile markers are used to distinguish an older disposable
+    # acceptance wallet from a user's real wallet. Never log addresses or keys.
+    disposable = []
+    if marketplace_campaign:
+        for marker in (legacy.PROFILE_MARKER, *(legacy.WALLET_STATE / 'isolated-live-msk').glob('*/profile-wallet-address.txt')):
+            try:
+                address = marker.read_text(encoding='utf-8').strip().lower()
+                if re.fullmatch(r'0x[0-9a-f]{40}', address):
+                    disposable.append(address)
+            except OSError:
+                pass
     env = {**os.environ,
+           'MC_WORKER_LIVE_CAMPAIGN': 'yes' if marketplace_campaign else 'no',
+           'MC_WORKER_TEST_DISPOSABLE_ADDRESSES': json.dumps(disposable),
            'MC_WORKER_TEST_URL': url, 'MC_WORKER_TEST_WALLET_FILE': str(wallet_file),
            'MC_WORKER_TEST_PROFILE_DIR': str(profile_dir) if gate != 'requester-enforcement' else '',
            'MC_WORKER_TEST_PROFILE_MARKER': str(marker_file),
@@ -370,51 +482,60 @@ def invoke_node(gate: str, report_path: Path, timeout: int, url: str,
            # target, never a claim about the current machine's idle state.
            # Set only when the caller explicitly authorized settings changes.
            'MC_WORKER_TEST_SELLER_ORIGINAL_MODE': 'totally_idle' if
-               authorize_settings and gate in ('offer-registration','work-cycle') else '',
+               authorize_settings and not marketplace_campaign and gate in ('offer-registration','work-cycle') else '',
            'MC_WORKER_TEST_PYTHON': sys.executable,
            'MC_WORKER_TEST_ROOT': str(ROOT),
            'PYTHONDONTWRITEBYTECODE': '1'}
     script = node_dir / 'mcel_live_acceptance.mjs'
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
-    # Node can fail during ES-module loading before its evidence writer exists.
-    # Keep stderr in an anonymous temporary file, never on-screen or persisted;
-    # the ONLY output from it is a bounded, allowlisted failure class.
-    with tempfile.TemporaryFile(mode='w+b') as node_stderr:
+    # The attempt intent is durable before starting any live application session.
+    # A failed Node process is not permission to run another paid transaction.
+    attempt.arm()
+    code, reason, summary = supervised([executable, str(script)], cwd=node_dir, env=env,
+        folder=attempt.folder, phase='live', timeout=timeout,
+        required=('worker','wallet','metamask') if gate!='requester-enforcement' else ('worker','wallet'),
+        classify=classify_node_startup_failure)
+    if code == 0:
         try:
-            child = subprocess.Popen([executable, str(script)], cwd=node_dir, env=env,
-                                     stdout=subprocess.DEVNULL, stderr=node_stderr,
-                                     creationflags=flags, start_new_session=os.name != 'nt')
-        except OSError:
-            return None, 'browser-launch-failed'
+            evidence=json.loads(report_path.read_text(encoding='utf-8'))
+            if not verify_evidence(evidence,gate,require_canonical=True)[0]:
+                return None,'live-postconditions-unverified'
+            if marketplace_campaign and (evidence.get('campaignCleanup')!='VERIFIED' or
+                not all(evidence.get('proofs',{}).get(k) is True for k in CAMPAIGN_MARKS)):
+                return None,'live-campaign-cleanup-unverified'
+        except (OSError,ValueError,TypeError):return None,'live-evidence-unreadable'
+    return code,reason
+
+
+def invoke_node(gate: str, report_path: Path, timeout: int, url: str, *, _attempt=None, **kwargs):
+    # Isolated preflight attests the exact observer/supervisor/browser harness.
+    from tools.fa12_harness_preflight import preflight_valid
+    # Check local imports first, retaining established diagnostic behavior.
+    node_dir=ROOT/'tools/worker_browser_acceptance'
+    if missing_node_local_import(node_dir) is not None:
+        name, importer=missing_node_local_import(node_dir)
+        print('WORKER_LIVE_NODE_IMPORT_PREFLIGHT status=missing module='+name+' imported-by='+importer,flush=True)
+        return None,'node-local-module-missing'
+    if not preflight_valid(ROOT):
+        return None,'FA12-observer-preflight-required'
+    base=ROOT/'runtime/reports/mcel-worker-live-functional/fa12'
+    try:attempt=_attempt if _attempt is not None else Attempt(base,gate)
+    except FileExistsError:
+        print('FA12 REFUSED unresolved attempt; inspect '+str(base/'active'/'attempt.json'),flush=True)
+        return None,'FA12-unresolved-attempt'
+    code=None;reason='supervisor-interrupted'
+    try:
+        code,reason=_invoke_node(gate,report_path,timeout,url,attempt=attempt,**kwargs)
+        return code,reason
+    finally:
+        # Read-only onboarding failure may be repeated. Any live failure after
+        # arm remains locked, even if a child died before writing its evidence.
+        # No implicit unlock on a PID check, missing report, or timeout.
+        if _attempt is None:attempt.finish(safe=not attempt.armed or code==0,reason=reason)
         try:
-            exit_code = child.wait(timeout=timeout)
-            if exit_code != 0 and not report_path.is_file():
-                node_stderr.seek(0, os.SEEK_END)
-                length = node_stderr.tell()
-                node_stderr.seek(max(0, length - 65536))
-                diagnostic = node_stderr.read(65536).decode('utf-8', errors='replace')
-                category = classify_node_startup_failure(diagnostic)
-                if category == 'node-module-not-found':
-                    # Do not print Node's raw stderr: it can include private
-                    # paths, provider content, or browser-controlled text.
-                    print('WORKER_LIVE_NODE_IMPORT_FAILURE',
-                          'module=' + safe_node_missing_module(diagnostic), flush=True)
-                return exit_code, category
-            return exit_code, 'exited-' + str(exit_code)
-        except subprocess.TimeoutExpired:
-            # A timed-out work cycle is NOT proof that its Hub override was
-            # safely cleared; the operator must reconcile before retrying.
-            try:
-                if os.name == 'nt':
-                    subprocess.run(['taskkill', '/PID', str(child.pid), '/T', '/F'],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   timeout=12, check=False)
-                else:
-                    os.killpg(child.pid, signal.SIGKILL)
-                child.wait(timeout=10)
-            except (OSError, subprocess.TimeoutExpired, ProcessLookupError):
-                child.kill()
-            return None, 'live-timeout-cleanup-unverified'
+            from tools.fa12_supervisor import save as journal_save
+            journal_save(report_path.parent/('live-'+gate+'-observation.json'),
+                {'run_id':attempt.id,'folder':str(attempt.folder),'safe_to_rerun':not attempt.armed or code==0})
+        except OSError:pass
 
 
 def seed_interrupted_seller_policy_recovery(detail_path: Path) -> bool:
@@ -484,7 +605,8 @@ def prior_verified_gates(target: Path, current: dict) -> dict:
             evidence = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
-        if verify_evidence(evidence, gate, require_canonical=True)[0]:
+        if (verify_evidence(evidence, gate, require_canonical=True)[0]
+                and (evidence.get('marketplaceCampaign') != 'FA05-v1' or verify_marketplace_campaign(evidence))):
             retained[gate] = prior
     return retained
 
@@ -495,6 +617,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--action', choices=('plan', 'run'), default='plan')
     parser.add_argument('--gate', choices=GATES,
                         help='One gate per run; no implicit credit-bearing work chain')
+    parser.add_argument('--marketplace-campaign', action='store_true',
+                        help='FA05: one work-cycle with fresh MSK, refusal and withdrawal proofs')
     parser.add_argument('--url', default=DEFAULT_URL)
     parser.add_argument('--timeout', type=int, default=1200)
     parser.add_argument('--authorize-wallet-signing', action='store_true')
@@ -511,6 +635,8 @@ def main(argv: list[str] | None = None) -> int:
         args.url = valid_native_url(args.url)
     except (ValueError, TypeError) as exc:
         parser.error(str(exc))
+    if args.marketplace_campaign and (args.action != 'run' or args.gate != 'work-cycle'):
+        parser.error('--marketplace-campaign requires --action run --gate work-cycle')
     if args.fresh_disposable_wallet and (args.action != 'run' or args.gate not in
                                          ('wallet-msk', 'offer-registration', 'work-cycle')):
         parser.error('--fresh-disposable-wallet applies only to live wallet/MSK gates')
@@ -532,14 +658,33 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('Selected gate lacks its explicit operation-specific authorization')
     target = args.report if args.report.is_absolute() else ROOT / args.report
     report = new_report(args.url, args.action, args.gate)
-    if args.action == 'run':
-        report['gates'].update(prior_verified_gates(target, report))
     if args.action == 'plan':
         save(report, target)
         print('WORKER_LIVE_PLAN', 'target=' + args.url,
               'gates=' + ','.join(GATES), 'max-testnet-credits=2',
               'no-mutations=TRUE', flush=True)
         return 0
+    from tools.fa12_harness_preflight import preflight_valid
+    if not preflight_valid(ROOT):
+        print('FA12 REFUSED run python -m tools.fa12_harness_preflight first',flush=True)
+        return 2
+    try:attempt=Attempt(ROOT/'runtime/reports/mcel-worker-live-functional/fa12',args.gate)
+    except FileExistsError:
+        print('FA12 REFUSED prior unresolved or running attempt; inspect active/attempt.json',flush=True)
+        return 2
+    outcome=None
+    try:
+        # Reload prior receipts only after acquiring the cross-process lock.
+        report=new_report(args.url,args.action,args.gate)
+        report['gates'].update(prior_verified_gates(target,report))
+        outcome=_run_locked(args,target,report,attempt)
+        return outcome
+    finally:
+        attempt.finish(safe=not attempt.armed or outcome==0,
+                       reason='verified' if outcome==0 else 'run-incomplete')
+
+
+def _run_locked(args,target,report,attempt):
     # No production operation is attempted without the exact route and a
     # positive real HTTP response from the running canonical native Worker.
     try:
@@ -553,6 +698,37 @@ def main(argv: list[str] | None = None) -> int:
         save(report, target)
         print('WORKER_LIVE_REFUSED local-native-route-not-verified', flush=True)
         return 2
+    campaign_tests = None
+    if args.marketplace_campaign:
+        # An interrupted paid campaign is evidence to reconcile, never a
+        # reason to automatically buy a second result. Preserve the receipt.
+        prior_path = target.parent / 'live-work-cycle-evidence.json'
+        if prior_path.is_file():
+            try:
+                prior = json.loads(prior_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                print('FA05 REFUSED previous work-cycle evidence unreadable', flush=True)
+                return 2
+            if (isinstance(prior, dict) and prior.get('marketplaceCampaign') == 'FA05-v1'
+                    and prior.get('campaignSpendAttempted') is True
+                    and (prior.get('ok') is not True or prior.get('cleanupOk') is not True
+                         or prior.get('campaignCleanup') != 'VERIFIED')):
+                print('FA05 REFUSED prior funding/work outcome or cleanup requires reconciliation', flush=True)
+                return 2
+        # Refuse before provisioning or spending if the existing guard tests
+        # are incomplete. Reuse FA04's exact JUnit witness reader.
+        from tools.fa04_seh_acceptance import run_tests
+        try:
+            campaign_tests = run_tests(CAMPAIGN_TESTS)
+        except Exception as exc:
+            campaign_tests = {'errorClass': type(exc).__name__}
+        report['campaignGuardTests'] = campaign_tests
+        if not valid_campaign_tests(campaign_tests):
+            report['gates'][args.gate] = {'status': 'REFUSED', 'reason': 'campaign-guard-tests-unverified'}
+            save(report, target)
+            print('FA05 GUARDS FAIL; no browser or paid work started', flush=True)
+            return 2
+        print('FA05 GUARDS PASS', flush=True)
     detail_path = target.parent / ('live-' + args.gate + '-evidence.json')
     # Migrate evidence of a leaked policy from the previous version before
     # unlinking that evidence. Require explicit settings authorization; the
@@ -560,19 +736,29 @@ def main(argv: list[str] | None = None) -> int:
     if args.gate in ('offer-registration', 'work-cycle') and args.authorize_settings_change:
         seed_interrupted_seller_policy_recovery(detail_path)
     detail_path.unlink(missing_ok=True)  # never reuse a prior PASS
+    (detail_path.parent/('live-'+args.gate+'-observation.json')).unlink(missing_ok=True)
     report['gates'][args.gate] = {'status': 'IN_PROGRESS'}
     save(report, target)
     code, explanation = invoke_node(args.gate, detail_path, args.timeout, args.url,
+                    _attempt=attempt,
                     authorize_signing=args.authorize_wallet_signing,
                     authorize_offer=args.authorize_worker_offer,
                     authorize_spend=args.authorize_captain_spend,
                     authorize_settings=args.authorize_settings_change,
-                    fresh_disposable_wallet=(args.gate in ('wallet-msk', 'offer-registration', 'work-cycle')))
+                    fresh_disposable_wallet=(args.gate in ('wallet-msk', 'offer-registration', 'work-cycle')),
+                    **({'marketplace_campaign': True} if args.marketplace_campaign else {}))
     try:
         evidence = json.loads(detail_path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         evidence = None
+    if args.marketplace_campaign and isinstance(evidence, dict):
+        evidence['campaignGuardTests'] = campaign_tests
+        save(evidence, detail_path)
     accepted, reason = verify_evidence(evidence, args.gate, require_canonical=True)
+    if args.marketplace_campaign and accepted and not verify_marketplace_campaign(evidence):
+        accepted, reason = False, 'campaign-postconditions-unverified'
+    if code != 0 and accepted:
+        accepted, reason = False, explanation
     status = 'PASS' if code == 0 and accepted else 'UNVERIFIED'
     if evidence is None:
         # Never report a browser-state/schema failure when Node did not write
@@ -615,6 +801,29 @@ def main(argv: list[str] | None = None) -> int:
               if evidence and evidence.get('errorClass') in ('Error','TimeoutError','AssertionError','TypeError','UnknownError')
               else 'NOT_AVAILABLE'),
           'process=' + explanation, flush=True)
+    if isinstance(evidence, dict):
+        diagnostic = evidence.get('gatewayAuthentication')
+        if isinstance(diagnostic, dict) and diagnostic.get('version') == 'gateway-auth-v1':
+            checkpoint = diagnostic.get('checkpoint')
+            if checkpoint not in ('disposable-context','authentication-page','trusted-https',
+                    'anonymous-denied','challenge','proof-signature','authenticate',
+                    'secure-cookie','authenticated-session'):
+                checkpoint = 'unclassified'
+            result = diagnostic.get('result')
+            if result not in ('verified','context-not-disposable','trusted-https-failed',
+                    'anonymous-denied-failed','challenge-failed','invalid-challenge',
+                    'invalid-proof-size','invalid-proof','invalid-proof-length','authenticate-failed',
+                    'secure-cookie-failed','authenticated-session-failed','timeout','invalid-json',
+                    'ENOENT','EACCES','EPERM','ERR_CERT_AUTHORITY_INVALID',
+                    'ERR_CERT_COMMON_NAME_INVALID','ERR_CERT_DATE_INVALID','ERR_CONNECTION_REFUSED',
+                    'ERR_CONNECTION_RESET','ERR_NAME_NOT_RESOLVED','ERR_SSL_PROTOCOL_ERROR',
+                    'ERR_ABORTED','ERR_TIMED_OUT'):
+                result = 'unclassified'
+            http = diagnostic.get('httpStatus')
+            if type(http) is not int or not 100 <= http <= 599:
+                http = 'none'
+            print('WORKER_LIVE_GATEWAY_AUTH', 'checkpoint=' + checkpoint,
+                  'result=' + result, 'http=' + str(http), flush=True)
     if args.gate == 'requester-enforcement' and isinstance(evidence, dict):
         for kind, evidence_field, version, allowed_results in (
             ('POLICY_READ', 'requesterPolicyReadDiagnostic', 'requester-policy-read-v1',
@@ -794,7 +1003,12 @@ def main(argv: list[str] | None = None) -> int:
     # without printing arbitrary backend/provider text or wallet identifiers.
     if args.gate in ('offer-registration','work-cycle') and status != 'PASS':
         offer = evidence.get('offerRegistration') if isinstance(evidence, dict) else None
-        if not isinstance(offer, dict) or offer.get('version') != 'offer-registration-v3':
+        if evidence is None:
+            print('WORKER_LIVE_OFFER_DIAGNOSTIC status=not-produced reason=no-node-evidence',
+                  flush=True)
+        elif offer is None and safe_stage(evidence) in ('BROWSER_LAUNCH','GATEWAY_AUTHENTICATION','NATIVE_ROUTE_LOAD','NATIVE_MCEL_MOUNTED','FA05_IDLE_BASELINE','EXTENSION_DISCOVERY'):
+            print('WORKER_LIVE_OFFER_DIAGNOSTIC status=not-produced reason=offer-stage-not-reached', flush=True)
+        elif not isinstance(offer, dict) or offer.get('version') != 'offer-registration-v3':
             print('WORKER_LIVE_OFFER_DIAGNOSTIC_VERSION_MISMATCH',
                   'expected=offer-registration-v3',
                   'actual=' + (offer.get('version') if isinstance(offer, dict) and

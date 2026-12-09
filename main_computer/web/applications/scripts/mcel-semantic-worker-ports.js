@@ -5,6 +5,32 @@
  */
 (function(global){
   const requests=Object.freeze({
+    "intent:wallet-read-guards":["worker-wallet-observer","guards","observeWalletGuards","external-read",[]],
+    "intent:wallet-read-session-reason":["worker-wallet-observer","session-reason","observeWalletSessionReason","external-read",[]],
+    "intent:wallet-read-faucet-reason":["worker-wallet-observer","faucet-reason","observeWalletFaucetReason","external-read",[]],
+    "intent:wallet-read-key-reason":["worker-wallet-observer","key-reason","observeWalletKeyReason","external-read",[]],
+    "intent:wallet-read-funding-reason":["worker-wallet-observer","funding-reason","observeWalletFundingReason","external-read",[]],
+    "intent:wallet-read-readiness":["worker-wallet-observer","readiness","observeWalletReadiness","external-read",[]],
+    "intent:wallet-read-faucet-result":["worker-wallet-observer","faucet-result","observeWalletFaucetResult","external-read",[]],
+    "intent:wallet-read-emails":["worker-wallet-observer","emails","observeWalletEmails","external-read",[]],
+    "intent:wallet-read-wallets":["worker-wallet-observer","wallets","observeWalletWallets","external-read",[]],
+    "intent:wallet-read-recovery-result":["worker-wallet-observer","recovery-result","observeWalletRecoveryResult","external-read",[]],
+    "intent:wallet-read-key-result":["worker-wallet-observer","key-result","observeWalletKeyResult","external-read",[]],
+    "intent:wallet-read-balances":["worker-wallet-observer","balances","observeWalletBalances","external-read",[]],
+    "intent:wallet-read-funding-result":["worker-wallet-observer","funding-result","observeWalletFundingResult","external-read",[]],
+    "intent:wallet-refresh":["worker-wallet-control","refresh","executeWalletRefresh","consequential",[]],
+    "intent:wallet-connect":["worker-wallet-control","connect","executeWalletConnect","consequential",[]],
+    "intent:wallet-disconnect":["worker-wallet-control","disconnect","executeWalletDisconnect","consequential",[]],
+    "intent:wallet-faucet":["worker-wallet-control","faucet","executeWalletFaucet","consequential",[]],
+    "intent:wallet-add-email":["worker-wallet-control","add-email","executeWalletAddEmail","consequential",["value"]],
+    "intent:wallet-add-wallet":["worker-wallet-control","add-wallet","executeWalletAddWallet","consequential",["value"]],
+    "intent:wallet-remove-email":["worker-wallet-control","remove-email","executeWalletRemoveEmail","consequential",["id"]],
+    "intent:wallet-remove-wallet":["worker-wallet-control","remove-wallet","executeWalletRemoveWallet","consequential",["id"]],
+    "intent:wallet-confirm-recovery":["worker-wallet-control","confirm-recovery","executeWalletConfirmRecovery","consequential",[]],
+    "intent:wallet-request-key":["worker-wallet-control","request-key","executeWalletRequestKey","consequential",[]],
+    "intent:wallet-revoke-key":["worker-wallet-control","revoke-key","executeWalletRevokeKey","consequential",[]],
+    "intent:wallet-check-balances":["worker-wallet-control","check-balances","executeWalletCheckBalances","consequential",[]],
+    "intent:wallet-fund":["worker-wallet-control","fund","executeWalletFund","consequential",["amountCredits"]],
     "intent:request-enrollment":["worker-enrollment","request","requestWorkerEnrollment","consequential",["deviceId","transport","endpoint"]],
     "intent:observe-enrollment":["worker-enrollment","status","observeWorkerEnrollment","consequential",["deviceId","transport","endpoint"]],
     "intent:refresh-destinations":["worker-observer","destinations","observeWorkerDestinations","external-read",[]],
@@ -32,6 +58,11 @@
     "intent:finish-work-now":["worker-marketplace-actions","finish","finishMarketplaceWorkNow","consequential",[]],
     "intent:pause-selling":["worker-marketplace-actions","pause","pauseMarketplaceSelling","consequential",[]]
   });
+  const walletProjections=Object.freeze({"guards": ["sessionReady", "connected", "connectReady", "disconnectReady", "faucetReady", "recoveryConfirmReady", "keyRequestReady", "keyRevokeReady", "balanceCheckReady", "fundingReady"], "session-reason": "sessionReason", "faucet-reason": "faucetReason", "key-reason": "keyReason", "funding-reason": "fundingReason", "readiness": ["walletAddress", "chainId", "walletPhase", "walletStatus", "recoveryConfirmed", "keyState"], "faucet-result": ["faucetStatus", "faucetTransaction", "faucetFrom", "faucetTo", "faucetAmount", "faucetChain", "faucetRuntime"], "emails": "recoveryEmails", "wallets": "recoveryWallets", "recovery-result": ["recoveryConfirmed", "walletStatus"], "key-result": ["keyState", "keyId", "keyCreated", "keyRevoked"], "balances": ["walletBalance", "bridgeBalance", "bridgeHeld", "bridgeSpent", "escrowAddress"], "funding-result": ["fundingStatus", "fundingTransaction", "fundingAmount"]});
+  function walletProjection(key,row){
+    const projection=walletProjections[key];
+    return Array.isArray(projection)?Object.fromEntries(projection.map(field=>[field,row[field]])):row[projection];
+  }
   const networks=new Set(["none","mainnet","testnet","test","dev","slh"]);
   const modes=new Set(["totally_idle","ai_idle"]);
   const remoteModes=new Set(["never","ask-when-busy","auto-when-busy"]);
@@ -270,6 +301,13 @@
       invoke:async req=>{
         const spec=specification(req);
         if(!spec)throw Error("MCEL_WORKER:operation-not-admitted");
+        if(spec[0]==="worker-wallet-observer" || spec[0]==="worker-wallet-control"){
+          const authority=global.McelWorkerWalletAuthority;
+          if(!authority)throw Error("MCEL_WORKER:wallet-authority-unavailable");
+          if(spec[0]==="worker-wallet-observer")return walletProjection(spec[1],authority.observe());
+          if(!lastObservation)throw Error("MCEL_WORKER:destination-not-observed");
+          return runExclusive(async()=>walletProjection("guards",await authority.execute(spec[1],req.arguments)));
+        }
         if(["intent:request-enrollment","intent:observe-enrollment"].includes(req.intentId)){
           const args=req.arguments;
           if(identitySnapshot?.state!=="AVAILABLE"||!identitySnapshot.identities.some(r=>r.deviceId===args.deviceId))
@@ -442,6 +480,7 @@
         }
         throw Error("MCEL_WORKER:operation-not-admitted");
       },
+      walletObservation:()=>{const row=global.McelWorkerWalletAuthority.observe();return Object.fromEntries(Object.keys(walletProjections).map(key=>[key,walletProjection(key,row)]));},
       lastObservation:()=>lastObservation,
       lastIdentityObservation:()=>identitySnapshot
     });

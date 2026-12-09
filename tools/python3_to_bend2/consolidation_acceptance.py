@@ -107,7 +107,7 @@ def baseline_check(report):
     missing=[p for family,owners in report['owners'].items() for p,h in owners.items() if h is None]
     failures.extend('missing source owner: '+p for p in missing)
     gaps=[name for name,row in rows.items() if row['legacy']['status']=='EMITTED' and row['objects']['status']!='EMITTED']
-    return {'status':'SOURCE_COVERAGE_REGRESSION' if failures else 'SOURCE_COVERAGE_PASS_WITH_OPEN_GAPS','failures':failures,'gains':gains,'remaining_legacy_only_probes':gaps,'baseline':{k:sum(r[k]=='EMITTED' for r in baseline.values()) for k in ('legacy','objects')}}
+    return {'status':'SOURCE_COVERAGE_REGRESSION' if failures else 'SOURCE_COVERAGE_PASS_WITH_OPEN_GAPS','failures':failures,'gains':gains,'remaining_legacy_only_probes':gaps,'corpus_emission_complete':not gaps and not failures,'baseline':{k:sum(r[k]=='EMITTED' for r in baseline.values()) for k in ('legacy','objects')}}
 
 
 def parser_slice(root,service):
@@ -159,6 +159,12 @@ def run_fixture(source,cases,folder,*,bend,wsl,timeout,source_only,ready,linked_
                 with tempfile.TemporaryDirectory(prefix='py3-consol-native-') as td:p=subprocess.run([str(elf)],cwd=td,env=env,capture_output=True,encoding='utf8',timeout=timeout)
             lines=p.stdout.splitlines();row.update(actual=lines,exit=p.returncode,stderr=p.stderr,native_matches=sum(a==b for a,b in zip(lines,row['oracle'])))
             row['status']='NATIVE_DIFFERENTIAL_PASS' if p.returncode==0 and not p.stderr and lines==row['oracle'] else 'NATIVE_DIFFERENTIAL_FAILED'
+    except subprocess.TimeoutExpired as exc:
+        phase='NATIVE_EXECUTION' if 'binary_sha256' in row else 'COMPILATION' if 'oracle' in row else 'ORACLE'
+        output=exc.stdout or ''
+        if isinstance(output,bytes):output=output.decode('utf-8',errors='replace')
+        lines=output.splitlines()
+        row.update(status=phase+'_TIMEOUT',error=f'{type(exc).__name__}: {exc}',partial_actual=lines,native_matches=sum(a==b for a,b in zip(lines,row.get('oracle',[]))) if phase=='NATIVE_EXECUTION' else 0)
     except Exception as exc:row.update(status='REJECTED',error=f'{type(exc).__name__}: {exc}')
     (folder/'report.json').write_text(json.dumps(row,indent=2)+'\n',encoding='utf8');return row
 
@@ -169,11 +175,13 @@ def run(root,folder,*,bend='bend',wsl=False,timeout=600,source_only=False):
     ready=False if source_only else version_ready(native.preflight(bend,wsl=wsl),wsl=wsl)
     opts=dict(bend=bend,wsl=wsl,timeout=timeout,source_only=source_only,ready=ready)
     fixtures={}
-    for label in ('adapters','seh_parser','hub_parser','extended_runtime','linked_credit','closed_tasks'):
+    for label in ('adapters','seh_parser','hub_parser','extended_runtime','linked_credit','closed_tasks','consolidated_language',*extended.ADDITIONAL_FIXTURES):
         meta={};linked=None
         try:
-            if label=='adapters':source,cases=ADAPTER_SOURCE,ADAPTER_CASES;meta={'scope':'SHARED_NATIVE_ADAPTER_FIXTURE'}
+            if label in extended.ADDITIONAL_FIXTURES:source,cases=extended.ADDITIONAL_FIXTURES[label];meta={'scope':'SHARED_NATIVE_LANGUAGE_AND_FILE_FIXTURE'}
+            elif label=='adapters':source,cases=ADAPTER_SOURCE,ADAPTER_CASES;meta={'scope':'SHARED_NATIVE_ADAPTER_FIXTURE'}
             elif label=='extended_runtime':source,cases=extended.RUNTIME_SOURCE,extended.RUNTIME_CASES;meta={'scope':'EXTENDED_NATIVE_RUNTIME_FIXTURE'}
+            elif label=='consolidated_language':source,cases=extended.LANGUAGE_SOURCE,extended.LANGUAGE_CASES;meta={'scope':'ADDITIONAL_NATIVE_LANGUAGE_DIFFERENTIAL_FIXTURE'}
             elif label=='closed_tasks':source,cases=extended.TASK_SOURCE,extended.TASK_CASES;meta={'scope':'CLOSED_DAEMON_TASK_AND_QUIESCENT_COLLECTION_FIXTURE'}
             elif label=='linked_credit':
                 rel='main_computer/credit_units.py';raw=(root/rel).read_bytes();linked={'credit_library.py':raw}
@@ -184,9 +192,12 @@ def run(root,folder,*,bend='bend',wsl=False,timeout=600,source_only=False):
             if 'original_path' in meta and inventory.sha((root/meta['original_path']).read_bytes())!=meta['original_sha256']:row['status']='INPUT_CHANGED'
         except Exception as exc:row={'status':'REJECTED','error':f'{type(exc).__name__}: {exc}',**meta}
         fixtures[label]=row;print('CONSOLIDATION '+label+' '+row['status']+' '+str(row.get('native_matches',0))+'/'+str(row.get('cases',0)),flush=True)
-    report.update(fixtures=fixtures,production_promotion=False,limitations=['strict long-option argv subset; no argparse help/abbreviation/SystemExit parity','bounded queues with native timed waits; closed daemon task targets and quiescent GC only; no general suspended-frame roots or asynchronous IO contract','integer values up to 128 decimal digits; ASCII text; one closed Decimal library via scalar boundary; remaining legacy-only probes are open gaps','parser slices are not full service builds'])
+    report.update(fixtures=fixtures,production_promotion=False,limitations=['strict long-option argv subset; no argparse help/abbreviation/SystemExit parity','bounded queues with native timed waits; closed daemon task targets and quiescent GC only; no general suspended-frame roots or asynchronous IO contract','integer values up to 128 decimal digits; ASCII text; one closed Decimal library via scalar boundary; remaining legacy-only probes are open gaps','closed lifted callables and nonescaping shared cells; bounded pure range cursor generators; no arbitrary suspended frames, send/throw/close; C3 local method dispatch; read-only descriptors; dataclass field construction only; singleton handled exception group only','finite binary64 and complex add/subtract/multiply; bit-exact probe encoding; nonfinite arithmetic and general float string formatting not admitted','bounded POSIX regular-file reads and exclusive delete=False temporary files; no arbitrary file descriptors or complete filesystem exception formatting','parser slices are not full service builds'])
     success=not report['coverage']['failures'] and all(row['status']==('EMITTED' if source_only else 'NATIVE_DIFFERENTIAL_PASS') for row in fixtures.values())
-    report['status']=('SOURCE_CONSOLIDATION_PASS_WITH_OPEN_GAPS' if source_only else 'SCOPED_NATIVE_CONSOLIDATION_PASS_WITH_OPEN_GAPS') if success else 'CONSOLIDATION_INCOMPLETE'
+    if not success:report['status']='CONSOLIDATION_INCOMPLETE'
+    elif report['coverage']['corpus_emission_complete']:
+        report['status']='SOURCE_CORPUS_EMISSION_COMPLETE' if source_only else 'SCOPED_NATIVE_CONSOLIDATION_PASS'
+    else:report['status']='SOURCE_CONSOLIDATION_PASS_WITH_OPEN_GAPS' if source_only else 'SCOPED_NATIVE_CONSOLIDATION_PASS_WITH_OPEN_GAPS'
     report['native_equivalence']='SCOPED_ADAPTER_PARSER_AND_LINKED_LIBRARY_CASES_ONLY' if success and not source_only else 'NOT_ESTABLISHED'
     (folder/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf8');print('CONSOLIDATION '+report['status']+' '+str(report['summary']),flush=True);return report
 
@@ -194,5 +205,5 @@ def run(root,folder,*,bend='bend',wsl=False,timeout=600,source_only=False):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-root',type=Path,default=ROOT);p.add_argument('--wsl',action='store_true');p.add_argument('--bend',default='bend');p.add_argument('--timeout',type=int,default=600);p.add_argument('--source-only',action='store_true');a=p.parse_args(argv)
     folder=a.project_root/'runtime/reports/python3_to_bend2_consolidation_acceptance'/f'{time.time_ns()}-{uuid.uuid4().hex[:8]}'
-    r=run(a.project_root,folder,bend=a.bend,wsl=a.wsl,timeout=a.timeout,source_only=a.source_only);print('REPORT '+str(folder/'report.json'));return 0 if r['status'] in ('SOURCE_CONSOLIDATION_PASS_WITH_OPEN_GAPS','SCOPED_NATIVE_CONSOLIDATION_PASS_WITH_OPEN_GAPS') else 2
+    r=run(a.project_root,folder,bend=a.bend,wsl=a.wsl,timeout=a.timeout,source_only=a.source_only);print('REPORT '+str(folder/'report.json'));return 0 if r['status'] in ('SOURCE_CORPUS_EMISSION_COMPLETE','SCOPED_NATIVE_CONSOLIDATION_PASS','SOURCE_CONSOLIDATION_PASS_WITH_OPEN_GAPS','SCOPED_NATIVE_CONSOLIDATION_PASS_WITH_OPEN_GAPS') else 2
 if __name__=='__main__':raise SystemExit(main())

@@ -37,12 +37,22 @@ module.exports=mcel.defineApp({id:"document",title:"Document Editor"},dsl=>{
   const accept=dsl.intent.capabilityRequest("apply-ai-proposal",apply,{operation:"apply",resultTo:proposal,confirmationRequired:false});
   const pdf=dsl.intent.capabilityRequest("export-pdf",exporter,{operation:"pdf",arguments:{html:draft},resultTo:status});
   const epub=dsl.intent.capabilityRequest("export-epub",exporter,{operation:"epub",arguments:{html:draft},resultTo:status});
+  const revisionStatus=dsl.state.derived('revision-status',text,{initial:'Open a saved file and inspect revision history.'});
+  const revisionReader=dsl.capability.external('editor-revision-reader',{risk:'external-read',description:'Group membership and saved history of the active editor file'});
+  revisionReader.operation('history','editorRevisionHistory',{result:text});
+  const revisionWriter=dsl.capability.external('editor-revision-writer',{risk:'consequential',description:'Explicit group checkpoint and non-overwriting historical copy'});
+  revisionWriter.operation('checkpoint','editorRevisionCheckpoint',{result:text});
+  revisionWriter.operation('copy','editorRevisionCopy',{inputs:{revision:text},result:text});
+  const revisionHistory=dsl.intent.capabilityRequest('editor-revision-history',revisionReader,{operation:'history',resultTo:revisionStatus});
+  const revisionCheckpoint=dsl.intent.capabilityRequest('editor-revision-checkpoint',revisionWriter,{operation:'checkpoint',resultTo:revisionStatus,confirmationRequired:true});
+  const revisionCopy=dsl.intent.capabilityRequest('editor-revision-copy',revisionWriter,{operation:'copy',inputs:{revision:text},resultTo:revisionStatus,confirmationRequired:true});
   const surface=dsl.surface.bindHtml("workspace",{bindings:{
+    "revision-history":[dsl.surface.action("editor-revision-history",{intent:revisionHistory,label:"Inspect saved revision history"}),dsl.surface.action("editor-revision-checkpoint",{intent:revisionCheckpoint,label:"Queue saved group checkpoint"}),dsl.surface.form("editor-revision-copy",{fields:{revision:text},defaults:{revision:""},intent:revisionCopy,submitLabel:"Restore revision as new copy"}),dsl.surface.text("revision-status",{value:revisionStatus,label:"Saved revision evidence"})],
     library:[dsl.surface.action("list-documents",{intent:list}),dsl.surface.collection("documents",{key:"path",fields:["title","path"],state:docs,select:choose}),dsl.surface.action("open-document",{intent:open}),dsl.surface.action("open-scratchpad",{intent:scratch})],
     header:[dsl.surface.text("opened-document",{value:opened}),dsl.surface.action("save-candidate-draft",{intent:save}),dsl.surface.action("export-pdf",{intent:pdf}),dsl.surface.action("export-epub",{intent:epub})],
     document:[dsl.surface.documentSurface("draft",{value:draft,label:"Document canvas",toolbar:true})],
     companion:[dsl.surface.action("lock-document",{intent:whole}),dsl.surface.action("lock-selection",{intent:lock}),dsl.surface.form("ai-instruction",{fields:{instruction:text},intent:suggest}),dsl.surface.text("proposal",{value:proposal}),dsl.surface.action("apply-ai-proposal",{intent:accept})],
     activity:[dsl.surface.text("activity",{value:status}),dsl.surface.receipt("receipts")]
   }});
-  return {states:[docs,path,draft,opened,status,proposal],capabilities:[reader,writer,ai,apply,exporter],intents:[list,choose,open,scratch,create,save,whole,lock,suggest,accept,pdf,epub],surfaces:[surface]};
+  return {states:[revisionStatus,docs,path,draft,opened,status,proposal],capabilities:[revisionReader,revisionWriter,reader,writer,ai,apply,exporter],intents:[revisionHistory,revisionCheckpoint,revisionCopy,list,choose,open,scratch,create,save,whole,lock,suggest,accept,pdf,epub],surfaces:[surface]};
 });

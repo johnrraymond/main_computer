@@ -114,7 +114,7 @@ class RebuildFeatureDocsTests(unittest.TestCase):
     def test_doc_target_identity_keeps_unannotated_dom_widgets_addressable(self) -> None:
         search_button = rebuild_feature_docs.resolve_doc_target_identity("file-explorer-search-run", REPO_ROOT)
         self.assertEqual(search_button["id"], "file-explorer-search-run")
-        self.assertEqual(search_button["matched_node_path"], "main_computer/web/applications/apps/file-explorer.html")
+        self.assertFalse(search_button.get("matched_node_path"))  # retired DOM widget is no longer discoverable
         self.assertEqual(search_button["title"], "file-explorer-search-run")
 
     def test_crawl_planner_flag_recommends_limited_real_run(self) -> None:
@@ -166,16 +166,8 @@ class RebuildFeatureDocsTests(unittest.TestCase):
         scan = crawl_component_docs.scan_components(REPO_ROOT)
         components = scan["components"]
 
-        expected_widgets = {
-            "file-explorer-search-run": "main_computer/web/applications/apps/file-explorer.html",
-            "task-refresh": "main_computer/web/applications/apps/task-manager.html",
-        }
-        for widget_id, source_file in expected_widgets.items():
-            with self.subTest(widget_id=widget_id):
-                self.assertIn(widget_id, components)
-                self.assertIn(source_file, components[widget_id]["source_files"])
-                self.assertIn(widget_id, components[widget_id]["dom_ids"])
-
+        self.assertNotIn("file-explorer-search-run", components)  # retired File Explorer control
+        self.assertNotIn("task-refresh", components)  # retired Task Manager control
         self.assertNotIn("document-library-refresh", components)  # retired SPA control
         self.assertNotIn("terminal-ai-suggest", components)
         self.assertGreater(len(components), 184)

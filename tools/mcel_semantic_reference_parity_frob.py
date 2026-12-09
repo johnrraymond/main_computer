@@ -23,8 +23,8 @@ APPLICATIONS = {
         'production_route': '/applications/file-explorer',
         'semantic_route': '/applications/mcel-semantic-file-manager',
         'production_sources': [
-            'main_computer/web/applications/apps/file-explorer.html',
-            'main_computer/web/applications/scripts/file-explorer.js',
+            'mcel_apps/file-explorer/application.html',
+            'mcel_apps/file-explorer/application.js',
         ],
         'features': {
             'roots': (('load-roots', 'choose-root'), ('intent:load-roots',)),
@@ -44,8 +44,8 @@ APPLICATIONS = {
         'production_route': '/applications/task-manager',
         'semantic_route': '/applications/mcel-semantic-task-manager',
         'production_sources': [
-            'main_computer/web/applications/apps/task-manager.html',
-            'main_computer/web/applications/scripts/task-manager.js',
+            'mcel_apps/task-manager/application.html',
+            'mcel_apps/task-manager/application.js',
         ],
         'features': {
             'process-observation': (('refresh',), ('intent:refresh',)),
@@ -223,8 +223,8 @@ def run(repo: Path = ROOT) -> dict:
     # The original applications must remain present; do not confuse the older
     # host-bound editor/calculator packages with the paired V1 sources.
     checks['canonical-editor-present'] = (repo/'mcel_apps/code-editor/application.html').is_file() and not (repo/'main_computer/web/applications/apps/code-editor.html').exists()
-    checks['legacy-production-file-manager-preserved'] = (repo/'main_computer/web/applications/apps/file-explorer.html').is_file()
-    checks['legacy-production-task-manager-preserved'] = (repo/'main_computer/web/applications/apps/task-manager.html').is_file()
+    checks['canonical-file-manager-present'] = (repo/'mcel_apps/file-explorer/application.html').is_file() and not (repo/'main_computer/web/applications/apps/file-explorer.html').exists()
+    checks['canonical-task-manager-present'] = (repo/'mcel_apps/task-manager/application.html').is_file() and not (repo/'main_computer/web/applications/apps/task-manager.html').exists()
     checks['older-host-bound-packages-retained'] = all((repo/f'mcel_apps/{name}/application.js').is_file() for name in ('code-editor','calculator'))
     checks['no-application-id-layout-exception'] = 'semantic-code-editor' not in (repo/'main_computer/web/applications/styles/mcel-semantic-workbench.css').read_text(encoding='utf-8')
     evidence_missing = {app: value['production_baseline_missing']

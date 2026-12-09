@@ -1,0 +1,18 @@
+esphome:
+  name: bcfixture
+host:
+logger:
+api:
+  reboot_timeout: 0s
+sensor:
+  - platform: template
+    name: Fixture sensor
+    id: fixture_sensor
+    update_interval: 1s
+    lambda: return 42.0;
+switch:
+  - platform: template
+    name: Fixture switch
+    id: fixture_switch
+    optimistic: true
+    restore_mode: ALWAYS_OFF

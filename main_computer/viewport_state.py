@@ -221,6 +221,8 @@ APPLICATION_ROUTE_NAMES = {
     "ai-control",
     "email",
     "git-tools",
+    "revision-control",
+    "web-studio",
     "code-editor",
     "file-explorer",
     "browser",
@@ -236,12 +238,9 @@ APPLICATION_ROUTE_ALIASES = {
     "web-test-bed": "mcel-lab",
 }
 APPLICATION_ROUTE_DEFAULT = "desktop"
-APPLICATION_TASK_MANAGER_TABS = {
-    "server-processes",
-    "all-processes",
-    "connections",
-    "hardware",
-}
+from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
+
+APPLICATION_TASK_MANAGER_TABS = frozenset(TASK_MANAGER_VIEW_TABS)
 APPLICATION_WEBSITE_BUILDER_ROUTE = "website-builder"
 APPLICATION_WEBSITE_BUILDER_SITE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 
@@ -293,6 +292,12 @@ def _application_route_target(path: str) -> str | None:
         return candidate if parts[0] == "applications" else None
     if len(parts) > 4:
         return None
+    if candidate == "web-studio":
+        return candidate if len(parts) == 2 else None
+    if candidate == "revision-control":
+        from main_computer.mcel_navigation_contract import revision_control_navigation_routes
+        canonical = "/applications/" + "/".join(parts[1:])
+        return candidate if canonical in revision_control_navigation_routes().values() else None
     if candidate == "slh":
         # The SLH application owns the canonical set of operational views.
         # The parent shell only decides whether each route has a native child.
@@ -371,6 +376,8 @@ class AiderActionJobRegistry:
         request: AiderActionRequest,
         aider_history: dict[str, str],
         prepared: Any,
+        context_store=None,
+        repository_scope: str = "",
     ) -> dict[str, Any]:
         archive_id = str(aider_history.get("archive_id") or "").strip()
         session_id = str(aider_history.get("session_id") or "").strip()
@@ -387,6 +394,7 @@ class AiderActionJobRegistry:
             "archive_id": archive_id,
             "session_id": session_id,
             "repo_dir": str(getattr(prepared, "repo_dir", request.repo_dir)),
+            "repository_scope": repository_scope,
             "files": list(request.files),
             "file_count": len(request.files),
             "instruction": request.instruction,
@@ -409,7 +417,7 @@ class AiderActionJobRegistry:
             self._prune_finished_locked()
         thread = threading.Thread(
             target=self._run_aider_job,
-            args=(job_id, request, dict(aider_history)),
+            args=(job_id, request, dict(aider_history), context_store or self.server.aider_web_context),
             daemon=True,
             name=f"aider-run-{job_id}",
         )
@@ -428,7 +436,7 @@ class AiderActionJobRegistry:
             jobs = [job for job in self._jobs.values() if str(job.get("archive_id") or "") == archive_id]
             return [self._public_job(job) for job in sorted(jobs, key=lambda item: str(item.get("started_at", "")), reverse=True)]
 
-    def _run_aider_job(self, job_id: str, request: AiderActionRequest, aider_history: dict[str, str]) -> None:
+    def _run_aider_job(self, job_id: str, request: AiderActionRequest, aider_history: dict[str, str], context_store=None) -> None:
         try:
             with self._lock:
                 job = self._jobs.get(job_id)
@@ -465,7 +473,7 @@ class AiderActionJobRegistry:
                     job["updated_at"] = now
                     self._prune_finished_locked()
             self._write_run_log(job_id, request, result, aider_history)
-            self.server.aider_web_context.append_entry_to_archive(
+            (context_store or self.server.aider_web_context).append_entry_to_archive(
                 str(aider_history.get("archive_id") or ""),
                 kind="run",
                 repo_dir=result.repo_dir,
@@ -499,7 +507,7 @@ class AiderActionJobRegistry:
                     job["updated_at"] = now
                     self._prune_finished_locked()
             try:
-                self.server.aider_web_context.append_entry_to_archive(
+                (context_store or self.server.aider_web_context).append_entry_to_archive(
                     str(aider_history.get("archive_id") or ""),
                     kind="run",
                     repo_dir=request.repo_dir,

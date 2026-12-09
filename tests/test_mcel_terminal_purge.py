@@ -15,9 +15,9 @@ def test_terminal_has_no_legacy_shell_mount():
     assert '"onlyoffice", "terminal"' in routing
     assert 'window.location.assign(applicationPath(normalizedApp))' in routing
     assert 'initXtermTerminal' not in routing
-    assert 'task-manager-operations.js' in shell
+    assert '@include applications/scripts/task-manager-operations.js' not in shell
     assert 'shell-html-escape.js' in shell
-    assert 'async function runTaskManagerRefresh' in (WEB / "scripts/task-manager-operations.js").read_text()
+    assert not (WEB / "scripts/task-manager-operations.js").exists()
 
 
 def test_terminal_enrolled_and_canonical_renderer_uses_shared_port():

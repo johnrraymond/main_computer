@@ -7,7 +7,7 @@ import vm from 'node:vm'
 
 // Execute the production revocation handler, without a live wallet or Hub.
 const dir = dirname(fileURLToPath(import.meta.url))
-const worker = readFileSync(resolve(dir, '../../main_computer/web/applications/scripts/worker.js'),'utf8')
+const worker = readFileSync(resolve(dir, '../../main_computer/web/applications/scripts/mcel-marketplace-worker.js'),'utf8')
 const begin = worker.indexOf('    async function revokeWorkerMultisessionKey(event) {')
 const end = worker.indexOf('    function workerNetworkKey(', begin)
 assert.ok(begin>=0 && end>begin)

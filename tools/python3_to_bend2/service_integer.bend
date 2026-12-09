@@ -1,4 +1,4 @@
-# Shared object handles remain in native store; exact integer work uses PyInt.
+# Shared object handles remain in native store; service arithmetic uses exact native integers.
 # Noninteger operations are delegated to the original object primitive.
 def SOInt.read(+ref: String) -> IO(PyInt):
   do IO<PyInt>:
@@ -25,10 +25,7 @@ def SOInt.neg_do(flag: Bool,+ref: String) -> IO(String):
       Service.raw("neg",ref)
 
 def SOInt.neg(+ref: String) -> IO(String):
-  do IO<String>:
-    flag : String <- Service.raw("intpair",ref)
-    b : Bool <- Service.flag(flag)
-    SOInt.neg_do(b,ref)
+  Service.raw("native_int:neg",ref)
 
 def SOInt.div_checked(zero: Bool,op: U32,a: PyInt,b: PyInt) -> IO(String):
   match zero op:
@@ -84,7 +81,4 @@ def SOInt.binary_do(flag: Bool,op: U32,+cmd: String,+a: String,+b: String) -> IO
       Service.raw(cmd,a ++ "," ++ b)
 
 def SOInt.binary(op: U32,+cmd: String,+a: String,+b: String) -> IO(String):
-  do IO<String>:
-    f : String <- Service.raw("intpair",a ++ "," ++ b)
-    yes : Bool <- Service.flag(f)
-    SOInt.binary_do(yes,op,cmd,a,b)
+  Service.raw("native_int:" ++ cmd,a ++ "," ++ b)

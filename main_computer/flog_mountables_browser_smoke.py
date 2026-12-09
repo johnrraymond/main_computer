@@ -356,7 +356,6 @@ async ({app, rootSelector, chromeName}) => {
       "#terminal-app",
       "#chat-console-app",
       "#ai-control-app",
-      "#email-app",
       "#git-tools-app",
       "#code-editor-app",
       "#file-explorer-app",

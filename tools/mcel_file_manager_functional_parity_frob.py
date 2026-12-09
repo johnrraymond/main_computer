@@ -1,6 +1,6 @@
 """Read-only File Explorer ↔ semantic File Manager differential acceptance.
 
-Exercises the incumbent's checked-in DOM and JavaScript and the compiled paired
+Exercises the incumbent's archived test-only DOM and JavaScript and the compiled paired
 candidate against one deterministic *real temporary filesystem* fixture. The
 browser transport is simulated; Windows-host authority, cross-app document
 handoff, user design approval and canonical promotion are explicitly unverified.
@@ -25,9 +25,9 @@ from tools.mcel_phase2b_browser import launch_semantic_browser
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = Path('runtime/reports/mcel-file-manager-functional-parity/report.json')
 SCRIPTS = Path('main_computer/web/applications/scripts')
-INCUMBENT_MARKUP = Path('main_computer/web/applications/apps/file-explorer.html')
-INCUMBENT_SCRIPT = SCRIPTS / 'file-explorer.js'
-CANDIDATE_SOURCE = Path('tools/fixtures/mcel_semantic_other_apps/file-manager/application.js')
+INCUMBENT_MARKUP = Path('tools/fixtures/mcel_file_explorer_retired/apps/file-explorer.html')
+INCUMBENT_SCRIPT = Path('tools/fixtures/mcel_file_explorer_retired/scripts/file-explorer.js')
+CANDIDATE_SOURCE = Path('mcel_apps/file-explorer/application.js')
 CANDIDATE_RUNTIME = SCRIPTS / 'mcel-semantic-operational-runtime.js'
 PORT = SCRIPTS / 'mcel-semantic-read-ports.js'
 
@@ -103,8 +103,8 @@ def source_inventory(repo:Path, *, ir:dict|None=None, markup:str|None=None,
 
 def incumbent_html(repo:Path)->str:
     markup=read(repo,INCUMBENT_MARKUP)
-    bindings=read(repo,SCRIPTS/'dom-bindings/file-explorer.js')
-    state=read(repo,SCRIPTS/'dom-bindings/file-explorer-state.js')
+    bindings=read(repo,Path('tools/fixtures/mcel_file_explorer_retired/scripts/dom-bindings/file-explorer.js'))
+    state=read(repo,Path('tools/fixtures/mcel_file_explorer_retired/scripts/dom-bindings/file-explorer-state.js'))
     script=read(repo,INCUMBENT_SCRIPT)
     # The production file tree uses Wunderbaum from a CDN. For this *offline*
     # acceptance only, force the incumbent's own fallback list branch. All
@@ -382,7 +382,7 @@ def browser_comparison(repo:Path)->dict:
         right.locator('[data-record-key="scratch.txt"] button').click()
         forged=right.evaluate('''async()=>{
           const port=window.__fmMountedPort;
-          const req=(p)=>({appId:'semantic-file-manager',intentId:'intent:preview-entry',
+          const req=(p)=>({appId:'file-explorer',intentId:'intent:preview-entry',
             effectId:'effect:preview-entry.request',capabilityId:'capability:filesystem-read',
             operation:'preview',runtimeMethod:'readPreview',risk:'external-read',
             arguments:{rootId:'scratch',relativePath:p}});

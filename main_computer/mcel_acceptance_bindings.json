@@ -4,6 +4,14 @@
   "description": "Executable pytest bindings for currently enforceable MCEL acceptance contracts. Requirements documents remain the contract authority.",
   "bindings": [
     {
+      "id": "revision-control.binding.acceptance.canonical-isolated",
+      "appId": "revision-control",
+      "acceptanceContractId": "revision-control.acceptance.canonical-isolated",
+      "runner": "pytest",
+      "selectors": ["tests/test_revision_control_revctrl03.py"],
+      "notes": "Paired source, exact authority, launcher, real isolated revision operations and browser fixture; installed HTTPS remains independently required."
+    },
+    {
       "id": "file-explorer.binding.acceptance.read-only-browse-preview",
       "appId": "file-explorer",
       "acceptanceContractId": "file-explorer.acceptance.read-only-browse-preview",
@@ -248,6 +256,56 @@
         "tests/test_worker_app_layout_contract.py"
       ],
       "notes": "Canonical route and isolated browser controls; live signing and settlement remain separate."
+    },
+    {
+      "id": "wallet.binding.acceptance.canonical-treasury",
+      "appId": "wallet",
+      "acceptanceContractId": "wallet.acceptance.canonical-treasury",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_wallet_enrollment.py",
+        "tests/test_mcel_wallet_history_navigation.py",
+        "tests/test_mcel_wallet_portfolio.py",
+        "tests/test_mcel_wallet_backend.py"
+      ],
+      "notes": "Canonical treasury enrollment and isolated behavioral checks; live provider and settlement proof and physical retirement are separate."
+    },
+    {
+      "id": "task-manager.binding.acceptance.canonical-operations",
+      "appId": "task-manager",
+      "acceptanceContractId": "task-manager.acceptance.canonical-operations",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_task_manager_functional_parity_frob.py",
+        "tests/test_mcel_task_manager_navigation_layout.py",
+        "tests/test_mcel_task_manager_operational_workspace.py"
+      ],
+      "notes": "Canonical paired browser monitoring and bounded effect acceptance; live controller verification separate."
+    },
+    {
+      "id": "chat-console.binding.acceptance.canonical-notebook",
+      "appId": "chat-console",
+      "acceptanceContractId": "chat-console.acceptance.canonical-notebook",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_chat_console_canonical_promotion.py",
+        "tests/test_mcel_chat_console_functional_parity_frob.py",
+        "tests/test_mcel_chat_console_p4_canonical_mount.py",
+        "tests/test_mcel_chat_console_retirement.py"
+      ],
+      "notes": "Isolated browser and retirement checks; live provider and tool acceptance separate."
+    },
+    {
+      "id": "slh.binding.acceptance.canonical-operations",
+      "appId": "slh",
+      "acceptanceContractId": "slh.acceptance.canonical-operations",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_slh_canonical_enrollment.py",
+        "tests/test_mcel_slh_software_authenticator_ui.py",
+        "tests/test_mcel_slh_declared_semantic_updates.py::test_slh_owns_update_declarations_for_every_tab_and_identity_row"
+      ],
+      "notes": "Canonical composition, target context and isolated authority checks; no live service certification."
     }
   ]
 }

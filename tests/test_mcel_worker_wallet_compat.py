@@ -1,4 +1,4 @@
-"""Wallet/MSK compatibility acceptance. No private key, chain or SLH writes on view selection."""
+"""Native wallet acceptance. No private key, chain or SLH writes on view selection."""
 from pathlib import Path
 import shutil
 
@@ -63,199 +63,87 @@ BACKEND = r'''() => {
 }'''
 
 
-def test_wallet_compat_source_retains_legacy_functions_and_mcel_contract():
-    ir, _ = compile_worker_application(ROOT)
-    assert any(n['id']=='surface-node:worker.wallet-compat-anchor'
-               for n in ir['surfaces'][0]['nodes'])
-    html=render_worker_page(ROOT)
-    for marker in ('id="worker-connect-wallet"','id="worker-disconnect-wallet"',
-                   'id="worker-request-multisession-key"','id="worker-revoke-multisession-key"',
-                   'id="worker-request-faucet"','id="worker-fund-hub-credit"',
-                   'id="worker-confirm-recovery"'):
-        assert marker in html
-    assert 'function initWorkerWalletOnly()' in html
-    assert 'window.MainComputerWalletLibrary =' in html
-    assert 'initWorkerApp();' not in html
-    assert 'function initWorkerApp(' not in html  # retired entry point removed
-    assert 'workerStartRuntimeSync();' not in html  # no legacy polling startup
-    assert html.count('id="worker-connect-wallet"')==1
+def node(name):
+    return '[data-mcel-node="surface-node:worker.'+name+'"]'
 
 
-def test_wallet_browser_mount_and_msk_actions_without_implicit_worker_mutations():
+@pytest.fixture
+def native_page():
     pw=pytest.importorskip('playwright.sync_api')
     executable=shutil.which('chromium') or shutil.which('chromium-browser')
     with pw.sync_playwright() as driver:
         browser=driver.chromium.launch(headless=True,**({'executable_path':executable} if executable else {}))
         try:
-            page=browser.new_page(viewport={'width':1050,'height':700})
-            page.set_default_timeout(4500)
+            page=browser.new_page(viewport={'width':1280,'height':800})
+            page.set_default_timeout(10000)
             errors=[]
             page.on('pageerror',lambda e:errors.append(str(e)))
+            page.on('dialog',lambda d:d.accept())
             page.evaluate(BACKEND)
             page.set_content(render_worker_page(ROOT))
-            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
-            page.wait_for_function("() => document.getElementById('worker-wallet-session-context')?.textContent.includes('verified')")
-            assert page.locator('#worker-connect-wallet').is_visible()
-            assert page.locator('#worker-connect-wallet').locator('xpath=ancestor::*[@data-mcel-region][1]').count() == 1
-            assert page.locator('#worker-connect-wallet').locator('xpath=ancestor::*[@data-mcel-region][1]').get_attribute('data-mcel-region') == page.locator('[data-mcel-node="surface-node:worker.hub-radio-group"]').locator('xpath=ancestor::*[@data-mcel-region][1]').get_attribute('data-mcel-region')
-            assert page.locator('#worker-connect-wallet').is_visible()
-            page.wait_for_function("() => workerWalletHookState==='idle'",timeout=9000)
-            assert page.locator('#worker-connect-wallet').is_enabled(), page.evaluate("""() => ({context:document.getElementById('worker-wallet-session-context').textContent, verified:workerWalletOnlyContextVerified(), hook:workerWalletHookState, isDisabled:document.getElementById('worker-connect-wallet').disabled})""")
-            assert page.evaluate('typeof window.MainComputerWalletLibrary.requestMultiSessionKeySignature')=='function'
-            # Opening the Hub Choice wallet controls is a read-only operation.
-            assert all(r['method']=='GET' for r in page.evaluate('window.requests'))
-            page.locator('#worker-recovery-email-input').fill('example@example.com')
-            page.locator('#worker-add-recovery-email-form button').click()
-            assert page.locator('#worker-recovery-email-list').get_by_text('example@example.com').is_visible()
-            # Signing is stubbed, but the actual legacy MSK request/revoke click
-            # handlers and endpoints remain real and are used without rerouting.
-            page.evaluate('''() => {
-              workerBridgeState.wallet={connected:true,address:window.workerState.wallet,
-                chainId:'0x28757b1',connectedAt:new Date().toISOString()};
-              window.MainComputerWalletLibrary.requestMultiSessionKeySignature=async () => ({
-                signature:'0xmocked',wallet_address:window.workerState.wallet,
-                chain_id:'0x28757b1',message:{request_id:'test'},kind:'main_computer_multisession_key_request'});
-              window.MainComputerWalletLibrary.revokeMultiSessionKeySignature=async ({requestContext,keyId}) => ({
-                signature:'0xmocked',wallet_address:requestContext.wallet_address,
-                chain_id:requestContext.chain_id,
-                message:{action:'revoke_multisession_key',key_id:keyId,
-                  cluster_id:requestContext.cluster_id,request_id:`revoke:${keyId}`},
-                kind:'main_computer_multisession_key_request'});
-              renderWorkerBridgeReadiness();
-            }''')
-            page.locator('#worker-request-multisession-key').click()
-            page.wait_for_function("() => window.requests.some(r=>r.address.endsWith('/multisession-key/request') && r.method==='POST')")
-            page.wait_for_function("() => document.getElementById('worker-multisession-key-id')?.textContent==='msk-0001'")
-            page.locator('#worker-revoke-multisession-key').click()
-            page.wait_for_function("() => window.requests.some(r=>r.address.endsWith('/multisession-key/revoke') && r.method==='POST')")
-            page.wait_for_function("() => document.getElementById('worker-multisession-key-state')?.textContent.includes('No active key')")
-            revocations = page.evaluate("window.requests.filter(r=>r.address.endsWith('/multisession-key/revoke') && r.method==='POST')")
-            assert len(revocations) == 1
-            assert revocations[0]['body']['signed_request']['message']['request_id'] == 'revoke:msk-0001'
-            assert revocations[0]['body']['signed_request']['message']['cluster_id'] == 'greatlibrary-testnet'
-            assert len([r for r in page.evaluate('window.requests') if r['address'].endswith('/network-session') and r['method']=='POST'])==0
-            page.locator('[data-mcel-purpose="navigation"] [data-value="worker"]').click()
-            assert page.locator('#worker-connect-wallet').is_hidden()
-            page.locator('[data-mcel-purpose="navigation"] [data-value="hub-choice"]').click()
-            assert page.locator('#worker-connect-wallet').is_visible()
-            page.locator('[data-mcel-radio-choices] input[value="slh"]').check()
-            assert page.locator('#worker-connect-wallet').is_hidden()
-            assert errors==[],errors
+            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:wallet-guards')?.connectReady === true")
+            yield page
+            assert not errors, errors
         finally:
             browser.close()
 
 
-def test_wallet_controls_refuse_mismatched_connected_hub():
-    pw=pytest.importorskip('playwright.sync_api')
-    executable=shutil.which('chromium') or shutil.which('chromium-browser')
-    with pw.sync_playwright() as driver:
-        browser=driver.chromium.launch(headless=True,**({'executable_path':executable} if executable else {}))
-        try:
-            page=browser.new_page()
-            page.evaluate(BACKEND)
-            page.evaluate("window.workerState.session='mainnet'")
-            page.set_content(render_worker_page(ROOT))
-            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
-            page.wait_for_function("() => document.getElementById('worker-wallet-session-context')?.textContent.includes('matching connected')")
-            assert page.locator('#worker-connect-wallet').is_visible()
-            assert page.locator('#worker-connect-wallet').is_disabled()
-            assert page.locator('#worker-request-multisession-key').is_disabled()
-            assert not any(r['method']=='POST' for r in page.evaluate('window.requests'))
-        finally:browser.close()
+def test_native_wallet_cutover_contract():
+    ir,_=compile_worker_application(ROOT)
+    nodes={n['id'] for n in ir['surfaces'][0]['nodes']}
+    for name in ('wallet-connect','wallet-disconnect','wallet-faucet-request','wallet-add-email','wallet-add-wallet','wallet-confirm-recovery','wallet-request-key','wallet-revoke-key','wallet-check-balances','wallet-fund'):
+        assert 'surface-node:worker.'+name in nodes
+    assert 'surface-node:worker.wallet-compat-anchor' not in nodes
+    html=render_worker_page(ROOT)
+    assert 'id="worker-connect-wallet"' not in html
+    assert 'id="mcel-wallet-staging"' not in html
+    assert 'function initWorkerWalletAuthority(' in html
+    for path in ('apps/worker-wallet-compat.html','scripts/dom-bindings/mcel-worker-wallet-bindings.js','styles/mcel-worker-wallet.css'):
+        assert not (ROOT/'main_computer/web/applications'/path).exists()
 
 
-def test_hub_navigation_and_wallet_workspace_follow_radio_before_server_save():
-    pw=pytest.importorskip('playwright.sync_api')
-    executable=shutil.which('chromium') or shutil.which('chromium-browser')
-    with pw.sync_playwright() as driver:
-        browser=driver.chromium.launch(headless=True,**({'executable_path':executable} if executable else {}))
-        try:
-            page=browser.new_page(viewport={'width':1100,'height':700})
-            errors=[]
-            page.on('pageerror',lambda exc:errors.append(str(exc)))
-            page.evaluate(BACKEND)
-            page.evaluate('''() => {
-              const original=window.fetch;
-              window.fetch=async (url,opts={})=>{
-                if(String(url).endsWith('/settings') && opts.method==='POST')
-                  await new Promise(done=>setTimeout(done,250));
-                return original(url,opts);
-              };
-            }''')
-            page.set_content(render_worker_page(ROOT))
-            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
-            nav='[data-mcel-purpose="navigation"] [data-value="hub-choice"]'
-            panel='#mcel-wallet-staging'
-            assert page.locator(nav).inner_text()=='Hub Choice\nTestnet'
-            assert page.locator('#worker-multisession-card').is_visible()
-            # Local state, navigation subtitle and workspace all change in the
-            # same event turn, without waiting for the saved Hub Choice POST.
-            snapshot=page.evaluate('''() => {
-              document.querySelector('[data-mcel-radio-choices] input[value="mainnet"]').click();
-              return {
-                selected:window.__mcelWorker.app.readState('state:selected-network'),
-                navigation:document.querySelector('[data-value="hub-choice"]').innerText,
-                subtitle:document.querySelector('[data-mcel-navigation-subtitle]').textContent,
-                walletVisible:!!document.querySelector('.mcel-worker-wallet-compat.is-visible'),
-                walletInHub:document.querySelector('.mcel-worker-wallet-compat')
-                  .closest('[data-mcel-region]')===document.querySelector('[data-mcel-radio-choices]')
-                  .closest('[data-mcel-region]')
-              };
-            }''')
-            assert snapshot=={'selected':'mainnet','navigation':'Hub Choice\nMainnet',
-                             'subtitle':'Mainnet','walletVisible':True,'walletInHub':True},snapshot
-            page.locator('[data-mcel-radio-choices] input[value="slh"]').click()
-            assert page.locator(nav).inner_text()=='Hub Choice\nSLH/SEH'
-            assert not page.locator('#worker-multisession-card').is_visible()
-            assert errors==[],errors
-        finally:
-            browser.close()
+def test_native_wallet_readiness_order_and_no_implicit_writes(native_page):
+    p=native_page
+    for first,last in [('wallet-connect','wallet-readiness-result'),('wallet-faucet-reason','wallet-faucet-request'),('wallet-faucet-request','wallet-faucet-result'),('wallet-key-reason','wallet-request-key'),('wallet-request-key','wallet-key-result'),('wallet-check-balances','wallet-balances'),('wallet-balances','wallet-fund'),('wallet-fund','wallet-funding-result')]:
+        assert p.evaluate('([a,b])=>Boolean(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING)',[node(first),node(last)]),(first,last)
+    assert p.locator(node('wallet-connect')+' button').is_enabled()
+    for name in ('wallet-faucet-request','wallet-request-key','wallet-fund'):
+        assert p.locator(node(name)+' button').is_disabled(),name
+    assert p.evaluate('window.requests.every(r=>r.method==="GET")')
+    p.evaluate('''() => {workerBridgeState.wallet={connected:true,address:window.workerState.wallet,chainId:'0x28757b1'};renderWorkerBridgeReadiness();}''')
+    p.wait_for_function("() => window.__mcelWorker.app.readState('state:wallet-guards').keyRequestReady")
+    assert p.locator(node('wallet-request-key')+' button').is_enabled()
+    p.evaluate("window.workerState.session='mainnet'")
+    p.evaluate("() => window.McelWorkerLegacyMarketplace.refresh().catch(()=>{})")
+    p.wait_for_function("() => !window.__mcelWorker.app.readState('state:wallet-guards').sessionReady")
+    assert p.locator(node('wallet-request-key')+' button').is_disabled()
+    assert p.locator(node('wallet-fund')+' button').is_disabled()
 
 
-def test_wallet_bridge_refresh_reconciles_button_after_hub_session_changes():
-    """The native UI can select Testnet before the legacy wallet cache catches up.
+def test_native_recovery_form(native_page):
+    p=native_page
+    p.locator(node('wallet-add-email')+' input').fill('example@example.com')
+    p.locator(node('wallet-add-email')+' button').click()
+    p.wait_for_function("() => window.__mcelWorker.app.readState('state:wallet-emails').some(x=>x.value==='example@example.com')")
+    assert 'example@example.com' in p.locator(node('wallet-recovery-emails')).inner_text()
+    p.locator(node('wallet-confirm-recovery')+' button').click()
+    p.wait_for_function("() => window.__mcelWorker.app.readState('state:wallet-recovery-result').recoveryConfirmed")
 
-    A successful backend refresh must re-enable Connect; a mismatched session
-    must disable it. Neither state transition performs a wallet RPC or Hub POST.
-    """
-    pw=pytest.importorskip('playwright.sync_api')
-    executable=shutil.which('chromium') or shutil.which('chromium-browser')
-    with pw.sync_playwright() as driver:
-        browser=driver.chromium.launch(headless=True,
-            **({'executable_path':executable} if executable else {}))
-        try:
-            page=browser.new_page()
-            page.evaluate(BACKEND)
-            page.evaluate("window.workerState.session='mainnet'")
-            page.set_content(render_worker_page(ROOT))
-            page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
-            page.wait_for_function("() => document.getElementById('worker-wallet-session-context')?.textContent.includes('matching connected')")
-            assert page.locator('#worker-connect-wallet').is_disabled()
 
-            # The backend changes from Mainnet to the selected Testnet Hub.
-            # The refresh must update the disabled control, not just its cache.
-            page.evaluate("window.workerState.session='testnet'")
-            page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh()")
-            assert 'Marketplace wallet context verified.' in page.locator('#worker-wallet-session-context').inner_text()
-            assert page.locator('#worker-connect-wallet').is_enabled()
-
-            # Passive hydration or an in-flight wallet request still wins over
-            # a verified Hub context; the refresh must not force-enable it.
-            page.evaluate("() => {workerWalletHookState='hydrating';renderWorkerBridgeReadiness()}")
-            page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh()")
-            assert page.locator('#worker-connect-wallet').is_disabled()
-            page.evaluate("() => {workerWalletHookState='idle';renderWorkerBridgeReadiness()}")
-            page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh()")
-            assert page.locator('#worker-connect-wallet').is_enabled()
-
-            # Conversely, a now-mismatched session must fail closed.
-            page.evaluate("window.workerState.session='mainnet'")
-            mismatch=page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh().then(()=>'accepted',()=> 'rejected')")
-            assert mismatch=='rejected'
-            assert page.locator('#worker-connect-wallet').is_disabled()
-            assert all(req['method']=='GET' for req in page.evaluate('window.requests'))
-        finally:
-            browser.close()
+def test_native_signed_key_commands(native_page):
+    p=native_page
+    p.evaluate('''() => {
+      workerBridgeState.wallet={connected:true,address:window.workerState.wallet,chainId:'0x28757b1',connectedAt:new Date().toISOString()};
+      window.MainComputerWalletLibrary.requestMultiSessionKeySignature=async () => ({signature:'0xmocked',wallet_address:window.workerState.wallet,chain_id:'0x28757b1',message:{request_id:'test'},kind:'main_computer_multisession_key_request'});
+      window.MainComputerWalletLibrary.revokeMultiSessionKeySignature=async ({requestContext,keyId}) => ({signature:'0xmocked',wallet_address:requestContext.wallet_address,chain_id:requestContext.chain_id,message:{action:'revoke_multisession_key',key_id:keyId,cluster_id:requestContext.cluster_id,request_id:`revoke:${keyId}`},kind:'main_computer_multisession_key_request'});
+      renderWorkerBridgeReadiness();
+    }''')
+    p.wait_for_function("() => window.__mcelWorker.app.readState('state:wallet-guards').keyRequestReady")
+    p.locator(node('wallet-request-key')+' button').click()
+    p.wait_for_function("() => window.__mcelWorker.app.readState('state:wallet-key-result').keyId==='msk-0001'")
+    p.locator(node('wallet-revoke-key')+' button').click()
+    p.wait_for_function("() => window.requests.some(r=>r.address.endsWith('/multisession-key/revoke') && r.method==='POST')")
+    p.wait_for_function("() => window.__mcelWorker.app.readState('state:wallet-key-result').keyState==='No active key'")
 
 
 def test_promoted_wallet_clicks_connect_disconnect_and_guard_mismatched_hub():
@@ -297,30 +185,33 @@ def test_promoted_wallet_clicks_connect_disconnect_and_guard_mismatched_hub():
               // calls and UI state transitions remain untouched. Balance/MSK
               // reads use the fake backend defined above.
             }''')
-            connect = page.locator('#worker-connect-wallet')
-            disconnect = page.locator('#worker-disconnect-wallet')
+            connect = page.locator(node('wallet-connect')+' button')
+            disconnect = page.locator(node('wallet-disconnect')+' button')
             assert connect.is_enabled()
             assert page.evaluate('window.walletRpc') == []
             assert page.evaluate('window.requests.every(r=>r.method==="GET")')
             for cycle in range(2):
                 connect.click()
-                page.wait_for_function("() => workerBridgeState.wallet.connected && workerWalletHookState==='idle' && !workerWalletCreditBalanceInFlight && document.getElementById('worker-connect-wallet').disabled")
+                page.wait_for_function("() => workerBridgeState.wallet.connected && workerWalletHookState==='idle' && !workerWalletCreditBalanceInFlight && document.querySelector('[data-mcel-node=\"surface-node:worker.wallet-connect\"] button').disabled")
                 assert page.evaluate('workerBridgeState.wallet.address') == WALLET
                 assert page.evaluate('workerBridgeState.wallet.chainId') == '0x28757b1'
                 assert connect.is_disabled()
                 disconnect.click()
-                page.wait_for_function("() => !workerBridgeState.wallet.connected && workerWalletHookState==='idle' && !document.getElementById('worker-connect-wallet').disabled")
+                page.wait_for_function("() => !workerBridgeState.wallet.connected && workerWalletHookState==='idle' && !document.querySelector('[data-mcel-node=\"surface-node:worker.wallet-connect\"] button').disabled")
                 assert page.evaluate('workerWalletBrowserProvider===null')
                 assert page.evaluate('window.walletRpc.map(r=>r.method)') == ['eth_requestAccounts','wallet_revokePermissions'] * (cycle+1)
             page.evaluate("window.workerState.session='mainnet'")
             assert page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh().then(()=>'accepted',()=> 'rejected')") == 'rejected'
+            page.wait_for_function("() => !window.__mcelWorker.app.readState('state:wallet-guards').sessionReady")
             assert connect.is_disabled()
             # Even forcibly removing the disabled state cannot bypass the
             # existing capturing session guard on the actual wallet button.
-            page.evaluate("() => {const b=document.getElementById('worker-connect-wallet');b.disabled=false;b.click()}")
+            page.evaluate("() => {const b=document.querySelector('[data-mcel-node=\"surface-node:worker.wallet-connect\"] button');b.disabled=false;b.click()}")
             assert page.evaluate('window.walletRpc.map(r=>r.method)') == ['eth_requestAccounts','wallet_revokePermissions'] * 2
             assert not page.evaluate('workerBridgeState.wallet.connected')
             assert not any(r['method']=='POST' and r['address'].endswith(('/network-session','/settings','/multisession-key/request','/multisession-key/revoke','/wallet-funding/complete')) for r in page.evaluate('window.requests'))
             assert errors == [], errors
         finally:
             browser.close()
+
+

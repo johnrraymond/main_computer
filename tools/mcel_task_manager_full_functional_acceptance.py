@@ -26,6 +26,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = Path('runtime/reports/mcel-task-manager-full-functional/report.json')
 FULL_TESTS = (
+    'tests/test_mcel_task_manager_reference_navigation.py',
     'tests/test_mcel_task_manager_functional_parity_frob.py',
     'tests/test_mcel_task_manager_navigation_layout.py',
     'tests/test_mcel_task_manager_operational_workspace.py',
@@ -36,6 +37,7 @@ FULL_TESTS = (
     'tests/test_mcel_reactivity_semantic_deferred_attribution.py',
 )
 SMOKE_TESTS = (
+    'tests/test_mcel_task_manager_reference_navigation.py::test_single_route_authority_and_no_retired_helpers',
     'tests/test_mcel_task_manager_functional_parity_frob.py::test_exact_incumbent_contract_and_paired_intents',
     'tests/test_mcel_task_manager_navigation_layout.py::test_authored_navigation_is_not_an_ordinary_query_control',
     'tests/test_mcel_task_manager_functional_shadow.py::test_oracle_coverage_incomplete_cannot_certify',
@@ -44,6 +46,10 @@ SMOKE_TESTS = (
     'tests/test_mcel_reactivity_semantic_deferred_attribution.py::test_exact_deferred_context_and_three_way_attribution',
 )
 FINGERPRINT_SOURCES = (
+    'tests/test_mcel_task_manager_reference_navigation.py',
+    'main_computer/mcel_navigation_contract.py',
+    'main_computer/web/applications/scripts/mcel-applications-shell.js',
+    'main_computer/web/applications/scripts/dom-bindings/navigation.js',
     'tools/mcel_task_manager_full_functional_acceptance.py',
     'tools/mcel_task_manager_functional_shadow.py',
     'tests/test_mcel_reactivity_revision_correlation.py',
@@ -53,11 +59,14 @@ FINGERPRINT_SOURCES = (
     'main_computer/web/applications/scripts/mcel-semantic-form-presentation-law.js',
     'main_computer/web/applications/scripts/mcel-semantic-chrome-presentation-law.js',
     'tools/mcel_task_manager_functional_parity_frob.py',
+    'tools/fixtures/mcel_task_manager_retired_dom/specimen.html',
+    'tools/fixtures/mcel_task_manager_retired_dom/contract.json',
     'main_computer/mcel_semantic_other_apps_host.py',
     'main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js',
     'main_computer/web/applications/scripts/mcel-reactivity-shadow-plugin.js',
+    'tools/fixtures/mcel_task_manager_generated_p3/application.js',
     'mcel_apps/task-manager/application.js',
-    'tools/fixtures/mcel_semantic_other_apps/task-manager/application.js',
+    'mcel_apps/task-manager/application.html',
 )
 
 

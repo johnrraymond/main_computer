@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from main_computer import mcel_source_authority_shadow as shadow
+from tools import historical_mcel_source_authority as shadow
 from tools import mcel_source_authority_shadow as cli
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,12 +71,13 @@ def test_shadow_does_not_change_any_existing_source_or_routes():
     assert "mcel_source_authority_shadow" not in route
 
 
-def test_file_manager_missing_canonical_is_not_resolved_to_a_fixture():
+def test_file_manager_canonical_package_has_no_incumbent_fallback():
     result = shadow.evaluate_source_authority("file-manager", ROOT)
-    assert result["canonicalCompile"] is None
-    assert result["sourceResolution"]["canonical"]["javascript"]["exists"] is False
-    assert result["sourceResolution"]["incumbent"]["javascript"]["exists"] is True
-    assert "MISSING_CANONICAL_JAVASCRIPT" in result["promotion"]["blockers"]
+    assert result["canonicalCompile"]["valid"]
+    assert result["canonicalCompile"]["applicationId"] == "file-explorer"
+    assert result["sourceResolution"]["canonical"]["javascript"]["exists"] is True
+    assert result["sourceResolution"]["incumbent"]["javascript"]["exists"] is False
+    assert result["sourceResolution"]["liveAuthority"] == "canonical-package"
     assert result["promotion"]["eligible"] is False
 
 

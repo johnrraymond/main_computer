@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+from main_computer.gateway_domains import domain
 
 HOSTS = {
     'dev': 'dev.main-computer.localhost',
@@ -26,8 +27,8 @@ def canonical_host(mode: str) -> str:
     return HOSTS[mode]
 
 
-def auth_origin(mode: str, port: int = TLS_PORT) -> str:
-    return f'https://{canonical_host(mode)}:{port}'
+def auth_origin(mode: str, port: int | None = None) -> str:
+    return f'https://{canonical_host(mode)}:{domain('primary' if mode == 'onlyoffice' else mode).gateway_port if port is None else port}'
 
 
 def managed_browser_resolver_rules() -> str:
@@ -36,11 +37,12 @@ def managed_browser_resolver_rules() -> str:
     return maps + ', MAP *.main-computer.localhost ^NOTFOUND, EXCLUDE localhost'
 
 
-def validate_origin(value: str, *, port: int = TLS_PORT) -> bool:
+def validate_origin(value: str, *, port: int | None = None) -> bool:
     try:
         parsed = urlsplit(value)
+        expected = {host: domain('primary' if mode == 'onlyoffice' else mode).gateway_port for mode,host in HOSTS.items()}
         return (parsed.scheme == 'https' and parsed.hostname in HOSTS.values()
-                and parsed.port == port and not parsed.username and not parsed.password
+                and parsed.port == (expected.get(parsed.hostname) if port is None else port) and not parsed.username and not parsed.password
                 and not parsed.path.rstrip('/') and not parsed.query and not parsed.fragment)
     except ValueError:
         return False
@@ -48,6 +50,8 @@ def validate_origin(value: str, *, port: int = TLS_PORT) -> bool:
 
 def active_auth_hosts(primary_owner: str) -> frozenset[str]:
     """Only one of Dev and Unleashed may own the primary backend lane."""
+    if primary_owner in {'debug', 'safe'}:
+        return frozenset((HOSTS[primary_owner],))
     if primary_owner not in {'dev', 'unleashed'}:
         raise ValueError('PRIMARY_LANE_OWNER_REQUIRED')
     return frozenset((HOSTS[primary_owner], HOSTS['debug'], HOSTS['safe']))

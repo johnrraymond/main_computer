@@ -67,8 +67,8 @@ def test_color_contract_v3_is_deterministic_in_every_existing_theme():
 
 def test_official_dsl_transmits_only_semantic_color_declarations(tmp_path):
     from main_computer.mcel_dsl_compiler import compile_dsl_application
-    source=(ROOT/'mcel_apps/slh/network/application.js').read_text()
-    original='fields:{address:text,port:integer,tlsSha256:text},defaults:{port:8899},intent:inspect'
+    source=(ROOT/'mcel_apps/slh/application.js').read_text()
+    original='intent:connectNetwork,when:isTarget("network")'
     assert original in source
     changed=source.replace(original,
         original+',color:{role:"action.inspect",surface:"control",context:"form",consequence:"routine"}',1)
@@ -76,7 +76,8 @@ def test_official_dsl_transmits_only_semantic_color_declarations(tmp_path):
     report=compile_dsl_application(authored)
     assert report.valid,report.diagnostics
     nodes=report.normalized_ir['surfaces'][0]['nodes']
-    form=next(node for node in nodes if node['nodeKind']=='form')
+    form=next(node for node in nodes if node['id']=='surface-node:slh.connect-network-slh')
+    assert form['nodeKind']=='form'
     assert form['color']=={'role':'action.inspect','surface':'control','context':'form','consequence':'routine'}
     invalid=tmp_path/'invalid.js'
     invalid.write_text(source.replace(original,original+',color:{role:"action.inspect",surface:"control",background:"red"}',1))

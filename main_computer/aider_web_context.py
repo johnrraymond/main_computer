@@ -12,8 +12,9 @@ from typing import Any
 class AiderWebContextStore:
     """Persist visible web-context history for the Aider dock."""
 
-    def __init__(self, root: Path, *, max_archives: int = 80, max_entries: int = 400) -> None:
+    def __init__(self, root: Path, *, max_archives: int = 80, max_entries: int = 400, default_repo_dir: str = ".") -> None:
         self.root = root.resolve()
+        self.default_repo_dir = default_repo_dir
         self.archives_dir = self.root / "archives"
         self.histories_dir = self.root / "histories"
         self.active_path = self.root / "active.json"
@@ -315,7 +316,7 @@ class AiderWebContextStore:
                 return active
             except Exception:
                 pass
-        active = self._new_session(archive_id=self._archive_id())
+        active = self._new_session(repo_dir=self.default_repo_dir, archive_id=self._archive_id())
         self._write_session(self.active_path, active)
         self._sync_active_archive(active)
         return active

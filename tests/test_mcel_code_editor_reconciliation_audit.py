@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from main_computer import mcel_code_editor_reconciliation_audit as audit
+from tools import historical_mcel_code_editor_reconciliation as audit
 from tools import mcel_code_editor_reconciliation_audit as cli
 
 ROOT = Path(__file__).resolve().parents[1]

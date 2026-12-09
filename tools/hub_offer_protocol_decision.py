@@ -20,8 +20,8 @@ def decide(root: Path | None = None) -> dict[str, object]:
 
     energy = source('main_computer/viewport_routes_energy.py')
     dispatch = source('main_computer/viewport_route_dispatch.py')
-    js = source('main_computer/web/applications/scripts/worker.js')
-    html = source('main_computer/web/applications/apps/worker.html')
+    js = source('main_computer/web/applications/scripts/mcel-marketplace-worker.js')
+    dsl = source('mcel_apps/worker/application.js')
     dev = source('main_computer/exp_fdb_hub.py')
     stable = source('main_computer/stable_hub.py')
     live = source('main_computer/worker_live_session.py')
@@ -35,7 +35,7 @@ def decide(root: Path | None = None) -> dict[str, object]:
         missing.append('unparseable:main_computer/viewport_routes_energy.py')
     get = lambda name: methods.get(name,'')
     checks = {
-        'worker_page_uses_authenticated_offer_sync': ('/api/applications/worker/offer-sync' in js and 'id="worker-register-offer"' in html),
+        'worker_page_uses_authenticated_offer_sync': ('/api/applications/worker/offer-sync' in js and '"register-offer"' in dsl and '"registerMarketplaceOffer"' in dsl),
         'offer_sync_viewport_route_present': ('"/api/applications/worker/offer-sync"' in dispatch and '_handle_worker_offer_sync()' in dispatch),
         'obsolete_worker_page_rest_endpoint_deleted': ('/api/applications/worker/register-offer' not in dispatch and '/api/applications/worker/register-offer' not in js and '_handle_worker_offer_register' not in methods and '_post_worker_registration_to_hub' not in methods),
         'normal_availability_without_work_now_override': ('normal_allowed' in get('_worker_offer_sync_pending') and 'normal_allowed' in get('_handle_worker_offer_sync') or 'normal_allowed' in get('_worker_offer_sync_pending')),

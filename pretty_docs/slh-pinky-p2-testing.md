@@ -1,5 +1,7 @@
 # SLH Pinky Promise P0–P2 Verification — Windows Harness
 
+> **Historical phase/laboratory scope:** Pricing, fixture amounts, signer/configuration prerequisites and acceptance status below describe the original test scope, not current production policy or a required production recipient identity. See the [current governing Pinky Promise specification](slh-pinky-promise-economy.md) for V2, automatic protected signer authority and live release criteria. Do not reinterpret historical results as live settlement.
+
 **Status:** P0 acceptance blocker, P1 durable organization wallet and read-only Hub balance, P2 direct-TLS private Requester/Worker path. **Not a Pinky Promise end-to-end certificate.** P3 fixed assessment is separately described in [P3 verification](slh-pinky-p3-testing.md); P4 Reserve settlement, P5 feedback, P6 acceptance remain outstanding.
 
 Run from repository root after installing P0, P1, and P2 (and the governing docs patch):

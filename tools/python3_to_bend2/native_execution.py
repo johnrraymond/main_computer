@@ -92,25 +92,17 @@ def _decode(data: bytes) -> str:
 
 def _wsl(script: str, bend: str, *args: str, source: bytes = b'',
          timeout: float) -> subprocess.CompletedProcess[str]:
-    cmd = ['wsl.exe', '--cd', '/', '--exec', 'sh', '-c', script,
-           'python3-to-bend2', bend, *args]
-    result = subprocess.run(cmd, input=source, capture_output=True, timeout=timeout,
-                            check=False)
-    return subprocess.CompletedProcess(cmd, result.returncode,
-                                       _decode(result.stdout), _decode(result.stderr))
+    raise OSError('DIRECT_WSL_RETIRED: use python -m tools.python3_to_bend2 docker run ...')
 
 
 def preflight(bend: str, *, wsl: bool = False) -> Preflight:
-    if wsl and sys.platform != 'win32':
-        return Preflight(False, 'WSL_ONLY_AVAILABLE_ON_WINDOWS')
-    if not shutil.which('wsl.exe' if wsl else bend):
-        return Preflight(False, 'WSL_LAUNCHER_NOT_FOUND' if wsl else 'BEND_EXECUTABLE_NOT_FOUND')
+    if wsl:
+        return Preflight(False, 'DIRECT_WSL_RETIRED: use python -m tools.python3_to_bend2 docker run ...')
+    if not shutil.which(bend):
+        return Preflight(False, 'BEND_EXECUTABLE_NOT_FOUND')
     try:
-        if wsl:
-            result = _wsl(_VERSION, bend, timeout=30)
-        else:
-            result = subprocess.run([bend, 'version'], capture_output=True, text=True,
-                                    timeout=30, check=False)
+        result = subprocess.run([bend, 'version'], capture_output=True, text=True,
+                                timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         return Preflight(False, f'NATIVE_PREFLIGHT_EXCEPTION {error}')
     output = (result.stdout + '\n' + result.stderr).strip()

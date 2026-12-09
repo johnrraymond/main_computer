@@ -115,6 +115,11 @@ async_js='''async (profile) => {
   return metrics;
 }'''
 
+def fixture_script(name: str) -> Path:
+    """Historical rollback specimens are never resolved from the served web tree."""
+    folder = 'tools/fixtures/mcel_file_explorer_retired/scripts' if name.startswith('mcel-file-explorer-candidate-') else 'main_computer/web/applications/scripts'
+    return ROOT / folder / name
+
 def hosted_url(base, profile):
     p=urlsplit(base)
     query=dict(parse_qsl(p.query,keep_blank_values=True))
@@ -144,7 +149,7 @@ def run(output:Path=OUT,host_url:str|None=None):
                     errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
                     page.set_content(HTML);page.add_style_tag(content=stylesheet.read_text(encoding='utf-8'))
                     for name in SCRIPTS:
-                        page.add_script_tag(content=(ROOT/'main_computer/web/applications/scripts'/name).read_text(encoding='utf-8'))
+                        page.add_script_tag(content=fixture_script(name).read_text(encoding='utf-8'))
                     page.evaluate(TRANSPORT)
                     try:data=page.evaluate(async_js,profile)
                     except Exception as e:data={'error':str(e)}
@@ -172,72 +177,8 @@ def run(output:Path=OUT,host_url:str|None=None):
                         page.screenshot(path=str(output/f'file-explorer-{profile}-{width}.png'),full_page=True)
                     page.close()
             if host_url:
-                report['hostCases']=[]
-                for profile in PROFILES:
-                    page=browser.new_page(viewport={'width':1100,'height':820})
-                    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
-                    case={'profile':profile,'status':'BLOCKED','checks':{},'browserErrors':errors}
-                    try:
-                        response=page.goto(hosted_url(host_url,profile),wait_until='domcontentloaded',timeout=20000)
-                        page.wait_for_function('''() => document.querySelector('#file-explorer-app .mcel-file-explorer-candidate-host')!==null''',timeout=13000)
-                        page.wait_for_function('''() => window.McelFileExplorerCandidate?.status()?.domain?.phase==='ready' ||
-                             window.McelFileExplorerCandidate?.status()?.domain?.phase==='error' ''',timeout=13000)
-                        # A real declared Refresh must complete AFTER the initial load.
-                        # Merely checking all([]) receipts made the old gate vacuous.
-                        before=page.evaluate('''() => McelFileExplorerCandidate.status().version''')
-                        page.locator('[data-mcel-shell-action="refresh-directory"]').click()
-                        page.wait_for_function('''before => {
-                          const s=McelFileExplorerCandidate.status();
-                          return s.version>before && s.operation?.phase==='completed';
-                        }''',arg=before,timeout=15000)
-                        data=page.evaluate('''before => {
-                          const root=document.getElementById('file-explorer-app');
-                          const state=McelFileExplorerCandidate.status();
-                          const shell=root.querySelector('.mcel-application-shell');
-                          const roots=state.domain.roots||[],entries=state.domain.entries||[];
-                          const keys=region=>[...root.querySelectorAll(`[data-mcel-region="${region}"] tbody tr`)]
-                            .map(tr=>tr.dataset.mcelRowKey);
-                          const receipts=FileExplorerSemanticAdapter.listReceipts();
-                          const latestRead=receipts.filter(r=>r.intentId==='listDirectory').slice(-1)[0];
-                          const operation=state.operation;
-                          return {profile:shell?.dataset.mcelPresentation,
-                            legacyHidden:root.querySelector('.file-explorer-shell')?.hidden,
-                            source:McelFileExplorerCandidateSource.metadata.sourceSha256,
-                            sourceCount:roots.length,renderedRoots:keys('region:roots').length,
-                            rootKeys:roots.map(r=>String(r.id)),renderedRootKeys:keys('region:roots'),
-                            entryCount:entries.length,renderedEntries:keys('region:entries').length,
-                            entryKeys:entries.map(e=>String(e.relative_path)),renderedEntryKeys:keys('region:entries'),
-                            phase:state.domain.phase,readOnly:state.domain.readOnly,
-                            beforeVersion:before,afterVersion:state.version,operationPhase:operation?.phase,
-                            operationReceipt:operation?.receipt,latestReadReceipt:latestRead,
-                            receiptCount:receipts.length,
-                            documentWidth:document.documentElement.scrollWidth,viewport:innerWidth};
-                        }''',before)
-                        checks={'http200':response is not None and response.status==200,
-                          'correct-profile':data['profile']==profile,
-                          'legacy-hidden':data['legacyHidden'] is True,
-                          'source-hash':data['source']==source['sourceSha256'],
-                          'real-roots-parity':data['sourceCount']==data['renderedRoots'] and data['sourceCount']>0,
-                          'real-entries-parity':data['entryCount']==data['renderedEntries'],
-                          'exact-root-identity-parity':data['rootKeys']==data['renderedRootKeys'],
-                          'exact-entry-identity-parity':data['entryKeys']==data['renderedEntryKeys'],
-                          'refresh-version-advanced':data['afterVersion']>data['beforeVersion'],
-                          'refresh-operation-completed':data['operationPhase']=='completed' and
-                            data['operationReceipt'] is not None and data['operationReceipt'].get('ok') is True and
-                            data['operationReceipt'].get('afterVersion',0)>data['beforeVersion'],
-                          'actual-read-receipt':data['latestReadReceipt'] is not None and
-                            data['latestReadReceipt'].get('readOnly') is True and
-                            data['latestReadReceipt'].get('mutationAttempted') is not True and
-                            data['latestReadReceipt'].get('status')=='pass',
-                          'adapter-ready-read-only':data['phase']=='ready' and data['readOnly'] is True,
-                          'no-horizontal-overflow':data['documentWidth']<=data['viewport']+2,
-                          'no-browser-errors':not errors}
-                        case.update(status='PASS' if all(checks.values()) else 'FAIL',checks=checks,evidence=data)
-                    except Exception as e:
-                        case.update(status='BLOCKED',reason=str(e)[:600])
-                    report['hostCases'].append(case)
-                    page.close()
-                report['hosted']='PASS' if all(c['status']=='PASS' for c in report['hostCases']) else 'BLOCKED' if any(c['status']=='BLOCKED' for c in report['hostCases']) else 'FAIL'
+                report['hosted']='RETIRED'
+                report['hostCases']=[{'status':'RETIRED','reason':'Legacy candidate has no hosted mount; use mcel_file_manager_full_functional_acceptance for the canonical application.'}]
         finally:browser.close()
     report['offline']='PASS' if source['status']=='PASS' and all(c['status']=='PASS' for c in report['browserCases']) else 'FAIL'
     report['acceptance']='INCOMPLETE' # human aesthetic and comparative labor still outstanding

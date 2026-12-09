@@ -53,7 +53,7 @@ def test_ir_is_layout_free_and_risk_scoped(app):
     assert {e["risk"] for e in ir["effects"]} == ({"external-read", "source-write", "consequential"} if app=="code-editor" else {"external-read", "consequential"} if app=="task-manager" else {"external-read"})
     assert len(ir["provenance"]["frontend"]["sourceFiles"])==2
     assert ir["surfaces"][0]["interfaceIntent"]["hierarchy"]
-    assert 'data-mcel-presentation="expert"' not in (ROOT/f'tools/fixtures/mcel_semantic_other_apps/{app}/application.html').read_text()
+    assert 'data-mcel-presentation="expert"' not in (ROOT / ('mcel_apps/file-explorer/application.html' if app == 'file-manager' else f'mcel_apps/{app}/application.html')).read_text()
 
 @pytest.mark.parametrize("app",APPS)
 def test_reject_unexpected_authority_in_ir(app,monkeypatch):
@@ -115,8 +115,8 @@ def test_no_external_authority_without_selected_entry(browser):
         assert result['disposition']=='refused-before-attempt'
         assert page.evaluate('window.__networkCalls.length')==before
         # Port refuses forged source-write requests even when caller bypasses UI.
-        admitted=page.evaluate('''async()=>McelSemanticReadPorts.create({appId:"semantic-file-manager"}).authorize({
-          appId:'semantic-file-manager',intentId:'intent:preview-entry',effectId:'effect:preview-entry.request',
+        admitted=page.evaluate('''async()=>McelSemanticReadPorts.create({appId:"file-explorer"}).authorize({
+          appId:'file-explorer',intentId:'intent:preview-entry',effectId:'effect:preview-entry.request',
           capabilityId:'capability:filesystem-read',operation:'preview',runtimeMethod:'readPreview',
           risk:'source-write',arguments:{rootId:'workspace',relativePath:'README.md'}})''')
         assert admitted is False
@@ -154,7 +154,7 @@ def test_refresh_of_same_root_revokes_stale_preview(browser):
 
 def test_no_app_specific_layout_css():
     css=(ROOT/'main_computer/web/applications/styles/mcel-semantic-workbench.css').read_text()
-    for term in ('file-manager','task-manager','code-editor','semantic-file-manager','semantic-code-editor'):
+    for term in ('file-manager','task-manager','code-editor','file-explorer','semantic-code-editor'):
         assert term not in css
     assert 'data-mcel-purpose="navigation"' in css
 
@@ -163,7 +163,7 @@ def test_port_scoped_to_exact_application_and_rejects_stale_selection(browser):
     try:
         # Port cannot be retargeted to another app by forging the request body.
         result=page.evaluate('''async()=>{
-          const port=McelSemanticReadPorts.create({appId:'semantic-file-manager'});
+          const port=McelSemanticReadPorts.create({appId:'file-explorer'});
           return port.authorize({appId:'semantic-code-editor',intentId:'intent:list-files',
             effectId:'effect:list-files.request',capabilityId:'capability:source-reader',
             operation:'list',runtimeMethod:'listSourceFiles',risk:'external-read',arguments:{}});
@@ -173,8 +173,8 @@ def test_port_scoped_to_exact_application_and_rejects_stale_selection(browser):
         assert page.evaluate('window.__mcelWorkbench.app.readState("state:selected-root")')=='workspace' 
         # A selected path which was not in the served directory cannot be read.
         result=page.evaluate('''async()=>{
-          const port=McelSemanticReadPorts.create({appId:'semantic-file-manager'});
-          return port.authorize({appId:'semantic-file-manager',intentId:'intent:preview-entry',
+          const port=McelSemanticReadPorts.create({appId:'file-explorer'});
+          return port.authorize({appId:'file-explorer',intentId:'intent:preview-entry',
             effectId:'effect:preview-entry.request',capabilityId:'capability:filesystem-read',
             operation:'preview',runtimeMethod:'readPreview',risk:'external-read',
             arguments:{rootId:'workspace',relativePath:'unlisted-secret.txt'}});

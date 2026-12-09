@@ -29,6 +29,9 @@ def test_legacy_editor_sources_and_routes_are_gone():
     assert "/api/applications/spreadsheet/" not in dispatch
     assert "/applications/spreadsheet/smoke" not in dispatch
     assert "ViewportSpreadsheetRoutesMixin" not in (ROOT / "main_computer/viewport_server.py").read_text(encoding="utf-8")
-    assert 'return "spreadsheet", "onlyoffice"' in (ROOT / "main_computer/viewport_routes_file_explorer.py").read_text(encoding="utf-8")
-    assert '/applications/onlyoffice?chat_vars=' in (ROOT / "main_computer/viewport_routes_chat_console.py").read_text(encoding="utf-8")
+    from main_computer.mcel_navigation_contract import file_resource_handler
+    assert file_resource_handler("spreadsheet") == "onlyoffice"
+    assert 'return "spreadsheet", file_resource_handler("spreadsheet")' in (ROOT / "main_computer/viewport_routes_file_explorer.py").read_text(encoding="utf-8")
+    assert '/applications/onlyoffice?chat_vars=' in (ROOT / "main_computer/mcel_navigation_receipts.py").read_text(encoding="utf-8")
+    assert 'ledger.lookup(owner' in (ROOT / "main_computer/viewport_routes_onlyoffice.py").read_text(encoding="utf-8")
     assert "window.MainComputerWorkbookImportSnippet" in (WEB / "scripts/chat-console.js").read_text(encoding="utf-8")

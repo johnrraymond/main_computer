@@ -21,7 +21,7 @@ from email.utils import parsedate_to_datetime
 from email.parser import BytesParser
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, quote
 from urllib.request import (Request, build_opener, HTTPRedirectHandler,
                             HTTPCookieProcessor, ProxyHandler)
@@ -801,6 +801,101 @@ def fresh_private_target_admin(root):
 def _lifecycle_lock(root):
     # Separate from the owner-auth lock: start authenticates while holding this.
     return _auth_lock(_private_folder(private_state(root).parent / 'lifecycle') / 'lock')
+
+
+# Script-only recovery: never invoke this from ordinary HTTP requests or
+# replay a mail mutation. The caller must explicitly authorize a restart.
+_INTERNAL_HEALTH_PROBE = r"""
+const http = require('http');
+const os = require('os');
+const addresses = [...new Set(Object.values(os.networkInterfaces()).flat()
+    .filter(a => a.family === 'IPv4').map(a => a.address))];
+function probe(host) {
+    return new Promise(resolve => {
+        const request = http.get({host, port: 8090, path: '/healthz'}, response => {
+            response.resume();
+            response.on('end', () => resolve(response.statusCode === 200));
+            response.on('error', () => resolve(false));
+        });
+        request.setTimeout(4000, () => request.destroy());
+        request.on('error', () => resolve(false));
+    });
+}
+Promise.all(addresses.map(probe)).then(results => {
+    process.stdout.write(addresses.includes('127.0.0.1') &&
+        addresses.some(a => !a.startsWith('127.')) && results.every(Boolean)
+        ? 'HEALTHY' : 'UNHEALTHY');
+});
+"""
+
+
+def _published_health(record):
+    try:
+        status, _, _ = Client(record).call('/healthz', timeout=5)
+    except (TimeoutError, URLError) as exc:
+        # A refused connection, DNS error, HTTP rejection, etc. is NOT the
+        # specific accepted-TCP/no-HTTP-response failure witnessed on Windows.
+        if isinstance(exc, TimeoutError) or isinstance(exc.reason, TimeoutError):
+            return 'TIMEOUT'
+        raise GoferError('GOFER_PUBLISHED_ENDPOINT_UNREACHABLE') from None
+    except OSError:
+        raise GoferError('GOFER_PUBLISHED_ENDPOINT_UNREACHABLE') from None
+    if status != 200:
+        raise GoferError('GOFER_PUBLISHED_HEALTH_REJECTED')
+    return 'HEALTHY'
+
+
+def _recover_published_endpoint(record):
+    """Caller holds lifecycle lock and has authorized one container restart."""
+    before = inspect(record, require_running=True)
+    cid = before.get('Id')
+    started = before.get('State', {}).get('StartedAt')
+    if not isinstance(cid, str) or not re.fullmatch(r'[a-f0-9]{64}', cid) or not started:
+        raise GoferError('GOFER_RECOVERY_CONTAINER_ID_UNVERIFIED')
+    if _published_health(record) == 'HEALTHY':
+        return 'HEALTHY'
+    # Confirm TCP acceptance independently, and health on both internal
+    # interfaces. A stopped service or broken listener is not this fault.
+    try:
+        with socket.create_connection(('127.0.0.1', record['port']), timeout=3):
+            pass
+    except OSError:
+        raise GoferError('GOFER_PUBLISHED_TCP_UNREACHABLE') from None
+    try:
+        internal = docker('exec', cid, 'node', '-e', _INTERNAL_HEALTH_PROBE, timeout=12).strip()
+    except GoferError:
+        raise GoferError('GOFER_INTERNAL_HEALTH_UNVERIFIED') from None
+    if internal != 'HEALTHY':
+        raise GoferError('GOFER_INTERNAL_HEALTH_UNVERIFIED')
+    # Avoid restarting a transiently slow endpoint or a changed container.
+    if _published_health(record) == 'HEALTHY':
+        return 'TRANSIENT_RECOVERED'
+    current = inspect(record, require_running=True)
+    if current.get('Id') != cid or current['State'].get('StartedAt') != started:
+        raise GoferError('GOFER_RECOVERY_CONTAINER_CHANGED')
+    print('MC_GOFER_RECOVERY PUBLISHED_ENDPOINT_UNREACHABLE; restarting exact Gofer container once (pending jobs may resume)', flush=True)
+    docker('restart', cid, timeout=120)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        current = inspect(record, require_running=True)
+        if current.get('Id') != cid:
+            raise GoferError('GOFER_RECOVERY_CONTAINER_CHANGED')
+        try:
+            healthy = _published_health(record) == 'HEALTHY'
+        except GoferError:
+            healthy = False
+        if healthy and current['State'].get('StartedAt') != started:
+            print('MC_GOFER_RECOVERY PASS', flush=True)
+            return 'RESTARTED'
+        time.sleep(1)
+    raise GoferError('GOFER_PUBLISHED_ENDPOINT_RECOVERY_FAILED')
+
+
+def recover_published_endpoint(root):
+    """Explicitly authorized preflight/cleanup recovery, serialized with install."""
+    with _lifecycle_lock(root):
+        _, record = state(root)
+        return _recover_published_endpoint(record)
 
 
 def start(root):

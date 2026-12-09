@@ -1,6 +1,6 @@
 # Website Builder remote Coolify publishing runbook
 
-Status: working operator draft, first captured 2026-06-07.
+Status: working operator draft, first captured 2026-06-07; source reconciliation WB01, 2026-12-06. No live remote certification is implied.
 
 This document records the remote Coolify deployment path for Website Builder
 publishing. It is intentionally written as an operator runbook so the deployment
@@ -17,7 +17,7 @@ pretty_docs/mcel-website-builder-requirements.md
 
 Use that document for the documentation-first app requirements: saved website
 project folders, builder state, preview lanes, blog/runtime setup, local/dev/remote
-publish separation, Coolify target evidence, and Git Tools handoff boundaries.
+publish separation, Coolify target evidence, and Revision Control handoff boundaries.
 This runbook remains the operator path for remote Coolify publishing.
 
 
@@ -97,17 +97,9 @@ The current snapshot already has part of this flow:
 - `tools/local-prod/README-coolify-local-docker.md` documents the local Coolify
   smoke path.
 
-The snapshot does **not** yet contain the command scripts referenced by the
-remote publish plan:
+The WB01 snapshot contains `deploy/coolify/push_site_scp.py`. The alternative `deploy/coolify/push_site_local.py` is absent. The SCP path is implemented in source but is not certified end-to-end by this audit. Treat the absent alternative as unavailable rather than guessing an equivalent command.
 
-```text
-deploy/coolify/push_site_scp.py
-deploy/coolify/push_site_local.py
-```
-
-Until those scripts, or an equivalent Coolify API deploy path, are added, this
-runbook is the remote host setup contract and the Website Builder publish path is
-not end-to-end complete.
+MCEL migration requires separate save, read-only deployment planning, explicit execution and post-execution verification. The incumbent dry-run path can save supplied source before honoring dry run; do not treat it as read-only until WB06 corrects and tests it. Bind the plan to an exact saved revision, site, lane, target and admitted operation. Failure must not mark the target verified.
 
 ## Phase 0 - choose the first remote shape
 
@@ -339,9 +331,7 @@ environment:  production
 to the remote host. `publish_mode=local_server` is a local Coolify rehearsal
 shortcut and should not be used as the real remote production mode.
 
-Current blocker: the repo snapshot does not yet include
-`deploy/coolify/push_site_scp.py`, so the remote publish plan will report the
-missing command script until a follow-up patch adds it.
+WB01: `deploy/coolify/push_site_scp.py` is present in the snapshot. Verify its actual execution and receipt in WB06; the alternative local-server script remains absent.
 
 ## Phase 7 - target remote file/runtime layout
 
@@ -431,27 +421,11 @@ selection patch rather than guessing `uuid=<site-id>`.
 
 ### Publish plan says command script is missing
 
-This is expected in the current snapshot because these referenced files are not
-present yet:
+The SCP script is present in the WB01 snapshot. A missing-script diagnostic for it warrants checking the actual installed checkout and resolved command path. `deploy/coolify/push_site_local.py` is absent; do not claim the alternative is operational.
 
-```text
-deploy/coolify/push_site_scp.py
-deploy/coolify/push_site_local.py
-```
+## Phase 10 - remaining migration work
 
-The next implementation patch should add at least the SCP publisher or replace
-the command-template path with a Coolify API resource deployment path.
-
-## Phase 10 - next documentation/code updates
-
-Track updates in small patches:
-
-1. Add this runbook.
-2. Add the remote SCP publisher script and tests.
-3. Add the Website Builder UI/operator path for accepting remote target values.
-4. Add a Coolify resource discovery/persist step so Publish never guesses UUIDs.
-5. Add remote publish smoke verification.
-6. Add a remote Directus/blog dependency contract.
+WB06 must correct read-only preflight, verify local/dev/remote paths independently, bind deployment to immutable saved source and target evidence, preserve storage dependencies, and expose actual execution and verification receipts. Missing resource IDs, credentials, scripts or remote services are explicit blockers. WB10 requires live evidence before production cutover. Earlier operator phases remain reference instructions, not newly verified installation guidance.
 
 ## External references checked
 

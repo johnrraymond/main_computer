@@ -1,4 +1,4 @@
-"""Native MCEL Worker with existing marketplace wallet compatibility.
+"""Canonical MCEL Worker with retained marketplace wallet operations.
 
 The canonical Worker UI now selects this semantic view by default. Marketplace
 signing, wallet/MSK management, and runtime APIs retain the established backend.
@@ -22,12 +22,11 @@ ASSETS = (
     "main_computer/web/applications/scripts/mcel-diagnostic-early-bootstrap.js",
     "main_computer/web/applications/scripts/mcel-semantic-layout-inference.js",
     "main_computer/web/applications/scripts/mcel-semantic-value-updaters.js",
+    "main_computer/web/applications/scripts/mcel-resource-navigation.js",
     "main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js",
     "main_computer/web/applications/scripts/mcel-semantic-worker-ports.js",
-    "main_computer/web/applications/scripts/dom-bindings/worker.js",
-    "main_computer/web/applications/scripts/worker.js",
-    "main_computer/web/applications/scripts/dom-bindings/wallet.js",
-    "main_computer/web/applications/scripts/wallet.js",
+    "main_computer/web/applications/scripts/mcel-marketplace-worker.js",
+    "main_computer/web/applications/scripts/mcel-wallet-msk-signing.js",
 )
 
 
@@ -51,7 +50,7 @@ def compile_worker_application(repo: Path = ROOT) -> tuple[dict, dict]:
     if set(capabilities) != {"capability:worker-observer", "capability:worker-hub-choice-control",
                              "capability:worker-destination-control", "capability:worker-policy-control",
                              "capability:worker-slh-target-control", "capability:worker-marketplace-observer",
-                             "capability:worker-marketplace-settings", "capability:worker-marketplace-actions", "capability:worker-enrollment"}:
+                             "capability:worker-marketplace-settings", "capability:worker-marketplace-actions", "capability:worker-enrollment", "capability:worker-wallet-observer", "capability:worker-wallet-control"}:
         raise WorkerSemanticApplicationError("Worker migration may not invent external authorities")
     risks = {"capability:worker-observer": "external-read",
              "capability:worker-hub-choice-control": "consequential",
@@ -61,7 +60,9 @@ def compile_worker_application(repo: Path = ROOT) -> tuple[dict, dict]:
              "capability:worker-marketplace-observer": "external-read",
              "capability:worker-marketplace-settings": "consequential",
              "capability:worker-marketplace-actions": "consequential",
-             "capability:worker-enrollment": "consequential"}
+             "capability:worker-enrollment": "consequential",
+             "capability:worker-wallet-observer": "external-read",
+             "capability:worker-wallet-control": "consequential"}
     if any(capabilities[key].get("risk") != risk for key, risk in risks.items()):
         raise WorkerSemanticApplicationError("Worker capability risk mismatch")
     try:
@@ -86,39 +87,15 @@ def render_worker_page(repo: Path = ROOT, *, canonical: bool = False) -> str:
     css = (repo / STYLE).read_text(encoding="utf-8")
     if "</style" in css.lower():
         raise WorkerSemanticApplicationError("Unsafe Worker stylesheet")
-    # Reuse the existing Wallet, MSK, recovery, faucet and bridge controls
-    # verbatim. Their click handlers are the accepted legacy implementation;
-    # the full legacy Worker initialization never runs in this route.
-    wallet_html = (repo / "main_computer/web/applications/apps/worker-wallet-compat.html").read_text(encoding="utf-8")
-    if "</template" in wallet_html.lower() or "<script" in wallet_html.lower():
-        raise WorkerSemanticApplicationError("Wallet compatibility template must be inert")
-    wallet_css = (repo / "main_computer/web/applications/styles/worker.css").read_text(encoding="utf-8")
-    if "</style" in wallet_css.lower():
-        raise WorkerSemanticApplicationError("Unsafe Wallet compatibility stylesheet")
     scripts = "".join(_script(repo, path) for path in ASSETS)
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
 <title>Worker · MCEL candidate</title><style>{css}
-{wallet_css}
-.mcel-worker-wallet-compat {{ display:none; color:var(--mcel-theme-ink,#e4edf2); --ink:var(--mcel-theme-ink,#e4edf2); --gold:var(--mcel-theme-accent,#f6c75b); --muted:var(--mcel-theme-muted,#b6c6d0); --sky:var(--mcel-theme-accent-2,#8bcff2); width:100%; min-width:0; }}
-.mcel-worker-wallet-compat.is-visible {{display:block}}
-.mcel-worker-wallet-compat .worker-wallet-inner {{display:grid;gap:12px;min-width:0;}}
-.mcel-worker-wallet-compat .worker-wallet-card-grid {{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:10px}}
-.mcel-worker-wallet-compat .worker-wallet-compat-header {{padding:8px 0;}}
-.mcel-worker-wallet-compat .worker-wallet-compat-header p {{margin:4px 0;font-size:12px;}}
-.mcel-worker-wallet-compat .worker-wallet-session {{color:var(--mcel-fg,#e4edf2)}}
-.mcel-worker-wallet-compat .worker-card {{min-width:0;max-width:100%;background:var(--mcel-theme-card,#090b08);border-color:var(--mcel-theme-line,#355062);color:var(--mcel-theme-ink,#e4edf2);border-radius:var(--mcel-form-panel-radius,10px);}}
-.mcel-worker-wallet-compat .worker-card :is(input,select,button) {{border-radius:var(--mcel-form-control-radius,8px);}}
-.mcel-worker-wallet-compat .worker-card h4 {{color:var(--mcel-theme-accent,#f6c75b);}}
-.mcel-worker-wallet-compat input,.mcel-worker-wallet-compat button {{max-width:100%;}}
-.mcel-worker-wallet-compat #worker-save-status {{display:block;white-space:normal;overflow-wrap:anywhere;padding:9px;}}
 .mcel-worker-hub-selection-status {{display:block;font-size:12px;padding:5px 0;overflow-wrap:anywhere;}}
-.mcel-worker-hub-selection-status[data-error="true"] {{color:var(--mcel-error,#f0a5a5);}}
+.mcel-worker-hub-selection-status[data-error="true"] {{color:var(--mcel-theme-error,inherit);}}
 </style></head>
 <body class="mcel-workbench-page" data-mcel-worker-phase="candidate">
 <div id="mcel-workbench" aria-label="MCEL generated Worker workspace"></div>
-<section id="mcel-wallet-staging" style="display:none" aria-label="Legacy wallet controls">{wallet_html}</section>
 <p id="mcel-workbench-status" role="status">Compiling Worker semantics</p>
 <script type="application/json" id="mcel-generated-data">{payload}</script>
 {scripts}
@@ -127,45 +104,55 @@ const status=document.getElementById("mcel-workbench-status");
 try{{
   const data=JSON.parse(document.getElementById("mcel-generated-data").textContent);
   const port=McelSemanticWorkerPorts.create({{appId:data.ir.application.appId}});
+  let workerContextSelection=false;
   const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),
-    data.ir,{{capabilities:port,composition:data.composition,presentation:"expert"}});
+    data.ir,{{capabilities:port,composition:data.composition,presentation:"expert",workerWorkspaceAddress:window.location.pathname==="/applications/worker",workerContextSelection:()=>workerContextSelection}});
   window.__mcelWorker=Object.freeze({{app,appId:data.ir.application.appId,
     composition:data.composition}});
-  // Mount original wallet controls into the semantic Worker slot. This is a
-  // narrow compatibility island, not a second Worker runtime or Hub selector.
-  const walletSlot=document.querySelector('[data-mcel-node="surface-node:worker.wallet-compat-anchor"]');
-  if (!walletSlot) throw Error("MCEL_WORKER:wallet-slot-missing");
-  const walletPanel=document.getElementById("mcel-wallet-staging");
-  walletPanel.removeAttribute("style");
-  walletPanel.className="mcel-worker-wallet-compat";
-  walletPanel.setAttribute("aria-label","Legacy wallet and multi-session key controls");
-  // Hub Choice is the owner of wallet/MSK setup for marketplace hubs.
-  // Do not mount the island in the Worker ring task or a read-only inspector.
   const hubTask=document.querySelector('[data-mcel-node="surface-node:worker.hub-radio-group"]')
     ?.closest('[data-mcel-region]');
   if(!hubTask)throw Error("MCEL_WORKER:hub-task-missing");
-  walletSlot.hidden=true;
   const hubChoiceStatus=document.createElement("output");
   hubChoiceStatus.className="mcel-worker-hub-selection-status";
   hubChoiceStatus.setAttribute("role","status");
   hubChoiceStatus.setAttribute("aria-live","polite");
-  hubTask.append(hubChoiceStatus,walletPanel);
+  hubTask.append(hubChoiceStatus);
   const reportChoice=(message,failed=false)=>{{
     hubChoiceStatus.textContent=message;
     hubChoiceStatus.dataset.error=String(failed);
     status.textContent=message;
   }};
-  if(typeof initWorkerWalletOnly!=="function")throw Error("MCEL_WORKER:wallet-controller-missing");
-  initWorkerWalletOnly();
-  const showWallet=()=>{{
-    const choice=app.readState("state:selected-network");
-    const active=app.readState("state:worker-view")==="hub-choice" &&
-      ["mainnet","testnet","test","dev"].includes(choice);
-    walletPanel.classList.toggle("is-visible",active);
-    updateWorkerWalletSessionContext();
-    if(active)void refreshWorkerWalletOnly().catch(()=>{{}});
+  if(typeof initWorkerWalletAuthority!=="function")throw Error("MCEL_WORKER:wallet-controller-missing");
+  const walletAuthority=window.McelWorkerWalletAuthority;
+  let walletReading=false,walletDirty=false,walletDisposed=false;
+  const walletReadKeys=["guards", "session-reason", "faucet-reason", "key-reason", "funding-reason", "readiness", "faucet-result", "emails", "wallets", "recovery-result", "key-result", "balances", "funding-result"];
+  const projectWallet=async()=>{{
+    if(walletDisposed)return;
+    walletDirty=true;
+    if(walletReading)return;
+    walletReading=true;
+    try{{
+      while(walletDirty&&!walletDisposed){{
+        walletDirty=false;
+        const snapshot=port.walletObservation();
+        for(const key of walletReadKeys){{
+          if(walletDisposed)return;
+          if(JSON.stringify(app.readState("state:wallet-"+key))===JSON.stringify(snapshot[key]))continue;
+          const result=await app.execute("intent:wallet-read-"+key);
+          if(result?.disposition!=="completed")throw Error("Wallet observation refused: "+key+": "+String(result?.reason||result?.disposition));
+        }}
+      }}
+    }}catch(error){{status.textContent="Wallet observation failed: "+String(error?.message||error);}}
+    finally{{walletReading=false;}}
   }};
-  showWallet();
+  const unsubscribeWallet=walletAuthority.subscribe(()=>void projectWallet());
+  const refreshWalletContext=()=>{{
+    void projectWallet();
+    if(app.readState("state:worker-view")==="hub-choice" && ["mainnet","testnet","test","dev"].includes(app.readState("state:selected-network")))
+      void walletAuthority.refreshContext().catch(error=>{{status.textContent=String(error?.message||error);}});
+  }};
+  initWorkerWalletAuthority();
+  app.onDispose(()=>{{walletDisposed=true;unsubscribeWallet();walletAuthority.dispose();}});
   // A Hub radio choice is both the local view selection and its explicit
   // canonical operation. Initial observation replays without a mutation.
   let syncingObserved=false;
@@ -177,9 +164,9 @@ try{{
     const available=port.lastObservation()?.destinations||[];
     if(!available.some(row=>row.network===network))return;
     if(expectedRevision!==null && (committing||desiredChoice!==null))return;
-    syncingObserved=true;
-    try{{ await app.execute("intent:choose-network",{{key:network}}); showWallet(); }}
-    finally{{ syncingObserved=false; }}
+    syncingObserved=true;workerContextSelection=true;
+    try{{ await app.execute("intent:choose-network",{{key:network}},"worker-context-observation"); refreshWalletContext(); }}
+    finally{{ syncingObserved=false;workerContextSelection=false; }}
   }};
   const identityPreferenceKey="mcel.worker.selected-identity.v1";
   // Identity inventory observation is independent of Hub observation and
@@ -281,9 +268,9 @@ try{{
     let complete=true;
     const revisionAtStart=localChoiceRevision;
     const view=app.readState("state:worker-view");
-    if(resetSelection && view==="hub-choice"){{
-      const choices=await app.execute("intent:refresh-destinations");
-      const destination=await app.execute("intent:refresh-destination");
+    if(resetSelection || view==="hub-choice" && !app.readState("state:selected-network")){{
+      const choices=await app.execute("intent:refresh-destinations",{{}},"worker-context-observation");
+      const destination=await app.execute("intent:refresh-destination",{{}},"worker-context-observation");
       complete=choices?.disposition==="completed" && destination?.disposition==="completed";
       const observed=port.lastObservation();
       const network=observed?.hubChoice;
@@ -377,7 +364,7 @@ try{{
       return;
     }}
     if(event.detail?.intentId!=="intent:choose-network")return;
-    showWallet(); // project the selected Hub immediately, before persistence settles
+    refreshWalletContext(); // project the selected Hub immediately, before persistence settles
     if(syncingObserved)return;
     ++localChoiceRevision;
     const choice=event.detail?.value;
@@ -388,8 +375,8 @@ try{{
   document.getElementById("mcel-workbench").addEventListener("mcel:parity-operation",event=>{{
     if(event.detail?.phase!=="settled" || !( ["completed","selected"].includes(event.detail?.disposition)) || refreshing)return;
     const intent=event.detail?.intentId;
-    if(intent==="intent:switch-view") showWallet();
-    if(intent==="intent:select-destination") void refreshWorkerWalletOnly().catch(()=>{{}});
+    if(intent==="intent:switch-view") refreshWalletContext();
+    if(["intent:select-destination","intent:retry-hub","intent:disconnect"].includes(intent)) refreshWalletContext();
     if(["intent:switch-view","intent:save-policy","intent:save-slh-target",
         "intent:save-seller","intent:save-requester","intent:register-offer",
         "intent:work-now","intent:finish-work-now","intent:pause-selling",
@@ -413,11 +400,11 @@ try{{
       .catch(()=>{{}}).finally(()=>{{marketplaceReadBusy=false;}});
   }};
   const marketplaceMonitor=setInterval(monitorMarketplace,5000);
-  window.addEventListener("pagehide",()=>{{
+  app.onDispose(()=>{{
     clearInterval(marketplaceMonitor);identityLeaving=true;
     if(identityRetryTimer!==null)clearTimeout(identityRetryTimer);
     identityRetryTimer=null;
-  }},{{once:true}});
+  }});
   // Run after the semantic mount has committed its DOM and state bindings.
   // Do not chain the Hub observation behind identity initialization: either
   // reader can fail independently and both retain their own recovery path.

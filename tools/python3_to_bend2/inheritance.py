@@ -313,36 +313,8 @@ def main() -> int:
 
 
 def bootstrap_bend_wsl() -> str:
-    """Opt-in installer for Bend 2.0.40 inside Windows WSL.
-
-    The official installer verifies release tarball checksums. Do not
-    automatically install software during ordinary smoke tests.
-    """
-    if sys.platform != 'win32':
-        raise RuntimeError('Bend bootstrap through WSL requires Windows Python')
-    script = (
-        'set -eu; '
-        'if [ ! -x "$HOME/.bend/bin/bend" ]; then '
-        'curl -fsSL https://bend-lang.com/install.sh -o /tmp/pybend-v12-install.sh; '
-        'sh /tmp/pybend-v12-install.sh; '
-        'rm -f /tmp/pybend-v12-install.sh; fi; '
-        '"$HOME/.bend/bin/bend" version; '
-        'printf "PYBEND_PATH=%s\\n" "$HOME/.bend/bin/bend"'
-    )
-    try:
-        result = subprocess.run(['wsl.exe', 'sh', '-lc', script], capture_output=True,
-                                text=True, timeout=180)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise RuntimeError(f'WSL_BEND_BOOTSTRAP_FAILED {error}') from error
-    if result.returncode:
-        raise RuntimeError('WSL_BEND_BOOTSTRAP_FAILED ' + (result.stdout + result.stderr)[-1200:])
-    if '2.0.40' not in result.stdout:
-        raise RuntimeError('BEND_VERSION_NOT_VERIFIED ' + result.stdout[-500:])
-    matches = [line.partition('=')[2].strip() for line in result.stdout.splitlines()
-               if line.startswith('PYBEND_PATH=')]
-    if len(matches) != 1 or not matches[0].startswith('/'):
-        raise RuntimeError('BEND_INSTALL_PATH_UNVERIFIED')
-    return matches[0]
+    """Legacy installer entry point; never provision a host distribution."""
+    raise RuntimeError('DIRECT_WSL_RETIRED: use python -m tools.python3_to_bend2 docker build')
 
 
 def run_smoke(*, bend='bend', wsl=False, source_only=False) -> int:

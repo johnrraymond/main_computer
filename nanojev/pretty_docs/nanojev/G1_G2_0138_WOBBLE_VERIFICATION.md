@@ -71,3 +71,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run_wobble_0138_over
 The launcher polls the running 0137 Python module and prints the most recent evaluation file each minute. It waits for that process to exit and requires the final result file; missing result after exit is a failure, not a reason to start a concurrent GPU run. The 0138 audit then verifies the full source identity, report and receipt chain. Audit, CUDA synthetic selftest, and live run execute sequentially, stopping on any nonzero exit. There is no time cutoff. The launcher assumes 0137 was launched using the documented `python -m ... run` command and that Win32_Process command lines are readable.
 
 0138 now emits named stages and a 60-second heartbeat during audit and live execution, including checkpoint verification, original evaluation, polar readouts, replay inverse solves, full-weight tracing and evidence finalization. The heartbeat means the process is responsive enough to emit it; it does not prove a GPU operation is advancing. No numerical solver or measurement changes. The source hash changes, so do not reuse a partially executed older 0138 output directory with the replacement. The default 90→100 replay remains unchanged. CPU fixture and compilation checked; Windows launcher and live CUDA replay require local execution.
+
+## CUDA memory-pressure repair (0138A)
+
+The live run on December 1 verified all seven 0137 checkpoints, passed its CUDA synthetic selftest, reproduced the entire checkpoint survey, and exactly reproduced the original step-91 residual (0.13339066648943165), targeted residual (8.119934535196563), KL (0.000400180336422059), actual weight displacement (0.00011805346415841218), and changed-coordinate count (269796643). The step-91 polar measurement completed. During step 92, forward AD failed with CUDA out-of-memory; the subsequent original-reference restoration also failed. This is a failed diagnostic execution, not evidence against the polar hypothesis. No successive live weight cosine was measured. The sealed 0137 source files were read-only; the failed process's temporary in-memory model was not successfully restored. The next audit revalidates all source receipts.
+
+This replacement removes the full-file NumPy memory mappings (about 7.15 GB of scratch) in favor of unbuffered chunked disk reads/writes. Actual FP32 parameter states and FP64 differences, chunk boundaries, per-tensor and global accumulation, and every weight remain unchanged. The scratch disk allowance is unchanged; OS filesystem cache may still use memory but the full scratch arrays are no longer mapped into the process. Unreferenced allocations are collected and the CUDA allocator cache released after each observation. The new MEMORY event reports allocated/reserved/free/total CUDA bytes, not total host pressure or a guarantee of available shared memory. On failed replay the exception's completed frames are cleared before attempting restoration, and a restoration failure is reported without replacing the original exception. The successful path still verifies restoration and the original replay criteria. No change to 0137, its solver, radius, dtype, derivative count or source checkpoints. The root cause of the memory failure remains a hypothesis (shared memory pressure and/or transient allocator pressure); live success is not guaranteed by CPU tests.
+
+Apply only once 0138 has exited. Preserve the incomplete directory before restarting because the source hash changes. From nanojev:
+
+```powershell
+$root = '..\runtime\reports\gamer-v1'
+$name = 'g1-g2-wobble-verification-0138-090'
+$old = Join-Path $root $name
+if (Test-Path -LiteralPath $old) {
+    if (Test-Path -LiteralPath (Join-Path $old 'result.json')) { throw 'Completed 0138 result exists; do not archive blindly.' }
+    Rename-Item -LiteralPath $old -NewName "$name-oom-$(Get-Date -Format yyyyMMdd-HHmmss)"
+}
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run_wobble_0138_overnight.ps1
+```
+
+Replay starts anew from sealed step 90. Do not start 0139 concurrently; it requires a completed qualified 0138 report. 0139 imports the repaired WeightTrace and Observer automatically. CPU fixtures additionally verify multi-tensor, multi-chunk trace equivalence to direct FP64 differences and cosines, exact file sizes and zero updates. Live CUDA repair and Windows launcher are not tested in the packaging environment.

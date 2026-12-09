@@ -951,7 +951,7 @@ function createDsl(metadata, source) {
   // public DSL deliberately closed so a typo cannot silently discard intent.
   const INTERFACE_ROLES = new Set([
     "main-workarea", "navigation", "collection", "document", "inspector",
-    "commands", "task", "results", "status", "auxiliary-workarea", "mode-selector",
+    "commands", "task", "operational", "results", "status", "auxiliary-workarea", "mode-selector",
   ]);
   const INTERFACE_PURPOSES = new Set(["monitor", "compare", "inspect", "navigate", "manage"]);
   const INTERFACE_RELATIONSHIPS = new Set([
@@ -1070,7 +1070,7 @@ function createDsl(metadata, source) {
   }
   const surface = {
     form(name, options = {}) {
-      knownOptions(options, ["id", "label", "fields", "intent", "defaults", "when", "fieldState", "acceptResult", "editor", "clearIntent", "resetAndSubmit", "resetControl", "submitLabel", "placeholders", "color"], `surface.form:${name}`);
+      knownOptions(options, ["id", "label", "fields", "intent", "defaults", "when", "enabledWhen", "fieldState", "acceptResult", "editor", "clearIntent", "resetAndSubmit", "resetControl", "submitLabel", "placeholders", "color"], `surface.form:${name}`);
       if(options.label!==undefined)assert(typeof options.label==="string" && options.label.length>0 && options.label.length<=120,
         "MCEL_DSL_FORM_LABEL_INVALID", "Form label must be nonempty semantic text.");
       if(options.submitLabel!==undefined)assert(typeof options.submitLabel==="string" &&
@@ -1146,6 +1146,7 @@ function createDsl(metadata, source) {
         ...(Object.keys(fieldState).length?{fieldState}:{}),...(Object.keys(acceptResult).length?{acceptResult}:{}),
         ...(editor?{editor}:{}),...(options.clearIntent?{clearIntent:ref(options.clearIntent)}:{}),
         ...(options.resetAndSubmit?{resetAndSubmit:true}:{}),...(options.resetControl===false?{resetControl:false}:{}),
+        ...(options.enabledWhen===undefined?{}:{enabledWhen:visibilityCondition(options.enabledWhen, `surface.form:${name}.enabledWhen`)}),
         ...modeCondition(options, `surface.form:${name}`)};
       return surfaceNode(name, record);
     },
@@ -1699,7 +1700,7 @@ function createDsl(metadata, source) {
             ...(region.priority ? {priority: region.priority} : {}),
             ...(region.prefer ? {prefer: region.prefer} : {}),
             ...(region.color ? {color:region.color} : {}),
-            members: members.sort((a,b) => a.ref.localeCompare(b.ref))});
+            members: region.role === "operational" ? members : members.sort((a,b) => a.ref.localeCompare(b.ref))});
         } else {
           assert(!members.length || !regions.length,
             "MCEL_DSL_REGION_UNGROUPED", "An untyped root cannot mix direct nodes with semantic regions.");

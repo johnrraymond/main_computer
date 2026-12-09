@@ -44,7 +44,7 @@ def run(repo=ROOT):
                 errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
                 try:
                     page.expose_binding('__realBackend',backend); page.expose_binding('__realSha',lambda _,b:list(hashlib.sha256(bytes(b)).digest()))
-                    html=render_semantic_page('code-editor',repo,promoted=True); token='const port=McelSemanticReadPorts.create({appId:ir.application.appId});'; require(html.count(token)==1,'Port mount drift')
+                    html=render_semantic_page('code-editor',repo,promoted=True); token='const port=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository});'; require(html.count(token)==1,'Port mount drift')
                     bootstrap='''<script>window.__allow=true;window.confirm=()=>window.__allow;Object.defineProperty(window.crypto,'subtle',{configurable:true,value:{digest:async(alg,buf)=>{if(alg!=='SHA-256')throw Error('unexpected digest');return new Uint8Array(await window.__realSha(Array.from(new Uint8Array(buf)))).buffer;}}});window.fetch=async(uri,opts={})=>{const r=await window.__realBackend({path:String(uri),body:opts.body||'{}'});return new Response(r.text,{status:r.status,headers:{'Content-Type':'application/json'}});};</script>'''
                     page.set_content(html.replace('<head>','<head>'+bootstrap,1).replace(token,MONACO_JS+'\n'+token,1))
                     check('canonical-mounted',page.locator('#mcel-workbench-status').inner_text()=='Semantic application ready')

@@ -400,15 +400,10 @@ SMOKE_CASES = [
 
 def bend_command(path: Path, *, bend: str = "bend", wsl: bool = False,
                  check_only: bool = False) -> list[str]:
-    """Create a Bend command. WSL mode translates Windows paths explicitly."""
+    """Create a Linux-local Bend command; direct WSL transport is retired."""
     if wsl:
-        if sys.platform != "win32":
-            raise OSError("--wsl requires Windows Python and wsl.exe")
-        mapped = subprocess.run(["wsl.exe", "wslpath", "-a", str(path.resolve())],
-                                capture_output=True, text=True, timeout=10, check=True).stdout.strip()
-        base = ["wsl.exe", bend, mapped]
-    else:
-        base = [bend, str(path)]
+        raise OSError('DIRECT_WSL_RETIRED: use the Py2Bend Docker toolchain')
+    base = [bend, str(path)]
     return base + (["--check-only"] if check_only else [])
 
 
@@ -482,8 +477,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     build.add_argument("--bend", default="bend", help="Bend binary executable")
     tests = sub.add_parser("smoke", help="Run AST/differential smoke cases and optional Bend checks")
     tests.add_argument("--bend", default=None, help="explicit Bend binary")
-    tests.add_argument("--wsl", action="store_true", help="invoke Bend inside WSL on Windows")
-    build.add_argument("--wsl", action="store_true", help="invoke Bend inside WSL on Windows")
+    tests.add_argument("--wsl", action="store_true", help="retired: use the Docker toolchain")
+    build.add_argument("--wsl", action="store_true", help="retired: use the Docker toolchain")
     args = parser.parse_args(argv)
     if args.command == "smoke":
         return 0 if smoke(args.bend, wsl=args.wsl) else 1

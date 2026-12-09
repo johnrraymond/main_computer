@@ -74,6 +74,7 @@ export async function captureLiveFailureScreenshots({
   context, workerPage, reportPath, extensionId, gate, desktopCapture=captureWindowsDesktop,
 }={}) {
   const result={version:VERSION, captures:[]}
+  if(process.env.MC_FA12_JOURNAL)return {...result,captures:[{surface:'privacy',status:'unavailable'}]}
   if (typeof reportPath!=='string' || !reportPath) {
     result.captures.push({surface:'storage',status:'unavailable'})
     return result
@@ -219,6 +220,7 @@ async function captureCdpTargets(context,workerPage,extensionId,save) {
 export async function captureLiveMskMoment({context,workerPage,reportPath,extensionId,
   gate,phase,desktopCapture=captureWindowsDesktopWhileLive}={}) {
   const result={version:MOMENT_VERSION,phase,captures:[]}
+  if(process.env.MC_FA12_JOURNAL)return {...result,captures:[{surface:'privacy',status:'unavailable'}]}
   if (!MOMENT_PHASES.has(phase) || typeof reportPath!=='string' || !reportPath)
     return {...result,captures:[{surface:'storage',status:'unavailable'}]}
   let directory

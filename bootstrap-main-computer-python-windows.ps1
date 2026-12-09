@@ -23,6 +23,9 @@ param(
 
     [string]$InstallRoot = "",
 
+    [ValidateSet("legacy", "new", "upgrade", "fresh")]
+    [string]$InstallAction = "legacy",
+
     [string]$RunnerName = "run-main-computer.ps1",
 
     [string]$InstanceName = "",
@@ -577,6 +580,7 @@ try {
         "--pip-wheel-version", $PipWheelVersion
     )
 
+    $driverArgs += @("--install-action", $InstallAction)
     if (-not [string]::IsNullOrWhiteSpace($InstallRoot)) {
         $driverArgs += @("--install-root", (Resolve-FullPath $InstallRoot))
     }

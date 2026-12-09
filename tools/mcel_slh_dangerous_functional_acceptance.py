@@ -309,6 +309,28 @@ def identity_cycle(*, port: int, admin_identity_dir: Path | None, admin_device: 
             approve(worker, admin_token)
             worker_token, who = _open_authenticated_session(port, keys, worker['id'])
             require(who.get('role') == 'worker' and who.get('active'), 'WORKER_LOGIN_FAILED')
+            # Use only this run's disposable identities. A failed privilege check
+            # must never delete or revoke the resident administrator.
+            second_admin = make('admin')
+            expect_refusal(lambda: _request(port, 'POST', '/v1/enrollment/approvals',
+                              {'request_id': second_admin['request']}, token=worker_token),
+                           ('ADMIN_REQUIRED',), 'WORKER_ADMIN_APPROVAL')
+            require(_request(port, 'GET', '/v1/enrollment/requests/' + second_admin['request'] + '/status')
+                    .get('status') == 'pending', 'UNAUTHORIZED_APPROVAL_CHANGED_STATE')
+            # A no-op value avoids changing resident policy even if a defect
+            # incorrectly admits the call. Require an actual authority refusal.
+            expect_refusal(lambda: _request(port, 'PATCH', '/v1/admin/policies',
+                              {'physical_inspection_required': policies['physical_inspection_required']},
+                              token=worker_token), ('ADMIN_REQUIRED',), 'WORKER_POLICY_MUTATION')
+            expect_refusal(lambda: _request(port, 'POST', '/v1/admin/devices/' + worker['id'] + '/remove',
+                              {'confirm': 'REMOVE_DEVICE'}, token=worker_token),
+                           ('ADMIN_REQUIRED',), 'WORKER_IDENTITY_REMOVAL')
+            require(_request(port, 'GET', '/v1/admin/policies', token=admin_token) == policies,
+                    'RESIDENT_POLICY_CHANGED')
+            require(_request(port, 'GET', '/v1/auth/session', token=worker_token).get('role') == 'worker',
+                    'WORKER_ROLE_CHANGED')
+            passed.extend(('worker_admin_approval_refused', 'worker_policy_mutation_refused',
+                           'worker_identity_removal_refused', 'resident_policy_preserved'))
             expect_refusal(lambda: _request(port, 'GET', '/v1/admin/devices', token=worker_token),
                            ('ADMIN_REQUIRED',), 'WORKER_ESCALATION')
             require(_request(port, 'POST', '/v1/admin/devices/' + worker['id'] + '/revoke',
@@ -335,7 +357,6 @@ def identity_cycle(*, port: int, admin_identity_dir: Path | None, admin_device: 
             _request(port, 'POST', '/v1/auth/logout', {}, token=requester_token)
             passed.append('requester_enroll_and_authorization')
 
-            second_admin = make('admin')
             approve(second_admin, admin_token)
             new_admin_token, who_admin = _open_authenticated_session(port, keys, second_admin['id'])
             require(who_admin.get('role') == 'admin', 'NEW_ADMIN_ROLE_WRONG')
@@ -419,6 +440,42 @@ def identity_cycle(*, port: int, admin_identity_dir: Path | None, admin_device: 
     if failure is not None:
         result['failed_gate'] = str(failure) if isinstance(failure, AcceptanceError) else type(failure).__name__
     return result
+
+
+AUTHORITY_REPORT = Path('runtime/reports/mcel-slh-dangerous-functional/report.json')
+AUTHORITY_PROOFS = frozenset({
+    'worker_admin_approval_refused', 'worker_policy_mutation_refused',
+    'worker_identity_removal_refused', 'resident_policy_preserved',
+    'worker_enroll_revoke_reactivate_session_invalidation',
+    'requester_enroll_and_authorization', 'admin_enroll_elevation_and_delegated_approval',
+    'enrollment_denial', 'durable_audit',
+})
+
+
+def valid_resident_authority(report):
+    try:
+        g = report['groups']['identities']
+        d = report['administrator_discovery']
+        created = g['created']
+        return (report['schema'] == 'mcel.slh.dangerous-functional.v1'
+                and report['mode'] == 'live' and report['scope'] == 'identities'
+                and report['status'] == 'PASS_LIVE_MUTATIONS'
+                and report['safety']['real_mutation_approval'] is True
+                and report['safety']['nonowned_identity_mutation'] == 'FORBIDDEN'
+                and d['status'] == 'VERIFIED'
+                and d['basis'] == 'lms-local-authenticator-signed-session-and-admin-directory'
+                and isinstance(d['device_id'], str) and bool(d['device_id'])
+                and g['administrator_device'] == d['device_id']
+                and g['status'] == 'PASS' and g['lane'] == 'real-http-mutating'
+                and g['cleanup'] == 'VERIFIED_REMOVED' and g['cleanup_errors'] == []
+                and set(g['proved']) == AUTHORITY_PROOFS
+                and len(created) == 5 and len({x['id'] for x in created}) == 5
+                and all(x['id'].startswith('slhacc-') and x['id'] != d['device_id'] for x in created)
+                and sorted(x['role'] for x in created) == ['admin','requester','requester','worker','worker']
+                and all(type(x['removed']) is bool for x in created)
+                and sum(x['removed'] is True for x in created) == 4)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
 
 
 def canonical_local_identity_cycle(*, port: int, admin_identity_dir: Path,

@@ -209,6 +209,9 @@ class SEHRelay:
         try:
             raw = ws.recv(timeout=6)
             result = json.loads(raw) if isinstance(raw, str) and len(raw) < 8192 else {}
+            if not isinstance(result, dict):
+                ws.close(code=1008, reason='SLH_IDENTITY_REJECTED')
+                return
             if result.get('type') != 'seh.auth.proof' or not verify_object(
                     self.slh_public_key, statement, result.get('signature', '')):
                 ws.close(code=1008, reason='SLH_IDENTITY_REJECTED')
@@ -237,6 +240,8 @@ class SEHRelay:
                 if not isinstance(raw, str):
                     break
                 msg = json.loads(raw)
+                if not isinstance(msg, dict):
+                    break
                 sid = msg.get('id')
                 if not isinstance(sid, str) or len(sid) > 80:
                     break

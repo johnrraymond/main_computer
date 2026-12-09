@@ -21,9 +21,6 @@ function bindApplicationShellControls() {
     window.addEventListener("popstate", () => {
       const nextApp = applicationFromPath(window.location.pathname);
       setActiveApp(nextApp, {syncRoute: false});
-      if (nextApp === "task-manager") {
-        setTaskNotebookTab(taskNotebookTabFromPath(window.location.pathname), {syncRoute: false});
-      }
     });
 }
 

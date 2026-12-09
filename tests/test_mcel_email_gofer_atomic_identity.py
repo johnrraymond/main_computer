@@ -34,6 +34,7 @@ def test_post_cutover_upgrade(tmp_path,monkeypatch,mode):
         calls.append(('verify',record['image']))
         if mode=='wrong-store':raise g.GoferError('GOFER_ATOMIC_UPGRADE_LOCAL_PERSISTENCE_UNVERIFIED')
     monkeypatch.setattr(t,'verify_cutover_store',verify)
+    monkeypatch.setattr(g,'_recover_published_endpoint',lambda rec:'HEALTHY')
     monkeypatch.setattr(t,'pinned_base_image',lambda:None)
     monkeypatch.setattr(t,'retain_image',lambda *a:calls.append(('retain',a[1])))
     monkeypatch.setattr(g,'_stop',lambda root:calls.append('stop'))

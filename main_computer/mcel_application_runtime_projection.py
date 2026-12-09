@@ -352,7 +352,11 @@ def build_application_runtime_projection(
     projection_root = PurePosixPath(DEFAULT_RUNTIME_PROJECTION_ROOT, app_id).as_posix()
     browser_root = PurePosixPath("applications/mcel-packages", app_id).as_posix()
 
-    copied = _copy_sources(repo_root, record, host_bound=host_bound)
+    source_only_host = (record.template.get("id") == "mcel.host-bound-authoritative-application"
+                        and record.template.get("version") == "0.2.0")
+    if source_only_host and not host_bound:
+        raise InvalidRuntimeProjectionSource("Source-only host package requires a valid native host binding.")
+    copied = {} if source_only_host else _copy_sources(repo_root, record, host_bound=host_bound)
     surface_bundle = _surface_bundle_from_files(app_id=app_id, files=copied)
     surface_bundle_url = (
         PurePosixPath(browser_root, _SURFACE_BUNDLE_PROJECTION_PATH).as_posix()
@@ -397,7 +401,7 @@ def build_application_runtime_projection(
             if surface_bundle is not None
             else None
         ),
-        "modules": {
+        "modules": {} if source_only_host else {
             "domain": {"path": "contracts/domain.js", "export": f"{class_name}Domain"},
             "intents": {"path": "contracts/intents.js", "export": f"{class_name}Intents"},
             "adapter": {"path": "contracts/adapter.js", "export": f"{class_name}Adapter"},

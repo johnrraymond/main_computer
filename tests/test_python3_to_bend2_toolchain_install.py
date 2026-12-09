@@ -20,28 +20,19 @@ def test_install_cli_dispatch():
         mocked.assert_called_once_with(['--wsl'])
 
 
-@pytest.mark.parametrize('check,expected', [
-    (result(stdout='ALL PROOFS CHECK\n'),0),
-    (result(stdout='ALL PROOFS CHECK\n',stderr="wsl: Failed to start the systemd user session for 'test'. See journalctl for more details.\n"),0),
-    (result(stdout="wsl: Failed to start the systemd user session for 'test'. See journalctl for more details.\nALL PROOFS CHECK\n"),0),
-    (result(stdout='ALL PROOFS CHECK\nUse --verdict for mathematical validity.\n'),2),
-    (result(1,stderr='Error: BendTT infrastructure: missing lean'),2),
-    (result(0,stdout='ALL PROOFS CHECK\n',stderr='unrecognized warning'),2),
-])
-def test_install_demands_real_kernel_verdict(check,expected):
-    with patch.object(install.sys,'platform','win32'), patch.object(install,'install_cbmc',return_value=True) as cbmc, patch.object(native,'_wsl',side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),check]) as wsl:
-        assert install.main(['--wsl']) == expected
-        assert wsl.call_count == 2
-        assert cbmc.call_count == (1 if expected == 0 else 0)
-        assert wsl.call_args.args[0].startswith('unset BENDTT\n')
-        assert wsl.call_args.args[-1] == '--verdict'
-        assert wsl.call_args.kwargs['source'] == install._PROBE
+def test_install_refuses_direct_wsl_without_launch():
+    with patch.object(native,'_wsl') as launch, patch.object(install.subprocess,'run') as invoke:
+        assert install.main(['--wsl'])==2
+        assert install.main(['--peer-only'])==2
+        assert not install.install_peer(42)
+        launch.assert_not_called(); invoke.assert_not_called()
 
 
-def test_failed_setup_never_checks_kernel():
-    with patch.object(install.sys,'platform','win32'), patch.object(native,'_wsl',return_value=result(1,stderr='download failed')) as wsl:
-        assert install.main(['--wsl']) == 2
-        assert wsl.call_count == 1
+def test_install_delegates_to_docker_build():
+    from tools.python3_to_bend2 import docker_toolchain
+    with patch.object(docker_toolchain,'main',return_value=0) as build:
+        assert install.main([])==0
+        build.assert_called_once_with(['--docker','docker','build'])
 
 
 def executable(path, body):
@@ -126,8 +117,8 @@ def test_cbmc_install_checks_both_controls_before_saving_pin():
 
 
 def test_cbmc_failure_prevents_install_success():
-    with patch.object(install.sys,'platform','win32'), patch.object(install,'install_cbmc',return_value=False), patch.object(native,'_wsl',side_effect=[result(stdout='BEND_INSTALL DEPENDENCIES_READY\n'),result(stdout='ALL PROOFS CHECK\n')]):
-        assert install.main(['--wsl'])==2
+    with patch.object(install,'install_cbmc',return_value=False):
+        assert install.main(['--cbmc-only'])==2
 
 
 def test_failed_cbmc_pull_never_runs_probe():
@@ -141,3 +132,38 @@ def test_wrong_version_or_negative_control_prevents_pin(version,negative):
     with patch.object(install.cbmc_container,'prepare',return_value={}), patch.object(install.cbmc_container,'run',side_effect=[result(stdout=version),cbmc_result(),negative]), patch.object(install.cbmc_container,'save_pin') as save:
         assert not install.install_cbmc(42)
         save.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != 'posix' or not shutil.which('sh'), reason='POSIX setup transport')
+@pytest.mark.parametrize('state,pip_available,expected', [('ready', False, 0), ('missing', False, 42), ('missing', True, 0)])
+def test_peer_shell_quoting_and_idempotence(tmp_path, state, pip_available, expected):
+    executable(tmp_path/'python3', r'''case "$1" in
+-c)
+  if [ -f "$HOME/ready" ]; then echo 'BEND_INSTALL_PEER VERIFIED'; exit 0; fi
+  exit 1 ;;
+-m)
+  [ "$2" = pip ]
+  case "$3" in
+    --version) [ -f "$HOME/pip" ] ;;
+    install)
+      shift 3
+      if [ "$1" = --help ]; then echo --break-system-packages; exit 0; fi
+      [ "$#" = 4 ]
+      [ "$1" = --user ] && [ "$2" = --break-system-packages ]
+      [ "$3" = 'cryptography>=42,<49' ] && [ "$4" = 'websockets>=13,<17' ]
+      echo installed >> "$HOME/install-log"
+      touch "$HOME/ready" ;;
+    *) exit 99 ;;
+  esac ;;
+*) exit 99 ;;
+esac''')
+    if state == 'ready': (tmp_path/'ready').touch()
+    if pip_available: (tmp_path/'pip').touch()
+    env = {**os.environ, 'HOME': str(tmp_path), 'PATH': str(tmp_path)+':/usr/bin:/bin'}
+    for _ in range(2):
+        checked = subprocess.run(['sh', '-c', install._PEER_INSTALL, 'setup', 'bend', install._PEER_CHECK], env=env, capture_output=True, text=True)
+        assert checked.returncode == expected, checked.stderr
+        assert ('BEND_INSTALL_PEER VERIFIED' in checked.stdout) == (expected == 0)
+    log = tmp_path/'install-log'
+    assert log.exists() == (state == 'missing' and pip_available)
+    if log.exists(): assert log.read_text() == 'installed\n'

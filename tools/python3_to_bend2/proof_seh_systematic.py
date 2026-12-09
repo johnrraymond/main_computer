@@ -17,8 +17,8 @@ from .proof_system import ProofError, parse, python_evidence
 SPEC=Path('main_computer/seh/proof_systematic.py')
 
 
-def load(root):
-    source=read_source(root/SPEC)
+def load(root, spec=SPEC):
+    source=read_source(root/spec)
     nodes=ast.parse(source).body
     if len(nodes)!=3 or not isinstance(nodes[0],ast.Expr):
         raise ProofError('systematic specification must be literal inventories')
@@ -123,12 +123,14 @@ def update_laws(name,direction,fixed):
     return laws
 
 
-def inventory(root=Path('.')):
+def inventory(root=Path('.'), *, current_python=False):
     root=Path(root)
     # Reuse reviewed pins and previous inventory, not mutated baseline specs.
-    _,base=previous(root)
-    rows,numeric,_=load_spec(root)
-    extra,updates,spec_hash=load(root)
+    _,base=previous(root, current_python=current_python)
+    coverage_spec=Path('main_computer/seh/proof_current_coverage.py') if current_python else Path('main_computer/seh/proof_coverage.py')
+    systematic_spec=Path('main_computer/seh/proof_current_systematic.py') if current_python else SPEC
+    rows,numeric,_=load_spec(root, coverage_spec)
+    extra,updates,spec_hash=load(root, systematic_spec)
     trees={m:ast.parse(read_source(root/p)) for m,p in MODULES.items()}
     mm={m:methods(t) for m,t in trees.items()}
     groups=[]; evidence=[]; mutation_records={}; negative=[]
@@ -335,7 +337,7 @@ def contradiction(case, law_names):
     return bool(expected and observed and expected.group(1)!=observed.group(1) and location and location.group(1) in law_names)
 
 
-def systematic_result(work,provenance,cases,ready):
+def systematic_result(work,provenance,cases,ready, *, expected_sites=86):
     """All supported mutants require an actual independent kernel rejection.
     Census-only candidates remain unresolved; gate is explicitly subset-only.
     """
@@ -351,7 +353,7 @@ def systematic_result(work,provenance,cases,ready):
             rejected.append(name)
         else:unresolved.append(name)
     counts=provenance['mutation_counts'];planned=provenance['new_laws'];expected=counts['COUNTEREXAMPLE_FOUND']
-    complete=(ready and not unresolved and set(cases)=={n for n,_,_ in work} and len(accepted)==len(set(accepted))==planned and len(rejected)==expected and expected>=500 and provenance['conditional_sites']==provenance['linked_conditional_sites']==86)
+    complete=(ready and not unresolved and set(cases)=={n for n,_,_ in work} and len(accepted)==len(set(accepted))==planned and len(rejected)==expected and expected>=500 and provenance['conditional_sites']==provenance['linked_conditional_sites']==expected_sites)
     return {'gate':'VERIFIED_PROJECTED_SUBSET' if complete else 'NOT_VERIFIED','planned_laws':planned,'verified_laws':len(accepted),
         'counterexample_candidates':expected,'kernel_rejected':len(rejected),'kernel_rejected_cases':rejected,'unresolved_cases':unresolved,
         'conditional_sites':provenance['conditional_sites'],'linked_conditional_sites':provenance['linked_conditional_sites'],

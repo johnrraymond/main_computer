@@ -86,6 +86,11 @@ def save_report(report):
     return path
 
 
+def cancellation_checkpoint(report, value):
+    report['cancellation_checkpoint']=value
+    save_report(report)
+
+
 def gate(report, name, fn, *, checkpoint_before=True):
     report['stage'] = name
     if checkpoint_before:
@@ -275,67 +280,166 @@ def model_preflight(model):
 
 
 
-def probe_cancelled_offer(slot, entry_client, *, payload, owner, cluster, before, read_balance,
-                          read_claim, execution_count, timeout, submit_checkpoint):
-    """Suppress only the disposable slot's preparation ACK, not production code.
+# Production server factory uses a fixed ten-second default; no deployed
+# configuration overrides it. For an ambiguous proxy response, wait beyond
+# that interval from receipt of the offer, then demand the actual Hub fence.
+CANCEL_OFFER_TIMEOUT_SECONDS = 10.0
+CANCEL_EXPIRY_MARGIN_SECONDS = 5.0
 
-    An expired, unaccepted offer must never become a paid session. Deliberately
-    send a late ACK to exercise the existing server fence. No accepted-work
-    requester cancellation API is assumed or introduced by this probe.
+
+def probe_cancelled_offer(slot, entry_client, *, payload, owner, cluster, before, read_balance,
+                          read_claim, execution_count, timeout, submit_checkpoint,
+                          evidence_checkpoint=lambda evidence: None):
+    """One POST; no execution ACK until correlated expiry evidence or safe wait.
+
+    The disposable slot remains suppressed on failure until withdrawal, so a
+    delayed offer cannot fall through to the production auto-ACK handler.
     """
+    import hashlib
+    from http.client import HTTPException
     from main_computer.stable_hub_worker_sessions import normalize_session_id
-    from tools.slh_seh_lab.run_lab import _wait
     from main_computer.model_execution_contract import request_contract
-    rid=payload['request_id']; observed=[]; original=slot._handle_work_offer
+    rid=payload['request_id']; original=slot._handle_work_offer; original_message=slot._handle_hub_message
+    lock=threading.RLock(); ready=threading.Event(); refused=threading.Event(); observed=[]
+    ack_sent=False; session_reads=[]
+    evidence={'request_id':rid,'owner_hub':owner,'cluster_id':cluster,'before':dict(before),
+              'offer':None,'submission_response':None,'stage':'before_submission'}
+    finished=False; success=False
+    def checkpoint(**fields):
+        with lock:
+            evidence.update(fields)
+            evidence_checkpoint(json.loads(json.dumps(evidence)))
     def suppress(offer):
-        require(not observed and offer.get('request_id')==rid and
-                offer.get('execution_authorization_required') is True and
-                offer.get('work',{}).get('execution_authorization_pending') is True and
-                request_contract(offer['work'])==request_contract(payload['work']),
-                'FA02_CANCEL_UNEXPECTED_OFFER')
-        sid=offer['session_id']
-        require(normalize_session_id(sid)==sid and isinstance(offer.get('run_id'),str) and offer['run_id'],
-                'FA02_CANCEL_OFFER_IDENTITY')
-        observed.append({k:offer[k] for k in ('session_id','request_id','run_id')})
+        with lock:
+            if finished:
+                return
+            try:
+                require(not observed and offer.get('request_id')==rid and
+                        offer.get('execution_authorization_required') is True and
+                        offer.get('work',{}).get('execution_authorization_pending') is True and
+                        request_contract(offer['work'])==request_contract(payload['work']),
+                        'FA02_CANCEL_UNEXPECTED_OFFER')
+                sid=offer['session_id']
+                require(normalize_session_id(sid)==sid and isinstance(offer.get('run_id'),str) and offer['run_id'],
+                        'FA02_CANCEL_OFFER_IDENTITY')
+                item={k:offer[k] for k in ('session_id','request_id','run_id')}
+                observed.append((item,time.monotonic()))
+                checkpoint(offer=item,offer_observed_at=datetime.now(timezone.utc).isoformat())
+            except Exception as exc:
+                # Never acknowledge an offer whose checkpoint failed.
+                evidence['offer_error']=type(exc).__name__
+            finally:
+                ready.set()
+    def observe_message(message):
+        # The server's ACK error lacks an offer ID. This is the same dedicated
+        # socket, with exactly one deliberately sent ACK and no other pending work.
+        if (ack_sent and message.get('type')=='hub.error' and message.get('ok') is False
+                and message.get('received_type')=='worker.work.accepted'
+                and message.get('error')=='worker.work.accepted does not match a pending offer.'):
+            refused.set()
+        return original_message(message)
     def http(method,path,body=None):
-        # HubCreditReader has a shorter fixed timeout than the Hub's offer
-        # expiry, and hides refusal bodies. Preserve only verified assertions.
-        conn=HTTPSConnection(entry_client.host,entry_client.port,timeout=max(30,timeout))
+        conn=HTTPSConnection(entry_client.host,entry_client.port,timeout=max(30,timeout) if method=='POST' else 5)
+        started=time.monotonic(); raw=None; row=None
+        meta={'status':None,'content_type':None,'body_bytes':None,'body_sha256':None,'kind':'transport_error'}
         try:
             conn.request(method,path,json.dumps(body) if body is not None else None,
                          {'Content-Type':'application/json','Accept':'application/json','Connection':'close'})
-            response=conn.getresponse(); raw=response.read(1024*1024+1)
-            require(len(raw)<=1024*1024,'FA02_CANCEL_RESPONSE_TOO_LARGE')
-            return response.status,json.loads(raw)
-        finally: conn.close()
-    def absent(sid):
-        status,body=http('GET',f'/api/hub/v1/work/sessions/{sid}/stream')
-        require(status==404 and body.get('error')=='work_session_not_found' and body.get('session_id')==sid
-                and body.get('hub_id')==owner and body.get('cluster_id')==cluster,'FA02_CANCEL_SESSION_EXISTS')
+            response=conn.getresponse(); meta['status']=response.status
+            header=response.getheader('Content-Type') or ''
+            # Only retain a media type, never arbitrary headers, raw response or credentials.
+            media=header.split(';',1)[0].strip().lower()
+            meta['content_type']=media if re.fullmatch(r'[a-z0-9.+-]+/[a-z0-9.+-]+',media) else None
+            raw=response.read(1024*1024+1)
+            meta.update(body_bytes=len(raw),body_sha256=hashlib.sha256(raw).hexdigest())
+            if len(raw)>1024*1024:
+                meta['kind']='oversized'
+            elif not raw:
+                meta['kind']='empty'
+            else:
+                try:
+                    value=json.loads(raw)
+                    if isinstance(value,dict): row=value; meta['kind']='json_object'
+                    else: meta['kind']='non_object_json'
+                except (ValueError,UnicodeError):
+                    meta['kind']='non_json'
+        except (OSError,HTTPException) as exc:
+            meta['error_class']=type(exc).__name__
+        finally:
+            conn.close()
+            meta['elapsed_ms']=int((time.monotonic()-started)*1000)
+        return meta,row
+    def absent(sid, phase):
+        for attempt in range(3):
+            meta,body=http('GET',f'/api/hub/v1/work/sessions/{sid}/stream')
+            verified=(meta['status']==404 and isinstance(body,dict) and body.get('ok') is False
+                    and body.get('error')=='work_session_not_found' and body.get('session_id')==sid
+                    and body.get('hub_id')==owner and body.get('cluster_id')==cluster)
+            read={'phase':phase,'response':meta,'verified':verified}
+            if verified: read['identity']={k:body[k] for k in ('error','session_id','hub_id','cluster_id')}
+            session_reads.append(read)
+            checkpoint(session_reads=session_reads)
+            if verified: return True
+            # A real session yields 403 (no continuation token), never retry it.
+            require(meta['status'] not in (200,403), 'FA02_CANCEL_SESSION_EXISTS')
+            if attempt<2: time.sleep(.25)
+        raise GateError('FA02_CANCEL_SESSION_ABSENCE_UNVERIFIED')
     slot._handle_work_offer=suppress
+    slot._handle_hub_message=observe_message
     try:
+        checkpoint(stage='submission_attempting')
         submit_checkpoint()
-        status,row=http('POST','/api/hub/v1/work/requests',payload)
-        require(status==504 and row.get('ok') is False and row.get('error')=='worker_offer_timeout' and
-                row.get('request_id')==rid and row.get('hub_id')==owner and row.get('cluster_id')==cluster and
-                not row.get('session_id') and not row.get('continuation_token') and len(observed)==1,
-                'FA02_CANCEL_EXPIRY_UNVERIFIED')
-        sid=observed[0]['session_id']; absent(sid)
-        require(read_balance()==before and execution_count()==0 and slot.is_alive,'FA02_CANCEL_EXPIRY_ACCOUNTING_CHANGED')
+        meta,row=http('POST','/api/hub/v1/work/requests',payload)
+        authoritative=(meta['status']==504 and isinstance(row,dict) and row.get('ok') is False
+            and row.get('error')=='worker_offer_timeout' and row.get('request_id')==rid
+            and row.get('hub_id')==owner and row.get('cluster_id')==cluster
+            and not row.get('session_id') and not row.get('continuation_token'))
+        # Only ambiguous transport/gateway failures may fall back to the fence.
+        # Never reinterpret an accepted response or another authoritative Hub error.
+        ambiguous=(meta['status'] in (None,408,502,503,504) and meta['kind']!='oversized'
+            and (row is None or not any(k in row for k in ('hub_id','cluster_id','request_id','session_id','continuation_token','accepted'))))
+        if authoritative:
+            meta['hub_timeout']={k:row[k] for k in ('error','request_id','hub_id','cluster_id')}
+        checkpoint(stage='submission_returned',submission_response=meta)
+        require(authoritative or ambiguous,'FA02_CANCEL_EXPIRY_UNVERIFIED')
+        ready.wait(timeout=min(15,max(1,timeout)))
+        with lock:
+            require(len(observed)==1 and not evidence.get('offer_error'),'FA02_CANCEL_OFFER_UNVERIFIED')
+            item,observed_at=observed[0]
+        sid=item['session_id']
+        if not authoritative:
+            wait_until=observed_at+CANCEL_OFFER_TIMEOUT_SECONDS+CANCEL_EXPIRY_MARGIN_SECONDS
+            time.sleep(max(0,wait_until-time.monotonic()))
+        age_ms=int((time.monotonic()-observed_at)*1000)
+        absent(sid,'before_ack')
+        require(read_balance()==before and execution_count()==0 and slot.is_alive and not slot.has_active_work,
+                'FA02_CANCEL_EXPIRY_ACCOUNTING_CHANGED')
+        checkpoint(stage='late_ack_attempting',expiry_basis='hub_timeout_response' if authoritative else 'elapsed_timeout_and_hub_fence',
+                   offer_age_ms=age_ms,session_absent_before_ack=True)
         with slot._state_lock:
             slot.last_error=None
-        slot._send_json({'type':'worker.work.accepted',**observed[0]})
-        require(_wait(lambda: 'does not match a pending offer' in str(slot.last_error or ''),seconds=15),
-                'FA02_CANCEL_LATE_ACK_NOT_REFUSED')
-        absent(sid); after=read_balance(); empty=read_claim()
-        require(after==before and execution_count()==0 and not slot.has_active_work and empty,
+        ack_sent=True
+        slot._send_json({'type':'worker.work.accepted',**item})
+        require(refused.wait(timeout=15),'FA02_CANCEL_LATE_ACK_NOT_REFUSED')
+        checkpoint(stage='late_ack_refused',late_ack_refused=True,late_ack_refusal={
+            'received_type':'worker.work.accepted','error':'worker.work.accepted does not match a pending offer.'})
+        absent(sid,'after_ack'); after=read_balance(); empty=read_claim()
+        require(after==before and execution_count()==0 and not slot.has_active_work and slot.is_alive and empty and not evidence.get('offer_error'),
                 'FA02_CANCEL_LATE_ACK_ACCOUNTING_CHANGED')
-        return {'offer_id':sid,'http_status':504,'reason':'worker_offer_timeout','offer_expired':True,
+        checkpoint(stage='verified',after=after,session_absent_after_ack=True,empty_claim=True)
+        success=True
+        return {'offer_id':sid,'http_status':meta['status'],'reason':'worker_offer_timeout','offer_expired':True,
                 'no_accepted_session':True,'late_ack_refused':True,'no_charge':True,'no_earning':True,
                 'empty_claim':True,'execution_count':0,'before':before,'after':after,
-                'scope':'preacceptance-offer-expiry','ai_inference_performed':False}
+                'scope':'preacceptance-offer-expiry','ai_inference_performed':False,
+                'expiry_basis':evidence['expiry_basis'],'offer_age_ms':age_ms,'offer_identity':item,
+                'submission_response':meta,'session_absent_before_ack':True,'session_absent_after_ack':True}
     finally:
-        slot._handle_work_offer=original
+        with lock:
+            finished=True
+            slot._handle_hub_message=original_message
+            if success:
+                slot._handle_work_offer=original
 
 
 class RunExecutor:
@@ -559,8 +663,14 @@ def live_lane(args, report, profile, hub, relay):
                     require(requester.address.lower() != signer[0], 'REQUESTER_EMPLOYER_WALLET_COLLISION')
                     requester_auth = issue_cli_multisession_authorization(profile.hub_url, wallet=requester, stable_identity=hub,
                         post_json=lambda path, body: client.request('POST', path, body), origin='r03-functional-acceptance')
-                    funded = ensure_requester_funded(args, report, requester_auth['wallet_address'],
-                        lambda: balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id']))
+                    prior = getattr(args,'previous_cancellation_reconciliation',None)
+                    def read_funding_balance():
+                        value=balance(entry_client, requester_auth['wallet_address'], requester_auth['multisession_key_id'])
+                        if prior:
+                            require(requester_auth['wallet_address']==prior['wallet_address'] and value==prior['after'],
+                                    'FA02_CANCELLATION_BALANCE_CHANGED_SINCE_RECONCILIATION','BLOCKED')
+                        return value
+                    funded = ensure_requester_funded(args, report, requester_auth['wallet_address'],read_funding_balance)
                     if cross:
                         require(balance(target_client, requester_auth['wallet_address'], requester_auth['multisession_key_id']) == funded,
                                 'CROSS_HUB_FUNDING_MISMATCH', 'BLOCKED')
@@ -657,6 +767,9 @@ def live_lane(args, report, profile, hub, relay):
                        'work':{'model':model,'ring':'ring-2','capabilities':['chat.completions',cap],
                                'messages':[{'role':'user','content':prompt}], 'max_price':{'amount':PRICE,'unit':'compute_credit'}}}
             if cancelled:
+                prior=getattr(args,'previous_cancellation_reconciliation',None)
+                if prior:
+                    require(before==prior['after'],'FA02_CANCELLATION_BALANCE_CHANGED_BEFORE_SUBMIT','BLOCKED')
                 def checkpoint():
                     report['paid_submission_attempted']=True
                     report['paid_outcome']='SUBMISSION_UNCERTAIN'
@@ -669,13 +782,19 @@ def live_lane(args, report, profile, hub, relay):
                             empty.get('status')=='empty' and empty.get('earning_ids')==[] and
                             str(empty.get('claimed_credit_wei'))=='0')
                 def cancel():
+                    report['execution_diagnostics']={'executor':executor.diagnostics()}
                     evidence=probe_cancelled_offer(slot,entry_client,payload=payload,owner=owner,cluster=hub['cluster_id'],
                         before=before,read_balance=lambda:balance(entry_client,requester_auth['wallet_address'],requester_auth['multisession_key_id']),
-                        read_claim=empty_claim,execution_count=lambda:executor.calls,timeout=args.timeout,submit_checkpoint=checkpoint)
+                        read_claim=empty_claim,execution_count=lambda:executor.calls,timeout=args.timeout,submit_checkpoint=checkpoint,
+                        evidence_checkpoint=lambda value: cancellation_checkpoint(report,value))
                     report['paid_outcome']='OFFER_CANCELLED'
                     report['execution_diagnostics']={'executor':executor.diagnostics()}
                     return evidence
-                needed(report,'fa02_cancelled_offer',cancel)
+                try:
+                    needed(report,'fa02_cancelled_offer',cancel)
+                finally:
+                    report['execution_diagnostics']={'executor':executor.diagnostics()}
+                    save_report(report)
                 return
             accepted = None
             started_bytes = adapter.bytes_forwarded
@@ -885,6 +1004,8 @@ def run(args):
     negative = getattr(args, 'fa02_failed_work', False)
     cancelled = getattr(args, 'fa02_cancelled_offer', False)
     if cancelled:
+        if getattr(args,'previous_cancellation_reconciliation',None):
+            report['previous_cancellation_reconciliation']=args.previous_cancellation_reconciliation
         report['scope']='deployed-testnet-preacceptance-offer-cancellation'
         report['checks']['fa02_cancelled_offer']={'status':'NOT_RUN'}
         report['limitations'].append('Supported preacceptance offer expiry only; no postacceptance requester-cancel API exercised or introduced.')

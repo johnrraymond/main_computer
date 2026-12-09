@@ -18,6 +18,20 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
     },
+    "chat-console": {
+      "app": "chat-console",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
     "code-editor": {
       "app": "code-editor",
       "current_runtime_status": "scope-limited-semantic-runtime",
@@ -45,6 +59,20 @@
       "requirements_contract_present": true,
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
+    },
+    "email": {
+      "app": "email",
+      "current_runtime_status": "structural-only",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 1,
+      "required_region_count": 1,
+      "required_use_case_count": 1,
+      "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "scope-limited-semantic-runtime"
     },
     "file-explorer": {
       "app": "file-explorer",
@@ -102,8 +130,50 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
     },
+    "slh": {
+      "app": "slh",
+      "current_runtime_status": "structural-only",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 1,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 2,
+      "required_region_count": 1,
+      "required_use_case_count": 1,
+      "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "scope-limited-semantic-runtime"
+    },
+    "task-manager": {
+      "app": "task-manager",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
     "terminal": {
       "app": "terminal",
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 0,
+      "required_region_count": 0,
+      "required_use_case_count": 0,
+      "requirements_contract_complete": false,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
+    "wallet": {
+      "app": "wallet",
       "current_runtime_status": "scope-limited-semantic-runtime",
       "declared_form_primitive_count": 0,
       "mutation_intent_count": 0,
@@ -392,6 +462,43 @@
           "status": "draft"
         }
       ]
+    },
+    "chat-console": {
+      "adapter_status_counts": {},
+      "app": "chat-console",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Conversation threads and notebook cells",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "chat-console",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Compose, save and evaluate notebook cells and manage conversation threads.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-chat-console-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Chat Console",
+      "use_cases": []
     },
     "code-editor": {
       "adapter_status_counts": {},
@@ -719,6 +826,66 @@
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "Document Editor",
       "use_cases": []
+    },
+    "email": {
+      "adapter_status_counts": {},
+      "app": "email",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "structural-only",
+      "dominant_object": "Connected accounts and their mailboxes",
+      "first_regions": [
+        {
+          "id": "email.region.generated",
+          "region": "Generated workspace",
+          "responsibility": "Compose mailbox navigation, messages, reader, enrollment, credential controls and managed server workspace through the canonical host.",
+          "role": "generated-application-surface",
+          "status": "implemented"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "email",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "consequential": 1
+      },
+      "mutation_intent_count": 0,
+      "open_finding_count": 1,
+      "planned_or_open_count": 2,
+      "primary_user_goal": "Enroll supported accounts, read and send mail, and administer explicitly selected managed servers.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 17,
+        "file": "pretty_docs/mcel-email-requirements.md",
+        "start_line": 5
+      },
+      "status": "implemented",
+      "status_counts": {
+        "implemented": 5,
+        "open": 1,
+        "specified": 1
+      },
+      "target_runtime_status": "scope-limited-semantic-runtime",
+      "title": "Email",
+      "use_cases": [
+        {
+          "goal": "Connect, navigate, read, search, compose and administer mail without changing account identity.",
+          "id": "email.use-case.mailbox",
+          "status": "implemented"
+        }
+      ]
     },
     "file-explorer": {
       "adapter_status_counts": {
@@ -1604,6 +1771,104 @@
       "title": "ONLYOFFICE",
       "use_cases": []
     },
+    "slh": {
+      "adapter_status_counts": {},
+      "app": "slh",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 2,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "structural-only",
+      "dominant_object": "Target-scoped organization identities and SLH/SEH lifecycle",
+      "first_regions": [
+        {
+          "id": "slh.region.generated",
+          "region": "Generated workspace",
+          "responsibility": "Compose identity selection, target controls, identity administration, SEH lifecycle and evidence without authored HTML layout.",
+          "role": "generated-application-surface",
+          "status": "implemented"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "slh",
+      "intent_count": 2,
+      "intent_risk_counts": {
+        "read-only": 1,
+        "security-sensitive": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 2,
+      "primary_user_goal": "Inspect and administer explicitly selected local or remote services using authorized identities.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 19,
+        "file": "pretty_docs/mcel-slh-requirements.md",
+        "start_line": 7
+      },
+      "status": "implemented",
+      "status_counts": {
+        "implemented": 6,
+        "open": 1,
+        "specified": 1
+      },
+      "target_runtime_status": "scope-limited-semantic-runtime",
+      "title": "Secure Local Hub",
+      "use_cases": [
+        {
+          "goal": "Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.",
+          "id": "slh.use-case.manage-target",
+          "status": "implemented"
+        }
+      ]
+    },
+    "task-manager": {
+      "adapter_status_counts": {},
+      "app": "task-manager",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Observed process, service and schedule identities",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "task-manager",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe processes, connections and hardware and explicitly authorize bounded process, server and scheduling operations.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-task-manager-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Task Manager",
+      "use_cases": []
+    },
     "terminal": {
       "adapter_status_counts": {},
       "app": "terminal",
@@ -1639,6 +1904,43 @@
       },
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "Terminal",
+      "use_cases": []
+    },
+    "wallet": {
+      "adapter_status_counts": {},
+      "app": "wallet",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "WalletPortfolio",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "wallet",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe scoped native funds and Hub Compute Credits and explicitly authorize transfers across the registered networks.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 23,
+        "file": "pretty_docs/mcel-wallet-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Wallet",
       "use_cases": []
     },
     "website-builder": {
@@ -2192,6 +2494,43 @@
     },
     {
       "adapter_status_counts": {},
+      "app": "chat-console",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Conversation threads and notebook cells",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "chat-console",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Compose, save and evaluate notebook cells and manage conversation threads.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-chat-console-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Chat Console",
+      "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
       "app": "code-editor",
       "block_type_counts": {
         "mcel-acceptance": 2,
@@ -2516,6 +2855,66 @@
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "Document Editor",
       "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "email",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "structural-only",
+      "dominant_object": "Connected accounts and their mailboxes",
+      "first_regions": [
+        {
+          "id": "email.region.generated",
+          "region": "Generated workspace",
+          "responsibility": "Compose mailbox navigation, messages, reader, enrollment, credential controls and managed server workspace through the canonical host.",
+          "role": "generated-application-surface",
+          "status": "implemented"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "email",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "consequential": 1
+      },
+      "mutation_intent_count": 0,
+      "open_finding_count": 1,
+      "planned_or_open_count": 2,
+      "primary_user_goal": "Enroll supported accounts, read and send mail, and administer explicitly selected managed servers.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 17,
+        "file": "pretty_docs/mcel-email-requirements.md",
+        "start_line": 5
+      },
+      "status": "implemented",
+      "status_counts": {
+        "implemented": 5,
+        "open": 1,
+        "specified": 1
+      },
+      "target_runtime_status": "scope-limited-semantic-runtime",
+      "title": "Email",
+      "use_cases": [
+        {
+          "goal": "Connect, navigate, read, search, compose and administer mail without changing account identity.",
+          "id": "email.use-case.mailbox",
+          "status": "implemented"
+        }
+      ]
     },
     {
       "adapter_status_counts": {
@@ -3403,6 +3802,104 @@
     },
     {
       "adapter_status_counts": {},
+      "app": "slh",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 2,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "structural-only",
+      "dominant_object": "Target-scoped organization identities and SLH/SEH lifecycle",
+      "first_regions": [
+        {
+          "id": "slh.region.generated",
+          "region": "Generated workspace",
+          "responsibility": "Compose identity selection, target controls, identity administration, SEH lifecycle and evidence without authored HTML layout.",
+          "role": "generated-application-surface",
+          "status": "implemented"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "slh",
+      "intent_count": 2,
+      "intent_risk_counts": {
+        "read-only": 1,
+        "security-sensitive": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 2,
+      "primary_user_goal": "Inspect and administer explicitly selected local or remote services using authorized identities.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 19,
+        "file": "pretty_docs/mcel-slh-requirements.md",
+        "start_line": 7
+      },
+      "status": "implemented",
+      "status_counts": {
+        "implemented": 6,
+        "open": 1,
+        "specified": 1
+      },
+      "target_runtime_status": "scope-limited-semantic-runtime",
+      "title": "Secure Local Hub",
+      "use_cases": [
+        {
+          "goal": "Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.",
+          "id": "slh.use-case.manage-target",
+          "status": "implemented"
+        }
+      ]
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "task-manager",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "Observed process, service and schedule identities",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "task-manager",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe processes, connections and hardware and explicitly authorize bounded process, server and scheduling operations.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 24,
+        "file": "pretty_docs/mcel-task-manager-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Task Manager",
+      "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
       "app": "terminal",
       "block_type_counts": {
         "mcel-acceptance": 1,
@@ -3436,6 +3933,43 @@
       },
       "target_runtime_status": "full-application-semantic-runtime",
       "title": "Terminal",
+      "use_cases": []
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "wallet",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1
+      },
+      "contract_complete": false,
+      "current_runtime_status": "scope-limited-semantic-runtime",
+      "dominant_object": "WalletPortfolio",
+      "first_regions": [],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "wallet",
+      "intent_count": 0,
+      "intent_risk_counts": {},
+      "mutation_intent_count": 0,
+      "open_finding_count": 0,
+      "planned_or_open_count": 1,
+      "primary_user_goal": "Observe scoped native funds and Hub Compute Credits and explicitly authorize transfers across the registered networks.",
+      "prohibited_intent_count": 0,
+      "region_count": 0,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 23,
+        "file": "pretty_docs/mcel-wallet-requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "specified": 1
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Wallet",
       "use_cases": []
     },
     {
@@ -5340,51 +5874,61 @@
   "summary": {
     "app_contracts": [
       "calculator",
+      "chat-console",
       "code-editor",
       "document",
+      "email",
       "file-explorer",
       "git-tools",
       "mcel-lab",
       "onlyoffice",
+      "slh",
+      "task-manager",
       "terminal",
+      "wallet",
       "website-builder",
       "worker"
     ],
     "app_counts": {
       "calculator": 48,
+      "chat-console": 1,
       "code-editor": 45,
       "document": 1,
+      "email": 7,
       "file-explorer": 44,
       "git-tools": 51,
       "mcel-lab": 38,
       "onlyoffice": 1,
+      "slh": 8,
+      "task-manager": 1,
       "terminal": 1,
+      "wallet": 1,
       "website-builder": 54,
       "worker": 1
     },
     "block_type_counts": {
-      "mcel-acceptance": 23,
-      "mcel-app": 10,
-      "mcel-finding": 18,
+      "mcel-acceptance": 28,
+      "mcel-app": 15,
+      "mcel-finding": 20,
       "mcel-form-primitive": 40,
       "mcel-grammar": 18,
-      "mcel-intent": 58,
+      "mcel-intent": 61,
       "mcel-layout-pattern": 1,
-      "mcel-region": 50,
-      "mcel-requirement": 55,
+      "mcel-region": 52,
+      "mcel-requirement": 59,
       "mcel-runtime-check": 21,
       "mcel-source-binding": 2,
       "mcel-test-binding": 2,
-      "mcel-use-case": 15
+      "mcel-use-case": 17
     },
     "error_count": 0,
     "pretty_docs_root": "pretty_docs",
     "registry_version": "mcel-requirements-registry-v1",
-    "repo_root": "/tmp/mca07",
+    "repo_root": "/tmp/mcaemail",
     "strict_schema_ready": false,
-    "total_blocks": 313,
+    "total_blocks": 336,
     "valid": true,
-    "warning_count": 20
+    "warning_count": 36
   },
   "truth_gate": "requirements describe the contract; adapters and tests prove implementation",
   "valid": true

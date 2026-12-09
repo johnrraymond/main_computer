@@ -4,7 +4,7 @@
 
 This is the documentation-first requirements contract for the File Explorer app.
 
-The current implementation has a File Explorer route, root discovery, read-only directory listing, bounded search, metadata/file preview, mounted-Windows path support, a Wunderbaum tree presentation with fallback list rendering, a File Explorer MCEL domain pack, and a dedicated `FileExplorerSemanticAdapter` registered with the MCEL domain-adapter registry. The adapter executes the current bounded read-only intent set through the existing File Explorer API, emits receipts and evidence, classifies failures, and keeps mutation intents prohibited.
+The canonical implementation is the paired application in `mcel_apps/file-explorer`, served at `/applications/file-explorer`. It uses the existing scoped File Explorer API and semantic read ports for root discovery, directory listing, search, metadata and file preview, and suggested-application navigation. The older `FileExplorerSemanticAdapter` remains registered for domain proof and shared truth evaluation; the retired desktop renderer and rollback candidate are test-only reference specimens.
 
 So this document must be read as:
 

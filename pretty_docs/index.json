@@ -199,6 +199,12 @@
       "order": 45
     },
     {
+      "path": "website-builder-wb01-mcel-migration.md",
+      "title": "Website Builder — WB01 MCEL Authority Audit and Migration Contract",
+      "kind": "markdown",
+      "order": 1906
+    },
+    {
       "path": "mcel-lab-blueprint-studio.md",
       "title": "MCEL Lab Blueprint Studio",
       "kind": "markdown",
@@ -803,6 +809,84 @@
       "title": "Secure External Hub — Real Relay Deployment and Acceptance",
       "kind": "markdown",
       "order": 1905
+    },
+    {
+      "path": "web-studio/README.md",
+      "title": "Web Studio — Product Specification and Charter",
+      "kind": "markdown",
+      "order": 1907
+    },
+    {
+      "path": "web-studio/requirements.md",
+      "title": "Web Studio — User and Application Requirements",
+      "kind": "markdown",
+      "order": 1908
+    },
+    {
+      "path": "web-studio/authority.md",
+      "title": "Web Studio — Application Authority and Coexistence",
+      "kind": "markdown",
+      "order": 1909
+    },
+    {
+      "path": "web-studio/acceptance.md",
+      "title": "Web Studio — Migration and Operational Acceptance",
+      "kind": "markdown",
+      "order": 1910
+    },
+    {
+      "path": "web-studio/ws02-project-management.md",
+      "title": "Web Studio — WS02 Project Management and Open Gates",
+      "kind": "markdown",
+      "order": 1911
+    },
+    {
+      "path": "web-studio/ws03-authoring.md",
+      "title": "Web Studio — WS03 Visual and Source Authoring",
+      "kind": "markdown",
+      "order": 1912
+    },
+    {
+      "path": "web-studio/ws04-preview.md",
+      "title": "Web Studio — WS04 Isolated Website Preview",
+      "kind": "markdown",
+      "order": 1913
+    },
+    {
+      "path": "web-studio/ws05-runtime.md",
+      "title": "Web Studio — WS05 Backend, CMS and Database Management",
+      "kind": "markdown",
+      "order": 1914
+    },
+    {
+      "path": "web-studio/ws06-publishing.md",
+      "title": "Web Studio — WS06 Publishing Authority",
+      "kind": "markdown",
+      "order": 1915
+    },
+    {
+      "path": "main-computer-linux-portability-and-acceptance.md",
+      "title": "Main Computer — Linux Portability and Full Acceptance Plan",
+      "kind": "markdown",
+      "order": 1916
+    },
+    {
+      "path": "web-studio/ws07-revision-control.md",
+      "title": "Web Studio — WS07 Revision Control Integration",
+      "kind": "markdown",
+      "order": 1917
+    },
+    {
+      "path": "web-studio/ws08-ai-authoring.md",
+      "title": "Web Studio — WS08A AI Authoring Authority",
+      "kind": "markdown",
+      "order": 1918
+    },
+    {
+      "path": "web-studio/ws09-operational-convergence.md",
+      "title": "Web Studio — WS09 Operational Convergence and Retirement Audit",
+      "kind": "markdown",
+      "order": 1919
     }
   ]
 }

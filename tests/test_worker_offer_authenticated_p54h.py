@@ -211,7 +211,7 @@ def test_old_worker_page_rest_endpoint_and_transport_are_deleted():
     from main_computer import viewport_route_dispatch
     from main_computer.viewport_routes_energy import ViewportEnergyRoutesMixin
     source=Path(viewport_route_dispatch.__file__).read_text(encoding='utf-8')
-    js=Path(__file__).parents[1]/'main_computer/web/applications/scripts/worker.js'
+    js=Path(__file__).parents[1]/'main_computer/web/applications/scripts/mcel-marketplace-worker.js'
     assert '/api/applications/worker/register-offer' not in source
     assert '/api/applications/worker/register-offer' not in js.read_text(encoding='utf-8')
     assert '/api/applications/worker/offer-sync' in source

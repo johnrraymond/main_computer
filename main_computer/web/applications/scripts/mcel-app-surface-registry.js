@@ -117,6 +117,55 @@ var McelAppSurfaceRegistry = (() => {
       requiredLayerIds: BASELINE_LAYER_IDS,
       notes: "Canonical composed Terminal. Mandatory conformance; live evidence remains independently required."
     },
+    "chat-console": {
+      appId: "chat-console", label: "Chat Console", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:chat-console.application", contractId: "chat-console.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical paired notebook layout with shared execution runtime. Live provider, tool and streaming evidence remain separately required."
+    },
+    "web-studio": {
+      appId: "web-studio", label: "Web Studio", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:web-studio.application", contractId: "web-studio.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "WS01 canonical foundation only; website-domain operational acceptance is pending."
+    },
+    "revision-control": {
+      appId: "revision-control", label: "Revision Control", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:revision-control.application", contractId: "revision-control.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical paired-source operational workspace; installed HTTPS, editor integration and production mutation authorization remain unproven."
+    },
+    "task-manager": {
+      appId: "task-manager", label: "Task Manager", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:task-manager.application", contractId: "task-manager.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical paired operational Task Manager; live controller and authorization evidence remain required."
+    },
+    wallet: {
+      appId: "wallet", label: "Wallet", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:wallet.wallet", contractId: "wallet.contract.default.app-health",
+      requiredLayerIds: BASELINE_LAYER_IDS,
+      notes: "Canonical generated Wallet treasury. Live evidence and legacy desktop retirement remain independently required."
+    },
+    email: {
+      appId: "email", label: "Email", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:email.email", contractId: "email.contract.default.app-health",
+      requiredLayerIds: RUNTIME_LAYER_IDS,
+      notes: "Canonical native Email. Scoped live provider evidence and structural authority remain separate."
+    },
+    slh: {
+      appId: "slh", label: "Secure Local Hub", state: "surface-aware",
+      conformanceRequired: true, maturity: "runtime-baseline",
+      surfaceId: "surface:slh.slh", contractId: "slh.contract.default.app-health",
+      requiredLayerIds: RUNTIME_LAYER_IDS,
+      notes: "Canonical generated SLH administration. Isolated and live authorization, lifecycle and deployment evidence remain separate."
+    },
     worker: {
       appId: "worker", label: "Worker", state: "surface-aware",
       conformanceRequired: true, maturity: "runtime-baseline",
@@ -140,12 +189,8 @@ var McelAppSurfaceRegistry = (() => {
   const LEGACY_APP_POLICIES = deepFreeze({
     "ai-control": {appId: "ai-control", label: "AI Control", state: "legacy", conformanceRequired: false},
     astrometric: {appId: "astrometric", label: "Astrometric", state: "legacy", conformanceRequired: false},
-    "chat-console": {appId: "chat-console", label: "Chat Console", state: "legacy", conformanceRequired: false},
     conductor: {appId: "conductor", label: "Conductor", state: "legacy", conformanceRequired: false},
-    email: {appId: "email", label: "Email", state: "legacy", conformanceRequired: false},
     "layout-builder": {appId: "layout-builder", label: "Layout Builder", state: "legacy", conformanceRequired: false},
-    "task-manager": {appId: "task-manager", label: "Task Manager", state: "legacy", conformanceRequired: false},
-    wallet: {appId: "wallet", label: "Wallet", state: "legacy", conformanceRequired: false},
     webgl: {appId: "webgl", label: "WebGL", state: "legacy", conformanceRequired: false}
   });
 

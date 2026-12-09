@@ -31,6 +31,7 @@ ASSETS = (
     "main_computer/web/applications/scripts/mcel-semantic-layout-inference.js",
     "main_computer/web/applications/scripts/mcel-semantic-value-updaters.js",
     "main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js",
+    "main_computer/web/applications/scripts/mcel-resource-navigation.js",
     "main_computer/web/applications/scripts/mcel-semantic-seh-deployment-ports.js",
     "main_computer/web/applications/scripts/mcel-semantic-slh-ports.js",
     "main_computer/web/applications/scripts/mcel-semantic-slh-network-ports.js",
@@ -347,6 +348,23 @@ const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-wor
     navigationChrome:document.getElementById("mcel-slh-navigation-context"),
     signalSchedulerIntegration:true,
     signalSchedulerStartEnabled:{json.dumps(start_certified("slh"))}}});
+// Target links keep real hrefs. In the canonical shell, the parent owns
+// history and mounts a fresh target; no signer or operation is replayed.
+let shellNavigation=null;
+try{{if(window.parent!==window && window.parent.__mcelApplicationsShell?.canonicalPromoted)
+  shellNavigation=McelResourceNavigation.bindWorkspaceAddress("slh");}}catch{{}}
+if(shellNavigation){{
+  const navigateTarget=event=>{{
+    const link=event.target?.closest?.("a[data-slh-target]");
+    if(!link||event.defaultPrevented||event.button!==0||event.ctrlKey||event.shiftKey||
+       event.metaKey||event.altKey||link.target||link.hasAttribute("download"))return;
+    event.preventDefault();
+    if(!shellNavigation.navigate(link.getAttribute("href")))
+      setStatusMessage("SLH navigation refused by the application shell");
+  }};
+  document.addEventListener("click",navigateTarget);
+  app.onDispose(()=>{{document.removeEventListener("click",navigateTarget);shellNavigation.release();}});
+}}
 diagnosticState.mount="completed";
 recordDiagnostic("semantic-mount","completed");
 const scopeKey=identityKey;
@@ -456,7 +474,7 @@ if(identityNotebookElement && typeof IntersectionObserver==="function"){{
     if(identityNotebookVisible)requestVisibleIdentityRecords(!wasVisible);
   }});
   observer.observe(identityNotebookElement);
-  window.addEventListener("pagehide",()=>observer.disconnect(),{{once:true}});
+  app.onDispose(()=>observer.disconnect());
 }}else if(identityNotebookElement){{
   const checkVisible=()=>{{
     const wasVisible=identityNotebookVisible;
@@ -466,6 +484,7 @@ if(identityNotebookElement && typeof IntersectionObserver==="function"){{
   }};
   window.addEventListener("scroll",checkVisible,{{passive:true}});
   window.addEventListener("resize",checkVisible);
+  app.onDispose(()=>{{window.removeEventListener("scroll",checkVisible);window.removeEventListener("resize",checkVisible);}});
   checkVisible();
 }}
 const observeSlhDiagnostics=()=>{{
@@ -748,7 +767,7 @@ const refreshIdentities=()=>{{
 // Page exit is not an operator deselection. Failed discovery must not erase
 // the previously remembered signer or create a no-selection preference.
 let leaving=false;
-window.addEventListener("pagehide",()=>{{
+app.onDispose(()=>{{
   leaving=true;
   const selected=app.readState("state:selected-local-identity");
   const verified=diagnosticState.identityDirectory==="AVAILABLE" &&
@@ -938,12 +957,13 @@ const observeOnReturn=()=>{{
 }};
 window.addEventListener("focus",observeOnReturn);
 window.addEventListener("online",observeOnReturn);
-window.addEventListener("visibilitychange",()=>{{
+const observeVisibilityReturn=()=>{{
   if(document.visibilityState==="visible" &&
      identityNotebookAttemptState==="retryable-failure")
     scheduleIdentityNotebookRetry();
-}});
-window.addEventListener("pagehide",cancelIdentityNotebookRetry,{{once:true}});
+}};
+window.addEventListener("visibilitychange",observeVisibilityReturn);
+app.onDispose(()=>{{window.removeEventListener("online",observeOnReturn);window.removeEventListener("visibilitychange",observeVisibilityReturn);cancelIdentityNotebookRetry();}});
 const healthPoll=selectedTarget==="local"?window.setInterval(()=>{{
   if(!leaving && document.visibilityState!=="hidden"){{
     if(diagnosticState.lifecycleRefresh!=="pending")
@@ -951,7 +971,7 @@ const healthPoll=selectedTarget==="local"?window.setInterval(()=>{{
     void refreshSehObservations();
   }}
 }},15000):null;
-window.addEventListener("pagehide",()=>{{if(healthPoll!==null)window.clearInterval(healthPoll);}});
+app.onDispose(()=>{{if(healthPoll!==null)window.clearInterval(healthPoll);}});
 // Initial identity observation first, without delaying lifecycle hydration
 // behind its *retries*. SEH inspection remains independent of signer status.
 void refreshIdentities().then(identitiesAvailable=>{{

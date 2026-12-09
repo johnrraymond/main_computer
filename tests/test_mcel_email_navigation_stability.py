@@ -12,21 +12,21 @@ def seed(page):
 
 def test_account_block_and_native_nodes_stay_stable(page):
     seed(page)
-    initial=['Unified Inbox','alpha@example.test','beta@example.test','Add Account']
+    initial=['Unified Inbox','alpha@example.test','beta@example.test','Add Account','My Mail Servers']
     assert nav(page)==initial
     page.evaluate('''()=>window.originalAccounts=[...document.querySelectorAll('[data-mcel-navigation-list] button[data-select-key]')]''')
     page.locator('[data-select-key="account:alpha"]').click()
     page.wait_for_function("document.querySelector('[data-select-key^=folder]')!==null")
     wait_view(page,'mail')
-    assert nav(page)[:4]==initial
+    assert nav(page)[:len(initial)]==initial
     assert 'Inbox' in nav(page)
     page.get_by_role('button',name='Sent',exact=True).click();wait_view(page,'mail')
     page.wait_for_function("window.testMail.calls.some(x=>x.action==='list'&&x.account==='alpha'&&x.folder==='sent')")
-    assert nav(page)[:4]==initial
+    assert nav(page)[:len(initial)]==initial
     page.locator('[data-select-key="account:beta"]').click()
     page.wait_for_function("document.querySelector('[data-select-key^=folder]').getAttribute('data-select-key').includes('beta')")
     wait_view(page,'mail')
-    assert nav(page)[:4]==initial
+    assert nav(page)[:len(initial)]==initial
     assert page.evaluate("window.originalAccounts.every((node,i)=>node===document.querySelectorAll('[data-mcel-navigation-list] button[data-select-key]')[i])")
     page.locator('[data-select-key="unified"]').click();wait_view(page,'mail')
     page.wait_for_function("!document.querySelector('[data-select-key^=folder]')")
@@ -34,12 +34,12 @@ def test_account_block_and_native_nodes_stay_stable(page):
     # Reverse server enumeration and add an account with a new ID.
     page.evaluate('''()=>{const s=window.testMail.senders;window.testMail.senders={z:s.beta,beta:s.beta,alpha:s.alpha};window.testMail.senders.z={email:'new@example.test',default_identity:''};window.emailPoll()}''')
     page.wait_for_function("!!document.querySelector('[data-select-key=\"account:z\"]')")
-    assert nav(page)==initial[:3]+['new@example.test','Add Account']
+    assert nav(page)==initial[:3]+['new@example.test','Add Account','My Mail Servers']
     assert page.evaluate("window.originalAccounts.slice(0,3).every((node,i)=>node===document.querySelectorAll('[data-mcel-navigation-list] button[data-select-key]')[i])")
     assert page.evaluate("window.__mcelEmail.app.readState('state:selected-account')")=='unified'
     page.locator('[data-select-key="account:alpha"]').click();wait_view(page,'mail')
     page.locator('[data-select-key="add"]').click();wait_view(page,'add')
-    assert nav(page)==initial[:3]+['new@example.test','Add Account']
+    assert nav(page)==initial[:3]+['new@example.test','Add Account','My Mail Servers']
 
 
 def test_duplicate_address_uses_exact_transport_and_real_email(page):
@@ -70,7 +70,7 @@ def test_pending_background_inventory_does_not_hold_port(page):
        if(q.request?.action==='status'||q.job==='pending-inventory'){window.pendingStatusCalls++;return {ok:true,json:async()=>({ok:true,job:'pending-inventory',done:false,pending:['gofer','atomic'],errors:{},result:null})};}
        return original(url,options)};window.emailPoll()}''')
     page.wait_for_function("window.pendingStatusCalls>0 && document.getElementById('mcel-workbench-status').textContent.includes('Loading remaining sources')")
-    assert nav(page)==['Unified Inbox','alpha@example.test','beta@example.test','Add Account']
+    assert nav(page)==['Unified Inbox','alpha@example.test','beta@example.test','Add Account','My Mail Servers']
     page.get_by_role('button',name='Compose',exact=True).click();wait_view(page,'compose')
     assert page.locator('form[data-intent="intent:send"]').is_visible()
 

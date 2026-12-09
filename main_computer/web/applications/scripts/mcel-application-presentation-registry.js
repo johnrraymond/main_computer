@@ -5,6 +5,15 @@
 (function(global) {
   "use strict";
   if (global.McelApplicationPresentationRegistry) return;
+  const connections=new WeakMap();
+  function release(root) {
+    const state=connections.get(root);
+    if(!state)return false;
+    connections.delete(root);
+    if(state.timer!==null)global.clearTimeout(state.timer);
+    global.removeEventListener("pagehide",state.onExit);
+    return true;
+  }
   function connect(request) {
     try {
       const node = global.document.getElementById("mcel-application-presentation-selection");
@@ -25,46 +34,53 @@
           rolloutEnabled: selection.rolloutEnabled === true, surface: "deployed"
         });
       } catch (_) { /* Optional preparation never blocks an app. */ }
-      if (selection.rolloutEnabled && !global.__mcelPresentationReport &&
+      const controller=global.McelUnifiedPresentationController;
+      let report=controller?.operationalReport?.(root)||null;
+      if (selection.rolloutEnabled && !report &&
           !root.hasAttribute("data-mcel-semantic-operational") &&
           typeof global.McelUnifiedPresentationController?.applyNativePresentation === "function") {
         for (const node of global.document.querySelectorAll('script[type="application/json"]')) {
           try {
             const ir=JSON.parse(node.textContent||"null");
-            if (ir?.schema === "mcel.application-ir.v1" && ir.application?.appId) {
-              global.__mcelPresentationReport=global.McelUnifiedPresentationController.applyNativePresentation({
-                root,ir,appId:selection.appId,profiles:selection.profiles});
+            if (ir?.schema === "mcel.application-ir.v1" && ir.application?.appId===appId) {
+              report=controller.applyNativePresentation({root,ir,appId,profiles:selection.profiles});
+              global.__mcelPresentationReport=report;
               break;
             }
           } catch (_) { /* Not a canonical application IR; ignore. */ }
         }
       }
-      if(selection.rolloutEnabled===true && global.McelMountSelfTests){
-        // Only the actual promoted mount, never an inert registry preparation.
-        const report=global.McelUnifiedPresentationController?.operationalReport(root)||global.__mcelPresentationReport;
-        if(report||root.hasAttribute('data-mcel-semantic-operational')){
-          try{
-            global.McelMountSelfTests.postMount(root,appId,report);
-            global.setTimeout(()=>{
-              try{if(root.isConnected)global.MCELDiagnosticsCounterWidget?.mountSelfTests(appId,root);}catch(_){}
-            },0);
-          }catch(_){}
-        }
+      if(selection.rolloutEnabled===true && (report||root.hasAttribute('data-mcel-semantic-operational')) && !connections.has(root)){
+        const state={timer:null,onExit:event=>{
+          if(!event.persisted){
+            release(root);
+            controller?.release?.(root);
+          }
+        }};
+        connections.set(root,state);
+        global.addEventListener("pagehide",state.onExit);
+        if(global.McelMountSelfTests)try{
+          global.McelMountSelfTests.postMount(root,appId,report);
+          state.timer=global.setTimeout(()=>{
+            state.timer=null;
+            try{if(connections.get(root)===state&&root.isConnected)global.MCELDiagnosticsCounterWidget?.mountSelfTests(appId,root);}catch(_){}
+          },0);
+        }catch(_){}
       }
       return Object.freeze({
-        status: global.__mcelPresentationReport?.status || "resolved-no-op",
+        status: report?.status || "resolved-no-op",
         appId: selection.appId,
         profiles: Object.freeze({...selection.profiles}),
         rolloutEnabled: selection.rolloutEnabled === true,
         controllerStatus: coordination?.status || "controller-unavailable",
-        applied: global.__mcelPresentationReport?.status === "applied",
-        application: global.__mcelPresentationReport || null
+        applied: report?.status === "applied",
+        application: report
       });
     } catch (error) {
       return Object.freeze({status: "registry-unavailable", reason: String(error)});
     }
   }
   Object.defineProperty(global, "McelApplicationPresentationRegistry", {
-    value: Object.freeze({connect}), writable: false, configurable: false
+    value: Object.freeze({connect,release}), writable: false, configurable: false
   });
 })(window);

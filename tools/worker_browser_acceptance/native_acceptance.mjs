@@ -1,3 +1,5 @@
+import {shutdownBrowser} from './fa12_shutdown.mjs'
+import {observeContext,stage,finish,event} from './fa12_observer.mjs'
 // Native Windows Playwright runner: no Synpress CLI/cache builder required.
 // Uses Synpress MetaMask's browser interaction *library* with a real extension.
 // Only the disposable test-only Chromium profile is used.
@@ -71,7 +73,7 @@ async function prepareWallet(context, walletPage, extensionId) {
       onProgress: phase => console.log('Worker acceptance:', phase),
     })
   }
-  return new MetaMask(context, activePage, walletSecret.password, extensionId)
+  return {metamask:new MetaMask(context, activePage, walletSecret.password, extensionId),activePage}
 }
 
 // All network calls are GETs. Uses Captain's own read-only wallet preparation
@@ -132,13 +134,18 @@ function requireCaptainFunding({python, cwd, requiredCreditWei, priceCeilingCred
 
 async function main() {
   const action = process.env.MC_WORKER_TEST_ACTION || 'run'
+  stage('onboarding-browser-launch')
   const context = await chromium.launchPersistentContext(profileDir, {
     channel: 'chromium', headless: false,
     args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
     viewport: {width: 1440, height: 920},
   })
+  let observer, succeeded=false
   try {
+    observer=await observeContext(context,{expectedAddress:walletSecret.address.toLowerCase(),expectExtensionStartup:true})
+    stage('extension-discovery')
     const extensionId = await findExtensionId(context)
+    observer.setExtensionId(extensionId)
     // An unpacked extension has a path-derived ID unless its manifest carries
     // a public-key identity. Mother V2.1 allows the production MetaMask origin,
     // not arbitrary extension IDs. Print only this public ID for route preview.
@@ -162,18 +169,25 @@ async function main() {
       return
     }
     const freshProfile = !existsSync(markerFile) || readFileSync(markerFile, 'utf8').trim().toLowerCase() !== walletSecret.address.toLowerCase()
+    stage('onboarding-select-page')
     const walletPage = await selectMetaMaskPage(context, extensionId, {fresh: freshProfile})
     if (freshProfile) console.log('MetaMask onboarding tab:', JSON.stringify(
       await safeExtensionTabsDiagnostics(context, extensionId, walletPage)))
-    const metamask = await prepareWallet(context, walletPage, extensionId)
+    stage('onboarding-import-or-unlock')
+    const {metamask,activePage} = await prepareWallet(context, walletPage, extensionId)
+    await observer.waitForExtensionPage(activePage)
+    stage('onboarding-identity-verified')
     if (action === 'cache-wallet') {
       console.log('Disposable MetaMask test profile initialized:', walletSecret.address)
+      succeeded=true
       return
     }
     const page = await context.newPage()
     await runWorkerAcceptance({context, page, metamask, extensionId})
+    succeeded=true
   } finally {
-    await context.close()
+    let clean=false
+    try {await shutdownBrowser(observer,context);clean=true} finally {finish(succeeded&&clean)}
   }
 }
 
@@ -239,7 +253,7 @@ async function runWorkerAcceptance({context, page, metamask, extensionId}) {
     await page.goto(process.env.MC_WORKER_TEST_URL || 'http://127.0.0.1:8765/applications/worker', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('#worker-app')).toBeVisible()
     // The viewport snapshots embedded scripts when its Python module loads.
-    // Detect a stale served wallet.js before rotating through approval dialogs
+    // Detect a stale served mcel-wallet-msk-signing.js before rotating through approval dialogs
     // and submitting another signed request the Stable Hub must reject.
     await assertServedWorkerMskContract(page)
     stages.push('served-msk-contract-verified')

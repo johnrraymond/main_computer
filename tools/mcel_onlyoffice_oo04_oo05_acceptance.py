@@ -123,7 +123,7 @@ def open_with(page, root, rel, diag):
         nav=page.goto(ORIGIN+'/applications/file-explorer',wait_until='domcontentloaded',timeout=120000)
         require(nav is not None and nav.status==200,'File Manager route unavailable')
         checkpoint(diag,'await-file-manager-frame')
-        manager=frame_for(page,'semantic-file-manager')
+        manager=frame_for(page,'file-explorer')
         select_file(manager,root,rel,diag)
         checkpoint(diag,'click-open-with')
         manager.get_by_role('button',name='Open With',exact=True).click(timeout=30000)

@@ -6,13 +6,13 @@
 **Normative V1 target:** [MCEL V1 Product Contract](mcel-v1-product-contract.md) and its [authoring](mcel-v1-authoring-format.md), [vocabulary](mcel-v1-semantic-vocabulary.md) and [four-app acceptance](mcel-v1-four-app-acceptance.md) specifications. **This status page remains the authority for current implementation/evidence**; publication of V1 target documentation does not authorize or complete any code candidate.
 
 
-This document is the canonical human-readable statement of current MCEL status for this repository snapshot. It does not replace generated registry or truth-audit output. When prose disagrees with generated evidence, the generated evidence wins.
+This document records current MCEL status and retained dated history. It does not replace generated registry or truth-audit output. Generated evidence determines observed implementation status; normative product contracts determine obligations. Neither silently overrides the other. The [Main Computer 0.1.0 release patch plan](release-acceptance-0.1.0-patch-plan.md) is the active release closure queue; the MCEL V1 architectural qualification remains a separate objective.
 
 ## Authority order
 
 Use MCEL information in this order:
 
-1. Generated requirements-registry and repository truth-audit output.
+1. Normative product and app contracts for obligations; generated requirements-registry and repository truth-audit output for observed status and evidence.
 2. This status and roadmap document.
 3. `pretty_docs/mcel-system-guide.md`.
 4. App requirements, semantic-adapter, surface, evidence, and contract documents.
@@ -64,9 +64,17 @@ active layers.
 
 The governing authoring contract is `pretty_docs/mcel-authoring-principles.md`: **minimal authoring effort**, **attractive results by default**, **maximum flexibility subject to sound practices**, and **correctness through composition**. The product's purpose is to let a person or AI create beautiful, working web apps without having to understand the framework's private machinery. MCEL should generate routine wiring and enforce sound relationships between parts, rather than requiring authors to build or debug that machinery themselves.
 
-The authoring experience is **not proven merely by engine guarantees or five green application certificates**. Prioritize shared primitives, useful visual defaults, general composition and layout laws, and author-facing diagnostics over application-specific adapters or reverse-engineering experiments. Keep the Website Builder application's existing functionality untouched until its architecture and mutation boundaries are understood; its failed enrollment claim must remain visible in repository-wide results.
+The authoring experience is **not proven merely by engine guarantees or five green application certificates**. Prioritize shared primitives, useful visual defaults, general composition and layout laws, and author-facing diagnostics over application-specific adapters or reverse-engineering experiments. Preserve the existing application functionality and its mutation boundaries. Website Builder → Web Studio and Git Tools → Revision Control are separate existing replacement campaigns; verify their actual cutover receipts before retiring incumbent registrations. Historical failure claims remain evidence in their recorded scope, not current defect findings.
 
-### Latest available canonical evidence (2026-10-23)
+### Latest supplied release-authority snapshot (December 8, 2026)
+
+The RC05A2 audit (`runtime/reports/rc05a/113a8f7d33244b2fab20d837524bec3f/report.json`) records 24 canonical route identities. The supplied source authority inspection finds 14 active semantic routes and 14 valid packages; these are inventory observations, not proof of complete MCEL V1 conformance. The application release gate is blocked by stale/missing admitted evidence, requirements/schema/binding discrepancies and canonical identity mismatches. The registry and truth gate must be repaired through existing authorities, not replaced. Functional economic acceptance separately passes 15/15 P0 and 40/40 criteria; final candidate binding remains outstanding.
+
+The canonical V1 target remains File Explorer, Task Manager, Code Editor and Calculator, as specified in the [V1 product contract](mcel-v1-product-contract.md). Do not infer a release obligation to migrate every registered experimental surface to V1. Nor does this permit bypassing the mandatory application release gate: resolve advertised inventory and restrictions under the existing release policy. Package-local ownership and proof discovery are already specified in [application scaffolding](mcel-application-scaffolding.md) and [acceptance evidence](mcel-acceptance-evidence.md). No separate ownership inventory or new proof authority is needed.
+
+For present-state decisions, use this dated snapshot and actual current-source generated evidence, not October results or historical wave notes below. The release plan governs only the release campaign; this page does not authorize unrelated MCEL feature work.
+
+### Historical canonical evidence (2026-10-23)
 
 The user-supplied canonical `tools/promise_coverage/mcel_promises.py --run-canonical` result at `2026-10-23T20:23:23.930677+00:00` reported:
 
@@ -116,11 +124,11 @@ runtime_evidence_binding: absent
 acceptance_evidence_binding: absent
 ```
 
-The historical zero-evidence result illustrates why declarations are not proof. For the most recent known source-bound run, use the dated canonical evidence above; for a new source state, rerun the truth audit and promise harness.
+The historical zero-evidence result illustrates why declarations are not proof. For the historical October run, use the dated evidence above. For current decisions use the December snapshot and existing applicable receipts; refresh affected truth/proof evidence only as required.
 
-## Declared application maturity
+## Historical declared application maturity (October baseline)
 
-The app-surface registry currently declares:
+The earlier app-surface registry declared:
 
 | Declared level | Applications |
 | --- | --- |
@@ -128,9 +136,9 @@ The app-surface registry currently declares:
 | `runtime-baseline` | Document Editor |
 | `legacy` | AI Control, Astrometric, Chat Console, Conductor, Email, Layout Builder, OnlyOffice, Spreadsheet, Spreadsheet Smoke, Task Manager, Terminal, Wallet, WebGL, Worker |
 
-All six requirements-registry applications remain enrolled at `semantic-runtime` level. In the dated canonical result above, **five are independently semantic-runtime-proven**; Website Builder is not, because its 12 declared intents lack proven runtime bindings. Adapter registration and passing default-load acceptance are not substitutes for operational proof. Calculator and Code Editor also have separately admitted host-bound semantic witnesses and a current portable certificate; neither fact certifies Website Builder.
+At that historical baseline all six requirements-registry applications were enrolled at `semantic-runtime` level. In the dated canonical result above, **five are independently semantic-runtime-proven**; Website Builder is not, because its 12 declared intents lack proven runtime bindings. Adapter registration and passing default-load acceptance are not substitutes for operational proof. Calculator and Code Editor also have separately admitted host-bound semantic witnesses and a current portable certificate; neither fact certifies Website Builder.
 
-Document Editor remains intentionally parked at `runtime-baseline`. Its current live surface still uses the Patch 22b-era Pretty Docs library, document page, and Document AI companion. Patch 24a documents a later outline/modal-picker/docked-companion target; that target is not implemented in this snapshot. Patch 43 corrected the maturity declaration without claiming the target UI or a full semantic adapter.
+At that historical baseline Document Editor was intentionally parked at `runtime-baseline`. Its current live surface still uses the Patch 22b-era Pretty Docs library, document page, and Document AI companion. Patch 24a documents a later outline/modal-picker/docked-companion target; that target is not implemented in this snapshot. Patch 43 corrected the maturity declaration without claiming the target UI or a full semantic adapter.
 
 ## Implemented authority layers
 
@@ -169,7 +177,7 @@ The current docs record these relevant milestones:
 - The producer hardening pass added exact surface-binding validation and deterministic capture ceilings before any additional lens or live-browser integration.
 - Deterministic evidence-workflow hardening separated canonical and scoped reports, added `mcel-evidence-scope-v1`, and protected canonical evidence behind explicit overwrite intent.
 
-Patch numbers are historical labels, not current truth. Use generated outputs and the authority order above for present-state decisions.
+Patch numbers are historical labels, not current truth. Later wave sections retain historical implementation evidence, including retired fixture roles; do not recreate or resume those fixture-specific campaigns. Use generated outputs and the authority order above for present-state decisions.
 
 ## Reviewed project edit transaction
 
@@ -179,9 +187,9 @@ This is infrastructure, not full-application semantic editing. It does not choos
 
 The detailed contract and limitations are documented in `pretty_docs/mcel-project-edit-transaction.md`.
 
-## Authorized next code candidate
+## Historical authorized code candidate and retained safeguards
 
-No next MCEL code candidate is authorized in this snapshot.
+The following describes the previous bounded MCEL authoring candidate. It does not supersede separately authorized application or release campaigns. No new MCEL feature candidate is authorized by this documentation update.
 
 The previous authorized candidate, MCEL Lab semantic-form provenance and
 conformance closure, is complete as an implemented read-only inspector baseline.
@@ -248,7 +256,7 @@ The following remain out of scope until separately specified, policy-gated, and 
 
 SCM operation guards remove one mutation-safety prerequisite. They do not authorize active exploration by themselves.
 
-## Specified application-scaffolding program
+## Specified application-scaffolding program (historical wave record)
 
 `pretty_docs/mcel-application-scaffolding.md` specifies the live deterministic structural generator, a versioned canonical package, and fixture-neutral generator/package proof checks. The former Contract Counter and Contract Workbench reference fixtures are retired; the program now exposes and closes the application spine by working forward from the desired MCEL 1.0 package and backward from existing requirements, adapter, SCM, surface, layout, observation, acceptance, provenance, and truth authorities.
 
@@ -312,19 +320,19 @@ python -m pytest -q tests/test_mcel_documentation.py tests/test_mcel_documentati
 
 A clean update must preserve registry validity, avoid accidental changes to machine-readable requirements, keep the truth audit report-only unless explicitly configured otherwise, and leave exactly one MCEL code-authorization section in this document. That section currently authorizes only the bounded MCEL Lab deployed runtime and acceptance evidence candidate described above.
 
-## AI authoring implementation Wave 5
+## Historical AI authoring implementation Wave 5
 
 Counter Wave 5 is implemented in `main_computer/mcel_counter_candidate_evidence.py` and `tools/mcel_counter_candidate_evidence.py`. It runs the generated package in an isolated candidate repository workspace, regenerates candidate runtime/browser projections, executes fresh acceptance and Chromium observation, reconciles declared canonical-write effects, and composes the existing application proof. Reports are written under `runtime/reports/mcel-compiler-candidates/contract-counter/<source-binding-fingerprint>`.
 
 The live explicit Counter package remains authoritative. Candidate promotion, evidence reuse, live-package mutation, and legacy-path retirement remain false.
 
-## AI authoring implementation Wave 6
+## Historical AI authoring implementation Wave 6
 
 Counter Wave 6 is implemented in `main_computer/mcel_counter_promotion_rehearsal.py` and `tools/mcel_counter_promotion_rehearsal.py`. It creates a source-binding-specific promotion plan and rollback bundle, rehearses `application.js` as DSL authority plus `mcel.generated.json` as derived-file ownership, reruns the full Counter semantic/runtime proof chain in an isolated promoted repository copy, and requires exact rollback restoration.
 
 A passing rehearsal reports `promotionEligible: true`, `postPromotionTruthStatus: semantic-runtime-proven`, `rollbackRestoration: exact`, `liveApplicationChanged: false`, and `promotionExecuted: false`. The live explicit Counter package remains authoritative until a separate execution wave is explicitly authorized.
 
-## AI authoring implementation Wave 7
+## Historical AI authoring implementation Wave 7
 
 Counter Wave 7 is implemented in `main_computer/mcel_counter_promotion.py` and `tools/mcel_counter_promotion.py`. It is the first mutating AI-authoring migration wave. Execution requires a fresh passing Wave 6 rehearsal and applies only the exact plan and payload bound to independently earned `semantic-runtime-proven` candidate evidence.
 
@@ -334,7 +342,7 @@ The promoted live package must pass DSL compilation, exact three-way compatibili
 
 Any failed post-apply stage triggers automatic protected-boundary restoration. A later explicit rollback is also available by transaction id or `latest`, but it fails closed if protected MCEL sources have changed since promotion, preventing rollback from erasing subsequent authoritative work.
 
-## AI authoring implementation Wave 8
+## Historical AI authoring implementation Wave 8
 
 Counter Wave 8 is implemented in `main_computer/mcel_counter_ir_native_proof.py`, `tools/mcel_counter_ir_native_proof.py`, and the promoted-app branch of `main_computer/mcel_app_prove.py`. The promoted `application.js` is compiled directly into canonical MCEL Application IR. The proof authority verifies the `mcel.generated.json` ownership contract and all seven generated contract hashes, then executes fresh Node and Chromium operation probes under an `ir-native` evidence namespace.
 
@@ -354,7 +362,7 @@ The canonical Counter semantic fingerprint is unchanged. The source-binding fing
 
 Wave 8 remains Counter-bounded. It does not generalize the native proof adapter to other application families, retire their current proof paths, change runtime behavior, or alter Counter semantics.
 
-## AI authoring implementation Wave 9
+## Historical AI authoring implementation Wave 9
 
 Wave 9 extracts the standard MCEL application-authoring authority surface from the Counter proving sequence. The generic modules `mcel_app_compile.py`, `mcel_app_project.py`, `mcel_app_promote.py`, and `mcel_app_ir_native_proof.py` discover applications by `appId`, resolve their authoritative package source, dispatch registered mechanics profiles, and emit application-neutral reports.
 
@@ -373,7 +381,7 @@ python tools/mcel_app_ir_native_prove.py --app contract-counter --check --write-
 
 Wave 9 does not claim that every application already has a mechanics profile. Unsupported applications fail with an explicit profile diagnostic rather than falling back to Counter behavior or legacy proof. The next expansion unit is registration of another application family through the same generic authority surface.
 
-## AI authoring implementation Wave 10
+## Historical AI authoring implementation Wave 10
 
 Wave 10 registers `contract-workbench` as the second application profile in the generic authoring pipeline. The live package remains `legacy-explicit-package` authority and promotion is explicitly disabled. A repository-derived Application IR fixture and a strict CommonJS `@mcel/app` candidate now converge on the same semantic fingerprint through an explicit migration bridge.
 
@@ -381,7 +389,7 @@ The Workbench candidate preserves the complete second-application shape: 12 stat
 
 Wave 10 did not claim that the full Workbench source had already been rewritten into constrained DSL expressions. It exposed 26 callback regions as `legacy.opaque-function` migration debt and kept projection completeness false. Wave 11 now closes that debt while leaving live authority and promotion unchanged.
 
-## AI authoring implementation Wave 11
+## Historical AI authoring implementation Wave 11
 
 Wave 11 replaces all 26 active Workbench callback records with versioned pure `domain.call` expressions from `mcel.workbench.constrained-expression-profile.v1`. Each call declares explicit state, input, or compiler-context arguments and an exact result type. The prior callback hash is retained only as a semantic-identity compatibility binding, allowing `sha256-mcel-application-ir-semantics-v1` to remain unchanged while the constrained-expression analyzer reports pure, deterministic, registered behavior and zero opaque migration warnings.
 
@@ -410,7 +418,7 @@ python tools/mcel_app_promote.py --app contract-workbench --check
 python tools/mcel_app_portability.py --app contract-workbench --check --write-report
 ```
 
-## AI authoring implementation Wave 12
+## Historical AI authoring implementation Wave 12
 
 Wave 12 adds the generic Contract Workbench promotion rehearsal. The generic `mcel_app_promote.py --rehearse` dispatch binds the exact native Workbench DSL candidate, portable projection, and independently earned candidate evidence. It produces a file-by-file promotion plan and rollback bundle, then applies the proposed authority transition only inside a disposable repository copy.
 
@@ -438,7 +446,7 @@ promotion eligible: true
 
 Wave 12 remains non-mutating. A later separately authorized wave is required to execute the Workbench authority transition.
 
-## AI authoring implementation Wave 13
+## Historical AI authoring implementation Wave 13
 
 Wave 13 adds the actual transactional Contract Workbench authority transition behind the generic `mcel_app_promote.py --execute` dispatch. Execution is permitted only after a fresh Wave 12 rehearsal returns exact rollback restoration and `promotionEligible: true`. The command verifies the exact promotion plan, candidate evidence binding, all live before-hashes, and all staged payload hashes before changing any source file.
 
@@ -478,7 +486,7 @@ semantic fingerprint: unchanged
 rollback available: true
 ```
 
-## AI authoring implementation Wave 14
+## Historical AI authoring implementation Wave 14
 
 Wave 14 de-materializes promoted MCEL packages. Counter and Workbench keep only durable authored files beneath `mcel_apps`; generated contracts, normalized definitions, and generated-ownership manifests are reconstructed as an in-memory logical package. Package validation, runtime projection, acceptance, observation, compatibility, and proof consume the logical file map rather than requiring compiler output beside `application.js`.
 

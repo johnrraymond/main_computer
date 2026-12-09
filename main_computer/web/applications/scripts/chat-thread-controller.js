@@ -62,7 +62,7 @@
       }
 
       function controllerDefaultThreadLink(threadId) {
-        const url = new URL(window.location.href);
+        const url = new URL('/applications/chat-console',window.location.origin);
         url.searchParams.set("thread", threadId);
         return url.toString();
       }
@@ -72,9 +72,6 @@
         const href = options.buildThreadLink ? options.buildThreadLink(thread) : controllerDefaultThreadLink(thread.id);
         if (navigator.clipboard?.writeText) {
           return navigator.clipboard.writeText(href).then(() => true);
-        }
-        if (window.history?.replaceState) {
-          window.history.replaceState(null, "", href);
         }
         return Promise.resolve(false);
       }
@@ -180,7 +177,7 @@
             render();
             return getActiveThread();
           }
-          if (options.beforeThreadChange) options.beforeThreadChange(threadId, context);
+          if (options.beforeThreadChange?.(threadId, context) === false) return null;
           const thread = store.get(threadId);
           if (!thread) {
             status("thread not found");
@@ -195,7 +192,7 @@
 
         function create(context = {}) {
           if (!store?.create) return null;
-          if (options.beforeThreadChange) options.beforeThreadChange("", {reason: "create", ...context});
+          if (options.beforeThreadChange?.("", {reason: "create", ...context}) === false) return null;
           const createOptions = {
             title: "New Chat",
             ...(options.createThreadOptions ? options.createThreadOptions(context) : {}),

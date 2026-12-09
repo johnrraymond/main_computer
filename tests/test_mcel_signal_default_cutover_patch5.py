@@ -11,12 +11,12 @@ from tools.mcel_signal_differential_acceptance import _html
 
 def test_policy_default_and_emergency_kill_are_fail_closed():
     assert start_certified('slh', {})
-    assert start_certified('semantic-task-manager', {})
+    assert start_certified('task-manager', {})
     assert start_certified('code-editor', {})
-    for app in ('file-manager','semantic-file-manager','mcel-lab','unknown'):
+    for app in ('file-manager','file-explorer','mcel-lab','unknown'):
         assert start_certified(app, {}) is False
     assert start_certified('slh', {'MCEL_SIGNAL_SCHEDULER_SLH':'incumbent'}) is False
-    assert start_certified('semantic-task-manager', {'MCEL_SIGNAL_SCHEDULER_TASK_MANAGER':'incumbent'}) is False
+    assert start_certified('task-manager', {'MCEL_SIGNAL_SCHEDULER_TASK_MANAGER':'incumbent'}) is False
     assert start_certified('slh', {'MCEL_SIGNAL_SCHEDULER_SLH':'CERTIFIED'}) is False
     assert start_certified('slh', {'MCEL_SIGNAL_SCHEDULER_SLH':'nope'}) is False
     assert start_certified('slh', {'MCEL_SIGNAL_SCHEDULER_SLH':'certified'})
@@ -26,7 +26,7 @@ def test_policy_default_and_emergency_kill_are_fail_closed():
     assert not start_certified('code-editor', {'MCEL_SIGNAL_SCHEDULER_DISABLE':'1'})
     assert not start_certified('slh', {'MCEL_SIGNAL_SCHEDULER_SLH':'certified',
                                       'MCEL_SIGNAL_SCHEDULER_DISABLE':'1'})
-    assert not start_certified('semantic-task-manager', {'MCEL_SIGNAL_SCHEDULER_DISABLE':'INVALID'})
+    assert not start_certified('task-manager', {'MCEL_SIGNAL_SCHEDULER_DISABLE':'INVALID'})
     assert start_certified('slh', {'MCEL_SIGNAL_SCHEDULER_DISABLE':'0'})
 
 

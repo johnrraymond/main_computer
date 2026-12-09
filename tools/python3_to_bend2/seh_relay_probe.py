@@ -13,12 +13,19 @@ def relay_send(tunnel,**fields):
     tunnel.send(json.dumps(fields,sort_keys=True,separators=(',',':')))
 
 
+def valid_stream_id(sid):
+    # Historical specialized relay probe uses a nonce-only identifier. The
+    # actual source-closure campaign overrides this predicate for its current
+    # nonce + process-wide counter wire contract.
+    return type(sid) is str and len(sid)==24 and len(base64.urlsafe_b64decode(sid))==18
+
+
 def relay_open(tunnel,port,stack,purpose='worker'):
     conn=stack.enter_context(ws(port,'/v1/seh/admin' if purpose=='admin' else '/v1/seh/client'))
     msg=relay_receive(tunnel)
     require(set(msg)=={'op','id','purpose'} and msg['op']=='open' and msg['purpose']==purpose,'bad stream open')
     sid=msg['id']
-    require(type(sid) is str and len(sid)==24 and len(base64.urlsafe_b64decode(sid))==18,'bad stream id')
+    require(valid_stream_id(sid),'bad stream id')
     return conn,sid
 
 

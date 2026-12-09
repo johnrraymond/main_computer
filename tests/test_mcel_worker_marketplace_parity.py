@@ -146,7 +146,7 @@ def test_semantic_worker_exposes_all_parity_controls_without_promotion():
                     'Register / Update Offer', 'Finish after current request',
                     'Start Work Now', 'Save Requester Limits'):
         assert caption in page, caption
-    assert 'initWorkerWalletOnly();' in page
+    assert 'initWorkerWalletAuthority();' in page
     assert 'initWorkerApp();' not in page
     assert 'McelWorkerLegacyMarketplace' in page
     assert all('mcel.semantic-structure.p3' in str(plan.get('policy', '')) for _ in [0])

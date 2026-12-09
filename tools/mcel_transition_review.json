@@ -1,0 +1,336 @@
+{
+  "schema": "mcel.transition-review.v1",
+  "baseline": "Reconstructed post-MCA13 source tree; not a fresh Windows export",
+  "files": [
+    {
+      "path": "main_computer/gamer_tactical_shadow.py",
+      "reviewedSha256": "007f5c2a732079a5b0f4bffd951c8eb1a814582b39760c95cf9b0077a9307892",
+      "recommendation": "RETAIN",
+      "reason": "Unrelated tactical inference bridge, called by tactical AI service; outside application migration.",
+      "anchors": [
+        {
+          "path": "main_computer/tactical_ai_service.py",
+          "sha256": "03d4d7a664ae6ec97ea125f58bd95fceae61406f55e2d3ae9479eb6971490d16",
+          "token": "from main_computer.gamer_tactical_shadow import evaluate"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_calculator_candidate_evidence.py",
+      "reviewedSha256": "5c712c51a60cf50a2f4ede86ce45ac0c91e47939299f4e24a5404122fb436e0b",
+      "recommendation": "UNRESOLVED",
+      "reason": "Calculator-specific authoring profile still exposes this operation. Shared profile references deleted controllers; verify supported authoring operations before retiring or replacing the old proof chain.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_app_authoring_profiles.py",
+          "sha256": "4aca6b10a6827108c942c1e73048d7f63cade89734d2e47293b3573bace867fc",
+          "token": "mcel_calculator_candidate_evidence"
+        },
+        {
+          "path": "main_computer/mcel_calculator_host_bound_profile.py",
+          "sha256": "97dc6b6afd11c9fdd8f73cf2a8cc91e3fb6db8f0df4641b542b4dc8e09c5f79e",
+          "token": "scripts/calculator.js"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_calculator_candidate_projection.py",
+      "reviewedSha256": "dcd2c760727e36c59314be82015e7653e6c05d04d24fbf33125ae79f2cf24f99",
+      "recommendation": "UNRESOLVED",
+      "reason": "Calculator-specific authoring profile still exposes this operation. Shared profile references deleted controllers; verify supported authoring operations before retiring or replacing the old proof chain.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_app_authoring_profiles.py",
+          "sha256": "4aca6b10a6827108c942c1e73048d7f63cade89734d2e47293b3573bace867fc",
+          "token": "mcel_calculator_candidate_projection"
+        },
+        {
+          "path": "main_computer/mcel_calculator_host_bound_profile.py",
+          "sha256": "97dc6b6afd11c9fdd8f73cf2a8cc91e3fb6db8f0df4641b542b4dc8e09c5f79e",
+          "token": "scripts/calculator.js"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_calculator_promotion_rehearsal.py",
+      "reviewedSha256": "01b12896e3cc2a3c1ca3be25eaeafcc71ed755591a4d4e3f5f51fa33335dc53f",
+      "recommendation": "UNRESOLVED",
+      "reason": "Calculator-specific authoring profile still exposes this operation. Shared profile references deleted controllers; verify supported authoring operations before retiring or replacing the old proof chain.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_app_authoring_profiles.py",
+          "sha256": "4aca6b10a6827108c942c1e73048d7f63cade89734d2e47293b3573bace867fc",
+          "token": "mcel_calculator_promotion_rehearsal"
+        },
+        {
+          "path": "main_computer/mcel_calculator_host_bound_profile.py",
+          "sha256": "97dc6b6afd11c9fdd8f73cf2a8cc91e3fb6db8f0df4641b542b4dc8e09c5f79e",
+          "token": "scripts/calculator.js"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_document_candidate_drafts.py",
+      "reviewedSha256": "46c1c26def089013152f5de314287696ed1c9e7fb2e8c3368c48bcbec6996f99",
+      "recommendation": "RETAIN",
+      "reason": "Active draft persistence and listing; name is historical.",
+      "anchors": [
+        {
+          "path": "main_computer/viewport_route_dispatch.py",
+          "sha256": "fcdebb508e02e6dba249726419f444307244d85bc9200dfbfb7d0660580f6846",
+          "token": "mcel_document_candidate_drafts"
+        },
+        {
+          "path": "main_computer/viewport_routes_docs.py",
+          "sha256": "7dc5014f1b979a0cb60bce7d99da4cebaa1df22337386c8bdd3750929f2082e6",
+          "token": "mcel_document_candidate_drafts"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_document_candidate_host.py",
+      "reviewedSha256": "3701706d11c0e1e18fd81bdd6525c4e69144d4c87c00b6f2a014394c998e4140",
+      "recommendation": "RETAIN",
+      "reason": "Canonical Document route renderer; name is historical.",
+      "anchors": [
+        {
+          "path": "main_computer/viewport_route_dispatch.py",
+          "sha256": "fcdebb508e02e6dba249726419f444307244d85bc9200dfbfb7d0660580f6846",
+          "token": "mcel_document_candidate_host"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_host_bound_candidate_evidence.py",
+      "reviewedSha256": "63c10aa9aec847c9e0f78c28dabcbaf88c41f930e4a57e3a70ab6622c0ec595c",
+      "recommendation": "RETAIN",
+      "reason": "Generic authoring/proof mechanism with current consumers; not a duplicate runtime. Do not remove in application cleanup without separately establishing supported authoring contract.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_calculator_host_bound_profile.py",
+          "sha256": "97dc6b6afd11c9fdd8f73cf2a8cc91e3fb6db8f0df4641b542b4dc8e09c5f79e",
+          "token": "mcel_host_bound_candidate_evidence"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_host_bound_candidate_projection.py",
+      "reviewedSha256": "5d7f1dcc9e1fa4aa91e5ac04fe71d618a4a62f675b3ab933d04ec77cfe56fd64",
+      "recommendation": "RETAIN",
+      "reason": "Generic authoring/proof mechanism with current consumers; not a duplicate runtime. Do not remove in application cleanup without separately establishing supported authoring contract.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_calculator_host_bound_profile.py",
+          "sha256": "97dc6b6afd11c9fdd8f73cf2a8cc91e3fb6db8f0df4641b542b4dc8e09c5f79e",
+          "token": "mcel_host_bound_candidate_projection"
+        },
+        {
+          "path": "main_computer/mcel_app_project.py",
+          "sha256": "a959edf5d00005b31d4f5249bbb32e716a1eee402e3dfd0312e9c7ed99990626",
+          "token": "mcel_host_bound_candidate_projection"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_host_bound_promotion_rehearsal.py",
+      "reviewedSha256": "6498766eb5b90cfb25039c6374648e3014b8be05e18729f896bada15d708f481",
+      "recommendation": "RETAIN",
+      "reason": "Generic authoring/proof mechanism with current consumers; not a duplicate runtime. Do not remove in application cleanup without separately establishing supported authoring contract.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_calculator_host_bound_profile.py",
+          "sha256": "97dc6b6afd11c9fdd8f73cf2a8cc91e3fb6db8f0df4641b542b4dc8e09c5f79e",
+          "token": "mcel_host_bound_promotion_rehearsal"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_phase2c_candidate_host.py",
+      "reviewedSha256": "da68cc3fa4461500e532438bc4e38e7ff87e8eca5a128adb09687ec6263642f3",
+      "recommendation": "EXTRACT",
+      "reason": "Shared ROOT and CandidateHostError are imported by active renderers. Candidate-specific compile/render functions have no observed production call in reconstructed source; separate shared definitions before any retirement.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_calculator_expanded_host.py",
+          "sha256": "2419f193cc3bc9ef88aa2b7718aafc2e338fab453d3dabcadadc006be5f1cb31",
+          "token": "from main_computer.mcel_phase2c_candidate_host import ROOT, CandidateHostError"
+        },
+        {
+          "path": "main_computer/mcel_applications_registry.py",
+          "sha256": "303edce58d88f945427f116eaa835c5be4d0a576b86e8f432e53e60e004cd7be",
+          "token": "from main_computer.mcel_phase2c_candidate_host import CandidateHostError"
+        }
+      ],
+      "symbols": [
+        "render_candidate_page"
+      ],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_portable_promotion.py",
+      "reviewedSha256": "cf85b92bce0d428d2e641d37917e28b451062b4b18c13575dd1b00afa7aaef5e",
+      "recommendation": "RETAIN",
+      "reason": "Portable package-release promotion is distinct from legacy application cutover; current promote and truth-audit APIs depend on it.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_app_promote.py",
+          "sha256": "a00b7c41fa30069bdf6fd4ce3e122fd45dcc74b196037959ad9b695e3de5c1e2",
+          "token": "mcel_portable_promotion"
+        },
+        {
+          "path": "main_computer/mcel_truth_audit.py",
+          "sha256": "c18d01bd5edc58989ffb086007a4b9a6109bf9407ae0f8bffdd06e938c909a4e",
+          "token": "mcel_portable_promotion"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/mcel_projection_profiles/calculator_shadow_v1.py",
+      "reviewedSha256": "1fcef01b026b1584914d7a7dffa5ec927ff3be87fbc6484c08bfc3e146bf9237",
+      "recommendation": "RETAIN",
+      "reason": "Projection policy explicitly imports the Calculator IR projector. Preserve compiler capability pending separate authoring proof.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_projection_profiles/host_bound_policy.py",
+          "sha256": "292770d8ef2f467a0262a101c8c14cdd5e22a848e192c77ba1eedd197550db99",
+          "token": "calculator_shadow_v1"
+        }
+      ],
+      "symbols": [
+        "project_calculator_ir"
+      ],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/rag_new_patch_candidate_functional_smoke.py",
+      "reviewedSha256": "985826379aa027b93aa897f7c8152490c971affbaf1df3854d61d596c78dea3a",
+      "recommendation": "RETAIN",
+      "reason": "Patch-generation functional smoke, not an application migration candidate; outside scope.",
+      "anchors": [],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-document-candidate-port.js",
+      "reviewedSha256": "b2480b14ad1eedd120fc70ac720fa75c7730af567e1c6d1ec40445b5a8796830",
+      "recommendation": "RETAIN",
+      "reason": "Active Document operational adapter included by canonical host.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_document_candidate_host.py",
+          "sha256": "3701706d11c0e1e18fd81bdd6525c4e69144d4c87c00b6f2a014394c998e4140",
+          "token": "mcel-document-candidate-port.js"
+        }
+      ],
+      "symbols": [],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-reactivity-shadow-plugin.js",
+      "reviewedSha256": "ca3f3e63889deb2b10b3a4831835ee047a4617646a42c79ee409a6971fec647e",
+      "recommendation": "RETAIN",
+      "reason": "Opt-in registered diagnostic recorder with live semantic runtime hooks; shared hosts include SLH. Do not detach in deferred scope.",
+      "anchors": [
+        {
+          "path": "main_computer/mcel_slh_application.py",
+          "sha256": "5490140dbe64f21285c324e3f3b6f8e6a86f28ab5459c25494f9e61ad1a95923",
+          "token": "mcel-reactivity-shadow-plugin.js"
+        },
+        {
+          "path": "main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js",
+          "sha256": "eb0cf2191c0aa8b637005a9f4fe6b1d39c83a06232ba77d61f3069256c95075c",
+          "token": "MCELReactivityShadowOracle"
+        }
+      ],
+      "symbols": [
+        "MCELReactivityShadowOracle",
+        "mcel-reactivity-shadow"
+      ],
+      "detachTrialCandidate": false
+    },
+    {
+      "path": "main_computer/web/applications/scripts/mcel-task-manager-notebook-candidate-ir.js",
+      "reviewedSha256": "1c68fb005397d0a60ed65d81879bc2477a7186b2cd2077878d5f670e57133ceb",
+      "recommendation": "RETAIN",
+      "reason": "MCEL Lab reads candidate IR for compatibility inspection; notebook bridge also consumes it. Not redundant merely because canonical Task Manager exists.",
+      "anchors": [
+        {
+          "path": "main_computer/web/applications/scripts/mcel-lab.js",
+          "sha256": "22d82f97e9d18142754806252e4410d50724db9992a6eed240021277af6c8da2",
+          "token": "McelTaskManagerNotebookCandidate"
+        },
+        {
+          "path": "main_computer/web/applications/scripts/mcel-task-manager-notebook-bridge.js",
+          "sha256": "ccd69789a0637217a380f63937098074c77ef00fb260def75e29d74d33c566a6",
+          "token": "McelTaskManagerNotebookCandidate"
+        }
+      ],
+      "symbols": [
+        "McelTaskManagerNotebookCandidate"
+      ],
+      "detachTrialCandidate": false
+    }
+  ],
+  "referenceReviews": {
+    "main_computer/mcel_calculator_host_bound_profile.py": {
+      "sha256": "97dc6b6afd11c9fdd8f73cf2a8cc91e3fb6db8f0df4641b542b4dc8e09c5f79e",
+      "recommendation": "REVIEW_AUTHORING",
+      "reason": "Old host-specific proof inputs are missing; do not substitute canonical filenames blindly."
+    },
+    "main_computer/onlyoffice_deployment.py": {
+      "sha256": "ceccc1455bdfdb02ee7bf4c90877b5f60e64c8747067bb67ee7e14ad5cdd42e6",
+      "recommendation": "RETAIN_COMPATIBILITY",
+      "reason": "Development-lane compatibility explicitly checks absence of old fingerprint artifact and requires replacements; installed checks stay intact."
+    },
+    "main_computer/web/applications/scripts/mcel-concern-core.js": {
+      "sha256": "2dbe92a64fce45ffff98abe2fe8805cb8ab920fba5ea18e6eb6e2c41492d9cce",
+      "recommendation": "REVIEW_SPECIMEN",
+      "reason": "Inline synthetic source text; path is specimen label, not file read. Reconcile label only if specimen semantics stay truthful."
+    },
+    "main_computer/web/applications/scripts/mcel-element-acid-test.js": {
+      "sha256": "8dc8091f5509ed5965330e421f4741b2197e3c9bbf35a82c4a4b491379a6fc41",
+      "recommendation": "REVIEW_SPECIMEN",
+      "reason": "Synthetic file-basket specimen path."
+    },
+    "main_computer/web/applications/scripts/mcel-file-basket-controller.js": {
+      "sha256": "526383905a304b7de4fa43fd68d43c2fa470fd71a9b0db006f2db624019eb417",
+      "recommendation": "REVIEW_SPECIMEN",
+      "reason": "Synthetic readiness report input."
+    },
+    "main_computer/web/applications/scripts/mcel-file-basket-model.js": {
+      "sha256": "48a2853601a799b03523e20353eb6b98394b58c22e911d6077b2deded09c8d22",
+      "recommendation": "REVIEW_SPECIMEN",
+      "reason": "Synthetic readiness report input."
+    },
+    "main_computer/web/applications/scripts/mcel-project-concern-workbench.js": {
+      "sha256": "9d3644da3bc347008f79718bf25e02f8345651b5e5bfe81dc35c60fa63e3f0d7",
+      "recommendation": "REVIEW_SPECIMEN",
+      "reason": "Synthetic workbench readiness specimen."
+    },
+    "tools/historical_mcel_code_editor_reconciliation.py": {
+      "sha256": "dd9cbb80e4f8e3328498fcb0ad014fa505bde6d9686f295d661cb6426a7ba089",
+      "recommendation": "REVIEW_HISTORICAL_AUDITOR",
+      "reason": "Historical comparison tool; references prior source witness, not runtime authority."
+    }
+  }
+}

@@ -397,7 +397,7 @@
         return {
           candidate_groups: {
             selected_by_default: [
-              {path: "main_computer/web/applications/scripts/task-manager.js", status: "modified", classifications: ["source"], modified: "today"}
+              {path: "mcel_apps/task-manager/application.js", status: "modified", classifications: ["source"], modified: "today"}
             ],
             review_before_selecting: [
               {path: "tests/test_mcel_file_basket_model.py", status: "untracked", risk: "review", reason: "new contract proof"}

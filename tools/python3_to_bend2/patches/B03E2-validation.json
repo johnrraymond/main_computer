@@ -1,0 +1,27 @@
+{
+  "baseline": "B03-current-compiler.zip",
+  "baseline_sha256": "7636174f95e9e36a3c8afdea847b360763b8ad542952ef37c0c42f7257ed6407",
+  "clean_archive_git_apply_check": "PASS",
+  "clean_archive_apply_and_byte_comparison": "PASS",
+  "focused_original_reconciled_tests": {
+    "passed": 11
+  },
+  "additional_tests": {
+    "passed": 2,
+    "scope": "KeyboardInterrupt native C classification and generator match order"
+  },
+  "source_only_gates": [
+    "FINANCIAL_RECORDS_EMITTED_NOT_VERIFIED",
+    "COMPILER_REGRESSIONS_EMITTED_NOT_VERIFIED",
+    "GENERATOR_IMPORT_SOURCE_EMITTED_NOT_VERIFIED"
+  ],
+  "actual_entry_source_attempt": {
+    "status": "REJECTED",
+    "diagnostic": "main_computer/worker_earnings_settlement.py:47:9: service objects: exception field must be a direct parameter assignment",
+    "application_source": "previously supplied full snapshot; compiler from current archive"
+  },
+  "native_bend_elf": "NOT_RUN_TOOLCHAIN_UNAVAILABLE",
+  "full_combined_pytest_rerun": "TIMED_OUT",
+  "os_interrupt_delivery": "NOT_CERTIFIED",
+  "production_promotion": false
+}

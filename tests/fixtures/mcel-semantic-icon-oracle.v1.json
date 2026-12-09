@@ -11,8 +11,8 @@
         "preview-file": "action.inspect",
         "open-with": "navigation.external"
       },
-      "source": "tools/fixtures/mcel_semantic_other_apps/file-manager/application.js",
-      "appId": "semantic-file-manager",
+      "source": "mcel_apps/file-explorer/application.js",
+      "appId": "file-explorer",
       "route": "/applications/file-explorer",
       "hostKind": "canonical-promoted",
       "generatedControls": {
@@ -41,13 +41,13 @@
         "server-status": null,
         "monitor-query": "action.refresh"
       },
-      "source": "tools/fixtures/mcel_semantic_other_apps/task-manager/application.js",
-      "appId": "semantic-task-manager",
+      "source": "mcel_apps/task-manager/application.js",
+      "appId": "task-manager",
       "route": "/applications/task-manager",
       "hostKind": "canonical-promoted"
     },
     "task-manager-p3": {
-      "source": "mcel_apps/task-manager/application.js",
+      "source": "tools/fixtures/mcel_task_manager_generated_p3/application.js",
       "appId": "semantic-task-manager-generated-p3",
       "route": "/applications/mcel-semantic-task-manager-generated-p3",
       "hostKind": "generated-p3-with-shared-presentation-in-test",

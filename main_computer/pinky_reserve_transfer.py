@@ -1,8 +1,8 @@
 """Canonical signed instruction for one aggregate SLH -> Reserve credit transfer.
 
 This is an internal Hub credit-account transfer, not a blockchain withdrawal.
-Only the bound wallet signer can authorize it; the recipient is fixed by Hub
-configuration. The sweep ID makes a retry idempotent on the Hub ledger.
+Only the bound wallet signer can authorize it; the recipient is fixed by the Hub’s
+network contract identity. The sweep ID makes a retry idempotent on the Hub ledger.
 """
 from __future__ import annotations
 

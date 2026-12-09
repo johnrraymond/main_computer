@@ -12,6 +12,10 @@ from .feature_cases import PROBES
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == 'docker':
+        from .docker_toolchain import main as docker_main
+        return docker_main(args[1:])
+
     if args and args[0] == 'verify-service':
         from .service_verification import main as verification_main
         return verification_main(args[1:])
@@ -31,6 +35,10 @@ def main(argv: list[str] | None = None) -> int:
     if args[:2] == ['proof', 'audit']:
         from .proof_audit import main as audit_main
         return audit_main(args[2:])
+
+    if args[:2] == ['proof', 'stable-hub']:
+        from .b03_acceptance import main as stable_hub_proof_main
+        return stable_hub_proof_main(['--proof-only', *args[2:]])
 
     if args and args[0] == 'proof':
         from .proof_gate import main as proof_main

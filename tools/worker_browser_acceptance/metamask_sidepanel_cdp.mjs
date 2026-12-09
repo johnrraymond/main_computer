@@ -1,3 +1,4 @@
+import {event} from './fa12_observer.mjs'
 import {ORIGIN} from './secure_functional_auth.mjs'
 // Chrome's extension side panel may be a CDP target but not a Playwright Page.
 // Inspect ONLY boolean approval anchors and the location of one enabled button.
@@ -150,16 +151,19 @@ async function inspectAttachedTarget(root, target, trustedWorkerOrigin, secureGa
     const allowedNames = state.type === 'network-add' ? ['Confirm','Add network','Add this network','Approve']
       : state.type === 'network-switch' ? ['Switch network','Switch','Confirm','Approve']
         : state.type === 'account-connect' ? ['Next','Connect','Confirm','Connect to site'] : []
+    event('snapshot','metamask-cdp','approval-inspection',{category:state.type||'unrecognized',matched:!!trustedAnchors,enabled:!!state.button})
     if (trustedAnchors && state.button && allowedNames.includes(state.button.label) &&
         Number.isInteger(state.button.x) && Number.isInteger(state.button.y) &&
         state.button.x >= 0 && state.button.y >= 0 &&
         state.button.x < 4096 && state.button.y < 4096) {
       // Trusted Chromium mouse input, not DOM.click or an extension provider stub.
       // Never click a button until origin, network, RPC and heading matched.
+      event('action','metamask-cdp','approval-dispatch',{category:state.type})
       const mouse = {x:state.button.x, y:state.button.y, button:'left', clickCount:1}
       await nested.send('Input.dispatchMouseEvent',{...mouse,type:'mouseMoved'})
       await nested.send('Input.dispatchMouseEvent',{...mouse,type:'mousePressed'})
       await nested.send('Input.dispatchMouseEvent',{...mouse,type:'mouseReleased'})
+      event('action','metamask-cdp','approval-dispatched',{category:state.type})
       return {result:{type:state.type,action:state.button.label}, status:'approved'}
     }
     return {result:null, status:state.type ? 'matching-approval-disabled' : 'unrecognized-panel'}
@@ -354,11 +358,13 @@ export async function approveWorkerMskSignature(context, workerPage, extensionId
               ['panel-not-found','approval-target-not-found'].includes(lastReason)) {
             lastReason = reason
           }
+          event('snapshot','metamask-cdp','msk-inspection',{status:reason,verified:state.verified===true})
           onDiagnostic('msk.inspect.' + reason)
           if (!state.verified) continue
           const b = state.button
           if (!b || b.label !== 'Confirm' || !Number.isInteger(b.x) || !Number.isInteger(b.y) ||
               b.x < 0 || b.y < 0 || b.x > 4096 || b.y > 4096) continue
+          event('action','metamask-cdp','msk-dispatch',{operation:action==='revoke'?'revoke':'issue'})
           const mouse = {x:b.x,y:b.y,button:'left',clickCount:1}
           await nested.send('Input.dispatchMouseEvent',{...mouse,type:'mouseMoved'})
           await nested.send('Input.dispatchMouseEvent',{...mouse,type:'mousePressed'})

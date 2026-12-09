@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from main_computer.viewport_state import *  # noqa: F401,F403
+from main_computer.mcel_navigation_contract import file_resource_handler
+from main_computer.editor_repository import resolve_editor_target, repository_path
 
 class ViewportFileExplorerRoutesMixin:
     def _handle_file_explorer_roots(self) -> None:
@@ -34,6 +36,28 @@ class ViewportFileExplorerRoutesMixin:
         except Exception as exc:
             self.server.signal("api-file-explorer-error", route="list", error=exc)
             self._send_json({"ok": False, "message": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+    def _handle_file_explorer_code_address(self) -> None:
+        try:
+            body = self._read_json()
+            if set(body) != {"root_id", "relative_path", "kind"} or body["kind"] not in ("file", "directory"):
+                raise ValueError("Explicit editor target required.")
+            relative = body["relative_path"]
+            if relative != "" and not repository_path(relative, allow_root=False):
+                raise ValueError("Invalid relative editor target.")
+            target = self._file_explorer_resolve(body["root_id"], relative, must_exist=True)
+            if body["kind"] == "file":
+                if not target.is_file() or self._file_explorer_category(target, relative, "file")[1] != "code-editor":
+                    raise ValueError("Target is not a Code Editor file.")
+            elif not target.is_dir():
+                raise ValueError("Target is not a directory.")
+            repo, file = resolve_editor_target(self.server.config.workspace, target)
+            if file is not None and self._editor_skip_path(repo.path, target):
+                raise ValueError("File is excluded from the editor inventory.")
+            self._send_json({"ok": True, "root_id": body["root_id"], "relative_path": relative, "kind": body["kind"],
+                             "repository": repo.public(), "file": file, "read_only": True})
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     def _handle_file_explorer_read(self) -> None:
         try:
@@ -242,17 +266,17 @@ class ViewportFileExplorerRoutesMixin:
         normalized = relative_path.replace("\\", "/").lower()
         suffix = path.suffix.lower()
         if kind == "file" and suffix in {".csv", ".tsv", ".xlsx", ".xls"}:
-            return "spreadsheet", "onlyoffice"
+            return "spreadsheet", file_resource_handler("spreadsheet")
         if kind == "directory" and any(part in normalized.split("/") for part in {"game_projects", "assets", "scripts", "data", "builds"}):
-            return "game", "game-editor"
+            return "game", file_resource_handler("game")
         if path.name == "project.json" or any(marker in f"/{normalized}/" for marker in {"/game_projects/", "/assets/", "/scripts/", "/data/", "/builds/"}):
-            return "game", "game-editor"
+            return "game", file_resource_handler("game")
         if suffix in {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp3", ".wav", ".ogg", ".glb", ".gltf", ".obj"}:
-            return "asset", "game-editor"
+            return "asset", file_resource_handler("asset")
         if suffix in {".txt", ".md", ".rst", ".log"}:
-            return "text", "document"
+            return "text", file_resource_handler("text")
         if suffix in {".py", ".js", ".ts", ".html", ".css", ".json", ".toml", ".yaml", ".yml", ".ps1", ".sh"}:
-            return "code", "code-editor"
+            return "code", file_resource_handler("code")
         return "other", None
 
     def _file_explorer_is_main_computer_purview(self, path: Path) -> bool:

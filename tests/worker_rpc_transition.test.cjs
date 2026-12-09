@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const file = path.resolve(__dirname, '../main_computer/web/applications/scripts/worker.js');
+const file = path.resolve(__dirname, '../main_computer/web/applications/scripts/mcel-marketplace-worker.js');
 const source = fs.readFileSync(file, 'utf8');
 const start = source.indexOf('function workerWalletIsRpcEndpointBackoff(');
 const end = source.indexOf('async function workerRequestDevWalletChainUpdate(', start);

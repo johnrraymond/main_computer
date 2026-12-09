@@ -14,6 +14,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
+from functools import wraps
+from main_computer.website_mutation_authority import authority, MutationRecoveryError
 from main_computer.blog_install import (
     BlogInstallError,
     blog_install_assumptions,
@@ -26,7 +28,7 @@ from main_computer.deployment_controllers import (
     upsert_deployment_controller,
 )
 from main_computer.website_project_manifest import (
-    WebsiteProjectError,
+    WebsiteProjectError, WebsiteRevisionConflict, require_observed_website_revision,
     archive_website_project,
     create_local_platform_website_project,
     create_website_project,
@@ -187,6 +189,17 @@ def _website_publish_error_message(result: object) -> str:
 
 
 
+def _website_route_serialized(fn):
+    @wraps(fn)
+    def call(self, *args, **kwargs):
+        try:
+            with authority(self.server.debug_root):
+                return fn(self, *args, **kwargs)
+        except (WebsiteRevisionConflict, MutationRecoveryError) as exc:
+            self._send_json({'ok': False, 'error': str(exc)}, HTTPStatus.CONFLICT)
+    return call
+
+
 class ViewportApplicationRoutesMixin:
 
     def _handle_deployment_controllers(self) -> None:
@@ -225,9 +238,11 @@ class ViewportApplicationRoutesMixin:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
+    @_website_route_serialized
     def _handle_websites_site_publish_target(self) -> None:
         try:
             body = self._read_json()
+            require_observed_website_revision(self.server.debug_root, body.get("site_id") or body.get("id"), body.get("revision"))
             controller_id = body.get("controller_id")
             controller_base_url = body.get("controller_base_url") or body.get("base_url")
             token_ref = body.get("token_ref")
@@ -277,6 +292,8 @@ class ViewportApplicationRoutesMixin:
                 controller_id=body.get("controller_id"),
             )
             self._send_json({"ok": True, **payload})
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except (WebsiteProjectError, DeploymentControllerError) as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
@@ -849,23 +866,7 @@ class ViewportApplicationRoutesMixin:
         }
 
     def _handle_website_builder_rag_apply(self) -> None:
-        try:
-            body = self._read_json()
-            plugin = self._website_builder_chat_enabled_plugin(body)
-            self._website_builder_chat_require_mount(body)
-            site_id = self._website_builder_chat_site_id(body, plugin)
-            payloads = body.get("payloads")
-            if payloads is None:
-                proposal = body.get("proposal") if isinstance(body.get("proposal"), dict) else {}
-                payloads = proposal.get("apply_payloads")
-            result = self._website_builder_rag_apply_payloads(site_id=site_id, payloads=payloads if isinstance(payloads, list) else [])
-            status = HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST
-            self._send_json(result, status=status)
-        except WebsiteProjectError as exc:
-            self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
-        except Exception as exc:
-            self.server.signal("api-website-builder-rag-apply-error", error=exc)
-            self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        self._send_json({'ok': False, 'error': 'Website AI writes require Web Studio proposal review, Stage and Save.'}, HTTPStatus.CONFLICT)
 
     def _website_builder_proposal_response(
         self,
@@ -1358,6 +1359,9 @@ class ViewportApplicationRoutesMixin:
             if cell_type != "ai":
                 raise ValueError("Website Builder edit chat only accepts AI cells.")
             plugin = self._website_builder_chat_enabled_plugin(body)
+            # The incumbent chat may answer/propose, never mutate the live site.
+            body = {**body, "auto_apply": False, "live_apply": False, "apply": False}
+            plugin = {**plugin, "auto_apply": False, "live_apply": False}
             self._website_builder_chat_require_mount(body)
             site_id = self._website_builder_chat_site_id(body, plugin)
             project = load_website_project(self.server.debug_root, site_id)
@@ -1537,11 +1541,14 @@ class ViewportApplicationRoutesMixin:
         }
         return "4b825dc642cb6eb9a060e54bf8d69288fbee4904", empty_tree
 
+    @_website_route_serialized
     def _handle_websites_site_git(self) -> None:
         try:
             body = self._read_json()
             site_id = validate_site_id(body.get("site_id") or body.get("id"))
             action = str(body.get("action") or "history").strip().lower()
+            if action not in {'history', 'list', 'commits', 'review'}:
+                raise WebsiteRevisionConflict('Website Git mutations belong to Revision Control; use the website-scoped handoff.')
             site_path = f"runtime/websites/{site_id}"
             project = load_website_project(self.server.debug_root, site_id)
             commit = str(body.get("commit") or body.get("sha") or "").strip()
@@ -1734,12 +1741,15 @@ class ViewportApplicationRoutesMixin:
                 return
 
             raise WebsiteProjectError(f"Unsupported Website Builder Git action: {action}")
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except WebsiteProjectError as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
             self.server.signal("api-websites-site-git-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    @_website_route_serialized
     def _handle_websites_site_create(self) -> None:
         try:
             body = self._read_json()
@@ -1759,30 +1769,39 @@ class ViewportApplicationRoutesMixin:
                     "generated_compose": local_platform_result["compose"],
                 }
             )
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except WebsiteProjectError as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
             self.server.signal("api-websites-site-create-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    @_website_route_serialized
     def _handle_websites_site_archive(self) -> None:
         try:
             body = self._read_json()
+            require_observed_website_revision(self.server.debug_root, body.get("site_id") or body.get("id"), body.get("revision"))
             result = archive_website_project(
                 self.server.debug_root,
                 body.get("site_id") or body.get("id"),
+                expected_revision=body["revision"],
             )
             self.server.signal("api-websites-site-archive", site_id=result["site_id"])
             self._send_json({"ok": True, "archive": result})
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except WebsiteProjectError as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
             self.server.signal("api-websites-site-archive-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    @_website_route_serialized
     def _handle_websites_site_save(self) -> None:
         try:
             body = self._read_json()
+            require_observed_website_revision(self.server.debug_root, body.get("site_id") or body.get("id"), body.get("revision"))
             project = save_website_project_files(
                 self.server.debug_root,
                 body.get("site_id") or body.get("id"),
@@ -1790,20 +1809,30 @@ class ViewportApplicationRoutesMixin:
                 css=body.get("css") if "css" in body else None,
                 js=body.get("js") if "js" in body else None,
                 builder=body.get("builder") if "builder" in body else None,
+                expected_revision=body["revision"],
             )
             payload = read_website_project_files(self.server.debug_root, project.id)
             self.server.signal("api-websites-site-save", site_id=project.id)
             self._send_json({"ok": True, **payload})
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except WebsiteProjectError as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
             self.server.signal("api-websites-site-save-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    @_website_route_serialized
     def _handle_websites_site_publish(self) -> None:
         try:
             body = self._read_json()
             site_id = body.get("site_id") or body.get("id")
+            require_observed_website_revision(self.server.debug_root, site_id, body.get("revision"))
+            if body.get("dry_run"):
+                raise WebsiteProjectError("Legacy dry-run mutated saved files. Use Web Studio publishing plan for read-only preflight.")
+            requested_lane = body.get("lane") or body.get("publish_lane") or "remote_prod"
+            if str(requested_lane).strip().lower().replace("_", "-") in {"publish", "remote", "remote-prod", "production"}:
+                raise WebsiteProjectError("Remote publication requires Web Studio managed release admission.")
             saved_project = None
             if any(key in body for key in ("html", "css", "js", "builder")):
                 saved_project = save_website_project_files(
@@ -1813,6 +1842,7 @@ class ViewportApplicationRoutesMixin:
                     css=body.get("css") if "css" in body else None,
                     js=body.get("js") if "js" in body else None,
                     builder=body.get("builder") if "builder" in body else None,
+                    expected_revision=body["revision"],
                 )
             requested_lane = body.get("lane") or body.get("publish_lane") or "remote_prod"
             directus_connection_project = None
@@ -1837,7 +1867,8 @@ class ViewportApplicationRoutesMixin:
                 service=plan.get("service") if isinstance(plan, dict) else "",
                 saved_before_publish=bool(saved_project),
             )
-            payload = {"ok": bool(result.get("ok")), "result": result}
+            payload = {"ok": bool(result.get("ok")), "result": result,
+                       "revision": read_website_project_files(self.server.debug_root, site_id)["revision"]}
             if directus_connection_project is not None:
                 payload["directus_connection"] = directus_connection_project.to_dict(self.server.debug_root).get("backend", {}).get("cms", {}).get("local_connection", {})
             if not payload["ok"]:
@@ -1848,6 +1879,8 @@ class ViewportApplicationRoutesMixin:
             elif saved_project is not None:
                 payload["site"] = saved_project.to_dict(self.server.debug_root)
             self._send_json(payload)
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except WebsiteProjectError as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
@@ -1867,11 +1900,13 @@ class ViewportApplicationRoutesMixin:
             self.server.signal("api-blog-install-assumptions-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    @_website_route_serialized
     def _handle_blog_intent(self) -> None:
         try:
             parts = [part for part in urlsplit(self.path).path.split("/") if part]
             site_id = parts[2] if len(parts) >= 5 else ""
             body = self._read_json()
+            require_observed_website_revision(self.server.debug_root, site_id, body.get("revision"))
             result = persist_blog_intent(self.server.debug_root, site_id, body)
             self.server.signal(
                 "api-blog-intent",
@@ -1879,7 +1914,9 @@ class ViewportApplicationRoutesMixin:
                 ok=bool(result.get("ok")),
                 install_status=(result.get("intent") or {}).get("install_status", ""),
             )
-            self._send_json(result)
+            self._send_json({**result, "revision": read_website_project_files(self.server.debug_root, site_id)["revision"]})
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except (WebsiteProjectError, BlogInstallError) as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:
@@ -1887,12 +1924,14 @@ class ViewportApplicationRoutesMixin:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
+    @_website_route_serialized
     def _handle_blog_layer_install(self) -> None:
         try:
             parts = [part for part in urlsplit(self.path).path.split("/") if part]
             site_id = parts[2] if len(parts) >= 7 else ""
             layer_id = parts[5] if len(parts) >= 7 else ""
             body = self._read_json()
+            require_observed_website_revision(self.server.debug_root, site_id, body.get("revision"))
             result = install_blog_layer(self.server.debug_root, site_id, layer_id, body)
             self.server.signal(
                 "api-blog-layer-install",
@@ -1901,7 +1940,9 @@ class ViewportApplicationRoutesMixin:
                 ok=bool(result.get("ok")),
                 action=result.get("action", ""),
             )
-            self._send_json(result)
+            self._send_json({**result, "revision": read_website_project_files(self.server.debug_root, site_id)["revision"]})
+        except (WebsiteRevisionConflict, MutationRecoveryError):
+            raise
         except (WebsiteProjectError, BlogInstallError) as exc:
             self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:

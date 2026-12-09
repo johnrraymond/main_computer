@@ -36,8 +36,7 @@ def test_present_invalid_candidate_fails_instead_of_disappearing(tmp_path: Path)
 
 
 def test_frob_incomplete_pinned_evidence_and_no_mutation(tmp_path: Path):
-    protected = [frob.HOST, frob.HOST_STYLE, frob.HOST_ENTRY, frob.HOST_ADAPTER,
-                 frob.HOST_BINDINGS, frob.HOST_TABS]
+    protected = [frob.HOST, frob.HOST_STYLE, frob.HOST_CONTRACT, frob.HOST_ADAPTER]
     before = {p: frob.sha(p) for p in protected}
     result = frob.run(output=tmp_path, source=tmp_path / "missing.js", fixture=None, browser=False)
     assert result["status"] == "INCOMPLETE" and result["promiseFulfilled"] is False
@@ -69,13 +68,13 @@ def test_executed_browser_witness_is_inert_and_visible(tmp_path: Path):
     assert result["browser"]["status"] == "PASS", result["browser"]["errors"]
     assert len(result["browser"]["cases"]) == 8
     assert {x["case"] for x in result["browser"]["cases"]} == {
-        "existing-app-static", "generic-tab-witness"}
+        "retired-dom-static", "generic-tab-witness"}
     for case in result["browser"]["cases"]:
         assert case["status"] == "PASS"
         assert not case["requests"]
         assert (tmp_path / case["screenshot"]).is_file()
         assert (tmp_path / case["screenshot"]).stat().st_size > 1000
-    statics = [x for x in result["browser"]["cases"] if x["case"] == "existing-app-static"]
+    statics = [x for x in result["browser"]["cases"] if x["case"] == "retired-dom-static"]
     assert all(x["geometry"]["rootVisible"] for x in statics)
     assert all(x["geometry"]["notebookHeight"] >= 60 for x in statics)
     assert result["status"] == "INCOMPLETE" and not result["promiseFulfilled"]

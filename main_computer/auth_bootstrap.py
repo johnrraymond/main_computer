@@ -31,8 +31,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 # The incumbent mc.test origin remains unchanged until candidate activation.
 HARDENED = os.environ.get('MAIN_COMPUTER_HARDENED_CANDIDATE') == '1'
 PRIMARY_OWNER = os.environ.get('MAIN_COMPUTER_PRIMARY_OWNER', 'dev').strip().lower()
-if HARDENED and PRIMARY_OWNER not in {'dev', 'unleashed'}:
-    raise RuntimeError('HARDENED_PRIMARY_OWNER_MUST_BE_DEV_OR_UNLEASHED')
+if HARDENED and PRIMARY_OWNER not in {'dev', 'unleashed', 'debug', 'safe'}:
+    raise RuntimeError('HARDENED_GATEWAY_OWNER_INVALID')
 HOST = (PRIMARY_OWNER + '.main-computer.localhost') if HARDENED else 'mc.test'
 
 DEFAULT_PORT = 8875
@@ -128,7 +128,8 @@ def state_directory() -> Path:
     """Production state must be owned by the Windows account running MC."""
     if os.name != 'nt' or not os.getenv('LOCALAPPDATA'):
         raise RuntimeError('Windows LOCALAPPDATA is required; tests pass an explicit temporary state directory')
-    return Path(os.environ['LOCALAPPDATA']) / 'MainComputer' / 'AuthBootstrap'
+    from main_computer.gateway_domains import base_state, runtime_state
+    return runtime_state(base_state())
 
 
 def proof_file_path(root: Path, *, profile_root: Path | None = None) -> Path:
@@ -141,7 +142,8 @@ def proof_file_path(root: Path, *, profile_root: Path | None = None) -> Path:
     if profile_root is not None:
         return Path(profile_root) / PROOF_NAME
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
-        if root.resolve(strict=False) == state_directory().resolve(strict=False):
+        from main_computer.gateway_domains import base_state
+        if root.resolve(strict=False) == base_state().resolve(strict=False):
             home = Path.home()
             if not home.is_dir():
                 raise RuntimeError('MC_WINDOWS_PROFILE_DIRECTORY_NOT_FOUND')
@@ -910,6 +912,10 @@ def generate_tls_certificate(root: Path, hostname: str = HOST) -> tuple[Path, Pa
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
     root = _private_folder(root)
+    from main_computer.gateway_domains import domain
+    from main_computer.auth_hostnames import HOSTS
+    names = (set((HOST, domain(PRIMARY_OWNER).docs_host)) if PRIMARY_OWNER in ('debug', 'safe')
+             else set(HOSTS.values())) if HARDENED else {hostname}
     certfile, keyfile = (root / 'tls-cert-localhost.pem', root / 'tls-key-localhost.pem') if HARDENED else (root / 'tls-cert.pem', root / 'tls-key.pem')
     if certfile.exists() and keyfile.exists():
         _protect(keyfile, directory=False)
@@ -917,7 +923,7 @@ def generate_tls_certificate(root: Path, hostname: str = HOST) -> tuple[Path, Pa
         if HARDENED:
             from main_computer.auth_hostnames import HOSTS
             observed = set(existing.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName))
-            if observed != set(HOSTS.values()):
+            if observed != names:
                 raise RuntimeError('HARDENED_TLS_SAN_MISMATCH_REFUSE_STALE_CERT')
         der = existing.public_bytes(serialization.Encoding.DER)
         return certfile, keyfile, hashlib.sha1(der).hexdigest().upper()
@@ -930,7 +936,7 @@ def generate_tls_certificate(root: Path, hostname: str = HOST) -> tuple[Path, Pa
         .not_valid_before(datetime.now(timezone.utc) - timedelta(minutes=5))
         .not_valid_after(datetime.now(timezone.utc) + timedelta(days=730))
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(h) for h in (
-            __import__('main_computer.auth_hostnames', fromlist=['HOSTS']).HOSTS.values() if HARDENED else [hostname])]), critical=False)
+            sorted(names))]), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .sign(private, hashes.SHA256()))
@@ -997,6 +1003,9 @@ class BootstrapHandler(BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.close_connection = True
         self.send_header('Cache-Control', 'no-store')
+        failure = getattr(self, '_revision_gateway_failure', None)
+        if failure is not None:
+            self.send_header('X-MC-Revision-Gateway', failure)
         timing = getattr(self, '_proxy_timing', None)
         if timing is not None:
             self.send_header('Server-Timing', timing)
@@ -1177,6 +1186,8 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                 return
             size = int(lengths[0])
         conn = http.client.HTTPConnection('127.0.0.1', port, timeout=60 if HARDENED else 10)
+        revision_intent = method == 'POST' and urlsplit(path).path == '/api/revision/intents'
+        phase = 'request_preparation'
         try:
             # The browser session is represented ONLY by our fresh signed
             # assertion. Never relay Cookie or client-supplied gateway headers.
@@ -1225,7 +1236,9 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                     session=self._session_cookie(), method=method, path=path,
                     body=payload, host=headers['Host'])
             upstream_started = time.perf_counter()
+            phase = 'backend_send'
             conn.request(method, path, body=payload if method == 'POST' else None, headers=headers)
+            phase = 'backend_response_headers'
             response = conn.getresponse()
             headers_at = time.perf_counter()
             kind = response.getheader('Content-Type', 'application/octet-stream')
@@ -1237,6 +1250,7 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                 and (route == '/applications' or route.startswith('/applications/'))
                 and kind.split(';', 1)[0].strip().lower() == 'text/html')
             limit = 32 * 1024 * 1024 if large_html else 2_000_000
+            phase = 'backend_response_body'
             data = response.read(limit + 1)
             if len(data) > limit:
                 self._json(HTTPStatus.BAD_GATEWAY, {'ok': False, 'error': 'BACKEND_RESPONSE_TOO_LARGE'})
@@ -1246,10 +1260,20 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                                   f'upstream;dur={(headers_at-upstream_started)*1000:.2f}, '
                                   f'body;dur={(received_at-headers_at)*1000:.2f}, '
                                   f'gateway;dur={(received_at-started)*1000:.2f}')
+            phase = 'client_response'
             self._send(response.status, data, kind=kind)
-        except (OSError, TimeoutError, http.client.HTTPException):
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
+            if revision_intent:
+                reason = ('timeout' if isinstance(exc, TimeoutError) else
+                          'connection_refused' if isinstance(exc, ConnectionRefusedError) else
+                          'remote_disconnected' if isinstance(exc, http.client.RemoteDisconnected) else
+                          'connection_reset' if isinstance(exc, ConnectionResetError) else
+                          'http_protocol_error' if isinstance(exc, http.client.HTTPException) else 'os_error')
+                self._revision_gateway_failure = (f'v1;phase={phase};reason={reason};'
+                    f'elapsed_ms={int((time.perf_counter()-started)*1000)};timeout_s={conn.timeout}')
             self._backend_unavailable(method)
         finally:
+            self._revision_gateway_failure = None
             self._proxy_timing = None
             conn.close()
 

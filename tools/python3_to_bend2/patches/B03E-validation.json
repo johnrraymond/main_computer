@@ -1,0 +1,11 @@
+{
+  "apply_check": "PASS_ON_UPLOADED_BASE",
+  "source_only_gates": "PASS_EMISSION_ONLY",
+  "new_test_progress": "5 passed (pytest emitted first five success markers before subsequent broader suite timeout)",
+  "broader_suite": "INCOMPLETE_TIMEOUT",
+  "native_bend": "NOT_AVAILABLE",
+  "financial_replay": "5/5 (C runtime + substituted Python arithmetic; not ELF proof)",
+  "actual_hub_entry": "REJECTED stable_hub.py:2829:12 except type not lowered",
+  "generator_import": "NOT_CHANGED_NEWER_SOURCE_ABSENT",
+  "production_promotion": false
+}

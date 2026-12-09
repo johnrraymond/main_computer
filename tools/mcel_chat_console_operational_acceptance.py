@@ -40,7 +40,7 @@ CANDIDATE = "/applications/mcel-semantic-chat-console"
 API = "/api/applications/chat-console/cell/evaluate"
 CONTRACT = "mcel.chat-console.composition.v1"
 FINGERPRINT_SOURCES = (
-    "tools/fixtures/mcel_semantic_chat_console/application.js",
+    "mcel_apps/chat-console/application.js",
     "main_computer/mcel_chat_console_host.py",
     "main_computer/web/applications/scripts/chat-console.js",
     "main_computer/viewport_route_dispatch.py",
@@ -169,7 +169,7 @@ def check_source() -> dict[str, Any]:
     rendered = render_chat_console_page(ROOT, promoted=True)
     return {
         "status": "PASS" if (
-            compiled.get("application", {}).get("appId") == "semantic-chat-console"
+            compiled.get("application", {}).get("appId") == "chat-console"
             and 'id="mcel-chat-canonical-ir"' in rendered
             and 'id="chat-console-app"' in rendered
             and "MainComputerMCELChatConsole?.compose" in rendered
@@ -262,7 +262,7 @@ def run_hosted_browser(base: str, scratch: Path, token: str, *, timeout_s: int) 
               semanticSource: !!document.querySelector('#mcel-chat-canonical-ir'),
               appId: window.__mcelChatConsole?.appId
             })''')
-            if identity != {"ready": "true", "contract": CONTRACT, "semanticSource": True, "appId": "semantic-chat-console"}:
+            if identity != {"ready": "true", "contract": CONTRACT, "semanticSource": True, "appId": "chat-console"}:
                 raise RuntimeError(f"Hosted semantic identity failed: {identity}")
             cell_id = page.evaluate("(source) => MainComputerChatConsole.addCell('terminal', source).id", script)
             cell = page.locator(f'[data-cell-id="{cell_id}"]')

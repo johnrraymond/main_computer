@@ -85,8 +85,8 @@ def test_website_builder_frontend_assets_define_save_and_publish_controls() -> N
     assert "websiteBuilderPageRuntimeButtons" in bindings
     assert "websiteBuilderPageRuntimeStatus" in bindings
     assert "website-builder-generated-editor-live-apply" in script
-    assert "auto_apply: true" in script
-    assert "live_apply: true" in script
+    assert "auto_apply: false" in script
+    assert "live_apply: false" in script
     assert "refreshWebsiteBuilderAfterRagApply" in script
     assert "main-computer-chat-console-output-applied" in script
     assert "Select a website to use chat." in script
@@ -164,7 +164,7 @@ def test_website_builder_frontend_assets_define_save_and_publish_controls() -> N
     assert "payload.directus_connection = options.directusConnection" in script
     assert "websiteBuilderSaveRemoteProdTarget.disabled = websiteBuilderStateModel.busy || !payload.ready_to_accept" in script
     assert "websiteBuilderSaveRemoteProdTarget.disabled = websiteBuilderStateModel.busy || !payload.ready_to_accept || payload.already_accepted" not in script
-    assert "body: JSON.stringify(setupPayload.compatibility_payload)" in script
+    assert "body: JSON.stringify({...setupPayload.compatibility_payload, revision: websiteBuilderStateModel.observedRevision})" in script
     assert "Phase 1 does not save this setup yet" not in script
     publish_panel = app.split('data-website-builder-panel="publish"', 1)[1].split('data-website-builder-panel="settings"', 1)[0]
     publishing_setup_card = publish_panel.split('class="website-builder-publish-target-card"', 1)[1].split("</article>", 1)[0]
@@ -392,7 +392,7 @@ def test_website_builder_chat_edit_route_is_locked_to_site_scope(tmp_path, monke
         assert "No replacement payloads were produced" in content
         assert "main_computer/router.py" not in content
         assert "main_computer_test" not in content
-        assert output["metadata"]["auto_apply"] is True
+        assert output["metadata"]["auto_apply"] is False
         assert output["metadata"]["apply_result"] is None
         assert calls and calls[0]["user_prompt"] == "What files can you see?"
 
@@ -416,7 +416,7 @@ def test_website_builder_chat_edit_route_is_locked_to_site_scope(tmp_path, monke
         thread.join(timeout=2)
 
 
-def test_website_builder_chat_edit_route_applies_generated_editor_payloads_by_default(tmp_path, monkeypatch) -> None:
+def test_website_builder_chat_edit_route_proposes_without_live_write(tmp_path, monkeypatch) -> None:
     from main_computer.config import MainComputerConfig
     import main_computer.viewport_routes_applications as routes_applications
     from main_computer.viewport import ViewportServer
@@ -499,34 +499,33 @@ def test_website_builder_chat_edit_route_applies_generated_editor_payloads_by_de
         assert data["ok"]
         metadata = data["output_cell"]["metadata"]
         proposal = metadata["proposal"]
-        assert metadata["editor_intent"] == "apply_edit"
+        assert metadata["editor_intent"] == "propose_edit"
         assert metadata["generated_editor_terminal_state"] == "promotable_edit_artifact"
-        assert metadata["auto_apply"] is True
-        assert metadata["apply_result"]["ok"] is True
+        assert metadata["auto_apply"] is False
+        assert metadata["apply_result"] is None
         assert metadata["allowed_roots"] == ["runtime/websites/hub-site/"]
         assert "main_computer/web/applications/scripts/website-builder.js" in metadata["builder_allowlist"]
 
         assert proposal["type"] == "website-builder-generated-editor-result"
-        assert proposal["mode"] == "applied"
+        assert proposal["mode"] == "proposal-only"
         assert proposal["changed_files"] == ["index.html"]
         assert proposal["artifact"]["promotable"] is True
         assert proposal["dry_run"]["ok"] is True
 
         content = "\n".join(str(part.get("content", "")) for part in data["output_cell"]["parts"])
-        assert "Applied" in content
+        assert "Proposal only" in content
         assert "runtime/websites/hub-site/index.html" in content
-        assert "Live files written" in content
+        assert "No live files were written" in content
 
         on_disk = index_file.read_text(encoding="utf-8")
-        assert "Welcome to Arcstorm" in on_disk
-        assert "<h1>Hub Site</h1>" not in on_disk
+        assert on_disk == before
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
 
 
-def test_website_builder_rag_apply_validated_payload_writes_site_file_and_rejects_unsafe_payloads(tmp_path) -> None:
+def test_website_builder_rag_apply_refuses_even_valid_payloads(tmp_path) -> None:
     from main_computer.config import MainComputerConfig
     from main_computer.viewport import ViewportServer
     from main_computer.website_project_manifest import list_website_projects
@@ -593,11 +592,9 @@ def test_website_builder_rag_apply_validated_payload_writes_site_file_and_reject
             ],
         }
 
-        data = post("/api/applications/website-builder/chat/apply-rag-proposal", payload)
-        assert data["ok"]
-        assert data["mode"] == "rag-validated-live-apply"
-        assert data["files"][0]["path"] == "runtime/websites/hub-site/index.html"
-        assert "Welcome to Arcstorm" in index_file.read_text(encoding="utf-8")
+        denied = post_error("/api/applications/website-builder/chat/apply-rag-proposal", payload)
+        assert denied.code == 409
+        assert index_file.read_text(encoding="utf-8") == before
 
         stale = post_error(
             "/api/applications/website-builder/chat/apply-rag-proposal",
@@ -614,8 +611,8 @@ def test_website_builder_rag_apply_validated_payload_writes_site_file_and_reject
                 ],
             },
         )
-        assert stale.code == 400
-        assert "Welcome to Arcstorm" in index_file.read_text(encoding="utf-8")
+        assert stale.code == 409
+        assert index_file.read_text(encoding="utf-8") == before
 
         escaped = post_error(
             "/api/applications/website-builder/chat/apply-rag-proposal",
@@ -632,7 +629,7 @@ def test_website_builder_rag_apply_validated_payload_writes_site_file_and_reject
                 ],
             },
         )
-        assert escaped.code == 400
+        assert escaped.code == 409
     finally:
         server.shutdown()
         server.server_close()
@@ -640,7 +637,7 @@ def test_website_builder_rag_apply_validated_payload_writes_site_file_and_reject
 
 
 
-def test_website_builder_chat_edit_auto_applies_validated_payloads(tmp_path, monkeypatch) -> None:
+def test_website_builder_chat_edit_refuses_requested_auto_apply(tmp_path, monkeypatch) -> None:
     from main_computer.config import MainComputerConfig
     import main_computer.viewport_routes_applications as routes_applications
     from main_computer.viewport import ViewportServer
@@ -725,18 +722,15 @@ def test_website_builder_chat_edit_auto_applies_validated_payloads(tmp_path, mon
 
         assert data["ok"]
         output = data["output_cell"]
-        assert output["metadata"]["editor_intent"] == "apply_edit"
-        assert output["metadata"]["auto_apply"] is True
-        assert output["metadata"]["apply_result"]["ok"] is True
-        assert output["metadata"]["apply_result"]["mode"] == "generated-editor-live-apply"
-        assert output["metadata"]["proposal"]["mode"] == "applied"
-        assert output["metadata"]["apply_result"]["files"][0]["path"] == "runtime/websites/hub-site/index.html"
+        assert output["metadata"]["editor_intent"] == "propose_edit"
+        assert output["metadata"]["auto_apply"] is False
+        assert output["metadata"]["apply_result"] is None
+        assert output["metadata"]["proposal"]["mode"] == "proposal-only"
         after = index_file.read_text(encoding="utf-8")
-        assert "Welcome to Arcstorm" in after
-        assert after != before
+        assert after == before
         content = "\n".join(str(part.get("content", "")) for part in output["parts"])
-        assert "Applied" in content
-        assert "Website Builder generated-editor edit wrote validated replacement files" in content
+        assert "Proposal only" in content
+        assert "No live files were written" in content
     finally:
         server.shutdown()
         server.server_close()

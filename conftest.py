@@ -54,6 +54,9 @@ def pytest_ignore_collect(collection_path: Any, config: Any) -> bool:
 def pytest_sessionstart(session: Any) -> None:
     """Materialize ignored MCEL browser build artifacts for active tests."""
 
+    if not (Path(__file__).resolve().parent / "main_computer").is_dir():
+        return
+
     from main_computer.mcel_application_build import ensure_mcel_browser_build
 
     ensure_mcel_browser_build(Path(__file__).resolve().parent)

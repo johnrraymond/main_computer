@@ -112,3 +112,17 @@ def test_input_change_reports_exact_path(tmp_path):
     assert report['source_integrity']=='FAIL'
     assert report['input_changes']=={rel:{'before':'original','after':'changed'}}
     assert json.loads((tmp_path/'run/report.json').read_text())==report
+
+
+def test_services_only_does_not_rerun_corpus_or_promote(tmp_path):
+    with patch.object(service_compile.compiler_semantics_gate,'run') as features, \
+         patch.object(service_compile.value_iteration_gate,'run') as values, \
+         patch.object(service_compile.stable_hub_compile,'run',return_value={'status':'BLOCKED','whole_service':{'status':'FAILED'}}) as compile_gate, \
+         patch('tools.python3_to_bend2.service_objects_gate.project_attempt',return_value={'status':'REJECTED'}):
+        row=service_compile.run(ROOT,tmp_path/'run',source_only=True,services_only=True)
+    features.assert_not_called();values.assert_not_called()
+    assert compile_gate.call_count==2
+    assert row['stages']['compiler_consolidation']['status']=='NOT_RUN_SERVICES_ONLY'
+    assert row['stages']['seh_independent_docker_labs']['status']=='NOT_RUN_SERVICES_ONLY'
+    assert row['service_functional_equivalence']=='NOT_ESTABLISHED'
+    assert row['production_promotion'] is False

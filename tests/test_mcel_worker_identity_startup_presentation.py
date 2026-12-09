@@ -29,7 +29,7 @@ def test_worker_uses_exact_system_profiles_after_canonical_promotion():
     assert html.count('id="mcel-application-presentation-selection"') == 1
     assert html.count('McelApplicationPresentationRegistry.connect(') == 1
     assert html.index('McelUnifiedPresentationController') < html.index('global.McelSemanticOperationalRuntime = Object.freeze(')
-    assert 'worker.wallet-compat-anchor' in html
+    assert 'worker.wallet-connect' in html
     assert 'initWorkerApp();' not in html
 
 

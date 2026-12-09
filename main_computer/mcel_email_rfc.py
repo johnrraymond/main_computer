@@ -131,11 +131,22 @@ class MailAdmin:
     def reset(self,email,password): self.change('reset',email,password)
 
 class Coolify:
-    def __init__(self,url,token,server):
-        parts=urlsplit(url)
-        require(parts.scheme=='https' and parts.hostname and not parts.username and not parts.password and not parts.query and not parts.fragment and parts.path in ('','/'),'EMAIL_RFC_COOLIFY_HTTPS_REQUIRED')
+    def __init__(self,url,token,server=None,*,registered_controller=False):
+        # Match the SEH harness's operator-selected Coolify management origin.
+        # Only the verified registry path may opt into cleartext HTTP; a raw
+        # URL/password submitted to the existing Email forms stays HTTPS-only.
+        # Do not derive this flag from an untrusted request body.
+        schemes = ('https', 'http') if registered_controller else ('https',)
+        origin_error = ('EMAIL_RFC_COOLIFY_ORIGIN_INVALID' if registered_controller
+                        else 'EMAIL_RFC_COOLIFY_HTTPS_REQUIRED')
+        require(isinstance(url,str) and not any(ch.isspace() or ord(ch)<32 or ord(ch)==127 for ch in url),
+                origin_error)
+        try: parts=urlsplit(url); parts.port
+        except ValueError: raise RFCError(origin_error) from None
+        require(parts.scheme in schemes and parts.hostname and not parts.username and not parts.password and not parts.query and not parts.fragment and parts.path in ('','/'),origin_error)
+        self.management_transport = 'OPERATOR_ACCEPTED_HTTP' if parts.scheme == 'http' else 'HTTPS'
         require(isinstance(token,str) and 10<=len(token)<=4096 and not any(c.isspace() for c in token),'EMAIL_RFC_COOLIFY_TOKEN_INVALID')
-        self.url=url.rstrip('/'); self.token=token; self.server=validated(server,UUID,'EMAIL_RFC_COOLIFY_SERVER_INVALID')
+        self.url=url.rstrip('/'); self.token=token; self.server=None if server is None else validated(server,UUID,'EMAIL_RFC_COOLIFY_SERVER_INVALID')
         self.opener=build_opener(ProxyHandler({}),g.NoRedirect(),HTTPSHandler(context=ssl.create_default_context()))
     def request(self,method,path,body=None,*,missing=False):
         req=Request(self.url+'/api/v1'+path,method=method,headers={'Authorization':'Bearer '+self.token,'Accept':'application/json','Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
@@ -150,6 +161,7 @@ class Coolify:
     def terminal(self,argv):
         # Server terminal API is version/permission dependent. Require both a
         # synchronous successful result and its output; never guess success.
+        require(self.server is not None,'EMAIL_RFC_COOLIFY_SERVER_REQUIRED')
         data=self.request('POST','/servers/'+self.server+'/exec',{'command':shlex.join(argv)})
         if isinstance(data,dict) and isinstance(data.get('data'),dict): data=data['data']
         require(isinstance(data,dict) and data.get('exit_code')==0 and isinstance(data.get('output',data.get('stdout')),str),'EMAIL_RFC_COOLIFY_TERMINAL_UNVERIFIED')
@@ -238,6 +250,14 @@ def _remote(entry): return Coolify(entry['url'],entry['token'],entry['server'])
 _LOCK = threading.RLock()
 
 def operation(root,p,owner):
+    if p.get('action')=='rfc-coolify-discover':
+        # Discovery is independent of the managed registry and does not hold
+        # the mailbox mutation lock during remote read-only inventory requests.
+        require(isinstance(owner,str) and bool(owner),'EMAIL_RFC_OWNER_REQUIRED')
+        from main_computer.mcel_email_coolify import discover
+        c=Coolify(p.get('coolify_url',''),p.get('password',''),p.get('server_uuid') or None)
+        return discover(c,project_uuid=p.get('project_uuid') or None,
+                        environment_uuid=p.get('environment_uuid') or None)
     with _LOCK:
         return _operation(root,p,owner)
 
@@ -246,11 +266,6 @@ def _operation(root,p,owner):
     action=p.get('action'); path,servers=registry(root,owner)
     if action=='rfc-managed-list':
         return {'ok':True,'servers':[{'id':k,'domain':v['domain'],'host':v['host'],'state':v['state'],'initial_email':v.get('initial_email',''),'pending_email':v.get('pending',{}).get('email','')} for k,v in servers.items()]}
-    if action=='rfc-coolify-discover':
-        c=Coolify(p.get('coolify_url',''),p.get('password',''),p.get('server_uuid','')); c.probe()
-        projects=c.request('GET','/projects')
-        require(isinstance(projects,list),'EMAIL_RFC_COOLIFY_INVENTORY_INVALID')
-        return {'ok':True,'projects':[{'uuid':x.get('uuid'),'name':x.get('name')} for x in projects if isinstance(x,dict)]}
     if action=='rfc-managed-deploy':
         target=Target(p.get('domain',''),p.get('mail_host','')); email=address(p.get('email',''),target.domain)
         require(not any(v['domain']==target.domain or v['host']==target.host for v in servers.values()),'EMAIL_RFC_MANAGED_SERVER_EXISTS')

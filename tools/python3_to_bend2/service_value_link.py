@@ -7,7 +7,7 @@ that it is the compiler-generated, zero-case entry, not an application body.
 import re
 
 
-def library_declarations(code):
+def library_declarations(code,*,require_export=True):
     if not code.startswith('import Base\n'):
         raise ValueError('unexpected immutable library prelude')
     headers=list(re.finditer(r'(?m)^(?:@unsafe )?def [A-Za-z_][\w.]*\(|^type [A-Za-z_]\w* is Data:',code))
@@ -19,5 +19,12 @@ def library_declarations(code):
                 raise ValueError('immutable library must have empty probe entry')
             main_count+=1
         else:pieces.append(block)
-    if main_count!=1 or not any(b.startswith('def DExport.') for b in pieces):raise ValueError('invalid immutable library artifact')
+    if main_count!=1 or require_export and not any(b.startswith('def DExport.') for b in pieces):raise ValueError('invalid immutable library artifact')
     return '\n'.join(pieces)
+
+
+def decimal_declarations():
+    """Emit the shared immutable runtime alone for stateful Decimal users."""
+    from .value_module import Compiler
+    source='from __future__ import annotations\nfrom decimal import Decimal\ndef _runtime_decimal(value):\n    return Decimal(value)\n'
+    return library_declarations(Compiler(source,'<decimal-runtime>').compile(cases=[]),require_export=False)

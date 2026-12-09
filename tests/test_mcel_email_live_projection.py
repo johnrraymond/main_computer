@@ -42,3 +42,31 @@ def test_completed_mailbox_refreshes_without_navigation_and_preserves_query(page
     page.evaluate('()=>{window.testNow+=30000;}')
     page.wait_for_timeout(1200)
     assert page.evaluate('window.listRequests.length')==baseline+1
+
+
+def test_open_inbox_survives_view_expiry_horizon(page):
+    page.evaluate('''()=>{
+      window.testMail.senders={alpha:{email:'alpha@example.test'}};
+      const original=window.fetch;
+      window.testNow=100000; Date.now=()=>window.testNow;
+      window.fixtureArrived=false;
+      window.fetch=async(url,options)=>{
+        const e=JSON.parse(options.body),q=e.request;
+        if(e.action!=='read-start'||q?.action!=='list')return original(url,options);
+        const messages=[{id:'old',account:'alpha',subject:'Original'}];
+        if(window.fixtureArrived)messages.unshift({id:'new',account:'alpha',subject:'Arrived after 60 seconds'});
+        return {ok:true,json:async()=>({ok:true,job:'fixture',done:true,pending:[],errors:{},result:{messages,available:messages.length,total:messages.length,page_size:20,truncated:false}})};
+      };
+    }''')
+    page.set_content(render_email_page());wait_view(page,'mail')
+    old=page.locator('[data-mcel-node="surface-node:email.message-list"] [data-record-key="old"]')
+    old.wait_for(state='visible')
+    # Do not dispatch an intent or reselect the account to renew the view.
+    page.evaluate('()=>{window.testNow+=61000;window.fixtureArrived=true;}')
+    page.wait_for_function("window.__mcelEmail.app.readState('state:messages')?.some(r=>r.id==='new')",timeout=10000)
+    assert old.is_visible()
+    assert page.locator('[data-mcel-node="surface-node:email.message-list"] [data-record-key="new"]').is_visible()
+    assert page.get_by_role('button',name='Refresh',exact=True).is_enabled()
+    assert page.evaluate("window.__mcelEmail.app.receipts().some(r=>r.intentId==='intent:refresh'&&r.disposition==='completed')")
+    page.get_by_role('button',name='Compose',exact=True).click();wait_view(page,'compose')
+    page.locator('button[data-intent="intent:back"]:visible').click();wait_view(page,'mail')

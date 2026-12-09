@@ -76,23 +76,24 @@ def test_live_guard_admits_only_disposable_identity_and_record():
     assert not permit('/api/applications/worker/settings',{})
 
 
-def test_worker_enrollment_port():
+@pytest.mark.parametrize("transport,endpoint", [("local",""),("seh","wss://relay.example.org")])
+def test_worker_enrollment_port(transport,endpoint):
     node=shutil.which('node')
     if not node:pytest.skip('Node unavailable')
     js=r'''
 const assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm');
 vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
 let writes=0, forge=false;
-const device='worker-test',rid='a'.repeat(32);
+const device='worker-test',rid='a'.repeat(32),transport=process.argv[2],endpoint=process.argv[3];
 const ok=v=>({ok:true,status:200,json:async()=>v});
 const port=McelSemanticWorkerPorts.create({appId:'worker',fetcher:async (url,opt)=>{
  if(url.endsWith('/identities'))return ok({schema:'mcel.slh.identities.v4b',state:'AVAILABLE',defaultDeviceId:device,explanation:'',identities:[{deviceId:device,label:'Worker',fingerprint:'a'.repeat(64),defaultStatus:'DEFAULT'}]});
- if(url.endsWith('/enrollment')){writes++;let b=JSON.parse(opt.body);assert.deepEqual(b.arguments,{deviceId:device,transport:'local',endpoint:''});return ok({ok:true,enrollment:{...b.arguments,status:forge?'AUTHENTICATED':b.action==='request'?'PENDING_ADMIN':'AUTHENTICATED',requestId:b.action==='request'?rid:'',role:forge?'admin':b.action==='status'?'worker':''}})}
+ if(url.endsWith('/enrollment')){writes++;let b=JSON.parse(opt.body);assert.deepEqual(b.arguments,{deviceId:device,transport,endpoint});return ok({ok:true,enrollment:{...b.arguments,status:forge?'AUTHENTICATED':b.action==='request'?'PENDING_ADMIN':'AUTHENTICATED',requestId:b.action==='request'?rid:'',role:forge?'admin':b.action==='status'?'worker':''}})}
  throw Error('unexpected endpoint');
 }});
 const req=(name,operation,runtimeMethod,args,cap='worker-enrollment',risk='consequential')=>({appId:'worker',intentId:'intent:'+name,effectId:'effect:'+name+'.request',capabilityId:'capability:'+cap,operation,runtimeMethod,risk,arguments:args});
 (async()=>{
- const args={deviceId:device,transport:'local',endpoint:''};
+ const args={deviceId:device,transport,endpoint};
  const request=req('request-enrollment','request','requestWorkerEnrollment',args);
  await assert.rejects(()=>port.invoke(request),/identity-not-observed/);
  await port.invoke(req('refresh-identities','identities','observeWorkerIdentities',{},'worker-observer','external-read'));
@@ -104,7 +105,7 @@ const req=(name,operation,runtimeMethod,args,cap='worker-enrollment',risk='conse
  forge=true;await assert.rejects(()=>port.invoke(status),/enrollment-receipt-invalid/);
 })().catch(e=>{console.error(e);process.exit(1)});
 '''
-    run=subprocess.run([node,'-e',js,str(ROOT/'main_computer/web/applications/scripts/mcel-semantic-worker-ports.js')],capture_output=True,text=True,timeout=20)
+    run=subprocess.run([node,'-e',js,str(ROOT/'main_computer/web/applications/scripts/mcel-semantic-worker-ports.js'),transport,endpoint],capture_output=True,text=True,timeout=20)
     assert run.returncode==0,run.stderr
 
 

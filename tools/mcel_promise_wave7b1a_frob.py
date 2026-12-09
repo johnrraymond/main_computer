@@ -21,7 +21,7 @@ from main_computer.mcel_knowledge.semantic_graph import (
 
 ROOT=Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT=ROOT/'runtime/reports/mcel-promise-wave7b1a/report.json'
-FILE_EXPLORER=ROOT/'main_computer/web/applications/scripts/mcel-file-explorer-candidate-ir.js'
+FILE_EXPLORER=ROOT/'tools/fixtures/mcel_file_explorer_retired/scripts/mcel-file-explorer-candidate-ir.js'
 TASK_NOTEBOOK=ROOT/'main_computer/web/applications/scripts/mcel-task-manager-notebook-candidate-ir.js'
 COUNTER=ROOT/'tests/fixtures/mcel_application_ir/reference-counter.ir.json'
 

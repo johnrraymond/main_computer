@@ -118,10 +118,22 @@ def test_website_publish_runs_sqlite_publish_before_local_server_deploy_command(
     (tmp_path / "deploy" / "local-platform" / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
 
     calls: list[list[str]] = []
+    artifact = tmp_path / "runtime" / "websites" / "hub-site" / "dist" / "data" / "content.sqlite"
+    deploy_calls = []
+    # Host port and inspection commands are separate from deployment. Do not
+    # make this ordering test depend on the developer's occupied port or on
+    # the first subprocess invocation being Compose up.
+    monkeypatch.setattr("main_computer.website_project_manifest._site_web_port_can_bind", lambda *a: True)
+    monkeypatch.setattr("main_computer.website_project_manifest._docker_containers_publishing_port", lambda *a: {"checked": True, "owners": []})
 
     def fake_run(command, **kwargs):
         calls.append(command)
-        return SimpleNamespace(returncode=0, stdout="started\n", stderr="")
+        if "up" in command and command[-1] == "hub-local":
+            assert artifact.is_file()
+            assert _blog_title(artifact) == "Hello Blog"
+            deploy_calls.append(command)
+            return SimpleNamespace(returncode=0, stdout="started\n", stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="not present in disposable test")
 
     monkeypatch.setattr("main_computer.website_project_manifest.subprocess.run", fake_run)
 
@@ -131,7 +143,7 @@ def test_website_publish_runs_sqlite_publish_before_local_server_deploy_command(
     assert result["database_publish"][0]["action"] == "created"
     assert result["database_publish"][0]["verified"] is True
     assert calls
-    assert calls[0][-1] == "hub-local"
+    assert deploy_calls == [result["plan"]["command"]]
 
     artifact = tmp_path / "runtime" / "websites" / "hub-site" / "dist" / "data" / "content.sqlite"
     assert artifact.is_file()

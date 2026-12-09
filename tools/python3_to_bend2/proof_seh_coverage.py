@@ -47,8 +47,8 @@ def candidates(method):
             yield n.value, type(n).__name__
 
 
-def load_spec(root):
-    text = read_source(root / SPEC)
+def load_spec(root, spec=SPEC):
+    text = read_source(root / spec)
     nodes = ast.parse(text).body
     if (len(nodes) != 3 or not isinstance(nodes[0], ast.Expr)
             or not isinstance(nodes[0].value, ast.Constant)
@@ -152,10 +152,16 @@ def source_mutation(tree, target, replacement):
     return out, digest(ast.unparse(out))
 
 
-def inventory(root=Path('.')):
+def inventory(root=Path('.'), *, current_python=False):
     root = Path(root)
-    _, baseline = link(root)  # production hashes and original 21-law baseline
-    rows, numeric, spec_sha = load_spec(root)
+    spec = SPEC
+    if current_python:
+        from .proof_current_seh import reviewed_policy
+        _, baseline = reviewed_policy(root)
+        spec = Path('main_computer/seh/proof_current_coverage.py')
+    else:
+        _, baseline = link(root)  # historical native candidate
+    rows, numeric, spec_sha = load_spec(root, spec)
     trees = {name: ast.parse(read_source(root / path)) for name, path in MODULES.items()}
     method_maps = {name: methods(tree) for name, tree in trees.items()}
     groups, negatives, evidence = [], [], []
@@ -242,7 +248,7 @@ def inventory(root=Path('.')):
                            'covered_conditional_sites':len(decisions)-len(gaps), 'uncovered_conditional_sites':gaps,
                            'covered_observation_decisions':sum(e['module']==MODULES[module] and e['method']==name for e in evidence),
                            'effects_and_updates':'NOT_PROVED'})
-    provenance = {'specification_path': SPEC.as_posix(), 'specification_sha256':spec_sha,
+    provenance = {'specification_path': spec.as_posix(), 'specification_sha256':spec_sha,
                   'scope':'SOURCE_LINKED_FINITE_DECISION_OBSERVATIONS_ONLY', 'baseline':baseline,
                   'decision_families':len(evidence), 'finite_cases':sum(e['vectors'] for e in evidence),
                   'coverage_laws':sum(e['law_count'] for e in evidence + numeric_evidence), 'mutation_controls':len(negatives),

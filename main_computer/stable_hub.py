@@ -2402,19 +2402,19 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/hub/v1/credits/pinky-reserve/sweep":
                 # Only a wallet-signed, recipient-fixed aggregate transfer can
                 # move organizational credits. An MSK alone cannot authorize it.
-                from main_computer.hub_credit_models import normalize_address
-                configured = str(os.environ.get('MAIN_COMPUTER_RESERVE_WALLET_ADDRESS') or '').strip()
-                if (not __import__('re').fullmatch(r'0x[0-9a-fA-F]{40}', configured) or
-                        configured.lower()=='0x'+'0'*40):
+                from main_computer.pinky_reserve_identity import reserve_for_hub
+                try:
+                    configured = reserve_for_hub(self.server)
+                except (OSError, ValueError):
                     self._read_json()
-                    self._send_json(503, {'ok':False,'error':'reserve_wallet_not_configured'})
+                    self._send_json(503, {'ok':False,'error':'reserve_contract_identity_unavailable'})
                     return
                 body = self._read_json()
                 if set(body) != {'intent','signature'}:
                     raise ValueError('invalid_pinky_sweep_request')
                 receipt = self.server.payout_ledger_directory.transfer_pinky_reserve(
                     intent=body['intent'],signature=body['signature'],
-                    configured_reserve_wallet=normalize_address(configured))
+                    configured_reserve_wallet=configured)
                 self._send_json(200,receipt)
                 return
             if path == "/api/hub/v1/credits/worker-native-settlement":

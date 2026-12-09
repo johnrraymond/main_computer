@@ -21,7 +21,7 @@ CREDIT = 10**18
 class Reader:
     trust_mode = 'LAB_ONLY'
     def __init__(self):
-        self.posts=[]; self.accepted={}; self.lose=False
+        self.posts=[]; self.accepted={}; self.lose=False; self.entry_id="hub-one"; self.owner_id="hub-one"
     def request(self,method,path,body=None,*,bearer_token=''):
         if method=='POST':
             assert body['multisession_authorization']['multisession_key_id']=='private-msk'
@@ -32,11 +32,14 @@ class Reader:
                 self.lose=False
                 raise SLHError('HUB_ACCOUNT_UNAVAILABLE',503)
             return {'ok':True,'accepted':True,'request_id':req,'session_id':record['session_id'],
-                    'cluster_id':'cluster','hub_id':'hub-one','execution_hub':{'hub_id':'hub-one','hub_url':BINDING['hub_url']},
+                    'cluster_id':'cluster','hub_id':self.entry_id,'execution_hub':{'hub_id':self.owner_id,'hub_url':BINDING['hub_url']},
                     'continuation_token':'private-continuation'}
+        if path.endswith('/hub-identity'):
+            return {'ok':True,'service':'main_computer.stable_hub','hub_id':self.owner_id,
+                    'cluster_id':'cluster','network':{'chain_id':'42424242'}}
         assert bearer_token=='private-continuation'
         record=next(r for r in self.accepted.values() if r['session_id'] in path)
-        return {'ok':True,'cluster_id':'cluster','hub_id':'hub-one','accepted_session':record}
+        return {'ok':True,'cluster_id':'cluster','hub_id':self.owner_id,'accepted_session':record}
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
@@ -97,6 +100,7 @@ def test_forged_credentials_and_wrong_role_denied(env):
 def test_ambiguous_admission_survives_restart_and_cannot_double_reserve(env):
     g,r,_=env;enable(g);r.lose=True
     with pytest.raises(SLHError,match='HUB_ACCOUNT_UNAVAILABLE'):g.submit(ORG,request())
+    r.entry_id = 'hub-two'
     new=PublicRequests(g.state_dir,g.controller)
     assert new.get(ORG,'r1')['status']=='outcome_unknown'
     with pytest.raises(SLHError,match='PUBLIC_REQUEST_BUDGET_LIMIT'):new.submit(ORG,request('r2'))
@@ -146,3 +150,34 @@ def test_resident_financial_readiness_is_required_before_paid_submission(env):
         assert not r.posts and g.policy()['reserved_ceiling_credit_wei'] == '0'
     g.controller.financial_readiness = {'state': 'READY'}
     assert g.submit(ORG, request())['status'] == 'accepted'
+
+
+def test_different_entry_and_owner_do_not_pin_wallet_provenance(env):
+    g,r,b=env; enable(g)
+    r.entry_id = 'hub-two'; r.owner_id = 'hub-two'
+    first = g.submit(ORG,request())
+    b['hub_id'] = 'hub-three'
+    assert g.submit(ORG,request())['session_id'] == first['session_id']
+    assert g.get(ORG,'r1')['status'] == 'succeeded'
+    assert r.posts == ['r1']
+    assert g.policy()['reserved_ceiling_credit_wei'] == str(CREDIT)
+
+
+def test_cross_hub_owner_requires_trusted_topology_and_exact_identity(env, monkeypatch):
+    from main_computer.slh import public_requests as module
+    g,r,b=env
+    b['hub_url'] = 'https://entry.example'
+    r.trust_mode = 'SYSTEM_TLS'
+    owner_url = 'https://owner.example'
+    topology = {'ok':True,'service':'main_computer.stable_hub','topology':{
+        'cluster_id':'cluster','hubs':[{'hub_id':'hub-two','public_url':owner_url}]}}
+    monkeypatch.setattr(r, 'request', lambda *a, **kw: topology)
+    peer = Reader(); peer.trust_mode = 'SYSTEM_TLS'; peer.owner_id = 'hub-two'
+    monkeypatch.setattr(module,'HubCreditReader',lambda url: peer)
+    assert g._owner_reader(b,'hub-two',owner_url) is peer
+    for bad_url in ('http://owner.example','https://unlisted.example'):
+        with pytest.raises(SLHError, match='PUBLIC_CONTINUATION_PEER_NOT_TRUSTED'):
+            g._owner_reader(b,'hub-two',bad_url)
+    peer.owner_id = 'hub-three'
+    with pytest.raises(SLHError, match='PUBLIC_CONTINUATION_PEER_NOT_TRUSTED'):
+        g._owner_reader(b,'hub-two',owner_url)

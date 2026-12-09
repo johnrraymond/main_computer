@@ -137,7 +137,7 @@
       if(!open)return;
       if(e.key==="Escape"){e.preventDefault();dismiss();return;}
       if(e.key!=="Tab" || !blocking)return;
-      const candidates=Array.from(panel.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+      const candidates=Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'));
       const items=candidates.filter((el)=>el.getClientRects().length>0);
       if(!items.length){e.preventDefault();panel.focus();return;}
       const first=items[0],last=items[items.length-1],current=doc.activeElement;

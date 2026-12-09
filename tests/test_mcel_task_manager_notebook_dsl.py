@@ -8,7 +8,7 @@ from main_computer.mcel_dsl_compiler import compile_dsl_application
 
 ROOT = Path(__file__).resolve().parents[1]
 DSL = ROOT / "tools/fixtures/mcel_candidates/task-manager-notebook/application.js"
-HOST = ROOT / "main_computer/web/applications/apps/task-manager.html"
+HOST = ROOT / "tools/fixtures/mcel_task_manager_retired_dom/specimen.html"
 EXPECTED_TABS = (
     ("server-processes", "#task-tab-processes", "#task-panel-processes"),
     ("all-processes", "#task-tab-all-processes", "#task-panel-all-processes"),

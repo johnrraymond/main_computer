@@ -31,12 +31,10 @@ from tools.mcel_semantic_generality_frob import run as run_generality_frob
 from tools.mcel_task_manager_live_lifecycle_frob import run as run_lifecycle_frob
 
 SCHEMA = "mcel.task-manager-promise.v1"
-HOST = ROOT / "main_computer/web/applications/apps/task-manager.html"
-HOST_STYLE = ROOT / "main_computer/web/applications/styles/task-manager.css"
-HOST_ENTRY = ROOT / "main_computer/web/applications/scripts/task-manager.js"
+HOST = ROOT / "tools/fixtures/mcel_task_manager_retired_dom/specimen.html"
+HOST_STYLE = ROOT / "tools/fixtures/mcel_task_manager_retired_dom/specimen.css"
+HOST_CONTRACT = ROOT / "tools/fixtures/mcel_task_manager_retired_dom/contract.json"
 HOST_ADAPTER = ROOT / "main_computer/web/applications/scripts/task-manager-mcel.js"
-HOST_BINDINGS = ROOT / "main_computer/web/applications/scripts/dom-bindings/task-manager.js"
-HOST_TABS = ROOT / "main_computer/web/applications/scripts/task-manager-operations.js"
 NOTEBOOK = ROOT / "tools/fixtures/mcel_candidates/task-manager-notebook/application.js"
 FIXTURE = ROOT / "tools/fixtures/mcel_candidates/task-manager-notebook/read-only-sample.json"
 IR_WITNESS = ROOT / "tools/fixtures/mcel_acid_tab_ir.json"
@@ -71,7 +69,7 @@ def sha(path: Path) -> str | None:
 
 
 def check_host() -> dict[str, Any]:
-    paths = [HOST, HOST_STYLE, HOST_ENTRY, HOST_ADAPTER, HOST_BINDINGS, HOST_TABS]
+    paths = [HOST, HOST_STYLE, HOST_CONTRACT, HOST_ADAPTER]
     missing = [str(p) for p in paths if not p.is_file()]
     if missing:
         return {"status": "BLOCKED", "missing": missing}
@@ -92,16 +90,18 @@ def check_host() -> dict[str, Any]:
     for name in OPERATIONS:
         if name not in tree.by_id:
             errors.append("missing-operator-control:" + name)
-    entry = HOST_ENTRY.read_text(encoding="utf-8")
-    tab_runtime = HOST_TABS.read_text(encoding="utf-8")
+    historical = json.loads(HOST_CONTRACT.read_text(encoding="utf-8"))
+    if historical.get("schema") != "mcel.retired-task-manager-contract.v1":
+        return {"status": "BLOCKED", "reason": "invalid historical contract"}
+    recorded = historical["historicalHostInventory"]["implementation"]
     adapter = HOST_ADAPTER.read_text(encoding="utf-8")
     behavior = {
-        "legacyTabListeners": 'setTaskNotebookTab(button.dataset.taskTab' in entry,
-        "legacyTabController": "function setTaskNotebookTab(" in tab_runtime,
+        "legacyTabListeners": recorded["legacyTabListeners"],
+        "legacyTabController": recorded["legacyTabController"],
         "passiveSemanticAdapter": "applyTaskManagerMcelSemantics" in adapter,
-        "phase3GeneratedMountInHostEntry": "McelTabWorkspace.mount" in entry,
+        "phase3GeneratedMountInHostEntry": recorded["phase3GeneratedMountInHostEntry"],
         "phase3GeneratedMountInAdapter": "McelTabWorkspace.mount" in adapter,
-        "guardedLabHostHook": "McelTaskManagerNotebookLab.optInHost" in entry,
+        "guardedLabHostHook": recorded["guardedLabHostHook"],
         "operatorControlsPresent": all(x in tree.by_id for x in OPERATIONS),
         "notebookAfterOperatorControls": html.find('class="task-pane task-notebook"') > html.find('id="task-schedule-create"'),
     }
@@ -111,7 +111,7 @@ def check_host() -> dict[str, Any]:
         "errors": errors, "tabs": list(tree.by_tab), "operationControls": list(OPERATIONS),
         "implementation": behavior,
         "sha256": {str(p.relative_to(ROOT)): sha(p) for p in paths},
-        "scope": "Static existing-app structure only; no host JavaScript executed or live operation proven",
+        "scope": "Retired DOM specimen and frozen historical controller inventory only; no production host or live operation proven",
     }
 
 
@@ -203,7 +203,7 @@ def check_browser(output: Path, host_ok: bool, candidate_html: str | None,
                             bodyText: document.querySelector('.task-manager-app').innerText.length})""")
                         img = images / f"existing-task-manager-static-{width}.png"
                         page.screenshot(path=str(img), animations="disabled")
-                        runs.append({"case": "existing-app-static", "width": width, "status": "PASS" if (
+                        runs.append({"case": "retired-dom-static", "width": width, "status": "PASS" if (
                             geo["tabs"] == 4 and geo["selected"] == 1 and geo["rootVisible"] and
                             geo["notebookHeight"] > 60 and geo["bodyText"] > 150 and not request_urls) else "FAIL",
                             "geometry": geo, "requests": request_urls, "screenshot": str(img.relative_to(output)),
@@ -267,7 +267,7 @@ def barriers(host: dict, source: dict, witness: dict, browser: dict, lab: dict, 
     lifecycle = lifecycle or {"offline":"UNVERIFIED","hosted":"UNVERIFIED"}
     implementation = host.get("implementation", {})
     mobile = [x for x in browser.get("cases", [])
-              if x.get("case") == "existing-app-static" and x.get("width") in (320, 390)]
+              if x.get("case") == "retired-dom-static" and x.get("width") in (320, 390)]
     below_fold = [x["width"] for x in mobile
                   if x.get("geometry", {}).get("notebookTop", 0) >= 0.8 * x.get("geometry", {}).get("viewportHeight", 800)]
     return [

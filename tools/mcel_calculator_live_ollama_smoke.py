@@ -44,7 +44,7 @@ def _digest(path: Path) -> str:
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _verified_calculator_receipt(receipt: Any, repo: Path) -> bool:
+def _verified_calculator_receipt(receipt: Any, repo: Path, *, expression: str = EXPRESSION, expected_integer: int | None = None) -> bool:
     if not isinstance(receipt, dict):
         return False
     evaluation = receipt.get("evaluation")
@@ -57,7 +57,9 @@ def _verified_calculator_receipt(receipt: Any, repo: Path) -> bool:
             or receipt.get("engine") != "main-computer-calculator-core-v1"
             or not isinstance(evaluation, dict)
             or evaluation.get("ok") is not True
-            or evaluation.get("displayValue") != EXPECTED_DISPLAY):
+            or (evaluation.get("displayValue") != EXPECTED_DISPLAY if expected_integer is None else
+                type(evaluation.get("value")) is not int or evaluation.get("value") != expected_integer)
+            or evaluation.get("expression") != expression):
         return False
     for key in ("semanticFingerprint", "sourceBindingFingerprint", "coreSha256", "runnerSha256", "receiptSha256"):
         if not isinstance(receipt.get(key), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", receipt[key]):
@@ -66,7 +68,7 @@ def _verified_calculator_receipt(receipt: Any, repo: Path) -> bool:
             or receipt["runnerSha256"] != _digest(repo / RUNNER_REL)):
         return False
     canonical = json.dumps({
-        "action": "calculator.evaluate", "expression": EXPRESSION,
+        "action": "calculator.evaluate", "expression": expression,
         "evaluation": evaluation,
         "semanticFingerprint": receipt["semanticFingerprint"],
         "sourceBindingFingerprint": receipt["sourceBindingFingerprint"],
@@ -77,6 +79,7 @@ def _verified_calculator_receipt(receipt: Any, repo: Path) -> bool:
 
 def run_live_calculator_smoke(
     *, provider: Any, repo_root: Path = REPO, max_steps: int = 3,
+    expression: str = EXPRESSION, expected_integer: int | None = None,
 ) -> dict[str, Any]:
     """Execute the genuine production tool loop and adjudicate independent evidence."""
     repo = repo_root.resolve()
@@ -84,7 +87,7 @@ def run_live_calculator_smoke(
         "schema": SCHEMA, "status": "fail", "passed": False,
         "provider": getattr(provider, "name", "unknown"),
         "model": getattr(provider, "model", "unknown"),
-        "expression": EXPRESSION, "expectedDisplay": EXPECTED_DISPLAY,
+        "expression": expression, "expectedDisplay": EXPECTED_DISPLAY if expected_integer is None else str(expected_integer),
         "shellExecutionPermitted": False,
         "proofScope": "live-ollama-executor-tool-loop-only",
         "fullSemanticRuntimeProven": False,
@@ -93,9 +96,10 @@ def run_live_calculator_smoke(
     try:
         result = run_executor_tool_loop(
             provider=provider,
-            prompt=("Use the MCEL Calculator tool to evaluate exactly 3 m + 40 cm. "
+            prompt=(f"Use the MCEL Calculator tool to evaluate exactly {expression}. "
                     "You MUST invoke calculator.evaluate; do not compute it mentally or request shell execution. "
-                    "After calculator_result arrives, return a final JSON object with the exact displayed answer and unit."),
+                    + ("After calculator_result arrives, return a final JSON object with the exact displayed answer and unit." if expected_integer is None else
+                     "After calculator_result arrives, return a final JSON object with content containing only the exact integer result.")),
             context_text="Live acceptance test: a model answer without a real calculator_result is a failure.",
             executor_backend=NoShellExecutor(),
             config=ExecutorToolLoopConfig(max_steps=max(2, min(int(max_steps), 5)),
@@ -127,14 +131,14 @@ def run_live_calculator_smoke(
     request = step.tool_request
     if (not isinstance(request, dict) or set(request) != {"action", "expression"}
             or request.get("action") != "calculator.evaluate"
-            or request.get("expression") != EXPRESSION):
+            or request.get("expression") != expression):
         report["failureStage"] = "model_selection"
         report["stages"]["modelSelection"] = "fail"
         report["error"] = "Model chose incorrect Calculator arguments."
         return report
     report["stages"]["modelSelection"] = "pass"
 
-    if not _verified_calculator_receipt(step.executor_result, repo):
+    if not _verified_calculator_receipt(step.executor_result, repo, expression=expression, expected_integer=expected_integer):
         report["failureStage"] = "calculator_receipt"
         report["stages"]["calculatorReceipt"] = "fail"
         report["error"] = "Calculator receipt, source bytes, or evaluation did not verify."
@@ -145,7 +149,7 @@ def run_live_calculator_smoke(
     report["semanticFingerprint"] = receipt["semanticFingerprint"]
     report["sourceBindingFingerprint"] = receipt["sourceBindingFingerprint"]
     report["receiptSha256"] = receipt["receiptSha256"]
-    report["actualDisplay"] = receipt["evaluation"]["displayValue"]
+    report["actualDisplay"] = receipt["evaluation"]["displayValue"] if expected_integer is None else str(receipt["evaluation"]["value"])
     model_steps = [step for step in result.steps if step.kind == "model"]
     final_action = None
     if model_steps:
@@ -155,7 +159,8 @@ def run_live_calculator_smoke(
             final_action = None
     if (not result.ok or result.status != "complete" or result.needs_approval
             or not isinstance(final_action, dict) or final_action.get("action") != "final"
-            or not _TOOL_RESULT_PATTERN.search(result.final_content or "")):
+            or not (_TOOL_RESULT_PATTERN.search(result.final_content or "") if expected_integer is None else
+                    (result.final_content or "").strip() == str(expected_integer))):
         report["failureStage"] = "model_final"
         report["stages"]["modelFinal"] = "fail"
         report["error"] = "Model did not return a completed answer using the Calculator's display value."

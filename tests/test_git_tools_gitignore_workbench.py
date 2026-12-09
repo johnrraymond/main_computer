@@ -82,14 +82,13 @@ console.log(JSON.stringify({{
 
 def test_git_tools_gitignore_workbench_loads_before_legacy_bridge() -> None:
     html = (WEB_ROOT / "applications.html").read_text(encoding="utf-8")
-    task_manager = (SCRIPTS / "task-manager.js").read_text(encoding="utf-8")
+    assert not (SCRIPTS / "task-manager.js").exists()
     legacy_bridge = (SCRIPTS / "git-tools-legacy-ui-bridge.js").read_text(encoding="utf-8")
     git_tools = (SCRIPTS / "git-tools.js").read_text(encoding="utf-8")
     gitignore_workbench = (SCRIPTS / "git-tools-gitignore-workbench.js").read_text(encoding="utf-8")
 
     assert "<!-- @include applications/scripts/git-tools-gitignore-workbench.js -->" in html
     assert html.index("git-tools-patch-inventory.js") < html.index("git-tools-gitignore-workbench.js")
-    assert html.index("git-tools-gitignore-workbench.js") < html.index("task-manager.js")
     assert html.index("git-tools-gitignore-workbench.js") < html.index("git-tools.js")
 
     assert "git-tools.gitignore-workbench" in gitignore_workbench
@@ -99,10 +98,6 @@ def test_git_tools_gitignore_workbench_loads_before_legacy_bridge() -> None:
     assert "function gitProjectInitializeGitignoreWorkbenches(container)" in gitignore_workbench
     assert "function gitProjectConfirmDiscardGitignoreChanges(subscreen)" in gitignore_workbench
 
-    assert "function gitProjectIgnoreWorkbenchHtml(step = {})" not in task_manager
-    assert "function gitProjectSaveGitignoreWorkbench(workbench)" not in task_manager
-    assert "function gitProjectInitializeGitignoreWorkbenches(container)" not in task_manager
-    assert "function gitProjectConfirmDiscardGitignoreChanges(subscreen)" not in task_manager
     assert "gitProjectIgnoreWorkbenchHtml" in gitignore_workbench
     assert "gitProjectInitializeGitignoreWorkbenches" in gitignore_workbench
     assert "gitProjectConfirmDiscardGitignoreChanges" in gitignore_workbench

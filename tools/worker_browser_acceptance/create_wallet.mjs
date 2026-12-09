@@ -1,3 +1,4 @@
+import {stage,finish} from './fa12_observer.mjs'
 // The only authority for disposable Chromium-test wallet creation.
 // Never log a mnemonic, private key or wallet password.
 import { randomBytes } from 'node:crypto'
@@ -5,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { dirname, resolve } from 'node:path'
 import { Wallet } from 'ethers'
 
+stage('wallet-generation')
 const dest = process.env.MC_WORKER_TEST_WALLET_FILE
 if (!dest || !resolve(dest).endsWith('wallet.json')) {
   throw new Error('MC_WORKER_TEST_WALLET_FILE must point to the dedicated wallet.json')
@@ -27,6 +29,7 @@ if (!rotate && existsSync(file)) {
     throw new Error('Existing test wallet is invalid; refusing to replace it automatically')
   }
   console.log('Reusing disposable test wallet:', saved.address)
+  finish(true)
   process.exit(0)
 }
 mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
@@ -46,3 +49,5 @@ try {
   if (existsSync(temporary)) unlinkSync(temporary)
 }
 console.log('Generated disposable test wallet:', wallet.address)
+
+finish(true)

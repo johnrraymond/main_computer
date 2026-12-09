@@ -114,81 +114,8 @@ def offline(chromium_path=None):
     return {'status':'PASS' if checks and all(checks.values()) else 'FAIL','checks':checks,'evidence':details}
 
 
-def hosted(host_url,chromium_path=None):
-    from playwright.sync_api import sync_playwright
-    host_url=secure_target(host_url)
-    parsed=urlsplit(host_url)
-    if parsed.scheme not in ('http','https') or not parsed.netloc:
-        raise ValueError('Invalid hosted Task Manager page URL')
-    base=f'{parsed.scheme}://{parsed.netloc}'
-    checks={};evidence={}
-    response=_request(base,'/api/applications/task/overview',
-                      {'query':'','limit':24,'include_all':False,'include_connections':True,'mcel_semantic_shadow':True})
-    source=response.get('_mcel_semantic_shadow',{})
-    observation=source.get('observations',{}).get('task-manager.processes',{})
-    proof=source.get('processGenerationEvidence',{})
-    rows=observation.get('collection',{}).get('rows',[])
-    checks['host-served-production-generation-evidence']=(source.get('ok') is True and
-        proof.get('status')=='eligible-read-only' and proof.get('qualifiedRows',0)>0 and
-        proof.get('qualifiedRows')==len(rows) and
-        observation.get('collection',{}).get('spec',{}).get('reconciliation',{}).get('generationFrom')=='mcelGeneration' and
-        observation.get('parity',{}).get('ok') is True and not source.get('continuityCertified'))
-    producer=response.get('_mcel_task_process_producer',{})
-    evidence['source']={'count':len(response.get('processes',[])), 'qualified':proof.get('qualifiedRows'),
-                        'sourceKind':proof.get('sourceKind'), 'parity':observation.get('parity',{}).get('ok'),
-                        'producerStatus':producer.get('status','not-reported'),
-                        'producerElapsedMs':producer.get('elapsedMs'),
-                        'producerTimeoutSeconds':producer.get('timeoutSeconds'),
-                        'discoveredCount':producer.get('discoveredCount'),
-                        'matchingCount':producer.get('matchingCount'),
-                        'producerReason':producer.get('reason')}
-    params=dict(parse_qsl(parsed.query,keep_blank_values=True))
-    params['mcel_semantic_shadow']='lab';params['mcel_task_notebook']='lab'
-    url=urlunsplit((parsed.scheme,parsed.netloc,parsed.path,urlencode(params),''))
-    try:
-        with sync_playwright() as pw:
-            browser=_chrome(pw,chromium_path)
-            try:
-                ctx=new_context(browser,base,viewport={'width':1100,'height':800});page=ctx.new_page();errors=[]
-                page.on('pageerror',lambda err:errors.append(str(err)))
-                page.goto(url,wait_until='domcontentloaded',timeout=25000)
-                page.wait_for_function('''() => McelTaskManagerSemanticShadow?.status()?.mounted===true''',timeout=24000)
-                record=page.evaluate('''async () => {
-                  const root=document.querySelector('.mcel-task-semantic-shadow');
-                  const before=McelTaskManagerSemanticShadow.status();
-                  const row=root.querySelector('mcel-row');
-                  if(!row)return {error:'no-row',before,sourceCount:before.sourceCount??0};
-                  const id=row.dataset.rowId;
-                  row.focus();McelTaskManagerSemanticShadow.inspect(id);
-                  await refreshTaskManager();
-                  const after=McelTaskManagerSemanticShadow.status();
-                  const fresh=root.querySelector('mcel-row[data-row-id="'+CSS.escape(id)+'"]');
-                  const legacy=McelTaskManagerNotebookLab.status();
-                  return {before,after,retainedNode:row===fresh,focusRetained:document.activeElement===row,
-                    inspectionRetained:(root.querySelector('.mcel-semantic-collection__inspector')?.textContent||'').includes(id),
-                    legacyMounted:!!legacy.mounted,legacyReceiptOk:legacy.lastReceipt?.ok===true,
-                    controls:document.querySelectorAll('#task-server-shutdown,#task-server-start,#task-server-restart,#task-schedule-create,#task-ai-analyze').length,
-                    visibleRows:root.querySelectorAll('mcel-row').length};
-                }''')
-                checks['hosted-browser-retains-same-generation-dom-focus-inspector']=(record.get('retainedNode') and
-                    record.get('focusRetained') and record.get('inspectionRetained') and
-                    record.get('after',{}).get('reconciliation',{}).get('retained',0)>0 and
-                    record.get('after',{}).get('continuity')=='observed-retention')
-                checks['hosted-legacy-lifecycle-and-controls-unchanged']=(record.get('legacyMounted') and
-                    record.get('legacyReceiptOk') and record.get('controls')==5 and not errors)
-                evidence['browser']={**record,'errors':errors}
-            finally:
-                try:
-                    if 'ctx' in locals(): ctx.close()
-                finally: browser.close()
-    except Exception as exc:
-        checks['hosted-browser-retains-same-generation-dom-focus-inspector']=False
-        checks['hosted-legacy-lifecycle-and-controls-unchanged']=False
-        evidence['browser']={'status':'BLOCKED','reason':str(exc)[:400]}
-    return {'status':'PASS' if all(checks.values()) else 'INCOMPLETE',
-            'checks':checks,'evidence':evidence,
-            'certification':'read-only canonical continuity in hosted lab only' if all(checks.values()) else 'NOT_CERTIFIED',
-            'productionPromotion':False}
+def hosted(host_url, chromium_path=None):
+    return {'status': 'RETIRED', 'reason': 'MCA14E: hosted semantic shadow retired; offline fixture only.'}
 
 
 def evaluate(host_url=None,chromium_path=None):

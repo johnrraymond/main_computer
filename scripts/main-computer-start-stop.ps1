@@ -452,11 +452,12 @@ function Resolve-MainComputerLegacyLaunchContext([string]$RootPath) {
 function Resolve-MainComputerLaunchContext([string]$RootPath) {
   $context = Resolve-MainComputerLegacyLaunchContext $RootPath
   $policy = Join-Path $env:LOCALAPPDATA "MainComputer\AuthBootstrap\onlyoffice-deployment.json"
-  if (Test-Path -LiteralPath $policy -PathType Leaf) {
+  if ($context.tree_kind -eq "installed" -or (Test-Path -LiteralPath $policy -PathType Leaf)) {
     Push-Location $RootPath
     try {
       $deploymentArgs = @("-m", "tools.mcel_onlyoffice_deployment", "environment", "--root", $RootPath)
       if ($Action -eq "stop") { $deploymentArgs += "--for-stop" }
+      if ($Action -eq "start") { $deploymentArgs += "--prepare" }
       $raw = & ([string]$context.python) @deploymentArgs
       if ($LASTEXITCODE -ne 0) { throw "Selected MC deployment configuration refused. No legacy fallback." }
       $settings = ($raw -join "`n") | ConvertFrom-Json
@@ -473,6 +474,10 @@ function Resolve-MainComputerLaunchContext([string]$RootPath) {
 
 function Test-MainComputerHardenedContext([object]$LaunchContext) {
   return (Get-LaunchEnvironmentValue $LaunchContext "MAIN_COMPUTER_DEPLOYMENT_MANAGED" "0") -eq "1"
+}
+
+function Test-MainComputerNonPrimaryInfrastructureContext([object]$LaunchContext) {
+  return (Test-MainComputerHardenedContext $LaunchContext) -and ((Get-LaunchEnvironmentValue $LaunchContext "MAIN_COMPUTER_INSTALLATION_MODE") -in @("debug", "safe"))
 }
 
 function Test-MainComputerSecondaryContext([object]$LaunchContext) {
@@ -2842,7 +2847,7 @@ function New-StartSession(
         name = "auth"
         module = "main_computer.auth_bootstrap_service run"
         pid_file = Join-Path $RootPath ".main_computer_auth_bootstrap.pid"
-        health_url = $(if (Test-MainComputerHardenedContext $LaunchContext) { "https://" + (Get-LaunchEnvironmentValue $LaunchContext "MAIN_COMPUTER_INSTALLATION_MODE") + ".main-computer.localhost:8875/api/auth/bootstrap/session" } else { "https://mc.test:8875/api/auth/bootstrap/session" })
+        health_url = $(if (Test-MainComputerHardenedContext $LaunchContext) { "https://" + (Get-LaunchEnvironmentValue $LaunchContext "MAIN_COMPUTER_INSTALLATION_MODE") + ".main-computer.localhost:" + (Get-LaunchEnvironmentValue $LaunchContext "MAIN_COMPUTER_AUTH_BOOTSTRAP_PORT" "8875") + "/api/auth/bootstrap/session" } else { "https://mc.test:8875/api/auth/bootstrap/session" })
       },
       [ordered]@{
         name = "nanojev-manager"
@@ -3343,12 +3348,16 @@ function Start-MainComputer([string]$RootPath, [string]$StartedByName, [bool]$No
   $authContext = Resolve-MainComputerLaunchContext $RootPath
   $authPython = [string]$authContext.python
   $hardened = Test-MainComputerHardenedContext $authContext
-  $secondary = Test-MainComputerSecondaryContext $authContext
+  $secondary = Test-MainComputerNonPrimaryInfrastructureContext $authContext
+  $sharedAuth = Test-MainComputerSecondaryContext $authContext
   if ($hardened) { Set-MainComputerLaunchEnvironment $authContext }
   if ($secondary) {
-    # Secondary lanes never own shared auth, SLH, Dev Hub or NanoJev lifecycle.
+    # Dedicated gateways do not imply ownership of global SLH/Dev Hub/NanoJev.
     $NoDevHubRequested = $true
     $NoSLHHubRequested = $true
+    $NanoJevManagedRequested = $false
+  }
+  if ($sharedAuth) {
     & $authPython -m main_computer.auth_bootstrap_service --root $RootPath status --wait-seconds 120
     if ($LASTEXITCODE -ne 0) { throw "Start the selected primary MC installation first." }
   } elseif ($hardened -or $env:MAIN_COMPUTER_AUTH_BOOTSTRAP_ENABLED -ne "0") {
@@ -3611,7 +3620,7 @@ function Start-MainComputer([string]$RootPath, [string]$StartedByName, [bool]$No
   Write-Host ("Blockchain:       " + (Join-Path $RootPath "runtime\blockchain_service\state.json"))
   Write-Host ("NanoJev API:      " + (Get-MainComputerNanoJevUrl $launchContext))
   if ($hardened) {
-    Write-Host ("Authentication:   https://" + $env:MAIN_COMPUTER_INSTALLATION_MODE + ".main-computer.localhost:8875/auth/login (shared authority)")
+    Write-Host ("Authentication:   https://" + $env:MAIN_COMPUTER_INSTALLATION_MODE + ".main-computer.localhost:" + $env:MAIN_COMPUTER_AUTH_BOOTSTRAP_PORT + "/auth/login (gateway domain)")
   } else { Write-Host "Authentication:   https://mc.test:8875/auth/login (managed by supervisor)" }
   Write-Host ("Auth PID:         " + (Join-Path $RootPath ".main_computer_auth_bootstrap.pid"))
   Write-Host ("stdout:           " + $stdout)
@@ -4895,7 +4904,8 @@ function Stop-MainComputer([string]$RootPath, [bool]$SkipDocker = $false, [bool]
 
   $sessionPath = Get-StartSessionPath $RootPath
   $session = Read-JsonFile $sessionPath
-  $secondary = Test-MainComputerSecondaryContext $launchContext
+  $secondary = Test-MainComputerNonPrimaryInfrastructureContext $launchContext
+  $sharedAuth = Test-MainComputerSecondaryContext $launchContext
   $nanoJevManagerStop = $(if ($secondary) { [ordered]@{ ok = $true; state = "shared-primary" } } else { Stop-MainComputerNanoJevManagerGracefully $session })
   if ($null -ne $nanoJevManagerStop -and -not [bool](Get-ObjectPropertyValue $nanoJevManagerStop "ok" $false)) {
     $nanoJevError = ("Main Computer NanoJev manager could not stop cleanly: {0}" -f
@@ -4954,10 +4964,13 @@ function Stop-MainComputer([string]$RootPath, [bool]$SkipDocker = $false, [bool]
   }
   if ($secondary) {
     foreach ($key in @($candidates.Keys)) {
-      if ([string]$candidates[$key].role -in @("auth", "slh", "slh-supervised-orphan", "slh-boot-child", "slh-local-orphan", "nanojev-manager", "dev-hub")) { $candidates.Remove($key) }
+      if ([string]$candidates[$key].role -in @("slh", "slh-supervised-orphan", "slh-boot-child", "slh-local-orphan", "nanojev-manager", "dev-hub")) { $candidates.Remove($key) }
     }
   }
 
+  if ($sharedAuth) {
+    foreach ($key in @($candidates.Keys)) { if ([string]$candidates[$key].role -eq "auth") { $candidates.Remove($key) } }
+  }
   $processResults = @()
   # Stop both potential SLH launchers *before* their processes.  In particular,
   # a live supervisor can otherwise respawn a child between kill and port check.
@@ -5099,6 +5112,16 @@ function Stop-MainComputer([string]$RootPath, [bool]$SkipDocker = $false, [bool]
 }
 
 $resolvedRoot = Resolve-MainComputerRoot $Root
+
+if ($Action -in @("start", "dev-hub-start", "restart-cli") -and
+    (Test-Path -LiteralPath (Join-Path $resolvedRoot 'runtime/install-lifecycle/migration-pending.json'))) {
+  throw "INSTALL_MIGRATION_RECOVERY_REQUIRED: incomplete migration; see runtime/install-lifecycle/migration-receipt.json before starting."
+}
+
+if ($Action -in @("start", "dev-hub-start", "restart-cli") -and
+    (Test-Path -LiteralPath (Join-Path $resolvedRoot 'runtime/install-lifecycle/upgrade-pending.json'))) {
+  throw "INSTALL_UPGRADE_RECOVERY_REQUIRED: incomplete upgrade; see the upgrade journal before starting."
+}
 
 if ($RestartTerminalServer) {
   if ($Action -notin @("start", "restart-cli")) { throw "Terminal restart requires start or restart-cli" }

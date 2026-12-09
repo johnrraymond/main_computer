@@ -102,3 +102,17 @@ def test_unrelated_wait_does_not_interfere(tmp_path):
     sync.write_text(SYNC+'\nfunc unrelated() {\n\t<-ctx.Done()\n}\n')
     t.patch_atomic_personal_receive(tmp_path,ROOT)
     assert sync.read_text().count('o.mcAtomicPersonalReceive(ctx, accountID)')==1
+
+
+def test_rfc_worker_hook_preserves_atomic_and_native_sync(tmp_path):
+    mail,_=fixture(tmp_path)
+    t.patch_atomic_personal_receive(tmp_path,ROOT)
+    text=(mail/'sync.go').read_text()
+    assert text.count('o.mcRFCPersonalReceive(ctx, accountID)')==1
+    assert 'o.mcRFCPersonalReceive(ctx, accountID)\n\to.mcAtomicPersonalReceive(ctx, accountID)\n\t<-ctx.Done()' in text
+    worker=(mail/'mc_atomic_personal_receive.go').read_text()
+    rfc=worker.split('func (o *SyncOrchestrator) mcRFCPersonalReceive',1)[1].split('func (o *SyncOrchestrator) mcAtomicPersonalHydrate',1)[0]
+    assert 'o.syncAccount' not in rfc and 'startIDLEWatchers' not in rfc
+    assert 'mcPersonalHydrate(run, accountID, cursor, "imap rfc")' in rfc
+    assert 'o.db.IsEmailSyncEnabled' in rfc and 'ctx.Done()' in rfc
+    assert 'cfg.Provider == providers.ProviderIMAP && cfg.AuthMethod == "plain"' in worker
