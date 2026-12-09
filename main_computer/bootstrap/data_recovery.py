@@ -16,6 +16,7 @@ import shutil
 import sqlite3
 from uuid import uuid4
 
+from .installed_verification import verify_installed
 from .install_root import install_archive_root, managed_installs_root, is_managed_install_root
 from .upgrade import (atomic_json, check_ancestry, read_json, sha, plain,
                       old_inventory, installer_pid_alive, _replacement_activity, PENDING,
@@ -23,7 +24,8 @@ from .upgrade import (atomic_json, check_ancestry, read_json, sha, plain,
 from main_computer.gateway_domains import installed_mode, same_path
 from main_computer import navigation_receipt_migrations as navigation
 
-SCHEMA = 'mc.install-data-backup.v1'
+LEGACY_SCHEMA = 'mc.install-data-backup.v1'
+SCHEMA = 'mc.install-data-backup.v2'
 JOURNAL = 'mc.install-data-recovery.v1'
 
 
@@ -51,6 +53,9 @@ OWNERS = (
     Owner('local-settings-and-repo-links', '.main-computer', 'witness-only'),
 )
 BY_NAME = {o.name: o for o in OWNERS}
+# Witness-only owners were never restored. Do not copy them into new backups.
+BACKUP_OWNERS = tuple(o for o in OWNERS if o.policy != 'witness-only')
+BACKUP_NAMES = {o.name for o in BACKUP_OWNERS}
 EXCLUSIONS = [
     'Shared Windows user-profile Identity, Worker, SLHApp and wallet/enrollment stores',
     'Gateway TLS, authentication authority and machine-bound credentials',
@@ -58,6 +63,7 @@ EXCLUSIONS = [
     'Docker volumes, Gitea repositories, external document libraries and websites',
     'Remote SLH/SEH, blockchain and other financial authorities',
     'Unregistered local paths; installed software, caches, logs and generated process state',
+    'Local identity, revision service, legacy revision trees, repository links, requester spend and installation state (retained in place, not copied into new backups)',
 ]
 
 
@@ -219,7 +225,7 @@ def snapshot(source, dest, expected):
         raise RuntimeError(f'RECOVERY_COPY_MISMATCH: {source}')
 
 
-def read_owners(root):
+def read_owners(root, owners=OWNERS):
     # Refuse a configured nondefault workbook location rather than certify an
     # empty default directory as the user's backup. External library ownership
     # is deliberately a separate capability.
@@ -229,7 +235,7 @@ def read_owners(root):
         p = p if p.is_absolute() else root / p
         if not same_path(p, root / BY_NAME['workbooks'].path):
             raise RuntimeError(f'RECOVERY_EXTERNAL_WORKBOOK_LIBRARY_UNSUPPORTED: {p}')
-    return {o.name: inventory(root / o.path, validate_db=True) for o in OWNERS}
+    return {o.name: inventory(root / o.path, validate_db=True) for o in owners}
 
 
 def verify_backup(backup):
@@ -242,15 +248,16 @@ def verify_backup(backup):
     if set(p.name for p in backup.iterdir()) != {'data','manifest.json'}:
         raise RuntimeError('RECOVERY_UNKNOWN_BACKUP_CONTENT')
     report = read_json(path)
-    if (report.get('schema') != SCHEMA or report.get('status') != 'PASS' or
+    expected_names = {LEGACY_SCHEMA: set(BY_NAME), SCHEMA: BACKUP_NAMES}.get(report.get('schema'))
+    if (expected_names is None or report.get('status') != 'PASS' or
             report.get('financial_replay') is not False or
             not re.fullmatch('[0-9a-f]{32}', str(report.get('id'))) or
             backup.name != 'backup-' + report['id'] or
-            set(report.get('owners', {})) != set(BY_NAME)):
+            set(report.get('owners', {})) != expected_names):
         raise RuntimeError('RECOVERY_INVALID_OR_INCOMPLETE_BACKUP')
     payload = backup / 'data'
     check_ancestry(payload)
-    if not payload.is_dir() or {p.name for p in payload.iterdir()} - set(BY_NAME):
+    if not payload.is_dir() or {p.name for p in payload.iterdir()} - expected_names:
         raise RuntimeError('RECOVERY_UNKNOWN_BACKUP_PAYLOAD')
     for name, expected in report['owners'].items():
         if inventory(payload / name, validate_db=True) != expected:
@@ -350,9 +357,10 @@ class WindowsLifecycle:
         for rel in ('start_v2.bat', 'scripts/windows/verify-main-computer-installation.ps1'):
             check_ancestry(self.root / rel)
         run_command(['cmd.exe','/d','/c','start_v2.bat'], cwd=self.root, timeout_seconds=None)
-        run_command(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
-                     str(self.root / 'scripts/windows/verify-main-computer-installation.ps1')],
-                    cwd=self.root, timeout_seconds=None)
+        # Preserve the existing streamed, filtered recovery diagnostic log.
+        def native(command, *, cwd):
+            return run_command(command, cwd=cwd, timeout_seconds=None, check=False).exit_code
+        verify_installed(self.root, self.mode, runner=native)
 
 
 class Operation:
@@ -448,6 +456,7 @@ def backup_create(root, destination, lifecycle):
             restricted.append(Path(record[key]).resolve())
     if any(dest == p or p in dest.parents or dest in p.parents for p in restricted):
         raise RuntimeError('RECOVERY_BACKUP_DESTINATION_OVERLAPS_STATE')
+    require_no_package_collision(root, BACKUP_NAMES)
     dest.mkdir(parents=True, exist_ok=True)
     op = Operation(root, 'backup', lifecycle)
     op.begin()
@@ -456,7 +465,7 @@ def backup_create(root, destination, lifecycle):
     try:
         op.save('PREPARING', backup=str(final), partial=str(partial))
         op.stop()
-        before = read_owners(root)
+        before = read_owners(root, BACKUP_OWNERS)
         receipt_rows(root / BY_NAME['navigation-receipts'].path, current=False)
         private_dir(partial)
         payload = private_dir(partial / 'data')
@@ -467,10 +476,10 @@ def backup_create(root, destination, lifecycle):
             snapshot(root / BY_NAME[name].path, payload / name, expected)
             print(f'MC BACKUP {name} PASS files={len(expected["files"])}', flush=True)
         lifecycle.stopped()
-        if read_owners(root) != before:
+        if read_owners(root, BACKUP_OWNERS) != before:
             raise RuntimeError('RECOVERY_SOURCE_CHANGED_DURING_BACKUP')
         record = {'schema': SCHEMA, 'status': 'PASS', 'id': op.id, 'identity': identity(root),
-                  'created_at': now(), 'owners': before, 'policies': {o.name:o.policy for o in OWNERS},
+                  'created_at': now(), 'owners': before, 'policies': {o.name:o.policy for o in BACKUP_OWNERS},
                   'exclusions': EXCLUSIONS, 'bytes': required, 'financial_replay': False}
         atomic_json(partial / 'manifest.json', record)
         partial.rename(final)
@@ -495,7 +504,21 @@ def restore_plan(root, backup, *, portable=False):
             not same_path(record['identity'].get('root',''), root)):
         raise RuntimeError('RECOVERY_BACKUP_IDENTITY_MISMATCH: use --portable for portable documents only')
     selected = [o.name for o in OWNERS if o.policy in (('portable',) if portable else ('portable','same-install','receipts'))]
-    # A package-inventoried path is never replaced by a user backup.
+    require_no_package_collision(root, selected)
+    if portable:
+        for name in selected:
+            existing = inventory(root / BY_NAME[name].path)
+            if existing['files'] and existing != record['owners'][name]:
+                raise RuntimeError('RECOVERY_PORTABLE_TARGET_NOT_CLEAN')
+    return {'identity':target, 'backup':str(backup), 'portable':portable, 'selected':selected,
+            'backup_bytes_selected':sum(v['bytes'] for n in selected for v in record['owners'][n]['files'].values()),
+            'will_replace':[{'owner':n,'path':BY_NAME[n].path,'backup_kind':record['owners'][n]['kind'],
+                             'backup_files':len(record['owners'][n]['files'])} for n in selected],
+            'retained_authorities':[o.name for o in OWNERS if o.name not in selected], 'exclusions':EXCLUSIONS}
+
+
+def require_no_package_collision(root, selected):
+    # Never copy installed package files as user data or replace them from backup.
     package = old_inventory(root)
     if package is None:
         raise RuntimeError('RECOVERY_INSTALLED_PACKAGE_INVENTORY_REQUIRED')
@@ -504,11 +527,13 @@ def restore_plan(root, backup, *, portable=False):
         for p in package:
             if p.casefold() == rel or p.casefold().startswith(rel + '/'):
                 raise RuntimeError(f'RECOVERY_PACKAGE_PATH_COLLISION: {p}')
-    return {'identity':target, 'backup':str(backup), 'portable':portable, 'selected':selected,
-            'backup_bytes_selected':sum(v['bytes'] for n in selected for v in record['owners'][n]['files'].values()),
-            'will_replace':[{'owner':n,'path':BY_NAME[n].path,'backup_kind':record['owners'][n]['kind'],
-                             'backup_files':len(record['owners'][n]['files'])} for n in selected],
-            'retained_authorities':[o.name for o in OWNERS if o.name not in selected], 'exclusions':EXCLUSIONS}
+
+
+class CommittedRestoreError(RuntimeError):
+    """Data publication succeeded; startup verification did not."""
+    def __init__(self, result, cause):
+        super().__init__(str(cause))
+        self.committed_result = result
 
 
 def restore_apply(root, backup, lifecycle, *, portable=False, after_swap=None):
@@ -571,8 +596,19 @@ def restore_apply(root, backup, lifecycle, *, portable=False, after_swap=None):
         raise
     # Commit is irrevocable once startup is allowed. If the verifier fails
     # keep both trees and report failure; do not rewind newly written data.
-    op.finish('RESTORE_COMMITTED', restart=True)
-    return {**plan, 'journal':str(op.journal), 'prior':str(prior), 'migrations':migration}
+    result = {**plan, 'journal':str(op.journal), 'prior':str(prior), 'migrations':migration,
+              'writes':True, 'data_committed':True}
+    try:
+        op.finish('RESTORE_COMMITTED', restart=True)
+    except Exception as exc:
+        # A commit marker alone is insufficient: only classify a failure after
+        # the journal has recorded failed startup and released the shared lock.
+        if (op.record.get('status') == 'RESTORE_COMMITTED' and
+                op.record.get('startup_verified') is False and
+                not op.lock.exists() and not op.marker.exists()):
+            raise CommittedRestoreError({**result, 'startup_verified':False}, exc) from exc
+        raise
+    return {**result, 'startup_verified':True}
 
 
 def recover_interrupted(root, lifecycle, *, apply=False, pid_alive=installer_pid_alive):

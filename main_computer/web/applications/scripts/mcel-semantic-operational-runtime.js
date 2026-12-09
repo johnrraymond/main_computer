@@ -3004,6 +3004,7 @@
         // not narrow navigation widgets. This presentation hint is derived
         // from IR purpose/tasks/fields, never from an application or region ID.
         if(n.rowLayout){
+          if(options.collectionPresentation?.[n.sourceName]?.fieldLabels===false)list.setAttribute("data-mcel-field-labels","none");
           list.setAttribute("data-mcel-structured-list","");
           list.setAttribute("data-mcel-row-layout","identity-description-metadata");
           list.setAttribute("role","listbox");
@@ -3921,12 +3922,14 @@
       return String(value);
     }
     function updateTypedRecord(n,host) {
-      const value=read(ref(n.value.state));
+      const stateId=ref(n.value.state);
+      const presentation=options.recordPresentation?.[n.sourceName||n.id.split('.').at(-1)]||options.recordPresentation?.[stateId];
+      const value=read(stateId);
       const hadRecord=host.hasAttribute('data-mcel-structured-record');
       const expanded=new Set([...host.querySelectorAll('[data-mcel-measurement-detail]')]
         .filter(node=>node.open).map(node=>node.getAttribute('data-mcel-measurement-detail')));
       host.replaceChildren();
-      if(value===undefined){host.append(elt('p',{'role':'status'},options.recordPresentation?.[n.sourceName||n.id.split('.').at(-1)]?.empty||'No measurements loaded.'));return;}
+      if(value===undefined){host.append(elt('p',{'role':'status'},presentation?.empty||'No measurements loaded.'));return;}
       if(!value || typeof value!=='object' || Array.isArray(value)){
         host.textContent=plainValue(value);return;
       }
@@ -3937,7 +3940,6 @@
       // Associated availability flags distinguish a real zero from missing data.
       const metrics=elt('div',{'data-mcel-metric-board':''});
       const rendered=new Set();
-      const presentation=options.recordPresentation?.[n.sourceName||n.id.split(".").at(-1)];
       for(const name of presentation?.metrics||[]){
         if(!Object.prototype.hasOwnProperty.call(value,name))continue;
         const field=value[name];
@@ -3967,9 +3969,14 @@
       }
       if(metrics.childElementCount)host.append(metrics);
       const dl=elt('dl',{'data-mcel-measurements':''});
-      const detailsList=[];
+      const detailsList=[], exactFields=[];
       for(const [name,field] of Object.entries(value)) {
         if(name==='summary' || rendered.has(name))continue;
+        if(presentation?.omitEmpty && (field==='' || field===null || field===undefined))continue;
+        const caption=presentation?.labels?.[name]||fmt(name);
+        if(presentation?.detailFields?.includes(name)){
+          exactFields.push([caption,plainValue(field)]);continue;
+        }
         // These flags determine whether a metric is available and are reflected
         // in its visible value; redundant true/false fields are not telemetry.
         if(name.endsWith('Available') && typeof field==='boolean' &&
@@ -3978,7 +3985,7 @@
         if(Array.isArray(field) || (name.endsWith('Raw') && typeof field==='string') || (typeof field==='string' && field.length>220) ||
           (field && typeof field==='object')){
           const details=elt('details',{'data-mcel-measurement-detail':name});
-          const label=Array.isArray(field)?`${fmt(name)} (${field.length})`:fmt(name);
+          const label=Array.isArray(field)?`${caption} (${field.length})`:caption;
           const detailBody=elt('div',{'data-mcel-measurement-body':''});
           details.append(elt('summary',{},label),detailBody);
           const paintDetails=()=>{
@@ -4010,8 +4017,10 @@
           }
           detailsList.push(details);
         }else {
-          const caption=presentation?.labels?.[name]||fmt(name), valueText=plainValue(field);
-          const dd=elt('dd',{},valueText);
+          const valueText=plainValue(field);
+          const compact=presentation?.abbreviateIds?.includes(name) && /^[0-9a-f]{24,64}$/i.test(valueText);
+          const dd=elt('dd',compact?{title:valueText}:{},compact?valueText.slice(0,12)+'…':valueText);
+          if(compact)exactFields.push([caption,valueText]);
           if(presentation?.copy?.includes(name) && valueText){
             const copy=elt('button',{type:'button','data-mcel-copy-field':name,'aria-label':'Copy '+caption},'Copy');
             copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(valueText);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}});
@@ -4019,6 +4028,13 @@
           }
           dl.append(elt('dt',{},caption),dd);
         }
+      }
+      if(exactFields.length){
+        const detail=elt('details',{'data-mcel-measurement-detail':'exact-fields'});
+        const body=elt('dl',{'data-mcel-measurements':''});
+        for(const [label,text] of exactFields)body.append(elt('dt',{},label),elt('dd',{},text));
+        detail.append(elt('summary',{},'Exact identifiers and details'),body);
+        detail.open=expanded.has('exact-fields');detailsList.push(detail);
       }
       if(dl.childElementCount)host.append(dl);
       host.append(...detailsList);
@@ -4543,7 +4559,15 @@
           node?.nodeKind==="control" && intent?.operationKind==="capability" &&
           intent.risk==="external-read" && !intent.viewTransition &&
           !(intent.input||[]).length && !(intent.requestArguments||[]).length;
-        if(plainReadAction) {
+        // An explicitly opted-in workspace can flow adjacent capability buttons
+        // together, including context-bound reads and confirmed actions. This
+        // is presentation only: each control retains its original intent,
+        // visibility, guards and confirmation. Do not cross a form, projection,
+        // navigation transition or a semantic-template group.
+        const workspaceAction=!grouped && r.purpose==="workspace" &&
+          options.actionFlowRegions?.includes(r.id) && node?.nodeKind==="control" &&
+          intent?.operationKind==="capability" && !intent.viewTransition && !(intent.input||[]).length;
+        if(plainReadAction || workspaceAction) {
           if(!actionFlow) {
             actionFlow=elt("div",{"data-mcel-action-flow":"",role:"group","aria-label":"Available actions"});
             el.append(actionFlow);

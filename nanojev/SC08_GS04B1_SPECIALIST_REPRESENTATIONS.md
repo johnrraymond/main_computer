@@ -1,0 +1,38 @@
+# GS04B1 — Strengths-aligned specialist intelligence
+
+## Research requirement
+
+Focused intelligence supplies numerical knowledge to the decision-level intelligence, not orders to institutions. Develop competence independently before increasing hierarchy depth or training new heads. Reuse the game laws and all legal actions. No affixes, generated answer parsing, hidden-state inputs, strategy scripting, or production admission.
+
+## Why GS04B did not work
+
+The military and economic advisors used the same frozen Wide head with complicated domain-score formula questions. Their one-dimensional rank calibrations had positive coefficients (approximately 0.103 and 0.074), so they did not alter candidate ordering. This did not exploit the earlier GS03 discoveries about context-matched numerical questions and complementary readouts. The economic probe did improve domain regret from 2.275 to 1.2125, whereas military regret worsened from 0.65 to 2.15. All three advisor-informed arms and the shuffled control had identical overall regret 2.76907, versus AB 1.51763 and learned AB 1.46138. In one military position the new advice broke a tie in favor of the wrong recruitment location. The privileged component control was optimal on four of four exam positions. It used exact conditional outcome components closely related to the utility target; this is evidence of useful domain information, not proof of a universally optimal integrator.
+
+## Experimental design
+
+Reuse all eight sealed GS04B cases, their unchanged AB and formula-Wide predictions, and the exact same terminal conditional replay targets. Fit seeds 62027003/4; exam seeds 62027005/6. The examination seeds are already known from GS04B, so this is a retrospective representation screen, not new independent validation. Verify prior plan, source, capture and report parity. Do not alter old receipts. Forecast before reading replay target arrays. Generate two hypothetical trajectories from the existing LabPlanning observation-only prior (variants 0 and 1); restrict the prior to the publicly known number of systems, polities and actors, reconstruct the public schedule prefix, reseal the hypothetical ledger, and apply each legal candidate followed by existing institutional/mobilization policies over four ticks. Checkpoint at ticks one and four. Reject an incomplete hypothetical legal set rather than excluding candidates. The actual hidden state is not used for the hypothetical trajectory construction; legal action availability and public topology/schedule are allowed. Hypothetical foreign values are assumptions, not actual outcomes. Both domains are measured using the retained LabPlanning components (military index 1, economic index 3).
+
+For each candidate and domain, provide the same two-by-two hypothetical score table and reference candidate to four questions:
+
+1. Matched scalar: average tick-four domain score.
+2. Pairwise: whether that average is greater than the reference, including ties.
+3. Component probability: fraction of the two terminal hypotheses favoring the candidate, counting ties as one half.
+4. Trajectory: fraction of all four hypothesis/checkpoint comparisons favoring the candidate, counting ties as one half.
+
+The probability-like outputs are fractions over assumptions, not estimates of calibrated future event probabilities. These numerical objectives are related but not identical. Exact arithmetic on these same hypothetical tables is included as a non-neural control for each formulation. This distinguishes a poor numerical extraction from a poor forecast. The old formula arm had different inputs (the observation rather than hypothetical score tables), so a comparison with it cannot isolate the effect of question wording alone.
+
+Evaluate all four formulations with the frozen native Wide readout, and their equal-rank blend. Where the original GS04 AB mode/index layout is explicitly recognized, transfer the existing frozen LoRA combined ridge readout (pairwise, component probability, trajectory) using the archived anchor and same mode layout, and compare a scalar Wide/LoRA blend. The adapter is optional only in the sense that unrecognized schema excludes those arms from the entire matched comparison; it is never replaced by a fabricated LoRA result. Report the mode counts and adapter status. Native compatibility is an outstanding verification step. No new gradients or head training.
+
+Select the specialist representation by fit-only normalized domain regret; no strategic utility labels enter specialist selection. Use leave-one-fit-seed-out selections for fitting the decision layer. The assessment includes unchanged AB, fixed additive one-advisor and two-advisor rank contributions, nonnegative ridge residual contributions, shuffled controls, exact forecast and privileged true-component controls. AB's coefficient is fixed at one; do not refit or invert its original ranking. Nonnegative residual weights may be zero. This does not guarantee safety of the residual policy; advice can still change a correct selection. Record all examined arms, decisions and domain metrics, then split utility regret by role and seed. No risk admission from noninformative positions. Exact arithmetic controls could outperform neural probes; if so, that is useful evidence about where the remaining limitation lies, not a reason to hide the control.
+
+## Budget and execution
+
+56 legal candidates in the completed GS04B run, two domains, four questions: at most 448 new prompt strings before deduplication. Hard 400 new backbone evaluations per invocation (configurable downward). No partial decision/candidate set. Commit per-position score receipts bound to the sealed plan, stop before an unaffordable whole position, and rerun the identical command to finish. No replay label arrays read before every score is committed. Crash within an uncommitted position may repeat its evaluations. Native call reuse across formulations is by exact prompt identity. Source inputs are read-only and locked; use a distinct output root. CPU prepare is available. Results: prepare-report.json, plan.json, probe-plans.json, capture/*.json, summary-report.json, failure.json if blocked. A BUDGET_PAUSE is normal, not a failure.
+
+## Admission and next research
+
+This is a bounded transfer screen, not a specialist admission or live-game policy change. First look for domain competence beyond AB and formula-Wide, then actual incremental decision improvement beyond unchanged AB and shuffled advice. Confirm on new seeds and diverse risk positions before deployment. If arithmetic on forecasts is good but neural extraction is poor, consider dedicated readout training on strength-aligned questions. If the forecasts themselves do not rank real outcomes well, improve the information/forecast representation before training the head. Do not use a fixed synthetic benchmark to claim general strategic optimality.
+
+## Local verification
+
+15 tests passed (6 new tests and 9 GS04B regression tests). New tests cover four complete prompt modes and exact forecast controls, recognized versus unrecognized LoRA mode layouts, budget/deduplication with substitute scores, seed-separated representation selection and nonnegative residuals, examination-label isolation, and actual retained laboratory transitions on a small public topology including foreign hidden-stock/fleet invariance. The available local source includes GS04B and the retained laboratory but not the full current GS04 dependency checkout or the user's native model. Actual archived cases, original AB adapter compatibility and GPU capture must be verified by the user run.

@@ -5,9 +5,21 @@ The declarative application source is `application.js`. The canonical `/applicat
 ```mcel-app
 id: wallet
 title: Wallet
-status: canonical-cutover
-current_runtime_status: structural-only
+status: specified
+current_runtime_status: scope-limited-semantic-runtime
+target_runtime_status: fullApplicationSemanticReady
+dominant_object: WalletPortfolio
 primary_user_goal: Monitor and transfer native funds and Hub Compute Credits for user and ORG-SLH wallets across Mainnet, Testnet, Test, and Dev.
+current_sources:
+  - mcel_apps/wallet/application.js
+  - main_computer/mcel_wallet_application.py
+  - main_computer/web/applications/scripts/mcel-semantic-wallet-ports.js
+  - main_computer/mcel_wallet_backend.py
+verification:
+  - tests/test_mcel_wallet_enrollment.py
+  - tests/test_mcel_wallet_history_navigation.py
+  - tests/test_mcel_wallet_portfolio.py
+  - tests/test_mcel_wallet_backend.py
 ```
 
 ```mcel-use-case

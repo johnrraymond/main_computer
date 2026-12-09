@@ -175,7 +175,7 @@ def test_exact_integer_storage_and_scalar_boundary(native_store):
     assert c('probe',c('jsonloads',c('text',text)))=='OK:I'+text+';'
     encoded=c('jsondumps',','.join([v,c('integer','0'),c('false'),c('false')]))
     assert c('scalar_text',encoded)==text
-    with pytest.raises(AssertionError):c('integer','1'*129)
+    with pytest.raises(AssertionError):c('integer','1'*257)
 
 
 def test_queue_wait_releases_object_store_guard(native_store):
@@ -1016,7 +1016,7 @@ def test_seh_continuation_safepoints_emitted():
         # belongs to the rendezvous wait, not an unrooted continuation.
         assert code.count('Chan.try_recv(')==1
         assert code.count('"gc_enable"')==1
-        assert code.count('"gc_park"')==3
+        assert code.count('"gc_park"')==4  # three I/O sites plus computational checkpoint
         assert 'SOAsync.poll_decide(pending: Bool,cmd: String,+payload: String' in code
         assert 'SOWs.poll_decide(pending: Bool,cmd: String,+payload: String' in code
         assert 'SOQueue.decide(pending: Bool,+q: String,+deadline: String' in code

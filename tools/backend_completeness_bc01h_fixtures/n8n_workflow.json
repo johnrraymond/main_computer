@@ -1,0 +1,78 @@
+{
+  "id": "bc01hfixture",
+  "name": "BC01H deterministic webhook",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "bc01hfixture",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "bc01hfixture",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "3",
+      "name": "Source",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        100,
+        0
+      ],
+      "parameters": {
+        "url": "http://source:8000/fixture",
+        "options": {}
+      }
+    },
+    {
+      "id": "2",
+      "name": "Transform",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const b=$('Webhook').first().json.body; const src=$input.first().json; if(b.nonce!==src.nonce || typeof b.n!== 'number') throw new Error('invalid'); return [{json:{nonce:src.nonce,value:b.n*src.factor}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Source": {
+      "main": [
+        [
+          {
+            "node": "Transform",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

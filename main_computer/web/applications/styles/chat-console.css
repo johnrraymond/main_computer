@@ -108,14 +108,19 @@
       font: 800 12px Consolas, "Lucida Console", monospace;
     }
     .chat-thread-list {
-      display: grid;
-      align-content: start;
+      /* The list is a scrollable sequence, not equal-height grid tracks.
+       * Preserve each row's intrinsic text height in constrained hosts. */
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      min-height: 0;
       gap: 7px;
       max-height: 560px;
       overflow: auto;
       padding-right: 2px;
     }
     .chat-thread-row {
+      flex: 0 0 auto;
       width: 100%;
       display: grid;
       gap: 4px;

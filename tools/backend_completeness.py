@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,14 +22,106 @@ class Blocked(Exception): pass
 class Failed(Exception): pass
 
 
-def docker(args, *, timeout=30, stdin=None):
+# Do not persist exception messages, paths, environment values, or raw output.
+_PROBE_EXCEPTION_TYPES = frozenset({
+    'AssertionError', 'AttributeError', 'ImportError', 'ModuleNotFoundError',
+    'TypeError', 'ValueError', 'KeyError', 'IndexError', 'NameError',
+    'RuntimeError', 'TimeoutError', 'ConnectionError', 'ConnectionRefusedError',
+    'PermissionError', 'FileNotFoundError', 'OSError', 'SystemExit',
+    'OperationalError', 'ProgrammingError', 'IntegrityError', 'DatabaseError',
+    'ValidationError', 'GraphInterrupt', 'InvalidUpdateError',
+    'GraphRecursionError', 'RayTaskError', 'RayActorError', 'ActorDiedError',
+    'GetTimeoutError', 'RaySystemError', 'WorkerCrashedError', 'OutOfMemoryError',
+    'ActorUnavailableError', 'ObjectLostError', 'RpcError', '_InactiveRpcError',
+    'HTTPError', 'URLError', 'JSONDecodeError', 'ObjectNotFound', 'PrefectHTTPStatusError',
+    'ConnectError', 'ConnectTimeout', 'ReadTimeout', 'CalledProcessError', 'WebSocketBadStatusException',
+})
+_PROBE_SIGNALS = {
+    'THREAD_RESOURCE_LIMIT': r'pthread_create|failed to create thread|can.t start new thread|resource temporarily unavailable',
+    'MEMORY_LIMIT': r'out of memory|cannot allocate memory|memory limit exceeded',
+    'ACTOR_NAME_CONFLICT': r'actor.*(?:name.*already|already.*name|already exists)',
+    'ACTOR_UNAVAILABLE': r'actor.*(?:not found|does not exist|died|unavailable)',
+    'DEPENDENCY_IMPORT': r'no module named|cannot import name',
+    'SQLITE_OPEN_FAILURE': r'unable to open database file',
+    'SQLITE_SCHEMA_MISMATCH': r'no such (?:table|column)|has no column named',
+    'SQLITE_LOCKED': r'database is locked',
+    'SQLITE_READONLY': r'readonly database|read-only database',
+    'PERMISSION_DENIED': r'permission denied',
+    'CONNECTION_REFUSED': r'connection refused',
+    'RPC_UNAVAILABLE': r'statuscode.unavailable|failed to connect to all addresses',
+    'DEADLINE_EXCEEDED': r'deadline exceeded|timed out|timeout exceeded',
+    'RAY_SERIALIZATION': r'could not serialize|cannot pickle|failed to pickle|serialization failed',
+    'EXECUTABLE_NOT_FOUND': r'executable file not found|command not found|exec:.*no such file or directory',
+    'SHARED_LIBRARY_MISSING': r'cannot open shared object file|error while loading shared libraries',
+    'DEPENDENCY_RESOLUTION': r'resolutionimpossible|no matching distribution found|could not find a version that satisfies|unable to locate package|unmet dependencies',
+    'READ_ONLY_FILESYSTEM': r'read-only file system',
+    'NO_SPACE': r'no space left on device',
+    'DNS_FAILURE': r'temporary failure in name resolution|name or service not known',
+    'CHECKPOINT_VERSION': r'checkpoint.*(?:version|incompatible)|unexpected keyword argument',
+}
+_PROBE_ASSERTIONS = frozenset({
+    'KAFKA_RECORD_COUNT', 'KAFKA_AUTH_NOT_PROVEN', 'KAFKA_UNEXPECTED_RECORD',
+    'SYNCTHING_CONVERGENCE_TIMEOUT', 'KOPIA_WRONG_PASSWORD_ACCEPTED',
+    'GYOTO_SAMPLE_COUNT', 'GYOTO_NONFINITE_RADIUS', 'GYOTO_TIME_RANGE', 'GYOTO_RADIAL_DIRECTION',
+    'GYOTO_TIME_INVARIANT', 'GYOTO_THETA_INVARIANT', 'GYOTO_PHI_INVARIANT',
+    'GZ_POSE_MISSING', 'GZ_POSE_INVALID', 'GZ_PHYSICS_INVARIANT',
+    'SEARXNG_RESULT_MISMATCH', 'SEARXNG_UPSTREAM_NOT_CALLED', 'SEARXNG_EMPTY_RESULTS',
+    'SEARXNG_SOURCE_NOT_READY', 'SEARXNG_ENGINE_MISSING', 'SEARXNG_FAILURE_UPSTREAM_NOT_CALLED',
+    'SEARXNG_FAILURE_NOT_REPORTED', 'SEARXNG_EXTERNAL_RESULT', 'BLENDER_EXPORT_MISSING',
+    'BLENDER_OPERATOR_FAILED', 'BLENDER_GEOMETRY_MISMATCH', 'BLENDER_RENDER_MISSING', 'KEYCLOAK_TOKEN_MISSING',
+    'WM_LOGIN_TOKEN', 'WM_JOB_TIMEOUT', 'WM_WORKER_NOT_RUNNING', 'PREFECT_RUN_TIMEOUT',
+    'GARAGE_NODE_ID', 'GARAGE_KEY_OUTPUT', 'BLENDER_INVALID_ACCEPTED', 'GATEWAY_IDLE_TIMEOUT',
+    'HA_EVENT_MISSING', 'STEEL_RELEASED_SESSION_REACHABLE',
+    'RAY_REMOTE_RESULT', 'RAY_NAMED_ACTOR_RESULT', 'RAY_INDEPENDENT_ACTOR_RESULT',
+    'LG_INTERRUPT_MISSING', 'LG_PENDING_GATE_MISMATCH', 'LG_PREMATURE_EFFECT',
+    'COMP04_GRAPH_ERROR', 'COMP04_VECTOR_ERROR', 'COMP04_RDF_CARDINALITY',
+    'COMP04_GRAPH_DIVERGENCE', 'COMP04_VECTOR_ORDER', 'COMP04_VECTOR_SCORE',
+    'COMP04_DISTRACTOR', 'COMP04_IDENTITY', 'COMP04_STALE_ACCEPTED',
+    'COMP05_GATEWAY_RESPONSE', 'COMP05_UNAUTHORIZED_EVENT',
+    'COMP06_METRIC_MISMATCH', 'COMP06_MQTT_HANDSHAKE_MISSING',
+    'COMP06_PROMETHEUS_SERIES_MISSING', 'COMP06_METRIC_SERIES_MISMATCH',
+    'COMP06_MEASUREMENT_NOT_RECEIVED', 'COMP06_COUNT_MISMATCH',
+    'COMP06_DUPLICATE_MISMATCH', 'COMP06_SUM_MISMATCH', 'COMP06_LAST_MISMATCH', 'COMP07_BYTES_MISMATCH', 'COMP07_SOURCE_NOT_DESTROYED',
+})
+
+def probe_failure_details(stdout, stderr, returncode):
+    """Classify client-side failure output using fixed codes only."""
+    output = (stdout or '') + '\n' + (stderr or '')
+    types = []
+    for line in output.splitlines():
+        match = re.match(r'^\s*(?:[A-Za-z_][A-Za-z_0-9]*\.)*([A-Za-z_][A-Za-z_0-9]*)(?:\s*\(|:|$)', line)
+        if match and match[1] in _PROBE_EXCEPTION_TYPES and match[1] not in types:
+            types.append(match[1])
+    lines = sorted({int(x) for x in re.findall(r'File "<string>", line ([0-9]{1,6})(?:,|\s|$)', output)})
+    labels = [x for x in sorted(_PROBE_ASSERTIONS) if re.search(r'(?m)^\s*AssertionError: '+re.escape(x)+r'\s*$', output)]
+    signals = [name for name,pattern in _PROBE_SIGNALS.items() if re.search(pattern,output,re.I)]
+    details = {'exit_code':returncode, 'exception_types':types, 'fixture_line_numbers':lines,
+               'assertion_codes':labels, 'signals':signals, 'output_present':bool(output.strip())}
+    # The fixture HTTP helpers use assert status in expected,(status,expected).
+    # Parse only bounded numeric statuses, never arbitrary exception content.
+    match = re.search(r'(?m)^\s*AssertionError: \(([1-5][0-9]{2}), \(((?:[1-5][0-9]{2},?)(?: [1-5][0-9]{2},?){0,9})\)\)\s*$', output)
+    if match:
+        details['http_status'] = int(match[1])
+        details['expected_http_statuses'] = [int(x) for x in re.findall(r'[1-5][0-9]{2}', match[2])]
+    return details
+
+
+def docker(args, *, timeout=30, stdin=None, include_stderr=False, failure_details=None):
     try:
-        p = subprocess.run(['docker', *args], input=stdin, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(['docker', *args], input=stdin, capture_output=True, text=True, encoding='utf-8', errors='backslashreplace', timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
+        if failure_details is not None:
+            failure_details.update({"process_error":type(e).__name__})
         raise Blocked(type(e).__name__) from None
     if p.returncode:
+        if failure_details is not None:
+            failure_details.update(probe_failure_details(p.stdout,p.stderr,p.returncode))
+        # Only accept fixed diagnostic codes from our disposable probe.
+        if args[0]=='run' and '-i' in args and 'python' in args and '-c' in args:
+            match=re.fullmatch(r'BC01_PROBE_FAIL (AUTH_REJECTED|TIMEOUT|CONNECTION_REFUSED|DNS_ERROR|TRUNCATED_PROTOCOL|ASSERTION_FAILED|PROTOCOL_ERROR|INVALID_JSON|OTHER_ERROR|HTTP_STATUS_[1-5][0-9][0-9])',p.stdout.strip())
+            if match: raise Failed('PROBE_'+match[1])
         raise Failed('docker '+args[0]+' exit '+str(p.returncode))
-    return p.stdout.strip()
+    return (p.stdout + ("\n" + p.stderr if include_stderr else "")).strip()
 
 
 def image_id(tag, pull):
@@ -49,6 +142,27 @@ def rows(value, keys):
     return value
 
 
+def safe_error(exc):
+    """Only emit allowlisted diagnostics, never remote bodies or credentials."""
+    is_seh = type(exc).__name__ == "SEHDeploymentError"
+    msg = str(exc)
+    match = re.fullmatch(r'Coolify returned HTTP ([1-5][0-9]{2}) for GET /api/v1/[A-Za-z0-9_/-]+', msg)
+    if is_seh and match:
+        return {'error_type': type(exc).__name__, 'http_status': int(match[1])}
+    # RFCError codes are fixed by the existing registered-controller client.
+    if type(exc).__name__ == 'RFCError' and re.fullmatch(r'EMAIL_RFC_COOLIFY_[A-Z0-9_]{1,100}', msg):
+        result = {'error_type': type(exc).__name__, 'reason': msg}
+        match = re.fullmatch(r'EMAIL_RFC_COOLIFY_HTTP_([1-5][0-9]{2})', msg)
+        if match: result['http_status'] = int(match[1])
+        return result
+    if is_seh:
+        if msg.startswith('Coolify request failed for GET /api/v1/'):
+            return {'error_type': type(exc).__name__, 'reason':'TRANSPORT_UNAVAILABLE'}
+        if msg == 'Coolify API redirect refused; token will not be forwarded':
+            return {'error_type': type(exc).__name__, 'reason':'REDIRECT_REFUSED'}
+    return {'error_type': type(exc).__name__}
+
+
 def inventory(client, label):
     """Never retain raw API payloads; import all visible resources, not just familiar names."""
     result = {'target':label,'status':'INCOMPLETE','finalists':[],'lists':{},'scope':'resources visible to supplied token; no promotion or deployment'}
@@ -58,7 +172,7 @@ def inventory(client, label):
             result['lists'][path] = {'status':'PASS','count':len(found)}
             return found
         except Exception as e:
-            result['lists'][path]={'status':'BLOCKED','error_type':type(e).__name__}
+            result['lists'][path]={'status':'BLOCKED',**safe_error(e)}
             return []
     seen = set()
     def add(row,kind,parent=None):
@@ -66,9 +180,11 @@ def inventory(client, label):
         if not isinstance(uid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',uid):
             return False
         if uid in seen: return True
-        seen.add(uid)
         # Names are administrator-defined metadata; omit URLs, env, compose, logs and secrets.
         name=str(row.get('name') or uid)[:160]
+        token=getattr(client,'token',None)
+        if isinstance(token,str) and token and (token in name or token in uid): return False
+        seen.add(uid)
         result['finalists'].append({'uuid':uid,'name':name,'kind':kind,'parent':parent,'admission':'INCUMBENT_FINALIST','certification':'NOT_RUN'})
         return True
     unresolved=0
@@ -104,6 +220,48 @@ def coolify_inventory(label):
     return inventory(CoolifyHTTP(origin,token),label)
 
 
+NETWORKS = ('mainnet','testnet','test','dev')
+
+
+def registered_targets(root, run_id, network=None):
+    """Read Mother's verified registry, not Docker or copied credentials."""
+    from tools.mother.common.models import OperationIdentity
+    from tools.mother.common.paths import MotherPaths
+    from tools.mother.common.private_state import read_private_state
+    paths = MotherPaths(runtime_state_root=root).resolve_private_state_paths()
+    op = OperationIdentity(operation_id='bc01-'+run_id, request_id='bc01-'+run_id,
+                           network=network or 'mainnet', operation_kind='MOTHER-OP-DIAGNOSE')
+    verified = read_private_state(paths, operation=op)
+    networks = json.loads(verified.canonical_object_bytes.decode('utf-8'))['networks']
+    if not isinstance(networks,dict): raise ValueError('Invalid registry')
+    found=[]
+    for scope in (network,) if network else NETWORKS:
+        controllers=networks.get(scope,{}).get('coolify',{}).get('controllers',{})
+        if not isinstance(controllers,dict): raise ValueError('Invalid controllers')
+        for host, row in sorted(controllers.items()):
+            if not re.fullmatch(r'coolify-[A-Za-z0-9_-]{1,119}',host) or not isinstance(row,dict):
+                raise ValueError('Invalid controller')
+            if row.get('enabled',True) is True: found.append((scope,host))
+    return found
+
+
+def registered_inventory(root, network, host, run_id):
+    # Same verified credential and transport path as the working Email CM01/CM02 harness.
+    from main_computer.mcel_email_coolify import registered_controller
+    from main_computer.mcel_email_rfc import Coolify
+    url, token, _, generation, scope = registered_controller(root,network,host,run_id)
+    transport=Coolify(url,token,registered_controller=True)
+    class ReadOnly:
+        def request(self,method,path):
+            if method!='GET' or not path.startswith('/api/v1/'): raise ValueError('Read-only inventory')
+            return transport.request('GET',path[len('/api/v1'):])
+    client=ReadOnly(); client.token=token
+    result=inventory(client,scope+'/'+host)
+    result.update(network=scope,controller=host,controller_generation=generation,
+                  management_transport=transport.management_transport)
+    return result
+
+
 def smoke(candidate, pull, publish):
     checks={x:{'status':'NOT_RUN'} for x in CHECKS}
     result={'candidate':candidate,'family':'durable-event-journal','checks':checks,'status':'INCOMPLETE','promotion_authorized':False,'scope':'disposable single-node local Docker network; not Coolify or multi-node certification'}
@@ -120,8 +278,8 @@ def smoke(candidate, pull, publish):
         deadline=time.monotonic()+60
         while True:
             try: probe('ready'); return
-            except Failed:
-                if time.monotonic()>=deadline: raise Failed('Readiness deadline exceeded')
+            except Failed as exc:
+                if time.monotonic()>=deadline: raise Failed('Readiness deadline exceeded; last failure: '+str(exc)) from None
                 time.sleep(2)
     try:
         engine_id=image_id(CANDIDATES[candidate],pull); probe_id=image_id(PROBE_IMAGE,pull)
@@ -171,13 +329,22 @@ def smoke(candidate, pull, publish):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ('qualify','extended','coverage','candidates','qualification-bakein'):
+        from tools.backend_completeness_bc01c import main as bc01c_main
+        return bc01c_main(argv)
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('mode',choices=('inventory','smoke','bakein','list'))
-    p.add_argument('--target',action='append',help='Coolify target label; default local. MC_BC01_<LABEL>_URL/TOKEN for explicit targets.')
+    p.add_argument('--target',action='append',help='Explicit local or environment-configured target (legacy mode). Default: verified registered controllers.')
+    p.add_argument('--host',action='append',help='Registered coolify-* controller; default all enabled registered controllers')
+    p.add_argument('--network',choices=NETWORKS)
+    p.add_argument('--runtime-state-root',type=Path,default=ROOT/'runtime'/'state')
     p.add_argument('--candidate',choices=CANDIDATES,action='append')
     p.add_argument('--pull',action='store_true',help='Authorize downloading candidate and probe images; otherwise cached only')
     args=p.parse_args(argv)
     if any(not re.fullmatch('[A-Za-z][A-Za-z0-9-]{0,31}',x) for x in args.target or []): p.error('Invalid target label')
+    if args.target and (args.host or args.network): p.error('Choose explicit targets or registered controllers, not both')
+    if any(not re.fullmatch(r'coolify-[A-Za-z0-9_-]{1,119}',x) for x in args.host or []): p.error('Invalid registered controller name')
     catalog=json.loads(CATALOG.read_text(encoding='utf-8'))
     if args.mode=='list': print(json.dumps(catalog,indent=2)); return 0
     run_id=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+secrets.token_hex(5)
@@ -187,10 +354,26 @@ def main(argv=None):
         tmp=dest.with_suffix('.tmp'); tmp.write_text(json.dumps(report,indent=2),encoding='utf-8'); tmp.replace(dest)
     save(); print('BC01 REPORT',dest,flush=True)
     if args.mode=='inventory':
-        for label in args.target or ['local']:
-            try: entry=coolify_inventory(label)
-            except Exception as e: entry={'target':label,'status':'BLOCKED','error_type':type(e).__name__,'finalists':[]}
-            report['incumbents'].append(entry); save(); print('BC01 INVENTORY',label,entry['status'],len(entry['finalists']),flush=True)
+        targets=[]
+        if args.target:
+            targets=[(None,label) for label in args.target]
+        else:
+            try:
+                targets=registered_targets(args.runtime_state_root,run_id,args.network)
+                if args.host:
+                    missing=set(args.host)-{host for _,host in targets}
+                    if missing: report['incumbents'].append({'target':'registry','status':'BLOCKED','reason':'REQUESTED_CONTROLLER_NOT_FOUND_OR_DISABLED','finalists':[]})
+                    targets=[(scope,host) for scope,host in targets if host in args.host]
+                if not targets: report['incumbents'].append({'target':'registry','status':'BLOCKED','reason':'NO_ENABLED_REGISTERED_CONTROLLERS','finalists':[]})
+            except Exception as e:
+                report['incumbents'].append({'target':'registry','status':'BLOCKED',**safe_error(e),'finalists':[]})
+        for scope,label in targets:
+            target=f'{scope}/{label}' if scope else label
+            try:
+                entry=registered_inventory(args.runtime_state_root,scope,label,run_id) if scope else coolify_inventory(label)
+            except Exception as e:
+                entry={'target':target,'status':'BLOCKED',**safe_error(e),'finalists':[]}
+            report['incumbents'].append(entry); save(); print('BC01 INVENTORY',target,entry['status'],len(entry['finalists']),flush=True)
         outcomes=[x['status'] for x in report['incumbents']]
     else:
         # bakein repeats the same local qualification; does not claim deployed integration.

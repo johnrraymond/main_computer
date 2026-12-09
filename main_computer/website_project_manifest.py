@@ -21,6 +21,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import urlopen
 
+from main_computer import website_mutation_authority as mutations
+
 from main_computer.container_runtime import podman_command_cwd, resolve_container_runtime
 from main_computer.local_platform_compose import (
     cms_dependency_service_names_for_site,
@@ -66,6 +68,25 @@ def _container_args(*args: object) -> list[str]:
     return resolve_container_runtime(probe=False).container_args(*args)
 
 
+def _run_container_probe(args: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
+    """Read container protocol output as UTF-8, independently of the OS locale.
+
+    Binary capture avoids Windows subprocess reader-thread decode failures.
+    Missing or malformed stdout is unavailable evidence, never an empty list.
+    Stderr is diagnostic text, not machine-readable ownership evidence.
+    """
+    result = subprocess.run(args, capture_output=True, timeout=timeout, check=False)
+    try:
+        stdout = result.stdout.decode("utf-8") if isinstance(result.stdout, bytes) else result.stdout
+    except UnicodeDecodeError as exc:
+        raise OSError("Container probe returned invalid UTF-8") from exc
+    if not isinstance(stdout, str):
+        raise OSError("Container probe returned no stdout evidence")
+    raw_stderr = getattr(result, "stderr", None)
+    stderr = raw_stderr.decode("utf-8", errors="replace") if isinstance(raw_stderr, bytes) else (raw_stderr or "")
+    return subprocess.CompletedProcess(args, result.returncode, stdout, stderr)
+
+
 def _container_subprocess_cwd(repo_root: Path) -> Path:
     runtime = resolve_container_runtime(cwd=repo_root, probe=False)
     if runtime.runtime == "podman":
@@ -98,6 +119,30 @@ PROTECTED_ARCHIVE_SITE_IDS = {"hub-site"}
 
 class WebsiteProjectError(ValueError):
     """Raised when a website project request is invalid."""
+
+
+# Common process and repository-wide advisory serialization. Recovery runs
+# before any participating operation can observe a partial source commit.
+_PROJECT_LOCK = mutations.LOCK
+
+class WebsiteRevisionConflict(WebsiteProjectError):
+    pass
+
+
+def _project_serialized(fn):
+    @wraps(fn)
+    def call(repo_root, *args, **kwargs):
+        with mutations.authority(repo_root):
+            return fn(repo_root, *args, **kwargs)
+    return call
+
+
+def require_observed_website_revision(repo_root, site_id, expected):
+    if not isinstance(expected, str) or not re.fullmatch(r'[a-f0-9]{64}', expected):
+        raise WebsiteRevisionConflict('Observed website revision required; reopen before modifying.')
+    project = load_website_project(repo_root, site_id)
+    _require_website_revision(project, expected)
+    return project
 
 
 @dataclass(frozen=True)
@@ -192,6 +237,7 @@ def site_runtime_bundle_plan(repo_root: Path, site_id: object) -> dict[str, Any]
     }
 
 
+@_project_serialized
 def ensure_site_runtime_bundle(repo_root: Path, site_id: object) -> dict[str, Any]:
     plan = site_runtime_bundle_plan(repo_root, site_id)
     if not plan["source_exists"]:
@@ -431,6 +477,7 @@ def _page_runtime_source_payload(repo_root: Path, runtime_id: str) -> tuple[str,
     raise WebsiteProjectError(f"Website Builder page runtime source is missing: {source.as_posix()}")
 
 
+@_project_serialized
 def ensure_site_page_runtime_bundle(
     repo_root: Path,
     site_id: object,
@@ -447,7 +494,7 @@ def ensure_site_page_runtime_bundle(
     current_text = _read_optional_text(runtime_path)
     status = "unchanged"
     if current_text != runtime_text:
-        runtime_path.write_text(runtime_text, encoding="utf-8")
+        mutations.atomic_bytes(runtime_path, _website_text_bytes(runtime_text))
         status = "updated" if current_text else "created"
 
     sha256 = hashlib.sha256(runtime_text.encode("utf-8")).hexdigest()
@@ -471,7 +518,7 @@ def ensure_site_page_runtime_bundle(
     comparable_new = {key: value for key, value in payload.items() if key != "packaged_at"}
     if comparable_existing != comparable_new:
         metadata_path.parent.mkdir(parents=True, exist_ok=True)
-        metadata_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        write_json(metadata_path, payload)
         if status == "unchanged":
             status = "metadata_updated"
 
@@ -1889,6 +1936,7 @@ def _project_needs_blog_widget_assets(repo_root: Path, project: WebsiteProject, 
     return _html_has_blog_list_widget(html) or _project_has_managed_blog_page(repo_root, project)
 
 
+@_project_serialized
 def ensure_website_blog_widget_assets(
     repo_root: Path,
     site_id: object,
@@ -2369,6 +2417,7 @@ def generated_blog_post_page_html(project: WebsiteProject, post: dict[str, Any],
 
 
 
+@_project_serialized
 def write_deployed_blog_content_artifacts(
     repo_root: Path,
     site_id: object,
@@ -2449,6 +2498,7 @@ def _write_blog_page_manifest_metadata(
     return load_website_project(repo_root, project.id)
 
 
+@_project_serialized
 def ensure_website_blog_page(
     repo_root: Path,
     site_id: object,
@@ -2886,7 +2936,7 @@ def starter_builder_state(name: str, kind: str) -> dict[str, Any]:
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    mutations.atomic_bytes(path, _website_text_bytes(json.dumps(data, indent=2, sort_keys=True) + "\n"))
 
 
 def normalize_website_manifest(
@@ -3033,27 +3083,10 @@ def ensure_website_project_artifacts(
         runtime_path.write_text(DEFAULT_PAGE_RUNTIME_JS, encoding="utf-8")
 
 
-# Shared in-process serialization for the website project authority, including
-# legacy callers. A revision is an observation of the editable project bytes,
-# not a timestamp or a client-supplied path.
-_PROJECT_LOCK = threading.RLock()
-
-class WebsiteRevisionConflict(WebsiteProjectError):
-    pass
-
-
-def _project_serialized(fn):
-    @wraps(fn)
-    def call(*args, **kwargs):
-        with _PROJECT_LOCK:
-            return fn(*args, **kwargs)
-    return call
-
-
 def _website_revision(project):
     digest = hashlib.sha256()
     digest.update(project.id.encode('ascii'))
-    for name in ('site.json', 'index.html', 'style.css', 'script.js', 'builder.json', PAGE_RUNTIME_OUTPUT.as_posix()):
+    for name in ('site.json', 'index.html', 'style.css', 'script.js', 'builder.json', PAGE_RUNTIME_OUTPUT.as_posix(), PAGE_RUNTIME_METADATA.as_posix()):
         path = project.path / name
         if path.is_symlink() or not path.resolve().is_relative_to(project.path.resolve()):
             raise WebsiteProjectError('Website artifact escaped project: ' + name)
@@ -3062,6 +3095,9 @@ def _website_revision(project):
             digest.update(b'present' + hashlib.sha256(path.read_bytes()).digest())
         else:
             digest.update(b'absent')
+    from main_computer.website_assets import revisions
+    for name, image_hash in revisions(project.path):
+        digest.update(b"asset\0" + name.encode("utf-8") + b"\0" + image_hash)
     return digest.hexdigest()
 
 
@@ -3165,6 +3201,7 @@ def local_platform_manifest_from_registry_site(site: dict[str, Any]) -> dict[str
     return payload
 
 
+@_project_serialized
 def ensure_website_local_platform_registration(
     repo_root: Path,
     site_id: object,
@@ -3216,6 +3253,7 @@ def ensure_website_local_platform_registration(
     }
 
 
+@_project_serialized
 def sync_website_local_platform_manifest(
     repo_root: Path,
     site_id: object,
@@ -3234,6 +3272,7 @@ def sync_website_local_platform_manifest(
     return load_website_project(repo_root, site_id)
 
 
+@_project_serialized
 def ensure_website_project_local_platform(repo_root: Path, project: WebsiteProject) -> tuple[WebsiteProject, dict[str, Any]]:
     registry_result = ensure_website_local_platform_registration(
         repo_root,
@@ -3262,6 +3301,7 @@ def _archive_folder_for_site(repo_root: Path, site_id: str) -> Path:
     raise WebsiteProjectError(f"No archive folder is available for website project: {site_id}")
 
 
+@_project_serialized
 def remove_website_local_platform_registration(repo_root: Path, site_id: object) -> dict[str, Any]:
     clean_id = validate_site_id(site_id)
     registry = load_local_platform_registry(repo_root)
@@ -3358,6 +3398,7 @@ def create_local_platform_website_project(
     }
 
 
+@_project_serialized
 def ensure_default_website_projects(repo_root: Path) -> list[WebsiteProject]:
     projects: list[WebsiteProject] = []
     archived_ids = archived_website_ids(repo_root)
@@ -3377,6 +3418,7 @@ def ensure_default_website_projects(repo_root: Path) -> list[WebsiteProject]:
     return projects
 
 
+@_project_serialized
 def load_website_project(repo_root: Path, site_id: object) -> WebsiteProject:
     clean_id = validate_site_id(site_id)
     site_dir = safe_site_dir(repo_root, clean_id)
@@ -3447,6 +3489,10 @@ def _coerce_limited_text(value: object, field: str) -> str:
     return text
 
 
+def _website_text_bytes(text):
+    return text.replace('\n', os.linesep).encode('utf-8')
+
+
 @_project_serialized
 def save_website_project_files(
     repo_root: Path,
@@ -3457,9 +3503,16 @@ def save_website_project_files(
     js: object | None = None,
     builder: object | None = None,
     expected_revision: str | None = None,
+    assets: dict | None = None,
 ) -> WebsiteProject:
     project = load_website_project(repo_root, site_id)
     _require_website_revision(project, expected_revision)
+    from main_computer.website_assets import admit_imports
+    if assets is not None and expected_revision is None:
+        raise WebsiteRevisionConflict("Observed revision required for asset imports")
+    asset_changes = admit_imports(project.path, assets if assets is not None else {})
+    for name in mutations.ARTIFACTS:
+        mutations.safe_path(project.path, name)
     html_text = _coerce_limited_text(html, "index.html") if html is not None else None
     css_text = _coerce_limited_text(css, "style.css") if css is not None else None
     js_text = _coerce_limited_text(js, "script.js") if js is not None else None
@@ -3477,18 +3530,36 @@ def save_website_project_files(
         css_text = _ensure_blog_widget_styles(css_text)
         js_text = _ensure_blog_widget_script(js_text)
 
+    # Resolve every generated artifact before making any durable changes.
+    changes = dict(asset_changes)
     if html_text is not None:
-        (project.path / "index.html").write_text(ensure_page_runtime_script(html_text), encoding="utf-8")
+        changes['index.html'] = _website_text_bytes(ensure_page_runtime_script(html_text))
     if css_text is not None:
-        (project.path / "style.css").write_text(css_text, encoding="utf-8")
+        changes['style.css'] = _website_text_bytes(css_text)
     if js_text is not None:
-        (project.path / "script.js").write_text(js_text, encoding="utf-8")
-    if builder is not None:
-        (project.path / "builder.json").write_text(builder_text, encoding="utf-8")
-    elif builder_text:
-        (project.path / "builder.json").write_text(builder_text, encoding="utf-8")
-
-    ensure_site_page_runtime_bundle(repo_root, project.id, runtime_id=page_runtime_id)
+        changes['script.js'] = _website_text_bytes(js_text)
+    if builder is not None or builder_text:
+        changes['builder.json'] = _website_text_bytes(builder_text)
+    runtime_text, source_label, source_exists = _page_runtime_source_payload(repo_root, page_runtime_id)
+    runtime_path = project.path / PAGE_RUNTIME_OUTPUT
+    metadata_path = project.path / PAGE_RUNTIME_METADATA
+    if _read_optional_text(runtime_path) != runtime_text:
+        changes[PAGE_RUNTIME_OUTPUT.as_posix()] = _website_text_bytes(runtime_text)
+    metadata = {
+        'runtime_id': page_runtime_id, 'site_id': project.id,
+        'entrypoint': PAGE_RUNTIME_OUTPUT.as_posix(), 'source': source_label,
+        'source_exists': source_exists,
+        'sha256': hashlib.sha256(runtime_text.encode('utf-8')).hexdigest(),
+        'packaged_at': utc_now(),
+    }
+    try:
+        previous = json.loads(_read_optional_text(metadata_path))
+    except (ValueError, OSError):
+        previous = {}
+    if not isinstance(previous, dict):
+        previous = {}
+    if {k:v for k,v in previous.items() if k != 'packaged_at'} != {k:v for k,v in metadata.items() if k != 'packaged_at'}:
+        changes[PAGE_RUNTIME_METADATA.as_posix()] = _website_text_bytes(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
 
     manifest = dict(project.manifest)
     manifest["updated_at"] = utc_now()
@@ -3508,7 +3579,8 @@ def save_website_project_files(
         "entry": PAGE_RUNTIME_OUTPUT.as_posix(),
     }
     manifest["runtime"] = runtime_manifest
-    write_json(project.path / "site.json", manifest)
+    changes["site.json"] = _website_text_bytes(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    mutations.commit(repo_root, project.id, changes)
     return load_website_project(repo_root, site_id)
 
 
@@ -3571,6 +3643,7 @@ def _directus_connection_payload(value: object) -> dict[str, Any]:
     return value
 
 
+@_project_serialized
 def save_website_directus_connection(
     repo_root: Path,
     site_id: object,
@@ -3842,6 +3915,7 @@ def read_publish_ssh_host(repo_root: Path, password_file: object) -> str:
     host = _read_publish_ssh_secret(repo_root, password_file).get("remote_host", "")
     return validate_remote_publish_host(host) if host else ""
 
+@_project_serialized
 def save_website_publish_target(
     repo_root: Path,
     site_id: object,
@@ -4175,6 +4249,7 @@ def _remote_publish_runtime_env(repo_root: Path, target: dict[str, Any]) -> dict
     return env
 
 
+@_project_serialized
 def remote_publish_plan(repo_root: Path, site_id: object, lane: object = "remote-prod") -> dict[str, Any]:
     project = load_website_project(repo_root, site_id)
     requested_lane = normalize_publish_request_lane(lane, project.lane)
@@ -4255,6 +4330,7 @@ def remote_publish_plan(repo_root: Path, site_id: object, lane: object = "remote
         ),
     }
 
+@_project_serialized
 def publish_website_remote_deploy(
     repo_root: Path,
     site_id: object,
@@ -4263,6 +4339,7 @@ def publish_website_remote_deploy(
     dry_run: bool = False,
     verify: bool = True,
     timeout_s: float = 45.0,
+    strict_identity: bool = False,
 ) -> dict[str, Any]:
     plan = remote_publish_plan(repo_root, site_id, lane)
     site = load_website_project(repo_root, site_id).to_dict(repo_root)
@@ -4304,114 +4381,15 @@ def publish_website_remote_deploy(
             },
         }
 
-    try:
-        blog_widget_assets = ensure_website_blog_widget_assets(repo_root, site_id)
-    except WebsiteProjectError as exc:
-        blog_widget_assets = {"ok": False, "error": str(exc)}
-    if not blog_widget_assets.get("ok"):
-        return {
-            "ok": False,
-            "dry_run": False,
-            "plan": plan,
-            "site": load_website_project(repo_root, site_id).to_dict(repo_root),
-            "returncode": 1,
-            "stdout": "",
-            "stderr": "",
-            "verified": False,
-            "blog_widget_assets": blog_widget_assets,
-            "publish_command": {
-                "ok": False,
-                "skipped": True,
-                "reason": "blog_widget_assets_failed",
-            },
-            "error": str(blog_widget_assets.get("error") or "Blog widget asset repair failed."),
-        }
-
-    try:
-        blog_artifact_cleanup = cleanup_deployed_blog_content_artifacts(repo_root, site_id)
-    except WebsiteProjectError as exc:
-        blog_artifact_cleanup = {"ok": False, "error": str(exc)}
-    if not blog_artifact_cleanup.get("ok"):
-        return {
-            "ok": False,
-            "dry_run": False,
-            "plan": plan,
-            "site": load_website_project(repo_root, site_id).to_dict(repo_root),
-            "returncode": 1,
-            "stdout": "",
-            "stderr": "",
-            "verified": False,
-            "blog_widget_assets": blog_widget_assets,
-            "blog_artifact_cleanup": blog_artifact_cleanup,
-            "publish_command": {
-                "ok": False,
-                "skipped": True,
-                "reason": "blog_artifact_cleanup_failed",
-            },
-            "error": str(blog_artifact_cleanup.get("error") or blog_artifact_cleanup.get("message") or "Stale Blog artifact cleanup failed."),
-        }
-
-    try:
-        site_runtime_bundle = ensure_site_runtime_bundle(repo_root, site_id)
-    except WebsiteProjectError as exc:
-        return {
-            "ok": False,
-            "dry_run": False,
-            "plan": plan,
-            "site": load_website_project(repo_root, site_id).to_dict(repo_root),
-            "returncode": 1,
-            "stdout": "",
-            "stderr": "",
-            "verified": False,
-            "blog_widget_assets": blog_widget_assets,
-            "blog_artifact_cleanup": blog_artifact_cleanup,
-            "site_runtime_bundle": {"ok": False, "error": str(exc)},
-            "publish_command": {
-                "ok": False,
-                "skipped": True,
-                "reason": "site_runtime_bundle_failed",
-            },
-            "error": str(exc),
-        }
-
-    runtime_target = accepted_remote_publish_target(repo_root, load_website_project(repo_root, site_id))
-    command = _remote_publish_command(runtime_target, display=False)
-    completed = subprocess.run(
-        command,
-        cwd=repo_root,
-        text=True,
-        capture_output=True,
-        timeout=timeout_s,
-        check=False,
-        env=_remote_publish_runtime_env(repo_root, runtime_target),
-    )
-    ok = completed.returncode == 0
-    result: dict[str, Any] = {
-        "ok": ok,
-        "dry_run": False,
-        "plan": plan,
-        "site": load_website_project(repo_root, site_id).to_dict(repo_root),
-        "returncode": completed.returncode,
-        "stdout": completed.stdout,
-        "stderr": completed.stderr,
-        "verified": ok and not verify,
-        "blog_widget_assets": blog_widget_assets,
-        "blog_artifact_cleanup": blog_artifact_cleanup,
-        "site_runtime_bundle": site_runtime_bundle,
-        "publish_command": {
-            "ok": ok,
-            "command": plan.get("command", []),
-            "env": plan.get("env", {}),
-            "returncode": completed.returncode,
-        },
+    # WS09D2: the old direct command bypasses immutable release admission and
+    # could rewrite source or clear a remote directory. All live remote releases
+    # now execute through the canonical Web Studio plan/receipt authority.
+    return {
+        "ok": False, "dry_run": False, "plan": plan, "site": site,
+        "returncode": 1, "stdout": "", "stderr": "", "verified": False,
+        "publish_command": {"ok": False, "skipped": True},
+        "error": "Remote publication requires Web Studio managed release admission.",
     }
-    if not ok:
-        stderr = str(completed.stderr or "").strip()
-        result["error"] = stderr.splitlines()[-1] if stderr else "Publish command failed."
-    elif verify:
-        result["verified"] = False
-        result["verify_pending"] = "Publish command completed; remote route smoke verification is not implemented for this command template yet."
-    return result
 
 
 def lane_config(repo_root: Path, project: WebsiteProject, lane: object) -> dict[str, Any]:
@@ -4473,12 +4451,9 @@ def _inspect_running_container_env(container_name: str, timeout_s: float = 3.0) 
     if not container_name:
         return {"checked": False, "found": False, "env": {}, "error": "missing container name"}
     try:
-        completed = subprocess.run(
+        completed = _run_container_probe(
             _container_args("inspect", "--format", "{{json .Config.Env}}", container_name),
-            text=True,
-            capture_output=True,
             timeout=timeout_s,
-            check=False,
         )
     except FileNotFoundError:
         return {"checked": False, "found": False, "env": {}, "error": "container command not found"}
@@ -4494,9 +4469,9 @@ def _inspect_running_container_env(container_name: str, timeout_s: float = 3.0) 
         return {"checked": True, "found": False, "env": {}, "error": message}
 
     try:
-        raw_env = json.loads(completed.stdout.strip() or "[]")
+        raw_env = json.loads(completed.stdout)
     except json.JSONDecodeError:
-        return {"checked": True, "found": True, "env": {}, "error": "docker inspect returned malformed env"}
+        return {"checked": False, "found": True, "env": {}, "error": "docker inspect returned malformed env"}
 
     env: dict[str, str] = {}
     if isinstance(raw_env, list):
@@ -4550,12 +4525,9 @@ def _docker_containers_publishing_port(port: object, timeout_s: float = 4.0) -> 
     except (TypeError, ValueError):
         return {"checked": False, "owners": [], "error": "invalid port"}
     try:
-        listed = subprocess.run(
+        listed = _run_container_probe(
             _container_args("ps", "-aq", "--filter", f"publish={clean_port}", "--no-trunc"),
-            text=True,
-            capture_output=True,
             timeout=timeout_s,
-            check=False,
         )
     except FileNotFoundError:
         return {"checked": False, "owners": [], "error": "container command not found"}
@@ -4575,12 +4547,9 @@ def _docker_containers_publishing_port(port: object, timeout_s: float = 4.0) -> 
         return {"checked": True, "owners": [], "error": ""}
 
     try:
-        inspected = subprocess.run(
+        inspected = _run_container_probe(
             _container_args("inspect", *container_ids),
-            text=True,
-            capture_output=True,
             timeout=timeout_s,
-            check=False,
         )
     except FileNotFoundError:
         return {"checked": False, "owners": [], "error": "container command not found"}
@@ -4596,11 +4565,17 @@ def _docker_containers_publishing_port(port: object, timeout_s: float = 4.0) -> 
         return {"checked": False, "owners": [], "error": message or "docker inspect failed"}
 
     try:
-        payload = json.loads(inspected.stdout or "[]")
+        payload = json.loads(inspected.stdout)
     except json.JSONDecodeError:
         return {"checked": False, "owners": [], "error": "docker inspect returned malformed JSON"}
     if not isinstance(payload, list):
         return {"checked": False, "owners": [], "error": "docker inspect returned a non-list payload"}
+
+    # Inspect must account for every container listed by the first command.
+    # A partial or empty response is not evidence that the scope is unowned.
+    ids = [str(item.get("Id") or "") for item in payload if isinstance(item, dict)]
+    if len(ids) != len(payload) or len(ids) != len(container_ids) or set(ids) != set(container_ids):
+        return {"checked": False, "owners": [], "error": "docker inspect did not account for listed container IDs"}
 
     owners: list[dict[str, Any]] = []
     for container in payload:
@@ -4928,12 +4903,9 @@ def _docker_containers_for_compose_service(service: str, timeout_s: float = 6.0)
     if not clean_service:
         return {"checked": False, "owners": [], "error": "missing service"}
     try:
-        listed = subprocess.run(
+        listed = _run_container_probe(
             _container_args("ps", "-aq", "--filter", f"label=com.docker.compose.service={clean_service}", "--no-trunc"),
-            text=True,
-            capture_output=True,
             timeout=timeout_s,
-            check=False,
         )
     except FileNotFoundError:
         return {"checked": False, "owners": [], "error": "container command not found"}
@@ -4953,12 +4925,9 @@ def _docker_containers_for_compose_service(service: str, timeout_s: float = 6.0)
         return {"checked": True, "owners": [], "error": ""}
 
     try:
-        inspected = subprocess.run(
+        inspected = _run_container_probe(
             _container_args("inspect", *container_ids),
-            text=True,
-            capture_output=True,
             timeout=timeout_s,
-            check=False,
         )
     except FileNotFoundError:
         return {"checked": False, "owners": [], "error": "container command not found"}
@@ -4974,11 +4943,17 @@ def _docker_containers_for_compose_service(service: str, timeout_s: float = 6.0)
         return {"checked": False, "owners": [], "error": message or "docker inspect failed"}
 
     try:
-        payload = json.loads(inspected.stdout or "[]")
+        payload = json.loads(inspected.stdout)
     except json.JSONDecodeError:
         return {"checked": False, "owners": [], "error": "docker inspect returned malformed JSON"}
     if not isinstance(payload, list):
         return {"checked": False, "owners": [], "error": "docker inspect returned a non-list payload"}
+
+    # Inspect must account for every container listed by the first command.
+    # A partial or empty response is not evidence that the scope is unowned.
+    ids = [str(item.get("Id") or "") for item in payload if isinstance(item, dict)]
+    if len(ids) != len(payload) or len(ids) != len(container_ids) or set(ids) != set(container_ids):
+        return {"checked": False, "owners": [], "error": "docker inspect did not account for listed container IDs"}
 
     owners: list[dict[str, Any]] = []
     for container in payload:
@@ -5010,6 +4985,8 @@ def _run_docker_mutation(args: list[str], timeout_s: float = 20.0) -> dict[str, 
         completed = subprocess.run(
             args,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=timeout_s,
             check=False,
@@ -5159,6 +5136,7 @@ def _apply_directus_runtime_action(repo_root: Path, site_id: object, project_nam
     }
 
 
+@_project_serialized
 def configure_website_directus_runtime(
     repo_root: Path,
     site_id: object,
@@ -5248,6 +5226,8 @@ def configure_website_directus_runtime(
             command,
             cwd=_container_subprocess_cwd(repo_root),
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=timeout_s,
             check=False,
@@ -5362,6 +5342,7 @@ def _site_container_recreate_plan(
     }
 
 
+@_project_serialized
 def website_publish_plan(repo_root: Path, site_id: object, lane: object = "local") -> dict[str, Any]:
     project = load_website_project(repo_root, site_id)
     requested_lane = normalize_publish_request_lane(lane, project.lane)
@@ -5806,6 +5787,7 @@ def _mark_lane_published(project: WebsiteProject, lane_name: str, plan: dict[str
     write_json(project.path / "site.json", manifest)
 
 
+@_project_serialized
 def publish_website(
     repo_root: Path,
     site_id: object,
@@ -5814,6 +5796,7 @@ def publish_website(
     dry_run: bool = False,
     verify: bool = True,
     timeout_s: float = 600.0,
+    strict_identity: bool = False,
 ) -> dict[str, Any]:
     requested_lane = normalize_publish_request_lane(lane, "local")
     if requested_lane in REMOTE_PUBLISH_LANE_NAMES:
@@ -5824,6 +5807,7 @@ def publish_website(
             dry_run=dry_run,
             verify=verify,
             timeout_s=timeout_s,
+            strict_identity=strict_identity,
         )
 
     blog_deploy_setup = prepare_blog_deploy_setup(
@@ -5935,6 +5919,8 @@ def publish_website(
         plan["command"],
         cwd=_container_subprocess_cwd(repo_root),
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         timeout=timeout_s,
         check=False,
@@ -5962,14 +5948,24 @@ def publish_website(
         result["verify_body"] = verify_result.get("body", "")
         result["verify_payload"] = verify_result.get("payload", {})
         result["verify_attempts"] = verify_result.get("attempts", 0)
+        if strict_identity:
+            payload = result["verify_payload"]
+            result["verified"] = result["verified"] and payload.get("ok") is True and payload.get("site_id") == validate_site_id(site_id) and payload.get("site_lane") == plan["lane"] and payload.get("has_manifest") is True and payload.get("has_index_html") is True and payload.get("has_style_css") is True
         if not result["verified"] and verify_result.get("error"):
             result["verify_error"] = verify_result.get("error")
     else:
         result["verified"] = not verify
+    if strict_identity and result.get("verified"):
+        try:
+            frontend = _probe_text_url(str(plan.get("url") or ""))
+            result["frontend_verified"] = frontend.get("ok") is True and bool(frontend.get("body"))
+        except Exception:
+            result["frontend_verified"] = False
+        result["verified"] = result["verified"] and result["frontend_verified"]
     if result.get("ok") and plan.get("cms_dependency_services"):
         cms_results = _verify_cms_dependencies(repo_root, site_id, min(timeout_s, 45.0))
         result["cms_verify"] = cms_results
-        if any(not item.get("ok") for item in cms_results):
+        if any(not item.get("ok") for item in cms_results) or (strict_identity and not set(plan["cms_dependency_services"]) <= {item.get("service") for item in cms_results if item.get("ok")}):
             result["ok"] = False
             result["verified"] = False
             result["cms_verify_error"] = "One or more required CMS runtime dependencies failed verification."
@@ -5981,6 +5977,10 @@ def publish_website(
             if _blog_runtime_required(current_project):
                 directus_bootstrap = _bootstrap_directus_blog_runtime(current_project, result.get("cms_verify", []), min(timeout_s, 30.0))
                 result["directus_bootstrap"] = directus_bootstrap
+                if strict_identity and not directus_bootstrap:
+                    result["ok"] = False
+                    result["verified"] = False
+                    result["directus_bootstrap_error"] = "Required Blog bootstrap evidence missing."
                 if directus_bootstrap:
                     failed_bootstrap = [item for item in directus_bootstrap if not item.get("ok")]
                     if failed_bootstrap:

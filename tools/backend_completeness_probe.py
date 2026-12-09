@@ -49,8 +49,8 @@ class NATS:
         self.sock.settimeout(4)
         self.file = self.sock.makefile('rb')
         assert self.file.readline().startswith(b'INFO ')
-        options = {'verbose': False, 'pedantic': True, 'lang':'python', 'version':'1', 'protocol':1}
-        if password: options.update(user='bc', password=password)
+        options = {'verbose': False, 'pedantic': True, 'tls_required': False, 'lang':'python', 'version':'1', 'protocol':1}
+        if password: options.update({'user': 'bc', 'pass': password})
         self.sock.sendall(b'CONNECT '+json.dumps(options).encode()+b'\r\nPING\r\n')
         while True:
             line = self.line()
@@ -131,5 +131,11 @@ if __name__ == '__main__':
         print('BC01_PROBE_PASS')
     except Exception as exc:
         # No protocol payload or credential may enter a persistent report.
-        print('BC01_PROBE_FAIL '+type(exc).__name__)
+        reason = 'AUTH_REJECTED' if isinstance(exc, RuntimeError) and 'authorization violation' in str(exc).lower() else {
+            'TimeoutError': 'TIMEOUT', 'ConnectionRefusedError': 'CONNECTION_REFUSED',
+            'gaierror': 'DNS_ERROR', 'EOFError': 'TRUNCATED_PROTOCOL',
+            'AssertionError': 'ASSERTION_FAILED', 'RuntimeError': 'PROTOCOL_ERROR',
+            'JSONDecodeError': 'INVALID_JSON',
+        }.get(type(exc).__name__, 'OTHER_ERROR')
+        print('BC01_PROBE_FAIL '+reason)
         sys.exit(1)

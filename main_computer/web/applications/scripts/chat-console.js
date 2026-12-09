@@ -2968,7 +2968,7 @@
     }
 
     function chatConsoleShouldShowThinking(cell) {
-      return Boolean(cell && cell.type !== "output" && cell.status === "running");
+      return typeof chatConsoleActiveEmbeddedSessionForPayload()?.options?.evaluateEmbeddedCell !== "function" && Boolean(cell && cell.type !== "output" && cell.status === "running");
     }
 
     function chatConsoleHasWaitingCells() {
@@ -3831,7 +3831,20 @@
       const controllerApi = chatConsoleThreadControllerApi();
       const threadStore = chatConsoleThreadsApi();
       if (!host || !controllerApi?.mount || !threadStore?.load) return null;
+      // A bounded embedded evaluator owns only this explicitly selected thread.
+      // Never fall back to another thread or to general notebook execution.
+      const bounded = typeof options.evaluateEmbeddedCell === "function";
+      const scopedThreads = bounded && typeof options.admitEmbeddedThread === "function";
+      if (bounded && (!options.threadId || !threadStore.get?.(options.threadId) || (scopedThreads && !options.admitEmbeddedThread(threadStore.get(options.threadId))))) return null;
       const config = chatConsoleBuildEmbeddedShell(host, options);
+      if (bounded) {
+        host.querySelector("[data-chat-conversation-switch]")?.remove();
+        if (!scopedThreads) host.querySelector("[data-chat-thread-new]")?.remove();
+        host.querySelector("[data-chat-thread-rename]")?.remove();
+        host.querySelector("[data-chat-thread-clone]")?.remove();
+        host.querySelector("[data-chat-thread-archive]")?.remove();
+        host.querySelector("[data-chat-thread-copy-link]")?.remove();
+      }
       window.MainComputerMCELChatConsole?.compose(host);
       const session = {host, config, options};
       chatConsoleEmbeddedSessions.set(host, session);
@@ -3876,8 +3889,14 @@
       if (threadId && options.setLinkedThreadId) options.setLinkedThreadId(threadId, thread, {reason: "initialize", embedded_context: embeddedContext});
 
       chatConsoleEmbeddedThreadControllers.get(host)?.destroy?.();
+      const scopedStore = bounded ? {
+        get: id => {const t=threadStore.get(id);return scopedThreads ? (t&&options.admitEmbeddedThread(t)?t:null) : (id===threadId?t:null);},
+        list: () => scopedThreads ? threadStore.list().filter(options.admitEmbeddedThread) : [threadStore.get(threadId)].filter(Boolean),
+        search: query => (scopedThreads ? threadStore.list().filter(options.admitEmbeddedThread) : [threadStore.get(threadId)].filter(Boolean)).filter(t => String(t.title).toLowerCase().includes(String(query).toLowerCase())),
+        ...(scopedThreads ? {create: () => threadStore.create({title:config.threadTitle,metadata:chatConsoleBuildEmbeddedThreadMetadata(config,options,chatConsoleReadEmbeddedContext(session)),makeActive:false})} : {})
+      } : threadStore;
       const controller = controllerApi.mount(host, {
-        threadStore,
+        threadStore: scopedStore,
         elements: {
           newButton: host.querySelector("[data-chat-thread-new]"),
           searchInput: host.querySelector("[data-chat-thread-search]"),
@@ -3894,10 +3913,12 @@
         },
         getActiveThread() {
           const linkedThreadId = embeddedLinkedThreadId();
+          if(scopedThreads)return scopedStore.get(linkedThreadId);
           return (linkedThreadId && threadStore.get?.(linkedThreadId)) || (chatConsoleState?.id && threadStore.get?.(chatConsoleState.id)) || threadStore.getActive?.() || chatConsoleState || null;
         },
         setActiveThreadId(nextThreadId, nextThread, context = {}) {
           const activeContext = chatConsoleReadEmbeddedContext(session);
+          if(scopedThreads && !scopedStore.get(nextThreadId)) return null;
           activeEmbeddedThreadId = String(nextThreadId || "");
           const active = threadStore.setActive?.(nextThreadId) || nextThread || null;
           const saved = nextThreadId ? (chatConsoleApplyEmbeddedThreadMetadata(threadStore, nextThreadId, config, options, activeContext) || active) : active;
@@ -3906,6 +3927,7 @@
           return saved;
         },
         beforeThreadChange() {
+          if (scopedThreads && (controller.navigationBusy?.() || options.beforeEmbeddedThreadChange?.() === false)) {chatConsoleSetStatus("Finish the current proposal before switching conversations");return false;}
           if (chatConsoleState?.id) saveChatConsoleState("thread saved");
         },
         afterThreadChange(nextThread, context = {}) {
@@ -4318,12 +4340,13 @@
     }
     function renderChatConsoleVisibleThread(target = activeChatConsoleNotebook()) {
       if (!target) return;
-      target.append(chatConsoleExportControls(target));
+      const bounded = typeof chatConsoleActiveEmbeddedSessionForPayload()?.options?.evaluateEmbeddedCell === "function";
+      if (!bounded) target.append(chatConsoleExportControls(target));
       const visibleCells = chatConsoleVisibleCellsForRender();
       const host = target.closest("[data-chat-console-embed]");
       const conversation = host?.dataset.chatConsoleLayout === "conversation" &&
         host.dataset.chatConversationNotebook !== "1";
-      if (conversation) {
+      if (conversation || bounded) {
         // Project the established notebook/continuation model as a normal
         // conversation. The same evaluators, persistence and context remain
         // authoritative. Non-AI cells remain inspectable in notebook mode.
@@ -4566,7 +4589,8 @@
     function renderChatConsoleTabs(cell) {
       const tabs = document.createElement("div");
       tabs.className = "chat-cell-tabs";
-      const tabItems = cell.type === "output" ? chatConsoleOutputCellTypes : chatConsoleInputCellTypes;
+      const bounded = typeof chatConsoleActiveEmbeddedSessionForPayload()?.options?.evaluateEmbeddedCell === "function";
+      const tabItems = cell.type === "output" ? chatConsoleOutputCellTypes : bounded ? chatConsoleInputCellTypes.filter(t => t.type === "ai") : chatConsoleInputCellTypes;
       tabItems.forEach(({type, label}) => {
         const button = document.createElement("button");
         button.type = "button";
@@ -4747,6 +4771,18 @@
       });
       requestAnimationFrame(resizeTextarea);
       wrap.append(textarea);
+      const bounded = typeof chatConsoleActiveEmbeddedSessionForPayload()?.options?.evaluateEmbeddedCell === "function";
+      if (bounded) {
+        const controls = document.createElement("div");
+        controls.className = "chat-cell-controls";
+        const run = chatConsoleButton(cell.status === "running" ? "Generating proposal…" : "Run", () => evaluateChatConsoleCell(cell.id));
+        run.disabled = cell.status === "running" || cell.type !== "ai";
+        textarea.readOnly = cell.status === "running";
+        controls.append(run);
+        const stop=chatConsoleActiveEmbeddedSessionForPayload()?.options?.cancelEmbeddedCell;
+        if(cell.status==="running"&&typeof stop==="function"){controls.dataset.chatBoundedCancel="";controls.append(chatConsoleButton("Cancel proposal",()=>stop()));}
+        wrap.append(controls); return wrap;
+      }
       if (cell.type === "ai") wrap.append(renderChatConsoleRagAtControls(cell));
       if (chatConsoleShouldShowThinking(cell)) wrap.append(renderChatConsoleThinkingPanel(cell));
       const controls = document.createElement("div");
@@ -4808,6 +4844,9 @@
       return tray;
     }
     async function addChatConsoleAttachments(cellId, files) {
+      if (typeof chatConsoleActiveEmbeddedSessionForPayload()?.options?.evaluateEmbeddedCell === "function") {
+        chatConsoleSetStatus("Attachments are not admitted by this embedded evaluator."); return;
+      }
       const cell = chatConsoleState.cells.find((item) => item.id === cellId);
       if (!cell) return;
       for (const file of files) {
@@ -4933,6 +4972,9 @@
       const evaluationThreadId = chatConsoleState?.id || "";
       const cell = chatConsoleState.cells.find((item) => item.id === cellId);
       if (!cell || cell.type === "comment" || cell.type === "output") return;
+      const boundedSession = chatConsoleActiveEmbeddedSessionForPayload();
+      const boundedEvaluator = boundedSession?.options?.evaluateEmbeddedCell;
+      if (typeof boundedEvaluator === "function" && (cell.type !== "ai" || cell.status === "running")) return;
       const navigationRun={};chatConsoleNavigationRuns.add(navigationRun);
       try {
       const startedRagAt = cell.type === "ai" ? chatConsoleRagAtOptions(cell) : {enabled: false};
@@ -4944,7 +4986,25 @@
       const variantIndex = (cell.output_variant_ids || []).length;
       try {
         let outputCell = null;
-        if (cell.type === "calculator") {
+        if (typeof boundedEvaluator === "function") {
+          // Route through the host's existing intent; no generic endpoint,
+          // remote worker, notebook tools, or paid overflow on this path.
+          const history=[];
+          const visible=chatConsoleVisibleCellsForRender();
+          const position=visible.findIndex(c=>c.id===cell.id);
+          if(position>=0){
+            const earlier=visible.slice(0,position);
+            for(const output of earlier.filter(c=>c.type==="output"&&c.status==="ok")){
+              const input=earlier.find(c=>c.id===output.source_cell_id&&c.type==="ai");
+              if(input)history.push({user:String(input.source||""),assistant:(output.parts||[]).filter(p=>p.kind==="text").map(p=>String(p.content||"")).join("\n")});
+            }
+          }
+          const text = await boundedEvaluator({prompt: String(cell.source || ""), threadId: evaluationThreadId,history:history.slice(-4)});
+          if (typeof text !== "string" || !text.trim()) throw Error("Embedded evaluator returned no accepted result");
+          outputCell = {id: chatConsoleId("out"), type: "output", status: "ok",
+            parts: [{id: chatConsoleId("part"), kind: "text", content: text, snippets: []}],
+            created_at: chatConsoleNow(), updated_at: chatConsoleNow()};
+        } else if (cell.type === "calculator") {
           outputCell = evaluateChatConsoleCalculatorCell({...cell, variant_index: variantIndex});
         } else if (chatConsoleCodeCellTypes.has(cell.type)) {
           outputCell = await evaluateChatConsoleCodeCell({...cell, variant_index: variantIndex});
@@ -5089,7 +5149,7 @@
         );
       } catch (error) {
         const activeRequest = cell?.type === "ai" ? chatConsoleActiveAiRequests.get(cell.id) : null;
-        const recoverableAiFetchLoss = Boolean(cell?.type === "ai" && activeRequest?.run_id && chatConsoleIsRecoverableFetchError(error));
+        const recoverableAiFetchLoss = Boolean(typeof boundedEvaluator !== "function" && cell?.type === "ai" && activeRequest?.run_id && chatConsoleIsRecoverableFetchError(error));
         let recoveryDeferred = false;
         if (recoverableAiFetchLoss) {
           try {

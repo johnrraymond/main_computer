@@ -1,7 +1,7 @@
 """Root compiler-generated continuation values across scheduler suspension.
 
 The service backend emits a restricted, indentation-structured Bend dialect.
-Only non-tail calls that can reach an explicit channel wait need a caller root
+Only non-tail calls that can reach a channel wait or computational checkpoint need a caller root
 scope. Tail calls transfer their values to the callee before it can park.
 No collection is allowed while any registered service participant is running.
 This is deliberately not enabled for the immutable/scalar/probe backends.
@@ -20,6 +20,9 @@ def _tokens(s):
     return set(_TOKEN.findall(_STRING.sub('""',s).split('#',1)[0]))
 
 
+# Compiler.for_stmt/while_stmt emit this reserved name and exact handle ABI.
+_LOOP = re.compile(r'SOG\.loop[0-9]+$')
+
 GC_RUNTIME = '''def Service.gc_flow_ref(flow: ServiceFlow) -> String:
   match flow:
     case SFReturn{value}:
@@ -28,6 +31,23 @@ GC_RUNTIME = '''def Service.gc_flow_ref(flow: ServiceFlow) -> String:
       value
     case _:
       ""
+
+def Service.gc_checkpoint(roots: String) -> IO(Unit):
+  do IO<Unit>:
+    needed : String <- Service.raw("gc_needed","")
+    Service.gc_checkpoint_decide(Service.is_end(needed),roots)
+
+def Service.gc_checkpoint_decide(needed: Bool,roots: String) -> IO(Unit):
+  match needed:
+    case False{}:
+      IO.pure(Unit,Unit{})
+    case True{}:
+      do IO<Unit>:
+        ticket : String <- Service.raw("gc_park",roots)
+        +pause : Chan(Unit) <- Chan.new(Unit,1)
+        Service.gc_wait(ticket,pause)
+        Chan.close(Unit,pause)
+        IO.pure(Unit,Unit{})
 
 @unsafe def Service.gc_wait(+ticket: String,+pause: Chan(Unit)) -> IO(Unit):
   do IO<Unit>:
@@ -71,12 +91,20 @@ def instrument(source: str) -> str:
     for line in lines:
         if 'IO.spawn(' in _STRING.sub('""',line) and line.strip() not in known_spawns:
             raise ValueError('unreviewed service task spawn: '+line.strip())
-    # Reverse reachability from the same reviewed suspension roots.
+    # Loop boundary handles: frame and (for for-loops) iterator.
+    loops={}
+    for name,(a,b,header) in functions.items():
+        if not _LOOP.fullmatch(name):continue
+        params=tuple(p.strip().removeprefix('+') for p in header[2].split(','))
+        if header[3]!='ServiceFlow' or params not in (('frame: String',),('frame: String','it: String')):
+            raise ValueError('unreviewed computational checkpoint ABI: '+name)
+        loops[name]=tuple(p.split(':')[0] for p in params)
+    # Reverse reachability from all reviewed suspension roots.
     callers={name:set() for name in functions}
     for name,edges in calls.items():
         for target in edges:callers[target].add(name)
-    suspends=set(yielding)
-    pending=list(yielding)
+    suspends=set(yielding)|set(loops)
+    pending=list(suspends)
     while pending:
         for caller in callers[pending.pop()]:
             if caller not in suspends:
@@ -155,6 +183,22 @@ def instrument(source: str) -> str:
                         inserts.setdefault(i,[]).append(prefix+f'{ticket} : String <- Service.raw("gc_pin",{payload})')
                         inserts.setdefault(i+1,[]).insert(0,prefix+f'gcRelease{serial} : String <- Service.raw("gc_unpin",{ticket})')
                 if typ in ('String','ServiceFlow'):env[var]=(typ,i)
+    # Wrap the original loop body without changing its local lexical scope.
+    for name,params in loops.items():
+        a,b,header=functions[name]
+        body_name=name+'.gc_body'
+        args=','.join(params)
+        payload=' ++ "," ++ '.join(params)
+        original=replacements.get(a,lines[a])
+        wrapper_params=', '.join('+'+v+': String' for v in params)
+        inserts.setdefault(a,[]).extend([
+            f'def {name}({wrapper_params}) -> IO(ServiceFlow):',
+            '  do IO<ServiceFlow>:',
+            f'    Service.gc_checkpoint({payload})',
+            f'    {body_name}({args})',
+            '',
+        ])
+        replacements[a]=original.replace('def '+name+'(', 'def '+body_name+'(',1)
     # No user code can activate the collector, and the global frame is
     # published before any module initialization or spawn.
     main=functions.get('main')

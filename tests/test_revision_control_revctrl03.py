@@ -22,8 +22,8 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def test_native_package_and_route_contract():
     ir=compile_revision_control(ROOT); routes=revision_control_navigation_routes()
-    assert len(routes)==16 and len(ir['effects'])==111
-    assert len(ir['intents'])==125
+    assert len(routes)==16 and len(ir['effects'])==112
+    assert len(ir['intents'])==126
     app=next(x for x in read_registry(ROOT)['runtimeApps'] if x['id']=='revision-control')
     assert app['launcher'] and app['mount']=='semantic' and app['route']==routes['overview']
     assert get_icon('application.revision-control')['family']=='application'

@@ -21,7 +21,7 @@
     "task-manager": ["query","limit","includeConnections"],
     "email": ["account","folder"],
     "worker": ["view"],
-    "revision-control": ["project"],
+    "revision-control": ["project","site"],
     "web-studio": ["site"],
     "slh": [],
     "wallet": ["view","network","historyNetwork"],
@@ -39,11 +39,12 @@
     for(const [k,v] of u.searchParams){
       require(addressFields[appId].includes(k)&&!seen.has(k)&&!/[\x00-\x1f\x7f]/.test(v),"workspace-field-invalid");seen.add(k);
       const pathValue=Array.from(v).length<=512&&!/[\\:]/.test(v)&&(!v||v.split("/").every(part=>part&&part!=="."&&part!==".."));
-      const valid=appId==="web-studio"?/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(v):appId==="revision-control"?/^[0-9a-f]{32}$/.test(v):appId==="wallet"?(k==="view"?["portfolio","wallet-details","transfer","organization-slh","history"].includes(v):k==="network"?["mainnet","testnet","test","dev"].includes(v):["all","mainnet","testnet","test","dev"].includes(v)):appId==="worker"?["hub-choice","worker","requester"].includes(v):appId==="email"?(k==="account"?/^(?:unified|account:[A-Za-z0-9][A-Za-z0-9._:-]{0,149})$/.test(v):["inbox","starred","sent","drafts","all","spam","trash"].includes(v)):appId==="calculator"?(k==="mode"?["basic","graphing","symbolic","help"].includes(v):k==="expression"?v.trim().length>0&&Array.from(v).length<=512:/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(v)&&Number.isFinite(Number(v))):k==="repo"?(v==="."||!!v&&pathValue):k==="file"?pathValue:k==="document"?(pathValue||/^new:[0-9a-f]{32}$/.test(v)):k==="session"||k==="root"?identifier(v):k==="directory"?pathValue:k==="preview"?!!v&&pathValue:k==="search"?v.trim().length>0&&Array.from(v).length<=256:k==="query"?Array.from(v).length<=512:k==="limit"?/^(?:[5-9]|[1-9][0-9]|100)$/.test(v):k==="includeConnections"?["true","false"].includes(v):k==="workbook"?v.length>0&&Array.from(v).length<=256&&!/[\\:]/.test(v)&&v.split("/").every(part=>part&&!part.startsWith("."))&&/\.xlsx$/i.test(v):/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(v);
+      const valid=appId==="web-studio"?/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(v):appId==="revision-control"?(k==="site"?/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(v):/^[0-9a-f]{32}$/.test(v)):appId==="wallet"?(k==="view"?["portfolio","wallet-details","transfer","organization-slh","history"].includes(v):k==="network"?["mainnet","testnet","test","dev"].includes(v):["all","mainnet","testnet","test","dev"].includes(v)):appId==="worker"?["hub-choice","worker","requester"].includes(v):appId==="email"?(k==="account"?/^(?:unified|account:[A-Za-z0-9][A-Za-z0-9._:-]{0,149})$/.test(v):["inbox","starred","sent","drafts","all","spam","trash"].includes(v)):appId==="calculator"?(k==="mode"?["basic","graphing","symbolic","help"].includes(v):k==="expression"?v.trim().length>0&&Array.from(v).length<=512:/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(v)&&Number.isFinite(Number(v))):k==="repo"?(v==="."||!!v&&pathValue):k==="file"?pathValue:k==="document"?(pathValue||/^new:[0-9a-f]{32}$/.test(v)):k==="session"||k==="root"?identifier(v):k==="directory"?pathValue:k==="preview"?!!v&&pathValue:k==="search"?v.trim().length>0&&Array.from(v).length<=256:k==="query"?Array.from(v).length<=512:k==="limit"?/^(?:[5-9]|[1-9][0-9]|100)$/.test(v):k==="includeConnections"?["true","false"].includes(v):k==="workbook"?v.length>0&&Array.from(v).length<=256&&!/[\\:]/.test(v)&&v.split("/").every(part=>part&&!part.startsWith("."))&&/\.xlsx$/i.test(v):/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(v);
       require(valid,"workspace-value-invalid");params.set(k,v);
     }
     require(!seen.size||appId!=="task-manager"||[base,base+"/server-processes",base+"/all-processes",base+"/connections",base+"/hardware"].includes(u.pathname),"workspace-fields-not-applicable");
     require(appId!=="file-explorer"||!seen.size||seen.has("root"),"workspace-root-required");
+    require(appId!=="revision-control"||!seen.has("site")||seen.has("project"),"workspace-repository-required");
     require(appId!=="code-editor"||!seen.size||seen.has("repo"),"workspace-repository-required");
     if(appId==="email"&&seen.size){
       const account=params.get("account");

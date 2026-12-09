@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from main_computer.website_project_manifest import _project_serialized
 from main_computer.website_project_manifest import (
     WebsiteProject,
     WebsiteProjectError,
@@ -94,6 +95,7 @@ def default_sqlite_connection_config(
     }
 
 
+@_project_serialized
 def configure_sqlite_database_resource(
     repo_root: Path,
     site_id: object,
@@ -169,6 +171,7 @@ def sqlite_database_connections(project: WebsiteProject) -> list[SQLiteDatabaseC
     return parsed
 
 
+@_project_serialized
 def ensure_sqlite_publish_smoke_source(
     repo_root: Path,
     site_id: object,
@@ -234,6 +237,7 @@ def ensure_sqlite_publish_smoke_source(
     }
 
 
+@_project_serialized
 def publish_site_sqlite_databases(
     repo_root: Path,
     site_id: object,

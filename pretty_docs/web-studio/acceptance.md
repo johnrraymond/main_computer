@@ -9,11 +9,11 @@ WS00 replaces the implementation sequence proposed in WB01; the incumbent audit 
 | WS02 | [Project discovery, resource identity, create/archive, draft/save and shared concurrency](ws02-project-management.md) | A04–A10, A13; cross-client stale writes refused |
 | WS03 | [GrapesJS and source authoring](ws03-authoring.md) | A11–A13; synchronization and artifact integrity |
 | WS04 | [Isolated preview and execution boundary](ws04-preview.md) | A14–A15; no parent authority or writes |
-| WS05 | Runtime, blog/CMS and database management | A16–A20; no fixture success |
-| WS06 | Publishing plan and explicit execution | A21–A25; read-only plan and admitted live target |
-| WS07 | Revision Control convergence | A26 and no direct Git mutation in Web Studio; A27 final retirement at WS10 |
-| WS08 | Website-scoped AI authoring | A28–A29; review and conflict proof |
-| WS09 | Full operational and architectural acceptance | A01–A26, A28–A34, A35 for successor; prove retirement prerequisites, no native fallback |
+| WS05 | [Runtime, blog/CMS and database management](ws05-runtime.md) | A16–A20; no fixture success |
+| WS06 | [Publishing plan and explicit execution](ws06-publishing.md) | A21–A25; read-only plan and admitted live target |
+| WS07 | [Revision Control convergence](ws07-revision-control.md) | A26 and no direct Git mutation in Web Studio; A27 final retirement at WS10 |
+| WS08 | [Website-scoped AI authoring](ws08-ai-authoring.md) | A28–A29; review and conflict proof, shared Chat Console mounting and site/thread lifecycle; model qualification is recorded separately. WS08A2 live model failure and conditional schema gap remain open. WS08C adds bounded conversation context, scoped multiple threads, explicit file-task batch review and cooperative cancellation. Arbitrary artifact parity, coordinated multi-file reasoning, immediate provider cancellation and full production-shell exit certification remain open. |
+| WS09 | [Full operational and architectural acceptance](ws09-operational-convergence.md) | A01–A26, A28–A34, A35 for successor; prove retirement prerequisites, no native fallback |
 | WS10 | Explicit production replacement, legacy dependency retirement and regression | All A01–A35 including removal of direct Git mutation and incumbent app; no fallback |
 
 ## Inherited acceptance gates

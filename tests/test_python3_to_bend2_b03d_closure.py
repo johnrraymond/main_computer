@@ -30,7 +30,8 @@ def test_native_exact_bits_and_random(native_store):
             assert c('probe',call(cmd,num(a),num(y)))==f'OK:I{want};'
         assert c('probe',call('bit_invert',num(a)))==f'OK:I{~a};'
     assert c('probe',call('bit_left',num(1),num(-1))).startswith('ERR:ValueError:')
-    assert c('probe',call('bit_left',num(1),num(512))).startswith('ERR:OverflowError:')
+    assert c('probe',call('bit_left',num(1),num(512)))==f'OK:I{1<<512};'
+    assert c('probe',call('bit_left',num(1),num(851))).startswith('ERR:OverflowError:')
     assert c('probe',call('bit_right',num(-123),num(10**50)))=='OK:I-1;'
     seq=tuple(range(17));v=call('tuple',*[num(x) for x in seq])
     for seed in ('', 'a', 'stable-hub-test', b'\0a', -17, 0, 2**255+123):

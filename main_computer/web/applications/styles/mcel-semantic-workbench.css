@@ -201,6 +201,9 @@ body.mcel-workbench-page{font-family:system-ui,-apple-system,Segoe UI,sans-serif
 :where(body.mcel-workbench-page) [data-mcel-presentation="expert"] [data-mcel-structured-list]>[data-record-key]{display:grid;grid-template-columns:repeat(var(--mcel-list-columns),minmax(0,1fr));align-items:start;column-gap:10px;row-gap:4px;min-width:0;width:100%}
 :where(body.mcel-workbench-page) [data-mcel-presentation="expert"] [data-mcel-structured-list] [data-record-field]{display:block;min-width:0;overflow-wrap:anywhere;font-size:.86rem;font-weight:400;line-height:1.45}
 :where(body.mcel-workbench-page) [data-mcel-presentation="expert"] [data-mcel-structured-list] [data-record-field]::before{content:attr(data-field-label);display:block;font-size:.67rem;letter-spacing:.025em;text-transform:uppercase;color:#9ab5c4;margin-bottom:3px}
+/* Opt-in semantic rows already identify their values by role. Keep the
+ * field metadata in the DOM, but avoid redundant visual captions. */
+:where(body.mcel-workbench-page) [data-mcel-presentation="expert"] [data-mcel-structured-list][data-mcel-field-labels="none"] [data-record-field]::before{content:none;display:none}
 @container (max-width:560px){
  :where(body.mcel-workbench-page) [data-mcel-presentation="expert"] [data-mcel-structured-list]>[data-record-key]{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
@@ -366,15 +369,15 @@ body.mcel-workbench-page{
  * the bounded workspace. Its header and query remain stationary; the records
  * own the only vertical scroll. Other workspace compositions keep their
  * existing scroll contract. */
-.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"]:has(> [data-mcel-mode-group] > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection]) {
+.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"]:has(> [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]) ~ [data-mcel-region]:not([hidden]))) > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection]) {
   overflow-y:hidden;
   scrollbar-gutter:auto;
   gap:0;
 }
-.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"]:has(> [data-mcel-mode-group] > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection]) > [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]))) {
+.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"]:has(> [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]) ~ [data-mcel-region]:not([hidden]))) > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection]) > [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]))) {
   display:none;
 }
-.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group]:has(> [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection]) {
+.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]) ~ [data-mcel-region]:not([hidden]))):has(> [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection]) {
   display:flex;
   flex:1 1 0;
   flex-direction:column;
@@ -382,7 +385,7 @@ body.mcel-workbench-page{
   min-width:0;
   overflow:hidden;
 }
-.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group] > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]):has(> [data-node-kind="collection"] > [data-collection]) {
+.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]) ~ [data-mcel-region]:not([hidden]))) > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]):has(> [data-node-kind="collection"] > [data-collection]) {
   display:flex;
   flex:1 1 0;
   flex-direction:column;
@@ -390,7 +393,7 @@ body.mcel-workbench-page{
   min-width:0;
   overflow:hidden;
 }
-.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group] > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"]:has(> [data-collection]) {
+.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]) ~ [data-mcel-region]:not([hidden]))) > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"]:has(> [data-collection]) {
   display:flex;
   flex:1 1 0;
   flex-direction:column;
@@ -398,7 +401,7 @@ body.mcel-workbench-page{
   min-width:0;
   overflow:hidden;
 }
-.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group] > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection] {
+.mcel-workbench-page [data-mcel-presentation="expert"] [data-mcel-viewport-composed] > [data-mcel-zone="workspace"] > [data-mcel-mode-group]:not(:has(> [data-mcel-region]:not([hidden]) ~ [data-mcel-region]:not([hidden]))) > [data-mcel-region][data-mcel-purpose="workspace"][data-mcel-content-kind="collection"]:not([hidden]) > [data-node-kind="collection"] > [data-collection] {
   flex:1 1 0;
   height:auto;
   min-height:0;
@@ -1559,6 +1562,7 @@ body.mcel-workbench-page:has([data-mcel-document-workbench]) > #mcel-workbench-s
 [data-mcel-labelled-generated-nodes] [data-mcel-structured-list] [data-record-field]{overflow-wrap:anywhere}
 [data-mcel-labelled-generated-nodes] [data-mcel-action-flow]{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem}
 [data-mcel-labelled-generated-nodes] [data-mcel-action-flow]>[data-mcel-node]{margin:0!important}
+[data-mcel-action-flow]:not(:has(> [data-mcel-node]:not([hidden]))){display:none}
 @container (max-width:560px){[data-mcel-labelled-generated-nodes] [data-mcel-structured-list]>[data-record-key]{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container (max-width:340px){[data-mcel-labelled-generated-nodes] [data-mcel-structured-list]>[data-record-key]{grid-template-columns:minmax(0,1fr)}}
 

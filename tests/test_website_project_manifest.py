@@ -782,96 +782,24 @@ def test_site_runtime_bundle_copies_current_runtime_inside_site_directory(tmp_pa
     assert entrypoint.read_text(encoding="utf-8") == "print('runtime v2')\n"
 
 
-def test_remote_publish_runs_saved_scp_command_and_never_generates_local_compose(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
+def test_remote_legacy_publish_refuses_without_source_or_transport_mutation(monkeypatch, tmp_path):
     list_website_projects(tmp_path)
     _write_publish_command_stub(tmp_path)
     _write_site_runtime_stub(tmp_path)
-    save_website_publish_target(
-        tmp_path,
-        "hub-site",
-        "remote_prod",
-        site_slug="johnrraymond",
-        source_path="runtime/websites/hub-site",
-        remote_host="root@publish.greatlibrary.io",
-        remote_root="/srv/main-computer/sites",
-        ssh_password="secret-password",
-    )
-
-    def fail_generated_compose(*_args: object, **_kwargs: object) -> dict[str, object]:
-        raise AssertionError("remote Publish command must not generate or run Local Server compose")
-
-    monkeypatch.setattr(website_project_manifest, "write_generated_websites_compose", fail_generated_compose)
-    monkeypatch.setattr(
-        website_project_manifest,
-        "cleanup_deployed_blog_content_artifacts",
-        lambda repo_root, site_id: {"ok": True, "removed": []},
-    )
-
-    captured: dict[str, object] = {}
-
-    def fake_run(command, *, cwd=None, text=False, capture_output=False, timeout=None, check=False, env=None):
-        captured["command"] = command
-        captured["cwd"] = cwd
-        captured["text"] = text
-        captured["capture_output"] = capture_output
-        captured["timeout"] = timeout
-        captured["check"] = check
-        captured["env"] = env
-        return subprocess.CompletedProcess(command, 0, stdout="uploaded\n", stderr="")
-
-    monkeypatch.setattr(website_project_manifest.subprocess, "run", fake_run)
-
-    result = publish_website(tmp_path, "hub-site", lane="remote_prod", verify=False)
-
-    assert result["ok"] is True
-    assert result["verified"] is True
-    assert result["plan"]["lane"] == "remote-prod"
-    assert result["plan"]["uses_deploy_api"] is False
-    assert result["plan"]["local_platform_used"] is False
-    assert result["plan"]["deployment_path"] == "publish_command_template"
-    assert result["plan"]["command"] == [
-        "python",
-        "deploy\\coolify\\push_site_scp.py",
-        "johnrraymond",
-        "--source",
-        "runtime/websites/hub-site",
-        "--host",
-        "root@publish.greatlibrary.io",
-        "--remote-root",
-        "/srv/main-computer/sites",
-    ]
-    assert captured["command"] == [
-        sys.executable,
-        "deploy/coolify/push_site_scp.py",
-        "johnrraymond",
-        "--source",
-        "runtime/websites/hub-site",
-        "--host",
-        "root@publish.greatlibrary.io",
-        "--remote-root",
-        "/srv/main-computer/sites",
-    ]
-    assert captured["cwd"] == tmp_path
-    assert captured["env"]["MAIN_COMPUTER_PUBLISH_SITE_SLUG"] == "johnrraymond"
-    assert captured["env"]["MAIN_COMPUTER_PUBLISH_SOURCE"] == "runtime/websites/hub-site"
-    assert captured["env"]["MAIN_COMPUTER_PUBLISH_HOST"] == "root@publish.greatlibrary.io"
-    assert captured["env"]["MAIN_COMPUTER_PUBLISH_REMOTE_ROOT"] == "/srv/main-computer/sites"
-    assert captured["env"]["MAIN_COMPUTER_PUBLISH_SSH_PASSWORD_FILE"] == "runtime/websites/hub-site/ssh_password.local"
-    assert captured["env"]["MAIN_COMPUTER_SSH_PASSWORD"] == "secret-password"
-    assert result["publish_command"]["env"]["MAIN_COMPUTER_PUBLISH_SSH_PASSWORD_FILE"] == "runtime/websites/hub-site/ssh_password.local"
-    assert result["publish_command"]["env"]["MAIN_COMPUTER_SSH_PASSWORD"] == "<set>"
-    assert result["publish_command"]["returncode"] == 0
-    runtime_entrypoint = tmp_path / "runtime" / "websites" / "hub-site" / ".main-computer" / "runtime" / "app.py"
-    runtime_metadata = tmp_path / "runtime" / "websites" / "hub-site" / ".main-computer" / "runtime" / "runtime.json"
-    assert runtime_entrypoint.read_text(encoding="utf-8") == "print('runtime')\n"
-    metadata = json.loads(runtime_metadata.read_text(encoding="utf-8"))
-    assert metadata["runtime_id"] == "main-computer-site-runtime"
-    assert metadata["entrypoint"] == ".main-computer/runtime/app.py"
-    assert metadata["site_id"] == "hub-site"
-    assert result["site_runtime_bundle"]["ok"] is True
+    save_website_publish_target(tmp_path, "hub-site", "remote_prod", site_slug="hub-site",
+        source_path="runtime/websites/hub-site", remote_host="root@publish.example.com",
+        remote_root="/srv/main-computer/sites")
+    site=tmp_path/"runtime/websites/hub-site"
+    before={p.relative_to(site):p.read_bytes() for p in site.rglob('*') if p.is_file()}
+    def denied(*a,**k): pytest.fail("Legacy direct execution or source repair attempted")
+    for name in ("ensure_website_blog_widget_assets", "cleanup_deployed_blog_content_artifacts", "ensure_site_runtime_bundle"):
+        monkeypatch.setattr(website_project_manifest,name,denied)
+    monkeypatch.setattr(website_project_manifest.subprocess,"run",denied)
+    for verify in (False,True):
+        result=publish_website(tmp_path,"hub-site",lane="remote_prod",verify=verify)
+        assert result["ok"] is False and result["verified"] is False
+        assert result["publish_command"]["skipped"] is True
+    assert {p.relative_to(site):p.read_bytes() for p in site.rglob('*') if p.is_file()}==before
 
 
 def test_remote_publish_dry_run_keeps_publish_slug_and_source_site_separate(tmp_path: Path) -> None:
@@ -988,152 +916,6 @@ def test_remote_publish_dry_run_supports_future_local_server_command_without_rem
         "/srv/main-computer/sites",
     ]
     assert "MAIN_COMPUTER_PUBLISH_HOST" not in result["plan"]["env"]
-
-
-def test_remote_publish_cleans_stale_blog_artifacts_before_running_publish_command(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    list_website_projects(tmp_path)
-    _write_publish_command_stub(tmp_path)
-    _write_site_runtime_stub(tmp_path)
-    save_website_publish_target(
-        tmp_path,
-        "hub-site",
-        "remote_prod",
-        site_slug="johnrraymond",
-        source_path="runtime/websites/hub-site",
-        remote_host="root@publish.greatlibrary.io",
-        remote_root="/srv/main-computer/sites",
-    )
-
-    cleanup_calls: list[str] = []
-
-    def fake_cleanup(repo_root: Path, site_id: object, *, dry_run: bool = False) -> dict[str, object]:
-        cleanup_calls.append(str(site_id))
-        return {
-            "ok": True,
-            "retired": True,
-            "content_runtime": "directus",
-            "removed": ["runtime/websites/hub-site/data/blog-posts.json"],
-            "missing": [],
-            "manifest_changed": True,
-        }
-
-    run_calls: list[list[str]] = []
-
-    def fake_run(command, *, cwd=None, text=False, capture_output=False, timeout=None, check=False, env=None):
-        run_calls.append(list(command))
-        return subprocess.CompletedProcess(command, 0, stdout="uploaded\n", stderr="")
-
-    monkeypatch.setattr(website_project_manifest, "cleanup_deployed_blog_content_artifacts", fake_cleanup)
-    monkeypatch.setattr(website_project_manifest.subprocess, "run", fake_run)
-
-    result = publish_website(tmp_path, "hub-site", lane="remote_prod", verify=False)
-
-    assert result["ok"] is True
-    assert cleanup_calls == ["hub-site"]
-    assert run_calls == [[
-        sys.executable,
-        "deploy/coolify/push_site_scp.py",
-        "johnrraymond",
-        "--source",
-        "runtime/websites/hub-site",
-        "--host",
-        "root@publish.greatlibrary.io",
-        "--remote-root",
-        "/srv/main-computer/sites",
-    ]]
-    assert result["blog_artifact_cleanup"]["removed"] == ["runtime/websites/hub-site/data/blog-posts.json"]
-
-
-def test_remote_publish_repairs_managed_blog_widget_assets_before_upload(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    project = create_website_project(tmp_path, "writer-site", "Writer Site")
-    ensure_website_blog_page(tmp_path, project.id)
-    _write_publish_command_stub(tmp_path)
-    _write_site_runtime_stub(tmp_path)
-    save_website_publish_target(
-        tmp_path,
-        project.id,
-        "remote_prod",
-        site_slug="writer-site",
-        source_path="runtime/websites/writer-site",
-        remote_host="root@publish.greatlibrary.io",
-        remote_root="/srv/main-computer/sites",
-    )
-
-    site_dir = tmp_path / "runtime" / "websites" / "writer-site"
-    (site_dir / "style.css").write_text("body { color: rebeccapurple; }\n", encoding="utf-8")
-    (site_dir / "script.js").write_text("window.editorSaved = true;\n", encoding="utf-8")
-
-    monkeypatch.setattr(
-        website_project_manifest,
-        "cleanup_deployed_blog_content_artifacts",
-        lambda repo_root, site_id: {"ok": True, "removed": []},
-    )
-
-    captured_source_has_blog_css: list[bool] = []
-
-    def fake_run(command, *, cwd=None, text=False, capture_output=False, timeout=None, check=False, env=None):
-        captured_source_has_blog_css.append(
-            "mc-blog-search-pagination-controls-v1" in (site_dir / "style.css").read_text(encoding="utf-8")
-        )
-        return subprocess.CompletedProcess(command, 0, stdout="uploaded\n", stderr="")
-
-    monkeypatch.setattr(website_project_manifest.subprocess, "run", fake_run)
-
-    result = publish_website(tmp_path, project.id, lane="remote_prod", verify=False)
-
-    style_css = (site_dir / "style.css").read_text(encoding="utf-8")
-    script_js = (site_dir / "script.js").read_text(encoding="utf-8")
-    assert result["ok"] is True
-    assert result["blog_widget_assets"]["required"] is True
-    assert result["blog_widget_assets"]["updated_style_css"] is True
-    assert result["blog_widget_assets"]["updated_script_js"] is True
-    assert captured_source_has_blog_css == [True]
-    assert "body { color: rebeccapurple; }" in style_css
-    assert "Main Computer blog widget styles" in style_css
-    assert "mc-blog-search-pagination-controls-v1" in style_css
-    assert "window.editorSaved = true;" in script_js
-    assert "mcBlogWidgetRenderPagination" in script_js
-
-
-def test_remote_publish_command_failure_surfaces_stderr(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    list_website_projects(tmp_path)
-    _write_publish_command_stub(tmp_path)
-    _write_site_runtime_stub(tmp_path)
-    save_website_publish_target(
-        tmp_path,
-        "hub-site",
-        "remote_prod",
-        site_slug="johnrraymond",
-        source_path="runtime/websites/hub-site",
-        remote_host="root@publish.greatlibrary.io",
-        remote_root="/srv/main-computer/sites",
-    )
-    monkeypatch.setattr(
-        website_project_manifest,
-        "cleanup_deployed_blog_content_artifacts",
-        lambda repo_root, site_id: {"ok": True, "removed": []},
-    )
-    monkeypatch.setattr(
-        website_project_manifest.subprocess,
-        "run",
-        lambda command, **kwargs: subprocess.CompletedProcess(command, 7, stdout="", stderr="scp failed\n"),
-    )
-
-    result = publish_website(tmp_path, "hub-site", lane="remote_prod", verify=False)
-
-    assert result["ok"] is False
-    assert result["returncode"] == 7
-    assert result["publish_command"]["ok"] is False
-    assert result["error"] == "scp failed"
 
 
 def test_website_publish_plan_marks_expected_site_port_owner_reconcilable(

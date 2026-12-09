@@ -1,6 +1,6 @@
 # Web Studio — product specification and implementation charter
 
-Status: WS01 and WS02/WS02A accepted in the operator environment (25, 44 and 47 passing tests respectively); WS03/WS03A authoring and actual GrapesJS accepted; WS04 isolated preview implemented for acceptance. Live preview transport/security, live HTTP/shell and full shared-writer convergence remain open. Source baseline: `main_computer_test-20261206-155056.zip` plus WB01, WS00, WS01, WS02 and WS02A.
+Status: WS01–WS07 scoped operational witnesses passed; WS08A model-independent contract, WS08B shared Chat Console and WS08C conversation/batch/cancellation acceptance passed in the operator environment. WS09A begins the final retirement audit; [convergence ledger](ws09-operational-convergence.md) records remaining gates. Retirement is blocked. Baseline reconstructed from `main_computer_test-20261207-133319.zip` plus WS08A1, WS08A2, WS08B and WS08C.
 
 Web Studio is a new first-class canonical MCEL application for website authoring, management, runtime configuration and publishing. It replaces native Website Builder only after accepted capability conservation. It follows the Revision Control successor strategy: establish a new application, migrate legitimate capabilities and retire the predecessor after operational proof. The user approved the name Web Studio.
 
@@ -11,7 +11,7 @@ Web Studio is a new first-class canonical MCEL application for website authoring
 | Standalone route | `/applications/website-builder` | `/applications/web-studio` |
 | Application package | Native application files | `mcel_apps/web-studio/` |
 | Presentation | Native | Canonical MCEL |
-| Status | Remains active until retirement | Canonical foundation, project management and authoring candidate |
+| Status | Remains active until retirement | Canonical successor; final convergence required |
 
 Read in order:
 
@@ -22,7 +22,12 @@ Read in order:
 5. [WS02 project management](ws02-project-management.md): implemented operations and open coexistence gates.
 6. [WS03 authoring](ws03-authoring.md): shared draft, engine restrictions and acceptance.
 7. [WS04 isolated preview](ws04-preview.md): snapshot, security boundaries and open gates.
-8. [Incumbent requirements](../mcel-website-builder-requirements.md): existing machine-readable requirements and inherited obligations.
+8. [WS05 runtime and CMS](ws05-runtime.md): actual configuration and dependency preparation, storage safeguards and live acceptance.
+9. [WS06 publishing](ws06-publishing.md): read-only planning, guarded execution, receipts and open live gates.
+10. [WS07 Revision Control](ws07-revision-control.md): exact repository scope, guarded handoff and revision acceptance.
+11. [WS08 AI authoring](ws08-ai-authoring.md): proposal-only generation, review, staged save shared Chat Console mounting, scoped conversation context, explicit multi-file review, cooperative cancellation, and separate model qualification and remaining parity gates.
+12. WS09 operational convergence: see the status ledger above.
+13. [Incumbent requirements](../mcel-website-builder-requirements.md): existing machine-readable requirements and inherited obligations.
 
 The website projects remain the same resources under `runtime/websites/<site-id>`. Web Studio owns its own application state, intents, navigation, lifecycle and semantic composition. Shared website-domain backend services are retained; GrapesJS and preview are bounded engines. The websites produced by Web Studio are independent of the MCEL application running the editor. No duplication of backend authority and no import or fallback to the native Website Builder application.
 

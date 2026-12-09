@@ -77,3 +77,65 @@ def test_resp_decoder():
     import io
     c=probe.RESP.__new__(probe.RESP); c.file=io.BytesIO(b'*2\r\n$3\r\nabc\r\n:2\r\n')
     assert c.read()==['abc',2]
+
+
+def test_safe_http_diagnostics():
+    class SEHDeploymentError(Exception): pass
+    class RFCError(Exception): pass
+    assert bc.safe_error(SEHDeploymentError('Coolify returned HTTP 401 for GET /api/v1/services'))['http_status']==401
+    assert bc.safe_error(RFCError('EMAIL_RFC_COOLIFY_HTTP_403'))['http_status']==403
+    assert 'private-secret' not in json.dumps(bc.safe_error(RuntimeError('private-secret')))
+
+
+def test_registered_default_and_explicit_local(monkeypatch,tmp_path):
+    monkeypatch.setattr(bc,'ROOT',tmp_path)
+    calls=[]
+    monkeypatch.setattr(bc,'registered_targets',lambda root,rid,network:[('mainnet','coolify-a'),('test','coolify-a')])
+    def inv(root,network,host,rid):
+        calls.append((network,host)); return {'target':network+'/'+host,'status':'PASS','finalists':[]}
+    monkeypatch.setattr(bc,'registered_inventory',inv)
+    monkeypatch.setattr(bc,'coolify_inventory',lambda label: {'target':label,'status':'PASS','finalists':[]})
+    assert bc.main(['inventory'])==0
+    assert calls==[('mainnet','coolify-a'),('test','coolify-a')]
+    assert bc.main(['inventory','--target','local'])==0
+    assert len(calls)==2
+    assert bc.main(['inventory','--host','coolify-missing'])==1
+
+
+def test_registry_failure_does_not_fallback(monkeypatch,tmp_path):
+    monkeypatch.setattr(bc,'ROOT',tmp_path)
+    def blocked(*a): raise RuntimeError('private-secret')
+    monkeypatch.setattr(bc,'registered_targets',blocked)
+    monkeypatch.setattr(bc,'coolify_inventory',lambda *a: pytest.fail('unsafe fallback'))
+    assert bc.main(['inventory'])==1
+    reports=list(tmp_path.rglob('report.json'))
+    assert len(reports)==1 and 'private-secret' not in reports[0].read_text()
+
+
+def test_nats_connect_wire_credentials(monkeypatch):
+    import io
+    class Socket:
+        def __init__(self): self.sent=[]; self.incoming=io.BytesIO(b'INFO {"auth_required":true}\r\nPONG\r\n')
+        def settimeout(self, seconds): pass
+        def makefile(self, mode): return self.incoming
+        def sendall(self, data): self.sent.append(data)
+        def close(self): pass
+    sock=Socket()
+    monkeypatch.setattr(probe.socket, 'create_connection', lambda *a: sock)
+    c=probe.NATS('engine', 'test-secret')
+    try:
+        connect, ping, _=sock.sent[0].split(b'\r\n')
+        assert ping==b'PING'
+        fields=json.loads(connect.removeprefix(b'CONNECT '))
+        assert fields['user']=='bc' and fields['pass']=='test-secret'
+        assert 'password' not in fields and fields['tls_required'] is False
+    finally: c.close()
+
+
+@pytest.mark.parametrize('stdout,expected',[('BC01_PROBE_FAIL AUTH_REJECTED','PROBE_AUTH_REJECTED'),('BC01_PROBE_FAIL private-secret','docker run exit 1')])
+def test_probe_diagnostics_allowlist(monkeypatch, stdout, expected):
+    import subprocess
+    monkeypatch.setattr(bc.subprocess,'run',lambda *a,**k:subprocess.CompletedProcess([],1,stdout,'private-secret'))
+    with pytest.raises(bc.Failed) as exc:
+        bc.docker(['run','-i','python','-c','probe'],stdin='private-secret')
+    assert str(exc.value)==expected

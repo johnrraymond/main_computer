@@ -1,0 +1,604 @@
+{
+  "kafka": {
+    "kind": "service",
+    "fixture": "Single broker in KRaft mode; independent producer and consumer",
+    "required_checks": [
+      "Publish ordered nonce-tagged records to a partition",
+      "read exact offsets from a separate consumer",
+      "restart broker and replay",
+      "reject invalid credentials"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "redpanda": {
+    "kind": "service",
+    "fixture": "Single broker; independent Kafka-compatible producer and consumer",
+    "required_checks": [
+      "Publish ordered nonce-tagged records using Kafka protocol",
+      "replay by offset",
+      "resume a consumer group",
+      "restart and verify retained records",
+      "reject unauthorized client"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "windmill": {
+    "kind": "platform",
+    "fixture": "Windmill server, isolated worker, PostgreSQL; deterministic script",
+    "required_checks": [
+      "Submit a script with input 6 and obtain 42 from a separate client",
+      "interrupt a worker and observe documented job recovery or explicit terminal failure",
+      "cancel queued job",
+      "deny unauthorized submission"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "prefect": {
+    "kind": "platform",
+    "fixture": "Prefect API, worker and isolated flow storage",
+    "required_checks": [
+      "Register a flow with dependent tasks",
+      "submit via API",
+      "verify remote result and retry following injected transient failure",
+      "retrieve run state after client exit",
+      "cancel pending run"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "dagster": {
+    "kind": "platform",
+    "fixture": "Dagster instance, execution process and isolated run storage",
+    "required_checks": [
+      "Materialize two dependent assets with a nonce",
+      "verify downstream result and recorded lineage",
+      "inject upstream failure and ensure downstream is not marked successful",
+      "rerun and verify successful materialization"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "n8n": {
+    "kind": "service",
+    "fixture": "Isolated n8n, deterministic HTTP fixture and persistent volume",
+    "required_checks": [
+      "Import a webhook workflow",
+      "invoke fixture and transform response",
+      "verify independent result and persisted workflow after restart",
+      "deny unauthorized administration"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "activepieces": {
+    "kind": "platform",
+    "fixture": "Activepieces, required database and queue, deterministic HTTP fixture",
+    "required_checks": [
+      "Publish a flow that reads fixture and transforms nonce",
+      "verify trigger and run result",
+      "recover flow definition after restart",
+      "deny unauthorized run or administration"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "camel": {
+    "kind": "library",
+    "fixture": "Pinned Camel runtime and local HTTP/message fixtures",
+    "required_checks": [
+      "Translate a structured HTTP payload into an event and back",
+      "assert headers and content",
+      "route invalid payload to error endpoint",
+      "verify no successful result for invalid input"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "jupyter-gateway": {
+    "kind": "platform",
+    "fixture": "Gateway and separately launched kernel; isolated token and kernel lifecycle",
+    "required_checks": [
+      "Launch remote kernel, execute deterministic calculation, retrieve result through separate client, interrupt an active computation, delete kernel and deny invalid token"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "supabase": {
+    "kind": "platform",
+    "fixture": "Isolated PostgreSQL, auth, API gateway, realtime and object storage services",
+    "required_checks": [
+      "Create two users",
+      "enforce row-level access",
+      "write/read via data API",
+      "receive real-time change",
+      "upload/download object",
+      "deny cross-user access",
+      "restore records and object after restart"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "appwrite": {
+    "kind": "platform",
+    "fixture": "Self-hosted API, database, workers and storage",
+    "required_checks": [
+      "Create two users",
+      "write/read document and file through separate clients",
+      "enforce permissions",
+      "exercise one event/function if available in tested edition",
+      "restart and verify persistence"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "pocketbase": {
+    "kind": "service",
+    "fixture": "PocketBase with persistent data and two independent users",
+    "required_checks": [
+      "Create collection and access rules",
+      "persist record and file",
+      "receive realtime change",
+      "reject second user's protected read",
+      "restart and retrieve exact content"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "nhost": {
+    "kind": "platform",
+    "fixture": "PostgreSQL, Hasura GraphQL API, auth and storage",
+    "required_checks": [
+      "Authenticate users",
+      "insert/query row through GraphQL",
+      "enforce row permissions",
+      "upload and retrieve file",
+      "verify subscription event and persistence across restart"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "searxng": {
+    "kind": "service",
+    "fixture": "SearXNG and local deterministic upstream search endpoint; no internet dependence",
+    "required_checks": [
+      "Query known fixture results",
+      "verify title, URL and query forwarding",
+      "exercise second upstream or explicit failure handling",
+      "verify JSON result from independent client",
+      "no request to public search service"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "pgvector": {
+    "kind": "extension",
+    "fixture": "PostgreSQL with vector extension; independent SQL clients",
+    "required_checks": [
+      "Insert deterministic vectors",
+      "verify exact nearest-neighbor order with distance",
+      "filter results",
+      "restart and query same values",
+      "reject unauthorized SQL access"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "arrow-flight": {
+    "kind": "library",
+    "fixture": "Arrow Flight server and separate client processes",
+    "required_checks": [
+      "Serve typed record batches",
+      "retrieve by ticket",
+      "verify schema, null values and exact aggregate",
+      "reject invalid ticket",
+      "stream multiple batches without truncation"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "garage": {
+    "kind": "service",
+    "fixture": "Garage single-node test layout; S3 client and separate credential",
+    "required_checks": [
+      "Initialize layout, create bucket and scoped key",
+      "write/read nonce-tagged object",
+      "list objects",
+      "deny wrong key",
+      "restart and independently verify exact bytes"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "ceph": {
+    "kind": "platform",
+    "fixture": "Disposable isolated Ceph topology with sufficient disks; no host raw devices",
+    "required_checks": [
+      "Write and read object through gateway",
+      "verify distinct filesystem/block fixture if enabled",
+      "interrupt one replica in multi-node test and recover data",
+      "report topology and privileges explicitly"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "syncthing": {
+    "kind": "service",
+    "fixture": "Two isolated Syncthing peers with distinct volumes",
+    "required_checks": [
+      "Pair peers",
+      "synchronize nonce file",
+      "independently verify bytes",
+      "interrupt connection and change file",
+      "resume and verify convergence",
+      "reject unapproved peer"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "steel": {
+    "kind": "platform",
+    "fixture": "Steel service and independent browser clients with local HTML fixture",
+    "required_checks": [
+      "Create remote browser session",
+      "execute DOM interaction",
+      "disconnect and reconnect to same session",
+      "verify cookie/state continuity where supported",
+      "destroy session and reject stale session access"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "guacamole": {
+    "kind": "platform",
+    "fixture": "Guacamole, guacd, auth store and isolated virtual desktop",
+    "required_checks": [
+      "Authenticate",
+      "establish remote desktop connection",
+      "send bounded test input",
+      "verify visible result and second-client policy",
+      "disconnect and revoke session",
+      "deny invalid credentials"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "kasm": {
+    "kind": "platform",
+    "fixture": "Kasm manager, agent and isolated workspace image; disposable VM if required",
+    "required_checks": [
+      "Create workspace from authorized account",
+      "execute fixture and observe result",
+      "verify isolation between two sessions",
+      "stop workspace and reclaim resources",
+      "reject unauthorized launch"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "selkies": {
+    "kind": "platform",
+    "fixture": "Headless graphical desktop and WebRTC session client with deterministic fixture",
+    "required_checks": [
+      "Establish authenticated session",
+      "verify video frame changes after test input",
+      "disconnect/reconnect",
+      "destroy session",
+      "measure latency and deny invalid session access"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "langfuse": {
+    "kind": "platform",
+    "fixture": "Langfuse and required database, queue and object storage; synthetic trace fixture",
+    "required_checks": [
+      "Ingest trace with nested spans and known tokens",
+      "retrieve independently and verify parent-child linkage",
+      "reject invalid project credential",
+      "restart and verify trace retention"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "vllm": {
+    "kind": "service",
+    "fixture": "Pinned small licensed model and compatible CPU/GPU runtime; no uncontrolled download",
+    "required_checks": [
+      "Load model with recorded digest",
+      "serve deterministic bounded inference through remote client",
+      "verify concurrent requests and model identity",
+      "cancel or bound generation",
+      "reject unauthorized access if configured"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "ollama": {
+    "kind": "service",
+    "fixture": "Already installed or explicitly approved small model; isolated Ollama service",
+    "required_checks": [
+      "Discover model and version",
+      "generate bounded response",
+      "retrieve embeddings if supported by selected model",
+      "verify independent client and model unload behavior",
+      "prove no unapproved model pull"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "langgraph": {
+    "kind": "library",
+    "fixture": "Graph runtime and durable checkpointer; deterministic nodes, no paid inference",
+    "required_checks": [
+      "Run graph to interrupt",
+      "persist state",
+      "resume with separate process and verify expected result",
+      "retry without duplicate external effect",
+      "isolate thread IDs"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "nakama": {
+    "kind": "platform",
+    "fixture": "Nakama with compatible database and deterministic authoritative match module",
+    "required_checks": [
+      "Authenticate two clients",
+      "join same match",
+      "submit legal and illegal actions",
+      "assert server-controlled state and synchronized observations",
+      "disconnect/rejoin",
+      "deny unauthorized match access"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "godot": {
+    "kind": "runtime",
+    "fixture": "Headless Godot with deterministic minimal project; two independent runs",
+    "required_checks": [
+      "Execute simulation without editor",
+      "apply fixed input sequence",
+      "verify state and deterministic replay",
+      "save/reload state",
+      "demonstrate process exits cleanly"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "blender": {
+    "kind": "runtime",
+    "fixture": "Headless Blender and deterministic mesh construction script",
+    "required_checks": [
+      "Construct mesh, export artifact, reopen independently and verify geometry",
+      "render bounded frame",
+      "verify artifact hash or semantic geometry invariant",
+      "fail invalid input safely"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "gazebo": {
+    "kind": "runtime",
+    "fixture": "Headless Gazebo simulation and deterministic world; no GUI",
+    "required_checks": [
+      "Spawn controlled model, advance fixed simulation steps, read independent state, apply command, verify physical invariant and reset",
+      "measure reproducibility tolerance"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "gyoto": {
+    "kind": "runtime",
+    "fixture": "Pinned GYOTO with documented small metric/ray fixture",
+    "required_checks": [
+      "Trace a deterministic reference ray or image",
+      "compare to independently established numerical oracle within tolerance",
+      "repeat with second parameter",
+      "record units and tolerances"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "einsteinpy": {
+    "kind": "library",
+    "fixture": "EinsteinPy with fixed numeric/symbolic fixture and independent oracle",
+    "required_checks": [
+      "Compute known metric invariant or geodesic benchmark",
+      "verify units and analytic reference",
+      "repeat parameter change",
+      "reject invalid parameter",
+      "record tolerance"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "home-assistant": {
+    "kind": "service",
+    "fixture": "Isolated Home Assistant and simulated sensor/actuator integration, no real devices",
+    "required_checks": [
+      "Create simulated device state",
+      "subscribe to change",
+      "issue authorized command and verify resulting state",
+      "deny unauthorized control",
+      "restart and verify configured entity recovery"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "esphome": {
+    "kind": "runtime",
+    "fixture": "ESPHome configuration compiler and simulated or explicitly approved test device",
+    "required_checks": [
+      "Validate config",
+      "compile bounded fixture",
+      "exercise sensor event and actuator command on simulator/test device",
+      "reject invalid config",
+      "distinguish compile-only from device qualification"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "matrix": {
+    "kind": "platform",
+    "fixture": "Matrix homeserver and two synthetic users; no public federation",
+    "required_checks": [
+      "Register users",
+      "create room, send event, sync from independent client",
+      "verify history after restart",
+      "reject outsider read",
+      "federation tested separately"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "automerge": {
+    "kind": "library",
+    "fixture": "Automerge library with independent clients and serialized changes",
+    "required_checks": [
+      "Create divergent concurrent edits",
+      "merge both orders and verify convergence",
+      "apply duplicate change",
+      "reopen serialized document and verify deterministic result"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "keycloak": {
+    "kind": "service",
+    "fixture": "Keycloak, database and two test clients/roles",
+    "required_checks": [
+      "Issue OIDC token",
+      "validate signature and issuer",
+      "enforce scopes at independent resource fixture",
+      "reject expired/invalid token",
+      "revoke session and verify expected behavior"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "authentik": {
+    "kind": "platform",
+    "fixture": "Authentik server, worker, database and independent resource fixture",
+    "required_checks": [
+      "Authenticate test user, issue scoped token, verify allowed and denied resource operations, revoke session",
+      "restore configuration after restart"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "headscale": {
+    "kind": "service",
+    "fixture": "Headscale and two disposable clients in isolated test network; no host routes",
+    "required_checks": [
+      "Enroll authorized nodes",
+      "verify private connectivity and ACL denial",
+      "revoke node and verify access blocked",
+      "retain topology and require explicit permission for privileged fixture"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "opentelemetry": {
+    "kind": "service",
+    "fixture": "OpenTelemetry Collector and local trace/metric/log sink",
+    "required_checks": [
+      "Emit correlated synthetic spans and metrics",
+      "verify IDs and attributes at independent sink",
+      "exercise retry after sink interruption",
+      "confirm no secret payload in telemetry"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "loki": {
+    "kind": "service",
+    "fixture": "Loki and independent log producer/query client",
+    "required_checks": [
+      "Ingest labelled nonce logs",
+      "query exact matching subset",
+      "verify time/filter boundaries",
+      "restart and retrieve retained logs",
+      "test tenancy if configured"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "jaeger": {
+    "kind": "service",
+    "fixture": "Jaeger with selected persistence and synthetic span producer",
+    "required_checks": [
+      "Ingest parent/child trace",
+      "independently retrieve trace and verify timing/relationship",
+      "deny unauthorized access at selected boundary",
+      "test persistence only when configured"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "schemathesis": {
+    "kind": "library",
+    "fixture": "Schema-driven deterministic API with seeded valid and deliberately invalid implementation",
+    "required_checks": [
+      "Generate bounded cases",
+      "prove known conforming endpoint passes and seeded violation fails",
+      "preserve reproducible seed and minimal counterexample",
+      "no external target"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "kopia": {
+    "kind": "runtime",
+    "fixture": "Encrypted local disposable repository and two independent clients",
+    "required_checks": [
+      "Snapshot fixture",
+      "remove original",
+      "restore and verify bytes",
+      "detect wrong password",
+      "repeat incremental snapshot and verify both versions recoverable"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "foundationdb": {
+    "kind": "service",
+    "fixture": "Isolated FoundationDB cluster and matching client bindings",
+    "required_checks": [
+      "Write/read transactional values from independent processes",
+      "provoke concurrent conflicting writes and verify retry/serializable invariant",
+      "restart and verify retained state",
+      "no existing ledger writes"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "directus": {
+    "kind": "platform",
+    "fixture": "Disposable Directus, PostgreSQL and optional Redis; test schema and scoped tokens",
+    "required_checks": [
+      "Create collection",
+      "insert/read through API",
+      "enforce role and field permissions",
+      "reject unauthorized write",
+      "restart and read persisted data",
+      "retain existing production stack untouched"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  },
+  "gofer": {
+    "kind": "service",
+    "fixture": "Reuse existing Email acceptance with disposable credentials and mail fixture; import exact prior evidence only after validation",
+    "required_checks": [
+      "Verify headless auth, folder discovery, search, flags, raw MIME, attachments, send/reply and outgoing sync",
+      "revoke session",
+      "link original Email bake-in without altering production"
+    ],
+    "dependency_state": "PLANNED_NOT_RESOLVED",
+    "contract_status": "PROPOSED_NOT_IMPLEMENTED"
+  }
+}

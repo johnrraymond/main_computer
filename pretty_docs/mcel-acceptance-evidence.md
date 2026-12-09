@@ -196,7 +196,7 @@ It includes:
 The app truth gate reads the report's `results` entries. An app passes
 acceptance only when every currently enforceable contract in that app passes.
 
-## Current baseline
+## Historical implementation baseline (Patch 28a; not current release disposition)
 
 Patch 28a binds the specified Calculator no-hidden-mutation contract to focused
 boundary tests covering local arithmetic/graph execution, explicit model and
@@ -216,6 +216,12 @@ visible as `not-due`.
 The runner still exposes real failures. Precision removes false amplification;
 it does not suppress a failing bound contract.
 
-## Package-local baseline
+## Historical package-local baseline (retired Contract Counter fixture)
 
-Contract Counter declares `contract-counter.acceptance.operation-control` in `mcel_apps/contract-counter/requirements.md` and binds it locally through `tests/mcel_acceptance_bindings.json`. The bound test executes increment, reset, stale, duplicate, prohibited, and failed-postcondition paths through `mcel-application-runtime.js` layered over `mcel-scm.js`. The app-scoped command returns passing evidence without a central binding-catalog edit.
+The historical Contract Counter fixture declared `contract-counter.acceptance.operation-control` in `mcel_apps/contract-counter/requirements.md` and bound it locally through `tests/mcel_acceptance_bindings.json`. The bound test executed increment, reset, stale, duplicate, prohibited, and failed-postcondition paths through `mcel-application-runtime.js` layered over `mcel-scm.js`. The app-scoped command returned passing evidence without a central binding-catalog edit.
+
+## Current release integration (December 8, 2026)
+
+The package-local responsibility map in [application scaffolding](mcel-application-scaffolding.md) is normative. Contract Counter and Workbench are retired examples; use the active shared application/package/conformance mechanics, not fixture-specific helpers. Existing legacy central contracts retain their declared bindings. Do not create another registry or manually maintain duplicate package obligations in unrelated central files.
+
+The release application consumer currently builds the central requirements registry, whereas `mcel_app_prove.py` already validates package-local requirements through that parser and `mcel_acceptance_runner.py` already supports package-local binding discovery. The December 8 audit records incomplete/malformed contracts, missing bindings and stale or missing admitted evidence. Merely combining inputs does not establish a complete contract: duplicate identities, semantic conflicts, missing block families, invalid selectors and absent proof must fail closed. The package-local proof helper also requires central strict-schema readiness; a correction must address that dependency, not bypass it. Use the existing authorities with differential verification before changing defaults. The [release patch plan](release-acceptance-0.1.0-patch-plan.md) tracks the targeted repair. MCEL V1 four-app qualification remains separate from Main Computer release certification. No source or evidence promotion is authorized by this status update.

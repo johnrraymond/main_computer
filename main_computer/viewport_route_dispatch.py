@@ -2316,7 +2316,7 @@ def dispatch_get(self) -> None:
     if route_path == "/api/applications/deployment/controllers":
         self._handle_deployment_controllers()
         return
-    if route_path in {"/api/applications/web-studio/projects", "/api/applications/web-studio/projects/open"}:
+    if route_path in {"/api/applications/web-studio/projects", "/api/applications/web-studio/projects/open", "/api/applications/web-studio/projects/runtime", "/api/applications/web-studio/projects/publishing", "/api/applications/web-studio/projects/assets"}:
         from main_computer.web_studio_project_routes import handle_web_studio_projects
         handle_web_studio_projects(self, "GET")
         return
@@ -2763,7 +2763,7 @@ def dispatch_post(self) -> None:
     if route_path in {"/api/applications/website-builder/chat", "/api/applications/website-builder/chat/edit"}:
         self._handle_website_builder_chat_edit()
         return
-    if route_path in {"/api/applications/web-studio/projects/create", "/api/applications/web-studio/projects/save", "/api/applications/web-studio/projects/archive", "/api/applications/web-studio/projects/preview", "/api/applications/web-studio/projects/preview/release"}:
+    if route_path in {"/api/applications/web-studio/projects/ai/propose", "/api/applications/web-studio/projects/create", "/api/applications/web-studio/projects/save", "/api/applications/web-studio/projects/archive", "/api/applications/web-studio/projects/preview", "/api/applications/web-studio/projects/preview/release", "/api/applications/web-studio/projects/runtime", "/api/applications/web-studio/projects/publishing"}:
         from main_computer.web_studio_project_routes import handle_web_studio_projects
         handle_web_studio_projects(self, "POST")
         return

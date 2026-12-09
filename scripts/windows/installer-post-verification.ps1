@@ -1,3 +1,28 @@
+# Called by the build and Setup-path acceptance runners. Do not load retry
+# policy from the selected (possibly older) installation.
+$script:InstalledReadinessDriver = Join-Path $PSScriptRoot '../../main_computer/bootstrap/installed_verification.py'
+function Invoke-InstalledReadiness {
+    param([string]$Root, [string]$Mode, [string]$ManifestSha256, [string]$ReportPath)
+    $launcherPath = Join-Path $Root 'runtime/start_stop/main-computer-launcher.json'
+    $recordPath = Join-Path $Root 'runtime/main-computer-install.json'
+    $launch = Get-Content -LiteralPath $launcherPath -Raw | ConvertFrom-Json
+    $record = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+    $python = [string]$launch.venv_python
+    if ($launch.schema_version -ne 1 -or $launch.tree_kind -ne 'installed' -or $launch.mode -ne $Mode -or
+        $record.mode -ne $Mode -or [IO.Path]::GetFullPath([string]$launch.install_root) -ine [IO.Path]::GetFullPath($Root) -or
+        [IO.Path]::GetFullPath([string]$record.install_root) -ine [IO.Path]::GetFullPath($Root) -or
+        -not [IO.Path]::IsPathRooted($python) -or $python -ine $record.venv_python -or
+        -not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'VERIFY_READINESS_LAUNCHER_MISMATCH' }
+    foreach ($path in @($Root, $launcherPath, $recordPath, $python, $script:InstalledReadinessDriver)) {
+        $item = Get-Item -LiteralPath $path -Force
+        while ($null -ne $item) {
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'VERIFY_READINESS_REDIRECTED_PATH' }
+            if ($item -is [IO.FileInfo]) { $item = $item.Directory } else { $item = $item.Parent }
+        }
+    }
+    & $python -I -B -u $script:InstalledReadinessDriver --root $Root --mode $Mode --expected-manifest-sha256 $ManifestSha256 --report-path $ReportPath
+}
+
 # Dot-sourced by the existing NSIS builder. No installer or resident services
 # are started unless the maintainer explicitly requests the Debug lane.
 function Write-PostInstallManifest {
@@ -13,6 +38,7 @@ function Write-PostInstallManifest {
         'main_computer/auth_hostnames.py', 'main_computer/slh/storage.py',
         'tools/mcel_functional_auth.py', 'scripts/main-computer-start-stop.ps1',
         'scripts/windows/post-install-verify.py', 'scripts/windows/verify-main-computer-installation.ps1',
+        'main_computer/bootstrap/installed_verification.py', 'main_computer/bootstrap/data_recovery.py',
         'main_computer/gateway_domains.py',
         'main_computer/auth_bootstrap_service.py',
         'main_computer/auth_bootstrap_service_deployment.py',
@@ -233,7 +259,7 @@ function Invoke-InstallerPostVerification {
         $record.startup_exit_code = $startup.ExitCode
         $receipt = Join-Path $installed ("runtime/reports/post-install-verification/" + $Manifest.BuildId + '.json')
         $record.installed_report = $receipt
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installed 'scripts/windows/verify-main-computer-installation.ps1') -ExpectedManifestSha256 $Manifest.Sha256 -ReportPath $receipt
+        Invoke-InstalledReadiness -Root $installed -Mode debug -ManifestSha256 $Manifest.Sha256 -ReportPath $receipt
         $record.verifier_exit_code = $LASTEXITCODE
         if ($LASTEXITCODE -ne 0) { throw 'VERIFY_INSTALL_POST_INSTALL_CHECK_FAILED' }
         $observed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json

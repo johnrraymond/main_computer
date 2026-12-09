@@ -4,6 +4,9 @@ import json
 import uuid
 from datetime import datetime, timezone
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import contextmanager
+from threading import Thread
 from pathlib import Path
 from urllib.parse import urlsplit
 import pytest
@@ -27,13 +30,23 @@ def setup(root):
 def make(root,before,overlay=None,mode='draft'):
     status,v=call(root,BASE+'/preview',{'site_id':'alpha-site','revision':before['revision'],'overlay':overlay or {},'mode':mode});assert status==200,v;return v
 
-def test_snapshot_static_http_and_revocation(tmp_path):
-    before=setup(tmp_path);beta=read_website_project_files(tmp_path,'beta-site');site=tmp_path/'runtime/websites/alpha-site'
+@pytest.mark.parametrize('newline', [b'\n', b'\r\n'], ids=['LF', 'CRLF'])
+def test_snapshot_static_http_and_revocation(tmp_path,newline):
+    setup(tmp_path);site=tmp_path/'runtime/websites/alpha-site'
+    # Exercise both on-disk representations on every platform. The editor
+    # reader normalizes text, whereas static HTTP must preserve saved bytes.
+    css_path=site/'style.css'
+    css_text=css_path.read_text(encoding='utf-8')
+    saved_css_bytes=css_text.encode('utf-8').replace(b'\n',newline)
+    css_path.write_bytes(saved_css_bytes)
+    before=read_website_project_files(tmp_path,'alpha-site');beta=read_website_project_files(tmp_path,'beta-site')
+    assert before['css']==css_text
+    assert css_path.read_bytes()==saved_css_bytes
     v=make(tmp_path,before,{'html':'<!doctype html><h1>Unsaved</h1>','css':'/* draft */','js':'window.executed=true;'});saved=make(tmp_path,before,mode='saved')
     try:
         status,headers,body=request(v,'/');assert status==200 and b'Unsaved' in body;assert 'sandbox allow-scripts' in headers['Content-Security-Policy'];assert "form-action 'none'" in headers['Content-Security-Policy'];assert v['origin'] in headers['Content-Security-Policy'];assert headers['Cache-Control']=='no-store'
         assert request(v,'/style.css')[2]==b'/* draft */';assert request(v,'/script.js')[2]==b'window.executed=true;';assert request(v,'/runtime.js')[0]==200
-        assert request(saved,'/style.css')[2]==before['css'].encode();assert b'Unsaved' not in request(saved,'/')[2]
+        assert request(saved,'/style.css')[2]==saved_css_bytes;assert b'Unsaved' not in request(saved,'/')[2]
         assert request(v,'/blog')[2].endswith(b'<h1>Blog page</h1>')
         assert request(v,'/assets/test.json')[2]==b'{"test":1}'
         (site/'assets/test.json').write_text('{"test":2}');assert request(v,'/assets/test.json')[2]==b'{"test":1}'
@@ -42,6 +55,7 @@ def test_snapshot_static_http_and_revocation(tmp_path):
         assert request(v,'/','POST')[0]==405;assert request(v,'/',host='localhost:'+str(urlsplit(v['origin']).port))[0]==404
         assert request(v,'/__ws04/embedded')[0]==200;assert b'sandbox="allow-scripts"' in request(v,'/__ws04/viewer')[2]
         assert read_website_project_files(tmp_path,'alpha-site')==before and read_website_project_files(tmp_path,'beta-site')==beta
+        assert css_path.read_bytes()==saved_css_bytes
         assert call(tmp_path,BASE+'/preview/release',{'token':v['token']})[0]==200;assert request(v,'/')[0]==410;assert request(saved,'/')[0]==200
     finally:
         for x in [v,saved]:SERVICE.release(tmp_path,x['token'])
@@ -52,6 +66,79 @@ def test_snapshot_refuses_invalid_overlay_and_stale_revision(tmp_path):
         assert call(tmp_path,BASE+'/preview',{**body,**bad})[0]==400
     save_website_project_files(tmp_path,'alpha-site',css='/* competing write */');assert call(tmp_path,BASE+'/preview',body)[0]==409
     assert not public_path('assets/.env') and not public_path('data/file.sqlite')
+
+
+@contextmanager
+def real_loopback_host(root, bridge):
+    """Serve the canonical host and disposable project handlers over real HTTP.
+
+    Playwright route.fulfill does not establish a transport-level loopback
+    address space. Do not use it for the live host or preview requests.
+    This narrowly scoped server is a test fixture, not a production shell.
+    """
+    html=render_web_studio_page(ROOT).encode('utf-8')
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def respond(self,status,body,mime):
+            self.send_response(status)
+            self.send_header('Content-Type',mime)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            try:self.wfile.write(body)
+            except (BrokenPipeError,ConnectionResetError):pass
+        def json_response(self,status,value):
+            self.respond(status,json.dumps(value).encode('utf-8'),'application/json')
+        def do_GET(self):
+            path=urlsplit(self.path).path
+            if path=='/applications/web-studio':
+                self.respond(200,html,'text/html; charset=utf-8')
+            elif path in (BASE,BASE+'/open'):
+                self.json_response(*bridge(self.path,None))
+            else:self.respond(404,b'Not found','text/plain')
+        def do_POST(self):
+            # The preview workflow has no reason to call any persistent writer.
+            if self.path not in (BASE+'/preview',BASE+'/preview/release'):
+                self.respond(405,b'Not admitted','text/plain');return
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=16*1024*1024:raise ValueError('invalid size')
+                body=json.loads(self.rfile.read(length))
+                if not isinstance(body,dict):raise ValueError('invalid body')
+            except (ValueError,TypeError):
+                self.respond(400,b'Invalid request','text/plain');return
+            self.json_response(*bridge(self.path,body))
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    server.daemon_threads=True
+    worker=Thread(target=server.serve_forever,daemon=True);worker.start()
+    try:yield f'http://127.0.0.1:{server.server_port}'
+    finally:
+        server.shutdown();server.server_close();worker.join(timeout=5)
+
+
+def test_real_loopback_host_http_contract(tmp_path):
+    setup(tmp_path)
+    def bridge(path,body):return call(tmp_path,path,body)
+    with real_loopback_host(tmp_path,bridge) as origin:
+        def get(path,method='GET',body=None):
+            conn=HTTPConnection('127.0.0.1',urlsplit(origin).port,timeout=5)
+            try:
+                conn.request(method,path,body=body,headers={'Content-Type':'application/json'})
+                r=conn.getresponse();return r.status,r.read()
+            finally:conn.close()
+        status,body=get('/applications/web-studio');assert status==200 and b'McelWebStudioBootstrap.start()' in body and b'wsTestRequest' not in body
+        status,body=get(BASE);assert status==200 and {v['id'] for v in json.loads(body)['sites']}=={'alpha-site','beta-site','hub-site'}
+        before=read_website_project_files(tmp_path,'alpha-site')
+        payload={'site_id':'alpha-site','revision':before['revision'],'mode':'draft','overlay':{'html':'<h1>HTTP snapshot</h1>'}}
+        status,body=get(BASE+'/preview','POST',json.dumps(payload));assert status==200
+        v=json.loads(body)
+        try:
+            assert request(v,'/')[0]==200 and b'HTTP snapshot' in request(v,'/')[2]
+            assert get(BASE+'/save','POST','{}')[0]==405
+            assert get(BASE+'/preview/release','POST',json.dumps({'token':v['token']}))[0]==200
+            assert request(v,'/')[0]==410
+        finally:SERVICE.release(tmp_path,v['token'])
+        assert read_website_project_files(tmp_path,'alpha-site')==before
 
 
 def browser_workflow(tmp_path,live):
@@ -65,22 +152,16 @@ def browser_workflow(tmp_path,live):
         result=call(tmp_path,path,body)
         if path==BASE+'/preview' and result[0]==200:created.append(result[1])
         return result
-    with sync_playwright() as p:
-        browser,_=launch_semantic_browser(p)
+    with real_loopback_host(tmp_path,bridge) as host_origin, sync_playwright() as p:
+        browser,browser_label=launch_semantic_browser(p)
         try:
-            page=browser.new_page(viewport={'width':1600,'height':1000});page.context.route('https://privileged.invalid/**',lambda r:r.abort());page.on('request',lambda r:requests.append(r.url));page.on('console',lambda m:print('CONSOLE',m.type,m.text[:500],flush=True) if m.type in ('error','warning') else None);page.on('requestfailed',lambda r:print('REQUEST FAILED',r.url,r.failure,flush=True));page.on('dialog',lambda d:d.accept());page.expose_function('wsTestRequest',bridge)
-            injection='''<script>window.fetch=async(path,opts={})=>{const [status,value]=await window.wsTestRequest(String(path),opts.body?JSON.parse(opts.body):null);return new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});};</script>'''
-            host=render_web_studio_page(ROOT).replace('</head>',injection+'</head>',1)
-            # The interception mode still renders real documents with real response headers;
-            # the live gate leaves preview network transport entirely to the browser.
-            if not live:
-                def preview_route(route):
-                    u=urlsplit(route.request.url);status,headers,body=SERVICE.response(u.netloc,u.path+('?' + u.query if u.query else ''));route.fulfill(status=status,headers=headers,body=body)
-                page.context.route('http://*.localhost:*/**',preview_route)
-                page.set_content(host,wait_until='load')
-            else:
-                page.route('http://localhost:8765/**',lambda r:r.fulfill(status=200,content_type='text/html',body=host) if r.request.url=='http://localhost:8765/applications/web-studio' else r.abort())
-                page.goto('http://localhost:8765/applications/web-studio',wait_until='load',timeout=20000)
+            page=browser.new_page(viewport={'width':1600,'height':1000});page.context.route('https://privileged.invalid/**',lambda r:r.abort());page.context.on('request',lambda r:requests.append(r.url));page.on('console',lambda m:print('CONSOLE',m.type,m.text[:500],flush=True) if m.type in ('error','warning') else None);page.on('requestfailed',lambda r:print('REQUEST FAILED',r.url,r.failure,flush=True));page.on('dialog',lambda d:d.accept())
+            assert live, 'This workflow requires actual host and preview transport'
+            response=page.goto(host_origin+'/applications/web-studio',wait_until='load',timeout=20000)
+            assert response and response.ok
+            address=response.server_addr()
+            assert address and address['ipAddress']=='127.0.0.1',address
+            print('WS04 HOST TRANSPORT',host_origin,address,'BROWSER',browser_label,browser.version,flush=True)
             assert page.evaluate('window.__mcelAppMountReady') is True
             run=lambda n,a={}:page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[n,a])
             assert run('choose-site',{'key':'alpha-site'})['disposition']=='selected';page.wait_for_function('window.__mcelWorkbench.app.readState("state:source")?.site==="alpha-site"')
@@ -126,7 +207,7 @@ def browser_workflow(tmp_path,live):
                 text=str(value)
                 for v in created:text=text.replace(v['token'],'<preview-token>')
                 return text
-            (dest/'report.json').write_text(json.dumps({'status':'FAIL','live_transport':live,'error':redact(error),'frames':[redact(f.url) for f in page.frames],'requests':[redact(u) for u in requests]},indent=2),encoding='utf-8')
+            (dest/'report.json').write_text(json.dumps({'status':'FAIL','live_transport':live,'host_origin':host_origin,'browser':browser_label,'browser_version':browser.version,'error':redact(error),'frames':[redact(f.url) for f in page.frames],'requests':[redact(u) for u in requests]},indent=2),encoding='utf-8')
             try:page.screenshot(path=str(dest/'failure.png'),timeout=3000)
             except Exception:pass
             print('WS04 DIAGNOSTICS',dest/'report.json',flush=True);raise

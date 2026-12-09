@@ -163,7 +163,7 @@ def run(root,folder,args):
                     # Revalidate the known compact emitter on historical stock C,
                     # then build the newly emitted program with fresh B03V6
                     # proof/native gates. All reuse is per exact recipe.
-                    code=v9.guest(SimpleNamespace(run=str(root/HISTORICAL),resume=None,target_run=str(target),components=3,part_seconds=600,validation_seconds=3600,budget_gib=16,max_declarations=2400,validate_only=False))
+                    code=v9.guest(SimpleNamespace(run=str(root/HISTORICAL),resume=None,target_run=str(target),components=3,part_seconds=600,validation_seconds=3600,budget_gib=16,max_declarations=2400,validate_only=False,partition_strategy=getattr(args,'partition_strategy','static'),partition_profile=getattr(args,'partition_profile',None)))
                     report=v9.v7.read(v9.ACTIVE);return {'status':report.get('status') if code==0 else 'FAILED','exit':code,'report_path':str(v9.ACTIVE),'details':report}
                 stage('native',v9.FULL_GOOD,native)
     drift=[rel for rel,sha in before.items() if not (root/rel).is_file() or e.sha((root/rel).read_bytes())!=sha]
@@ -174,7 +174,9 @@ def run(root,folder,args):
     print('LAW_SLH SUMMARY',json.dumps({'status':r['status'],'blockers':r['blockers'],'not_executed':r['not_executed'],'report':str(folder/'report.json')}),flush=True);return r
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--timeout',type=int,default=600);p.add_argument('--new-laws-only',action='store_true');p.add_argument('--proof-only',action='store_true');p.add_argument('--source-only',action='store_true');a=p.parse_args(argv)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--timeout',type=int,default=600);p.add_argument('--new-laws-only',action='store_true');p.add_argument('--proof-only',action='store_true');p.add_argument('--source-only',action='store_true');p.add_argument('--partition-strategy',choices=('baseline','static','profile'),default='static');p.add_argument('--partition-profile',type=Path);a=p.parse_args(argv)
+    if (a.partition_strategy=='profile')!=(a.partition_profile is not None):p.error('profile strategy requires --partition-profile, other strategies forbid it')
+    if a.partition_profile is not None and (a.source_only or a.proof_only or a.new_laws_only):p.error('profile requires a full native build')
     if a.timeout<=0:p.error('positive timeout required')
     if not a.source_only and not (sys.platform=='linux' and os.environ.get('PY2BEND_EXECUTION_BACKEND')=='docker-v1'):
         from . import docker_toolchain

@@ -15,7 +15,7 @@ PORT = ROOT / 'main_computer/web/applications/scripts/mcel-revision-control-port
 
 def test_working_units_and_authority():
     ir = compile_revision_control(ROOT)
-    assert len(ir['effects']) == 111 and len(ir['intents']) == 125
+    assert len(ir['effects']) == 112 and len(ir['intents']) == 126
     assert not ir['layouts']
     plan = plan_semantic_workspace(ir, ROOT)
     verify_semantic_workspace_plan(ir, plan, ROOT)
@@ -24,7 +24,7 @@ def test_working_units_and_authority():
     assert [r.rsplit('.', 1)[-1] for r in zones['status']['members']] == ['repository-context', 'activity']
     get_unit = lambda path: json.loads(re.search(r'const UNIT=Object.freeze\((\{.*?\})\);', path.read_text(encoding='utf-8')).group(1))
     units = get_unit(APP)
-    assert units == get_unit(PORT) and len(units) == 36 and len(set(units.values())) == 13
+    assert units == get_unit(PORT) and len(units) == 36 and len(set(units.values())) == 14
     surface = ir['surfaces'][0]
     regions = {r['id'].rsplit('.', 1)[-1]: r for r in surface['interfaceIntent']['regions']}
     nodes = {n['id'].rsplit('.', 1)[-1]: n for n in surface['nodes']}

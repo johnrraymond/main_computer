@@ -1,0 +1,32 @@
+use_default_settings:
+  engines:
+    keep_only: []
+server:
+  secret_key: "FIXTURE_SECRET"
+  limiter: false
+  image_proxy: false
+search:
+  formats: [html, json]
+engines:
+  - name: fixture
+    engine: json_engine
+    shortcut: fx
+    categories: [general]
+    enable_http: true
+    search_url: http://source:8000/search?q={query}
+    results_query: results
+    url_query: url
+    title_query: title
+    content_query: content
+    disabled: false
+  - name: failedfixture
+    engine: json_engine
+    shortcut: ff
+    categories: [general]
+    enable_http: true
+    search_url: http://source:8000/fail?q={query}
+    results_query: results
+    url_query: url
+    title_query: title
+    content_query: content
+    disabled: false

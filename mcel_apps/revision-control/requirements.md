@@ -95,3 +95,67 @@ The 110 existing MAIN02E capability effects remain; this observation adds one
 read-only effect, making 111 total. Direct-action result scoping, navigation
 caption refinement and comprehensive narrow/theme/chrome acceptance remain
 subsequent UI work.
+
+## UI03 — Changes and commit working unit
+
+Changes keeps its changed-file collection and commit selection in the active
+view. The routine Inspect and commit region contains the highlighted-file diff,
+commit message and source, scoped review, explicit approval and durable result.
+Advanced selected-work forms (precise edits, shelf and archive) occupy a separate
+native region in the same view, so the file collection remains available; they
+retain their own exact-plan review and result. No new route, renderer or backend
+authority is introduced. Commit initiation is disabled while locked, reviewing
+or executing. The repository rail remains the repository-level lock authority.
+
+The review uses the immutable plan's selected paths and message, distinguishes
+index from worktree, and identifies whether the incumbent pre-commit hook is
+configured to run. Review does not claim a hook has passed. The terminal result
+uses the actual commit receipt's new_head and selected_count, reporting the
+hook result separately (including refusal and absent local.secrets). Successful
+commits submitted in the current Changes view request a read-only refresh of
+repository context and changed files; the historical result remains available.
+No implicit push, commit, hook modification or retry. All 111 effects and 125
+intents remain. Advanced forms are stacked below the routine unit, not hidden
+by a custom disclosure; common density and navigation refinement remains UI05.
+
+### UI04 — remaining operational working units
+
+The plan-producing intent-to-unit mapping remains authoritative for the live
+review, approval, submission and result. Approval labels describe the selected
+operation; other plan producers are unavailable while an operation is active or
+a different unit owns a reviewed plan. Observations remain available. The
+server remains the authority for lock, exact plan, scope and execution checks.
+
+The 23 direct-result intents project a typed last-action record into their
+owning region (change sets, remote binding, group membership, group policy,
+group jobs, operation reconciliation, repository management or repository
+context for lock/unlock). Request acceptance is not durable operation success.
+The activity rail contains the in-flight mirror and receipt activity only.
+Direct results are transient observations, not another operation journal;
+repository changes and group selection invalidate them. Existing binary
+policy and installed-release projections remain in Binaries.
+
+Named change-set preservation admits the actual `preserve_selected_work` plan
+only with the exact requested change-set id and version. Hook outcome is not
+claimed during review. Durable operations whose initiating unit is ambiguous
+are inspectable in Operations; journal restoration is not a synchronization
+check. All 111 effects, 125 intents, server endpoints and existing security
+mechanisms are preserved.
+
+### UI05 — semantic presentation density
+
+The native working units keep their typed observations and existing authority.
+Revision Control opts into the shared record presentation for context, review,
+progress and direct results: omit empty values, disclose internal scope/effect
+fields and exact approval metadata, abbreviate identifiers for display only,
+and retain full identifiers in keyboard-operable evidence disclosures. The
+operation result is not a fresh remote synchronization observation. Individual
+GitHub and Gitea results and blocked destination reasons remain visible.
+
+Repository navigation opts out of redundant field captions; the original
+field metadata, identity, path, status and selection semantics remain intact.
+Native workspace action flows group adjacent parameterless capability controls
+without changing their execution, condition, confirmation or sequence. Forms,
+state projections, navigation and semantic template groups are boundaries.
+The generic presentation options are opt-in; no app-specific renderer or
+chrome rules are introduced. All 111 effects and 125 intents remain intact.

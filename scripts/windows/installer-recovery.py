@@ -27,7 +27,14 @@ def command(action, phase, root, mode, path):
     if action == 'backup':
         return install_backup.main, args + ['--destination', str(path)] + (['--check'] if phase == 'preview' else [])
     if action in ('restore', 'portable'):
-        return install_restore.main, args + ['--backup', str(path)] + (['--portable'] if action == 'portable' else []) + (['--apply'] if phase == 'apply' else [])
+        # A new slot explicitly requests portable recovery. Otherwise infer
+        # from the verified backup identity, never from user terminology.
+        source = R.verify_backup(path).get('identity', {})
+        target = R.identity(root)
+        portable = action == 'portable' or not (source.get('mode') == target['mode'] and
+                    source.get('instance') == target['instance'] and
+                    R.same_path(source.get('root', ''), root))
+        return install_restore.main, args + ['--backup', str(path)] + (['--portable'] if portable else []) + (['--apply'] if phase == 'apply' else [])
     if action == 'revert':
         return install_rollback.main, args + (['--apply'] if phase == 'apply' else [])
     raise ValueError('Unknown recovery action')
@@ -60,6 +67,9 @@ def visible(line):
     match = re.match(r'^MC RESTORE ([a-z-]+) PASS(?: files=(\d+))?$', line)
     if match:
         return f'Restored {match[1]}' + (f': {match[2]} files' if match[2] else '')
+    match = re.match(r'^MC READINESS (BEGIN|ATTEMPT|WAIT|RETRY|PASS|FAIL)(?: (\d+/\d+|native-verifier elapsed=\d+s))?', line)
+    if match:
+        return 'Installed readiness: ' + match[1] + (' ' + match[2] if match[2] else '')
     if line.startswith('Running command:'):
         return 'Running managed lifecycle subprocess'
     return None
@@ -100,6 +110,7 @@ def show_result(emit, action, phase, result):
                     emit('Registered owner: ' + owner['owner'])
         else:
             emit('Backup: ' + result['backup'])
+            emit('Restore mode: ' + ('portable documents and workbooks only' if result['portable'] else 'same installation'))
             emit('Restoration replaces selected data; displaced data is retained.')
             for owner in result['will_replace']:
                 emit(f"{owner['owner']}: {owner['backup_files']} backup files")

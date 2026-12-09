@@ -5,56 +5,76 @@ The author-owned application source is `application.js`. The canonical host rend
 ```mcel-app
 id: email
 title: Email
-status: canonical-cutover
+status: implemented
 current_runtime_status: structural-only
-primary_user_goal: Manage connected mail accounts through Main Computer.
+target_runtime_status: scope-limited-semantic-runtime
+dominant_object: Connected accounts and their mailboxes
+primary_user_goal: Enroll supported accounts, read and send mail, and administer explicitly selected managed servers.
+current_sources:
+  - mcel_apps/email/application.js
+  - main_computer/mcel_email_application.py
+verification: Canonical package and isolated browser checks; scoped live operational evidence separate.
 ```
 
 ```mcel-use-case
 id: email.use-case.mailbox
 app: email
-user_goal: Connect an account and navigate its folders, search and read mail, and compose or reply.
-acceptance: Add Account remains the account enrollment destination when the observed account inventory is empty. My Mail Servers remains independently available regardless of account inventory. Connected accounts become primary mailbox navigation. Multiple accounts enable Unified Inbox.
+status: implemented
+type: administration
+primary_object: Selected account and mailbox
+user_goal: Connect, navigate, read, search, compose, reply and administer mail without changing account identity.
+acceptance: Account and folder targeting remains exact. Add Account remains the account enrollment destination when the observed account inventory is empty. My Mail Servers remains independently available regardless of account inventory. Connected accounts become primary mailbox navigation. Multiple accounts enable Unified Inbox.
 ```
 
 ```mcel-region
 id: email.region.generated
 app: email
+status: implemented
+region: Generated workspace
 role: generated-application-surface
-responsibility: Generate account navigation, mailbox, reader, enrollment and compose forms from semantic source.
+responsibility: Compose account and mailbox navigation, messages, reader, enrollment, compose forms, credential controls and managed server workspace through the canonical host from semantic source.
 ```
 
 ```mcel-requirement
 id: email.requirement.secure-boundary
 app: email
+status: implemented
 type: safety
-requirement: All mail operations use the authenticated Main Computer backend. Internal Gofer owner credentials and session tokens remain server-side. Provider authentication and persistence remain engine-owned.
-acceptance: No direct browser access to the native Gofer owner session; no plaintext mail transport enrollment; no silent retry of uncertain sends.
+aspect: authorization
+object: Email account and operation
+requirement: Authenticate all mail operations through the Main Computer backend; preserve Gofer ownership of provider authentication, credentials, persistence and mail state; keep internal Gofer owner credentials and session tokens server-side; bind writes to explicit targets.
+acceptance: No direct browser access to the native Gofer owner session, owner token exposure, plaintext mail transport enrollment, credential leakage through semantic receipts or silent retry of uncertain sends.
 ```
 
 ```mcel-intent
 id: email.intent.send
 app: email
-risk: consequential
-requires: Explicit user review, verified sending account, recipient, subject and message body.
-produces: Submission result, not independent proof of delivery.
+status: implemented
+intent: Submit reviewed message
+risk: remote-mutation
+requires: Explicit user action and review, verified sending account, recipient, subject and message body.
+produces: Submission result distinct from independent delivery evidence.
 ```
 
 ```mcel-acceptance
 id: email.acceptance.package
 app: email
+status: specified
 requires:
-  - Complete valid repository package and host-bound virtual browser projection
-  - Native semantic source compiles with generated navigation
-  - Authenticated backend capability boundary and consequential send operation
-  - Live provider acceptance reported separately from structural acceptance
+  - Complete valid source-only host-bound package, virtual browser projection and canonical native route
+  - Native semantic source compilation, generated navigation and semantic operation declarations
+  - Authenticated Main Computer backend and Gofer boundary with consequential send admission
+  - Native browser regression and live provider acceptance reported separately from structural acceptance
 ```
 
 ```mcel-finding
 id: email.finding.certification
 app: email
-status: structural-only
-finding: Core Gofer laboratory mail functionality is established separately. The native Email package still requires live integrated gateway, provider and browser acceptance. Google and Microsoft OAuth integration is not certified.
+status: open
+aspect: evidence
+severity: info
+problem: Structural enrollment and scoped CM04–CM06 live campaigns do not establish universal provider compatibility or public mail operation. Google and Microsoft OAuth integration, per-local-user mailbox isolation, full supervised backend restart and live UI interruption recovery are not certified by those campaigns.
+desired_behavior: Preserve separate evidence for structural and native browser acceptance, scoped integrated gateway and provider behavior, isolation, and remaining operational boundaries. Do not infer broader certification from the scoped live receipts.
 ```
 
 ## Managed mail server workflow — CM03
@@ -71,9 +91,12 @@ acceptance: My Mail Servers is a permanent native navigation destination. It lis
 ```mcel-requirement
 id: email.requirement.managed-mail-authority
 app: email
+status: implemented
 type: safety
-requirement: Keep infrastructure administration, mailbox administration and individual mailbox authentication distinct. Server and mailbox mutations require explicit authorization and exact target identity. Credentials remain in protected backend storage; navigation context is not administrative authority.
-acceptance: A managed missing mailbox can be provisioned without creating a new mail server, then connected through the original account setup. No new server or mailbox is created merely by navigating. Administrative authority withdrawal does not disable already enrolled mailbox authentication.
+aspect: authorization
+object: Managed server and mailbox
+requirement: Separate infrastructure administration, mailbox administration and individual mailbox authentication. Server and mailbox mutations require explicit authorization and exact target identity. Credentials remain in protected backend storage; navigation context is not administrative authority.
+acceptance: A managed missing mailbox can be provisioned without creating a new mail server, then connected through the original account setup. No new server or mailbox is created merely by navigating. Administrative authority withdrawal does not disable already enrolled mailbox authentication. Connected mailbox password changes use the coordinated recoverable operation.
 ```
 
 ## Feature completeness and live remote acceptance — CM04

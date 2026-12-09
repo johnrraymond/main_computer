@@ -8,6 +8,7 @@ import argparse, json, os, re, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
 from collections import Counter
 from . import b03v6_partition as part
+from . import partition_affinity as affinity
 from . import b03v_link_acceptance as link
 from . import b03v_native_bakeoff as bake
 from . import b03v_split_native_smoke as split
@@ -23,6 +24,8 @@ from .docker_toolchain import route_campaign
 
 ROOT=split.ROOT
 DRIVER=Path(__file__).with_name('b03v6_mailbox_driver.c')
+LEGACY_DRIVER=DRIVER.with_name('b03v6_mailbox_driver_v1.c')
+LEGACY_DRIVER_SHA256='9325abe63425f12adeb65243bdffb9389a3d90a6486aaaa797ead47aae50699c'
 RTS=['+RTS','--threads','1','--gpu','off','-RTS']
 CYCLE='''
 def cycle_a(items, n):
@@ -109,7 +112,12 @@ def localize(obj, i):
     if link.symbols(obj)!=exports:raise ValueError('ELF exports drift')
     return sorted(exports)
 
-def plan_files(folder,source,*,forced=None,max_decls=2400):
+def plan_files(folder,source,*,forced=None,max_decls=2400,strategy=None,weights=None):
+    policy=None
+    if forced is None:
+        forced,policy=affinity.build_policy(source,strategy or affinity.DEFAULT_BUILD_STRATEGY,max_decls=max_decls,weights=weights)
+    elif strategy is not None or weights is not None:
+        raise ValueError('forced ownership cannot be combined with a partition strategy')
     folder.mkdir(parents=True,exist_ok=True);prefix,blocks,specs,parts=part.plan(source,forced=forced,max_decls=max_decls)
     owners=Counter(n for p in parts for n in p['owned'])
     if set(owners)!=set(specs) or set(owners.values())!={1}:raise ValueError('ownership incomplete or duplicate')
@@ -121,16 +129,38 @@ def plan_files(folder,source,*,forced=None,max_decls=2400):
         p.update(row,asset_sha256={n:part.sha(data) for n,data in assets.items()},generated_declarations=len(bake.parse(code)[1]))
     (folder/'b03v6_parts.h').write_text(part.header(specs,parts),encoding='utf8')
     manifest={'schema':'py2bend.b03v6-partitions.v2','abi':'scheduler-mailbox-v1','source_sha256':part.sha(source),'original_declarations':len(blocks),'functions':len(specs),'specs':specs,'parts':parts,'driver_sha256':split.digest(DRIVER),'header_sha256':split.digest(folder/'b03v6_parts.h'),'scope':'ALL_ORIGINAL_BODIES_ACCOUNTED_FOR; ROOT_ENTRY_RENAMED_AND_WRAPPED; HELPERS_MAY_BE_CLONED; NO_PROOF_OF_RUNTIME_REFINEMENT'}
+    if policy is not None:manifest['partition_policy']=policy
+    affinity.verify_policy(source,manifest)
     atomic_json(folder/'manifest.json',manifest)
     print('B03V6 PLAN',len(blocks),'declarations',len(specs),'functions',len(parts),'parts','max_generated',max(p['generated_declarations'] for p in parts),'additional_unsafe_annotations',sum(len(p['unsafe_annotations_added']) for p in parts),flush=True)
     return manifest
 
 def verify_plan(folder,source,manifest):
+    return _verify_plan(folder,source,manifest,historical_runtime=False)
+
+
+def verify_historical_emitter_plan(folder,source,manifest):
+    """Verify immutable reference inputs for emitter comparison only.
+
+    The caller must independently bind the manifest to historical certification.
+    Never use this mode to admit a current build or reusable object recipe.
+    Only the root scalar runtime and the exact frozen v1 mailbox driver
+    may differ from the installed runtime.
+    """
+    return _verify_plan(folder,source,manifest,historical_runtime=True)
+
+
+def _verify_plan(folder,source,manifest,*,historical_runtime):
     # Reparse actual files, independently reconcile body and owner inventories;
     # verify all bridge/dispatcher inputs rather than relying on claimed counts.
     prefix,blocks=bake.parse(source);specs=manifest['specs'];parts=manifest['parts'];seen=Counter();covered=set();observed=[]
     if part.sha(source)!=manifest['source_sha256'] or split.digest(folder/'b03v6_parts.h')!=manifest['header_sha256'] or (folder/'b03v6_parts.h').read_text()!=part.header(specs,parts):raise ValueError('plan/header drift')
-    if split.digest(DRIVER)!=manifest['driver_sha256']:raise ValueError('driver drift')
+    if split.digest(DRIVER)!=manifest['driver_sha256']:
+        # Old driver bytes are an emitter reference, never a current link
+        # recipe. Do not accept an arbitrary or rehashed historical driver.
+        if not (historical_runtime and manifest['driver_sha256']==LEGACY_DRIVER_SHA256
+                and LEGACY_DRIVER.is_file() and split.digest(LEGACY_DRIVER)==LEGACY_DRIVER_SHA256):
+            raise ValueError('driver drift')
     methods=sorted(n for n in blocks if part.METHOD.fullmatch(n))
     if set(methods)!=set(specs) or [p['id'] for p in parts]!=list(range(len(parts))):raise ValueError('original symbol inventory mismatch')
     for i,n in enumerate(methods,2):
@@ -148,12 +178,23 @@ def verify_plan(folder,source,manifest):
         expected_code=part.part_source(prefix,blocks,specs,p)
         if code!=expected_code:raise ValueError('dispatch/entry recipe drift')
         expected_assets=link.scalar_assets(code,p['id']!=0);expected_assets['b03v6_bridge.c']=part.bridge(p['imports'],specs,p['id']).encode()
-        if {n:part.sha(data) for n,data in expected_assets.items()}!=p['asset_sha256'] or any((d/n).read_bytes()!=data for n,data in expected_assets.items()):raise ValueError('bridge/runtime drift')
+        recorded=p['asset_sha256']
+        if set(recorded)!=set(expected_assets):raise ValueError('bridge/runtime asset inventory drift')
+        for n,data in expected_assets.items():
+            asset=d/n
+            if not asset.is_file() or asset.is_symlink() or not asset.resolve().is_relative_to(d.resolve()):raise ValueError('invalid companion asset: '+str(asset))
+            retained=asset.read_bytes()
+            if part.sha(retained)!=recorded[n]:raise ValueError('retained companion hash drift: '+str(asset))
+            if retained!=data:
+                if not (historical_runtime and p['id']==0 and n=='native_scalar_effects.c'):
+                    raise ValueError('bridge/runtime drift: '+str(asset))
         for n in p['owned']:
             if specs[n]['owner']!=p['id'] or specs[n]['body_sha256']!=part.sha(blocks[n].strip()):raise ValueError('owner mismatch')
             seen[n]+=1
         covered.update(p['bodies']);observed.append(row)
     if covered!=set(blocks) or set(seen)!=set(specs) or any(v!=1 for v in seen.values()):raise ValueError('coverage mismatch')
+    if 'partition_policy' in manifest:
+        affinity.verify_policy(source,manifest,prepared=affinity.inventory_from_graph(blocks,deps))
     return observed
 
 def lean_manifest(folder,source,manifest,timeout=300):
@@ -375,7 +416,7 @@ def actual_entry_guard(folder,env,budget):
     err=(work/'EXECUTE.stderr.log').read_text();out=(work/'EXECUTE.stdout.log').read_text()
     return {'status':'PASS' if stage['exit_code']==1 and 'Temporal configured but excluded from native deployment profile' in err and not out else 'FAIL','stage':stage,'stderr':err,'stdout':out,'binary_sha256':split.digest(folder/'linked.bin'),'scope':'ACTUAL_SERVICE_ENTRY_TEMPORAL_EXCLUSION_NEGATIVE_ONLY'}
 
-def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False,*,native_emitter=None,full_caches=None):
+def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False,*,native_emitter=None,full_caches=None,partition_strategy=affinity.DEFAULT_BUILD_STRATEGY,partition_weights=None,partition_profile=None):
     folder.mkdir(parents=True,exist_ok=False);r={'schema':'py2bend.b03v6-blocker-smoke.v1','status':'INCOMPLETE','production_promotion':False,'whole_service_proof':'NOT_ESTABLISHED','whole_service_execution':'NOT_RUN','abi':'scheduler-mailbox-v1','stages':{}}
     def save():atomic_json(folder/'report.json',r)
     def stage(name,fn):
@@ -395,10 +436,14 @@ def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False,*,
     try:
         if not bend or subprocess.check_output([bend,'version'],text=True).strip()!='bend 2.0.40' or env.get('CC')!=cc:raise ValueError('certified toolchain required')
         raw,entry,verify=split.retained(ROOT,previous);source=raw.decode();r['input_sha256']=entry['bend_sha256'];r['source_sha256']=entry['source_sha256'];save()
+        if partition_profile is not None:
+            if partition_weights is not None:raise ValueError('duplicate partition profile input')
+            partition_weights=affinity.load_weights(partition_profile,source)
+        r['partition_strategy']=partition_strategy;save()
         full=folder/'full';manifest=None
         def make_full():
             nonlocal manifest
-            manifest=plan_files(full,source,max_decls=max_decls);return {'status':'PASS','parts':len(manifest['parts']),'original_declarations':manifest['original_declarations'],'functions':manifest['functions'],'max_generated_declarations':max(p['generated_declarations'] for p in manifest['parts']),'unsafe_annotations_added':sum(len(p['unsafe_annotations_added']) for p in manifest['parts']),'manifest_sha256':split.digest(full/'manifest.json')}
+            manifest=plan_files(full,source,max_decls=max_decls,strategy=partition_strategy,weights=partition_weights);return {'status':'PASS','parts':len(manifest['parts']),'original_declarations':manifest['original_declarations'],'functions':manifest['functions'],'max_generated_declarations':max(p['generated_declarations'] for p in manifest['parts']),'unsafe_annotations_added':sum(len(p['unsafe_annotations_added']) for p in manifest['parts']),'manifest_sha256':split.digest(full/'manifest.json')}
         native_wanted={'FLOW_CODEC_NATIVE':'PASS','SCHEDULER_NATIVE':'PASS','CONCURRENT_MAILBOX_NATIVE':'PASS','NESTED_FINANCIAL_NATIVE':'PASS','FDB_CALLBACK_NATIVE':'PASS'}
         codec=stage('FLOW_CODEC_NATIVE',lambda:run_flow_codec(folder/'flow_codec',bend,cc,env,budget))
         if codec['status']=='PASS':
@@ -449,12 +494,13 @@ def run(folder,previous,budget,cache,max_decls,compile_despite_blockers=False,*,
     save();return r
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',type=Path,required=True);p.add_argument('--resume',type=Path);p.add_argument('--budget-gib',type=float,default=16);p.add_argument('--max-declarations',type=int,default=2400);p.add_argument('--compile-despite-blockers',action='store_true',help='Generate complete experimental ELF even if semantic probes fail; never execute the service');a=p.parse_args(argv)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',type=Path,required=True);p.add_argument('--resume',type=Path);p.add_argument('--budget-gib',type=float,default=16);p.add_argument('--max-declarations',type=int,default=2400);p.add_argument('--compile-despite-blockers',action='store_true',help='Generate complete experimental ELF even if semantic probes fail; never execute the service');p.add_argument('--partition-strategy',choices=affinity.BUILD_STRATEGIES,default=affinity.DEFAULT_BUILD_STRATEGY);p.add_argument('--partition-profile',type=Path);a=p.parse_args(argv)
+    if (a.partition_strategy=='profile') != (a.partition_profile is not None):p.error('profile strategy requires --partition-profile, other strategies forbid it')
     if not 1<=a.budget_gib<=19 or not 500<=a.max_declarations<=8000:p.error('invalid resource bounds')
     routed=route_campaign('b03v6_blocker_smoke',argv)
     if routed is not None:return routed
     base=ROOT/'runtime/reports/python3_to_bend2_b03v6';cache=a.resume.resolve() if a.resume else None
     if cache and not cache.is_relative_to(base.resolve()):p.error('resume must be a B03V6 report directory')
-    folder=base/uuid.uuid4().hex[:16];r=run(folder,a.run.resolve(),int(a.budget_gib*2**30),cache,a.max_declarations,a.compile_despite_blockers);print('B03V6',r['status'],r.get('diagnostic',''),flush=True);print('REPORT',folder/'report.json',flush=True);return 0 if r['status']=='FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED' else 2
+    folder=base/uuid.uuid4().hex[:16];r=run(folder,a.run.resolve(),int(a.budget_gib*2**30),cache,a.max_declarations,a.compile_despite_blockers,partition_strategy=a.partition_strategy,partition_profile=a.partition_profile);print('B03V6',r['status'],r.get('diagnostic',''),flush=True);print('REPORT',folder/'report.json',flush=True);return 0 if r['status']=='FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED' else 2
 
 if __name__=='__main__':raise SystemExit(main())

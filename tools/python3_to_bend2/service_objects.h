@@ -25,6 +25,8 @@
 #include "native_crypto.c"
 #undef PY3_NATIVE_CRYPTO_EMBEDDED
 #define SO_MAX_OBJECTS 65536u
+/* Three secp256k1 field factors require up to 232 decimal digits. */
+#define SO_MAX_INT_DIGITS 256u
 #define SO_MAX_SLOTS 4096u
 #define SO_MAX_TEXT (4u*1024u*1024u+16384u) /* SEH JSON/base64 envelope plus diagnostic encoding */
 #define SO_MAX_HEAP_BYTES (64u*1024u*1024u)
@@ -106,8 +108,8 @@ static inline SORef so_exact_int(const char *s){
     const char *p=s;int neg=*p=='-';if(*p=='-'||*p=='+')p++;
     if(!*p)return 0;for(const char *q=p;*q;q++)if(*q<'0'||*q>'9')return 0;
     while(*p=='0'&&p[1])p++;
-    size_t digits=strlen(p);if(digits>128)return 0;
-    char buf[130];snprintf(buf,sizeof(buf),"%s%s",neg&&strcmp(p,"0")?"-":"",p);
+    size_t digits=strlen(p);if(digits>SO_MAX_INT_DIGITS)return 0;
+    char buf[SO_MAX_INT_DIGITS+2];snprintf(buf,sizeof(buf),"%s%s",neg&&strcmp(p,"0")?"-":"",p);
     errno=0;char *end;long long v=strtoll(buf,&end,10);
     if(!errno&&!*end)return so_num(PY3_SOBJ_INT,v);
     if(errno!=ERANGE)return 0;return so_text(PY3_SOBJ_BIGINT,buf);
@@ -120,7 +122,7 @@ static inline SORef so_format_hex(SOValue *v,size_t width,int prefix){
     char small[32];const char *p=v->kind==PY3_SOBJ_BIGINT?v->text:small;
     if(v->kind!=PY3_SOBJ_BIGINT)snprintf(small,sizeof(small),"%lld",v->num);
     int neg=*p=='-';if(neg)p++;
-    size_t n=strlen(p),first=0,k=0;unsigned char digits[128];char rev[128],out[1024];
+    size_t n=strlen(p),first=0,k=0;unsigned char digits[SO_MAX_INT_DIGITS];char rev[SO_MAX_INT_DIGITS],out[1024];
     if(!n||n>sizeof(digits))return 0;
     for(size_t i=0;i<n;i++){if(p[i]<'0'||p[i]>'9')return 0;digits[i]=(unsigned char)(p[i]-'0');}
     static const char hex[]="0123456789abcdef";
@@ -155,6 +157,35 @@ static inline int so_real_equal_integer(double value,SOValue *integer){
     int n=snprintf(num,sizeof(num),"%.0f",value);if(n<=0||(size_t)n>=sizeof(num))return 0;
     if(integer->kind==PY3_SOBJ_BIGINT)return !strcmp(num,integer->text);
     snprintf(small,sizeof(small),"%lld",integer->num);return !strcmp(num,small);
+}
+/* Exact order for finite real numbers, including mixed binary64/integer.
+ * Compare the integral part as decimal digits, not a rounded integer-to-double
+ * conversion. Preserve the selected input handle (ties choose the first).
+ * The native integer domain is bounded to 256 decimal digits. */
+static inline int so_decimal_integer_cmp(const char *a,const char *b){
+    int an=*a=='-',bn=*b=='-';if(an)a++;if(bn)b++;
+    if(!strcmp(a,"0"))an=0;if(!strcmp(b,"0"))bn=0;
+    if(an!=bn)return an?-1:1;
+    size_t na=strlen(a),nb=strlen(b);int c=na<nb?-1:na>nb?1:strcmp(a,b);
+    return an?-((c>0)-(c<0)):(c>0)-(c<0);
+}
+static inline const char *so_order_integer_text(SOValue *v,char buf[32]){
+    if(v->kind==PY3_SOBJ_BIGINT)return v->text;
+    snprintf(buf,32,"%lld",v->num);return buf;
+}
+static inline int so_numeric_extrema_order(SOValue *x,SOValue *y,int *cmp){
+    if(!x||!y)return 0;
+    int xi=so_integer(x),yi=so_integer(y),xf=x->kind==PY3_SOBJ_FLOAT,yf=y->kind==PY3_SOBJ_FLOAT;
+    if(!(xi||xf)||!(yi||yf))return 0;
+    if(xi&&yi){char a[32],b[32];*cmp=so_decimal_integer_cmp(so_order_integer_text(x,a),so_order_integer_text(y,b));return 1;}
+    if(xf&&yf){if(!isfinite(x->real)||!isfinite(y->real))return 0;*cmp=(x->real>y->real)-(x->real<y->real);return 1;}
+    SOValue *f=xf?x:y,*i=xf?y:x;if(!isfinite(f->real))return 0;
+    double integral;double fraction=modf(f->real,&integral);
+    char a[384],b[32];int n=snprintf(a,sizeof a,"%.0f",integral==0?0.0:integral);
+    if(n<=0||(size_t)n>=sizeof a)return 0;
+    int c=so_decimal_integer_cmp(a,so_order_integer_text(i,b));
+    if(!c)c=(fraction>0)-(fraction<0);
+    *cmp=xf?c:-c;return 1;
 }
 static inline int so_real_eq(SOValue *x,SOValue *y){
     if(so_real_kind(x)&&so_real_kind(y))return x->real==y->real&&x->imag==y->imag;
@@ -381,7 +412,38 @@ static inline SORef so_utf8_decode(const char *p,size_t n,int replace){
  done:free(b.p);return r;
 }
 static inline int so_unicode_space(uint32_t c){return (c>=9&&c<=13)||(c>=28&&c<=32)||c==0x85||c==0xa0||c==0x1680||(c>=0x2000&&c<=0x200a)||c==0x2028||c==0x2029||c==0x202f||c==0x205f||c==0x3000;}
-static inline SORef so_text_strip(SOValue *v){size_t i=0,n=so_text_size(v),start=n,end=n;while(i<n){uint32_t cp;int valid;size_t k=so_utf8_one((unsigned char*)v->text+i,n-i,&cp,&valid);if(!valid)return 0;if(!so_unicode_space(cp)){if(start==n)start=i;end=i+k;}i+=k;}return so_text_span(v->text+start,end-start);}
+/* Python trim operates on a set of characters, not a suffix, and on
+ * Unicode codepoints for text versus individual octets for binary values. */
+static inline SORef so_text_trim(SOValue *v,SOValue *chars,int left,int right){
+    if(chars&&chars->kind!=PY3_SOBJ_NONE&&!so_text_value(chars))return so_err("TypeError","strip characters must be str or None");
+    int explicit_chars=chars&&chars->kind!=PY3_SOBJ_NONE;
+    unsigned char small[32]={0},*set=small;
+    if(explicit_chars){
+        if(chars->kind==PY3_SOBJ_WTEXT){set=calloc(0x110000u/8u,1);if(!set)return 0;}
+        size_t m=so_text_size(chars);
+        for(size_t j=0;j<m;){uint32_t cp;int valid;size_t k=so_utf8_one((unsigned char*)chars->text+j,m-j,&cp,&valid);if(!valid||(set==small&&cp>=256)){if(set!=small)free(set);return 0;}set[cp>>3]|=(unsigned char)(1u<<(cp&7));j+=k;}
+    }
+    size_t n=so_text_size(v),start=n,end=0;int found=0;
+    for(size_t i=0;i<n;){uint32_t cp;int valid;size_t k=so_utf8_one((unsigned char*)v->text+i,n-i,&cp,&valid);if(!valid){if(set!=small)free(set);return 0;}
+        int trim=explicit_chars?((set!=small||cp<256)&&((set[cp>>3]>>(cp&7))&1)):so_unicode_space(cp);
+        if(!trim){if(!found)start=i;end=i+k;found=1;}i+=k;
+    }
+    if(set!=small)free(set);
+    size_t lo=left?start:0,hi=right?end:n;if(hi<lo)hi=lo;
+    return so_text_span(v->text+lo,hi-lo);
+}
+static inline SORef so_binary_trim(SOValue *v,SOValue *chars,int left,int right){
+    if(chars&&chars->kind!=PY3_SOBJ_NONE&&!so_binary(chars))return so_err("TypeError","strip characters must be bytes-like or None");
+    unsigned char set[256]={0};
+    if(chars&&chars->kind!=PY3_SOBJ_NONE){for(size_t i=0;i<(size_t)chars->num;i++)set[(unsigned char)chars->text[i]]=1;}
+    else {for(unsigned i=9;i<=13;i++)set[i]=1;set[32]=1;}
+    size_t lo=0,hi=(size_t)v->num;
+    if(left)while(lo<hi&&set[(unsigned char)v->text[lo]])lo++;
+    if(right)while(hi>lo&&set[(unsigned char)v->text[hi-1]])hi--;
+    SORef r=so_bytes_new(v->text+lo,hi-lo);SOValue *out=so_get(r);
+    if(out&&v->kind==PY3_SOBJ_BYTEARRAY){out->kind=PY3_SOBJ_BYTEARRAY;out->binary_capacity=(size_t)out->num;}
+    return r;
+}
 static inline int so_bc(SOBuf *b,char c){return so_buf(b,&c,1);}
 static inline int so_bnum(SOBuf *b,long long x){char t[64];int n=snprintf(t,sizeof(t),"%lld",x);return n>0&&so_buf(b,t,(size_t)n);}
 static inline int so_quote_opt(SOBuf *b,const char *s,int ascii){
@@ -488,8 +550,8 @@ static inline SORef so_mkdir(const char *path,int parents,int exist_ok){char *p=
 static inline SORef so_parse_int(const char *s){
     while(isspace((unsigned char)*s))s++;
     const char *end=s+strlen(s);while(end>s&&isspace((unsigned char)end[-1]))end--;
-    if(end==s||(size_t)(end-s)>128)return 0;
-    char buf[129];size_t k=0;const char *p=s;
+    if(end==s||(size_t)(end-s)>SO_MAX_INT_DIGITS+1)return 0;
+    char buf[SO_MAX_INT_DIGITS+2];size_t k=0;const char *p=s;
     if(*p=='+'||*p=='-')buf[k++]=*p++;
     if(p==end)return 0;
     for(;p<end;p++){
@@ -709,6 +771,12 @@ static inline int so_gc_rendezvous(void){
 /* All commands below are compiler internal; tokens are not arena objects. */
 static inline int so_gc_command(const char *cmd,const char *payload,char **out,size_t *len){
     if(!strcmp(cmd,"gc_enable")){SORef root;if(so_gc_global||!so_ref(payload,&root)||so_get(root)->kind!=PY3_SOBJ_FRAME||so_active_tasks||so_active_pumps)return 0;so_gc_global=root;return py3_copy("1",1,out,len);}
+    /* Nonallocating checkpoint probe; honor a pending rendezvous even
+     * if thresholds subsequently change. */
+    if(!strcmp(cmd,"gc_needed")){
+        if(!so_gc_global||*payload)return 0;
+        return py3_copy((so_gc_requested||so_gc_pressure())?"n":"1",1,out,len);
+    }
     if(!strcmp(cmd,"gc_pin")||!strcmp(cmd,"gc_park")){
         int parked=!strcmp(cmd,"gc_park");SOGCRoots *scope=so_gc_scope_new(payload,parked);if(!scope)return 0;
         if(parked){if(so_gc_pressure())so_gc_requested=1;if(!so_gc_rendezvous())return 0;}
@@ -818,15 +886,15 @@ static SORef so_env_ref;
 static inline int so_env_key(SOValue *v){return so_is_text(v)&&*v->text&&!strchr(v->text,'=');}
 static inline SORef so_env_snapshot(void){extern char **environ;SORef r=so_new(PY3_SOBJ_DICT);SOValue *d=so_get(r);if(!d)return 0;for(char **p=environ;p&&*p;p++){const char *eq=strchr(*p,'=');if(!eq||eq==*p)continue;size_t n=(size_t)(eq-*p);if(!so_ascii(*p,n)||!so_ascii_text(eq+1))return so_err("UnicodeError","environment outside ASCII domain");char *k=strndup(*p,n);if(!k)return 0;SORef key=so_text(PY3_SOBJ_STR,k);free(k);SORef val=so_text(PY3_SOBJ_STR,eq+1);if(!key||!val||!so_set(d,key,val))return 0;}return r;}
 /* Exact string-to-integer conversion for bases 0 and 2..36. Decimal digit
- * accumulation is bounded by the existing 128-digit integer object ABI. */
+ * accumulation is bounded by the existing 256-digit integer object ABI. */
 static inline int so_base_digit(unsigned char c){if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='z')return c-'a'+10;if(c>='A'&&c<='Z')return c-'A'+10;return -1;}
 static inline SORef so_int_base(SOValue *v,SOValue *bv){
  if(!bv||!so_integer(bv)||bv->kind==PY3_SOBJ_BIGINT)return so_err("TypeError","integer base required");long long base=bv->num;if(base!=0&&(base<2||base>36))return so_err("ValueError","int() base must be >= 2 and <= 36, or 0");
  if(!v||(v->kind!=PY3_SOBJ_STR&&v->kind!=PY3_SOBJ_BYTES))return so_err("TypeError","int() can't convert non-string with explicit base");
  const char *p=v->text,*end=p+(v->kind==PY3_SOBJ_BYTES?(size_t)v->num:strlen(p));while(p<end&&isspace((unsigned char)*p))p++;while(end>p&&isspace((unsigned char)end[-1]))end--;int neg=0;if(p<end&&(*p=='+'||*p=='-'))neg=*p++=='-';
  int orig_zero=base==0, pref=0, leading_zero=p<end&&*p=='0';if(end-p>=2&&*p=='0'){int b=p[1]=='x'||p[1]=='X'?16:p[1]=='o'||p[1]=='O'?8:p[1]=='b'||p[1]=='B'?2:0;if(b&&(!base||base==b)){base=b;p+=2;pref=1;if(p<end&&*p=='_')p++;}}
- if(!base)base=10;unsigned char digits[128]={0};size_t len=1;int previous=0,nonzero=0;for(;p<end;p++){if(*p=='_'){if(!previous||p+1>=end)goto bad;previous=0;continue;}int d=so_base_digit((unsigned char)*p);if(d<0||d>=base)goto bad;previous=1;nonzero|=d!=0;unsigned carry=(unsigned)d;for(size_t i=0;i<len;i++){unsigned a=(unsigned)digits[i]*(unsigned)base+carry;digits[i]=(unsigned char)(a%10);carry=a/10;}while(carry){if(len==sizeof digits)return so_err("OverflowError","integer exceeds 128-digit native domain");digits[len++]=(unsigned char)(carry%10);carry/=10;}}
- if(!previous||(orig_zero&&!pref&&leading_zero&&nonzero))goto bad;char out[130];size_t i=0;if(neg&&nonzero)out[i++]='-';while(len)out[i++]=(char)('0'+digits[--len]);out[i]=0;return so_exact_int(out);
+ if(!base)base=10;unsigned char digits[SO_MAX_INT_DIGITS]={0};size_t len=1;int previous=0,nonzero=0;for(;p<end;p++){if(*p=='_'){if(!previous||p+1>=end)goto bad;previous=0;continue;}int d=so_base_digit((unsigned char)*p);if(d<0||d>=base)goto bad;previous=1;nonzero|=d!=0;unsigned carry=(unsigned)d;for(size_t i=0;i<len;i++){unsigned a=(unsigned)digits[i]*(unsigned)base+carry;digits[i]=(unsigned char)(a%10);carry=a/10;}while(carry){if(len==sizeof digits)return so_err("OverflowError","integer exceeds 256-digit native domain");digits[len++]=(unsigned char)(carry%10);carry/=10;}}
+ if(!previous||(orig_zero&&!pref&&leading_zero&&nonzero))goto bad;char out[SO_MAX_INT_DIGITS+2];size_t i=0;if(neg&&nonzero)out[i++]='-';while(len)out[i++]=(char)('0'+digits[--len]);out[i]=0;return so_exact_int(out);
  bad:return so_err("ValueError","invalid literal for int()");}
 static inline SORef so_float_convert(SOValue *v){double a,b;if(so_real_parts(v,&a,&b)&&!b&&v->kind!=PY3_SOBJ_COMPLEX)return so_real_new(PY3_SOBJ_FLOAT,a,0);if(!v||!so_is_text(v))return so_err("TypeError","float() argument must be a string or real number");const char *p=v->text;while(isspace((unsigned char)*p))p++;if(!*p)return so_err("ValueError","invalid float literal");/* strtod accepts hex floats; Python float does not. */if(strpbrk(p,"xX"))return so_err("ValueError","invalid float literal");char *end;errno=0;a=strtod(p,&end);if(end==p)return so_err("ValueError","invalid float literal");while(isspace((unsigned char)*end))end++;if(*end)return so_err("ValueError","invalid float literal");if(!isfinite(a))return so_err("OverflowError","nonfinite float outside native domain");return so_real_new(PY3_SOBJ_FLOAT,a,0);}
 #include "service_integer_bits_random.h"
@@ -836,19 +904,19 @@ static inline SORef so_posix_normpath(SOValue *v){if(!so_is_text(v))return so_er
 
 /* Exact signed/unsigned conversion from byte strings, independent of
  * host endianness or native long size. Leading sign extension does not
- * consume the 128-digit magnitude budget. */
+ * consume the 256-digit magnitude budget. */
 static inline SORef so_from_bytes(SOValue *v,SOValue *order,SOValue *sign){
     if(!so_binary(v)||!so_is_text(order)||!sign||sign->kind!=PY3_SOBJ_BOOL)return so_err("TypeError","int.from_bytes requires bytes, byteorder and boolean signed");
     int little=!strcmp(order->text,"little");if(!little&&strcmp(order->text,"big"))return so_err("ValueError","byteorder must be either 'little' or 'big'");
     const unsigned char *b=(const unsigned char*)v->text;size_t n=(size_t)v->num;
-    int neg=n&&sign->num&&(b[little?n-1:0]&128);unsigned char digits[128]={0};size_t len=1;
+    int neg=n&&sign->num&&(b[little?n-1:0]&128);unsigned char digits[SO_MAX_INT_DIGITS]={0};size_t len=1;
     for(size_t i=0;i<n;i++){
         unsigned carry=b[little?n-i-1:i];if(neg)carry^=255;
         for(size_t j=0;j<len;j++){unsigned t=digits[j]*256u+carry;digits[j]=(unsigned char)(t%10);carry=t/10;}
-        while(carry){if(len==sizeof digits)return so_err("OverflowError","integer exceeds 128-digit native domain");digits[len++]=(unsigned char)(carry%10);carry/=10;}
+        while(carry){if(len==sizeof digits)return so_err("OverflowError","integer exceeds 256-digit native domain");digits[len++]=(unsigned char)(carry%10);carry/=10;}
     }
-    if(neg){size_t i=0;unsigned carry=1;while(carry&&i<len){unsigned t=digits[i]+carry;digits[i++]=(unsigned char)(t%10);carry=t/10;}if(carry){if(len==sizeof digits)return so_err("OverflowError","integer exceeds 128-digit native domain");digits[len++]=1;}}
-    char result[130];size_t pos=0;if(neg)result[pos++]='-';while(len)result[pos++]=(char)('0'+digits[--len]);result[pos]=0;return so_exact_int(result);
+    if(neg){size_t i=0;unsigned carry=1;while(carry&&i<len){unsigned t=digits[i]+carry;digits[i++]=(unsigned char)(t%10);carry=t/10;}if(carry){if(len==sizeof digits)return so_err("OverflowError","integer exceeds 256-digit native domain");digits[len++]=1;}}
+    char result[SO_MAX_INT_DIGITS+2];size_t pos=0;if(neg)result[pos++]='-';while(len)result[pos++]=(char)('0'+digits[--len]);result[pos]=0;return so_exact_int(result);
 }
 /* Resolve POSIX paths component by component, including relative symlink
  * targets and missing suffixes. Never change cwd. Bound symlink traversal,
@@ -1098,6 +1166,68 @@ static inline SORef so_pow_mod_positive(SOValue *x,SOValue *y,SOValue *z){
     if(exp(R,neg?I:A,B,M,ctx)!=1)goto done;char *out=outdec(R);if(out){result=so_exact_int(out);osslfree(out,NULL,0);}
     done:freebn(A);freebn(B);freebn(M);freebn(R);freebn(I);if(ctx)ctxfree(ctx);return result?result:so_err("RuntimeError","native modular arithmetic failed");
 }
+/* Native service integer arithmetic. The standalone PyInt ABI is unchanged.
+ * Small integer arithmetic uses a signed 128-bit intermediate. Wide operands
+ * use the same OpenSSL 3 provider already used for modular inversion.
+ * BN_div truncates toward zero, so adjust both quotient and remainder to
+ * Python floor division (the remainder has the divisor's sign). */
+static inline SORef so_native_integer(const char *op,SOValue *x,SOValue *y){
+    int neg=!strcmp(op,"neg"),add=!strcmp(op,"add"),sub=!strcmp(op,"sub"),mul=!strcmp(op,"mul"),div=!strcmp(op,"floordiv"),mod=!strcmp(op,"mod");
+    if(!so_integer(x)||(!neg&&!so_integer(y)))return 0;
+    if(!(neg||add||sub||mul||div||mod)){
+        int cmp=0;if(!so_numeric_extrema_order(x,y,&cmp))return 0;
+        if(!strcmp(op,"lt"))return so_num(PY3_SOBJ_BOOL,cmp<0);
+        if(!strcmp(op,"le"))return so_num(PY3_SOBJ_BOOL,cmp<=0);
+        if(!strcmp(op,"gt"))return so_num(PY3_SOBJ_BOOL,cmp>0);
+        if(!strcmp(op,"ge"))return so_num(PY3_SOBJ_BOOL,cmp>=0);
+        if(!strcmp(op,"max"))return cmp>=0?x->identity:y->identity;
+        if(!strcmp(op,"min"))return cmp<=0?x->identity:y->identity;
+        return 0;
+    }
+    if((div||mod)&&y->kind!=PY3_SOBJ_BIGINT&&!y->num)return so_err("ZeroDivisionError","integer division or modulo by zero");
+    if(x->kind!=PY3_SOBJ_BIGINT&&(neg||y->kind!=PY3_SOBJ_BIGINT)){
+        __int128 a=x->num,b=neg?0:y->num,r;
+        if(neg)r=-a;else if(add)r=a+b;else if(sub)r=a-b;else if(mul)r=a*b;
+        else{__int128 q=a/b,m=a%b;if(m&&((m<0)!=(b<0))){q--;m+=b;}r=div?q:m;}
+        if(r>=LLONG_MIN&&r<=LLONG_MAX)return so_num(PY3_SOBJ_INT,(long long)r);
+    }
+    SO_CRYPTO_FN(dec,"BN_dec2bn",int,void **,const char *);
+    SO_CRYPTO_FN(newbn,"BN_new",void *,void);
+    SO_CRYPTO_FN(freebn,"BN_clear_free",void,void *);
+    SO_CRYPTO_FN(ctxnew,"BN_CTX_new",void *,void);
+    SO_CRYPTO_FN(ctxfree,"BN_CTX_free",void,void *);
+    SO_CRYPTO_FN(badd,"BN_add",int,void *,const void *,const void *);
+    SO_CRYPTO_FN(bsub,"BN_sub",int,void *,const void *,const void *);
+    SO_CRYPTO_FN(bmul,"BN_mul",int,void *,const void *,const void *,void *);
+    SO_CRYPTO_FN(bdiv,"BN_div",int,void *,void *,const void *,const void *,void *);
+    SO_CRYPTO_FN(bits,"BN_num_bits",int,const void *);
+    SO_CRYPTO_FN(setword,"BN_set_word",int,void *,unsigned long);
+    SO_CRYPTO_FN(outdec,"BN_bn2dec",char *,const void *);
+    SO_CRYPTO_FN(osslfree,"CRYPTO_free",void,void *,const char *,int);
+    if(!dec||!newbn||!freebn||!ctxnew||!ctxfree||!badd||!bsub||!bmul||!bdiv||!bits||!setword||!outdec||!osslfree)
+        return so_err("RuntimeError","native integer arithmetic binding unavailable");
+    char a[32],b[32];const char *as=so_order_integer_text(x,a),*bs=neg?"0":so_order_integer_text(y,b);
+    void *A=NULL,*B=NULL,*R=newbn(),*M=NULL,*one=NULL,*ctx=NULL;SORef result=0;
+    if(!R||!dec(&A,as)||!dec(&B,bs))goto done;
+    int ok=0;
+    if(neg)ok=bsub(R,B,A);else if(add)ok=badd(R,A,B);else if(sub)ok=bsub(R,A,B);
+    else if(mul){ctx=ctxnew();if(ctx)ok=bmul(R,A,B,ctx);}
+    else{
+        ctx=ctxnew();M=newbn();if(!ctx||!M)goto done;
+        if(!bits(B)){result=so_err("ZeroDivisionError","integer division or modulo by zero");goto done;}
+        ok=bdiv(R,M,A,B,ctx);
+        if(ok&&bits(M)&&((*as=='-')!=(*bs=='-'))){
+            one=newbn();ok=one&&setword(one,1)&&bsub(R,R,one)&&badd(M,M,B);
+        }
+    }
+    if(ok){char *out=outdec(mod?M:R);if(out){
+        size_t digits=strlen(out+(*out=='-'));
+        result=digits>SO_MAX_INT_DIGITS?so_err("OverflowError","integer exceeds native domain"):so_exact_int(out);
+        osslfree(out,NULL,0);
+    }}
+    done:freebn(A);freebn(B);freebn(R);freebn(M);freebn(one);if(ctx)ctxfree(ctx);
+    return result;
+}
 #include "service_eth_legacy.h"
 static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     SORef a=n?args[0]:0,b=n>1?args[1]:0,c=n>2?args[2]:0;SOValue *x=so_get(a),*y=so_get(b),*z=so_get(c);
@@ -1105,6 +1235,13 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     #define CMD(s) (!strcmp(cmd,s))
     #define PREFIX(s) (!strncmp(cmd,s,sizeof(s)-1))
     #define BOOL(v) so_num(PY3_SOBJ_BOOL,(v)!=0)
+    if(PREFIX("native_int:")){
+        const char *op=cmd+11;
+        int unary=!strcmp(op,"neg");
+        if(!(unary||!strcmp(op,"add")||!strcmp(op,"sub")||!strcmp(op,"mul")||!strcmp(op,"floordiv")||!strcmp(op,"mod")||!strcmp(op,"lt")||!strcmp(op,"le")||!strcmp(op,"gt")||!strcmp(op,"ge")||!strcmp(op,"max")||!strcmp(op,"min"))||n!=(unary?1:2))return 0;
+        if(so_integer(x)&&(unary||so_integer(y)))return so_native_integer(op,x,y);
+        return so_primitive(op,args,n);
+    }
     if(CMD("eth_account_from_key")&&n==1)return so_eth_account_address(x);
     if(CMD("eth_account_sign_legacy")&&n==2)return so_eth_sign_legacy(x,y);
     if(CMD("int_from_bytes")&&n==3)return so_from_bytes(x,y,z);
@@ -1217,7 +1354,12 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if((CMD("decode")||CMD("decode_utf8_replace"))&&n==1&&so_binary(x))return so_utf8_decode(x->text,(size_t)x->num,CMD("decode_utf8_replace"));
     if(CMD("decode_ascii")&&n==1&&so_binary(x)){for(size_t i=0;i<(size_t)x->num;i++)if((unsigned char)x->text[i]>127)return so_err("UnicodeDecodeError","non-ASCII byte");return so_text_span(x->text,(size_t)x->num);}
     if(CMD("len")&&n==1&&x->kind==PY3_SOBJ_WTEXT)return so_num(PY3_SOBJ_INT,(long long)so_codepoints(x->text,so_text_size(x)));
-    if(CMD("rstrip")&&n==2&&x->kind==PY3_SOBJ_BYTES&&y->kind==PY3_SOBJ_BYTES){size_t k=(size_t)x->num;while(k&&memchr(y->text,(unsigned char)x->text[k-1],(size_t)y->num))k--;return so_bytes_new(x->text,k);}
+    if((CMD("strip")||CMD("strip_chars")||CMD("rstrip")||CMD("lstrip"))&&(n==1||n==2)){
+        int left=!CMD("rstrip"),right=!CMD("lstrip");SOValue *chars=n==2?y:NULL;
+        if(so_text_value(x))return so_text_trim(x,chars,left,right);
+        if(so_binary(x))return so_binary_trim(x,chars,left,right);
+        return so_err("TypeError","strip receiver must be text or binary");
+    }
     if(CMD("len")&&n==1&&so_binary(x))return so_num(PY3_SOBJ_INT,x->num);
     if(PREFIX("scalar:")){unsigned op=(unsigned)strtoul(cmd+7,NULL,10);return so_scalar_adapter(op,args,n);}
     if(CMD("format_hex16")&&n==1)return so_format_hex16(x);
@@ -1228,7 +1370,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         return so_err("TypeError","script exit status outside native entry domain");
     }
     if(CMD("intpair")&&(n==1||n==2))return BOOL(so_integer(x)&&(n==1||so_integer(y)));
-    if(CMD("int")&&n==1){if(x->kind==PY3_SOBJ_BIGINT)return a;if(so_is_number(x))return so_num(PY3_SOBJ_INT,x->num);if(x->kind==PY3_SOBJ_FLOAT){char b[384];int k=snprintf(b,sizeof b,"%.0f",trunc(x->real));if(k<1||k>129)return so_err("OverflowError","integer exceeds native domain");SORef r=so_exact_int(b);return r?r:so_err("OverflowError","integer exceeds native domain");}if(so_is_text(x)){SORef r=so_parse_int(x->text);return r?r:so_err("ValueError","invalid literal for int()");}return so_err("TypeError","int() requires number or string");}
+    if(CMD("int")&&n==1){if(x->kind==PY3_SOBJ_BIGINT)return a;if(so_is_number(x))return so_num(PY3_SOBJ_INT,x->num);if(x->kind==PY3_SOBJ_FLOAT){char b[384];int k=snprintf(b,sizeof b,"%.0f",trunc(x->real));if(k<1||(size_t)k>SO_MAX_INT_DIGITS+(b[0]=='-'))return so_err("OverflowError","integer exceeds native domain");SORef r=so_exact_int(b);return r?r:so_err("OverflowError","integer exceeds native domain");}if(so_is_text(x)){SORef r=so_parse_int(x->text);return r?r:so_err("ValueError","invalid literal for int()");}return so_err("TypeError","int() requires number or string");}
     if(CMD("argparser")&&n==3&&(x->kind==PY3_SOBJ_NONE||so_is_text(x))&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL)return so_new(PY3_SOBJ_PARSER);
     if(CMD("argadd")&&n==7)return so_argadd(x,args);
     if(CMD("argparse")&&n==2)return so_argparse(x,y);
@@ -1366,12 +1508,32 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         r=i==count?so_text_span(out.p?out.p:"",out.n):so_err("TypeError","not all arguments converted during string formatting");
         format_done:free(out.p);return r;
     }
+    /* Python list/tuple repetition is shallow: copy handles, not objects.
+     * Admit either operand order, retaining the arena's existing slot bound. */
+    if(CMD("mul")&&n==2){
+        SOValue *seq=NULL,*times=NULL;
+        if(x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE){seq=x;times=y;}
+        else if(y->kind==PY3_SOBJ_LIST||y->kind==PY3_SOBJ_TUPLE){seq=y;times=x;}
+        if(seq){
+            if(!so_integer(times))return so_err("TypeError","sequence repetition requires an integer");
+            if(times->kind==PY3_SOBJ_BIGINT)return so_err("OverflowError","repetition count exceeds native index domain");
+            long long k=times->num;
+            if(k>0&&seq->count&&(unsigned long long)k>SO_MAX_SLOTS/seq->count)
+                return so_err("OverflowError","sequence repetition exceeds native slot bound");
+            if(seq->kind==PY3_SOBJ_TUPLE&&(k==1||!seq->count))return seq->identity;
+            SORef r=so_new(seq->kind);SOValue *out=so_get(r);if(!out)return 0;
+            if(k<=0||!seq->count)return r;
+            for(long long i=0;i<k;i++)for(size_t j=0;j<seq->count;j++)
+                if(!so_add(out,0,seq->items[j].v))return 0;
+            return r;
+        }
+    }
     if((CMD("add")||CMD("sub")||CMD("mul"))&&n==2){if(so_real_kind(x)||so_real_kind(y))return so_real_arithmetic(cmd,x,y);if(so_is_number(x)&&so_is_number(y)){long long v;int bad=CMD("add")?__builtin_add_overflow(x->num,y->num,&v):CMD("sub")?__builtin_sub_overflow(x->num,y->num,&v):__builtin_mul_overflow(x->num,y->num,&v);return bad?0:so_num(PY3_SOBJ_INT,v);}
         if(CMD("mul")&&so_is_text(x)&&so_is_number(y)){size_t size=strlen(x->text);long long k=y->num;if(k<=0||!size)return so_text(PY3_SOBJ_STR,"");if((unsigned long long)k>SO_MAX_TEXT/size)return 0;char *buf=malloc(size*(size_t)k+1);if(!buf)return 0;for(long long i=0;i<k;i++)memcpy(buf+i*size,x->text,size);buf[size*k]=0;SORef r=so_text(PY3_SOBJ_STR,buf);free(buf);return r;}
         if(CMD("add")&&so_text_value(x)&&so_text_value(y)){SOBuf buf={0};SORef r=so_buf(&buf,x->text,so_text_size(x))&&so_buf(&buf,y->text,so_text_size(y))?so_text_span(buf.p?buf.p:"",buf.n):0;free(buf.p);return r;}return so_err("TypeError","unsupported operands");}
     if(CMD("neg")&&n==1&&so_real_kind(x))return so_real_new(x->kind,-x->real,x->kind==PY3_SOBJ_COMPLEX?-x->imag:0);
     if(CMD("neg")&&n==1&&so_is_number(x))return x->num==LLONG_MIN?0:so_num(PY3_SOBJ_INT,-x->num);
-    if((CMD("max")||CMD("min"))&&n==2&&so_is_number(x)&&so_is_number(y))return (CMD("max")?x->num>=y->num:x->num<=y->num)?a:b;
+    if((CMD("max")||CMD("min"))&&n==2){int cmp;if(!so_numeric_extrema_order(x,y,&cmp))return so_err("TypeError","min/max operands outside native ordering domain");return (CMD("max")?cmp>=0:cmp<=0)?a:b;}
     if(CMD("len")&&n==1){if(so_is_text(x))return so_num(PY3_SOBJ_INT,(long long)strlen(x->text));if(so_is_container(x))return so_num(PY3_SOBJ_INT,(long long)x->count);if(x->kind==PY3_SOBJ_VIEW)return so_num(PY3_SOBJ_INT,(long long)so_get((SORef)x->num)->count);return so_err("TypeError","object has no length");}
     if(CMD("str_replace")&&n==3&&so_is_text(x)&&so_is_text(y)&&so_is_text(z)){
         if(!*y->text)return so_err("ValueError","empty replacement needle outside native subset");
@@ -1405,9 +1567,6 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(PREFIX("flush:")&&!n)return fflush(!strcmp(cmd+6,"stderr")?stderr:stdout)==0?so_new(PY3_SOBJ_NONE):0;
     if((CMD("isalnum")||CMD("isdigit")||CMD("isalpha")||CMD("isdecimal"))&&n==1&&x->kind==PY3_SOBJ_STR){if(!*x->text)return BOOL(0);for(const unsigned char *p=(unsigned char*)x->text;*p;p++){int digit=*p>='0'&&*p<='9',alpha=(*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z');if(!((CMD("isdigit")||CMD("isdecimal"))?digit:CMD("isalpha")?alpha:alpha||digit))return BOOL(0);}return BOOL(1);}
     if(CMD("str_join")&&n==2&&so_text_value(x)&&(y->kind==PY3_SOBJ_LIST||y->kind==PY3_SOBJ_TUPLE)){SOBuf out={0};int ok=1;for(size_t i=0;i<y->count;i++){SOValue *v=so_get(y->items[i].v);if(!so_text_value(v)){free(out.p);return so_err("TypeError","join requires strings");}if((i&&!so_buf(&out,x->text,so_text_size(x)))||!so_buf(&out,v->text,so_text_size(v))){ok=0;break;}}SORef r=ok?so_text_span(out.p?out.p:"",out.n):0;free(out.p);return r;}
-    if(CMD("strip_chars")&&n==2&&x->kind==PY3_SOBJ_STR&&y->kind==PY3_SOBJ_STR){const char *p=x->text,*q=p+strlen(p);while(p<q&&strchr(y->text,*p))p++;while(q>p&&strchr(y->text,q[-1]))q--;char *t=strndup(p,(size_t)(q-p));if(!t)return 0;SORef r=so_text(PY3_SOBJ_STR,t);free(t);return r;}
-    if(CMD("strip")&&n==1&&x->kind==PY3_SOBJ_WTEXT)return so_text_strip(x);
-    if(CMD("strip")&&n==1&&so_is_text(x)){const char *p=x->text,*q=p+strlen(p);while(p<q&&(isspace((unsigned char)*p)||(*p>=28&&*p<=31)))p++;while(q>p&&(isspace((unsigned char)q[-1])||(q[-1]>=28&&q[-1]<=31)))q--;char *s=strndup(p,(size_t)(q-p));if(!s)return 0;SORef r=so_text(PY3_SOBJ_STR,s);free(s);return r;}
     if((CMD("list")||CMD("tuple")||CMD("dict")||CMD("set"))){enum SOKind k=CMD("list")?PY3_SOBJ_LIST:CMD("tuple")?PY3_SOBJ_TUPLE:CMD("dict")?PY3_SOBJ_DICT:PY3_SOBJ_SET;if(k==PY3_SOBJ_DICT&&n%2)return 0;SORef r=so_new(k);SOValue *v=so_get(r);if(!v)return 0;for(size_t i=0;i<n;i++){if(k==PY3_SOBJ_DICT){SORef key=args[i],val=args[++i];if(!so_hashable(so_get(key),0))return so_err("TypeError","unhashable key");if(!so_set(v,key,val))return 0;}else if(k!=PY3_SOBJ_SET||!so_lookup(v,args[i])){if(k==PY3_SOBJ_SET&&!so_hashable(so_get(args[i]),0))return so_err("TypeError","unhashable set member");if(!so_add(v,k==PY3_SOBJ_SET?args[i]:0,args[i]))return 0;}}return r;}
     if(CMD("index")&&n==2)return so_index(x,b);
     if(CMD("itemset")&&n==3){if(x->kind==PY3_SOBJ_DICT){if(!so_hashable(y,0))return so_err("TypeError","unhashable key");return so_set(x,b,c)?so_new(PY3_SOBJ_NONE):0;}if(x->kind==PY3_SOBJ_LIST&&so_is_number(y)){long long i=y->num;if(i<0)i+=(long long)x->count;if(i<0||(size_t)i>=x->count)return so_err("IndexError","index out of range");x->items[i].v=c;return so_new(PY3_SOBJ_NONE);}return so_err("TypeError","unsupported item assignment");}
@@ -1515,7 +1674,12 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         if(!so_add(v,0,middle))return 0;
         for(size_t i=x->count-right;i<x->count;i++)if(!so_add(v,0,x->items[i].v))return 0;
         return r;}
-    if(CMD("unpack")&&n==2&&so_is_number(y)){if(x->kind!=PY3_SOBJ_TUPLE&&x->kind!=PY3_SOBJ_LIST)return so_err("TypeError","cannot unpack object");return x->count==(size_t)y->num?a:so_err("ValueError","wrong number of values to unpack");}
+    /* Fixed-arity binary destructuring: bytes already expose unsigned integer
+     * elements through so_index. Validate cardinality before any assignment. */
+    if(CMD("unpack")&&n==2&&so_is_number(y)){
+        if(x->kind!=PY3_SOBJ_TUPLE&&x->kind!=PY3_SOBJ_LIST&&!so_binary(x))return so_err("TypeError","cannot unpack object");
+        size_t count=so_binary(x)?(size_t)x->num:x->count;
+        return y->num>=0&&count==(size_t)y->num?a:so_err("ValueError","wrong number of values to unpack");}
     if(CMD("dictcopy")&&n==1){SORef r=so_new(PY3_SOBJ_DICT);SOValue *v=so_get(r);if(!v)return 0;if(x->kind==PY3_SOBJ_DICT){for(size_t i=0;i<x->count;i++)if(!so_set(v,x->items[i].k,x->items[i].v))return 0;return r;}if(x->kind==PY3_SOBJ_VIEW){if(x->held)return so_err("TypeError","dict conversion requires pair view");SOValue *d=so_get((SORef)x->num);for(size_t i=0;i<d->count;i++)if(!so_set(v,d->items[i].k,d->items[i].v))return 0;return r;}if(x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE){for(size_t i=0;i<x->count;i++){SOValue *p=so_get(x->items[i].v);if(!p||(p->kind!=PY3_SOBJ_LIST&&p->kind!=PY3_SOBJ_TUPLE)||p->count!=2)return so_err("ValueError","invalid dict pair");if(!so_is_text(so_get(p->items[0].v))||!so_set(v,p->items[0].v,p->items[1].v))return 0;}return r;}return so_err("TypeError","dict input not iterable");}
     if(CMD("merge")&&n==2&&x->kind==PY3_SOBJ_DICT&&y->kind==PY3_SOBJ_DICT){for(size_t i=0;i<y->count;i++)if(!so_set(x,y->items[i].k,y->items[i].v))return 0;return a;}
     if(CMD("sort_begin")&&n==3){
@@ -1581,9 +1745,83 @@ static inline SORef so_task_local_attr(const char *cmd,SORef *args,size_t count)
     if(!write&&((fallback&&count==4)||(!fallback&&count==2))){SORef r=so_named(bag,name);return r?r:fallback?args[3]:so_err("AttributeError","missing task-local attribute");}
     return 0;
 }
+/* Opt-in diagnostic only. Bounded per-thread history of primitive names and
+ * opaque reference metadata. Never retains object references or payloads.
+ * The store/GC/primitive semantics and the shared worker ABI are unchanged. */
+#define SO_TRACE_HISTORY 32u
+#define SO_TRACE_OPERANDS 3u
+typedef struct { SORef ref; int kind; size_t slots; } SOTraceRef;
+typedef struct { char command[97]; size_t argc; SOTraceRef args[SO_TRACE_OPERANDS], result; } SOTraceRow;
+static _Thread_local SOTraceRow so_trace_history[SO_TRACE_HISTORY];
+static _Thread_local size_t so_trace_next=0,so_trace_count=0;
+static inline const char *so_trace_kind(int kind){
+    static const char *const names[]={"NONE", "BOOL", "INT", "STR", "PATH", "LIST", "TUPLE", "DICT", "SET", "FRAME", "OBJECT", "LOCK", "VIEW", "ITER", "EXC", "ERROR", "PARSER", "QUEUE", "BIGINT", "ENUMERATE", "BYTES", "KEY", "EVENT", "THREAD", "FILE", "FLOAT", "COMPLEX", "CALLBACK", "DATETIME", "TIMEZONE", "DURATION", "WS_SERVER", "WS_CONNECTION", "WS_RESPONSE", "FDB_DATABASE", "FDB_TRANSACTION", "FDB_FUTURE", "WS_SEND", "LAB_ID_PATTERN", "FDB_MODULE", "FDB_TUPLE_MODULE", "TASK_LOCAL", "FDB_METHOD", "ENV", "RANDOM", "DECIMAL", "GENERATOR", "MODULE", "CONDITION", "SYNC_WAIT", "REGEX", "MATCH", "BYTEARRAY", "WTEXT"};
+    return kind>=0&&(size_t)kind<sizeof(names)/sizeof(names[0])?names[kind]:"INVALID";
+}
+static inline SOTraceRef so_trace_ref(SORef ref){
+    SOValue *v=so_get(ref);return (SOTraceRef){ref,v?(int)v->kind:-1,v?v->count:0};
+}
+static inline void so_trace_command(SOTraceRow *row,const char *cmd){
+    size_t i=0;for(;cmd[i]&&i<sizeof(row->command)-1;i++){
+        unsigned char c=(unsigned char)cmd[i];row->command[i]=((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||strchr("_:.@-",c))?(char)c:'?';
+    }row->command[i]=0;
+}
+static inline void so_trace_args(SOTraceRow *row,const SORef *args,size_t n){
+    row->argc=n;for(size_t i=0;i<n&&i<SO_TRACE_OPERANDS;i++)row->args[i]=so_trace_ref(args[i]);
+}
+static inline void so_trace_print_ref(SOTraceRef r){fprintf(stderr,"%u:%s:%zu",r.ref,so_trace_kind(r.kind),r.slots);}
+static inline void so_trace_record(SOTraceRow *row,SORef r){
+    row->result=so_trace_ref(r);so_trace_history[so_trace_next]=*row;
+    so_trace_next=(so_trace_next+1)%SO_TRACE_HISTORY;if(so_trace_count<SO_TRACE_HISTORY)so_trace_count++;
+}
+static inline void so_trace_failure(const SOTraceRow *row,const char *stage){
+    fprintf(stderr,"PY3_SERVICE_PRIMITIVE_FAILURE command=%s objects=%zu/%u bytes=%zu/%u stage=%s argc=%zu",row->command,so_live_objects,SO_MAX_OBJECTS,so_bytes,SO_MAX_HEAP_BYTES,stage,row->argc);
+    for(size_t i=0;i<row->argc&&i<SO_TRACE_OPERANDS;i++){fprintf(stderr," arg%zu=",i);so_trace_print_ref(row->args[i]);}fputc('\n',stderr);
+    for(size_t i=0;i<so_trace_count;i++){
+        const SOTraceRow *prior=&so_trace_history[(so_trace_next+SO_TRACE_HISTORY-so_trace_count+i)%SO_TRACE_HISTORY];
+        fprintf(stderr,"PY3_SERVICE_PRIMITIVE_CONTEXT back=%zu command=%s argc=%zu",so_trace_count-i,prior->command,prior->argc);
+        for(size_t j=0;j<prior->argc&&j<SO_TRACE_OPERANDS;j++){fprintf(stderr," arg%zu=",j);so_trace_print_ref(prior->args[j]);}
+        fputs(" result=",stderr);so_trace_print_ref(prior->result);fputc('\n',stderr);
+    }
+}
+/* Optional exception tracing. A Python exception is a successfully encoded
+ * ERROR reference, not a failed C dispatch. Record the first observation of
+ * each error identity under the existing arena lock. No message, operand
+ * content, signature, request body, or bearer credential is emitted. */
+#define SO_ERROR_TRACE_LIMIT 256u
+static SORef so_error_trace_seen[SO_ERROR_TRACE_LIMIT];
+static unsigned so_error_trace_count=0;
+static inline void so_trace_exception(const SOTraceRow *row,SORef ref){
+    SOValue *v=so_get(ref);
+    if(!v||v->kind!=PY3_SOBJ_ERROR)return;
+    if(so_error_trace_count>=SO_ERROR_TRACE_LIMIT){
+        if(so_error_trace_count==SO_ERROR_TRACE_LIMIT){
+            fputs("PY3_SERVICE_EXCEPTION_TRACE_LIMIT reached=256\n",stderr);
+            so_error_trace_count++;
+        }
+        return;
+    }
+    for(unsigned i=0;i<so_error_trace_count;i++)if(so_error_trace_seen[i]==ref)return;
+    so_error_trace_seen[so_error_trace_count++]=ref;
+    SOTraceRow type={0};so_trace_command(&type,v->tag?v->tag:"unknown");
+    fprintf(stderr,"PY3_SERVICE_EXCEPTION command=%s error_ref=%u class=%s argc=%zu",row->command,ref,type.command,row->argc);
+    for(size_t i=0;i<row->argc&&i<SO_TRACE_OPERANDS;i++){fprintf(stderr," arg%zu=",i);so_trace_print_ref(row->args[i]);}fputc('\n',stderr);
+    size_t context=so_trace_count<8?so_trace_count:8;
+    for(size_t i=0;i<context;i++){
+        const SOTraceRow *prior=&so_trace_history[(so_trace_next+SO_TRACE_HISTORY-context+i)%SO_TRACE_HISTORY];
+        fprintf(stderr,"PY3_SERVICE_EXCEPTION_CONTEXT error_ref=%u back=%zu command=%s argc=%zu",ref,context-i,prior->command,prior->argc);
+        for(size_t j=0;j<prior->argc&&j<SO_TRACE_OPERANDS;j++){fprintf(stderr," arg%zu=",j);so_trace_print_ref(prior->args[j]);}
+        fputs(" result=",stderr);so_trace_print_ref(prior->result);fputc('\n',stderr);
+    }
+}
 static inline int py3_service_objects(const char *cmd,size_t n,const char *payload,size_t m,char **out,size_t *len){
     *out=NULL;*len=0;if(!py3_ascii(cmd,n)||!so_ascii(payload,m)||n>1024)return 0;
     if(pthread_mutex_lock(&so_guard))return 0;int ok=0;SORef r=0;char *copy=NULL;
+    const char *trace_env=getenv("PY3_SERVICE_FAILURE_TRACE");int failure_tracing=trace_env&&!strcmp(trace_env,"1");
+    const char *exception_env=getenv("PY3_SERVICE_EXCEPTION_TRACE");int exception_tracing=exception_env&&!strcmp(exception_env,"1");
+    int tracing=failure_tracing||exception_tracing;
+    SOTraceRow trace_row={0};const char *trace_stage="raw";
+    if(tracing)so_trace_command(&trace_row,cmd);else so_trace_next=so_trace_count=0;
     if(!strncmp(cmd,"gc_",3)){ok=so_gc_command(cmd,payload,out,len);goto done;}
     if(!strcmp(cmd,"text")){r=so_text(PY3_SOBJ_STR,payload);goto result;}
     if(!strcmp(cmd,"integer")){r=so_exact_int(payload);goto result;}
@@ -1596,7 +1834,9 @@ static inline int py3_service_objects(const char *cmd,size_t n,const char *paylo
     /* Module metadata is resolved in the deployed runtime, not from a
      * Windows build-host or temporary staging path. */
     if(!strcmp(cmd,"module_file")){if(!*payload||*payload=='/'||strstr(payload,".."))goto done;const char *root=getenv("PY3_SERVICE_SOURCE_ROOT");char *cwd=NULL;if(!root){cwd=getcwd(NULL,0);root=cwd;}char *joined=NULL;size_t k=0;if(root&&*root=='/'&&py3_ascii(root,strlen(root))&&py3_path_join(root,strlen(root),payload,m,&joined,&k)){r=so_text(PY3_SOBJ_STR,joined);free(joined);}free(cwd);goto result;}
-    copy=strdup(payload);if(!copy)goto done;SORef args[SO_MAX_SLOTS];size_t count;if(!so_parse_refs(copy,args,&count))goto done;
+    trace_stage="parse_refs";copy=strdup(payload);if(!copy)goto done;SORef args[SO_MAX_SLOTS];size_t count;
+    if(!so_parse_refs(copy,args,&count)){if(tracing)so_trace_args(&trace_row,args,count);goto done;}
+    trace_stage="dispatch";if(tracing)so_trace_args(&trace_row,args,count);
     if(!strcmp(cmd,"task_local")&&!count){r=so_new(PY3_SOBJ_TASK_LOCAL);goto result;}
     if(!strncmp(cmd,"ctx_",4)&&count>=2){
         SOValue *local=so_get(args[1]);
@@ -1693,13 +1933,16 @@ static inline int py3_service_objects(const char *cmd,size_t n,const char *paylo
         int handled=0,pending=0;r=so_ws_dispatch("ws_accept_poll",args,1,&handled,&pending);
         if(pending){ok=py3_copy("n",1,out,len);goto done;}goto result;
     }
+    /* Inbound header aliases precede the outbound URL adapter, which
+     * reserves url_get_all. Other receiver types keep existing dispatch. */
+    {int handled=0;r=so_http_header_object_dispatch(cmd,args,count,&handled);if(handled)goto result;}
     {int handled=0,pending=0;r=so_url_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     {int handled=0,pending=0;r=so_http_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     {int handled=0,pending=0;r=so_ws_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     {int handled=0,pending=0;r=so_fdb_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     r=so_primitive(cmd,args,count);
-result:if(r)ok=so_out(r,out,len);
-done:if(!ok){const char *trace=getenv("PY3_SERVICE_FAILURE_TRACE");if(trace&&!strcmp(trace,"1"))fprintf(stderr,"PY3_SERVICE_PRIMITIVE_FAILURE command=%.*s objects=%zu/%u bytes=%zu/%u\n",(int)n,cmd,so_live_objects,SO_MAX_OBJECTS,so_bytes,SO_MAX_HEAP_BYTES);}
+result:if(r){trace_stage="encode_result";ok=so_out(r,out,len);}
+done:if(tracing){if(ok){if(exception_tracing)so_trace_exception(&trace_row,r);so_trace_record(&trace_row,r);}else if(failure_tracing)so_trace_failure(&trace_row,trace_stage);}
     free(copy);pthread_mutex_unlock(&so_guard);return ok;
 }
 #endif

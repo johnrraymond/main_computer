@@ -5,11 +5,15 @@ mode page remains the authority for selecting Unleashed, Debug or Safe.
 
 ## Operation selection
 
-For an existing slot: upgrade, revert, backup, same-install restore, portable
-restore to a clean target, fresh installation, or cancel. For an empty slot:
-install, or install followed by portable restore. The latter installs the
-software first; declining or failing restoration leaves the installation in
-place. No backup is applied as part of a normal upgrade.
+RC04I2A reduces the visible operations to Install, Upgrade, Revert, Backup and
+Restore. An existing slot shows all five; an empty slot offers Install and
+Restore only. Install on an existing slot archives the old tree. Restore on
+an empty slot installs the software first, then previews portable data
+recovery; declining or failing restoration leaves the installation in place.
+Restore on an existing slot infers same-install or portable recovery from the
+verified source identity. A different installation must satisfy the existing
+clean-target and authority checks. Cancel uses the normal wizard button.
+No backup is applied as part of a normal upgrade.
 
 Maintenance operations use a temporary unpacked copy of the Setup payload,
 not a replacement of the existing installation or persistent Setup package.
@@ -28,8 +32,16 @@ backup manifest or upgrade journal digest as applicable. Apply re-runs the
 production owner's preflight. This is a UI consistency check, not a replacement
 for the recovery owner's concurrency and integrity checks.
 
-Full backup/restore remains limited to registered install-local owners and
-same-install authority policies. Portable restore transfers only registered
+New backups use schema v2 and include only the five existing portable owners
+(document drafts, candidate documents, workbooks, documents, spreadsheets),
+local runtime configuration and navigation receipt consistency records.
+Package-inventoried files are refused even within a registered owner scope.
+Witness-only owners (identity, revision-service and legacy revision trees,
+repository links, requester spend and installation state) are no longer
+copied. They remain protected against restore-time modification. Existing v1
+backups remain readable, but older readers need the updated recovery code to
+read v2. Arbitrary files outside the registered owner paths are not copied.
+External user data is not automatically covered. Portable restore transfers only registered
 portable documents and workbooks into an eligible clean target. External
 libraries, shared identities, machine credentials, containers, external
 repositories and remote financial state are not portable. Backups have native
@@ -67,5 +79,4 @@ restore: the operation restores registered data scopes, not one selected file.
 Confirm the recovered bytes, preserved displaced bytes, and healthy Debug
 startup. Do not claim live GUI acceptance merely from the disposable tests.
 
-Local verification: 119 passed, 5 skipped in the combined integration and
-recovery suite. Native Windows NSIS and PowerShell verification is outstanding.
+Native Windows NSIS and PowerShell verification is outstanding for RC04I2A.

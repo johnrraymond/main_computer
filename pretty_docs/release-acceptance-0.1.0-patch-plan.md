@@ -1,20 +1,61 @@
 # Main Computer 0.1.0 — Release Patch Plan
 
-Revision 5 · November 25, 2026 · R01 complete; R02 public preflight and isolated recovery PASS
+Revision 6 · December 8, 2026 · Functional acceptance PASS; final certification open
 
-Governing document: [Release acceptance gate](release-acceptance-0.1.0.md). Historical and current proof: [Evidence register](release-acceptance-0.1.0-evidence.md).
+Governing document: [Release acceptance gate](release-acceptance-0.1.0.md). Historical and current proof: [Evidence register](release-acceptance-0.1.0-evidence.md). Certification instrumentation: [RC01B](rc01b-harness-acceptance.md).
 
 ## Objective and baseline
 
-Release a secure distributed compute economy with Mainnet/Testnet, Stable Hub, ORG-SLH, SEH, Worker and Requester working together. Do not redesign wallet ownership or repeat the security migration. The resident ORG Mainnet wallet is CURRENT, MSK authorization is present, financial readiness is READY, and all seven read-only preflight assertions passed. Isolated ORG MSK and bidirectional passthrough passed 16/16; deployed-SEH dual employment passed 26/26. The public mock requester is sufficient. The resident wallet has zero credits, marketplace participation is disabled and no Workers are connected. These are operating conditions, not defects in startup readiness.
+Finish the secure distributed compute economy release without expanding product scope, redoing completed work, or modifying working applications to satisfy bookkeeping. The December 8 RC05A2 audit (`runtime/reports/rc05a/113a8f7d33244b2fab20d837524bec3f/report.json`) admits 15/15 P0 gates, 40/40 criteria, and 42 proof records (36 historical provenance required, six scoped source-equivalent candidate binding required). It found no functional gaps, invalid proofs or changed/unclassified dependency paths. RC04 has passing scoped installer path receipts. These are not final candidate approval.
 
-Each patch is separately reviewable and uses relative repository paths. Preserve the installed signer, wallet DB, identity authority, authorization state and pending ledger records. Use the current source snapshot including applied patches; do not apply replacements built from an older snapshot without checking for intervening changes. Do not ship private state or raw Markdown at ZIP root. R01 is complete on operator-reported Windows and deployed SEH evidence. R02 is in progress; R03–R06 remain planned. Bind the evidence to the release candidate before final certification.
+The MCEL V1 four-app architecture qualification is governed separately by [its product contract](mcel-v1-product-contract.md). The existing release application gate is mandatory for the shipped canonical inventory. Do not assume all registered experimental surfaces need new features, or silently remove a canonical route from certification. Agree any advertised-scope restriction with the operator under the existing P1/P2 rules.
 
-## Patch sequence
+## Current execution queue
+
+This is the only active release closure queue. IDs below organize the work, not additional requirements. Each implementation patch must have a concrete defect/obligation, a bounded diff, an objective exit and a dependency-aware evidence disposition. Reuse existing authorities, tests and receipts. Do not introduce a separate registry, proof system, deployment system or application architecture.
+
+| Work package | Disposition / next action | Exit condition |
+| --- | --- | --- |
+| RC04 | COMPLETE in recorded installer scope | Preserve campaign and clean-install receipts; final candidate binding remains |
+| RC05A/A1/A2 | COMPLETE in recorded audit scope | 15/15 P0, 40/40 criteria; retain exact provenance requirements |
+| RC05B2B1 | SKIP separate audit | Existing MCA, RC05B2A and package authority inventories suffice; only targeted current-source checks needed |
+| RC05B2B2–B4 / RC05B2C | NEXT: repair existing requirements and acceptance discovery | Diagnostic comparison of central and package inputs through existing parser and proof authorities; fix actual schema/binding defects without losing requirements; resolve runner regressions; controlled cutover only after differential tests pass |
+| RC05B2D–F | Application evidence and identity closure | Admit applicable existing receipts; reconcile actual canonical/advertised identities; exercise only required unproven workflows; no blanket app rewrite |
+| RC05B4A/B | Clean-install and upgrade/rollback validators | `PACKAGE/clean-install` and `PACKAGE/upgrade-rollback` substantively verify matching actual RC04 receipts, artifact identity, assertions and cleanup; reject fabricated, mismatched or incomplete evidence |
+| RC05B4C | Critical-defect validator | `CRITICAL/defect-review` verifies actual defect dispositions and permitted P1 restrictions; no assertion-only PASS |
+| Web Studio / Revision Control | Parallel existing campaigns | Confirm replacement functionality and retire incumbent only when existing cutover acceptance supports it; no duplicate RC campaign |
+| RC05B3A | Gateway isolation | Reconcile isolated real TLS proof; locate live read-only domain receipt or run only missing checks; bind candidate |
+| RC05B3B/C | Email and Wallet evidence | Reconcile restart/recovery and advertised transfer evidence; no confirmed operational defect; no new mailbox ACL, legacy controls or financial replay without a demonstrated requirement and separate authorization |
+| RC05B3D | Component resilience | Reuse located Gofer/SLH/SEH/backend proofs within their actual scope; test only causally necessary missing checks |
+| RC05C1–C3 | Bounded integrated operation and RC05 aggregation | Representative mixed workload, resource stability, cleanup and existing mandatory operational checks; no new scale target or arbitrary combined-fault gate |
+| RC06A–E | Candidate freeze, build, binding, regression and final certification | Exact source/build/deploy identities; all required proof applicability and substantive validators pass; actual release decision eligible for explicit operator approval |
+| RC07 | Official publication | Publish only exact approved artifacts through existing publication authority; verify distribution hashes and version |
+| RC08 | Post-release verification | Verify distributed release and recorded health; reopen only affected requirements if a defect is found |
+
+## Next patch boundary: RC05B2B2 / RC05B2C
+
+The governing [application scaffolding specification](mcel-application-scaffolding.md) assigns package-local responsibility, and [acceptance evidence specification](mcel-acceptance-evidence.md) already defines central and package-local input discovery. `tools/release_application_gate.py` currently builds the central requirements registry; `main_computer/mcel_app_prove.py` already validates package-local contracts using that same parser. The latter also depends on central strict-schema readiness. Both contain real incomplete inputs; simply concatenating documents or calling the package proof runner cannot resolve duplicate identities, missing bindings or strict-schema violations.
+
+Reuse those authorities. Establish an explicitly selected diagnostic comparison against incumbent behavior, not a second registry or wholesale replacement. Keep legacy central bindings for genuinely legacy contracts; package-local authored requirements and bindings remain package-owned. Diagnose duplicates, incompatible meanings and absent required block families without inventing requirements or silently passing malformed contracts. Compare complete requirement identities/semantics, binding coverage, scope and actual proof results, not warning counts. Keep the incumbent default until focused and adversarial regression passes. Use existing app-level proof only in the scope it actually establishes. No new application feature, runtime route, authentication, deployment, wallet, accounting or service change is authorized by this tranche.
+
+## Evidence and change control
+
+- Apply reviewable repository-relative patches from current source. Do not overwrite intervening parallel edits. Preserve state, credentials, ledgers and original reports. Do not restart services, alter deployed components, or run monetary operations for a documentation or registry change.
+- `pretty_docs` participates in full source manifests; documentation changes can change candidate/truth fingerprints. Use existing provenance and scope validators to determine actual applicability. Do not rewrite old receipts or broaden dependency exemptions to accommodate a patch. No blanket retest or financial replay follows from a documentation-only change.
+- Functional aggregation is `python -m tools.release_acceptance --version 0.1.0`. Separate exact-candidate review is `python -m tools.release_acceptance --version 0.1.0 --certify`. Neither command is an authorization to spend, publish or approve. Use existing report locations under `runtime/reports` and candidate/review paths defined by the harness. Explicit approval remains tied to the exact decision fingerprint.
+- All mandatory release gates remain in force. Treat unknown evidence as unknown, not proof of failure or proof of success. For a genuine operational defect, fix the narrow causal path and rerun its affected acceptance; otherwise close evidence/authority work without changing the product.
+
+## Immediate next action
+
+Review the documentation-only convergence patch against the current checkout; then proceed directly to the targeted requirements/acceptance integration fix above. No new ownership inventory tranche. No repetition of R01–R05 or RC04 is ordered.
+
+## Historical R01–R06 execution record (November 25 snapshot)
+
+The following is preserved historical planning context, including former commands, prerequisites and exit conditions. It is not an active execution queue or authorization. December 8 disposition above governs.
 
 ### R01 — Close evidence gaps and normalize acceptance reports (no paid work)
 
-**Status:** COMPLETE; P0-09, P0-13, P0-14. **Target:** `tools/slh_seh_lab/dual_employment.py`, `tools/slh_seh_lab/org_msk_passthrough.py`, related acceptance-contract tests.
+**Historical status:** COMPLETE; P0-09, P0-13, P0-14. **Target:** `tools/slh_seh_lab/dual_employment.py`, `tools/slh_seh_lab/org_msk_passthrough.py`, related acceptance-contract tests.
 
 - Remove only the obsolete `GREAT_LIBRARY_REQUESTER_PATH_NOT_VERIFIED` blocker. Require all 26 actual employment assertions, verified deployed transport and clean postflight for PASS. Keep the mock requester and synthetic settlement metadata. Regress true assertion failures and cleanup failures.
 - Archive the operator's resident preflight before a normal authorized ORG-SLH restart. After startup, rerun the same diagnostic; compare public wallet address, Mainnet binding, authorization presence, readiness and unchanged marketplace/spending policy. Add a read-only comparison mode or helper to the existing test, not a separate browser/auth framework. Verify actual service restart, not merely two reads from one process. Never compare or print MSK secrets.
@@ -103,20 +144,16 @@ The corrected public read-only smokes use the canonical HTTPS registry and compa
 
 ### R06 — Executable 0.1.0 release gate and packaging
 
-**Priority:** P0 aggregation; begin schema work early, finish after R01–R05. **Target:** `tools/release_diagnosis.py` and proposed `tools/release_acceptance.py` (new entry point, not yet implemented).
+**Priority:** P0 aggregation; begin schema work early, finish after R01–R05. **Historical target:** `tools/release_diagnosis.py` and then-proposed `tools/release_acceptance.py` (now implemented; remaining validators are listed above).
 
 - Reuse existing tests and reports. Add a gate inventory keyed by P0-01 through P0-14 and subgate IDs. Bind evidence to source/build/deployment fingerprints, network, scope, test outcome, authorized effects, cleanup and report hash. Keep `PASS_PREFLIGHT_ONLY`, isolated PASS, deployed-channel PASS and funded-live PASS distinct. Preserve historical evidence without silently rewriting it. Fail closed on missing or stale affected evidence.
 - Default to read-only planning/aggregation; make mutation and monetary authorizations explicit and bounded. The aggregator must never silently enable offers, issue a transfer, redeploy, rotate signer authority, or change networks. Report the next actionable blocker and existing command, not a generic incomplete status. Store versioned redacted evidence and an explicit final GO/NO-GO decision.
 - Verify clean installation/update on supported Windows, durable wallet/identity and ledger state preservation, actual release package hash and rollback. Respect existing test freshness policies; recertify only affected paths. Tag exactly the accepted candidate after operator approval.
 
-**Proposed command (not implemented):**
+**Historical proposed command (now implemented):**
 
 ```powershell
 python -m tools.release_acceptance --version 0.1.0
 ```
 
 **Exit:** all applicable P0 gates pass on the candidate; no unresolved critical defect; package verified; explicit operator release approval. The documentation patch does not authorize or execute any of these future operations.
-
-## Immediate next action
-
-R01 is complete: preserve its baseline/restart and corrected deployed employment evidence. R02-A/B/C defects are resolved in the tested scope; R02-D public checks and isolated crash recovery pass. Next, certify separate Testnet ORG readiness using existing automatic financial initialization without altering the resident Mainnet binding; in parallel review active obsolete-route consumers and remaining network/routing evidence. R03 follows the relevant R02 preflight. The wallet is already initialized. Do not generate it again. Marketplace remains disabled until an explicitly approved employment test. No manual Hub configuration is needed.

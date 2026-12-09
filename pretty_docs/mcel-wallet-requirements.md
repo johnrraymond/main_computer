@@ -7,9 +7,9 @@ id: wallet
 title: Wallet
 status: specified
 current_runtime_status: scope-limited-semantic-runtime
-target_runtime_status: full-application-semantic-runtime
+target_runtime_status: fullApplicationSemanticReady
 dominant_object: WalletPortfolio
-primary_user_goal: Observe scoped native funds and Hub Compute Credits and explicitly authorize transfers across the registered networks.
+primary_user_goal: Monitor and transfer native funds and Hub Compute Credits for user and ORG-SLH wallets across Mainnet, Testnet, Test, and Dev.
 current_sources:
   - mcel_apps/wallet/application.js
   - main_computer/mcel_wallet_application.py

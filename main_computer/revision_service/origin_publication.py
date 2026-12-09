@@ -15,26 +15,38 @@ def resolve_origin(service, root, destination):
     return {'alias':'origin','kind':'github-origin','url':'https://'+actual+'.git','destination':actual}
 
 
+def github_credential(root, target):
+    """Resolve an incumbent HTTPS credential for an already admitted checkout.
+
+    Callers must enforce checkout scope before calling. Never return helper
+    diagnostics to the UI. No interactive prompt or credential provisioning.
+    """
+    git=CheckoutGit(); git.TIMEOUT=60
+    destination=origin_target(git,root)
+    if (target['destination']!=destination or target['url']!='https://'+destination+'.git'):
+        fail('STALE_DESTINATION','Origin changed before credential acquisition.',412)
+    rc,raw=git.run(root,'credential','fill',stdin_data=('url='+target['url']+'\n\n').encode(),allow=tuple(range(256)),output_limit=16384)
+    if rc: refuse('CREDENTIAL_REQUIRED','Existing GitHub credential helper did not return a credential.',403)
+    fields={}
+    for line in raw.splitlines():
+        key,sep,value=line.partition(b'=')
+        if sep: fields[key]=value
+    if (fields.get(b'protocol')!=b'https' or fields.get(b'host')!=b'github.com'
+            or not fields.get(b'username') or not fields.get(b'password')):
+        refuse('CREDENTIAL_REQUIRED','Expected an existing HTTPS GitHub credential.',403)
+    if fields.get(b'path') not in (None,b'',destination.split('/',1)[1].encode(),(destination.split('/',1)[1]+'.git').encode()):
+        refuse('CREDENTIAL_REQUIRED','Credential helper returned a different repository scope.',403)
+    return fields[b'username'],fields[b'password']
+
+
 class OriginTransport(GitRemote):
     def __init__(self, root, target):
         super().__init__(); self.root=root; self.target=target; self._authorization=None
 
     def authorization(self):
         if self._authorization is None:
-            # Only the trusted source checkout may invoke its configured helper.
-            # Never carry local/global Git config into the network scratch repo.
-            git=CheckoutGit(); git.TIMEOUT=60
-            if origin_target(git,self.root)!=self.target['destination']:
-                fail('STALE_DESTINATION','Origin changed before credential acquisition.',412)
-            rc,raw=git.run(self.root,'credential','fill',stdin_data=('url='+self.target['url']+'\n\n').encode(),allow=tuple(range(256)),output_limit=16384)
-            if rc: refuse('CREDENTIAL_REQUIRED','Existing GitHub credential helper did not return a credential.',403)
-            fields={}
-            for line in raw.splitlines():
-                key,sep,value=line.partition(b'=')
-                if sep: fields[key]=value
-            if fields.get(b'protocol')!=b'https' or fields.get(b'host')!=b'github.com' or not fields.get(b'username') or not fields.get(b'password'):
-                refuse('CREDENTIAL_REQUIRED','Expected an existing HTTPS GitHub credential.',403)
-            self._authorization='Basic '+base64.b64encode(fields[b'username']+b':'+fields[b'password']).decode('ascii')
+            username,password=github_credential(self.root,self.target)
+            self._authorization='Basic '+base64.b64encode(username+b':'+password).decode('ascii')
         return self._authorization
 
     def env(self,target=None,*,objects=None):

@@ -861,6 +861,7 @@ $mainExportItems = @(
   "deploy/scheduler-lab/README.md",
   "deploy/coolify/local-docker",
   "deploy/coolify/push_site_scp.py",
+  "deploy/coolify/remote_site_release.py",
   "deploy/hub-topology",
   "proto-dev",
   "control-main-computer.ps1",

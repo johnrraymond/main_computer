@@ -11,17 +11,18 @@
    const initial=new URL(global.location.href);
    initial.searchParams.delete('mcel-shell-child');initial.searchParams.delete('mcel-task');
    const initialHref=codec.workspaceAddress('revision-control',Object.values(nav.routes).includes(initial.pathname)?initial.pathname+initial.search:nav.initialPath);
-   let wanted=new URL(initialHref,'https://mcel.invalid').searchParams.get('project')||'',address=null,owner=null,restoring=false,acceptedHref=initialHref,historyKey=null,changesStale=false,automaticChangeLoad=false;
-   const projectView=path=>codec.buildWorkspaceAddress('revision-control',path,wanted?{project:wanted}:{});
+   let wanted=new URL(initialHref,'https://mcel.invalid').searchParams.get('project')||'',websiteSite=new URL(initialHref,'https://mcel.invalid').searchParams.get('site')||'',address=null,owner=null,restoring=false,acceptedHref=initialHref,historyKey=null,changesStale=false,automaticChangeLoad=false;
+   const projectView=path=>codec.buildWorkspaceAddress('revision-control',path,wanted?{project:wanted,...(websiteSite?{site:websiteSite}:{})}:{});
    const remember=()=>{try{historyKey=global.navigation?.currentEntry?.key||null;}catch(_){historyKey=null;}};
-   port.setAddressProject(wanted);
+   port.setAddressProject(wanted);port.setWebsiteSite(websiteSite);
    const all=ir.states.filter(s=>s.id!=="state:view"&&s.id!=="state:project"&&s.id!=="state:projects"&&!s.id.endsWith("-copy")).map(s=>s.id);
    const ids=(...names)=>names.map(n=>"state:"+n);
-   const resets={"intent:choose-project":all,"intent:choose-file":ids("diff","review"),"intent:choose-group":ids("group-detail","members","member","group-history","group-revision","group-content","group-jobs","job","review"),"intent:choose-member":ids("group-history","group-revision","group-content","review"),"intent:choose-revision":ids("revision-detail","historical-content","review"),"intent:choose-operation":ids("operation-detail")};
-   const app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation:"expert",workspacePlan:data("mcel-workbench-plan"),labelGeneratedNodes:true,expectedAppId:"revision-control",navigationContextLabel:"Revision Control",navigationRoutes:nav.routes,initialNavigationPath:nav.initialPath,collectionSelectionResets:resets,
+   const resets={"intent:choose-project":all,"intent:choose-file":ids("diff","review"),"intent:choose-group":ids("group-detail","members","member","group-history","group-revision","group-content","group-jobs","job","review","result"),"intent:choose-member":ids("group-history","group-revision","group-content","review"),"intent:choose-revision":ids("revision-detail","historical-content","review"),"intent:choose-operation":ids("operation-detail")};
+   const app=McelSemanticOperationalRuntime.mount(root,ir,{capabilities:port,presentation:"expert",workspacePlan:data("mcel-workbench-plan"),labelGeneratedNodes:true,...McelRevisionControlPorts.presentationOptions(ir),expectedAppId:"revision-control",navigationContextLabel:"Revision Control",navigationRoutes:nav.routes,initialNavigationPath:nav.initialPath,collectionSelectionResets:resets,
     workspaceViewAddress:projectView,commitWorkspaceView:path=>{const href=projectView(path);if(!address?.commit(href))return false;acceptedHref=href;remember();return true;},
     beforeAddressableView:()=>port.canDepart(),addressableViewGroups:nav.groups});
    global.__mcelWorkbench=Object.freeze({app,appId:"revision-control"});
+   let refreshedCommit="";
    let closed=false,epoch=0,chain=Promise.resolve(),timer=null,refreshingOperation=false,refreshingLifecycle=false,lastLifecycle=0;
    const read=name=>app.readState("state:"+name);
    const run=async (name,args={})=>{if(closed)return;const out=await app.execute("intent:"+name,args);if(out?.disposition==="failed"||out?.disposition?.startsWith("refused"))status.textContent="Revision Control · "+name+": "+(out.reason||out.disposition);return out;};
@@ -36,10 +37,11 @@
       if(result?.disposition==='completed')status.textContent="Revision Control · "+read("context").status;
     }
     if(context&&project&&ticket===epoch){await run("observe-review");if(ticket!==epoch)return;await refreshOperation(true);lastLifecycle=Date.now();}
+    if(websiteSite&&!["changes","history","overview"].includes(view)){status.textContent="Website scope: "+websiteSite+" · Exit website scope for repository-wide operations.";return;}
     if(view==="binaries"){await run("binary-status");return;}
     if(view==="groups"){await run("load-groups");return;}
     if(!project||!read("context")?.status?.startsWith("Repository observed"))return;
-    if(view==="overview"){await run("overview-history");if(ticket===epoch)await run("overview-operations");}
+    if(view==="overview"){await run("overview-history");if(ticket===epoch)if(!websiteSite)await run("overview-operations");}
     else if(view==="changes"){
       if(!changesStale&&Array.isArray(read('changes')))port.resumeChanges();
       changesStale=false;automaticChangeLoad=true;let result;try{result=await run('load-changes');}finally{automaticChangeLoad=false;}if(ticket!==epoch||result?.disposition!=='completed')return;
@@ -66,6 +68,13 @@
     if(disposition!=="completed"){if(intentId!=="intent:observe-review"&&read("project")&&!port.hasReview())queueMicrotask(()=>run("observe-review").catch(()=>{}));return;}
     if(intentId==="intent:approve-plan")changesStale=true;
     if(intentId!=="intent:approve-plan"&&read("review")?.status==="REVIEWED"&&!port.hasReview())queueMicrotask(()=>run("observe-review").catch(()=>{}));
+    if(intentId==="intent:refresh-operation-result"){
+      const result=read("operation-progress"),project=read("project");
+      if(result?.phase==="succeeded"&&["changes-preview","changes-advanced"].includes(result.scope)&&result.revision&&result.files&&result.operation!==refreshedCommit&&result.observation?.startsWith("Observed ")){
+        refreshedCommit=result.operation;changesStale=true;
+        const ticket=epoch;queueMicrotask(()=>{if(!closed&&epoch===ticket&&read("project")===project&&read("view")==="changes"&&!port.hasReview())schedule(true);});
+      }
+    }
     if(intentId==="intent:refresh-operation-result"&&read("review")?.status==="SUBMITTED")queueMicrotask(()=>{if(!closed&&read("review")?.status==="SUBMITTED")run("observe-review").catch(()=>{});});
     if(["intent:lock-project","intent:unlock-project","intent:archive-project","intent:restore-project","intent:initialize-project"].includes(intentId)&&read("project"))queueMicrotask(()=>run("observe-review").catch(()=>{}));
     if(["intent:approve-plan","intent:cancel-operation","intent:reconcile-operation","intent:read-context"].includes(intentId))queueMicrotask(()=>refreshOperation().catch(()=>{}));
@@ -113,7 +122,7 @@
     if(!Object.values(nav.routes).includes(u.pathname))return false;
     restoring=true;const ticket=++epoch;
     if(!app.restoreAddressableView(u.pathname)){restoring=false;return false;}
-    const changed=target!==read('project');wanted=target;port.setAddressProject(wanted);acceptedHref=href;remember();
+    const site=u.searchParams.get('site')||'';const changed=target!==read('project')||site!==websiteSite;wanted=target;websiteSite=site;port.setAddressProject(wanted);port.setWebsiteSite(websiteSite);updateScopeLink();acceptedHref=href;remember();
     if(!changed){restoring=false;schedule();return true;}
     root.inert=true;
     // Clear the departed scope synchronously, before resolving the new one.
@@ -124,10 +133,13 @@
     return true;
    }
    address=codec.bindWorkspaceAddress('revision-control',restore,projectView);
+   const scopeLink=document.createElement('a');scopeLink.textContent='Exit website scope — open full repository';scopeLink.addEventListener('click',e=>{if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();if(!canDepart()||!address.navigate(scopeLink.getAttribute('href')))status.textContent='Finish pending work or discard review before leaving website scope.';});status.after(scopeLink);
+   function updateScopeLink(){scopeLink.hidden=!websiteSite;scopeLink.href=codec.buildWorkspaceAddress('revision-control','/applications/revision-control/changes',wanted?{project:wanted}:{});}
+   updateScopeLink();
    port.setAddressCommit(value=>{
     if(restoring)return true;
-    if(!canDepart())return false;
-    const href=codec.buildWorkspaceAddress('revision-control',activePath(),value?{project:value}:{});
+    if(!canDepart()||websiteSite&&value!==wanted)return false;
+    const href=codec.buildWorkspaceAddress('revision-control',activePath(),value?{project:value,...(websiteSite?{site:websiteSite}:{})}:{});
     if(!address.commit(href))return false;
     wanted=value;port.setAddressProject(wanted);acceptedHref=href;remember();return true;
    });
@@ -142,8 +154,8 @@
       await refreshOperation(true);lastLifecycle=Date.now();
     }finally{refreshingLifecycle=false;}
    }
-   timer=setInterval(async()=>{await refreshLifecycle().catch(()=>{});await refreshOperation().catch(()=>{});if(!closed&&!restoring&&!document.hidden&&read("view")==="operations"&&read("project")&&!app.workspaceOperationPending())run("load-operations").catch(()=>{});},3000);
-   app.onDispose(()=>{closed=true;++epoch;clearInterval(timer);global.removeEventListener('beforeunload',unload);owner?.release();address.release();root.removeEventListener("mcel:collection-selection",selection);root.removeEventListener("mcel:view-transition",transition);root.removeEventListener("mcel:parity-operation",settled);port.dispose();});
+   timer=setInterval(async()=>{await refreshLifecycle().catch(()=>{});await refreshOperation().catch(()=>{});if(!closed&&!restoring&&!document.hidden&&!websiteSite&&read("view")==="operations"&&read("project")&&!app.workspaceOperationPending())run("load-operations").catch(()=>{});},3000);
+   app.onDispose(()=>{closed=true;++epoch;clearInterval(timer);global.removeEventListener('beforeunload',unload);owner?.release();address.release();root.removeEventListener("mcel:collection-selection",selection);root.removeEventListener("mcel:view-transition",transition);root.removeEventListener("mcel:parity-operation",settled);scopeLink.remove();port.dispose();});
    if(!address.commit(initialHref,'replace'))throw Error('Initial Revision Control address refused');remember();
    restoring=true;root.inert=true;await resolveProject(++epoch);
    return true;

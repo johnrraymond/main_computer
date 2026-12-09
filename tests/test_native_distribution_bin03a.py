@@ -184,7 +184,7 @@ def test_legacy_report_not_silently_adopted(env):
 
 
 def test_legacy_publish_cannot_bypass_phase_boundary(env,monkeypatch):
-    root,s,calls=env;manual(s);monkeypatch.setattr(o,'publisher_available',lambda:True)
+    root,s,calls=env;manual(s)
     assert s.policy.status()['publisher_available'] is False
     with pytest.raises(RevisionError,match='BIN03B'):o.publish_staged(s.policy)
 

@@ -19,10 +19,12 @@ ADAPTERS = {
     'email': ('mcel-workbench', (), {}, 'operational'),
     'file-explorer': ('mcel-workbench', ('file-manager',), {'promoted': True}, 'operational'),
     'onlyoffice': ('mcel-onlyoffice-root', (), {}, 'operational'),
+    'revision-control': ('mcel-workbench', (), {}, 'operational'),
     'slh': ('mcel-workbench', (), {}, 'operational'),
     'task-manager': ('mcel-workbench', ('task-manager',), {'promoted': True}, 'operational'),
     'terminal': ('mcel-workbench', (), {}, 'operational'),
     'wallet': ('mcel-workbench', (), {}, 'operational'),
+    'web-studio': ('mcel-workbench', (), {}, 'operational'),
     'worker': ('mcel-workbench', (), {'canonical': True}, 'operational'),
 }
 SNAPSHOT = '''rootId=>{

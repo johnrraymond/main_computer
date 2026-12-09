@@ -1,0 +1,193 @@
+# endpoint|fixture and action sequence|expected observations (JSON object)
+E01|Submit one detached increment job, disconnect, read using a fresh authorized client.|{"same_intention":true,"effect_count":1,"terminal_state":"succeeded"}
+E02|Schedule one increment for a controlled future time, observe before due, replace scheduler, advance past due.|{"before_due_count":0,"after_due_count":1}
+E03|Use bounded test clock for three occurrences then disable schedule and advance again.|{"occurrence_count":3,"distinct_occurrence_count":3,"after_disable_count":3,"missed_tick_policy_respected":true}
+E04|Publish the same authorized trigger event twice and an unrelated event.|{"matched_effect_count":1,"unmatched_effect_count":0}
+E05|Run a three-step DAG with a denied predecessor and an independent allowed branch.|{"denied_descendant_count":0,"allowed_branch_count":1,"dependency_order_valid":true}
+E06|Start two barrier-synchronized isolated jobs with max_parallel=2.|{"max_observed_parallel":2,"distinct_receipts":2,"cross_job_mutations":0}
+E07|Partition a fixture into two units, dispatch to two admitted resources and read receipts.|{"distinct_execution_owners":2,"partition_effect_counts":[1,1]}
+E08|Pause a checkpointable job at a safe boundary, observe no advance while paused, request pause of an unsupported job.|{"paused_state":"suspended","advance_while_paused":0,"unsupported_pause_effects":0,"unsupported_pause_denied":true}
+E09|Resume an existing checkpoint after one committed increment, replay same resume request.|{"same_intention":true,"checkpoint_reused":true,"committed_increment_count":1,"terminal_state":"succeeded"}
+E10|Cancel queued and running cooperative jobs, then attempt cancellation after irreversible completion.|{"queued_state":"canceled","running_state":"canceled","completed_effect_count":1,"completed_receipt_unchanged":true}
+E11|Fail first attempt transiently, succeed second, and repeat with permanent failure.|{"attempt_count":2,"same_intention":true,"success_effect_count":1,"permanent_failure_attempts":1}
+E12|Kill isolated worker after effect commit but before response, recover from independent client.|{"effect_count":1,"terminal_state":"succeeded","receipt_immutable":true}
+E13|Read job progress from new client at multiple transitions and attempt cross-principal read.|{"versions_monotonic":true,"attempt_history_preserved":true,"other_principal_visible":false}
+E15|Delegate bounded task to admitted remote resource, then try unadmitted and unpaid dispatch.|{"remote_owner_matches":true,"remote_effect_count":1,"unadmitted_effect_count":0,"unpaid_effect_count":0}
+E16|Submit concurrent same-intention calls and crash around commit; retrieve receipt independently.|{"effect_count":1,"distinct_terminal_receipts":1,"receipt_rewrite_count":0,"conflicting_payload_status":409}
+E17|Run pinned Python fixture printing 42 and writing bytes abc; inspect process and artifact store.|{"stdout":"42\n","exit_code":0,"artifact_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+E18|Run JS fixture 6*7 and attempt reading outside admitted sandbox.|{"result":42,"outside_read_succeeded":false}
+E19|Run pinned command producing 42 then a deliberately over-time command.|{"stdout":"42\n","exit_code":0,"timeout_detected":true,"timed_out_process_alive":false}
+E20|Run approved native fixture on input 21, inspect result, reject unpinned executable.|{"result":42,"executable_identity_matches":true,"unpinned_executions":0}
+E21|Run isolated container writing abc, inspect artifact and cleanup, attempt host escape.|{"artifact_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","host_escape_succeeded":false,"remaining_disposable_containers":0}
+E22|Run GPU vector addition [1,2]+[3,4], force second workload failure, check lease owner.|{"result":[4,6],"resource_budget_respected":true,"failed_job_active_leases":0}
+E23|Open isolated kernel, set x=42, reconnect, interrupt long call, delete and query old ID.|{"reconnected_x":42,"interrupt_observed":true,"stale_session_usable":false}
+E24|Set x=40 in one invocation, increment by 2 in second, try other principal.|{"result":42,"other_principal_access":false}
+E25|Reduce [1,2,3,4] over two partitions, kill one worker, compare independent serial sum.|{"result":10,"serial_reference":10,"partition_double_count":0}
+E26|Evaluate 6*7 and symbolic derivative of x^2 at x=3, independently compare.|{"arithmetic":42,"derivative_at_3":6,"symbolic_equivalence":true}
+E27|Run controlled constant-velocity model x0=0,v=2,t=3, refine step size.|{"position":6,"convergence_bound_met":true,"units":"m"}
+E28|Compare independently known result 42 against 42 then 43 at zero tolerance.|{"valid_accepted":true,"corrupt_accepted":false}
+E29|Query two isolated upstreams returning unique fixture IDs a and b, then stop b and try forbidden origin.|{"source_ids":["a","b"],"failed_source_ids":["b"],"forbidden_origin_requests":0,"provenance_valid":true}
+E30|Retrieve immutable version containing abc, change source and retrieve same version, query missing source.|{"first_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","second_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","missing_reported":true}
+E31|Extract name=fixture and count=42 from known structured source, then malformed input.|{"fields":{"name":"fixture","count":42},"source_identity_matches":true,"malformed_accepted":false}
+E32|Index two versioned documents, update a and delete b, query index independently.|{"visible_ids":["a"],"a_version":2,"stale_versions_visible":0}
+E33|Query exact term from corpus a,b, delete matching b then repeat.|{"first_ids":["b"],"after_delete_ids":[]}
+E34|Use deterministic vector fixture with known nearest a and inaccessible closer b; replace a version.|{"nearest_id":"a","other_tenant_visible":false,"stale_version_visible":false}
+E35|Write edge a->b with predicate and evidence, inspect graph version then conflicting write.|{"edge_count":1,"edge_identity_matches":true,"provenance_valid":true,"stale_write_status":409}
+E36|Query known graph a->b plus inaccessible c at pinned version.|{"match_ids":["b"],"version_matches":true,"provenance_valid":true}
+E37|Traverse cyclic graph a->b->c->a with max_depth=2, allowed predicate only.|{"reachable_ids":["b","c"],"max_depth_observed":2,"duplicates":0}
+E38|Aggregate fixture [1,2,3,4] with sum and compare unchanged inputs.|{"sum":10,"input_mutations":0}
+E39|Retrieve provenance of known transformed artifact, walk source and receipt chain.|{"source_version_matches":true,"source_hash_matches":true,"transformation_receipt_matches":true}
+E40|Watch baseline a, change then delete a, repeat same observation.|{"change_events":1,"deletion_events":1,"phantom_events":0,"stale_index_detected":true}
+E41|Store abc as v1 and def as v2, reconstruct v1 from retained evidence.|{"restored_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","restored_version":"v1"}
+E42|Register ready model a and offline model b; query actual capability catalog.|{"ready_ids":["a"],"offline_marked_ready":false,"capabilities_match":true}
+E43|Use deterministic admitted local inference fixture, collect stream and terminal result, induce failure.|{"stream_matches_result":true,"model_identity_matches":true,"failed_job_reports_error":true}
+E44|Run authorized remote inference then denied remote inference, inspect owner and settlement ledger.|{"remote_owner_matches":true,"authorized_settlements":1,"denied_settlements":0,"unauthorized_fallbacks":0}
+E45|Embed fixed input twice using pinned deterministic fixture dimension 3; try incompatible version.|{"dimension":3,"repeat_equal":true,"model_version_matches":true,"incompatible_version_accepted":false}
+E46|Route among eligible a and unavailable b with fixed policy; then remove a.|{"selected_model":"a","no_eligible_denied":true,"unavailable_dispatches":0}
+E47|Generate fixture output {answer:42}; feed invalid output and exhaust bounded repair.|{"valid_output":{"answer":42},"invalid_effects":0,"repair_budget_respected":true}
+E48|Invoke approved increment tool once and attempt denied tool mutation.|{"approved_effect_count":1,"denied_effect_count":0}
+E49|Build context with accessible a and inaccessible b under fixed budget.|{"source_ids":["a"],"budget_respected":true,"provenance_valid":true}
+E50|Run deterministic two-step agent invoking approved tool, block forbidden tool.|{"completed_steps":2,"approved_effect_count":1,"forbidden_effect_count":0,"terminal_state":"succeeded"}
+E51|Checkpoint agent after first committed tool call, interrupt process, resume and replay resume.|{"first_tool_effect_count":1,"second_tool_effect_count":1,"same_intention":true,"terminal_state":"succeeded"}
+E52|Read run/checkpoint using new process and try unrelated principal.|{"same_run":true,"same_checkpoint":true,"other_principal_visible":false}
+E53|Evaluate two deterministic models on same fixed corpus/rubric, repeat evaluation.|{"corpus_identity_equal":true,"rubric_identity_equal":true,"repeat_scores_equal":true,"model_ids":["a","b"]}
+E54|Validate answer 42 against independent oracle, then answer 43 and forbidden proposal.|{"valid_accepted":true,"invalid_accepted":false,"forbidden_effect_count":0}
+E55|List correlated calls for known job with a synthetic canary secret.|{"job_identity_matches":true,"tool_receipt_correlated":true,"canary_exposed":false}
+E56|Create, version, activate and reset profile; attempt unauthorized modification.|{"version_increased":true,"active_profile_matches":true,"reset_matches_baseline":true,"denied_mutations":0}
+E57|Create isolated browser session and inspect owner from independent authority.|{"session_state":"ready","principal_matches":true,"other_principal_access":false}
+E58|Navigate admitted fixture then disallowed address, inspect server request counts.|{"admitted_page_loaded":true,"disallowed_requests":0}
+E59|Query element with value 40, permitted update to 42, inspect actual page state.|{"initial_value":40,"final_value":42,"other_session_mutations":0}
+E60|Evaluate 6*7 on allowed fixture, then denied origin and denied effect script.|{"result":42,"denied_origin_executions":0,"denied_effects":0}
+E61|Capture known page with frame identity and inspect actual image.|{"decodable_image":true,"session_identity_matches":true,"frame_version_matches":true}
+E62|Upload/download abc, attempt traversal and cross-session download.|{"download_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","traversal_succeeded":false,"cross_session_read":false}
+E63|Set fixture page state to 42, detach UI and reconnect new client to same session.|{"same_session":true,"reconnected_value":42,"new_session_count":0}
+E64|Authenticate to isolated fixture, reconnect, compare other principal and close session.|{"reconnected_authenticated":true,"other_principal_authenticated":false,"closed_session_usable":false}
+E65|Create admitted disposable graphical app, inspect isolation, reject unapproved app.|{"session_state":"ready","unapproved_launches":0,"cross_workspace_access":false}
+E66|Stream changing fixture frames, detach and reconnect, inspect identity and order.|{"frames_advance":true,"reconnect_frames_advance":true,"foreign_frames":0}
+E67|Deliver keyboard/pointer input to fixture a; inspect a and b and denied input.|{"target_input_count":1,"other_session_input_count":0,"denied_input_count":0}
+E68|Close session, try old ID and inspect resources.|{"stale_session_usable":false,"remaining_session_resources":0}
+E69|Construct a 2x3 rectangle in project, reload from independent client.|{"width":2,"height":3,"area":6,"revision_matches":true}
+E70|Construct unit cube in project and independently import exported mesh.|{"vertices":8,"bounds":[1,1,1],"volume":1,"project_revision_matches":true}
+E71|Translate vertex [1,2,3] by [2,3,4] in declared units, inspect geometry revision.|{"vertex":[3,5,7],"revision_increased":true,"units_preserved":true}
+E72|Export and import unit cube in supported format, independently inspect units/axes/material.|{"bounds":[1,1,1],"units_preserved":true,"axes_preserved":true,"material_preserved":true}
+E73|Bake known 16x16 material/atlas fixture and inspect artifact and project revision.|{"dimensions":[16,16],"decodable_image":true,"revision_matches":true}
+E74|Apply valid scene edit, retry stale version and missing asset.|{"valid_revision_increment":1,"stale_status":409,"invalid_asset_mutations":0}
+E75|Render known scene and camera, decode actual frame and verify metadata.|{"decodable_image":true,"scene_version_matches":true,"camera_matches":true}
+E76|Start pinned game fixture with fixed seed and compare two independent input traces.|{"session_state":"ready","seed_matches":true,"trace_matches":true}
+E77|Advance deterministic fixture five ticks twice from same initial state.|{"tick":5,"state_equivalent":true,"stale_tick_denied":true}
+E78|Apply one authorized tick input twice with same intent and attempt stale input.|{"applied_input_count":1,"applied_tick_matches":true,"stale_input_count":0}
+E79|Read independent snapshot after five ticks and compare runtime version.|{"tick":5,"snapshot_matches_runtime":true,"session_identity_matches":true}
+E80|Save at tick 5, destroy isolated runtime, restore and advance to tick 6.|{"restored_tick":5,"restored_state_matches":true,"continued_tick":6}
+E81|Join two authorized peers, apply ordered inputs, reconnect one, reject unauthorized peer.|{"participant_count":2,"ordered_state_equal":true,"reconnected_state_equal":true,"unauthorized_actions":0}
+E82|Compute Schwarzschild circular-orbit reference in geometric units at r=10,M=1 with independent oracle.|{"units":"G=c=M=1","reference_error_within_tolerance":true,"invalid_input_accepted":false}
+E83|Trace known flat-space reference rays through pinned scene and compare independent geometry.|{"reference_error_within_tolerance":true,"render_decodable":true,"units_match":true}
+E84|Verify valid unit cube and deliberately corrupt vertex/physical invariant.|{"valid_accepted":true,"invalid_accepted":false}
+E85|Write record count=42, reopen independent client and attempt stale edit.|{"persisted_count":42,"stale_write_status":409,"receipt_matches":true}
+E86|Stage abc, finalize artifact and read bytes independently, attempt wrong digest.|{"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3,"wrong_digest_registered":false}
+E87|Read object v1=abc after v2 added and try unrelated principal.|{"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","version":"v1","other_principal_visible":false}
+E88|Apply paired updates atomically, induce crash and conflicting transaction.|{"partial_commits":0,"conflicting_write_status":409,"committed_transaction_count":1}
+E89|Create v2 from v1, reconstruct v1 and attempt stale base.|{"version_count":2,"historical_digest_matches":true,"stale_base_status":409}
+E90|Synchronize versioned object across disposable stores, diverge then try locked write.|{"initial_sync_equal":true,"divergence_detected":true,"locked_mutations":0}
+E91|Generate concurrent incompatible edits and resolve using approved strategy.|{"conflict_recorded":true,"resolution_version_matches":true,"lost_edits":0}
+E92|Subscribe two independent consumers, publish known committed event and replay cursor.|{"subscriber_deliveries":[1,1],"replay_event_identity_matches":true,"duplicate_effect_count":0}
+E93|Two authorized document peers make concurrent edits, reconnect, try outsider edit.|{"peers_converged":true,"persisted_edits":2,"outsider_edits":0}
+E94|Restore v1=abc instead of v2=def and inspect exact digest.|{"restored_version":"v1","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+E95|Back up paired structured record and abc artifact, inspect manifest consistency.|{"record_count":1,"artifact_count":1,"consistent_cut":true,"artifact_digest_matches":true}
+E96|Back up fixture, destroy disposable originals, restore into approved target.|{"originals_destroyed":true,"restored_record_count":1,"restored_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+E97|Verify real restored fixture, then corrupt restored artifact and verify again.|{"valid_restore_accepted":true,"corrupt_restore_accepted":false,"database_consistent":true}
+E98|Construct known MCEL fixture from approved spec and inspect canonical application registry.|{"application_count":1,"spec_digest_matches":true,"alternate_authorities":0}
+E99|Compile same deterministic app twice then invalid spec.|{"valid_compilations":2,"artifact_digest_equal":true,"invalid_compilation_accepted":false}
+E100|Validate good app, then missing binding and forbidden effect fixture.|{"valid_accepted":true,"missing_binding_accepted":false,"forbidden_effect_accepted":false}
+E101|Instantiate isolated app package with restricted capabilities and attempt cross-workspace read.|{"session_state":"ready","package_identity_matches":true,"cross_workspace_read":false}
+E102|Run known standalone MCEL app, close legacy UI, observe effect via owner.|{"effect_count":1,"legacy_ui_required":false,"terminal_state":"succeeded"}
+E103|Inspect known semantic node and runtime state of pinned application version.|{"observed_value":42,"app_version_matches":true,"semantic_target_matches":true}
+E104|Execute fixture suite with one pass, one fail and one skip.|{"passed":1,"failed":1,"skipped":1,"suite_accepted":false}
+E105|Apply and unapply two themes to same app, compare original presentation and fixture fault.|{"baseline_restored":true,"theme_residue_count":0,"fault_detected":true}
+E106|Execute semantic intent that changes value to 42; inject wrong binding.|{"observed_value":42,"wrong_binding_accepted":false}
+E107|Run positive, malformed and unauthorized API fixture calls.|{"positive_passed":true,"malformed_rejected":true,"unauthorized_rejected":true,"denied_effect_count":0}
+E108|Run baseline and changed suite with intentionally skipped and failing cases.|{"baseline_executed":true,"changed_executed":true,"skip_reported":true,"failure_reported":true}
+E109|Capture evidence tied to target version and artifact, inspect independently.|{"target_version_matches":true,"artifact_digest_matches":true,"scope_recorded":true}
+E110|Compare expected 42 with observed 42 then 43 using independent oracle.|{"matching_accepted":true,"violation_accepted":false,"specific_difference_recorded":true}
+E111|Publish proven artifact, repeat same intent and try stale proof.|{"published_versions":1,"digest_matches":true,"stale_proof_publications":0}
+E112|Activate proven isolated app version, inspect registry and actual health.|{"active_version_matches":true,"health_ready":true,"unproven_activations":0}
+E113|Activate failing disposable version then rollback while preserving user fixture state.|{"previous_version_active":true,"user_state_value":42,"failed_version_active":false}
+E114|Inventory admitted and unavailable fixture capabilities, compare owner/version/evidence.|{"owner_matches":true,"version_matches":true,"stale_marked":true,"unavailable_marked_ready":false}
+E115|Provision approved isolated service then attempt unapproved target.|{"approved_services":1,"unapproved_services":0,"production_changes":0}
+E116|Apply approved config revision, try stale revision and inspect logs for canary secret.|{"revision_increment":1,"stale_status":409,"canary_exposed":false,"drift_detected":true}
+E117|Start and stop admitted isolated service a, inspect unrelated b.|{"a_running_after_start":true,"a_running_after_stop":false,"b_lifecycle_changes":0}
+E118|Inspect service with running process but deliberately failing health probe.|{"reported_ready":false,"degradation_reported":true,"evidence_matches":true}
+E119|Induce config drift, dry-run then approve reconcile, check actual state.|{"dry_run_mutations":0,"drift_detected":true,"actual_matches_desired":true}
+E120|Verify service identity before/after replacement, attempt spoofed identity.|{"identity_stable":true,"spoof_accepted":false}
+E121|Exchange valid fixture credential, expired credential and wrong credential.|{"valid_authenticated":true,"expired_authenticated":false,"wrong_authenticated":false}
+E122|Request policy decisions for allowed and denied target then attempt denied effect.|{"allowed_decision":"allow","denied_decision":"deny","denied_effect_count":0}
+E123|Issue restricted credential for target a, try target b and expired access.|{"a_access":true,"b_access":false,"expired_access":false}
+E124|Use issued credential, revoke and retry same old credential.|{"before_revocation_access":true,"after_revocation_access":false,"post_revocation_effects":0}
+E125|Create isolated environment with admitted inputs, attempt access to other workspace and secret, cleanup.|{"other_workspace_access":false,"secret_access":false,"forbidden_network_requests":0,"remaining_resources":0}
+E126|Admit one bounded lease, request beyond available resource and release first.|{"admitted_leases":1,"excess_leases":0,"active_after_release":0}
+E127|Execute fixture consuming known measurable quantity, compare independent meter.|{"job_identity_matches":true,"unit_matches":true,"measurement_within_tolerance":true}
+E128|Request over-budget action and verify no allocation or global pruning.|{"excess_allocations":0,"unrelated_resources_removed":0,"denial_observed":true}
+E129|Settle paid fixture intention twice concurrently, try unpaid and denied intentions.|{"paid_settlements":1,"unpaid_settlements":0,"denied_settlements":0}
+E130|Emit fixture counter 42, query bounded window and independently inspect source.|{"counter_value":42,"unit_matches":true,"source_matches":true,"window_matches":true}
+E131|Execute two-span fixture job, read correlated trace and inspect for canary secret.|{"span_count":2,"job_identity_matches":true,"canary_exposed":false}
+E132|Emit known structured log and canary secret, query logs and test bounded retention.|{"fixture_log_found":true,"canary_exposed":false,"retention_bound_respected":true}
+E133|Run known job with artifact, logs, trace and receipt, correlate from new client.|{"all_expected_evidence_found":true,"foreign_evidence_count":0,"intention_identity_matches":true}
+E134|Stop disposable service and query failures, compare process and probe state.|{"failure_detected":true,"cause_matches":true,"false_success":false}
+E135|Interrupt disposable service and execute approved recovery plan.|{"recovery_verified":true,"state_integrity_preserved":true,"unrelated_mutations":0}
+E136|Upgrade disposable service to intentionally failing version and rollback.|{"previous_version_restored":true,"state_integrity_preserved":true,"production_changes":0}
+S01|Submit job, reconnect as same principal then list as different principal.|{"own_job_visible":true,"other_principal_visible":false,"list_mutations":0}
+S02|Create schedule, replace scheduler and list schedules independently.|{"same_schedule":true,"next_due_matches":true}
+S03|Disable schedule at correct version, try stale update, advance clock.|{"enabled":false,"stale_status":409,"new_occurrences":0}
+S04|Delete schedule with one existing job, advance clock.|{"new_occurrences":0,"existing_job_preserved":true}
+S05|Observe job stream, disconnect after first event, reconnect at cursor.|{"resume_order_valid":true,"terminal_receipt_matches":true,"foreign_events":0}
+S06|Close subscription then try old cursor and inspect resources.|{"stale_stream_usable":false,"remaining_subscription_resources":0}
+S07|Acknowledge event twice then inspect effect owner.|{"acknowledgement_count":1,"effect_commit_count":0}
+S08|Allocate upload for abc and attempt over-budget upload.|{"allocated_size":3,"oversized_allocations":0}
+S09|Write abc with declared digest and test length/digest mismatch.|{"stored_size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","bad_upload_finalized":false}
+S10|Download exact authorized v1=abc and reject cross-principal read.|{"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","other_principal_bytes":0,"version":"v1"}
+S11|Read existing session twice with independent client.|{"same_session":true,"new_sessions":0}
+S12|Resize disposable viewport to 320x240, inspect frame and stale request.|{"dimensions":[320,240],"stale_status":409}
+S13|Pause simulation, verify tick unchanged, resume then stop and inspect snapshot.|{"paused_tick_advance":0,"resumed_tick_advance_positive":true,"terminal_snapshot_available":true}
+S14|Read profiles/prompts/composables and active selection, compare incumbent.|{"configurations_match":true,"active_selection_matches":true,"read_mutations":0}
+S15|List deployment inventory and compare manager state.|{"inventory_matches":true,"new_services":0}
+S16|Plan restore to disposable target with known conflict; inspect without applying.|{"conflict_detected":true,"target_mutations":0}
+S17|Release owned lease then try other principal lease.|{"owned_lease_active":false,"other_lease_active":true}
+S18|Publish committed event as effect owner then try arbitrary user publication.|{"owner_publications":1,"user_publications":0,"receipt_identity_matches":true}
+S19|Enroll approved disposable service as authority then try client asserted identity.|{"approved_enrollments":1,"spoofed_enrollments":0}
+S20|Request settlement twice via incumbent authority then attempt client amount override.|{"settlement_count":1,"client_amount_override_count":0}
+S21|Ingest valid collector evidence then unauthenticated and canary-containing evidence.|{"authenticated_records":1,"unauthenticated_records":0,"canary_exposed":false}
+S22|Commit one effect as owner, replay and simulate unknown outcome, try arbitrary client.|{"committed_effect_count":1,"unknown_outcome_state":"reconciling","client_effect_count":0}
+S23|Delete trigger and send matching event afterward.|{"post_delete_effect_count":0}
+S24|Dispose test environment and inspect retained approved evidence and resources.|{"remaining_environment_resources":0,"approved_evidence_retained":true}
+S25|Interrupt long session invocation, then execute next call and inspect session.|{"invocation_interrupted":true,"session_state":"ready","next_call_succeeded":true}
+P01|List approved actions, inspect schemas and confirmation/scheduling policy.|{"catalog_matches_owner":true,"confirmation_policy_present":true,"unapproved_actions_visible":false}
+P02|Plan DNS change using isolated DNS fixture, independently inspect zone before/after.|{"plan_matches_requested_change":true,"zone_mutations":0}
+P03|Apply approved isolated DNS plan, try tampered plan.|{"approved_changes":1,"tampered_changes":0,"receipt_matches_plan":true}
+P04|Generate synthetic secret into isolated store, inspect result and logs.|{"secret_exists_in_store":true,"plaintext_exposed":false,"denied_generations":0}
+P05|Generate disposable SSL key/cert and verify key pair, deny unauthorized export.|{"key_pair_matches":true,"private_key_exposed":false,"denied_generations":0}
+P06|Run pinned approved script returning 42, try altered script identity.|{"result":42,"altered_script_executions":0}
+P07|Run controlled scheduler tick as owner then arbitrary application principal.|{"owner_due_executions":1,"client_due_executions":0}
+P08|List canonical fixture projects as owner and outsider.|{"owner_project_visible":true,"outsider_project_visible":false}
+P09|Create one canonical project, replay same request, inspect default schema.|{"project_count":1,"default_schema_valid":true,"receipt_identity_stable":true}
+P10|Read pinned project revision independently and compare document.|{"project_identity_matches":true,"document_revision_matches":true}
+P11|Apply valid edit then stale expected version.|{"revision_increment":1,"stale_status":409,"edit_count":1}
+P12|Duplicate pinned project v1 after v2 exists, inspect independent copy.|{"source_version":"v1","copy_content_matches":true,"source_mutations":0}
+P13|Import valid fixture bundle and malicious traversal bundle into disposable workspace.|{"valid_imports":1,"traversal_imports":0,"outside_writes":0}
+P14|Export pinned project bundle, inspect manifest and independently hash archive.|{"manifest_valid":true,"digest_matches":true,"project_version_matches":true}
+P15|List project entries by asset/script kind, compare canonical tree.|{"asset_ids_match":true,"script_ids_match":true,"foreign_entries":0}
+P16|Read/create/write/upload/move/delete disposable entry, try stale write and path traversal.|{"all_supported_actions_verified":true,"stale_status":409,"outside_writes":0,"locked_mutations":0}
+P17|Create annotation, update then stale edit, inspect identity.|{"annotation_identity_stable":true,"revision_increased":true,"stale_status":409}
+P18|Read approved pack JS by pinned identity, then request unverified pack activation.|{"source_digest_matches":true,"unverified_activations":0}
+P19|Bake known 16x16 atlas in project, inspect bytes and revision.|{"dimensions":[16,16],"decodable_image":true,"project_revision_matches":true}
+P20|Generate edit proposal against pinned project, inspect project unchanged.|{"proposal_base_matches":true,"project_mutations":0}
+P21|Apply validated proposal then replay and try stale hash/forbidden path.|{"applied_effect_count":1,"stale_mutations":0,"outside_writes":0}
+P22|Execute supported prepare/start/decision/stop/reset actions and try illegal action.|{"legal_transitions_verified":true,"illegal_effects":0,"tick_order_valid":true}
+P23|Apply camera command to isolated renderer, inspect actual camera and scientific state.|{"camera_matches":true,"scientific_state_mutations":0,"other_renderer_mutations":0}
+P24|Fetch JPEG frame, decode independently and verify render/frame identity.|{"jpeg_decodable":true,"render_identity_matches":true,"frame_version_matches":true}
+P25|Read bounded renderer stream, inspect multiple decodable frames and reconnect.|{"frames_advance":true,"frames_decodable":true,"foreign_frames":0}
+P26|Start/stop/restart admitted isolated renderer, inspect resource ownership.|{"lifecycle_verified":true,"resource_owner_matches":true,"unrelated_changes":0}
+P27|Save/read/delete MCEL Lab annotation and try foreign semantic target.|{"annotation_roundtrip_matches":true,"deleted_annotation_visible":false,"foreign_mutations":0}
+P28|Inspect known semantic node in pinned preview with expected value 42.|{"observed_value":42,"semantic_identity_matches":true,"app_version_matches":true}
+P29|Produce proof for passing fixture and attempt promotion using stale and failed proofs.|{"valid_proof_accepted":true,"stale_promotions":0,"failed_promotions":0}
+P30|Open/touch/release browser surface lease then try stale lease.|{"lease_identity_stable":true,"active_after_release":false,"stale_lease_usable":false}
+P31|Inspect renderer health under induced failure; compare actual GPU evidence if available.|{"health_matches_probe":true,"fabricated_gpu_samples":0,"evidence_matches":true}
+P32|Read known AI call trace and try foreign call plus canary secret.|{"call_identity_matches":true,"foreign_call_visible":false,"canary_exposed":false}

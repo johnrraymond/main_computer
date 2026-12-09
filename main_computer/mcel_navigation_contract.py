@@ -41,7 +41,8 @@ def validate_workspace_query(path: str, query: str) -> bool:
             if path in ("/applications/task-manager", "/applications/task-manager/all-processes", "/applications/task-manager/server-processes", "/applications/task-manager/connections", "/applications/task-manager/hardware"):
                 valid = (key == "query" and len(value) <= 512 or key == "limit" and bool(re.fullmatch(r"(?:[5-9]|[1-9][0-9]|100)", value)) or key == "includeConnections" and value in ("true", "false"))
             elif path == "/applications/revision-control" or path in {"/applications/revision-control/" + v for v in REVISION_CONTROL_VIEWS[1:]}:
-                valid = key == "project" and bool(re.fullmatch(r"[0-9a-f]{32}", value))
+                valid = (key == "project" and bool(re.fullmatch(r"[0-9a-f]{32}", value)) or
+                         key == "site" and bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}[a-z0-9]", value)))
             elif path == "/applications/web-studio":
                 valid = key == "site" and bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}[a-z0-9]", value))
             elif path == "/applications/calculator":
@@ -74,6 +75,8 @@ def validate_workspace_query(path: str, query: str) -> bool:
                 valid = False
             if not valid:
                 return False
+        if path.startswith("/applications/revision-control") and "site" in dict(pairs):
+            return "project" in dict(pairs)
         if path == "/applications/email":
             params = dict(pairs)
             return (params.get("account") == "unified" and "folder" not in params or

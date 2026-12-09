@@ -2,8 +2,8 @@
 
 The default browser suite uses an explicitly labeled GrapesJS protocol double.
 MCEL_WS03_LIVE_GRAPES=1 requires the actual pinned GrapesJS CDN bundle.
-WS03A records browser navigation evidence and uses a routed HTTP(S) origin for
-the actual-engine acceptance, not about:blank document injection.
+WS03A records browser navigation evidence. Both browser workflows now use a
+routed HTTPS origin rather than about:blank document injection (WS09C1A).
 """
 import os
 import json
@@ -18,6 +18,20 @@ from test_mcel_web_studio_ws02 import call, seed, BASE
 
 ROOT=Path(__file__).resolve().parents[1]
 CDN='https://cdnjs.cloudflare.com/ajax/libs/grapesjs/0.22.14/'
+ICON_CSS='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css'
+ICON_FONT='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/fonts/fontawesome-webfont.woff2?v=4.7.0'
+# Exact pinned editor resources; no host-wide CDN permission.
+EDITOR_RESOURCES={CDN+'css/grapes.min.css':'stylesheet',CDN+'grapes.min.js':'script',ICON_CSS:'stylesheet',ICON_FONT:'font'}
+
+def is_editor_resource(request, main_frame):
+    if (request.method!='GET' or EDITOR_RESOURCES.get(request.url)!=request.resource_type
+            or request.is_navigation_request()):
+        return False
+    try:
+        return request.frame==main_frame
+    except Exception:
+        return False
+
 TEST_URL='https://web-studio-acceptance.invalid/applications/web-studio'
 
 
@@ -35,9 +49,9 @@ def _navigation_evidence(page, actual, browser_source, browser_version):
             try: main=r.frame==page.main_frame
             except Exception: main=None  # Frame may not exist at request start.
             add('navigation-request',url=r.url,main=main)
-        elif r.url.startswith(CDN): add('engine-request',url=r.url)
+        elif r.url in EDITOR_RESOURCES: add('engine-request',url=r.url,resource_type=r.resource_type,main=is_editor_resource(r,page.main_frame))
     page.on('request',request)
-    page.on('response',lambda r:add('engine-response',url=r.url,status=r.status) if r.url.startswith(CDN) else None)
+    page.on('response',lambda r:add('engine-response',url=r.url,status=r.status) if r.url in EDITOR_RESOURCES else None)
     page.on('requestfailed',lambda r:add('request-failed',url=r.url,failure=r.failure))
     page.on('pageerror',lambda e:add('page-error',error=str(e)))
     page.on('console',lambda m:add('console',level=m.type,text=m.text[:2000]) if m.type in ('error','warning') else None)
@@ -113,28 +127,26 @@ def browser_workflow(tmp_path, actual):
                     css=route.request.url.endswith('.css')
                     route.fulfill(status=200,content_type='text/css' if css else 'text/javascript',headers={'Access-Control-Allow-Origin':'*'},body='' if css else ENGINE_DOUBLE)
                 page.route(CDN+'**',assets)
+                page.route(ICON_CSS,assets)
             else:
                 # Observe the real initialized engine without replacing it. Wrap
                 # init only after the CDN script has loaded, via DOM insertion.
                 bridge+="""<script>const originalAppend=document.head.append.bind(document.head);document.head.append=(...nodes)=>{for(const n of nodes)if(n.tagName==='SCRIPT'&&n.src.includes('/grapesjs/')){const loaded=n.onload;n.onload=(e)=>{const init=window.grapesjs.init.bind(window.grapesjs);window.grapesjs.init=(opts)=>{const editor=init(opts);window.wsTestEditor=editor;return editor;};loaded(e);};}return originalAppend(...nodes);};</script>"""
             host_html=render_web_studio_page(ROOT).replace('</head>',bridge+'</head>',1)
-            if actual:
-                # Route interception gives the real browser a stable origin and
-                # actual history behavior without contacting an external host.
-                # Do not fulfill an unexpected reload or navigation as success.
-                served=False
-                def host_route(route):
-                    nonlocal served
-                    if not served and route.request.url==TEST_URL and route.request.is_navigation_request():
-                        served=True;route.fulfill(status=200,content_type='text/html',body=host_html)
-                    else:
-                        mark('unexpected-host-request',url=route.request.url)
-                        route.abort()
-                page.route('https://web-studio-acceptance.invalid/**',host_route)
-                page.goto(TEST_URL,wait_until='load',timeout=20000)
-                assert served
-            else:
-                page.set_content(host_html,wait_until='load')
+            # Both workflows need a real document origin for the mounted app's
+            # navigation contract. Do not fulfill an unexpected reload or
+            # navigation as success. Only the initial document is synthetic.
+            served=False
+            def host_route(route):
+                nonlocal served
+                if not served and route.request.url==TEST_URL and route.request.is_navigation_request():
+                    served=True;route.fulfill(status=200,content_type='text/html',body=host_html)
+                else:
+                    mark('unexpected-host-request',url=route.request.url)
+                    route.abort()
+            page.route('https://web-studio-acceptance.invalid/**',host_route)
+            page.goto(TEST_URL,wait_until='load',timeout=20000)
+            assert served
             assert page.evaluate('window.__mcelAppMountReady') is True
             page.evaluate('window.__ws03DocumentIdentity = Math.random().toString(36)')
             identity=page.evaluate('window.__ws03DocumentIdentity')
@@ -150,6 +162,7 @@ def browser_workflow(tmp_path, actual):
             initial_body=textarea.input_value()
             assert run('open-design')['disposition']=='completed',page.locator('#mcel-workbench-status').inner_text()
             assert page.locator('[data-web-studio-canvas]').count()==1
+            assert page.locator(f'link[href="{ICON_CSS}"]').count()==1
             assert page.evaluate('window.AUTHORED_SCRIPT_EXECUTED') is None
             if actual:
                 page.wait_for_function('window.wsTestEditor?.Canvas?.getDocument()?.body')
@@ -157,7 +170,7 @@ def browser_workflow(tmp_path, actual):
                 assert page.evaluate('!!window.wsTestEditor.Canvas.getDocument().head.querySelector("[data-web-studio-design-policy]")')
                 assert page.evaluate('!!window.wsTestEditor.BlockManager.get("ws-blog")')
             else:
-                assert page.evaluate('window.wsTestOptions.storageManager===false&&window.wsTestOptions.allowScripts===0')
+                assert page.evaluate('window.wsTestOptions.storageManager===false&&window.wsTestOptions.allowScripts===0&&window.wsTestOptions.cssIcons===""')
                 assert page.evaluate('window.wsTestEditor.testBlocks.has("ws-blog")')
             assert run('stage-design')['disposition']=='completed'
             assert textarea.input_value()==initial_body
@@ -204,6 +217,7 @@ def browser_workflow(tmp_path, actual):
             page.evaluate('window.__mcelWorkbench.app.unmount()')
             assert page.locator('[data-web-studio-canvas]').count()==0
             assert page.locator('link[href*="/grapesjs/0.22.14/"]').count()==0
+            assert page.locator(f'link[href="{ICON_CSS}"]').count()==0
             assert not errors,errors
             if not actual:assert page.evaluate('window.wsTestDestroyed')>=4
             assert not any(e['kind']=='unexpected-host-request' or (e['kind']=='dialog' and e.get('type')=='beforeunload') for e in evidence['events']),evidence

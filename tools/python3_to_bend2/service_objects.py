@@ -19,6 +19,8 @@ from .value_module import text
 from .declaration_order import reorder_bend_declarations
 from . import native_scalar
 
+SERVICE_MAX_INT_DIGITS = 256
+
 RUNTIME = r'''import Base
 
 type ServiceFlow is Data:
@@ -1035,7 +1037,7 @@ class Compiler:
                         return ast.copy_location(placeholder,d)
             folded=literal(d,mod.literal_defaults)
             if folded is None and isinstance(d,ast.Constant) and (type(d.value) is float and math.isfinite(d.value) or type(d.value) is bytes and len(d.value)<=4096):folded=d
-            if folded is None or (type(folded.value) is int and len(str(abs(folded.value)))>128):self.fail(d,'default must be immutable scalar literal',mod)
+            if folded is None or (type(folded.value) is int and len(str(abs(folded.value)))>SERVICE_MAX_INT_DIGITS):self.fail(d,'default must be immutable scalar literal',mod)
             return ast.copy_location(folded,d)
         n.args.defaults=[default(d) for d in n.args.defaults]
         n.args.kw_defaults=[default(d) for d in n.args.kw_defaults]
@@ -1295,7 +1297,7 @@ class Compiler:
             if x is None:return E([self.raw('none')])
             if type(x) is bool:return E([self.raw('true' if x else 'false')])
             if type(x) is int:
-                if len(str(abs(x)))>128:self.fail(n,'integer literal exceeds reviewed 128-digit object domain',sc.module)
+                if len(str(abs(x)))>SERVICE_MAX_INT_DIGITS:self.fail(n,f'integer literal exceeds reviewed {SERVICE_MAX_INT_DIGITS}-digit object domain',sc.module)
                 return E([self.rawtext('integer',str(x))])
             if type(x) in (float,complex):
                 values=(x,) if type(x) is float else (x.real,x.imag)
@@ -3000,6 +3002,11 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             from .production_integer import RUNTIME as INT_RUNTIME
             # Reuse the certified parser and exact signed arithmetic, not a new numeric implementation.
             parse=INT_RUNTIME[INT_RUNTIME.index('def ProdInt.digit('):INT_RUNTIME.index('def ProdInt.environment(')]
+            # Widen only the service copy; standalone production integer ABI remains certified at 128 digits.
+            limit = 'Nat.is_le(String.length(text),128n)'
+            if parse.count(limit) != 1:
+                raise RuntimeError('service integer parser domain anchor changed')
+            parse = parse.replace(limit, f'Nat.is_le(String.length(text),{SERVICE_MAX_INT_DIGITS}n)')
             bridge=Path(__file__).with_name('service_integer.bend').read_text(encoding='utf8')
             integer=BIGINT_BEND
             if self.stateful_decimal and not self.value_library:

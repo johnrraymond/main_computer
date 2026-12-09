@@ -138,6 +138,42 @@ static inline SORef so_http_raw_sendall(SOWire *w,SOValue *data,int *pending){
     if(rc>0)return so_http_nil();if(rc<0)return so_err("OSError","sendall failed");
     return !h->timeout_ms?so_err("BlockingIOError","sendall would block"):so_err("TimeoutError","sendall timed out");
 }
+/* The generated header wrapper's public methods also work through aliases.
+ * Preserve duplicate rows; never reinterpret arbitrary objects as mappings. */
+static inline int so_http_header_wrapper(SOValue *v){
+    static const char suffix[]="._Py3HTTPHeaders";
+    if(!v||v->kind!=PY3_SOBJ_OBJECT||!v->tag)return 0;
+    size_t len=strlen(v->tag),k=sizeof(suffix)-1;
+    return len>k&&!strcmp(v->tag+len-k,suffix);
+}
+static inline SORef so_http_header_object_dispatch(const char *cmd,SORef *a,size_t n,int *handled){
+    *handled=0;
+    int items=!strcmp(cmd,"items"),get=!strcmp(cmd,"get"),all=!strcmp(cmd,"get_all")||!strcmp(cmd,"url_get_all");
+    if(!items&&!get&&!all)return 0;
+    SOValue *x=n?so_get(a[0]):NULL;
+    if(!so_http_header_wrapper(x))return 0;
+    *handled=1;
+    if((items&&n!=1)||(!items&&n!=2&&n!=3))return so_err("TypeError","invalid HTTP header method arguments");
+    SOValue *rows=so_get(so_named(x,"rows"));
+    if(!rows||rows->kind!=PY3_SOBJ_LIST)return so_err("TypeError","invalid HTTP header rows");
+    for(size_t i=0;i<rows->count;i++){
+        SOValue *pair=so_get(rows->items[i].v);
+        if(!pair||pair->kind!=PY3_SOBJ_TUPLE||pair->count!=2||
+           !so_is_text(so_get(pair->items[0].v))||!so_is_text(so_get(pair->items[1].v)))
+            return so_err("TypeError","invalid HTTP header pair");
+    }
+    if(items){
+        /* Same semantics as _native_items(): fresh list, same tuples. */
+        SORef result=so_new(PY3_SOBJ_LIST);SOValue *copy=so_get(result);
+        if(!copy)return 0;
+        for(size_t i=0;i<rows->count;i++)if(!so_add(copy,0,rows->items[i].v))return 0;
+        return result;
+    }
+    SOValue *name=so_get(a[1]);
+    if(!so_is_text(name))return so_err("TypeError","invalid HTTP header name");
+    SORef fallback=n==3?a[2]:so_new(PY3_SOBJ_NONE);
+    return fallback?so_http_headers(rows,name,fallback,all):0;
+}
 static inline SORef so_http_dispatch(const char *cmd,SORef *a,size_t n,int *handled,int *pending){
     *handled=1;*pending=0;SOValue *x=n?so_get(a[0]):NULL,*y=n>1?so_get(a[1]):NULL,*z=n>2?so_get(a[2]):NULL;SOWire *w=so_ws_wire(x);SOHTTP *h=w?w->http:NULL;
     #define HTTP(s) (!strcmp(cmd,s))

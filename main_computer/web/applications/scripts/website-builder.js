@@ -3,6 +3,9 @@
       sites: [],
       selectedSiteId: "",
       selectedSite: null,
+      observedRevision: "",
+      selectionSequence: 0,
+      sourceEpoch: 0,
       previewMode: "draft",
       previewDevice: "desktop",
       activeTab: "design",
@@ -202,15 +205,16 @@
       if (websiteBuilderGitToggle) {
         websiteBuilderGitToggle.disabled = disabled;
         websiteBuilderGitToggle.title = siteId
-          ? "Open Git commit history, restore, and patch-revert controls for this website."
+          ? "Open Git history for this website. Use Revision Control for mutations."
           : "Select a website before using Git controls.";
         websiteBuilderGitToggle.setAttribute("aria-expanded", websiteBuilderStateModel.gitPanelOpen && !disabled ? "true" : "false");
       }
       if (websiteBuilderGitRefresh) websiteBuilderGitRefresh.disabled = disabled;
-      if (websiteBuilderGitAcceptHead) websiteBuilderGitAcceptHead.disabled = disabled;
+      if (websiteBuilderGitAcceptHead) websiteBuilderGitAcceptHead.disabled = true;
       if (websiteBuilderGitReview) websiteBuilderGitReview.disabled = disabled || !selectedCommit;
-      if (websiteBuilderGitRestoreSelected) websiteBuilderGitRestoreSelected.disabled = disabled || !selectedCommit;
-      if (websiteBuilderGitRevertSelected) websiteBuilderGitRevertSelected.disabled = disabled || !selectedCommit;
+      if (websiteBuilderGitRestoreSelected) websiteBuilderGitRestoreSelected.disabled = true;
+      if (websiteBuilderGitRevertSelected) websiteBuilderGitRevertSelected.disabled = true;
+      [websiteBuilderGitAcceptHead, websiteBuilderGitRestoreSelected, websiteBuilderGitRevertSelected].forEach(button => { if (button) button.title = "Use Revision Control for website mutations."; });
       if (websiteBuilderGitPanel) {
         websiteBuilderGitPanel.hidden = !websiteBuilderStateModel.gitPanelOpen || disabled;
       }
@@ -239,6 +243,7 @@
     }
 
     function markWebsiteBuilderDirty() {
+      websiteBuilderStateModel.sourceEpoch++;
       websiteBuilderStateModel.dirty = true;
       if (websiteBuilderSiteMeta && websiteBuilderStateModel.selectedSite) {
         const site = websiteBuilderStateModel.selectedSite;
@@ -252,6 +257,7 @@
       syncWebsiteBuilderSourceFromGrapes({markDirty: false});
       return websiteBuilderEnsureBlogWidgetAssets({
         site_id: siteId,
+        revision: websiteBuilderStateModel.observedRevision,
         html: ensureWebsiteBuilderRuntimeScript(websiteBuilderHtml?.value || ""),
         css: websiteBuilderCss?.value || "",
         js: websiteBuilderJs?.value || "",
@@ -1080,8 +1086,10 @@
       try {
         const payload = await websiteBuilderApi("/api/applications/websites/site/publish-target", {
           method: "POST",
-          body: JSON.stringify(setupPayload.compatibility_payload)
+          body: JSON.stringify({...setupPayload.compatibility_payload, revision: websiteBuilderStateModel.observedRevision})
         });
+        if (websiteBuilderStateModel.selectedSiteId !== site.id) return;
+        websiteBuilderStateModel.observedRevision = payload.revision || "";
         websiteBuilderStateModel.selectedSite = payload.site;
         websiteBuilderStateModel.sites = websiteBuilderStateModel.sites.map((existing) => existing.id === payload.site.id ? payload.site : existing);
         renderWebsiteBuilderSites();
@@ -1615,15 +1623,17 @@
         const response = await fetch(websiteBuilderBlogIntentEndpoint(siteId), {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify(payload)
+          body: JSON.stringify({...payload, revision: websiteBuilderStateModel.observedRevision})
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(result.error || `Request failed: ${response.status}`);
         }
+        if (siteId !== websiteBuilderStateModel.selectedSiteId) throw new Error("Website selection changed during Blog operation.");
+        websiteBuilderStateModel.observedRevision = result.revision || "";
         return result;
       } catch (error) {
-        return websiteBuilderBlogIntentFixture(siteId, payload, error);
+        throw error;
       }
     }
 
@@ -1632,15 +1642,17 @@
         const response = await fetch(websiteBuilderBlogLayerInstallEndpoint(siteId, layerId), {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify(payload)
+          body: JSON.stringify({...payload, revision: websiteBuilderStateModel.observedRevision})
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(result.error || `Request failed: ${response.status}`);
         }
+        if (siteId !== websiteBuilderStateModel.selectedSiteId) throw new Error("Website selection changed during Blog operation.");
+        websiteBuilderStateModel.observedRevision = result.revision || "";
         return result;
       } catch (error) {
-        return websiteBuilderBlogInstallLayerFixture(siteId, layerId, payload, error);
+        throw error;
       }
     }
 
@@ -2155,6 +2167,7 @@
         setWebsiteBuilderLog("Select a website before configuring Blog.");
         return;
       }
+      if (websiteBuilderStateModel.dirty) throw new Error("Save or preserve the draft before configuring Blog.");
       const state = websiteBuilderStateModel.blogRuntimeWizard;
       const directusConnection = await websiteBuilderDirectusConnectionForBlogConfigure(websiteBuilderStateModel.selectedSite, {
         ...options,
@@ -2211,10 +2224,12 @@
           renderWebsiteBuilderBlogInstallWizard();
         }
 
+        await selectWebsiteBuilderSite(siteId, {syncRoute: false});
         websiteBuilderBlogAddActivity("Blog runtime layers configured. Local Directus setup ran during Configure Blog Runtime.");
         state.pendingDirectusConnection = null;
         setWebsiteBuilderLog("Blog runtime layers configured. Local Directus setup ran during Configure Blog Runtime.");
       } catch (error) {
+        websiteBuilderStateModel.observedRevision = "";
         websiteBuilderBlogAddActivity(`Blog runtime configuration stopped: ${error.message}`);
         setWebsiteBuilderLog(`Blog runtime configuration stopped: ${error.message}`);
       } finally {
@@ -4331,8 +4346,8 @@ body {
                 project_id: lockedSiteId,
                 site_id: lockedSiteId,
                 locked_to_mount: true,
-                auto_apply: true,
-                live_apply: true
+                auto_apply: false,
+                live_apply: false
               };
             }
           }
@@ -4394,12 +4409,21 @@ body {
     async function selectWebsiteBuilderSite(siteId, {skipRender = false, syncRoute = true, replaceRoute = false} = {}) {
       if (!siteId) return;
       const previousSiteId = websiteBuilderStateModel.selectedSiteId;
+      const sequence = ++websiteBuilderStateModel.selectionSequence;
+      const epoch = websiteBuilderStateModel.sourceEpoch;
+      websiteBuilderStateModel.observedRevision = "";
       websiteBuilderStateModel.selectedSiteId = siteId;
       if (syncRoute && normalizeWebsiteBuilderRouteSiteId(siteId)) {
         syncWebsiteBuilderRoute(siteId, {replace: replaceRoute});
       }
       const payload = await websiteBuilderApi(`/api/applications/websites/site?site_id=${encodeURIComponent(siteId)}`);
+      if (sequence !== websiteBuilderStateModel.selectionSequence || websiteBuilderStateModel.selectedSiteId !== siteId) return;
+      if (epoch !== websiteBuilderStateModel.sourceEpoch) {
+        setWebsiteBuilderLog("Newer local edits preserved; reopen explicitly to reconcile.");
+        return;
+      }
       const site = payload.site;
+      websiteBuilderStateModel.observedRevision = payload.revision || "";
       websiteBuilderStateModel.selectedSite = site;
       if (websiteBuilderSiteName) websiteBuilderSiteName.textContent = site.name || site.id;
       if (websiteBuilderSiteMeta) {
@@ -4448,10 +4472,19 @@ body {
       if (!siteId) throw new Error("Select a website first.");
       setWebsiteBuilderBusy(true, `Saving ${siteId}...`);
       try {
+        const files = currentWebsiteBuilderFilePayload(siteId);
+        const epoch = websiteBuilderStateModel.sourceEpoch;
+        const selection = websiteBuilderStateModel.selectionSequence;
         const payload = await websiteBuilderApi("/api/applications/websites/site/save", {
           method: "POST",
-          body: JSON.stringify(currentWebsiteBuilderFilePayload(siteId))
+          body: JSON.stringify(files)
         });
+        if (websiteBuilderStateModel.selectedSiteId !== siteId || websiteBuilderStateModel.selectionSequence !== selection) return payload;
+        if (websiteBuilderStateModel.sourceEpoch !== epoch) {
+          websiteBuilderStateModel.observedRevision = "";
+          setWebsiteBuilderLog("Earlier draft saved. Newer local edits preserved; copy them before reopening to reconcile.");
+          return payload;
+        }
         websiteBuilderStateModel.dirty = false;
         setWebsiteBuilderLog(`Saved ${payload.site?.id || siteId}.`);
         setWebsiteBuilderDraftPreview();
@@ -4887,14 +4920,20 @@ body {
       const actionLabel = lane === "dev" ? "Deploy" : isPublishLane ? "Publish" : "Local Server";
       setWebsiteBuilderBusy(true, `Saving and running ${actionLabel} for ${siteId}...`);
       try {
+        const epoch = websiteBuilderStateModel.sourceEpoch;
+        const selection = websiteBuilderStateModel.selectionSequence;
         const payload = await websiteBuilderPublishApi(siteId, lane, {directusConnection});
         const result = payload.result || payload;
+        if (websiteBuilderStateModel.selectedSiteId !== siteId || websiteBuilderStateModel.selectionSequence !== selection) return payload;
+        if (websiteBuilderStateModel.sourceEpoch !== epoch) {
+          websiteBuilderStateModel.observedRevision = "";
+          setWebsiteBuilderLog("Publishing completed for earlier source. Newer local edits preserved; reconcile before saving.");
+          return payload;
+        }
         websiteBuilderStateModel.dirty = false;
         if (payload.ok) {
           const publishedSite = payload.site || result.site || null;
-          if (publishedSite) {
-            mergeWebsiteBuilderSite(publishedSite);
-          } else {
+          if (websiteBuilderStateModel.selectedSiteId === siteId) {
             await selectWebsiteBuilderSite(siteId, {skipRender: true, syncRoute: false});
           }
           if (isPublishLane) {
@@ -4935,7 +4974,7 @@ body {
       try {
         const payload = await websiteBuilderApi("/api/applications/websites/site/archive", {
           method: "POST",
-          body: JSON.stringify({site_id: siteId})
+          body: JSON.stringify({site_id: siteId, revision: websiteBuilderStateModel.observedRevision})
         });
         websiteBuilderStateModel.selectedSiteId = "";
         websiteBuilderStateModel.selectedSite = null;

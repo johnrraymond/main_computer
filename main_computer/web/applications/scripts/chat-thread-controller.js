@@ -177,7 +177,7 @@
             render();
             return getActiveThread();
           }
-          if (options.beforeThreadChange) options.beforeThreadChange(threadId, context);
+          if (options.beforeThreadChange?.(threadId, context) === false) return null;
           const thread = store.get(threadId);
           if (!thread) {
             status("thread not found");
@@ -192,7 +192,7 @@
 
         function create(context = {}) {
           if (!store?.create) return null;
-          if (options.beforeThreadChange) options.beforeThreadChange("", {reason: "create", ...context});
+          if (options.beforeThreadChange?.("", {reason: "create", ...context}) === false) return null;
           const createOptions = {
             title: "New Chat",
             ...(options.createThreadOptions ? options.createThreadOptions(context) : {}),

@@ -18,8 +18,9 @@ def main(argv=None, *, lifecycle_factory=R.WindowsLifecycle):
     def execute():
         root = R.resolve_target(a.mode, a.root)
         if a.check:
+            R.require_no_package_collision(root, R.BACKUP_NAMES)
             return {'identity':R.identity(root), 'destination':str(a.destination.absolute()), 'writes':False,
-                    'owners':[{'owner':o.name,'path':o.path,'policy':o.policy,'exists':(root/o.path).exists()} for o in R.OWNERS],
+                    'owners':[{'owner':o.name,'path':o.path,'policy':o.policy,'exists':(root/o.path).exists()} for o in R.BACKUP_OWNERS],
                     'exclusions':R.EXCLUSIONS}
         return R.backup_create(root, a.destination, lifecycle_factory(root, R.identity(root)['mode']))
     return report_command('BACKUP', execute)

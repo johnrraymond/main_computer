@@ -156,7 +156,7 @@ class History:
         return {'revision':oid,'path':path,'blob_oid':entry[1],'mode':entry[0],'size':len(data),'sha256':sha(data),'offset':offset,
                 'encoding':'base64','data':base64.b64encode(chunk).decode('ascii'),'next_offset':offset+len(chunk) if offset+len(chunk)<len(data) else None}
 
-    def compare(self,before,after,offset=0,limit=40,path=None):
+    def compare(self,before,after,offset=0,limit=40,path=None,website_scope=None):
         self.commit(before);self.commit(after)
         if path is not None: path=historical_path(path)
         raw=self.git('--literal-pathspecs','diff-tree','--no-commit-id','-r','--raw','-z','--no-abbrev','--no-ext-diff','--no-textconv','--ignore-submodules=none','-M','-l1000',before,after,'--')
@@ -176,6 +176,9 @@ class History:
                 if 'old_path_hex' in item: keys.append(bytes.fromhex(item['old_path_hex']))
                 return any(k==key or k.startswith(key+b'/') for k in keys)
             rows=[row for row in rows if matches(row)]
+        if website_scope is not None:
+            from .website_scope import admitted_change
+            rows=[row for row in rows if admitted_change(website_scope,row)]
         return {'before':before,'after':after,'changes':rows[offset:offset+limit],'total':len(rows),'next_offset':offset+limit if offset+limit<len(rows) else None,'rename_detection':'heuristic'}
 
     def file_compare(self,before,after,path,old_path=None):

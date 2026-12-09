@@ -1,0 +1,9 @@
+# BC01C1 — Targeted qualification retests
+
+Supersedes BC01C runner/probe files only; original reports and catalog remain in place. The three BC01C readiness failures do not establish backend functional deficiencies. Typesense and ClickHouse refused connections, with no server state or logs retained. Resource-limit conflict is a hypothesis, not a confirmed cause. Browserless returned an assertion failure; its documented current function API returns direct objects, not the previous `{data,type}` envelope.
+
+Bounded disposable profiles: Typesense 1024m, 1 CPU, 256 PIDs, request pool 4, parallel collections 1, parallel documents 100; ClickHouse 2048m, 1 CPU, 1024 PIDs; Browserless 1536m, 1 CPU, 256 PIDs, 512m shared memory. Other profiles unchanged. These are qualification settings, not production recommendations or comparable performance benchmarks.
+
+Browserless uses `/chromium/function` and directly returns the evaluated fixture. The nonce, arithmetic result, independent invocations and invalid-token denial remain mandatory. HTTP mismatches retain numeric status only. URL errors distinguish refusal, DNS and timeout. For the three targeted candidates, failure captures allowlisted container state, exit code, OOM flag and classified log signals before label-scoped cleanup; raw logs, credentials and response bodies are not retained. Reports record qualification_revision BC01C1 and resource limits. No new candidates or production changes. No downloads required when images remain cached.
+
+Run `python -m pytest -q --confcutdir=tests tests/test_backend_completeness_bc01.py tests/test_backend_completeness_bc01c.py` then `python -u -m tools.backend_completeness qualify --candidate typesense --candidate clickhouse --candidate browserless` and `python -m tools.backend_completeness coverage`. Existing reports remain part of coverage history. The new probes are not live-certified by fixture tests.

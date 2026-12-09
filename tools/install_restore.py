@@ -17,6 +17,10 @@ def report_command(action, fn):
         record['status'] = 'PASS'
     except Exception as exc:
         record['error'] = f'{type(exc).__name__}: {exc}'
+        if isinstance(exc, R.CommittedRestoreError):
+            record['result'] = exc.committed_result
+            record['data_committed'] = True
+            record['startup_verified'] = False
     record['finished_at'] = R.now()
     R.atomic_json(report, record)
     print(json.dumps(record, indent=2), flush=True)

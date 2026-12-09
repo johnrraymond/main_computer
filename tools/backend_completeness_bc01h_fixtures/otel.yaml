@@ -1,0 +1,32 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  attributes:
+    actions:
+      - key: fixture.secret
+        action: delete
+exporters:
+  otlphttp:
+    endpoint: http://sink:8000
+    encoding: json
+    compression: none
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 3s
+      max_elapsed_time: 90s
+    sending_queue:
+      enabled: true
+      queue_size: 32
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [attributes]
+      exporters: [otlphttp]
+    metrics:
+      receivers: [otlp]
+      exporters: [otlphttp]

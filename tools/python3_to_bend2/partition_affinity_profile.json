@@ -1,0 +1,46 @@
+{
+  "schema": "py2bend.affinity-profile.v1",
+  "candidate_sha256": "0280fbe2fe041521e50626afdcd5b19d5df174bff8b0e8d6c2b1a998093b062a",
+  "summary_sha256": "5d8e2bc89eb97994c963fc13fb89e43467ff5283b622471c92daaea49d305a87",
+  "scope": "Three measured target routes; caller inferred from source and checked against static graph; weights sum both diagnostic gates; not a timed function profile.",
+  "retained_bend_sha256": "450a3a5223fc78fac76291957b8a84c1300193c82d2b7bbcb686ea22ea9b0f20",
+  "retained_manifest_sha256": "f882d43138c81c052fe3876f27232f4eec4a98f31cfef6ff1de61c36fe18d263",
+  "edges": [
+    {
+      "caller": "main_computer.multisession_key_signing._keccak_f1600",
+      "callee": "main_computer.multisession_key_signing._rotl64",
+      "counts": {
+        "SLH_CROSS_HUB_MSK": 2880,
+        "SLH_WORKER_SESSION": 3600
+      },
+      "observed_partitions": [
+        40,
+        59
+      ]
+    },
+    {
+      "caller": "main_computer.multisession_key_signing._point_multiply",
+      "callee": "main_computer.multisession_key_signing._point_add",
+      "counts": {
+        "SLH_CROSS_HUB_MSK": 1533,
+        "SLH_WORKER_SESSION": 1521
+      },
+      "observed_partitions": [
+        55,
+        53
+      ]
+    },
+    {
+      "caller": "main_computer.multisession_key_signing._point_add",
+      "callee": "main_computer.multisession_key_signing._inverse",
+      "counts": {
+        "SLH_CROSS_HUB_MSK": 1531,
+        "SLH_WORKER_SESSION": 1519
+      },
+      "observed_partitions": [
+        53,
+        59
+      ]
+    }
+  ]
+}

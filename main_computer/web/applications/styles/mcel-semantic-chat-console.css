@@ -182,6 +182,8 @@
 [data-chat-console-layout="conversation"] [data-chat-conversation-role="user"] .chat-cell-attachments,
 [data-chat-console-layout="conversation"] [data-chat-conversation-role="composer"] .chat-cell-tabs,
 [data-chat-console-layout="conversation"] [data-chat-conversation-role="composer"] .chat-rag-at-controls {display:none!important;}
+/* A pending bounded proposal is still cancellable after the prompt becomes a user turn. */
+[data-chat-console-layout="conversation"] [data-chat-conversation-role="user"] .chat-cell-controls[data-chat-bounded-cancel] {display:flex!important;justify-content:flex-end;gap:6px;}
 [data-chat-console-layout="conversation"] [data-chat-conversation-role="user"] textarea {background:transparent!important;border:0!important;color:#e4f0f3!important;resize:none;box-shadow:none!important;padding:0!important;pointer-events:none;}
 [data-chat-console-layout="conversation"] [data-chat-conversation-role="composer"] {margin-top:auto;position:sticky;bottom:0;z-index:2;align-self:stretch;max-width:100%;width:100%;padding:8px 10px;background:#112633;border-color:#456779;}
 [data-chat-console-layout="conversation"] [data-chat-conversation-role="composer"] textarea {background:#0a1822!important;color:#f3f5f6!important;min-height:42px;max-height:140px;padding:10px!important;border-radius:7px;}

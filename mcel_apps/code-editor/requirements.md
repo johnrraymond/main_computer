@@ -13,12 +13,16 @@ status: specified
 current_runtime_status: scope-limited-semantic-runtime
 target_runtime_status: semantic-runtime-proven
 dominant_object: SourceWorkspace
-primary_user_goal: Inspect, edit and safely change project source with explicit write boundaries.
+primary_user_goal: >
+  Inspect, edit, preview, and safely change project source with AI assistance
+  while preserving explicit write, patch, execution, and remote-mutation boundaries.
 current_sources:
   - mcel_apps/code-editor/application.html
   - mcel_apps/code-editor/application.js
   - main_computer/mcel_semantic_other_apps_host.py
   - main_computer/web/applications/scripts/mcel-semantic-read-ports.js
+current_runtime_authority:
+  - main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js
 verification:
   - tests/test_mcel_code_editor_4b12_unification.py
   - tests/test_mcel_code_editor_functional_parity_frob.py

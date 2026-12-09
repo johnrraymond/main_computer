@@ -19,6 +19,7 @@ def spec(n,b,i):
     return {'id':i,'symbol':n,'params':[bake.PARAM.fullmatch(p)[1] for p in h[1]],'arity':len(h[1]),'return':ret[1],'body_sha256':sha(b.strip())}
 
 def plan(source, *, max_decls=2400, forced=None):
+    """Low-level baseline/explicit ownership emitter; normal builds select affinity in plan_files."""
     prefix,blocks=bake.parse(source);g=bake.graph(blocks)
     # "main" in Python string literals is not a reference to Bend entry.
     for n,ds in g.items():

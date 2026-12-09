@@ -76,8 +76,8 @@ def test_setup_portable_restore_uses_existing_owner(tmp_path, monkeypatch):
     assert call(root, 'backup', 'preview', dest, ticket) == 0
     assert call(root, 'backup', 'apply', dest, ticket) == 0
     backup, = dest.glob('backup-*')
-    assert call(target, 'portable', 'preview', backup, ticket) == 0
-    assert call(target, 'portable', 'apply', backup, ticket) == 0
+    assert call(target, 'restore', 'preview', backup, ticket) == 0
+    assert call(target, 'restore', 'apply', backup, ticket) == 0
     assert (target/'documents/report.txt').read_bytes() == b'portable'
     assert not (target/'runtime/state/secret.txt').exists()
 
@@ -174,3 +174,31 @@ def test_native_nsis_definition_compiles(tmp_path):
     output = subprocess.run([compiler, '/V3', '/DMainComputerVersion=0.1.0', f'/DStageRoot={tmp_path}', f'/DOutputRoot={tmp_path}', str(nsi)], capture_output=True, text=True)
     assert output.returncode == 0, output.stdout + output.stderr
     assert (tmp_path/'MainComputer-0.1.0-Setup.exe').is_file()
+
+
+def test_setup_only_five_operation_names():
+    import re
+    s = BUILDER.read_text(encoding='utf-8-sig')
+    page = s.split('Function ExistingInstallPage\n',1)[1].split('FunctionEnd',1)[0]
+    empty, existing = page.split('existing_install:',1)
+    names = lambda text: re.findall(r'NSD_CreateRadioButton[^\n]+"([^"\n]+)"', text)
+    assert names(empty) == ['Install','Restore']
+    assert names(existing) == ['Upgrade','Revert','Backup','Restore','Install']
+    assert '$PortableRadio' not in s and '$CancelRadio' not in s
+
+
+def test_setup_restore_other_installation_refuses_occupied_target_at_preview(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.delenv('MAIN_COMPUTER_ONLYOFFICE_STORAGE_ROOT', raising=False)
+    life = offline(monkeypatch)
+    root = slot(tmp_path, 'debug')
+    target = slot(tmp_path, 'replacement')
+    put(root, 'documents/report.txt', b'original')
+    existing = put(target, 'documents/report.txt', b'other work')
+    dest, ticket = tmp_path/'backups', tmp_path/'ticket.json'
+    assert call(root, 'backup', 'preview', dest, ticket) == 0
+    assert call(root, 'backup', 'apply', dest, ticket) == 0
+    backup, = dest.glob('backup-*')
+    assert call(target, 'restore', 'preview', backup, ticket) == 1
+    assert not ticket.exists() and existing.read_bytes() == b'other work'
+    assert life.stops == life.starts == 1

@@ -1,5 +1,5 @@
 """Official paired binary releases. Revision Control is the sole selection authority.
-No browser-supplied URLs, file paths, signing keys or publication credentials.
+No browser-supplied URLs, file paths, publication credentials.
 """
 from __future__ import annotations
 import contextlib
@@ -14,34 +14,22 @@ import subprocess
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey, Ed25519PrivateKey
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import serialization
 from .binaries import atomic_write, temporary, fingerprint, verify_blob, sha, raw_manifest, SHA, exact
 from .service import RevisionError, fail
+from . import checksum_authority
 
 SOURCE_REMOTE = 'https://github.com/johnrraymond/main_computer'
 REPOSITORY = 'johnrraymond/mc_binaries'
 API = 'https://api.github.com/repos/' + REPOSITORY
 REMOTE = 'https://github.com/' + REPOSITORY
-TRUST = Path(__file__).with_name('official_binary_trust.json')
-SCHEMA = 'mc.revision.official-binaries.v1'
+SCHEMA = 'mc.revision.official-binaries.v2'
 PLATFORM = 'linux-x86_64'
 NAMES = ('seh', 'slh')
 MAX_ASSET = 2 * 1024**3 - 1
 MAX_META = 65536
 MAX_EVIDENCE = 64 * 1024**2
 TAG = re.compile(r'safe-[1-9][0-9]{0,11}\Z')
-FILES = ('manifest.json', 'manifest.sig', 'seh-linux-x86_64', 'slh-linux-x86_64', 'seh-verification.json', 'slh-verification.json')
-
-
-def trust_key():
-    try:
-        key = json.loads(TRUST.read_text(encoding='utf8'))['ed25519_public_key']
-        if not isinstance(key, str) or not SHA.fullmatch(key): raise ValueError('missing key')
-        return Ed25519PublicKey.from_public_bytes(bytes.fromhex(key))
-    except (OSError, ValueError, TypeError, KeyError):
-        fail('OFFICIAL_TRUST_NOT_PROVISIONED', 'Official publisher public key must be enrolled in source before distribution.', 503)
+FILES = ('manifest.json', 'seh-linux-x86_64', 'slh-linux-x86_64', 'seh-verification.json', 'slh-verification.json')
 
 
 class PublicRedirect(urllib.request.HTTPRedirectHandler):
@@ -88,10 +76,9 @@ class GitHubReleases:
             f.flush();os.fsync(f.fileno())
 
 
-def manifest(raw,sig,key,tag=None):
+def manifest(raw,tag=None):
     try:
-        if len(raw)>MAX_META or len(sig)!=64:raise ValueError()
-        key.verify(sig,raw)
+        if len(raw)>MAX_META:raise ValueError()
         m=json.loads(raw)
         if set(m)!={'schema','repository','channel','sequence','tag','artifacts'} or raw_manifest(m)!=raw:raise ValueError()
         if m['schema']!=SCHEMA or m['repository']!=REPOSITORY or m['channel']!='safe-mode' or type(m['sequence']) is not int or not 0<m['sequence']<10**12 or m['tag']!='safe-'+str(m['sequence']) or (tag is not None and m['tag']!=tag) or set(m['artifacts'])!=set(NAMES):raise ValueError()
@@ -100,14 +87,13 @@ def manifest(raw,sig,key,tag=None):
             if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',row['source_revision']) or not SHA.fullmatch(row['blob_sha256']) or not SHA.fullmatch(row['evidence_sha256']):raise ValueError()
             if row['platform']!=PLATFORM or row['admission']!='scoped-native-testing-only' or type(row['size']) is not int or not 0<row['size']<=MAX_ASSET or type(row['evidence_size']) is not int or not 0<row['evidence_size']<=MAX_EVIDENCE:raise ValueError()
         return m
-    except (InvalidSignature,ValueError,TypeError,AttributeError,KeyError):fail('OFFICIAL_MANIFEST_REJECTED','Signature, identity, schema or compatibility invalid.',409)
+    except (ValueError,TypeError,AttributeError,KeyError):fail('OFFICIAL_MANIFEST_REJECTED','Manifest identity, schema or compatibility invalid.',409)
 
 
 class OfficialBinaries:
-    def __init__(self,state_root,remote=None,key=None):
+    def __init__(self,state_root,remote=None):
         self.root=Path(state_root)/'binary-revisions'/'official'
-        self.remote=remote or GitHubReleases();self.key=key
-    def public_key(self):return self.key if self.key is not None else trust_key()
+        self.remote=remote or GitHubReleases()
     @contextlib.contextmanager
     def transaction(self):
         self.root.mkdir(parents=True,exist_ok=True)
@@ -133,9 +119,8 @@ class OfficialBinaries:
         folder=self.directory(digest)
         try:
             with (folder/'manifest.json').open('rb') as f:raw=f.read(MAX_META+1)
-            with (folder/'manifest.sig').open('rb') as f:sig=f.read(65)
             if sha(raw)!=digest:fail('OFFICIAL_MANIFEST_REJECTED','Cached release digest differs.',409)
-            m=manifest(raw,sig,self.public_key())
+            m=manifest(raw)
             for name,row in m['artifacts'].items():
                 verify_blob(folder/(name+'-linux-x86_64'),row)
                 if fingerprint(folder/(name+'-verification.json'))!=(row['evidence_size'],row['evidence_sha256']):fail('OFFICIAL_EVIDENCE_MISMATCH','Verification evidence differs.',409)
@@ -150,8 +135,8 @@ class OfficialBinaries:
             try:state['release']=self.inspect(state['active']);state['cache']='VERIFIED_SCOPED_BUILD'
             except RevisionError as exc:state['cache']=exc.code
         else:state['cache']='NOT_INSTALLED'
-        try:self.public_key();state['trust']='ENROLLED'
-        except RevisionError as exc:state['trust']=exc.code
+        state['trust']='GITHUB_REPOSITORY_AUTHORITY'
+        state['independent_checksum']=checksum_authority.status()
         return state
     def set_auto(self,enabled):
         if type(enabled) is not bool:fail('INVALID_BINARY_POLICY','Auto Update must be boolean.')
@@ -162,11 +147,12 @@ class OfficialBinaries:
         if automatic:
             with self.transaction() as db:
                 if not self.policy(db)[0]:fail('AUTO_UPDATE_DISABLED','Auto Update disabled.',409)
-        key=self.public_key();tag=self.remote.latest()
+        tag=self.remote.latest()
         self.root.mkdir(parents=True,exist_ok=True)
-        with temporary(self.root) as mf, temporary(self.root) as sf:
-            self.remote.get(tag,'manifest.json',mf,MAX_META);self.remote.get(tag,'manifest.sig',sf,64)
-            raw=mf.read_bytes();sig=sf.read_bytes();m=manifest(raw,sig,key,tag);digest=sha(raw)
+        with temporary(self.root) as mf:
+            self.remote.get(tag,'manifest.json',mf,MAX_META)
+            raw=mf.read_bytes();m=manifest(raw,tag);digest=sha(raw)
+            checksum_authority.observe(tag,digest)
             with self.transaction() as db:
                 _,prior,high,highest=self.policy(db)
                 if m['sequence']<high or (m['sequence']==high and digest!=highest):fail('OFFICIAL_RELEASE_ROLLBACK','Remote revision is older or equivocated.',409)
@@ -189,7 +175,7 @@ class OfficialBinaries:
                             except (FileNotFoundError,RevisionError):pass
                         if not reused:self.remote.get(tag,filename,tmp,maximum);check(tmp)
                         os.replace(tmp,dest)
-            atomic_write(folder/'manifest.sig',sig);atomic_write(folder/'manifest.json',raw);self.inspect(digest)
+            atomic_write(folder/'manifest.json',raw);self.inspect(digest)
             with self.transaction() as db:
                 auto,_,high,highest=self.policy(db)
                 if cancelled():fail('BINARY_RETRIEVAL_CANCELLED','Receiver shutting down.',409)
@@ -216,7 +202,7 @@ class OfficialBinaries:
             try:state=self.pull_latest(automatic=True,cancelled=cancelled)
             except RevisionError as exc:
                 if exc.code!='OFFICIAL_REMOTE_UNAVAILABLE' or state['cache']!='VERIFIED_SCOPED_BUILD':raise
-                # Never hide signature, rollback, compatibility or HTTP 404 failures.
+                # Never hide manifest, rollback, compatibility or HTTP 404 failures.
                 if state['release']['sequence']!=state['highest_sequence']:raise
                 state['offline']=True
         if state['cache']!='VERIFIED_SCOPED_BUILD':fail('SAFE_MODE_BINARY_UNAVAILABLE','Safe Mode native binary pair not available.',503)
@@ -224,16 +210,11 @@ class OfficialBinaries:
         return state
 
 
-def publisher_available():
-    return bool(os.environ.get('MAIN_COMPUTER_OFFICIAL_BINARY_GITHUB_TOKEN') and shutil.which('gh'))
-
-
 def publish_staged(svc, *, root=None, approval=None):
     """Only BIN03B verified preparation and exact explicit approval may publish."""
     with svc.transaction() as db:
         svc.manual(db)
-        if not publisher_available():fail('OFFICIAL_PUBLISHER_REQUIRED','Publisher token and GitHub CLI required.',403)
     if root is None or approval is None:
-        fail('BINARY_PUBLICATION_APPROVAL_REQUIRED','BIN03B requires signed verified preparation and an exact reviewed approval; legacy staging cannot publish.',409)
+        fail('BINARY_PUBLICATION_APPROVAL_REQUIRED','BIN03B requires verified preparation and an exact reviewed approval; legacy staging cannot publish.',409)
     from .binary_publication import Publication
     return Publication(root,policy=svc).publish(approval)

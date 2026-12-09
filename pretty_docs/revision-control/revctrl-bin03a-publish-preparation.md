@@ -1,6 +1,6 @@
 # REVCTRL-BIN03A — Binaries Publish Preparation
 
-**Publication update:** BIN03B now supersedes the historical publication instructions in this document. Use [BIN03B signed publication](revctrl-bin03b-signed-publication.md) for the current verified-preparation-only workflow.
+**Publication update:** BIN03B1 supersedes the historical signing design in this document. Use [Official GitHub publication](revctrl-bin03b-signed-publication.md) for the current keyless, verified-preparation-only workflow. Independent checksum authority is deferred.
 
 ## Boundary
 
@@ -68,11 +68,11 @@ mc_binaries/
 
 The draft is schema `mc.revision.binary-preparation.v1`, not an official signed BIN02 release. It records an equivalent committed source revision and current input fingerprint, toolchain identity, individual build commit, ELF/evidence hashes, sizes and admission. Full raw proof/compilation reports remain local under `runtime/reports`; the staged evidence uses whitelisted fields and exact report digests rather than copying all raw logs, host paths, or credentials. The original local evidence must be retained for verification and any subsequent publication. The preparer copies and verifies both payloads and evidence before atomically replacing `prepared.json`; an interrupted or failed prepare never replaces the previous pointer. Content-addressed directories are retained; only exact verified restoration of missing or damaged managed payload bytes is permitted. `verify` reads the pointed-to manifest, checks every byte, reobserves the source and toolchain, and requires the expected retained build receipts and evidence. The preparation pointer is not the remote release channel and is not an execution authorization.
 
-Only scoped native testing is admitted. Native ELF header/hash checks, governing-law reports, current-source emission, and differential gates do not establish universal compiler correctness or production service certification. The official receiver still requires signed manifests; unsigned prepared output cannot be pulled as a release.
+Only scoped native testing is admitted. Native ELF header/hash checks, governing-law reports, current-source emission, and differential gates do not establish universal compiler correctness or production service certification. The receiver requires the separate official release manifest (v2); the prepared output cannot itself be pulled as a release.
 
 ## Publication phase boundary
 
-BIN03B will consume the exact verified preparation and recheck freshness, assign the official sequence/tag, construct and sign the BIN02 release manifest, associate the prepared metadata with the intended `mc_binaries` Git commit, and support explicit manual commit/push/release publication and remote readback. This phase intentionally has not implemented those operations. The two ELF payloads are excluded from ordinary Git history because large binaries are better delivered as release assets; metadata and public evidence are available to commit in the publication phase. Do not manually push this unsigned draft as a certified release. Gitea mirroring of GitHub release assets and native Safe Mode execution are separate remaining integration work. A prior signed cache for the old proposed repository name is not silently reauthorized or reset.
+BIN03B will consume the exact verified preparation and recheck freshness, assign the official sequence/tag, construct the official release manifest, associate the prepared metadata with the intended `mc_binaries` Git commit, and support explicit manual commit/push/release publication with remote release inventory reconciliation. BIN03B1 implements those operations; independent readback is deferred. The two ELF payloads are excluded from ordinary Git history because large binaries are better delivered as release assets; metadata and public evidence are available to commit in the publication phase. Do not manually push this unsigned draft as a certified release. Gitea mirroring of GitHub release assets and native Safe Mode execution are separate remaining integration work. A prior signed cache for the old proposed repository name is not silently reauthorized or reset.
 
 ## Reports and acceptance
 

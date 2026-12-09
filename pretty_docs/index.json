@@ -851,6 +851,42 @@
       "title": "Web Studio — WS04 Isolated Website Preview",
       "kind": "markdown",
       "order": 1913
+    },
+    {
+      "path": "web-studio/ws05-runtime.md",
+      "title": "Web Studio — WS05 Backend, CMS and Database Management",
+      "kind": "markdown",
+      "order": 1914
+    },
+    {
+      "path": "web-studio/ws06-publishing.md",
+      "title": "Web Studio — WS06 Publishing Authority",
+      "kind": "markdown",
+      "order": 1915
+    },
+    {
+      "path": "main-computer-linux-portability-and-acceptance.md",
+      "title": "Main Computer — Linux Portability and Full Acceptance Plan",
+      "kind": "markdown",
+      "order": 1916
+    },
+    {
+      "path": "web-studio/ws07-revision-control.md",
+      "title": "Web Studio — WS07 Revision Control Integration",
+      "kind": "markdown",
+      "order": 1917
+    },
+    {
+      "path": "web-studio/ws08-ai-authoring.md",
+      "title": "Web Studio — WS08A AI Authoring Authority",
+      "kind": "markdown",
+      "order": 1918
+    },
+    {
+      "path": "web-studio/ws09-operational-convergence.md",
+      "title": "Web Studio — WS09 Operational Convergence and Retirement Audit",
+      "kind": "markdown",
+      "order": 1919
     }
   ]
 }

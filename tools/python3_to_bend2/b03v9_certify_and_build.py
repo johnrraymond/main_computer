@@ -279,6 +279,15 @@ def guest(a):
     require(manifest.get('schema')=='py2bend.b03v6-partitions.v2' and manifest.get('abi')=='scheduler-mailbox-v1','unsupported retained plan')
     previous=v8.report_path(a.run)
     target_run=getattr(a,'target_run',None)
+    # Historical-only V9 replay must reproduce its sealed baseline manifest.
+    # Fresh targets use the normal planner, with the same policy passed to both
+    # the emitter preflight and the actual V6 build.
+    strategy=getattr(a,'partition_strategy',None) or (v6.affinity.DEFAULT_BUILD_STRATEGY if target_run is not None else 'baseline')
+    profile=getattr(a,'partition_profile',None)
+    require(strategy in v6.affinity.BUILD_STRATEGIES and (strategy=='profile')==(profile is not None),'invalid partition strategy/profile combination')
+    require(target_run is not None or strategy=='baseline','historical-only V9 replay requires baseline partitioning')
+    weights=None
+    r['partition_strategy']=strategy;save()
     if target_run is None:
         raw,entry,verify=v6.split.retained(v6.ROOT,previous);verify()
     else:
@@ -291,8 +300,19 @@ def guest(a):
         target_run=v8.report_path(target_run)
         target_raw,target_entry,target_verify=v6.split.retained(v6.ROOT,target_run)
         target_verify()
+        if profile is not None:weights=v6.affinity.load_weights(profile,target_raw.decode())
     require(v6.part.sha(raw.decode())==manifest['source_sha256'],'B03D source does not match V8 retained full plan')
-    v6.verify_plan(source_run/'full',raw.decode(),manifest)
+    if target_run is None:
+        v6.verify_plan(source_run/'full',raw.decode(),manifest)
+    else:
+        # The retained plan is only an emitter reference. The parent certificate
+        # below binds its exact manifest hash; stock_entries and stage_component
+        # independently check every retained input. Current target admission
+        # still uses strict verify_plan and exact per-part cache recipes.
+        v6.verify_historical_emitter_plan(source_run/'full',raw.decode(),manifest)
+        r['historical_plan_scope']='REFERENCE_ONLY_ROOT_RUNTIME_AND_PINNED_V1_DRIVER_MAY_DIFFER'
+        r['historical_manifest_sha256']=v7.digest(source_run/'full/manifest.json')
+        save()
     receipt=v7.verify_effects(v7.CACHE,v7.enrolled(v7.CACHE));require(receipt['commit']==v8.COMMIT and receipt['files']==base['tool_source']['files'],'source enrollment changed since V7')
     stock=shutil.which('bend');cc='/usr/bin/clang-19';objcopy=shutil.which('objcopy');image=os.environ.get('PY2BEND_IMAGE_ID')
     require(stock and objcopy and image and v7.digest(Path(stock).resolve())==base['stock_sha256'],'stock compiler/image not established')
@@ -322,7 +342,10 @@ def guest(a):
         legacy_identity={'schema':'py2bend.b03v9-emitter.v1','commit':receipt['commit'],'tool_inventory_sha256':receipt_hash(legacy_files),'comp_sha256':sha(legacy),'main_sha256':sha(main),'bun_sha256':legacy_files['bun'],'warmup_passes':warmup}
         prior=sorted((out.parent).glob('run-*/report.json'),key=lambda x:x.stat().st_mtime,reverse=True)
         prior=[x for x in prior if x!=ACTIVE]
-        parent,parent_record=parent_certificate(prior,legacy_identity,manifest,v7.digest(source_run/'full/manifest.json'),bp,v8p,rows,caches)
+        manifest_sha=v7.digest(source_run/'full/manifest.json')
+        if target_run is not None:
+            require(manifest_sha==r['historical_manifest_sha256'],'historical manifest changed during validation')
+        parent,parent_record=parent_certificate(prior,legacy_identity,manifest,manifest_sha,bp,v8p,rows,caches)
         r['parent_certification']=str(parent);r['parent_certification_sha256']=v7.digest(parent);r['parent_identity']=legacy_identity;save()
         print('B03V9B PARENT_CERTIFICATION_REUSED',str(parent),flush=True)
         candidate=compact.compact(comp,warmup)
@@ -366,7 +389,7 @@ def guest(a):
             # No historical source certificate is relabeled. Only identical
             # part recipes have stock C comparisons or reusable objects.
             target_verify()
-            target_manifest=v6.plan_files(out/'target_plan',target_raw.decode(),max_decls=a.max_declarations)
+            target_manifest=v6.plan_files(out/'target_plan',target_raw.decode(),max_decls=a.max_declarations,strategy=strategy,weights=weights)
             v6.verify_plan(out/'target_plan',target_raw.decode(),target_manifest)
             expected=matching_stock_c(manifest,target_manifest,expected)
             target_cert=out/'target-certification.json'
@@ -380,7 +403,7 @@ def guest(a):
         emitter=Emitter(optimized,identity,files,scratch,manifest,cert,expected,parent=parent,parent_identity=legacy_identity)
         folder=v7.REPORTS/'python3_to_bend2_b03v6'/('v9-'+uuid.uuid4().hex[:16]);r['full_build_report']=str(folder/'report.json');r['status']='FULL_BUILD_RUNNING';save();v7.DEADLINE=None
         print('B03V9 FULL_BUILD_BEGIN',str(folder),flush=True)
-        result=v6.run(folder,previous,budget,caches[0],a.max_declarations,native_emitter=emitter,full_caches=caches)
+        result=v6.run(folder,previous,budget,caches[0],a.max_declarations,native_emitter=emitter,full_caches=caches,partition_strategy=strategy,partition_weights=weights)
         parts=result.get('stages',{}).get('FULL_BINARY',{}).get('parts',{})
         completed=[x for x in parts.values() if x.get('status')=='PASS']
         r['full_object_summary']={'total':len(manifest['parts']),'completed':len(completed),'stock':sum('native_emitter' not in x.get('recipe',{}) for x in completed),'selective':sum('native_emitter' in x.get('recipe',{}) for x in completed),'reused':sum('reused_from' in x for x in completed),'new':sum('reused_from' not in x for x in completed)}

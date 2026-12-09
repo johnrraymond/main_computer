@@ -516,6 +516,8 @@ function Assert-RepoPayloadStagingIntegrity {
     )
 
     $criticalPayloadFiles = @(
+        @{ RelativePath = "main_computer/bootstrap/installed_verification.py"; RequiredMarkers = @("def verify_installed", "VERIFY_READINESS_NATIVE_FAILED") },
+        @{ RelativePath = "main_computer/bootstrap/data_recovery.py"; RequiredMarkers = @("verify_installed(self.root, self.mode, runner=native)") },
         @{ RelativePath = "scripts/windows/installer-recovery.ps1"; RequiredMarkers = @("installer-recovery.py", "venv_python") },
         @{ RelativePath = "scripts/windows/installer-recovery.py"; RequiredMarkers = @("install_backup.main", "install_restore.main", "install_rollback.main") },
         @{ RelativePath = "tools/install_backup.py"; RequiredMarkers = @("backup_create") },
@@ -1652,16 +1654,17 @@ SetCompressor /SOLID lzma
 XPStyle on
 
 Var VerifyDebugRun
+Var VerifyOperation
+Var VerifyRunId
+Var VerifyRejectCode
 Var InstallAction
 Var UpgradeRadio
 Var FreshRadio
-Var CancelRadio
 Var UpgradeDialog
 Var RecoveryAction
 Var RevertRadio
 Var BackupRadio
 Var RestoreRadio
-Var PortableRadio
 Var RecoveryDialog
 Var RecoveryPath
 Var RecoveryPathText
@@ -1712,6 +1715,174 @@ Function .onInit
     StrCpy $ShortcutModeName "Debug"
     Call ResolveSelectedInstallRoot
   ${EndIf}
+  StrCpy $VerifyOperation ""
+  ClearErrors
+  ${GetOptions} $0 "/VERIFYOP=" $1
+  ${IfNot} ${Errors}
+    StrCpy $VerifyOperation $1
+    Call ConfigureVerificationOperation
+  ${Else}
+    ; Unattended execution without a selected operation must never default
+    ; to a new Unleashed installation.
+    IfSilent 0 normal_init
+    SetErrorLevel 2
+    Quit
+    normal_init:
+  ${EndIf}
+FunctionEnd
+
+; Debug acceptance entry point. Ordinary interactive pages are unchanged.
+; All five paths enter the SAME sections and recovery preview/apply code.
+Function ConfigureVerificationOperation
+  StrCpy $VerifyRejectCode "20" ; Debug-only guard
+  ${If} $VerifyDebugRun != "1"
+    Goto invalid_verify_operation
+  ${EndIf}
+  StrCpy $VerifyRejectCode "21" ; operation name
+  ${If} $VerifyOperation != "install"
+  ${AndIf} $VerifyOperation != "upgrade"
+  ${AndIf} $VerifyOperation != "revert"
+  ${AndIf} $VerifyOperation != "backup"
+  ${AndIf} $VerifyOperation != "restore"
+    Goto invalid_verify_operation
+  ${EndIf}
+  StrCpy $VerifyRejectCode "22" ; run token
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/VERIFYRUN=" $VerifyRunId
+  IfErrors invalid_verify_operation
+  StrLen $1 $VerifyRunId
+  StrCmp $1 "12" 0 invalid_verify_operation
+  StrCpy $2 0
+  verify_id_loop:
+    StrCpy $3 $VerifyRunId 1 $2
+    ; Require a fixed-length lower-case hex token, never an arbitrary path.
+    StrCpy $4 "0123456789abcdef"
+    StrCpy $5 0
+    verify_hex_loop:
+      StrCpy $6 $4 1 $5
+      StrCmp $6 "" invalid_verify_operation
+      StrCmpS $3 $6 verify_hex_ok
+      IntOp $5 $5 + 1
+      Goto verify_hex_loop
+    verify_hex_ok:
+    IntOp $2 $2 + 1
+    IntCmp $2 12 verify_id_done verify_id_loop invalid_verify_operation
+  verify_id_done:
+  StrCpy $VerifyRejectCode "23" ; isolated staging root
+  ; Ignore any /D override for the automated lane. Use a new isolated
+  ; short package directory; never replace the shared Setup payload.
+  StrCpy $INSTDIR "$PROFILE\.mcv\$VerifyRunId"
+  System::Call 'kernel32::GetFileAttributesW(w "$PROFILE\.mcv") i.r1'
+  ${If} $1 != -1
+    IntOp $2 $1 & 0x410
+    ${If} $2 != 16
+      Goto invalid_verify_operation
+    ${EndIf}
+  ${EndIf}
+  IfFileExists "$INSTDIR" invalid_verify_operation 0
+  IfFileExists "$INSTDIR\*.*" invalid_verify_operation 0
+  StrCpy $VerifyRejectCode "24" ; existing-slot policy
+  StrCpy $ShouldCreateDesktopShortcut "0"
+  StrCpy $ExistingSlotAtSelection "0"
+  IfFileExists "$ResolvedInstallRoot\*.*" 0 +2
+  StrCpy $ExistingSlotAtSelection "1"
+  ${If} $VerifyOperation == "install"
+    StrCpy $InstallAction "new"
+    ${If} $ExistingSlotAtSelection == "1"
+      ClearErrors
+      ${GetOptions} $0 "/VERIFYFRESH" $1
+      IfErrors invalid_verify_operation
+      StrCpy $InstallAction "fresh"
+    ${EndIf}
+  ${ElseIf} $VerifyOperation == "upgrade"
+    StrCmp $ExistingSlotAtSelection "1" 0 invalid_verify_operation
+    StrCpy $InstallAction "upgrade"
+  ${Else}
+    StrCpy $RecoveryAction $VerifyOperation
+    StrCpy $InstallAction "maintenance"
+    ${If} $ExistingSlotAtSelection != "1"
+      ; Restore into an empty slot follows the existing portable route.
+      StrCmp $VerifyOperation "restore" 0 invalid_verify_operation
+      StrCpy $RecoveryAction "portable"
+      StrCpy $InstallAction "new"
+    ${EndIf}
+    ${If} $VerifyOperation != "revert"
+      ; The runner supplies the absolute path as data, not a shell fragment.
+      StrCpy $VerifyRejectCode "25" ; recovery path validation
+      ReadEnvStr $RecoveryPath "MC_SETUP_VERIFY_BACKUP_PATH"
+      StrCmp $RecoveryPath "" invalid_verify_operation
+      StrCpy $2 0
+      verify_path_loop:
+        StrCpy $3 $RecoveryPath 1 $2
+        StrCmp $3 "" verify_path_done
+        StrCmp $3 '$\"' invalid_verify_operation
+        StrCmp $3 "$\r" invalid_verify_operation
+        StrCmp $3 "$\n" invalid_verify_operation
+        IntOp $2 $2 + 1
+        Goto verify_path_loop
+      verify_path_done:
+      ; NSIS GetFullPathName fails when the path's parent does not exist.
+      ; Backup intentionally accepts a new nested destination. Use Win32
+      ; lexical normalization instead; the production recovery authority
+      ; still verifies ancestry, ownership and the destination before writes.
+      ; Use a register, never interpolate the supplied path into call syntax.
+      StrCpy $3 $RecoveryPath
+      System::Call 'kernel32::GetFullPathNameW(w r3, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r2'
+      StrCmp $2 "0" invalid_verify_operation
+      IntCmpU $2 ${NSIS_MAX_STRLEN} invalid_verify_operation +1 invalid_verify_operation
+      StrCmp $1 $RecoveryPath 0 invalid_verify_operation
+      ${If} $VerifyOperation == "restore"
+        StrCpy $VerifyRejectCode "26" ; restore manifest
+        IfFileExists "$RecoveryPath\manifest.json" 0 invalid_verify_operation
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  StrCpy $VerifyRejectCode "27" ; runtime selection
+  ${If} $InstallAction != "maintenance"
+    ClearErrors
+    ${GetOptions} $0 "/VERIFYRUNTIME=" $ContainerRuntimeArg
+    IfErrors invalid_verify_operation
+    ${If} $ContainerRuntimeArg == "docker"
+      StrCpy $ContainerRuntimeName "Docker Desktop"
+    ${ElseIf} $ContainerRuntimeArg == "podman"
+      StrCpy $ContainerRuntimeName "Podman"
+    ${Else}
+      Goto invalid_verify_operation
+    ${EndIf}
+  ${EndIf}
+  StrCpy $VerifyRejectCode "28" ; staging creation
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  IfErrors invalid_verify_operation
+  ; Keep the details window visible; skip only selection pages. Explicit
+  ; operation arguments supply the confirmation for the Debug test.
+  SetAutoClose true
+  Return
+  invalid_verify_operation:
+  SetErrorLevel $VerifyRejectCode
+  Quit
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $VerifyOperation != ""
+    ClearErrors
+    FileOpen $0 "$INSTDIR\setup-verification.txt" w
+    IfErrors verify_receipt_failed
+    FileWrite $0 "$VerifyRunId|debug|$VerifyOperation|$InstallAction|$RecoveryAction$\r$\n"
+    FileClose $0
+    IfErrors verify_receipt_failed
+    SetErrorLevel 0
+    Return
+    verify_receipt_failed:
+    SetErrorLevel 3
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  ${If} $VerifyOperation != ""
+    SetErrorLevel 1
+  ${EndIf}
 FunctionEnd
 
 Function ResolveSelectedInstallRoot
@@ -1719,6 +1890,9 @@ Function ResolveSelectedInstallRoot
 FunctionEnd
 
 Function ModePage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
   nsDialogs::Create 1018
   Pop $ModeDialog
 
@@ -1799,6 +1973,9 @@ Function ModePageLeave
 FunctionEnd
 
 Function ExistingInstallPage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
   StrCpy $InstallAction "new"
   StrCpy $RecoveryAction ""
   StrCpy $RecoveryPath ""
@@ -1815,12 +1992,12 @@ Function ExistingInstallPage
   ${EndIf}
   ${NSD_CreateLabel} 0 0 100% 20u "Install Main Computer - $ShortcutModeName in an empty slot."
   Pop $0
-  ${NSD_CreateRadioButton} 0 26u 100% 12u "Install Main Computer"
+  ${NSD_CreateRadioButton} 0 26u 100% 12u "Install"
   Pop $UpgradeRadio
   ${NSD_Check} $UpgradeRadio
-  ${NSD_CreateRadioButton} 0 48u 100% 12u "Install and restore portable user data"
-  Pop $PortableRadio
-  ${NSD_CreateLabel} 12u 64u 88% 36u "Install first, then preview and restore documents and workbooks from a backup. Accounts, credentials and transaction authorities are not transferred."
+  ${NSD_CreateRadioButton} 0 48u 100% 12u "Restore"
+  Pop $RestoreRadio
+  ${NSD_CreateLabel} 12u 64u 88% 36u "Restore installs Main Computer first, then recovers portable documents and workbooks. Accounts and transaction authorities are not transferred."
   Pop $0
   nsDialogs::Show
   Return
@@ -1832,45 +2009,37 @@ Function ExistingInstallPage
     SetErrorLevel 2
     Quit
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 20u "Choose an operation. Setup will stop this installation after you confirm."
+  ${NSD_CreateLabel} 0 0 100% 20u "Choose an operation for the selected installation."
   Pop $0
-  ${NSD_CreateRadioButton} 0 24u 100% 12u "Upgrade existing installation (recommended)"
+  ${NSD_CreateRadioButton} 0 24u 100% 12u "Upgrade"
   Pop $UpgradeRadio
   ${NSD_Check} $UpgradeRadio
-  ${NSD_CreateRadioButton} 0 40u 100% 12u "Revert to previous version (preserve newer work)"
+  ${NSD_CreateRadioButton} 0 40u 100% 12u "Revert"
   Pop $RevertRadio
-  ${NSD_CreateRadioButton} 0 56u 100% 12u "Back up user data (no software replacement)"
+  ${NSD_CreateRadioButton} 0 56u 100% 12u "Backup"
   Pop $BackupRadio
-  ${NSD_CreateRadioButton} 0 72u 100% 12u "Restore user data (same installation)"
+  ${NSD_CreateRadioButton} 0 72u 100% 12u "Restore"
   Pop $RestoreRadio
-  ${NSD_CreateRadioButton} 0 88u 100% 12u "Restore portable user data (clean target only)"
-  Pop $PortableRadio
-  ${NSD_CreateRadioButton} 0 104u 100% 12u "Fresh software installation (archive current tree)"
+  ${NSD_CreateRadioButton} 0 88u 100% 12u "Install"
   Pop $FreshRadio
-  ${NSD_CreateRadioButton} 0 120u 100% 12u "Cancel installation"
-  Pop $CancelRadio
+  ${NSD_CreateLabel} 12u 104u 88% 26u "Install creates a fresh installation and archives the current one. Backup and Restore do not replace software."
+  Pop $0
   ${If} $VerifyDebugRun == "1"
     EnableWindow $RevertRadio 0
     EnableWindow $BackupRadio 0
     EnableWindow $RestoreRadio 0
-    EnableWindow $PortableRadio 0
   ${EndIf}
   nsDialogs::Show
 FunctionEnd
 
 Function ExistingInstallPageLeave
   StrCmp $ExistingSlotAtSelection "1" existing_selection
-  ${NSD_GetState} $PortableRadio $0
+  ${NSD_GetState} $RestoreRadio $0
   ${If} $0 == ${BST_CHECKED}
     StrCpy $RecoveryAction "portable"
   ${EndIf}
   Return
   existing_selection:
-  ${NSD_GetState} $CancelRadio $0
-  ${If} $0 == ${BST_CHECKED}
-    SetErrorLevel 2
-    Quit
-  ${EndIf}
   ${NSD_GetState} $FreshRadio $0
   ${If} $0 == ${BST_CHECKED}
     StrCpy $InstallAction "fresh"
@@ -1892,16 +2061,15 @@ Function ExistingInstallPageLeave
   ${If} $0 == ${BST_CHECKED}
     StrCpy $RecoveryAction "restore"
   ${EndIf}
-  ${NSD_GetState} $PortableRadio $0
-  ${If} $0 == ${BST_CHECKED}
-    StrCpy $RecoveryAction "portable"
-  ${EndIf}
   ${If} $RecoveryAction != ""
     StrCpy $InstallAction "maintenance"
   ${EndIf}
 FunctionEnd
 
 Function RecoveryPathPage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
   ${If} $RecoveryAction == ""
   ${OrIf} $RecoveryAction == "revert"
     Abort
@@ -1924,7 +2092,7 @@ Function RecoveryPathPage
   ${NSD_CreateButton} 0 60u 50% 16u "Browse for folder..."
   Pop $RecoveryBrowse
   ${NSD_OnClick} $RecoveryBrowse BrowseRecoveryFolder
-  ${NSD_CreateLabel} 0 84u 100% 36u "Backups contain registered install-local data only. Shared identity, external repositories, Docker volumes and remote financial state are excluded. The selected installation may stop and restart."
+  ${NSD_CreateLabel} 0 84u 100% 36u "Backups contain registered documents, workbooks, local configuration and consistency records only. Software, identity, repository trees and external state are excluded. The selected installation may stop and restart."
   Pop $0
   nsDialogs::Show
 FunctionEnd
@@ -1953,6 +2121,9 @@ Function RecoveryPathPageLeave
 FunctionEnd
 
 Function ContainerRuntimePage
+  ${If} $VerifyOperation != ""
+    Abort
+  ${EndIf}
   ${If} $InstallAction == "maintenance"
     Abort
   ${EndIf}
@@ -2086,14 +2257,26 @@ Section "Run Main Computer Python installer" SecBootstrap
   StrCmp $0 "0" bootstrap_ok
   StrCmp $0 "43" bootstrap_runtime_failed
   StrCmp $0 "61" bootstrap_archive_failed
+    ${If} $VerifyOperation != ""
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
     MessageBox MB_ICONSTOP "Main Computer installer failed with exit code $0.$\r$\n$\r$\nThis was not classified as a container runtime failure. See installer details and log files under:$\r$\n$INSTDIR\logs"
     Abort "Main Computer installer failed with exit code $0. See $INSTDIR\logs."
 
   bootstrap_runtime_failed:
+    ${If} $VerifyOperation != ""
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
     MessageBox MB_ICONSTOP "Main Computer installer failed with exit code $0.$\r$\n$\r$\nContainer runtime selection: $ContainerRuntimeName.$\r$\nNo selected Docker-compatible container runtime is ready.$\r$\n$\r$\nDocker Desktop: install/start Docker Desktop for Windows.$\r$\nPodman: install/initialize Podman, then select Podman on the runtime page.$\r$\n$\r$\nSee installer details and log files under:$\r$\n$INSTDIR\logs"
     Abort "Main Computer installer failed with exit code $0. See $INSTDIR\logs."
 
   bootstrap_archive_failed:
+    ${If} $VerifyOperation != ""
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
     MessageBox MB_ICONSTOP "Main Computer installer failed with exit code $0.$\r$\n$\r$\nThe existing install root could not be archived and verified before replacement, so it was left in place.$\r$\n$\r$\nThis is not a Docker/Podman runtime failure. Close running Main Computer windows and rerun the installer, or remove the managed install slot manually after backing up anything you need.$\r$\n$\r$\nSee installer details and log files under:$\r$\n$INSTDIR\logs"
     Abort "Main Computer installer failed with exit code $0. See $INSTDIR\logs."
 
@@ -2120,7 +2303,13 @@ Function RunSetupRecovery
   Pop $0
   ${If} $0 != "0"
     SetErrorLevel 1
+    ${If} $VerifyOperation != ""
+      Quit
+    ${EndIf}
     Abort "Recovery preview failed. See the installer details and retained diagnostics."
+  ${EndIf}
+  ${If} $VerifyOperation != ""
+    Goto approved
   ${EndIf}
   ${If} $RecoveryAction == "backup"
     MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Create the verified backup at the selected destination? The selected installation may be stopped and restarted." IDYES approved
@@ -2138,6 +2327,9 @@ Function RunSetupRecovery
   Delete "$PLUGINSDIR\recovery-ticket.json"
   ${If} $0 != "0"
     SetErrorLevel 1
+    ${If} $VerifyOperation != ""
+      Quit
+    ${EndIf}
     Abort "Recovery failed. See installer details and retained diagnostics; do not remove recovery archives."
   ${EndIf}
   DetailPrint "Selected recovery operation completed successfully."

@@ -7,9 +7,9 @@ id: worker
 title: Worker
 status: specified
 current_runtime_status: scope-limited-semantic-runtime
-target_runtime_status: full-application-semantic-runtime
+target_runtime_status: fullApplicationSemanticReady
 dominant_object: WorkerSession
-primary_user_goal: Select a Hub and manage Worker and Requester policy through explicit authorized operations.
+primary_user_goal: Inspect and deliberately configure a local Worker, select a Hub, and manage Worker and Requester policy through explicit authorized operations without accidentally invoking credential or payment authority.
 current_sources:
   - mcel_apps/worker/application.js
   - main_computer/mcel_worker_application.py

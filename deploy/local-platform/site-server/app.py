@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import hashlib
 import json
 import mimetypes
 import os
@@ -12,6 +13,8 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+
+RUNTIME_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 SITE_ID = os.environ.get("SITE_ID", "site").strip() or "site"
 SITE_NAME = os.environ.get("SITE_NAME", SITE_ID).strip() or SITE_ID
@@ -108,7 +111,9 @@ def default_html() -> str:
 
 
 def read_site_html() -> str:
-    path = site_dir() / "index.html"
+    path = safe_static_file("/index.html")
+    if path is None:
+        return default_html()
     try:
         text = path.read_text(encoding="utf-8")
         return text if text.strip() else default_html()
@@ -117,7 +122,9 @@ def read_site_html() -> str:
 
 
 def read_site_css() -> str:
-    path = site_dir() / "style.css"
+    path = safe_static_file("/style.css")
+    if path is None:
+        return ""
     try:
         return path.read_text(encoding="utf-8")
     except OSError:
@@ -619,6 +626,26 @@ def blog_post_payload(slug: str) -> tuple[dict[str, object], HTTPStatus]:
     }, HTTPStatus.OK
 
 
+# The site tree is also an authoring/runtime storage tree, not a public
+# document root. Keep known private artifacts out of the HTTP surface even
+# when they are requested through a resolved alias or SPA fallback.
+def private_static_path(parts: list[str]) -> bool:
+    names = [part.lower() for part in parts]
+    if any(name.startswith(".") or name in {"__pycache__", "site.json", "builder.json", "publish-manifest.json", "publish-manifest.staged.json"}
+           or name.endswith((".py", ".pyc", ".local", ".pem", ".key", ".pfx", ".p12"))
+           or re.search(r"\.(?:sqlite3?|db)(?:$|[-.])", name)
+           or name in {"secret", "secrets", "credential", "credentials", "private", "password", "passwords", "token", "tokens", "backup", "backups"}
+           or ("." in name and re.search(r"(?:^|[-_.])(?:secret|credentials?|private|password|token|backup)(?:[-_.]|$)", name))
+           for name in names):
+        return True
+    # Explicitly public data remains available; source/deployed DB storage
+    # and staging manifests are not static download surfaces.
+    for prefix in (["data"], ["dist", "data"]):
+        if names[:len(prefix)] == prefix and names[len(prefix):len(prefix)+1] != ["public"]:
+            return True
+    return False
+
+
 def safe_static_file(raw_path: str) -> Path | None:
     """Resolve a browser request to a file inside the selected site directory.
 
@@ -632,8 +659,7 @@ def safe_static_file(raw_path: str) -> Path | None:
     parts = [part for part in decoded.split("/") if part and part != "."]
     if not parts or any(part == ".." for part in parts):
         return None
-    blocked_names = {".main-computer", "__pycache__"}
-    if any(part in blocked_names or part.endswith(".py") or part.endswith(".pyc") for part in parts):
+    if private_static_path(parts):
         return None
     root = site_dir().resolve()
 
@@ -646,8 +672,10 @@ def safe_static_file(raw_path: str) -> Path | None:
     for raw_candidate in candidates:
         candidate = raw_candidate.resolve()
         try:
-            candidate.relative_to(root)
+            relative = candidate.relative_to(root)
         except ValueError:
+            continue
+        if private_static_path(list(relative.parts)):
             continue
         if candidate.is_file():
             return candidate
@@ -659,6 +687,55 @@ def content_type_for(path: Path) -> str:
     if guessed.startswith("text/") or guessed in {"application/javascript", "application/json"}:
         return f"{guessed}; charset=utf-8"
     return guessed
+
+
+def read_remote_release() -> dict | None:
+    """A remote runtime serves only the completed admitted inventory.
+
+    The marker is private. An old process cannot claim the hash of a newly
+    copied runtime; the hash above is captured at process startup.
+    """
+    try:
+        root = site_dir()
+        marker = root / ".main-computer/remote-release.json"
+        if marker.resolve() != marker or not marker.is_file() or marker.stat().st_size > 512 * 1024:
+            return None
+        release = json.loads(marker.read_text(encoding="utf-8"))
+        if (not isinstance(release, dict) or release.get("state") != "complete"
+                or release.get("site") != SITE_ID
+                or not re.fullmatch(r"[a-f0-9]{32}", release.get("receipt", ""))
+                or not re.fullmatch(r"[a-f0-9]{64}", release.get("digest", ""))):
+            return None
+        files = release.get("files")
+        if (not isinstance(files, dict) or not 0 < len(files) <= 1000
+                or not {"index.html", "site.json", ".main-computer/runtime/app.py"} <= files.keys()
+                or not all(isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v) for k, v in files.items())
+                or hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != release["digest"]):
+            return None
+        if files[".main-computer/runtime/app.py"] != RUNTIME_SHA256:
+            return None
+        manifest = root / "site.json"
+        if (manifest.resolve() != manifest or manifest.stat().st_size > 32 * 1024 * 1024
+                or hashlib.sha256(manifest.read_bytes()).hexdigest() != files["site.json"]):
+            return None
+        return release
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def remote_static_bytes(path: str, release: dict):
+    candidate = safe_static_file("/index.html" if path == "/" else path)
+    if candidate is None:
+        return None
+    name = candidate.relative_to(site_dir()).as_posix()
+    expected = release["files"].get(name)
+    if expected is None or candidate.stat().st_size > 32 * 1024 * 1024:
+        return None
+    with candidate.open("rb") as stream:
+        data = stream.read(32 * 1024 * 1024 + 1)
+    if len(data) > 32 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != expected:
+        return None
+    return data, content_type_for(candidate)
 
 
 def status_payload() -> dict[str, object]:
@@ -675,6 +752,13 @@ def status_payload() -> dict[str, object]:
         "has_index_html": (site_dir() / "index.html").exists(),
         "has_style_css": (site_dir() / "style.css").exists(),
     }
+    if _is_remote_publish_lane():
+        payload["runtime_sha256"] = RUNTIME_SHA256
+        release = read_remote_release()
+        if release is not None:
+            payload["remote_release"] = {key: release[key] for key in ("receipt", "digest")}
+        else:
+            return {"ok": False, "site_id": SITE_ID, "site_lane": SITE_LANE, "runtime_sha256": RUNTIME_SHA256}
     blog = blog_runtime_config()
     if blog.get("enabled") or blog.get("selected"):
         payload["blog"] = blog
@@ -700,6 +784,25 @@ class SiteServerHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed_url = urlsplit(self.path)
         path = parsed_url.path
+        # Managed remote deployments fail closed on a pending or absent marker.
+        # Local/development behavior is unchanged. Never serve unowned remote
+        # storage just because it was preserved in the target directory.
+        remote = _is_remote_publish_lane()
+        if remote and path != "/api/site/status":
+            release = read_remote_release()
+            if release is None:
+                self._send_json({"ok": False, "error": "remote release not ready"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            if not (path.startswith("/api/site/blog/") or (path == "/api/hub/status" and SITE_KIND == "hub")):
+                try:
+                    result = remote_static_bytes(path, release)
+                except OSError:
+                    result = None
+                if result is None:
+                    self._send_json({"ok": False, "error": "not found"}, HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_bytes(*result)
+                return
         if path == "/":
             self._send_bytes(read_site_html().encode("utf-8"), "text/html; charset=utf-8")
             return
@@ -707,7 +810,8 @@ class SiteServerHandler(BaseHTTPRequestHandler):
             self._send_bytes(read_site_css().encode("utf-8"), "text/css; charset=utf-8")
             return
         if path == "/api/site/status":
-            self._send_json(status_payload())
+            payload = status_payload()
+            self._send_json(payload, HTTPStatus.OK if payload.get("ok") else HTTPStatus.SERVICE_UNAVAILABLE)
             return
         if path == "/api/site/blog/runtime":
             payload = blog_runtime_status_payload()

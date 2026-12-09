@@ -146,7 +146,7 @@ def dispatch(service, method, path, query, body=None):
     if any(not SEGMENT.fullmatch(p) for p in parts):
         error('INVALID_PATH', 'Noncanonical revision path.')
     if parts and parts[0]=='binaries':
-        from main_computer.revision_service.official_binaries import OfficialBinaries,publish_staged,publisher_available
+        from main_computer.revision_service.official_binaries import OfficialBinaries,publish_staged
         from main_computer.revision_service.binary_publication import Publication,publication_root,observation
         from main_computer.revision_service.native_preparation import Preparation
         svc=OfficialBinaries(service.state_root);root=publication_root(service)
@@ -166,11 +166,10 @@ def dispatch(service, method, path, query, body=None):
             elif action=='publication-review':
                 fields(body)
                 if root is None:error('BINARY_PUBLICATION_SCOPE_REFUSED','Publication requires the admitted user source checkout.',403)
-                if not publisher_available():error('OFFICIAL_PUBLISHER_REQUIRED','Publisher token and GitHub CLI required.',403)
                 return 200,{'ok':True,**Publication(root,policy=svc).review()}
             elif action=='publish':
                 # Legacy no-approval call must remain refused (including when a
-                # credential exists). No browser-selected repository or key.
+                # credential exists). No browser-selected repository or credential.
                 fields(body,optional=('approval',))
                 if not body.get('approval'):publish_staged(svc)
                 if root is None:error('BINARY_PUBLICATION_SCOPE_REFUSED','Publication requires the admitted user source checkout.',403)
@@ -195,6 +194,10 @@ def dispatch(service, method, path, query, body=None):
     if remote_result is not None:
         return remote_result
     if method == 'GET':
+        if parts == ['website-scope']:
+            from main_computer.revision_service.website_scope import resolve
+            q=query_fields(query,('site','project','revision'))
+            return 200, {'ok':True, **resolve(service,q.get('site'),q.get('project'),q.get('revision'))}
         if parts in ([], ['version']):
             query_fields(query)
             return 200, {'ok': True, 'version': '0.4.0', 'tranche': 'REVCTRL-02C', 'namespace': ROOT,
@@ -250,7 +253,11 @@ def dispatch(service, method, path, query, body=None):
             if parts[0]=='repositories' and kind in ('history','revision','refs','content','compare','file-compare'):
                 h=History(service,pid)
                 if kind=='history':
-                    q=query_fields(query,('anchor','path','follow','author','search','since','until','offset','limit'))
+                    q=query_fields(query,('anchor','path','follow','author','search','since','until','offset','limit','site'))
+                    if 'site' in q:
+                        from main_computer.revision_service.website_scope import resolve, require_path
+                        ws=resolve(service,q['site'],pid)
+                        q['path']=require_path(ws,q['path'],directory=True) if q.get('path') else ws['path_prefix'] or None
                     if q.get('follow','false') not in ('true','false'): error('INVALID_QUERY','follow must be true or false.')
                     result=h.history(anchor=q.get('anchor'),path=q.get('path'),follow=q.get('follow')=='true',author=q.get('author'),search=q.get('search'),since=q.get('since'),until=q.get('until'),offset=integer(q.get('offset','0'),0,100000),limit=integer(q.get('limit','20'),1,50))
                 elif kind=='revision':
@@ -258,33 +265,57 @@ def dispatch(service, method, path, query, body=None):
                 elif kind=='refs':
                     q=query_fields(query,('offset','limit'));result=h.refs(integer(q.get('offset','0'),0,100000),integer(q.get('limit','40'),1,100))
                 elif kind=='content':
-                    q=query_fields(query,('oid','path','offset','limit'));result=h.content(q.get('oid'),q.get('path'),integer(q.get('offset','0'),0,16777216),integer(q.get('limit',str(MAX_CHUNK)),1,MAX_CHUNK))
+                    q=query_fields(query,('oid','path','offset','limit','site'));
+                    if 'site' in q:
+                        from main_computer.revision_service.website_scope import resolve, require_path
+                        require_path(resolve(service,q['site'],pid),q.get('path'))
+                    result=h.content(q.get('oid'),q.get('path'),integer(q.get('offset','0'),0,16777216),integer(q.get('limit',str(MAX_CHUNK)),1,MAX_CHUNK))
                 elif kind=='compare':
-                    q=query_fields(query,('before','after','offset','limit','path'));result=h.compare(q.get('before'),q.get('after'),integer(q.get('offset','0'),0,100000),integer(q.get('limit','40'),1,100),q.get('path'))
+                    q=query_fields(query,('before','after','offset','limit','path','site'));ws=None
+                    if 'site' in q:
+                        from main_computer.revision_service.website_scope import resolve, require_path
+                        ws=resolve(service,q['site'],pid);q['path']=require_path(ws,q['path'],directory=True) if q.get('path') else ws['path_prefix'] or None
+                    result=h.compare(q.get('before'),q.get('after'),integer(q.get('offset','0'),0,100000),integer(q.get('limit','40'),1,100),q.get('path'),website_scope=ws)
                 else:
-                    q=query_fields(query,('before','after','path','old_path'));result=h.file_compare(q.get('before'),q.get('after'),q.get('path'),q.get('old_path'))
+                    q=query_fields(query,('before','after','path','old_path','site'));
+                    if 'site' in q:
+                        from main_computer.revision_service.website_scope import resolve, require_path
+                        ws=resolve(service,q['site'],pid);require_path(ws,q.get('path'));
+                        if q.get('old_path'):require_path(ws,q['old_path'])
+                    result=h.file_compare(q.get('before'),q.get('after'),q.get('path'),q.get('old_path'))
                 return 200, {'ok':True,'project':h.project,**result}
             if parts[0]=='repositories' and kind in ('branches','shelves','archives','recovery','precise-diff','changesets','ignore-rules'):
                 a=Advanced(SelectedRevisions(service))
-                q=query_fields(query,('path',) if kind in ('precise-diff','ignore-rules') else ())
-                if kind=='precise-diff': result=a.precise(pid,q.get('path'))
+                q=query_fields(query,('path','site') if kind=='precise-diff' else ('path',) if kind=='ignore-rules' else ())
+                if kind=='precise-diff':
+                    if 'site' in q:
+                        from main_computer.revision_service.website_scope import resolve, require_path
+                        require_path(resolve(service,q['site'],pid),q.get('path'))
+                    result=a.precise(pid,q.get('path'))
                 elif kind=='ignore-rules': result=a.ignore_rules(pid,q.get('path'))
                 elif kind=='recovery': result={'revisions':a.recovery(pid)}
                 elif kind=='changesets': result={'changesets':a.changeset(pid,'list',{})}
                 else: result={kind:a.list_refs(pid,kind)}
                 return 200, {'ok':True,**result}
             if kind == 'changes':
-                q = query_fields(query, ('ignored','offset','limit','token'))
+                q = query_fields(query, ('ignored','offset','limit','token','site'))
+                ws=None
+                if 'site' in q:
+                    from main_computer.revision_service.website_scope import resolve, admitted_change
+                    ws=resolve(service,q['site'],pid)
                 if q.get('ignored','false') not in ('true','false'):
                     error('INVALID_QUERY','ignored must be true or false.')
                 ignored = q.get('ignored') == 'true'
                 offset = integer(q.get('offset','0'),0,10000000)
                 limit = integer(q.get('limit','40'),1,100)
                 result = service.observe(pid,'changes',ignored=ignored)
-                token = hashlib.sha256(f"{pid}:{result['project']['version']}:{ignored}:{result.pop('state_token')}".encode()).hexdigest()
+                scope_token = (":"+q["site"]) if ws is not None else ""
+                token = hashlib.sha256(f"{pid}:{result['project']['version']}:{ignored}{scope_token}:{result.pop('state_token')}".encode()).hexdigest()
                 if (offset and not q.get('token')) or ('token' in q and q['token'] != token):
                     error('STALE_OBSERVATION','Status changed; restart pagination.',412)
                 rows = result.pop('changes')
+                if ws is not None:
+                    rows=[row for row in rows if admitted_change(ws,row)]
                 if offset > len(rows):
                     error('INVALID_QUERY','Offset exceeds observed changes.')
                 page = rows[offset:offset+limit]
@@ -297,10 +328,13 @@ def dispatch(service, method, path, query, body=None):
                              'next_offset':offset+len(page) if offset+len(page)<len(rows) else None,
                              'token_is_write_authorization':False}
     elif method == 'POST':
-        query_fields(query)
+        scoped=query_fields(query,('site',) if parts==['intents'] or (len(parts)==3 and parts[0]=='plans' and parts[2]=='execute') else ())
         if parts==['intents']:
             if not isinstance(body,dict) or not isinstance(body.get('project_id'),str) or not ID.fullmatch(body['project_id']):
                 error('INVALID_INTENT','Typed intent and project ID required.')
+            if 'site' in scoped:
+                from main_computer.revision_service.website_scope import resolve, admit_intent
+                admit_intent(resolve(service,scoped['site'],body['project_id']),body)
             kind=body.get('kind');selected=SelectedRevisions(service); historical=HistoricalOperations(selected)
             common=('kind','project_id','expected_version')
             if kind=='preserve_selected_work':
@@ -352,6 +386,12 @@ def dispatch(service, method, path, query, body=None):
             return 201, {'ok':True,'plan':plan}
         if len(parts)==3 and parts[0]=='plans' and ID.fullmatch(parts[1]) and parts[2]=='execute':
             value=fields(body,('digest','idempotency_key','confirm'))
+            if 'site' in scoped:
+                from main_computer.revision_service.website_scope import resolve, admit_intent
+                selected=SelectedRevisions(service)
+                with selected.db() as db:
+                    held=selected.get_plan(db,parts[1])
+                admit_intent(resolve(service,scoped['site'],held['project_id']),held)
             op,created=SelectedRevisions(service).execute(parts[1],value['digest'],value['idempotency_key'],value['confirm'])
             return (202 if op['state'] in ('queued','running','prepared') else 200), {'ok':True,'operation':op,'created':created}
         if len(parts)==3 and parts[0]=='operations' and ID.fullmatch(parts[1]):

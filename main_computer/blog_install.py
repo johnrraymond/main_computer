@@ -11,6 +11,7 @@ from main_computer.sqlite_publish import (
     sqlite_database_connections,
     sqlite_publish_resources,
 )
+from main_computer.website_project_manifest import _project_serialized
 from main_computer.website_project_manifest import (
     WebsiteProject,
     WebsiteProjectError,
@@ -90,6 +91,7 @@ class BlogInstallError(WebsiteProjectError):
     """Raised when a Blog layer cannot be installed safely."""
 
 
+@_project_serialized
 def blog_runtime_plan(repo_root: Path, site_id: object) -> dict[str, Any]:
     """Return a read-only Blog runtime preparation plan.
 
@@ -103,6 +105,7 @@ def blog_runtime_plan(repo_root: Path, site_id: object) -> dict[str, Any]:
     return _blog_runtime_plan(project)
 
 
+@_project_serialized
 def blog_install_assumptions(repo_root: Path, site_id: object) -> dict[str, Any]:
     """Return the durable Blog install contract consumed by the Website Builder UI."""
 
@@ -238,6 +241,7 @@ def blog_install_assumptions(repo_root: Path, site_id: object) -> dict[str, Any]
         ],
     }
 
+@_project_serialized
 def install_blog_layer(repo_root: Path, site_id: object, layer_id: object, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Install one durable Blog layer.
 
@@ -255,6 +259,7 @@ def install_blog_layer(repo_root: Path, site_id: object, layer_id: object, paylo
     return _install_blog_feature_layer(repo_root, site_id, body)
 
 
+@_project_serialized
 def persist_blog_intent(repo_root: Path, site_id: object, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Persist the user's Blog runtime choice without installing or deploying it.
 
@@ -1185,6 +1190,7 @@ def _hydrate_blog_runtime_contract(repo_root: Path, site_id: object, *, install_
     }
 
 
+@_project_serialized
 def mark_blog_runtime_from_deploy(repo_root: Path, site_id: object, verification: dict[str, Any] | None = None) -> dict[str, Any]:
     """Mark the Blog layer ready only after the deployed site runtime reports its Blog bridge works."""
 

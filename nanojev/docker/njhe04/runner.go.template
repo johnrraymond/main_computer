@@ -1,0 +1,218 @@
+package PACKAGE_NAME
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+)
+
+type sample struct {
+	Shape       []int     `json:"shape"`
+	Input       []float64 `json:"input"`
+	Expected    []float64 `json:"expected"`
+	OutputShape []int     `json:"output_shape"`
+}
+
+// HEIR may flatten tensors or use nested Go slices/arrays. Never truncate inputs.
+func tensor(t reflect.Type, shape []int, data []float64, cursor *int) reflect.Value {
+	if t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64 {
+		if *cursor >= len(data) {
+			panic("generated input shape exceeds input")
+		}
+		v := reflect.New(t).Elem()
+		v.SetFloat(data[*cursor])
+		*cursor++
+		return v
+	}
+	if t.Kind() != reflect.Slice && t.Kind() != reflect.Array {
+		panic("unsupported generated plaintext type: " + t.String())
+	}
+	n := 1
+	for _, d := range shape {
+		n *= d
+	}
+	child := t.Elem()
+	rest := []int{}
+	if child.Kind() == reflect.Slice || child.Kind() == reflect.Array {
+		if len(shape) < 2 {
+			panic("unexpected nested tensor type")
+		}
+		n = shape[0]
+		rest = shape[1:]
+	}
+	var v reflect.Value
+	if t.Kind() == reflect.Array {
+		if t.Len() != n {
+			panic("array shape mismatch")
+		}
+		v = reflect.New(t).Elem()
+	} else {
+		v = reflect.MakeSlice(t, n, n)
+	}
+	for i := 0; i < n; i++ {
+		v.Index(i).Set(tensor(child, rest, data, cursor))
+	}
+	return v
+}
+func flatten(v reflect.Value, out *[]float64) {
+	switch v.Kind() {
+	case reflect.Array, reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			flatten(v.Index(i), out)
+		}
+	case reflect.Float32, reflect.Float64:
+		*out = append(*out, v.Float())
+	default:
+		panic("unsupported generated output type " + v.Type().String())
+	}
+}
+func elapsed(start time.Time) float64 { return time.Since(start).Seconds() }
+
+// Generated CKKS functions may require an extra bootstrap evaluator. Bind
+// context parameters by exact Go type, not by configure-result position.
+// Validate the full ABI before expensive key generation. Ambiguous or unknown
+// context types fail closed; no fallback or plaintext evaluation is performed.
+func contextIndices(cfg, fn reflect.Type) ([]int, error) {
+	if cfg.NumIn() != 0 || fn.NumIn() < 1 || fn.IsVariadic() {
+		return nil, fmt.Errorf("unsupported configure/function signature: %v / %v", cfg, fn)
+	}
+	indices := make([]int, fn.NumIn()-1)
+	for i := range indices {
+		want := fn.In(i)
+		index := -1
+		for j := 0; j < cfg.NumOut(); j++ {
+			if cfg.Out(j) == want {
+				if index != -1 {
+					return nil, fmt.Errorf("ambiguous context argument %d: %v", i, want)
+				}
+				index = j
+			}
+		}
+		if index == -1 {
+			return nil, fmt.Errorf("missing context argument %d: %v", i, want)
+		}
+		indices[i] = index
+	}
+	return indices, nil
+}
+func callArgs(cfg []reflect.Value, indices []int, payload reflect.Value) []reflect.Value {
+	args := make([]reflect.Value, 0, len(indices)+1)
+	for _, i := range indices {
+		args = append(args, cfg[i])
+	}
+	return append(args, payload)
+}
+
+func TestEncrypted(t *testing.T) {
+	raw, err := os.ReadFile("cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []sample
+	if err = json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 2 {
+		t.Fatal("two independent cases required")
+	}
+	configure := reflect.ValueOf(ENTRY__configure)
+	encrypt := reflect.ValueOf(ENTRY__encrypt__arg0)
+	evaluate := reflect.ValueOf(ENTRY)
+	decrypt := reflect.ValueOf(ENTRY__decrypt__result0)
+	fmt.Printf("NJHE04 ABI configure=%v encrypt=%v evaluate=%v decrypt=%v\n", configure.Type(), encrypt.Type(), evaluate.Type(), decrypt.Type())
+	encIndices, err := contextIndices(configure.Type(), encrypt.Type())
+	if err != nil {
+		t.Fatal(err)
+	}
+	evalIndices, err := contextIndices(configure.Type(), evaluate.Type())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decIndices, err := contextIndices(configure.Type(), decrypt.Type())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if encrypt.Type().NumOut() != 1 || evaluate.Type().NumOut() != 1 || decrypt.Type().NumOut() != 1 ||
+		encrypt.Type().Out(0) != evaluate.Type().In(evaluate.Type().NumIn()-1) ||
+		evaluate.Type().Out(0) != decrypt.Type().In(decrypt.Type().NumIn()-1) {
+		t.Fatal("unsupported ciphertext input/output ABI")
+	}
+	// The reference harness is same-process; do not pass the client's
+	// encryption/decryption objects as evaluation arguments.
+	for _, idx := range evalIndices {
+		name := configure.Type().Out(idx)
+		for name.Kind() == reflect.Pointer {
+			name = name.Elem()
+		}
+		switch name.Name() {
+		case "Encryptor", "Decryptor", "PrivateKey", "SecretKey", "KeyGenerator":
+			t.Fatalf("unexpected private/client evaluation context: %v", name)
+		}
+	}
+	start := time.Now()
+	cfg := configure.Call(nil)
+	setup := elapsed(start)
+	fmt.Printf("NJHE04 SETUP seconds=%.6f context_objects=%d\n", setup, len(cfg))
+	for i, c := range cases {
+		cursor := 0
+		x := tensor(encrypt.Type().In(encrypt.Type().NumIn()-1), c.Shape, c.Input, &cursor)
+		if cursor != len(c.Input) {
+			t.Fatal("input not fully consumed")
+		}
+		start = time.Now()
+		ct := encrypt.Call(callArgs(cfg, encIndices, x))
+		encTime := elapsed(start)
+		if len(ct) != 1 {
+			t.Fatal("unexpected encrypted input ABI")
+		}
+		start = time.Now()
+		result := evaluate.Call(callArgs(cfg, evalIndices, ct[0]))
+		evalTime := elapsed(start)
+		if len(result) != 1 {
+			t.Fatal("unexpected evaluator result ABI")
+		}
+		start = time.Now()
+		plain := decrypt.Call(callArgs(cfg, decIndices, result[0]))
+		decTime := elapsed(start)
+		if len(plain) != 1 {
+			t.Fatal("unexpected decrypted result ABI")
+		}
+		var actual []float64
+		flatten(plain[0], &actual)
+		if len(actual) != len(c.Expected) {
+			t.Fatalf("output length %d != %d", len(actual), len(c.Expected))
+		}
+		width := c.OutputShape[len(c.OutputShape)-1]
+		if width <= 0 || len(actual)%width != 0 {
+			t.Fatal("output shape mismatch")
+		}
+		worst, mincos, maxabs := 0.0, 1.0, 0.0
+		for a := 0; a < len(actual); a += width {
+			e, n, p, d := 0.0, 0.0, 0.0, 0.0
+			for j := a; j < a+width; j++ {
+				x, y := actual[j], c.Expected[j]
+				if math.IsNaN(x) || math.IsInf(x, 0) {
+					t.Fatal("nonfinite result")
+				}
+				e += (x - y) * (x - y)
+				n += y * y
+				p += x * x
+				d += x * y
+				maxabs = math.Max(maxabs, math.Abs(x-y))
+			}
+			if n == 0 || p == 0 {
+				t.Fatal("zero output norm")
+			}
+			worst = math.Max(worst, math.Sqrt(e/n))
+			mincos = math.Min(mincos, d/math.Sqrt(n*p))
+		}
+		fmt.Printf("NJHE04 ENCRYPTED CASE %d setup_seconds=%.6f encryption_seconds=%.6f evaluation_seconds=%.6f decryption_seconds=%.6f relative_l2=%.9g cosine=%.9g max_abs=%.9g\n", i, setup, encTime, evalTime, decTime, worst, mincos, maxabs)
+		if worst > 0.05 || mincos < 0.995 {
+			t.Fatal("numerical acceptance failed")
+		}
+	}
+}

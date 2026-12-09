@@ -441,9 +441,10 @@
   // without first creating an intermediate bare application history entry.
   function requestWorkspaceOpen(child,id,href,isCurrent){
     try{
-      if(!((active==='file-explorer'&&id==='code-editor')||(active==='code-editor'&&id==='revision-control'))||!routeFaithful||child!==frame.contentWindow||child.document!==frame.contentDocument||typeof isCurrent!=='function'||!isCurrent())return false;
+      if(!((active==='file-explorer'&&id==='code-editor')||(active==='code-editor'&&id==='revision-control')||(active==='web-studio'&&id==='revision-control'))||!routeFaithful||child!==frame.contentWindow||child.document!==frame.contentDocument||typeof isCurrent!=='function'||!isCurrent())return false;
       href=root.McelResourceNavigation.workspaceAddress(id,href);
-      if(!new URL(href,'https://mcel.invalid').searchParams.has(id==='code-editor'?'repo':'project'))return false;
+      const fields=new URL(href,'https://mcel.invalid').searchParams;
+      if(!fields.has(id==='code-editor'?'repo':'project')||(active==='web-studio'&&!fields.has('site')))return false;
       return select(id,true,null,false,href);
     }catch(_){return false;}
   }

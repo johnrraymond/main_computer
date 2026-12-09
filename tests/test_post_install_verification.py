@@ -227,3 +227,37 @@ def test_interactive_setup_and_launcher_have_no_overall_wait_deadline():
     assert 'WaitForExit(' not in invoke
     assert 'VERIFY_INSTALL_SETUP_TIMEOUT' not in helper
     assert 'VERIFY_INSTALL_STARTUP_TIMEOUT' not in helper
+
+
+@pytest.mark.parametrize('responses,passes,waits', [
+    ([503, 200, 'ready'], True, 2),
+    ([200, 200, 200], False, 2),
+    ([401], False, 0),
+    ([403], False, 0),
+    ([500], False, 0),
+    ([302], False, 0),
+])
+def test_worker_readiness_requires_canonical_shell_without_retrying_auth_denial(responses, passes, waits):
+    values = iter(responses)
+    elapsed = [0]
+    slept = []
+    def send(host, path, *, cookie):
+        assert path == '/applications/worker' and cookie == 'fixture'
+        value = next(values)
+        if value == 'ready':
+            return 200, None, b'<body data-mcel-shell-canonical-promoted="true"><iframe id="mcel-shell-frame"></iframe>'
+        return value, None, b'not ready'
+    def sleep(seconds):
+        slept.append(seconds)
+        elapsed[0] += seconds
+    def invoke():
+        V.wait_worker_shell('debug.main-computer.localhost', 'fixture', send=send, readiness_seconds=10,
+                            clock=lambda: elapsed[0], sleep=sleep)
+    if passes:
+        invoke()
+    else:
+        with pytest.raises(ValueError, match=('WORKER_SHELL_ACCESS_DENIED' if responses[0] in (401,403) else
+                                             'WORKER_SHELL_UNEXPECTED_STATUS' if responses[0] in (500,302) else
+                                             'WORKER_CANONICAL_SHELL_UNAVAILABLE')):
+            invoke()
+    assert len(slept) == waits

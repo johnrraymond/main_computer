@@ -5,7 +5,7 @@ The ref and index cannot be one Git transaction; journal the gap before CAS.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -427,6 +427,17 @@ class SelectedRevisions:
                 else:
                     fcntl.flock(f.fileno(),fcntl.LOCK_UN)
 
+    def website_authority(self, root):
+        # A containing repository or nested website repository can change the
+        # same live source. Unrelated repositories retain independent execution.
+        main = self.s.main_root
+        if main is not None:
+            sites = main / 'runtime' / 'websites'
+            if sites.is_dir() and (root == sites or root in sites.parents or sites in root.parents):
+                from main_computer.website_mutation_authority import authority
+                return authority(main)
+        return nullcontext()
+
     def worker(self, op):
         try:
             with self.operation_lock(op):
@@ -440,20 +451,21 @@ class SelectedRevisions:
                         from .cutover import INSTALL_INTENTS
                         if root in (self.s.main_root,self.s.checkout_root) and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
                         self.change(db,op,'running')
-                    from .advanced import Advanced, REF_INTENTS, COMPOSE_INTENTS
-                    from .remote_ops import RemoteOperations, INTENTS as REMOTE_INTENTS
-                    if plan['kind'] in REMOTE_INTENTS:
-                        RemoteOperations(self).execute(op,plan,root)
-                    elif plan['kind']=='switch_branch':
-                        from .checkout import Checkout
-                        Checkout(self).execute(op,plan,root)
-                    elif plan['kind'] in REF_INTENTS:
-                        Advanced(self).execute_ref(op,plan,root)
-                    elif plan['kind'] in ('preserve_selected_work','reverse_revision',*COMPOSE_INTENTS):
-                        self.commit(op,plan,root)
-                    else:
-                        from .historical_ops import HistoricalOperations
-                        HistoricalOperations(self).execute(op,plan,root)
+                    with self.website_authority(root):
+                        from .advanced import Advanced, REF_INTENTS, COMPOSE_INTENTS
+                        from .remote_ops import RemoteOperations, INTENTS as REMOTE_INTENTS
+                        if plan['kind'] in REMOTE_INTENTS:
+                            RemoteOperations(self).execute(op,plan,root)
+                        elif plan['kind']=='switch_branch':
+                            from .checkout import Checkout
+                            Checkout(self).execute(op,plan,root)
+                        elif plan['kind'] in REF_INTENTS:
+                            Advanced(self).execute_ref(op,plan,root)
+                        elif plan['kind'] in ('preserve_selected_work','reverse_revision',*COMPOSE_INTENTS):
+                            self.commit(op,plan,root)
+                        else:
+                            from .historical_ops import HistoricalOperations
+                            HistoricalOperations(self).execute(op,plan,root)
                 except Exception as exc:
                     with self.db(write=True) as db:
                         value = self.get_op(db,op)
@@ -617,6 +629,15 @@ class SelectedRevisions:
             fail('CANCEL_TOO_LATE','Operation is beyond the cancellable boundary.',409)
 
     def reconcile(self, op, confirm):
+        if confirm is not True:
+            fail('APPROVAL_REQUIRED','Explicit recovery approval required.')
+        with self.db() as db:
+            plan = self.get_plan(db, self.get_op(db, op)['plan_id'])
+            _, root = self.s.record(db, plan['project_id'])
+        with self.website_authority(root):
+            return self._reconcile_with_authority(op, confirm)
+
+    def _reconcile_with_authority(self, op, confirm):
         if confirm is not True:
             fail('APPROVAL_REQUIRED','Explicit recovery approval required.')
         with self.db() as db:

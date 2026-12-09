@@ -1,10 +1,10 @@
 /* Bounded exact integer bit operations and Python Random v2 seeding.
- * Service object admission remains 128 decimal digits; no native narrowing.
+ * Service object admission remains 256 decimal digits; no native narrowing.
  * Random state belongs to an ordinary arena object and is collected with it.
  * SystemRandom uses the same OS entropy source as the scalar nonce adapter. */
 #ifndef PY3_SERVICE_INTEGER_BITS_RANDOM_H
 #define PY3_SERVICE_INTEGER_BITS_RANDOM_H
-#define SO_BIT_WORDS 16u
+#define SO_BIT_WORDS 28u /* 896 signed bits: exceeds 256 decimal digits plus sign. */
 #define SO_BIT_WIDTH (SO_BIT_WORDS*32u)
 static inline void so_bits_negate(uint32_t *a){uint64_t carry=1;for(size_t i=0;i<SO_BIT_WORDS;i++){uint64_t t=(uint64_t)(~a[i])+carry;a[i]=(uint32_t)t;carry=t>>32;}}
 static inline int so_bits_load(SOValue *x,uint32_t *a,int absolute){
@@ -17,9 +17,9 @@ static inline int so_bits_load(SOValue *x,uint32_t *a,int absolute){
 }
 static inline SORef so_bits_result(uint32_t *a){
     unsigned neg=a[SO_BIT_WORDS-1]>>31;if(neg)so_bits_negate(a);
-    char rev[160],out[162];size_t n=0;int more;
+    char rev[SO_MAX_INT_DIGITS+1],out[SO_MAX_INT_DIGITS+2];size_t n=0;int more;
     do{uint64_t rem=0;more=0;for(size_t j=SO_BIT_WORDS;j--;){uint64_t t=(rem<<32)|a[j];a[j]=(uint32_t)(t/10);rem=t%10;more|=a[j]!=0;}rev[n++]=(char)('0'+rem);}while(more&&n<sizeof rev);
-    if(more||n>128)return so_err("OverflowError","integer exceeds 128-digit native domain");
+    if(more||n>SO_MAX_INT_DIGITS)return so_err("OverflowError","integer exceeds 256-digit native domain");
     size_t k=0;if(neg)out[k++]='-';while(n)out[k++]=rev[--n];out[k]=0;return so_exact_int(out);
 }
 static inline unsigned so_bits_get(const uint32_t *a,unsigned i){return (a[i/32]>>(i%32))&1u;}

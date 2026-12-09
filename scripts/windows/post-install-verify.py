@@ -16,6 +16,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import time
 from http.cookies import SimpleCookie
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -34,6 +35,7 @@ REQUIRED = frozenset({
     'main_computer/auth_hostnames.py', 'main_computer/slh/storage.py',
     'tools/mcel_functional_auth.py', 'scripts/main-computer-start-stop.ps1',
     'scripts/windows/post-install-verify.py', 'scripts/windows/verify-main-computer-installation.ps1',
+    'main_computer/bootstrap/installed_verification.py', 'main_computer/bootstrap/data_recovery.py',
     'main_computer/gateway_domains.py',
     'main_computer/auth_bootstrap_service.py',
     'main_computer/auth_bootstrap_service_deployment.py',
@@ -208,7 +210,24 @@ def json_response(response):
     return value
 
 
-def auth_checks(host, proof, check, *, send, sign=None):
+def wait_worker_shell(host, cookie, *, send, readiness_seconds=120, clock=time.monotonic, sleep=time.sleep):
+    # Read-only readiness probe. Never retry authentication or weaken the
+    # canonical marker check. Refuse access-denied and unexpected statuses.
+    start = clock()
+    while True:
+        r = send(host, '/applications/worker', cookie=cookie)
+        if (r[0] == 200 and b'data-mcel-shell-canonical-promoted="true"' in r[2] and
+                b'id="mcel-shell-frame"' in r[2]):
+            return
+        require(r[0] not in (401, 403), 'WORKER_SHELL_ACCESS_DENIED')
+        require(r[0] in (200, 502, 503, 504), 'WORKER_SHELL_UNEXPECTED_STATUS')
+        elapsed = clock() - start
+        require(elapsed < readiness_seconds, 'WORKER_CANONICAL_SHELL_UNAVAILABLE')
+        print(f'MC POST INSTALL WAIT worker-shell elapsed={elapsed:.1f}s status={r[0]}', flush=True)
+        sleep(min(5, readiness_seconds - elapsed))
+
+
+def auth_checks(host, proof, check, *, send, sign=None, readiness_seconds=0):
     """All traffic fixed to loopback. Never return or persist credentials."""
     if sign is None:
         from tools.mcel_functional_auth import proof_signature as sign
@@ -236,9 +255,7 @@ def auth_checks(host, proof, check, *, send, sign=None):
         require(json_response(send(host, AUTH + 'session', cookie=cookie)).get('authenticated') is True,
                 'SESSION_NOT_AUTHENTICATED')
         check('authenticated-session', True)
-        r = send(host, '/applications/worker', cookie=cookie)
-        require(r[0] == 200 and b'data-mcel-shell-canonical-promoted="true"' in r[2] and
-                b'id="mcel-shell-frame"' in r[2], 'WORKER_CANONICAL_SHELL_UNAVAILABLE')
+        wait_worker_shell(host, cookie, send=send, readiness_seconds=readiness_seconds)
         check('canonical-worker-shell', True)
         r = json_response(send(host, IDENTITIES, cookie=cookie))
         require(r.get('schema') == 'mcel.slh.identities.v4b' and r.get('state') == 'AVAILABLE' and
@@ -334,7 +351,7 @@ def run(root, expected=None):
         stage = 'https-authenticated-operation'
         context = domain_tls_context(state)
         auth_checks(f"{launch['mode']}.main-computer.localhost", proof, check,
-                    send=partial(request, context=context))
+                    send=partial(request, context=context), readiness_seconds=120)
         check(stage, True)
         stage = 'direct-backend-denial'
         conn = http.client.HTTPConnection('127.0.0.1', MODES[launch['mode']], timeout=10)

@@ -1,7 +1,7 @@
 # Main Computer 0.1.0 — Release Acceptance Gate
 
 **Status:** Proposed release policy; release candidate not yet certified  
-**Revision:** 6 · November 25, 2026 — R01 accepted; R02 read-only network and isolated recovery subgates passed  
+**Revision:** 7 · December 8, 2026 — functional acceptance complete in recorded scope; candidate certification open  
 **Owner:** Release authority / operator  
 **Recommended repository path:** `pretty_docs/release-acceptance-0.1.0.md`
 
@@ -152,7 +152,7 @@ Discover the configured network from the canonical network registry (Mainnet def
 
 Retain the complete former browser-specific P0-10 campaign, plus the original live requester-policy configuration, refusal and restoration witness: fresh disposable MetaMask onboarding, canonical Worker wallet connection, correct Testnet chain, fresh Hub-verified MSK issuance/revocation and wrong/stale authorization refusal; acknowledged offer, live connection, bounded actual supported model execution and verified delivery; withdrawal, settings/destination restoration and disposable cleanup. Use only the existing real-browser FA05 campaign and its fresh current-source receipt; R03A or isolated proofs cannot pass this gate. No waiver, synthetic provider substitution, or production functionality change.
 
-Run only after P0-01 through P0-14 are all functionally accepted, with explicit operator authorization:
+Historical execution entry point: run only after P0-01 through P0-14 are all functionally accepted, with explicit operator authorization, and only if the existing evidence cannot satisfy the applicable proof policy. The December 8 audit admits all four P0-15 criteria for functional acceptance; it does not waive the candidate-specific browser freshness policy:
 
 ```powershell
 python -m tools.fa10_acceptance --action metamask-final --authorize-metamask-final
@@ -234,29 +234,21 @@ python -m tools.release_acceptance --version 0.1.0
 
 Reuse the validated R03A paid receipt; core refresh does not run the MetaMask campaign. Run `python -m tools.worker_consolidated_acceptance --native-core` to reconcile the native public requester boundary with the existing paid receipt. Once the fourteen core gates pass, run the separately authorized P0-15 command above. The existing work-cycle cap is two Testnet credits; verify the plan before authorizing it. If a timeout occurs after submission, reconcile the request, override and ledger before retrying. A Mainnet canary requires separate approval.
 
-## 6. Baseline evidence and outstanding work
+## 6. Current acceptance disposition (December 8, 2026)
 
-The following is the historical acceptance baseline from the supplied conversation and repository materials, not a release-candidate run. `PASS` here describes the reported test scope only. Source and deployed versions still need to be bound to the 0.1.0 release candidate.
+The latest supplied RC05A2 audit (`runtime/reports/rc05a/113a8f7d33244b2fab20d837524bec3f/report.json`) reports `PASS_FUNCTIONAL_ACCEPTANCE`: 15/15 P0 gates and 40/40 criteria, no functional gaps, missing or invalid proofs, unverified historical scopes, or changed/unclassified dependency paths. Of 42 proof records, 36 require candidate provenance and six have scoped source equivalence but still require candidate binding. This is functional acceptance, not a candidate GO. The earlier R01–R05 open queues are superseded for functional disposition; retain their original evidence and scope in the evidence register. Do not replay paid work, settlement or other financial operations merely to refresh evidence.
 
-| Gate | Evidence already available | Remaining for release candidate |
+| Area | Latest disposition | Remaining work |
 | --- | --- | --- |
-| P0-01 Chain | Both public read-only smokes PASS; runtime hashes match across networks; manifests and standalone pre-cleanup verification PASS | Candidate binding, finalized-block progress, validator topology/quorum and remaining provenance evidence |
-| P0-02 Hub routing | Hub Control inspection and redeployment/runtime verification PASS; all three identities correct; both public smokes PASS | Active consumer audit, actual deployed cross-Hub routing/ownership and candidate binding |
-| P0-03 Credits | Testnet work-cycle previously passed; synthetic public debit/earning/claim/settlement passed; resident Mainnet balance/preflight PASS | Actual Testnet bridge/settlement evidence; authorized Mainnet financial canary if enabled |
-| P0-04 Recovery | 35/35 regressions; real isolated FDB process-death campaign PASS | Candidate binding and review of other required concurrency/restart scenarios |
-| P0-05 Security | Nine secure smoke checks PASS; canonical live Worker identity test PASS | Release-candidate repeat and session persistence/restart proof |
-| P0-06 SLH authority | Live protected reads PASS with automatic administrator discovery; disposable approval/revocation PASS | Lifecycle and administrator-negative coverage on candidate |
-| P0-07 SEH transport | Deployed healthz/readyz/lab-capabilities HTTP 200; isolated authenticated channel/reconnect and primary continuity PASS | Bind evidence to candidate; lifecycle rehearsal evidence |
-| P0-08 Enrollment | Live canonical local SLH approval: 16 recorded assertions true; direct/relayed disposable enrollment tests PASS | Correlate release candidate; exercise shipped remote UI registration operation if not yet verified |
-| P0-09 Dual employment | All 26 assertions PASS on actual deployed WSS isolated channel; mock requester accepted by operator | Corrected deployed rerun PASS 26/26; bind evidence to candidate; rerun if affected |
-| P0-10 Native Worker | R03A managed real model execution and accounting | Current native guards and revalidation of the R03A receipt |
-| P0-15 MetaMask | Earlier browser passes are historical only | Final fresh real browser FA05 campaign, after core acceptance |
-| P0-11 Requester | R03A actual native Testnet purchase; isolated policy tests | Native public requester guard receipt plus original validated R03A; live browser policy deferred to P0-15 |
-| P0-12 ORG economy | Synthetic earnings available; one Pinky obligation; replay PASS; resident Mainnet wallet ready but unfunded | Verify production price/policy, actual earnings/spending, applicable Reserve settlement, bridge and transfer receipts |
-| P0-13 ORG startup readiness | Seven live resident Mainnet preflight checks PASS; isolated signer and maintenance tests passed; live restart and Windows ACL PASS | Testnet readiness; candidate binding |
-| P0-14 ORG MSK/passthrough | 16/16 isolated functional assertions PASS on operator machine; ORG_SERVICE authorization origin verified | Actual resident Worker account correlation and network-specific earnings/spending; remote requester relay if shipped |
+| P0-01 through P0-15 | Functional PASS, 40/40 criteria | Candidate applicability, original source/deployment provenance, exact binding and applicable freshness policies |
+| RC04 installer | Scoped receipts PASS, clean install and lifecycle observed | Substantive candidate-bound receipt validators and exact artifact binding; no routine repeat |
+| Application certification | Blocked in the existing machine gate | Repair existing requirements/acceptance integration; resolve advertised scope and canonical identities; reconcile receipts and prove genuinely missing required workflows |
+| Security and resilience | Isolated real TLS and component receipts located | Check applicability and live domain evidence; close only required missing recovery and bounded integrated workload proofs |
+| Critical-defect review | Substantive validator unimplemented in supplied source | Evidence-backed defect disposition, P1 exceptions and fail-closed decision |
+| Web Studio / Revision Control | Separate active replacement campaigns | Verify their final existing receipts and incumbent retirement; do not duplicate campaigns |
+| Final release | NOT YET CERTIFIED | Candidate freeze, package verification, evidence binding, decision, explicit approval, publication and post-release verification |
 
-**Current decision: NOT YET CERTIFIED.** R01 is complete. R02 public network identity, canonical RPC, deployed runtime presence, manifest consistency and isolated owner-Hub crash recovery subgates pass. The standalone manifest rectifier and Mother pre-cleanup verifier are accepted in their tested scopes; full live harness execution is deferred to the next routine deployment. R02 remains open for active consumer review, remaining chain/topology/routing evidence and isolated Testnet ORG financial readiness. Resident Mainnet readiness, ORG passthrough and deployed SEH employment remain valid scoped passes. R03–R05 funded employment, spending and settlement and R06 candidate binding/package/approval remain open. Do not repeat passing tests unless their dependencies change. No funded execution is inferred from read-only or synthetic evidence.
+The MCEL V1 four-app architectural qualification is a separate product target, not an additional 0.1.0 release gate. The existing release application gate remains mandatory. A canonical route is currently treated as advertised by that machine gate; do not silently exclude an active route or waive proof. Reconcile the actual advertised release inventory with the P1/P2 policy in section 4; any restriction requires explicit operator disposition and proof that P0 is unaffected. Missing evidence, malformed requirements, or a registration mismatch are not by themselves evidence of an operational defect. See the [release patch plan](release-acceptance-0.1.0-patch-plan.md) for the only active release work queue.
 
 ## 7. Release evidence, packaging and final approval
 
@@ -275,7 +267,7 @@ Maintain a consolidated release report (proposed location `release_reports/0.1.0
 | P0 gates passed / applicable | Pending |
 | P1 exceptions / disabled capabilities | Pending |
 | Release package verification | Pending |
-| Mainnet paid canary authorization and outcome | Pending / restricted until authorized |
+| Mainnet paid canary authorization and outcome | Historical functional evidence admitted; candidate binding and original authorization evidence pending |
 | Operator approval and date | Pending |
 | Release decision | NOT YET CERTIFIED |
 
@@ -285,7 +277,7 @@ Once the evidence is complete and the operator approves, tag and publish the exa
 
 This document is based on the November 23 repository snapshot `main_computer_test-20261123-103953.zip`, subsequent secure-functional, Worker approval and SEH dual-employment patches through November 24, and the operator's posted live acceptance results. Revision 2 additionally uses `main_computer_test-20261123-235635(6).zip`, the MSK/passthrough implementation, resident LMS auth fix, financial-startup and automatic-wallet provisioning patches dated November 24, and the latest posted resident and isolated acceptance results. The repository references include `pretty_docs/hub-chain-testnet-mainnet-architecture.md`, `pretty_docs/stable-hub-pathway-assurance.md`, `pretty_docs/stable-hub-lab-runbook.md`, `pretty_docs/worker-mcel-live-functional-acceptance-20261121.md`, `pretty_docs/seh-real-relay-deployment-and-acceptance.md`, `pretty_docs/slh-pinky-promise-economy.md`, and `tools/release_diagnosis.py`. Historical runbooks must be interpreted in light of the subsequent patches. No new live network checks were performed in drafting this document.
 
-**Next implementation:** Follow the [release patch plan](release-acceptance-0.1.0-patch-plan.md). Preserve the seven-check Mainnet preflight and 16-check ORG passthrough evidence. R01 restart comparison and corrected deployed dual-employment checks have passed. Preserve the completed R02-A/B/C and isolated recovery evidence; finish the open R02-D items in the patch plan using existing harnesses and integrate evidence into release diagnosis. No automatic spending, Hub reconfiguration, wallet replacement, or production fault injection is authorized by this document.
+**Next implementation:** Follow the [release patch plan](release-acceptance-0.1.0-patch-plan.md). Repair the existing application certification and substantive receipt validation paths; preserve completed functional and installer evidence. Historical revision notes below are not active work orders. No spending, reconfiguration, signer replacement or fault injection is authorized.
 
 
 **Revision 3 implementation evidence:** R01 is based on `main_computer_test-20261124-155306.zip` plus the previously accepted wallet-provisioning patch (the export lacks that patch and the release documents). 107 targeted tests passed on Linux; one actual-Windows ACL fixture skipped. Isolated ORG MSK/passthrough passed 16/16; local real-relay dual employment passed with the corrected final result. Actual resident restart/ACL and corrected deployed SEH rerun remain pending; full P0-13 remains open for Testnet readiness.
