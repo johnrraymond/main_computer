@@ -1109,10 +1109,7 @@ def test_hosted_pageerror_remains_a_failure_and_records_details():
 
 def test_hosted_monaco_style_difference_keeps_exact_gate_and_emits_privacy_safe_fingerprint():
     from tools import mcel_hosted_signal_cutover_acceptance as a
-    assert a._exact_snapshot_resamples('code-editor','hosted-source-open')==4
-    assert a._exact_snapshot_resamples('code-editor','live-read-response-held')==0
-    assert a._exact_snapshot_resamples('file-manager','hosted-source-open')==0
-    assert a._exact_snapshot_resamples('calculator','real-host-arithmetic')==3
+    # The native readiness barrier must not waive any exact DOM mismatch.
     left={'rows':[{'path':'0/15/4','tag':'DIV','attrs':{
         'class':'view-line', 'style':'left: 10px; width: 12px'}}]}
     right={'rows':[{'path':'0/15/4','tag':'DIV','attrs':{
@@ -1125,5 +1122,185 @@ def test_hosted_monaco_style_difference_keeps_exact_gate_and_emits_privacy_safe_
     assert diagnostic[0]['incumbent']['nodePath']=='0/15/4'
     assert diagnostic[0]['signals']['nodePath']=='0/15/4'
     assert diagnostic[0]['incumbent']['styleSha256']!=diagnostic[0]['signals']['styleSha256']
-    assert diagnostic[0]['incumbent']['styleProperties']==['left','width']
+    assert diagnostic[0]['incumbent']['styleSha256']==a._sha('left: 10px; width: 12px')
+    assert diagnostic[0]['signals']['styleSha256']==a._sha('left: 11px; width: 12px')
     assert '10px' not in str(diagnostic) and '11px' not in str(diagnostic)
+
+
+@pytest.fixture
+def monaco_render_pages():
+    from playwright.sync_api import sync_playwright
+    from tools.mcel_phase2b_browser import launch_semantic_browser
+    with sync_playwright() as pw:
+        browser,_=launch_semantic_browser(pw)
+        try:
+            pages={role:browser.new_page() for role in ('incumbent','signals')}
+            for page in pages.values():
+                page.set_content('''<div id="mcel-workbench">
+                  <div data-mcel-document-label>README.md</div>
+                  <div data-mcel-document-dirty>Opened: README.md</div>
+                  <div data-mcel-document-surface data-monaco-outcome="pass">
+                    <div class="monaco-editor"><div class="view-lines"><span>source</span></div></div>
+                  </div></div>''')
+                page.evaluate('''()=>{
+                    window.modelVersion=1;window.modelText='private fixture source';
+                    window.__CE_MONACO_MODEL__={uri:{toString:()=> 'file:///README.md'},
+                        getVersionId:()=>window.modelVersion,getLanguageId:()=> 'markdown',
+                        getValue:()=>window.modelText};
+                    window.__CE_MONACO_EDITOR__={getModel:()=>window.__CE_MONACO_MODEL__};
+                    window.MainComputerMonacoAdapter={inspect:()=>({mounted:true,path:'README.md',readOnly:false})};
+                    window.addEditorChild=()=>{
+                        const child=document.createElement('span');child.textContent='overlay';
+                        document.querySelector('.monaco-editor').append(child);
+                    };
+                }''')
+            yield pages,{role:acceptance._await_editor_monaco_ready(page,'README.md')
+                         for role,page in pages.items()}
+        finally:browser.close()
+
+
+def test_monaco_render_stability_waits_for_delayed_native_descendants(monaco_render_pages):
+    pages,ready=monaco_render_pages
+    # Same model, same rendered-line text, differing native descendant timing.
+    pages['incumbent'].evaluate('()=>{setTimeout(addEditorChild,180);setTimeout(addEditorChild,650)}')
+    pages['signals'].evaluate('()=>{addEditorChild();addEditorChild()}')
+    snapshots,evidence=acceptance._await_editor_render_stability(pages,ready,
+        quiet_ms=1000,timeout_ms=6000,poll_ms=60)
+    assert evidence['status']=='PASS_INDEPENDENT_RENDER_STABILITY'
+    assert evidence['elapsedMs']>=1450
+    assert evidence['roles']['incumbent']['observedChanges']>=1
+    assert all(v['quietMs']>=1000 for v in evidence['roles'].values())
+    assert acceptance._diff(snapshots['incumbent'],snapshots['signals'])[0]==0
+    assert 'private fixture source' not in json.dumps(evidence)
+
+
+def test_monaco_render_stability_does_not_wait_for_cross_browser_equality(monaco_render_pages):
+    pages,ready=monaco_render_pages
+    pages['signals'].evaluate('()=>addEditorChild()')
+    snapshots,evidence=acceptance._await_editor_render_stability(pages,ready,
+        quiet_ms=200,timeout_ms=3000,poll_ms=40)
+    assert evidence['status']=='PASS_INDEPENDENT_RENDER_STABILITY'
+    assert acceptance._diff(snapshots['incumbent'],snapshots['signals'])[0]>0
+    assert evidence['roles']['incumbent']['nativeRows']+1==evidence['roles']['signals']['nativeRows']
+
+
+def test_monaco_render_stability_fails_on_nonconvergence(monaco_render_pages):
+    pages,ready=monaco_render_pages
+    pages['signals'].evaluate('()=>{setInterval(addEditorChild,40)}')
+    with pytest.raises(RuntimeError,match='HOSTED_NATIVE_MONACO_RENDER_NOT_STABLE') as error:
+        acceptance._await_editor_render_stability(pages,ready,quiet_ms=200,timeout_ms=800,poll_ms=40)
+    assert 'private fixture source' not in str(error.value)
+
+
+def test_monaco_render_stability_rejects_model_drift(monaco_render_pages):
+    pages,ready=monaco_render_pages
+    pages['signals'].evaluate('()=>{window.modelText="changed source"}')
+    with pytest.raises(RuntimeError,match='HOSTED_NATIVE_MONACO_MODEL_DRIFT_DURING_RENDER'):
+        acceptance._await_editor_render_stability(pages,ready,quiet_ms=200,timeout_ms=1000,poll_ms=40)
+
+
+def _editor_core_fixture():
+    """Synthetic report for testing the evidence reader, not live certification."""
+    roles = ('incumbent', 'signals')
+    digest = 'a' * 64
+    shell = 'b' * 64
+    def preflight(value):
+        return {'status': 'PASS_EXACT', 'httpStatus': 200,
+                'expectedSha256': value, 'observedSha256': value,
+                'expectedBytes': 100, 'observedBytes': 100}
+    editor = {
+        'backendTransport': 'ACTUAL_LOOPBACK_NO_MOCKS', 'candidateBrowserOnly': True,
+        'status': 'PASS_HOSTED_READONLY_WITH_SIGNALS', 'failures': [],
+        'hostDocumentSha256': digest, 'hostPreflight': preflight(digest),
+        'parentShellPreflight': preflight(shell),
+        'nativeMonaco': dict.fromkeys(roles, True),
+        'nativeMonacoReadiness': {r: {'mounted': True, 'readOnly': False,
+                                      'path': 'README.md', 'contentBytes': 12,
+                                      'contentSha256': 'c' * 64} for r in roles},
+        'nativeMonacoRenderStability': {'status': 'PASS_INDEPENDENT_RENDER_STABILITY',
+                                        'quietRequiredMs': 1000,
+                                        'roles': {r: {'samples': 11, 'quietMs': 1001,
+                                                      'nativeRows': 200} for r in roles}},
+        'requestGuard': {r: {'blocked': [], 'deniedRequests': [],
+                             'servedHashes': [digest]} for r in roles},
+        'requiredReadApi': {'/api/applications/editor/' + n: True for n in
+                            ('repository/resolve', 'files', 'read', 'aider/status')},
+        'stages': [{'stage': name, 'status': 'PASS', 'semanticDifferences': 0,
+                    'pixelDifferences': 0, 'pixelMaxDelta': 0}
+                   for name in acceptance.EDITOR_CORE_STAGES],
+        'disposableWrite': 'PASS_DISPOSABLE_SOURCE_WRITE_ROLLBACK',
+        'liveWrites': 'PASS_DISPOSABLE_ONLY', 'pendingRollback': 'PASS_REAL_READ_PENDING_ROLLBACK',
+        'actualSkips': 161, 'unsafeFallbacks': 0, 'promotionAuthorized': False,
+        'endMode': {'mode': 'integrated-opt-in', 'integrationEnabled': True},
+    }
+    return {'schema': 'mcel.hosted-signal-cutover.v1', 'apps': {'code-editor': editor},
+            'isolatedCertifications': {'code-editor': dict.fromkeys(
+                ('verified', 'sourceSha256Matches', 'runtimeSha256Matches'), True)},
+            'nativeMonacoVerified': True, 'liveSourceWrites': 'PASS_DISPOSABLE_ONLY',
+            'liveAider': 'NOT_TESTED', 'liveMathicsAndAI': 'NOT_TESTED',
+            'editorReadHistorySideEffectAuthorized': True, 'disposableSourceWritesAuthorized': True,
+            'dependencies': {p: {'verified': True} for p in acceptance.DEPENDENCIES},
+            'productionCutoverAuthorized': False, 'productionPolicyChanged': False}
+
+
+def test_hosted_editor_core_separates_unrequested_providers():
+    result = _editor_core_fixture()
+    core = acceptance.code_editor_hosted_core(result)
+    assert core['status'] == 'PASS_HOSTED_EDITOR_CORE'
+    assert core['liveAider'] == 'NOT_TESTED'
+    assert core['liveMathicsAndAI'] == 'NOT_APPLICABLE_TO_EDITOR_CORE'
+    assert core['fullRuntimeCertified'] is False
+    assert result['productionCutoverAuthorized'] is False
+
+
+@pytest.mark.parametrize('damage,check', [
+    ('stage', 'hostedDifferential'), ('pixel', 'hostedDifferential'),
+    ('missing-stage', 'hostedDifferential'), ('guard', 'scopedReadsAndFirewall'),
+    ('missing-read', 'scopedReadsAndFirewall'), ('quiet', 'nativeRenderStability'),
+    ('model', 'nativeModel'), ('write', 'disposableWriteAndRollback'),
+    ('certificate', 'isolatedCertificate'), ('dependency', 'dependencies'),
+    ('fallback', 'scheduler'), ('promotion', 'noPromotion'),
+])
+def test_hosted_editor_core_refuses_incomplete_evidence(damage, check):
+    result = _editor_core_fixture()
+    editor = result['apps']['code-editor']
+    if damage == 'stage': editor['stages'][2]['semanticDifferences'] = 1
+    elif damage == 'pixel': editor['stages'][2]['pixelMaxDelta'] = 25
+    elif damage == 'missing-stage': editor['stages'].pop(2)
+    elif damage == 'guard': editor['requestGuard']['signals']['blocked'] = ['DENIED']
+    elif damage == 'missing-read': editor['requiredReadApi'].pop('/api/applications/editor/read')
+    elif damage == 'quiet': editor['nativeMonacoRenderStability']['roles']['signals']['quietMs'] = 999
+    elif damage == 'model': editor['nativeMonacoReadiness']['signals']['contentSha256'] = 'different'
+    elif damage == 'write': editor['disposableWrite'] = 'NOT_TESTED'
+    elif damage == 'certificate': result['isolatedCertifications']['code-editor']['verified'] = False
+    elif damage == 'dependency': result['dependencies'][acceptance.DEPENDENCIES[0]]['verified'] = False
+    elif damage == 'fallback': editor['unsafeFallbacks'] = 1
+    elif damage == 'promotion': result['productionCutoverAuthorized'] = True
+    core = acceptance.code_editor_hosted_core(result)
+    assert core['status'] == 'INCOMPLETE'
+    assert check in core['failedChecks']
+
+
+def test_hosted_editor_core_report_rejects_old_or_changed_source(monkeypatch):
+    result = _editor_core_fixture()
+    with pytest.raises(ValueError, match='HARNESS_MISMATCH'):
+        acceptance.verify_code_editor_hosted_core_report(result, ROOT)
+    result['evidenceFingerprints'] = acceptance.hosted_evidence_fingerprints(ROOT)
+    result['codeEditorHostedCore'] = acceptance.code_editor_hosted_core(result)
+    with pytest.raises(ValueError, match='SOURCE_DRIFT'):
+        acceptance.verify_code_editor_hosted_core_report(result, ROOT)
+    expected = iter(('a' * 64, 'b' * 64))
+    monkeypatch.setattr(acceptance, '_sha', lambda _: next(expected))
+    monkeypatch.setattr(acceptance, 'prior_isolated_certifications',
+                        lambda *_: {'code-editor': {'verified': True}})
+    assert acceptance.verify_code_editor_hosted_core_report(result, ROOT)['status'] == 'PASS_HOSTED_EDITOR_CORE'
+
+
+def test_current_code_editor_hosted_core_evidence():
+    # Ordinary offline test runs have no live report. The acceptance runner
+    # explicitly refuses skipped bound tests, so absence never certifies core.
+    path = ROOT / acceptance.DEFAULT
+    if not path.is_file():
+        pytest.skip('No hosted Code Editor report; run explicitly authorized hosted acceptance first.')
+    result = json.loads(path.read_text(encoding='utf-8'))
+    assert acceptance.verify_code_editor_hosted_core_report(result, ROOT)['status'] == 'PASS_HOSTED_EDITOR_CORE'

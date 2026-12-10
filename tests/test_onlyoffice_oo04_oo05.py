@@ -71,13 +71,14 @@ def test_actual_file_import_route(tmp_path,monkeypatch):
     import ast,hashlib,posixpath,re,tempfile
     from http import HTTPStatus
     from typing import Any
+    from main_computer.mcel_navigation_contract import file_resource_handler
     names={'_handle_onlyoffice_import_file','_onlyoffice_safe_path','_onlyoffice_relative_path','_onlyoffice_atomic_write','_onlyoffice_content_hash','_onlyoffice_file_payload','_onlyoffice_looks_like_xlsx','_onlyoffice_blank_xlsx','_file_explorer_root_path','_file_explorer_resolve','_file_explorer_category'}
     methods=[]
     for source in ('viewport_routes_onlyoffice.py','viewport_routes_file_explorer.py'):
         tree=ast.parse((ROOT/'main_computer'/source).read_text())
         methods.extend(m for c in tree.body if isinstance(c,ast.ClassDef) for m in c.body if isinstance(m,ast.FunctionDef) and m.name in names)
     assert {m.name for m in methods}==names
-    scope=dict(globals(),hashlib=hashlib,posixpath=posixpath,re=re,tempfile=tempfile,HTTPStatus=HTTPStatus,Any=Any)
+    scope=dict(globals(),hashlib=hashlib,posixpath=posixpath,re=re,tempfile=tempfile,HTTPStatus=HTTPStatus,Any=Any,file_resource_handler=file_resource_handler)
     exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ClassDef(name='H',bases=[],keywords=[],body=methods,decorator_list=[])],type_ignores=[])),'route-source','exec'),scope)
     H=scope['H']
     h=H();managed=tmp_path/'managed';managed.mkdir();source=tmp_path/'source';source.mkdir()

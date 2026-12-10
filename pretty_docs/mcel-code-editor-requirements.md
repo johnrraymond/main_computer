@@ -38,7 +38,7 @@ requires:
   - Independent document drafts and reviewed writes pass isolated browser scenarios.
   - Stale source, forged receipts and unapproved effects are refused.
   - Aider pending outcomes block source writes; documentation and SCM proof operations remain isolated.
-  - Live Windows effects, native Monaco and real Aider require separate evidence.
+  - Live Windows effects and native Monaco require hosted-core evidence; live Aider provider execution is separately qualified when enabled.
 ```
 
 ## Semantic app form
@@ -367,7 +367,8 @@ type: workflow-law
 aspect: workflows
 object: AiderContext
 requirement: >
-  Aider must operate through a plan/review/apply workflow. The default path is
+  When optional Aider assistance is requested, it must operate through a
+  plan/review/apply workflow. The default path is
   to gather context, produce or preview a plan, show affected files and evidence,
   then require explicit user confirmation before applying changes.
 current_state: >
@@ -773,9 +774,57 @@ requires:
   - source serialization excludes runtime-only chrome.
   - generated Monaco/runtime DOM never becomes saved source by accident.
   - file writes, patch application, command execution, and remote Git mutation are never hidden side effects.
-  - MCEL Lab can produce structured findings from Code Editor annotations.
   - Browser-level workflow covers open file, edit draft, save, Aider preview, blocked apply, and recovery state.
+  - The canonical-isolated and hosted-core acceptance contracts both pass against current source; neither alone certifies the full Code Editor semantic runtime.
+  - Core source editing remains operational independently of live Aider provider availability; optional provider execution is separately qualified before being claimed verified, with all preview, authorization, mutation and recovery safeguards mandatory.
 ```
+
+### Hosted editor core and independent provider evidence
+
+The hosted editor core is a mandatory, independently verifiable subset of the
+full-runtime contract above. It requires actual authenticated loopback reads, native Monaco,
+explicitly authorized disposable source saves with receipts, and strict scheduler
+comparison and rollback. It does not certify arbitrary workspace writes or
+authorize a production cutover. The existing isolated acceptance remains required.
+
+```mcel-acceptance
+id: code-editor.acceptance.hosted-core
+app: code-editor
+status: specified
+requires:
+  - The isolated certificate and exact hosted parent and editor document fingerprints match current source.
+  - All seven hosted scheduler stages pass the unchanged semantic and pixel comparison, with real optimization skips and zero unsafe fallbacks.
+  - Both native Monaco models load identical source and independently reach the existing render-stability barrier.
+  - Repository-scoped reads and the request firewall pass in both browsers.
+  - Explicitly authorized disposable native saves, exact file receipts and rollback while reads or writes are pending pass.
+  - Dependency routes are unchanged and no promotion or production policy change is authorized.
+```
+
+Live Aider provider execution is optional for both hosted-core and full-runtime
+Code Editor acceptance. An unrequested live Aider operation remains NOT_TESTED,
+not a success or a failure of the provider. If offered, live provider execution
+requires independent evidence before being claimed verified. Aider preview, explicit
+authorization, pending-job and write-safety requirements remain mandatory in
+isolated acceptance regardless of provider availability. A missing or failed
+provider must not authorize a fallback mutation. Mathics execution is not a
+declared Code Editor capability; its certification belongs to the application
+that exposes it. MCEL Lab owns annotation-to-finding validation for selected
+application blueprints (including Code Editor); that obligation remains specified
+and independently unverified in the Lab requirements, not a Code Editor gate.
+The full-runtime binding executes the union of the existing canonical-isolated
+and hosted-core selectors. Both component contracts remain independently bound
+and mandatory. A hosted report alone, or an isolated test alone, cannot certify
+the full runtime. Passing this contract establishes the bounded Code Editor
+operational scope; it does not certify a live AI provider, unrestricted writes,
+other applications, or authorize promotion.
+
+Run the existing hosted harness with `--app code-editor --allow-editor-read-history
+--authorize-disposable-writes` to generate the current report. The hosted core
+binding reads that report without invoking providers, changing policy or repeating
+source writes. A missing report is incomplete evidence; an older report or a
+report whose current source or harness fingerprints do not match is refused.
+Run `python -m main_computer.mcel_acceptance_runner --app code-editor --check`
+to evaluate all three mandatory contracts using the current resident report.
 
 ## Runtime-observable diagnosis contract
 

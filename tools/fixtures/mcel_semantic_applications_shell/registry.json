@@ -126,13 +126,6 @@
       "mount": "legacy"
     },
     {
-      "id": "website-builder",
-      "title": "Website Builder",
-      "description": "Site authoring and publishing",
-      "route": "/applications/website-builder",
-      "mount": "legacy"
-    },
-    {
       "id": "mcel-lab",
       "title": "MCEL Lab",
       "description": "Semantics and diagnostics",

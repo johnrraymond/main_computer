@@ -1,7 +1,8 @@
 """Hosted MCEL signal pre-cutover gate: actual loopback routes and real read APIs.
 
-This runner DOES NOT promote schedulers, change shared application code, mutate
-files, invoke Aider/model providers, or impersonate an authenticated browser.
+This runner DOES NOT promote schedulers, change shared application code,
+invoke Aider/model providers, or impersonate an authenticated browser.
+Only explicitly authorized disposable Code Editor fixture writes are permitted.
 Both Playwright tabs fetch canonical application HTML from the existing server;
 only the browser-local scheduler comparison differs from the verified host bytes.
 For a promoted Code Editor, the reference receives an in-memory opt-out. Actual same-origin backends are
@@ -10,8 +11,8 @@ used for bounded read operations, with a deny-by-default route firewall.
 Run on the *same Windows machine* as Main Computer:
   python -m tools.mcel_hosted_signal_cutover_acceptance --host-url https://dev.main-computer.localhost:8875
 
-Requires isolated certifications already completed. Does not constitute full
-live-write/Mathics/Aider acceptance; an explicit future gate is still needed.
+Requires isolated certifications already completed. Hosted editor core evidence
+is distinct from live provider acceptance and does not authorize promotion.
 """
 from __future__ import annotations
 from tools.mcel_functional_auth import ORIGIN, secure_target, new_context
@@ -24,6 +25,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -545,6 +547,12 @@ def _snapshot_difference_diagnostics(left: dict, right: dict, samples: list[dict
     return result
 
 
+def _native_editor_roots(rows: list[dict]) -> list[str]:
+    surfaces=[r['path'] for r in rows if 'data-mcel-document-surface' in r.get('attrs',{})]
+    return [r['path'] for r in rows if 'monaco-editor' in r.get('attrs',{}).get('class','').split()
+            and any(r['path'].startswith(p+'/') for p in surfaces)]
+
+
 def _editor_snapshot_boundaries(left: dict, right: dict) -> dict:
     """Diagnostic only: separate native editor descendants from the other rows.
 
@@ -554,9 +562,7 @@ def _editor_snapshot_boundaries(left: dict, right: dict) -> dict:
     outside={};counts={}
     for role,snapshot in [('incumbent',left),('signals',right)]:
         rows=snapshot.get('rows',[])
-        surfaces=[r['path'] for r in rows if 'data-mcel-document-surface' in r.get('attrs',{})]
-        roots=[r['path'] for r in rows if 'monaco-editor' in r.get('attrs',{}).get('class','').split()
-               and any(r['path'].startswith(p+'/') for p in surfaces)]
+        roots=_native_editor_roots(rows)
         outside[role]=[r for r in rows if not any(r['path'].startswith(p+'/') for p in roots)]
         counts[role]={'totalRows':len(rows),'nativeEditorRoots':len(roots),
                       'nativeEditorDescendants':len(rows)-len(outside[role]),
@@ -596,6 +602,76 @@ def _await_editor_monaco_ready(page, path: str, timeout: int=30000) -> dict:
         raise RuntimeError('HOSTED_NATIVE_MONACO_DOCUMENT_IDENTITY_NOT_VERIFIED')
     return {'mounted':True,'path':path,'readOnly':result['readOnly'],
             'contentSha256':_sha(result['text']),'contentBytes':len(result['text'].encode('utf8'))}
+
+
+def _editor_render_sample(page, expected: dict) -> tuple[dict, dict]:
+    """Read the model and the existing full snapshot in one browser turn."""
+    observation=page.evaluate('''()=>{
+        const info=window.MainComputerMonacoAdapter?.inspect?.();
+        const model=window.__CE_MONACO_MODEL__;
+        const editor=window.__CE_MONACO_EDITOR__;
+        const snapshot=('''+SNAPSHOT+''')();
+        return {mounted:info?.mounted===true,path:info?.path||'',
+            readOnly:info?.readOnly,active:!!model&&editor?.getModel?.()===model,
+            uri:model?.uri?.toString?.()||'',version:model?.getVersionId?.()??null,
+            language:model?.getLanguageId?.()||'',text:model?.getValue?.()??null,
+            snapshot};
+    }''')
+    value=observation.get('text')
+    if (not observation.get('mounted') or not observation.get('active') or
+        observation.get('path')!=expected['path'] or
+        observation.get('readOnly')!=expected['readOnly'] or
+        not observation.get('uri') or not isinstance(observation.get('version'),int) or
+        not observation.get('language') or not isinstance(value,str) or
+        _sha(value)!=expected['contentSha256'] or len(value.encode('utf8'))!=expected['contentBytes']):
+        raise RuntimeError('HOSTED_NATIVE_MONACO_MODEL_DRIFT_DURING_RENDER')
+    snapshot=observation['snapshot']
+    rows=snapshot['rows']; roots=_native_editor_roots(rows)
+    if snapshot.get('overflow') or len(roots)!=1:
+        raise RuntimeError('HOSTED_NATIVE_MONACO_RENDER_ROOT_NOT_VERIFIED')
+    native_rows=[r for r in rows if r['path']==roots[0] or r['path'].startswith(roots[0]+'/')]
+    if len(native_rows)<2:
+        raise RuntimeError('HOSTED_NATIVE_MONACO_RENDER_EMPTY')
+    # Use the exact same DOM fields as the acceptance oracle, not innerHTML
+    # alone. No ignored cursor, token, geometry or appearance attributes.
+    signature={'uri':observation['uri'],'version':observation['version'],
+               'language':observation['language'],'rows':native_rows}
+    return snapshot,signature
+
+
+def _await_editor_render_stability(pages: dict, expected: dict, *, quiet_ms: int=1000,
+                                   timeout_ms: int=15000, poll_ms: int=100) -> tuple[dict, dict]:
+    """Wait for each native editor independently, then return the measured pair.
+
+    Never use cross-browser agreement as a readiness predicate. A stable but
+    unequal pair must still fail the normal full differential. Sample both
+    pages in every round, including a page that has already become quiet.
+    """
+    if not (0<poll_ms<quiet_ms<timeout_ms):
+        raise ValueError('INVALID_HOSTED_MONACO_STABILITY_BOUNDS')
+    start=time.monotonic(); deadline=start+timeout_ms/1000
+    previous={}; since={}; counts={role:0 for role in pages}; changes=counts.copy()
+    snapshots={}; evidence={}
+    while time.monotonic()<deadline:
+        for role,page in pages.items():
+            snapshot,signature=_editor_render_sample(page,expected[role])
+            now=time.monotonic(); counts[role]+=1
+            if role not in previous or previous[role]!=signature:
+                if role in previous:changes[role]+=1
+                since[role]=now; previous[role]=signature
+            snapshots[role]=snapshot
+            evidence[role]={'samples':counts[role],'observedChanges':changes[role],
+                'quietMs':int((now-since[role])*1000),'nativeRows':len(signature['rows']),
+                'modelVersion':signature['version']}
+        if time.monotonic()>=deadline:break
+        if all(v['quietMs']>=quiet_ms and v['samples']>=3 for v in evidence.values()):
+            return snapshots,{'status':'PASS_INDEPENDENT_RENDER_STABILITY',
+                'quietRequiredMs':quiet_ms,'timeoutMs':timeout_ms,'pollMs':poll_ms,
+                'elapsedMs':int((time.monotonic()-start)*1000),'roles':evidence}
+        # Polling cadence, not a fixed wait assumed to establish readiness.
+        remaining=max(0,int((deadline-time.monotonic())*1000))
+        if remaining:next(iter(pages.values())).wait_for_timeout(min(poll_ms,remaining))
+    raise RuntimeError('HOSTED_NATIVE_MONACO_RENDER_NOT_STABLE:'+json.dumps(evidence,sort_keys=True))
 
 
 def _select_and_read(page, app):
@@ -804,8 +880,13 @@ def _single_app(browser, app, base, repo, storage_state=None,
         def record(phase):
             nonlocal skip_total,skip_counter
             for page in pages.values():_settle(page)
-            left=_snapshot(pages['incumbent'],app)
-            right=_snapshot(pages['signals'],app)
+            if app=='code-editor' and phase=='hosted-source-open':
+                snapshots,data['nativeMonacoRenderStability']=_await_editor_render_stability(
+                    pages,data['nativeMonacoReadiness'])
+                left,right=snapshots['incumbent'],snapshots['signals']
+            else:
+                left=_snapshot(pages['incumbent'],app)
+                right=_snapshot(pages['signals'],app)
             differences,samples=_diff(left,right)
             # Native app mounts have asynchronous secondary UI effects.
             # Re-observe only while a *complete* byte-for-byte semantic
@@ -982,6 +1063,112 @@ def _single_app(browser, app, base, repo, storage_state=None,
     return data
 
 
+
+# This is a projection of existing witnesses, not a second execution lane.
+EDITOR_CORE_STAGES = (
+    'canonical-host-mount', 'hosted-source-list', 'hosted-source-open',
+    'live-read-response-held', 'rollback-while-real-read-pending',
+    'real-read-completes-once-after-rollback', 'signal-reenable-full-reconciliation',
+)
+
+
+def code_editor_hosted_core(result: dict) -> dict:
+    editor = result.get('apps', {}).get('code-editor', {})
+    roles = ('incumbent', 'signals')
+    stages = editor.get('stages', [])
+    stability = editor.get('nativeMonacoRenderStability', {})
+    guard = editor.get('requestGuard', {})
+    reads = editor.get('requiredReadApi', {})
+    expected_reads = {'/api/applications/editor/' + name for name in
+                      ('repository/resolve', 'files', 'read', 'aider/status')}
+    cert = result.get('isolatedCertifications', {}).get('code-editor', {})
+    digest = editor.get('hostDocumentSha256')
+    model = editor.get('nativeMonacoReadiness', {})
+    checks = {
+        'actualHostedTransport': editor.get('backendTransport') == 'ACTUAL_LOOPBACK_NO_MOCKS',
+        'hostedDifferential': (editor.get('status') == 'PASS_HOSTED_READONLY_WITH_SIGNALS'
+                               and editor.get('failures') == []
+                               and tuple(x.get('stage') for x in stages) == EDITOR_CORE_STAGES
+                               and all(x.get('status') == 'PASS' and x.get('semanticDifferences') == 0
+                                       and 0 <= x.get('pixelDifferences', -1) <= 512
+                                       and 0 <= x.get('pixelMaxDelta', -1) <= 24 for x in stages)),
+        'isolatedCertificate': all(cert.get(k) is True for k in
+                                   ('verified', 'sourceSha256Matches', 'runtimeSha256Matches')),
+        'exactDocuments': (bool(digest) and all(
+            entry.get('status') == 'PASS_EXACT' and entry.get('httpStatus') == 200
+            and bool(entry.get('expectedSha256'))
+            and entry.get('expectedSha256') == entry.get('observedSha256')
+            and entry.get('expectedBytes', 0) > 0
+            and entry.get('expectedBytes') == entry.get('observedBytes')
+            for entry in (editor.get('hostPreflight', {}), editor.get('parentShellPreflight', {})))
+            and editor.get('hostPreflight', {}).get('observedSha256') == digest),
+        'scopedReadsAndFirewall': (expected_reads <= set(reads) and all(reads[k] is True for k in expected_reads)
+            and set(guard) == set(roles) and all(guard[r].get('blocked') == []
+            and guard[r].get('deniedRequests') == [] and guard[r].get('servedHashes') == [digest]
+            for r in roles)),
+        'nativeModel': (result.get('nativeMonacoVerified') is True
+            and editor.get('nativeMonaco') == dict.fromkeys(roles, True)
+            and set(model) == set(roles)
+            and all(model[r].get('mounted') is True and model[r].get('path') == 'README.md'
+                    and model[r].get('readOnly') is False and model[r].get('contentBytes', 0) > 0
+                    and bool(model[r].get('contentSha256')) for r in roles)
+            and model.get('incumbent', {}).get('contentSha256') == model.get('signals', {}).get('contentSha256')),
+        'nativeRenderStability': (stability.get('status') == 'PASS_INDEPENDENT_RENDER_STABILITY'
+            and stability.get('quietRequiredMs') == 1000
+            and set(stability.get('roles', {})) == set(roles)
+            and all(stability['roles'][r].get('quietMs', 0) >= 1000
+                    and stability['roles'][r].get('samples', 0) >= 3
+                    and stability['roles'][r].get('nativeRows', 0) > 0 for r in roles)),
+        'disposableWriteAndRollback': (result.get('disposableSourceWritesAuthorized') is True
+            and result.get('editorReadHistorySideEffectAuthorized') is True
+            and editor.get('disposableWrite') == 'PASS_DISPOSABLE_SOURCE_WRITE_ROLLBACK'
+            and editor.get('liveWrites') == 'PASS_DISPOSABLE_ONLY'
+            and result.get('liveSourceWrites') == 'PASS_DISPOSABLE_ONLY'
+            and editor.get('pendingRollback') == 'PASS_REAL_READ_PENDING_ROLLBACK'),
+        'scheduler': (editor.get('actualSkips', 0) > 0 and editor.get('unsafeFallbacks') == 0
+            and editor.get('endMode', {}).get('mode') == 'integrated-opt-in'
+            and editor.get('endMode', {}).get('integrationEnabled') is True),
+        'dependencies': all(result.get('dependencies', {}).get(path, {}).get('verified') is True
+                            for path in DEPENDENCIES),
+        'noPromotion': (editor.get('candidateBrowserOnly') is True
+            and editor.get('promotionAuthorized') is False
+            and result.get('productionCutoverAuthorized') is False
+            and result.get('productionPolicyChanged') is False),
+    }
+    return {'status': 'PASS_HOSTED_EDITOR_CORE' if all(checks.values()) else 'INCOMPLETE',
+            'checks': checks, 'failedChecks': [key for key, ok in checks.items() if not ok],
+            'scope': 'NATIVE_EDITOR_SCOPED_READ_DISPOSABLE_WRITE_SCHEDULER_DIFFERENTIAL',
+            'liveAider': result.get('liveAider', 'NOT_TESTED'),
+            'liveMathicsAndAI': 'NOT_APPLICABLE_TO_EDITOR_CORE',
+            'fullRuntimeCertified': False}
+
+
+def hosted_evidence_fingerprints(repo: Path) -> dict:
+    paths = ('tools/mcel_hosted_signal_cutover_acceptance.py',
+             'tools/mcel_hosted_cutover_disposable.py',
+             'tools/mcel_signal_differential_acceptance.py')
+    return {path: hashlib.sha256((repo / path).read_bytes()).hexdigest() for path in paths}
+
+
+def verify_code_editor_hosted_core_report(result: dict, repo: Path) -> dict:
+    """Read-only acceptance binding; refuses old, incomplete or source-drifted reports."""
+    if result.get('schema') != 'mcel.hosted-signal-cutover.v1':
+        raise ValueError('HOSTED_REPORT_SCHEMA_MISMATCH')
+    if result.get('evidenceFingerprints') != hosted_evidence_fingerprints(repo):
+        raise ValueError('HOSTED_EVIDENCE_HARNESS_MISMATCH')
+    core = code_editor_hosted_core(result)
+    if core['status'] != 'PASS_HOSTED_EDITOR_CORE' or result.get('codeEditorHostedCore') != core:
+        raise ValueError('HOSTED_EDITOR_CORE_INCOMPLETE:' + ','.join(core['failedChecks']))
+    editor = result['apps']['code-editor']
+    current = _sha(expected_html('code-editor', repo))
+    shell = _sha(render_applications_shell_candidate(repo, canonical_promoted=True))
+    if editor['hostDocumentSha256'] != current or editor['parentShellPreflight']['observedSha256'] != shell:
+        raise ValueError('HOSTED_EDITOR_CORE_SOURCE_DRIFT')
+    if not prior_isolated_certifications(repo, ('code-editor',))['code-editor']['verified']:
+        raise ValueError('HOSTED_EDITOR_CORE_ISOLATED_CERT_DRIFT')
+    return core
+
+
 def run(host_url: str, repo: Path=ROOT, apps=APPS, *, storage_state: Path | None=None,
         allow_editor_read_history: bool=False, authorize_disposable_writes: bool=False,
         report: Path=DEFAULT, preflight_only: bool=False) -> dict:
@@ -1088,6 +1275,9 @@ def run(host_url: str, repo: Path=ROOT, apps=APPS, *, storage_state: Path | None
         result['readOnlyGate']='PASS_HOSTED_READONLY'
         if all(v['verified'] for v in result['isolatedCertifications'].values()):
             result['status']='PASS_PRECUTOVER_READONLY_NOT_FULLY_CERTIFIED'
+    if 'code-editor' in result['apps']:
+        result['evidenceFingerprints']=hosted_evidence_fingerprints(repo)
+        result['codeEditorHostedCore']=code_editor_hosted_core(result)
     out=report if report.is_absolute() else repo/report
     out.parent.mkdir(parents=True,exist_ok=True)
     out.write_text(json.dumps(result,indent=2,sort_keys=True,ensure_ascii=False)+'\n',encoding='utf-8')
@@ -1116,10 +1306,20 @@ def main(argv=None):
         print('MCEL_HOSTED_RESULT',app,entry['status'],'skips='+str(entry.get('actualSkips',0)),
               'failures='+','.join(entry['failures']),flush=True)
     print('MCEL_HOSTED_OVERALL',result['status'],'report:',result['reportPath'],flush=True)
-    print('MCEL_HOSTED_CUTOVER BLOCKED live-source-writes/live-Aider/live-Mathics still unverified',flush=True)
+    if 'codeEditorHostedCore' in result:
+        core=result['codeEditorHostedCore']
+        print('MCEL_HOSTED_EDITOR_CORE',core['status'],
+              'failedChecks='+','.join(core['failedChecks']),flush=True)
+        print('MCEL_HOSTED_EDITOR_PROVIDER_EVIDENCE',
+              'Aider='+core['liveAider'], 'Mathics='+core['liveMathicsAndAI'],flush=True)
+        print('MCEL_HOSTED_CUTOVER NOT_AUTHORIZED full-runtime evidence and promotion remain separate',flush=True)
+    else:
+        print('MCEL_HOSTED_CUTOVER BLOCKED live-source-writes/live-Aider/live-Mathics still unverified',flush=True)
     if args.preflight_only:
         return 0 if all(x['status']=='PASS_EXACT' for x in result['hostDocumentPreflight'].values()) and all(
             x['status']=='PASS_EXACT' for x in result['parentShellPreflight'].values()) else 1
+    if args.authorize_disposable_writes and result.get('codeEditorHostedCore', {}).get('status') != 'PASS_HOSTED_EDITOR_CORE':
+        return 1
     return 0 if result['status']=='PASS_PRECUTOVER_READONLY_NOT_FULLY_CERTIFIED' else 1
 
 if __name__=='__main__':raise SystemExit(main())

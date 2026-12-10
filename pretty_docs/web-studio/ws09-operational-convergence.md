@@ -1,5 +1,7 @@
 # WS09A — Operational convergence and retirement audit
 
+**Final status update (2026-12-10):** WS10A passed the actual authenticated post-cutover acceptance (39 passed, 0 failed, 0 skipped). The native app is operationally retired. [Final closure](ws10-closure.md) supersedes earlier pending-cutover statements below; historical requirements and evidence boundaries remain recorded.
+
 Disposition: **RETIREMENT BLOCKED — targeted convergence required.** Baseline reconstructed from `main_computer_test-20261207-133319.zip` plus WS08A1, WS08A2, WS08B and WS08C, not a fresh export of the operator's entire checkout. The operator reported 34 passing WS08C regression tests and one passing actual HTTP/browser-storage test. Earlier reported live witnesses are historical evidence, not reruns against this baseline. No application, website or deployment is retired by WS09A. Gemma qualification is explicitly deferred, not represented as a pass.
 
 ## Capability conservation against WB01

@@ -39,7 +39,7 @@ def read(host, path):
 def test_compiled_canonical_shell_cannot_claim_child_effects():
     ir, registry = compile_applications_shell()
     assert not ir["capabilities"] and not ir["intents"] and not ir["effects"]
-    assert len(registry["apps"]) == 21
+    assert len(registry["apps"]) == 20
     page = render_applications_shell_candidate(canonical_promoted=True)
     assert 'data-mcel-shell-canonical-promoted="true"' in page
     assert 'id="mcel-shell-launcher-panel"' in page
@@ -61,7 +61,7 @@ def test_compiled_canonical_shell_cannot_claim_child_effects():
     ('/applications/task-manager', 'task-manager'),
     ('/applications/task-manager/connections', 'task-manager'),
     ('/applications/document', 'document'),
-    ('/applications/website-builder/hub-site', 'website-builder'),
+    ('/applications/website-builder/hub-site', 'web-studio'),
 ])
 def test_canonical_routes_use_persistent_parent(host, path, expected):
     page = read(host, path)
@@ -80,7 +80,7 @@ def test_canonical_routes_use_persistent_parent(host, path, expected):
     ('/applications/code-editor?mcel-shell-child=1', 'id="mcel-workbench-ir"'),
     ('/applications/task-manager/connections?mcel-shell-child=1', 'const initialView="connections";'),
     ('/applications/document?mcel-shell-child=1', 'id="mcel-native-child-chrome"'),
-    ('/applications/website-builder/hub-site?mcel-shell-child=1', 'id="mcel-native-child-chrome"'),
+    ('/applications/web-studio?site=hub-site&mcel-shell-child=1', 'McelWebStudioBootstrap.start()'),
 ])
 def test_native_children_remain_accepted_nonrecursive_applications(host, path, proof):
     page = read(host, path)

@@ -180,7 +180,10 @@ def dispatch(service, method, path, query, body=None):
         error('BINARY_ROUTE_NOT_FOUND','Unknown binary operation.',404)
     if method=='POST' and parts==['intents'] and isinstance(body,dict) and isinstance(body.get('project_id'),str) and ID.fullmatch(body['project_id']):
         from main_computer.revision_service.cutover import authorize_intent
-        authorize_intent(service,body['project_id'],body.get('kind'))
+        # The historical planner performs the exact website-bound admission.
+        # No other installation intent bypasses the original guard.
+        if not (body.get('kind')=='restore_historical_file' and 'site' in query_fields(query,('site',))):
+            authorize_intent(service,body['project_id'],body.get('kind'))
     from main_computer.revision_service.editor_bridge import dispatch_editor
     editor_result = dispatch_editor(service, method, parts, query, body)
     if editor_result is not None:
@@ -346,7 +349,7 @@ def dispatch(service, method, path, query, body=None):
                 plan=selected.plan(value['project_id'],value['expected_version'],value['paths'],'historical',value['message'],revision=value['revision'])
             elif kind=='restore_historical_file':
                 value=fields(body,common+('revision','path'),('historical_path',))
-                plan=historical.plan_restore(value['project_id'],value['expected_version'],value['revision'],value['path'],value.get('historical_path'))
+                plan=historical.plan_restore(value['project_id'],value['expected_version'],value['revision'],value['path'],value.get('historical_path'),website_site=scoped.get('site'))
             elif kind=='establish_checkpoint':
                 value=fields(body,common+('revision','name'))
                 plan=historical.plan_checkpoint(value['project_id'],value['expected_version'],value['revision'],value['name'])
@@ -386,13 +389,15 @@ def dispatch(service, method, path, query, body=None):
             return 201, {'ok':True,'plan':plan}
         if len(parts)==3 and parts[0]=='plans' and ID.fullmatch(parts[1]) and parts[2]=='execute':
             value=fields(body,('digest','idempotency_key','confirm'))
+            selected=SelectedRevisions(service)
+            with selected.db() as db:
+                held=selected.get_plan(db,parts[1])
+            if held.get('website_site') is not None and held['website_site']!=scoped.get('site'):
+                error('WEBSITE_SCOPE_MISMATCH','Execute the reviewed restoration in its original website scope.',403)
             if 'site' in scoped:
                 from main_computer.revision_service.website_scope import resolve, admit_intent
-                selected=SelectedRevisions(service)
-                with selected.db() as db:
-                    held=selected.get_plan(db,parts[1])
                 admit_intent(resolve(service,scoped['site'],held['project_id']),held)
-            op,created=SelectedRevisions(service).execute(parts[1],value['digest'],value['idempotency_key'],value['confirm'])
+            op,created=selected.execute(parts[1],value['digest'],value['idempotency_key'],value['confirm'])
             return (202 if op['state'] in ('queued','running','prepared') else 200), {'ok':True,'operation':op,'created':created}
         if len(parts)==3 and parts[0]=='operations' and ID.fullmatch(parts[1]):
             selected=SelectedRevisions(service)

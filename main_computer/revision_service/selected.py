@@ -179,7 +179,7 @@ class SelectedRevisions:
     def git(self, root, *args, **kw):
         return self.s.git.run(root, *args, **kw)[1]
 
-    def check_repo(self, root, *, incumbent_hooks=False):
+    def check_repo(self, root, *, incumbent_hooks=False, inventory_limit=None):
         gd=root/'.git'
         verify_direct_metadata(root)
         self.s.git.require(root)
@@ -198,7 +198,7 @@ class SelectedRevisions:
             fail('UNSUPPORTED_CONTENT_CONVERSION', 'Automatic line-ending conversion is not supported in B2.', 422)
         if any(gd.glob('sharedindex.*')):
             fail('UNSUPPORTED_INDEX', 'Split indexes are not supported.', 422)
-        flags = self.git(root, 'ls-files', '-v', '-z')
+        flags = self.git(root, 'ls-files', '-v', '-z', output_limit=inventory_limit)
         if any(x[:1] != b'H' for x in flags.split(b'\0') if x):
             fail('UNSUPPORTED_INDEX', 'Special or conflicted index entries are not supported.', 422)
         state = self.s.git.state(root)
@@ -370,9 +370,9 @@ class SelectedRevisions:
                     if row is None:
                         fail('IDEMPOTENCY_CONFLICT','Plan or idempotency key already used.',409)
                     return self.get_op(db,row['id']), False
-                from .cutover import INSTALL_INTENTS
+                from .cutover import authorize_plan
                 root=self.project(db,plan['project_id'],plan['expected_version'])
-                if root in (self.s.main_root,self.s.checkout_root) and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
+                authorize_plan(self.s,root,plan)
                 self.check_changeset(db,plan)
                 if time.time()>plan['expires_at']:
                     fail('PLAN_EXPIRED','Create a fresh revision plan.',412)
@@ -448,8 +448,8 @@ class SelectedRevisions:
                             return
                         plan = self.get_plan(db,value['plan_id'])
                         root = self.project(db,plan['project_id'],plan['expected_version'])
-                        from .cutover import INSTALL_INTENTS
-                        if root in (self.s.main_root,self.s.checkout_root) and root in self.s.production_paths and plan['kind'] not in INSTALL_INTENTS:fail('INSTALLATION_WORKTREE_PROTECTED','Running installation worktree is protected.',403)
+                        from .cutover import authorize_plan
+                        authorize_plan(self.s,root,plan)
                         self.change(db,op,'running')
                     with self.website_authority(root):
                         from .advanced import Advanced, REF_INTENTS, COMPOSE_INTENTS
@@ -640,10 +640,11 @@ class SelectedRevisions:
     def _reconcile_with_authority(self, op, confirm):
         if confirm is not True:
             fail('APPROVAL_REQUIRED','Explicit recovery approval required.')
+        from .cutover import authorize_plan
         with self.db() as db:
             plan=self.get_plan(db,self.get_op(db,op)['plan_id'])
-        from .cutover import authorize_intent
-        authorize_intent(self.s,plan['project_id'],plan['kind'])
+            _,root=self.s.record(db,plan['project_id'])
+        authorize_plan(self.s,root,plan)
         from .advanced import Advanced, REF_INTENTS
         from .remote_ops import RemoteOperations, INTENTS as REMOTE_INTENTS
         if plan['kind'] in REMOTE_INTENTS:

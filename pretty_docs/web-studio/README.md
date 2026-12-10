@@ -1,6 +1,6 @@
 # Web Studio — product specification and implementation charter
 
-Status: WS09D9 remote runtime composition and UI-to-Coolify functional acceptance CLOSED (operator 2026-12-09). [Closure and receipts](ws09d9-closure.md); [residual requirements and cutover ledger](ws09-residual-requirements.md). Authoring and earlier scoped witnesses are conserved. Native retirement remains blocked pending the binding residual gates and explicit WS10 authorization.
+Status: **Operational migration CLOSED (2026-12-10).** WS10A post-cutover hosted acceptance: 39 passed, 0 failed, 0 skipped. See [final closure and retained source inventory](ws10-closure.md) for the governing current disposition, operator evidence and bounded residual requirements. Older tranche documents record historical evidence.
 
 Web Studio is a new first-class canonical MCEL application for website authoring, management, runtime configuration and publishing. It replaces native Website Builder only after accepted capability conservation. It follows the Revision Control successor strategy: establish a new application, migrate legitimate capabilities and retire the predecessor after operational proof. The user approved the name Web Studio.
 
@@ -11,7 +11,7 @@ Web Studio is a new first-class canonical MCEL application for website authoring
 | Standalone route | `/applications/website-builder` | `/applications/web-studio` |
 | Application package | Native application files | `mcel_apps/web-studio/` |
 | Presentation | Native | Canonical MCEL |
-| Status | Remains active until retirement | Canonical successor; final convergence required |
+| Status | Operationally retired; no native fallback | Canonical successor; post-cutover hosted acceptance PASS |
 
 Read in order:
 
@@ -34,10 +34,12 @@ Read in order:
 
 16. [WS09D9E functional UI-to-Coolify acceptance](ws09d9e-ui-coolify-acceptance.md): actual browser publication, runtime transitions and managed CMS continuity; live operator gate passed; see closure.
 17. [WS09D9 closure](ws09d9-closure.md): final operator receipts, topology and certification boundaries.
-18. [Residual requirements](ws09-residual-requirements.md): current 15-requirement and 40-gate audit; migration remains gated.
+18. [Residual requirements](ws09-residual-requirements.md): historical 15-requirement and 40-gate audit; see final closure for the subsequent evidence and residual limits.
 
 The website projects remain the same resources under `runtime/websites/<site-id>`. Web Studio owns its own application state, intents, navigation, lifecycle and semantic composition. Shared website-domain backend services are retained; GrapesJS and preview are bounded engines. The websites produced by Web Studio are independent of the MCEL application running the editor. No duplication of backend authority and no import or fallback to the native Website Builder application.
 
 Documentation registration, canonical application enrollment, and operational acceptance remain distinct. Do not infer full runtime readiness from documentation or package registration.
 
-17. [WS09E Revision Control parity audit](ws09e-revision-parity-audit.md): existing authority, tested scoped operations, semantic decisions and remaining production admission.
+19. [WS09E Revision Control parity audit](ws09e-revision-parity-audit.md): existing authority, tested scoped operations, semantic decisions and remaining production admission.
+
+20. [WS10 final closure](ws10-closure.md): final acceptance, operational retirement, source-retention decision and known boundaries.

@@ -55,7 +55,7 @@ PARENTS = {
 # independent visual oracle; MCEL Icon supplies the live SVG geometry.
 DESKTOP_GROUPS = (
     ("productivity", "Productivity & Communication", ("document", "onlyoffice", "email", "calculator")),
-    ("development", "Development", ("code-editor", "terminal", "git-tools", "website-builder", "mcel-lab")),
+    ("development", "Development", ("code-editor", "terminal", "git-tools", "mcel-lab")),
     ("compute", "AI & Compute", ("chat-console", "ai-control", "worker", "conductor", "wallet")),
     ("creative", "Creative & Games", ("game-editor", "webgl", "astrometric")),
     ("system", "System & Files", ("file-explorer", "task-manager", "slh")),
@@ -168,7 +168,7 @@ def legacy_desktop_reference(repo: Path = ROOT) -> dict:
                     r'<a class="app-card[^"]*" href="([^"]+)" data-app="([^"]+)"[^>]*>\s*<strong>(.*?)</strong>\s*<span>(.*?)</span>\s*</a>',html,re.S)]
     if not launcher or len({x["id"] for x in launcher}) != len(launcher):
         raise CandidateHostError("Original application launcher oracle empty or contains duplicate IDs")
-    if len(items) != 20 or len({x["app"] for x in items}) != 20 or len(path_map) != 20:
+    if len(items) != 19 or len({x["app"] for x in items}) != 19 or len(path_map) != 19:
         raise CandidateHostError("Legacy desktop icon oracle incomplete")
     if set(path_map) != {x["app"] for x in items}:
         raise CandidateHostError("Legacy desktop source inventory and SVGs disagree")
@@ -331,7 +331,7 @@ def render_applications_shell_candidate(
     ir, registry = compile_applications_shell(repo)
     reference = legacy_desktop_reference(repo)
     # Only canonical production opts into runtime launcher additions. The
-    # original 20-icon candidate/oracle remains an independent visual proof.
+    # revised 19-icon candidate/oracle remains an independent visual proof.
     extensions = ([entry for entry in _read_registry(repo).get("runtimeApps", [])
                    if entry.get("launcher") is True] if canonical_promoted else [])
     if extensions:

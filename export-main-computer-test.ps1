@@ -221,6 +221,7 @@ function Test-NanoJevExportPathAllowed {
 
   $repoPath = Convert-ToRepoPath $RepoPath
   $inNanoJevTree = ($repoPath -eq "nanojev" -or $repoPath.StartsWith("nanojev/", [System.StringComparison]::OrdinalIgnoreCase))
+  if ($repoPath -eq "AGENTS.md") { return $true }
   if ($ComponentName -eq "nanojev") {
     # Only the NanoJev component may stage its development tree.
     return $inNanoJevTree
@@ -266,6 +267,7 @@ function Test-Py2BendOwnedPath {
 
 function Test-Py2BendExportPathAllowed {
   param([string]$RepoPath, [string]$ComponentName)
+  if ($RepoPath -eq "AGENTS.md") { return $true }
   $owned = Test-Py2BendOwnedPath $RepoPath
   if ($ComponentName -eq 'py2bend') {
     return ($owned -or $RepoPath -in @('tools', 'tests', 'tests/fixtures', 'deploy', 'tools/__init__.py', 'pyproject.toml', 'requirements.txt', 'conftest.py'))
@@ -912,6 +914,7 @@ $py2bendExportItems = @(
 )
 
 $allExportItems = @(
+  "AGENTS.md"
   @($mainExportItems)
   @($gameExportItems)
   @($nanojevExportItems)
@@ -1033,6 +1036,11 @@ function Get-FollowEventComponents {
     }
     if (-not [string]::IsNullOrWhiteSpace($component)) {
       $components.Add($component) | Out-Null
+      if ($repoPath -eq "AGENTS.md") {
+        foreach ($sharedComponent in @("main", "game", "nanojev", "py2bend")) {
+          $components.Add($sharedComponent) | Out-Null
+        }
+      }
       if ($repoPath -in @('tools/__init__.py', 'pyproject.toml', 'requirements.txt', 'conftest.py')) {
         $components.Add("py2bend") | Out-Null
       }
@@ -1336,6 +1344,16 @@ function New-ComponentExportArchive {
 
   if ($stagedSourceCount -eq 0) {
     throw "The $ComponentName export has no source inputs available under: $sourceFull"
+  }
+
+  # Include the repository-wide guide in every component without counting it
+  # as a component source input. Alternate source roots may omit the guide.
+  $agentInstructions = Join-Path $sourceFull "AGENTS.md"
+  if (Test-Path -LiteralPath $agentInstructions -PathType Leaf) {
+    Copy-ExportItem -SourcePath $agentInstructions -StageRoot $stageRoot -RelativePath "AGENTS.md" -ComponentName $ComponentName
+    if (-not (Test-Path -LiteralPath (Join-Path $stageRoot "AGENTS.md") -PathType Leaf)) {
+      throw "Archive agent instructions were omitted from export: AGENTS.md"
+    }
   }
 
   if ($ComponentName -eq "py2bend") {

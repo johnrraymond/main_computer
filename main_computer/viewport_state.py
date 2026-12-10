@@ -227,7 +227,6 @@ APPLICATION_ROUTE_NAMES = {
     "file-explorer",
     "browser",
     "game-editor",
-    "website-builder",
     "mcel-lab",
     "worker",
     "wallet",
@@ -241,36 +240,11 @@ APPLICATION_ROUTE_DEFAULT = "desktop"
 from main_computer.mcel_navigation_contract import TASK_MANAGER_VIEW_TABS
 
 APPLICATION_TASK_MANAGER_TABS = frozenset(TASK_MANAGER_VIEW_TABS)
-APPLICATION_WEBSITE_BUILDER_ROUTE = "website-builder"
-APPLICATION_WEBSITE_BUILDER_SITE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 
 
 def _application_route_parts(path: str) -> list[str]:
     route_path = urlsplit(path).path.rstrip("/") or "/"
     return [part for part in route_path.split("/") if part]
-
-
-def _website_builder_route_site_id(path: str) -> str | None:
-    parts = _application_route_parts(path)
-    if len(parts) != 3:
-        return None
-    if f"/{parts[0]}" not in APPLICATION_ROUTE_PREFIXES:
-        return None
-    candidate = APPLICATION_ROUTE_ALIASES.get(parts[1], parts[1])
-    if candidate != APPLICATION_WEBSITE_BUILDER_ROUTE:
-        return None
-    site_id = parts[2].strip()
-    if not APPLICATION_WEBSITE_BUILDER_SITE_RE.fullmatch(site_id):
-        return None
-    return site_id
-
-
-def _is_website_builder_application_route(path: str) -> bool:
-    route_path = urlsplit(path).path.rstrip("/") or "/"
-    for prefix in APPLICATION_ROUTE_PREFIXES:
-        if route_path == f"{prefix}/{APPLICATION_WEBSITE_BUILDER_ROUTE}":
-            return True
-    return _website_builder_route_site_id(path) is not None
 
 
 def _application_route_target(path: str) -> str | None:
@@ -305,8 +279,6 @@ def _application_route_target(path: str) -> str | None:
         canonical = "/applications/" + "/".join(parts[1:])
         return candidate if canonical in SLH_ROUTES else None
     if len(parts) == 3:
-        if candidate == APPLICATION_WEBSITE_BUILDER_ROUTE:
-            return candidate if _website_builder_route_site_id(path) else None
         if candidate == "game-editor":
             return None
         if candidate != "task-manager" or parts[2] not in APPLICATION_TASK_MANAGER_TABS:

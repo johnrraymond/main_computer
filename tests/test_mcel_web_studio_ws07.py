@@ -21,7 +21,15 @@ BETA='runtime/websites/beta-site/index.html'
 @pytest.fixture
 def websites(setup):
     s,a,b=setup;commit_fixture(a);commit_fixture(b);seed(a)
+    # Starter HTML is written as native text by the project creator. This
+    # fixture promises canonical historical blobs even on Windows, where
+    # core.autocrlf=false intentionally preserves whatever bytes we add.
+    for name in (ALPHA,BETA):
+        path=a/name
+        path.write_bytes(path.read_bytes().replace(b'\r\n',b'\n'))
     git(a,'add','--',ALPHA,BETA);git(a,'commit','-m','website baseline')
+    for name in (ALPHA,BETA):
+        assert b'\r' not in git(a,'show','HEAD:'+name)
     p=enroll(s,a,'Actual website repository')['id'];q=enroll(s,b,'Different repository')['id']
     return s,a,b,p,q
 

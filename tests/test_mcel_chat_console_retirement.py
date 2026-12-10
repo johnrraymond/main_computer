@@ -33,7 +33,13 @@ def test_enrollment_is_source_derived_and_not_certification():
     actual=_extract_browser_payload((WEB/'scripts/mcel-requirements-registry.js').read_text())
     expected=build_lab_payload(registry)
     assert actual['app_contracts']['chat-console']==expected['app_contracts']['chat-console']
-    assert not actual['app_contracts']['chat-console']['contract_complete']
+    contract = actual['app_contracts']['chat-console']
+    # Complete declaration families do not certify live runtime effects.
+    assert contract['contract_complete'] is True
+    assert contract['status'] == 'specified'
+    assert contract['current_runtime_status'] == 'scope-limited-semantic-runtime'
+    assert contract['target_runtime_status'] == 'full-application-semantic-runtime'
+    assert contract['block_type_counts']['mcel-acceptance'] == 1
     m=json.loads((ROOT/'mcel_apps/chat-console/mcel.app.json').read_text())
     assert m['conformance']['currentMode']=='paired-source-compiled'
     assert m['conformance']['missingBridges']

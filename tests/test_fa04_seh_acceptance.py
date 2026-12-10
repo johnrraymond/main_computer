@@ -33,12 +33,12 @@ def scope_tests():
         {'module':Path(t.split('::')[0]).stem,'name':t.split('::')[1],'outcome':'passed'} for t in f.SCOPE_TESTS]}
 
 
-def browser_report():
+def browser_report(methods=f.METHODS):
     return {'schema':'mcel.worker.identity-live.v1','status':'PASS','stage':'complete',
             'scope':'canonical-worker-remote-seh-disposable-approval','remoteTransport':'seh',
             'remoteEndpoint':'wss://fixture.example','organizationCleanup':'REMOVED','sessionCleanup':'REVOKED',
             'localTestIdentityRetained':True,'checks':dict.fromkeys(f.REMOTE_CHECKS,True),
-            'remoteSurfaceScope':{'runtimeMethods':sorted(f.METHODS),'servedIrMatchesSource':True,
+            'remoteSurfaceScope':{'runtimeMethods':sorted(methods),'servedIrMatchesSource':True,
                                   'persistentRemoteConnect':'NOT_SHIPPED_IN_CANONICAL_UI'}}
 
 
@@ -47,10 +47,10 @@ def lifecycle_report():
             'primaryBefore':primary(),'primaryAfter':primary(),'tests':lifecycle_tests()}
 
 
-def remote_report():
+def remote_report(methods=f.METHODS):
     return {'schema':f.SCHEMA,'scope':'live-canonical-worker-remote-seh','status':'PASS','stage':'complete',
             'productionDeploymentMutations':'NONE','authorized':True,'residentPeerVerified':True,
-            'primaryBefore':primary(),'primaryAfter':primary(),'scopeTests':scope_tests(),'browser':browser_report()}
+            'primaryBefore':primary(),'primaryAfter':primary(),'scopeTests':scope_tests(),'browser':browser_report(methods)}
 
 
 @pytest.mark.parametrize('change',['missing-witness','skipped','failure','lost-primary','different-primary','deployment-mutation'])
@@ -101,9 +101,51 @@ def test_remote_guard_only_accepts_owned_identity_and_exact_relay():
 def test_actual_canonical_scope_matches_source():
     from main_computer.mcel_worker_application import compile_worker_application
     ir,_=compile_worker_application()
-    assert f.remote_surface_scope(ir)['persistentRemoteConnect']=='NOT_SHIPPED_IN_CANONICAL_UI'
+    scope=f.remote_surface_scope(ir)
+    assert scope['persistentRemoteConnect']=='NOT_SHIPPED_IN_CANONICAL_UI'
+    assert scope['runtimeMethods']==sorted(f.METHODS)
+    assert len(f.HISTORICAL_METHODS)==24 and len(f.METHODS)==50
+    assert f.HISTORICAL_METHODS < f.METHODS
+    # A served IR matching newly altered authored source must still fail review.
+    from main_computer import mcel_worker_application as worker
+    from unittest.mock import patch
+    added=deepcopy(ir)
+    added['capabilities'][0]['operations'].append({'runtimeMethod':'connectRemoteWorker'})
+    with patch.object(worker,'compile_worker_application',return_value=(added,None)):
+        with pytest.raises(ProbeFailure,match='REMOTE_UI_CAPABILITY_SCOPE_CHANGED'):
+            f.remote_surface_scope(added)
     altered=deepcopy(ir);altered['capabilities'][0]['operations'][0]['runtimeMethod']='connectRemoteWorker'
     with pytest.raises(ProbeFailure):f.remote_surface_scope(altered)
+
+
+@pytest.mark.parametrize('methods',[f.HISTORICAL_METHODS,f.METHODS])
+def test_reviewed_inventory_discovered_without_candidate_certification(tmp_path,methods):
+    r=remote_report(methods)
+    assert f.valid_remote(r)
+    assert f.valid_remote(r,require_current_scope=True)==(methods==f.METHODS)
+    dest=tmp_path/f.REMOTE;dest.parent.mkdir(parents=True);dest.write_text(json.dumps(r))
+    found,rejected=release.historical(tmp_path,include_release=False)
+    assert 'fa04-remote-ui' in found and not rejected
+
+
+@pytest.mark.parametrize('methods',[f.METHODS-{'executeWalletConnect'},
+                                     f.HISTORICAL_METHODS|{'executeWalletConnect'},
+                                     f.HISTORICAL_METHODS|{'connectRemoteWorker'},
+                                     f.METHODS|{'connectRemoteWorker'}])
+def test_remote_refuses_unreviewed_inventory(methods):
+    r=remote_report(methods)
+    assert not f.valid_remote(r)
+    assert not f.valid_remote(r,require_current_scope=True)
+
+
+def test_new_live_run_refuses_historical_inventory(monkeypatch):
+    from tools import mcel_worker_approval_live as approval
+    monkeypatch.setattr(f,'primary',primary)
+    monkeypatch.setattr(f,'verify_resident_peer',lambda uri,evidence:True)
+    monkeypatch.setattr(f,'run_tests',lambda targets:scope_tests())
+    monkeypatch.setattr(approval,'run_approval',lambda **kw:browser_report(f.HISTORICAL_METHODS))
+    r=f.run('remote-ui',authorized=True)
+    assert r['status']=='INCOMPLETE' and r['reason']=='EVIDENCE_NOT_VERIFIED'
 
 
 def test_remote_requires_authorization_before_any_primary_probe(monkeypatch):

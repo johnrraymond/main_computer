@@ -30,14 +30,13 @@ def test_independent_launcher_and_presentation():
     apps = {a['id']: a for a in registry['apps'] + registry['runtimeApps']}
     assert apps['web-studio']['route'] == '/applications/web-studio'
     assert apps['web-studio']['mount'] == 'semantic' and apps['web-studio']['launcher']
-    assert apps['website-builder']['mount'] == 'legacy'
-    assert apps['website-builder']['route'] == '/applications/website-builder'
+    assert 'website-builder' not in apps
     assert resolve_presentation(registry, 'web-studio')['eligible']
     assert get_icon('application.web-studio')['label'] == 'Web Studio'
     shell = render_applications_shell_candidate(ROOT, canonical_promoted=True)
-    assert 'data-app="web-studio"' in shell and 'data-app="website-builder"' in shell
+    assert 'data-app="web-studio"' in shell and 'data-app="website-builder"' not in shell
     assert 'href="/applications/web-studio"' in shell
-    assert 'href="/applications/website-builder"' in shell
+    assert 'href="/applications/website-builder"' not in shell
 
 
 def test_dispatch_contract_from_source():

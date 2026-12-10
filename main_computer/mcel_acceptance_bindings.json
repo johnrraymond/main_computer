@@ -57,7 +57,34 @@
         "tests/test_mcel_project_edit_transaction.py",
         "tests/test_mcel_semantic_editor_scm_definition_parity.py::test_studio_source_checks_and_clean_serialization_are_readonly_and_authorized"
       ],
-      "notes": "Canonical paired-source compiler, simulated browser IO, disposable real-file writes through editor endpoints, hash-matched receipts, transaction recovery and source-only serialization preview. Native Monaco, live Windows source effects, real Aider and Code Editor annotation-to-finding evidence remain separately required."
+      "notes": "Canonical paired-source compiler, simulated browser IO, disposable real-file writes through editor endpoints, hash-matched receipts, transaction recovery and source-only serialization preview. Native Monaco and live Windows source effects require hosted-core evidence; optional live Aider execution is independently qualified."
+    },
+    {
+      "id": "code-editor.binding.acceptance.hosted-core",
+      "appId": "code-editor",
+      "acceptanceContractId": "code-editor.acceptance.hosted-core",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_hosted_signal_cutover_acceptance.py::test_current_code_editor_hosted_core_evidence"
+      ],
+      "notes": "Consumes the current exact-source hosted report for native Monaco, scoped reads, authorized disposable saves and scheduler rollback. No live provider invocation or full-runtime/promotion claim. Missing or stale evidence does not pass."
+    },
+    {
+      "id": "code-editor.binding.acceptance.full-semantic-runtime",
+      "appId": "code-editor",
+      "acceptanceContractId": "code-editor.acceptance.full-semantic-runtime",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_code_editor_4b12_unification.py",
+        "tests/test_mcel_code_editor_functional_parity_frob.py",
+        "tests/test_mcel_code_editor_4b3_semantic_workspace.py",
+        "tests/test_mcel_code_editor_authorized_write_proof.py",
+        "tests/test_mcel_code_editor_write_receipt_validation.py",
+        "tests/test_mcel_project_edit_transaction.py",
+        "tests/test_mcel_semantic_editor_scm_definition_parity.py::test_studio_source_checks_and_clean_serialization_are_readonly_and_authorized",
+        "tests/test_mcel_hosted_signal_cutover_acceptance.py::test_current_code_editor_hosted_core_evidence"
+      ],
+      "notes": "Conjunctive full-runtime gate: existing isolated functional and safety tests plus current exact-source hosted-core evidence. Optional live provider qualification and MCEL Lab findings are outside this gate. No promotion authorization."
     },
     {
       "id": "git-tools.binding.acceptance.semantic-readiness",

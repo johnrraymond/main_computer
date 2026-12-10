@@ -12,9 +12,9 @@
     <!-- @include applications/scripts/mcel-app-parity-trace-plugin.js -->
   </script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm/css/xterm.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack/dist/gridstack.min.css">
   <link rel="stylesheet" href="https://unpkg.com/grapesjs/dist/css/grapes.min.css">
   <script src="https://unpkg.com/grapesjs"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack/dist/gridstack.min.css">
   <script src="https://cdn.jsdelivr.net/npm/gridstack/dist/gridstack-all.js"></script>
   <style>
     <!-- @include applications/styles/base.css -->
@@ -31,7 +31,6 @@
     <!-- @include applications/styles/conductor.css -->
     <!-- @include applications/styles/git-tools.css -->
     <!-- @include applications/styles/layout-builder.css -->
-    <!-- @include applications/styles/website-builder.css -->
     <!-- @include applications/styles/mcel-lab.css -->
     <!-- @include applications/styles/mcel-semantic-modal-subprogram.css -->
     <!-- @game-bundle styles -->
@@ -137,10 +136,6 @@
           <strong>Game Editor</strong>
           <span>repo-backed game development toolkit</span>
         </a>
-        <a class="app-card ready" href="/applications/website-builder" data-app="website-builder">
-          <strong>Website Builder</strong>
-          <span>site manifests, editing, saving, and local Docker publishing</span>
-        </a>
         <a class="app-card ready" href="/applications/mcel-lab" data-app="mcel-lab">
           <strong>MCEL Lab</strong>
           <span>app blueprint, aspect inspection, and refactor context workbench</span>
@@ -187,7 +182,6 @@
           <!-- @include applications/apps/ai-control.html -->
           <!-- @include applications/apps/git-tools.html -->
           <!-- @include applications/apps/layout-builder.html -->
-          <!-- @include applications/apps/website-builder.html -->
           <!-- @include applications/apps/mcel-lab.html -->
           <!-- Shared ethers dependency for MCEL Lab; not a Wallet mount. -->
           <script src="https://cdn.jsdelivr.net/npm/ethers@6.16.0/dist/ethers.umd.min.js" data-mc-component-id="wallet.ethers-loader" data-mc-component-kind="dependency" data-mc-component-label="ethers.js BrowserProvider"></script>
@@ -332,7 +326,6 @@
     <!-- @include applications/scripts/conductor.js -->
     <!-- @include applications/scripts/git-tools.js -->
     <!-- @include applications/scripts/git-tools-layout-contract.js -->
-    <!-- @include applications/scripts/website-builder.js -->
     <!-- @include applications/scripts/mcel-contract.js -->
     <!-- @include applications/scripts/mcel-engine.js -->
     <!-- @include applications/scripts/mcel-law-registry.js -->
@@ -386,7 +379,6 @@
     <!-- @include applications/scripts/mcel-domain-adapter-registry.js -->
     <!-- @include applications/scripts/mcel-semantic-adapter-toolkit.js -->
     <!-- @include applications/scripts/file-explorer-semantic-adapter.js -->
-    <!-- @include applications/scripts/website-builder-semantic-adapter.js -->
     <!-- @include applications/scripts/mcel-lab-semantic-adapter.js -->
     <!-- @include applications/scripts/mcel-epistemic-status.js -->
     <!-- @include applications/scripts/mcel-observation-bundle.js -->

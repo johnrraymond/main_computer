@@ -1,5 +1,7 @@
 # Web Studio — migration and operational acceptance
 
+**Final status update (2026-12-10):** WS10A passed the actual authenticated post-cutover acceptance (39 passed, 0 failed, 0 skipped). The native app is operationally retired. [Final closure](ws10-closure.md) supersedes earlier pending-cutover statements below; historical requirements and evidence boundaries remain recorded.
+
 WS00 replaces the implementation sequence proposed in WB01; the incumbent audit and findings remain the evidence baseline. WS00 does not certify any runtime gate. Existing WB-A identifiers are retained so that no requirement disappears during the identity change.
 
 | Tranche | Deliverable | Exit condition |

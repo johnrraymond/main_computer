@@ -1,5 +1,7 @@
 # WS09E — Revision Control parity audit (2026-12-09)
 
+**Final status update (2026-12-10):** WS10A passed the actual authenticated post-cutover acceptance (39 passed, 0 failed, 0 skipped). The native app is operationally retired. [Final closure](ws10-closure.md) supersedes earlier pending-cutover statements below; historical requirements and evidence boundaries remain recorded.
+
 Disposition: **existing revision authority retained; WS-R10 partial pending semantic decisions and hosted scope acceptance.** No operational change authorized by this audit. Scope is revision parity, not the separate AI residual audit. Baseline: `main_computer_test-20261209-154943.zip` plus WS09D9 closeout documentation. Key revision source files and WS07 tests inspected in the extracted tree were byte-compared to the export. No current operator checkout or live registry/remote inspection was performed.
 
 ## Binding requirement and source witnesses
