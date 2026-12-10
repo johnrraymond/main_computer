@@ -1,0 +1,25 @@
+# WS09D9B — Canonical runtime publication
+
+WS09D9A admitted the composition declaration without executing it. WS09D9B connects that declaration to the existing canonical remote-prod publisher and its receipt/reconciliation authority. It is not a separate publisher or a new backend infrastructure service.
+
+## Execution contract
+
+- Each selected runtime owns its own private service: `runtime-fastapi`, `runtime-node`, or `runtime-worker`. `web` remains the only public Compose route. An empty composition remains static. Existing singular declarations retain their previous behavior.
+- Capture only explicitly declared entries and route source files under `backend/`. Python and worker sources must be `.py`, Express sources `.js`. FastAPI requires an importable module exposing `app`; Express listens on `0.0.0.0:8080`. The source budget is 128 KiB total, 64 files, subject also to the existing bounded Compose transport. There is no general dependency/build specification yet. FastAPI, Uvicorn and Express use pinned direct dependencies installed at startup. The Python worker uses the standard library. Runtime source is operator-trusted application code, not a hostile-code sandbox. Do not put credentials in code: deployment operators can inspect the private Compose payload.
+- Private packages are not installed in the public web root. The existing public archive and its digest remain separate. The plan binds the private source digests, configuration and startup recipe; publishing refuses changes since planning. Each runtime receives its own compressed private source package with the release receipt and source hash. No host mounts, additional credentials, public ports or persistent stores are provisioned for these runtimes.
+- The gateway matches declared HTTP methods and canonical `/api/` routes, including literal segments and simple `{parameter}` segments. Undeclared routes fall through to the existing website behavior; no new source-file-serving path is introduced. Requests and responses are bounded to 1 MiB. No WebSocket, streaming or arbitrary reverse-proxy capability is claimed. The gateway preserves request paths and queries, strips hop-by-hop headers and verifies the destination runtime's release witness before forwarding. Existing site status and Blog handlers remain authoritative.
+- Every runtime must report the admitted receipt and source digest through its private readiness listener. HTTP runtime readiness requires a live process and listening port. A worker must either complete successfully or write the current `MC_RUNTIME_RECEIPT` to `MC_RUNTIME_READY_FILE` after initialization while remaining alive. This is process/receipt readiness, not proof of arbitrary application semantics, durable jobs or exactly-once execution. A stopped or mismatched runtime cannot produce a verified publication. Application endpoints and worker calls are tested separately in the acceptance fixture.
+- The existing planner, single-use confirmation, remote ownership, Compose digest, TLS and reconciliation controls remain in use. Compose-level lifecycle is shared; per-runtime independent operator start/stop is not implemented. Existing deployments may receive a new revision with the same selected runtime service set. WS09D9B originally refused additions and removals. The subsequent [WS09D9C transition law](ws09d9c-runtime-topology.md) admits verified same-resource topology changes; adoption of legacy composed resources remains refused. Local/dev composition remains blocked; neither a local publisher nor an executable preview is falsely claimed. Existing CMS storage rules are retained, but composed managed-CMS execution is not separately certified by this fixture.
+
+## Acceptance
+
+Offline checks cover all eight service combinations, exact private-source packaging, changed-source rejection, readiness matching, topology protection and actual HTTP dispatch using loopback test endpoints. The opt-in Docker test uses the canonical publication operations against an isolated mock controller and the exact delivered Compose commands. It checks two revisions, both API runtimes, request bodies, parameter routing, worker communication with both runtime services, undeclared route refusal and source confidentiality. It uses no real Coolify credentials or production sites, and no host ports or persistent mounts. Docker must be Linux containers on the local daemon. Outbound dependency/image downloads may occur. The report is recorded under `runtime/reports/web-studio/WS09D9B/`. Remote Coolify execution is a separate certification gate.
+
+```powershell
+$env:MCEL_WS09D9B_DOCKER = "1"
+python -m pytest -q -s --confcutdir=tests tests/test_mcel_web_studio_ws09d9b.py --junitxml=runtime/reports/web-studio/WS09D9B-runtime-publication.xml
+```
+
+## Operator closure
+
+WS09D9B1 actual Docker publication passed: 14 tests in 108.44 s, run `d5bd265b9ac84b67`, `PASS_COMPOSED_PUBLICATION`. WS09D9C and E1 subsequently verified topology changes in Docker and actual Coolify respectively. See [closure](ws09d9-closure.md) for scoped evidence and remaining restrictions.

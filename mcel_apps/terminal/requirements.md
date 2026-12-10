@@ -36,3 +36,55 @@ requires:
   - Invalid navigation targets are rejected.
   - Live persistence and interactive behavior require separate Windows lifecycle acceptance.
 ```
+
+## Structured requirements
+
+```mcel-region
+id: terminal.region.session-workspace
+app: terminal
+status: specified
+region: Terminal session workspace
+role: shared-terminal-surface-composition
+responsibility: Compose session navigation and the registry-owned Terminal Surface using the explicitly supplied authenticated Terminal port.
+```
+
+```mcel-requirement
+id: terminal.requirement.session-authority
+app: terminal
+status: specified
+type: safety
+aspect: authorization
+object: TerminalSession
+requirement: The Terminal Server owns persistent session state and interactive PowerShell lifetimes. Navigation and refresh never delete sessions; deletion is explicit and respects busy-state and backend authorization.
+acceptance: Staging and programmatic or pasted Enter never execute commands. Only trusted command submission invokes the supplied port; interactive input uses the explicitly attached PTY. Session selection preserves independent state and deletion affects only the selected session.
+```
+
+```mcel-intent
+id: terminal.intent.execute-command
+app: terminal
+status: specified
+intent: Execute a command through the existing Terminal Surface
+risk: execution
+requires: Trusted user Enter via the authenticated Terminal port; command staging or programmatic or pasted Enter is insufficient. This documents a shared-surface operation, not an app-level DSL intent or capability.
+produces: Command output through the existing selected session.
+```
+
+```mcel-finding
+id: terminal.finding.live-lifecycle-evidence
+app: terminal
+status: open
+aspect: evidence
+severity: info
+problem: Live session persistence and interactive PowerShell behavior require Windows lifecycle evidence.
+desired_behavior: Keep isolated surface and routing evidence separate from live persistence and interactive Windows lifecycle acceptance.
+```
+
+```mcel-use-case
+id: terminal.use-case.persistent-session
+app: terminal
+status: specified
+type: roadmap-use-case
+primary_object: TerminalSession
+user_goal: Maintain independent command and interactive terminal sessions across navigation.
+acceptance: Preserve independent persistent backend state across navigation and refresh, reject invalid navigation targets, and require explicit authorized deletion of the selected session; a missing backend never activates another application.
+```

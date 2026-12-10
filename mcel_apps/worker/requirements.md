@@ -23,6 +23,9 @@ verification:
 ```mcel-use-case
 id: worker.use-case.observe
 app: worker
+status: specified
+type: roadmap-use-case
+primary_object: WorkerSession
 user_goal: See current destination, runtime and policy from a local, non-mutating observation.
 acceptance: No Hub probe, signed connection, wallet, SLH admin privilege, or enrollment is performed.
 ```
@@ -30,6 +33,8 @@ acceptance: No Hub probe, signed connection, wallet, SLH admin privilege, or enr
 ```mcel-region
 id: worker.region.generated
 app: worker
+status: specified
+region: Generated Worker workspace
 role: generated-application-surface
 responsibility: Generate a three-destination navigation rail, Hub Choice radio workspace, conditional SLH/SEH endpoint form, Worker policy workspace, Requester context, and supporting observations from semantic states and intents.
 ```
@@ -37,6 +42,9 @@ responsibility: Generate a three-destination navigation rail, Hub Choice radio w
 ```mcel-requirement
 id: worker.requirement.authority
 app: worker
+status: specified
+aspect: authorization
+object: Worker destination and enrollment authority
 type: safety
 requirement: An SLH destination does not verify the identity, an authenticated session, or a registered Worker.
 acceptance: The observer reports SLH enrollment NOT_VERIFIED; the port refuses undeclared operations.
@@ -45,7 +53,9 @@ acceptance: The observer reports SLH enrollment NOT_VERIFIED; the port refuses u
 ```mcel-intent
 id: worker.intent.select-destination
 app: worker
-risk: consequential
+status: specified
+intent: Select Worker destination
+risk: remote-mutation
 requires: An explicitly selected observed destination and requested ring.
 produces: Typed destination receipt and refreshed server observation.
 ```
@@ -53,16 +63,21 @@ produces: Typed destination receipt and refreshed server observation.
 ```mcel-acceptance
 id: worker.acceptance.candidate
 app: worker
+status: specified
 requires:
   - Valid generated P3 composition with no authored Worker HTML layout
-  - Typed Worker capability boundaries for read, destination, policy, and a single-field SLH target update
-  - Local-only non-mutating Worker observation, excluding credentials and private keys
-  - Worker enrollment is request-only; the SLH notebook owns approval
+  - Typed Worker capability boundaries for read, destination, policy, and a single-field SLH target update; destination selection, disconnect, policy save, SLH target save and enrollment request declare mandatory confirmation
+  - Structural read-only observer and request/status-only enrollment capability declarations; no Worker approval authority
+  - Behavioral local-only non-mutating observation, credential and private-key redaction, and request-only enrollment are verified by worker.acceptance.canonical-surface; the SLH notebook owns approval
+  - Structural package acceptance is distinct from behavioral and live acceptance
 ```
 
 ```mcel-finding
 id: worker.finding.cutover
 app: worker
-status: candidate-only
-finding: Native Worker is promoted; the signed enrollment bridge is implemented, with live approval and managed registration requiring distinct verification.
+aspect: evidence
+severity: info
+desired_behavior: Keep native promotion and signed enrollment implementation distinct from live approval and managed registration verification.
+status: open
+problem: Native Worker is promoted; the signed enrollment bridge is implemented, with live approval and managed registration requiring distinct verification.
 ```

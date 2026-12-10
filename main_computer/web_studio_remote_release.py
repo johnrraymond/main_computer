@@ -84,6 +84,11 @@ def verify_public(target, receipt_id):
     if target['blog_enabled']:
         blog=json.loads(read('/api/site/blog/runtime'+query,1024*1024).decode('utf-8'))
         require(blog.get('ok') is True and record(blog.get('blog')).get('published_read_ok') is True,'Remote CMS published-read verification failed')
+    composition=target.get('runtime_release')
+    if composition:
+        expected={r['service']:{'receipt':receipt_id,'runtime':r['runtime'],'source_digest':r['source_digest']} for r in composition['runtimes']}
+        result=json.loads(read('/api/site/runtime-composition'+query,128*1024).decode('utf-8'))
+        require(result=={'receipt':receipt_id,'digest':composition['digest'],'runtimes':expected},'Private backend runtime readiness or release identity mismatch')
     return True
 
 

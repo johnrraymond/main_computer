@@ -221,7 +221,7 @@ static inline int so_eq(SORef a,SORef b){
 static inline int so_hashable(SOValue *v,unsigned depth){
     if(!v||depth>64)return 0;
     if(v->kind==PY3_SOBJ_TUPLE){for(size_t i=0;i<v->count;i++)if(!so_hashable(so_get(v->items[i].v),depth+1))return 0;return 1;}
-    return v->kind==PY3_SOBJ_NONE||v->kind==PY3_SOBJ_STR||v->kind==PY3_SOBJ_BYTES||so_integer(v)||so_real_kind(v);
+    return v->kind==PY3_SOBJ_NONE||so_text_value(v)||v->kind==PY3_SOBJ_BYTES||so_integer(v)||so_real_kind(v);
 }
 static inline int so_truth(SOValue *v){
     if(v->kind==PY3_SOBJ_NONE)return 0;
@@ -481,6 +481,21 @@ typedef struct {const char *start,*p;const char *message;int unsupported;} SOPar
 static inline void so_ws(SOParse *p){while(*p->p==' '||*p->p=='\t'||*p->p=='\r'||*p->p=='\n')p->p++;}
 static inline SORef so_parse_error(SOParse *p,const char *m){if(!p->message)p->message=m;return 0;}
 static inline int so_hex(int c){if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;if(c>='A'&&c<='F')return c-'A'+10;return -1;}
+/* JSON's supported text domain is Unicode scalar values in UTF-8.
+ * Keep escaped NUL length-bearing; never truncate a document or string. */
+static inline int so_json_hex4(SOParse *p,uint32_t *out){
+    const char *pos=p->p-1;uint32_t u=0;
+    for(int i=0;i<4;i++){int h=so_hex((unsigned char)*p->p);if(h<0){p->p=pos;so_parse_error(p,"Invalid \\uXXXX escape");return 0;}u=u*16+(unsigned)h;p->p++;}
+    *out=u;return 1;
+}
+static inline int so_json_utf8(SOBuf *b,uint32_t u){
+    unsigned char t[4];size_t n;
+    if(u<0x80){t[0]=(unsigned char)u;n=1;}
+    else if(u<0x800){t[0]=0xc0|(u>>6);t[1]=0x80|(u&63);n=2;}
+    else if(u<0x10000){t[0]=0xe0|(u>>12);t[1]=0x80|((u>>6)&63);t[2]=0x80|(u&63);n=3;}
+    else{t[0]=0xf0|(u>>18);t[1]=0x80|((u>>12)&63);t[2]=0x80|((u>>6)&63);t[3]=0x80|(u&63);n=4;}
+    return so_buf(b,(const char*)t,n);
+}
 static inline SORef so_json_string(SOParse *p){
     if(*p->p!='"')return so_parse_error(p,"Expecting property name enclosed in double quotes");
     const char *begin=p->p++;SOBuf b={0};SORef r=0;
@@ -488,13 +503,20 @@ static inline SORef so_json_string(SOParse *p){
         if(c<32){p->p--;so_parse_error(p,"Invalid control character at");goto done;}
         if(c=='\\'){const char *slash=p->p-1;c=*p->p;if(!c){p->p=begin;so_parse_error(p,"Unterminated string starting at");goto done;}p->p++;
             switch(c){case '"':case '\\':case '/':break;case 'b':c='\b';break;case 'f':c='\f';break;case 'n':c='\n';break;case 'r':c='\r';break;case 't':c='\t';break;
-            case 'u':{unsigned u=0;const char *pos=p->p-1;for(int i=0;i<4;i++){int h=so_hex((unsigned char)*p->p);if(h<0){p->p=pos;so_parse_error(p,"Invalid \\uXXXX escape");goto done;}u=u*16+(unsigned)h;p->p++;}if(!u||u>127){p->unsupported=1;goto done;}c=(unsigned char)u;break;}
+            case 'u':{uint32_t u;if(!so_json_hex4(p,&u))goto done;
+                if(u>=0xd800&&u<=0xdbff){uint32_t lo;if(p->p[0]!='\\'||p->p[1]!='u'){p->unsupported=1;goto done;}p->p+=2;if(!so_json_hex4(p,&lo))goto done;
+                    if(lo<0xdc00||lo>0xdfff){p->unsupported=1;goto done;}u=0x10000+((u-0xd800)<<10)+(lo-0xdc00);}
+                else if(u>=0xdc00&&u<=0xdfff){p->unsupported=1;goto done;}
+                if(!so_json_utf8(&b,u)){p->unsupported=1;goto done;}continue;}
             default:p->p=slash;so_parse_error(p,"Invalid \\escape");goto done;}
-        }
-        if(c>127||!so_bc(&b,(char)c)){p->unsupported=1;goto done;}
+        }else if(c>=128){const char *q=p->p-1;size_t available=1;while(available<4&&q[available])available++;
+            uint32_t cp;int valid;size_t k=so_utf8_one((const unsigned char*)q,available,&cp,&valid);
+            if(!valid){p->p=q;so_parse_error(p,"Invalid UTF-8 in string");goto done;}
+            if(!so_buf(&b,q,k)){p->unsupported=1;goto done;}p->p=q+k;continue;}
+        if(!so_bc(&b,(char)c)){p->unsupported=1;goto done;}
     }
     if(*p->p!='"'){p->p=begin;so_parse_error(p,"Unterminated string starting at");goto done;}
-    p->p++;r=so_text(PY3_SOBJ_STR,b.p?b.p:"");done:free(b.p);return r;
+    p->p++;r=so_text_span(b.p?b.p:"",b.n);done:free(b.p);return r;
 }
 static inline SORef so_json_read(SOParse *p,unsigned depth){
     if(depth>64){p->unsupported=1;return 0;}so_ws(p);char c=*p->p;
@@ -1508,6 +1530,27 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         r=i==count?so_text_span(out.p?out.p:"",out.n):so_err("TypeError","not all arguments converted during string formatting");
         format_done:free(out.p);return r;
     }
+    /* Binary sequence repetition uses explicit lengths, including embedded NUL.
+     * native_int:mul delegates here when either operand is non-integer. */
+    if(CMD("mul")&&n==2&&(so_binary(x)||so_binary(y))){
+        SOValue *seq=so_binary(x)?x:y,*times=seq==x?y:x;
+        if(!so_integer(times))return so_err("TypeError","binary repetition requires an integer");
+        if(times->kind==PY3_SOBJ_BIGINT)return so_err("OverflowError","repetition count exceeds native index domain");
+        long long k=times->num;size_t len=(size_t)seq->num,size=0;
+        if(k>0&&len){
+            if((unsigned long long)k>SO_MAX_TEXT/len)return so_err("OverflowError","binary repetition exceeds native domain");
+            size=len*(size_t)k;
+        }
+        if(size&&seq->kind==PY3_SOBJ_BYTES&&k==1)return seq->identity;
+        /* Repeat by doubling the initialized prefix; never read a C string. */
+        char *buf=malloc(size?size:1);if(!buf)return 0;
+        if(size){memcpy(buf,seq->text,len);for(size_t done=len;done<size;){
+            size_t copy=done<size-done?done:size-done;memcpy(buf+done,buf,copy);done+=copy;
+        }}
+        SORef r=so_bytes_new(buf,size);free(buf);SOValue *out=so_get(r);
+        if(out&&seq->kind==PY3_SOBJ_BYTEARRAY){out->kind=PY3_SOBJ_BYTEARRAY;out->binary_capacity=size;}
+        return r;
+    }
     /* Python list/tuple repetition is shallow: copy handles, not objects.
      * Admit either operand order, retaining the arena's existing slot bound. */
     if(CMD("mul")&&n==2){
@@ -1566,6 +1609,22 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(PREFIX("write:")&&n==1&&so_is_text(x)){FILE *f=!strcmp(cmd+6,"stderr")?stderr:stdout;size_t len=strlen(x->text);return fwrite(x->text,1,len,f)==len?so_num(PY3_SOBJ_INT,(long long)len):0;}
     if(PREFIX("flush:")&&!n)return fflush(!strcmp(cmd+6,"stderr")?stderr:stdout)==0?so_new(PY3_SOBJ_NONE):0;
     if((CMD("isalnum")||CMD("isdigit")||CMD("isalpha")||CMD("isdecimal"))&&n==1&&x->kind==PY3_SOBJ_STR){if(!*x->text)return BOOL(0);for(const unsigned char *p=(unsigned char*)x->text;*p;p++){int digit=*p>='0'&&*p<='9',alpha=(*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z');if(!((CMD("isdigit")||CMD("isdecimal"))?digit:CMD("isalpha")?alpha:alpha||digit))return BOOL(0);}return BOOL(1);}
+    if(CMD("bytes_join")&&n==2){
+        if(!x||x->kind!=PY3_SOBJ_BYTES||!y||(y->kind!=PY3_SOBJ_LIST&&y->kind!=PY3_SOBJ_TUPLE))return so_err("TypeError","bytes join requires a binary sequence");
+        size_t size=0;
+        for(size_t i=0;i<y->count;i++){
+            SOValue *v=so_get(y->items[i].v);if(!so_binary(v))return so_err("TypeError","join requires bytes-like items");
+            size_t sep=i?(size_t)x->num:0,len=(size_t)v->num;
+            if(sep>SO_MAX_TEXT-size||len>SO_MAX_TEXT-size-sep)return so_err("OverflowError","binary join exceeds native domain");
+            size+=sep+len;
+        }
+        char *out=malloc(size+1);if(!out)return 0;size_t offset=0;
+        for(size_t i=0;i<y->count;i++){
+            SOValue *v=so_get(y->items[i].v);size_t sep=i?(size_t)x->num:0,len=(size_t)v->num;
+            if(sep){memcpy(out+offset,x->text,sep);offset+=sep;}if(len){memcpy(out+offset,v->text,len);offset+=len;}
+        }
+        SORef r=so_bytes_new(out,size);free(out);return r;
+    }
     if(CMD("str_join")&&n==2&&so_text_value(x)&&(y->kind==PY3_SOBJ_LIST||y->kind==PY3_SOBJ_TUPLE)){SOBuf out={0};int ok=1;for(size_t i=0;i<y->count;i++){SOValue *v=so_get(y->items[i].v);if(!so_text_value(v)){free(out.p);return so_err("TypeError","join requires strings");}if((i&&!so_buf(&out,x->text,so_text_size(x)))||!so_buf(&out,v->text,so_text_size(v))){ok=0;break;}}SORef r=ok?so_text_span(out.p?out.p:"",out.n):0;free(out.p);return r;}
     if((CMD("list")||CMD("tuple")||CMD("dict")||CMD("set"))){enum SOKind k=CMD("list")?PY3_SOBJ_LIST:CMD("tuple")?PY3_SOBJ_TUPLE:CMD("dict")?PY3_SOBJ_DICT:PY3_SOBJ_SET;if(k==PY3_SOBJ_DICT&&n%2)return 0;SORef r=so_new(k);SOValue *v=so_get(r);if(!v)return 0;for(size_t i=0;i<n;i++){if(k==PY3_SOBJ_DICT){SORef key=args[i],val=args[++i];if(!so_hashable(so_get(key),0))return so_err("TypeError","unhashable key");if(!so_set(v,key,val))return 0;}else if(k!=PY3_SOBJ_SET||!so_lookup(v,args[i])){if(k==PY3_SOBJ_SET&&!so_hashable(so_get(args[i]),0))return so_err("TypeError","unhashable set member");if(!so_add(v,k==PY3_SOBJ_SET?args[i]:0,args[i]))return 0;}}return r;}
     if(CMD("index")&&n==2)return so_index(x,b);
@@ -1710,7 +1769,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("is_file")&&n==1&&x->kind==PY3_SOBJ_PATH){struct stat st;if(!stat(x->text,&st))return BOOL(S_ISREG(st.st_mode));if(errno==ENOENT||errno==ENOTDIR||errno==ELOOP||errno==EBADF)return BOOL(0);return 0;}
     if(CMD("mkdir")&&n==3&&x->kind==PY3_SOBJ_PATH&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL)return so_mkdir(x->text,(int)y->num,(int)z->num);
     if(CMD("replace")&&n==2&&x->kind==PY3_SOBJ_PATH&&y->kind==PY3_SOBJ_PATH){if(rename(x->text,y->text))return so_err(errno==ENOENT?"FileNotFoundError":"OSError","rename failed");return b;}
-    if(CMD("jsonloads")&&n==1&&so_is_text(x))return so_json_load(x->text);
+    if(CMD("jsonloads")&&n==1&&so_text_value(x)){if(memchr(x->text,0,so_text_size(x)))return so_err("JSONDecodeError","unescaped NUL in JSON document");return so_json_load(x->text);}
     if(PREFIX("jsondumps_opts:")&&strlen(cmd)==17&&(cmd[15]=='a'||cmd[15]=='u')&&(cmd[16]=='s'||cmd[16]=='n')&&n==4&&so_is_number(y)&&y->num>=0&&y->num<=8&&z->kind==PY3_SOBJ_BOOL&&so_get(args[3])->kind==PY3_SOBJ_BOOL){SOBuf buf={0};SORef r=so_json_emit_opts(&buf,a,0,(unsigned)y->num,(int)z->num,(int)so_get(args[3])->num,cmd[15]=='a',cmd[16]=='s')?so_text(PY3_SOBJ_STR,buf.p):so_err("TypeError","unsupported JSON value");free(buf.p);return r;}
     if(CMD("jsondumps")&&n==4&&so_is_number(y)&&y->num>=0&&y->num<=8&&z->kind==PY3_SOBJ_BOOL&&so_get(args[3])->kind==PY3_SOBJ_BOOL){SOBuf buf={0};SORef r=so_json_emit(&buf,a,0,(unsigned)y->num,(int)z->num,(int)so_get(args[3])->num)?so_text(PY3_SOBJ_STR,buf.p):0;free(buf.p);return r;}
     if(CMD("findall")&&n==2&&so_is_text(x)&&so_is_text(y)){regex_t re;if(regcomp(&re,x->text,REG_EXTENDED))return 0;SORef r=so_new(PY3_SOBJ_LIST);SOValue *v=so_get(r);const char *p=y->text;int good=v!=NULL;while(good&&*p){regmatch_t m;int rc=regexec(&re,p,1,&m,0);if(rc==REG_NOMATCH)break;if(rc||m.rm_so<0||m.rm_eo<=m.rm_so){good=0;break;}char *t=strndup(p+m.rm_so,(size_t)(m.rm_eo-m.rm_so));SORef item=t?so_text(PY3_SOBJ_STR,t):0;free(t);if(!item||!so_add(v,0,item)){good=0;break;}p+=m.rm_eo;}regfree(&re);return good?r:0;}

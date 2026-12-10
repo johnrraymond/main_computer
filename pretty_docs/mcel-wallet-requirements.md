@@ -28,7 +28,8 @@ app: wallet
 status: specified
 requires:
   - The canonical semantic route compiles and renders the Wallet surface.
-  - Portfolio, wallet details, transfer, organization and history work areas preserve their independent navigation and network scope.
-  - Read authorization is separate from spending authority; consequential transfers require explicit confirmation.
+  - Portfolio, wallet details, transfer, organization and history work areas preserve their independent navigation and network scope, including wallet-scoped balances, history and bridge evidence.
+  - Read authorization is separate from spending authority; consequential transfers and retries require explicit confirmation.
+  - Disposable behavioral wallet tests cover transfers, receipt recovery and refusal of cross-network requests.
   - Live provider signing, Hub settlement and legacy desktop retirement require independent evidence.
 ```

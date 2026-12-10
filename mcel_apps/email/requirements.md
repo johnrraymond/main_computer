@@ -84,6 +84,9 @@ The agreed navigation and workflow contract is in `pretty_docs/MCEL_EMAIL_CM03_M
 ```mcel-use-case
 id: email.use-case.managed-mail-servers
 app: email
+status: implemented
+type: administration
+primary_object: Managed server and mailbox
 user_goal: View and administer my mail servers, deploy a new server, or provision an address on an existing managed server.
 acceptance: My Mail Servers is a permanent native navigation destination. It lists existing managed servers and permits adding a server or registering a Coolify target. From the Connect page, the user can enter this workspace with the requested address and return to the preserved account setup after selecting or provisioning a mailbox. Direct navigation does not expose a return-to-setup action.
 ```

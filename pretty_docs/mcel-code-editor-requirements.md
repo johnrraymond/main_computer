@@ -756,20 +756,20 @@ acceptance:
 
 Code Editor can be called a source-safe MCEL semantic runtime for bounded
 workspace inspection, source draft editing, explicit save, Aider plan preview,
-and reviewed patch application. Command execution remains outside scope until a
-separate execution adapter exists.
+and reviewed patch application. Command execution remains outside Code Editor's
+authority and belongs to the authenticated shared Terminal Surface.
 
 ```mcel-acceptance
 id: code-editor.acceptance.full-semantic-runtime
 app: code-editor
 status: specified
 requires:
-  - Code Editor has a registered domain adapter.
+  - Code Editor uses the canonical paired-source implementation, compiled and mounted through the existing MCEL host.
   - inspectWorkspace, openFile, and editDraft are executable safe/local-draft intents.
   - saveFile is preflighted, stale-checked, receipted, and recoverable.
   - previewAiderPlan separates read-only planning from mutation.
   - applyReviewedPatch requires reviewed patch evidence and recovery path.
-  - runCode remains prohibited until a command-execution adapter exists.
+  - Direct runCode execution remains prohibited in Code Editor; commands require explicit trusted user submission through the authenticated shared Terminal Surface.
   - source serialization excludes runtime-only chrome.
   - generated Monaco/runtime DOM never becomes saved source by accident.
   - file writes, patch application, command execution, and remote Git mutation are never hidden side effects.

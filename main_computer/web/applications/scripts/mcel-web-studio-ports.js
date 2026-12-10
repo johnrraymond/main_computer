@@ -3,16 +3,24 @@
 (function(global){
  const base='/api/applications/web-studio/projects';
  const fields=['html','css','js','builder','runtime_js'],editable=fields.slice(0,-1);
- const runtimeWrites=["configure-backend","select-blog","prepare-sqlite","bind-directus","prepare-blog","start-directus"];
+ const runtimeWrites=["configure-runtimes","configure-backend","select-blog","prepare-sqlite","bind-directus","prepare-blog","start-directus"];
  const publishWrites=["publish-site","configure-target"];
- const specs={"reconcile-publishing":["external-read",["receipt_id","site"]],"cancel-ai":["external-read",["site"]],"propose-ai-batch":["external-read",["site","tasks"]],"propose-ai":["external-read",["prompt","site"]],"stage-ai":["external-read",["site"]],"open-revisions":["external-read",["site","view"]],"inspect-publishing":["external-read",["site"]],"plan-publishing":["external-read",["lane","site"]],"publish-site":["consequential",["lane","site"]],"configure-target":["consequential",["config","site"]],"discover-controller":["external-read",["config","site"]],"inspect-runtime":["external-read",["site"]],"configure-backend":["consequential",["config","site"]],"select-blog":["consequential",["site"]],"prepare-sqlite":["consequential",["site"]],"bind-directus":["consequential",["mode","port","site"]],"prepare-blog":["consequential",["site"]],"start-directus":["consequential",["site"]],"open-preview":["external-read",["device","mode","site"]],"resize-preview":["external-read",["device","site"]],"close-preview":["external-read",["site"]],"set-preview-refresh":["external-read",["enabled","site"]],"list-sites":["external-read",[]],"open-site":["external-read",["site"]],"open-file":["external-read",["file","site"]],"open-design":["external-read",["site"]],"stage-design":["external-read",["site"]],"discard-draft":["external-read",["site"]],"create-site":["consequential",["id","name"]],"save-file":["consequential",["body","site"]],"archive-site":["consequential",["site"]]};
+ const specs={"reconcile-publishing":["external-read",["receipt_id","site"]],"cancel-ai":["external-read",["site"]],"propose-ai-batch":["external-read",["site","tasks"]],"propose-ai":["external-read",["prompt","site"]],"stage-ai":["external-read",["site"]],"open-revisions":["external-read",["site","view"]],"inspect-publishing":["external-read",["site"]],"plan-publishing":["external-read",["lane","site"]],"publish-site":["consequential",["lane","site"]],"configure-target":["consequential",["config","site"]],"discover-controller":["external-read",["config","site"]],"inspect-runtime":["external-read",["site"]],"open-directus":["external-read",["site"]],"configure-runtimes":["consequential",["config","express","fastapi","site","worker"]],"configure-backend":["consequential",["config","site"]],"select-blog":["consequential",["site"]],"prepare-sqlite":["consequential",["site"]],"bind-directus":["consequential",["database_volume","mode","port","site","uploads_volume"]],"prepare-blog":["consequential",["site"]],"start-directus":["consequential",["site"]],"open-preview":["external-read",["device","mode","site"]],"resize-preview":["external-read",["device","site"]],"close-preview":["external-read",["site"]],"set-preview-refresh":["external-read",["enabled","site"]],"list-sites":["external-read",[]],"open-site":["external-read",["site"]],"open-file":["external-read",["file","site"]],"open-design":["external-read",["site"]],"stage-design":["external-read",["site"]],"discard-draft":["external-read",["site"]],"create-site":["consequential",["id","name"]],"save-file":["consequential",["body","site"]],"archive-site":["consequential",["site"]]};
  const check=(v,m)=>{if(!v)throw Error(m);};
  const validId=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(v);
  const normalized=v=>v.replace(/\r\n?/g,'\n');
- function admitted(r){const n=r?.operation,s=specs[n];return !!s&&r.appId==='web-studio'&&r.intentId==='intent:'+n&&r.effectId==='effect:'+n+'.request'&&r.capabilityId==='capability:project-'+(s[0]==='consequential'?'writer':'reader')&&r.runtimeMethod===n.replace(/-([a-z])/g,(_,c)=>c.toUpperCase())&&r.risk===s[0]&&r.arguments&&Object.keys(r.arguments).sort().join(',')===s[1].join(',')&&Object.values(r.arguments).every(v=>typeof v==='string');}
- function create({fetcher=global.fetch.bind(global),readDraft=()=>'',restoreDraft=()=>{},confirm=msg=>global.confirm(msg),notice=()=>{},design,preview,chat}={}){
+ function admitted(r){const n=r?.operation,s=specs[n];return !!s&&r.appId==='web-studio'&&r.intentId==='intent:'+n&&r.effectId==='effect:'+n+'.request'&&r.capabilityId==='capability:project-'+(s[0]==='consequential'?'writer':'reader')&&r.runtimeMethod===n.replace(/-([a-z])/g,(_,c)=>c.toUpperCase())&&r.risk===s[0]&&r.arguments&&Object.keys(r.arguments).sort().join(',')===s[1].join(',')&&Object.entries(r.arguments).every(([k,v])=>typeof v===(n==='configure-runtimes'&&['fastapi','express','worker'].includes(k)?'boolean':'string'));}
+ const runtimeKinds={fastapi:"fastapi",express:"node-express",worker:"worker"};
+ function compositionEvidence(v){
+   const c=v.runtime_composition;
+   if(!c||!["legacy","composition"].includes(c.format)||!Array.isArray(c.runtimes)||c.execution==="legacy_review_required")return null;
+   const rows=c.runtimes;
+   if(!rows.every(row=>row&&Object.values(runtimeKinds).includes(row.runtime))||new Set(rows.map(row=>row.runtime)).size!==rows.length)return null;
+   return c;
+ }
+ function create({fetcher=global.fetch.bind(global),readDraft=()=>'',restoreDraft=()=>{},confirm=msg=>global.confirm(msg),notice=()=>{},openStudio=url=>global.open(url,"_blank","noopener,noreferrer"),design,preview,chat}={}){
    let selected='',snapshot=null,file='html',busy=false,closed=false,epoch=0,created='',archived='',addressCommit=()=>true;
-   let drafts={}, assetDraft={}, publishPlan=null,revisionHandoff=null,aiProposal=null,aiRun=null;
+   let drafts={}, assetDraft={}, publishPlan=null,revisionHandoff=null,aiProposal=null,aiRun=null,runtimeEvidence=null,publishingEvidence=null,placementEvidence=null;
    const controllers=new Set();
    const active=()=>!!design?.active();
    const currentValue=f=>drafts[f]??snapshot?.[f]??'';
@@ -46,10 +54,42 @@
    async function releasePreview(token){try{const r=await fetcher(base+'/preview/release',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});check(r.ok,'Preview release failed');}catch(e){notice('Preview release unconfirmed; session expires automatically');}}
    function observed(v,id){check(v.site?.id===id&&/^[0-9a-f]{64}$/.test(v.revision)&&fields.every(f=>typeof v[f]==='string'),'Website response identity or source mismatch');return v;}
    function display(v,f,status,body=v?.[f]||'',designOpen=false){return {site:v?.site.id||'',revision:v?.revision||'',file:f,body,editable:!!v&&editable.includes(f)&&!designOpen,designOpen,status};}
-   function beforeCollectionSelection(intent,next){if(intent!=='intent:choose-site')return false;if(!canDepart()){notice('Save or discard the current draft and finish pending work before changing websites.');return false;}if(next&&!validId(next))return false;if(!addressCommit(next))return false;preview?.close();design?.close();selected=next;publishPlan=null;aiProposal=null;snapshot=null;drafts={};assetDraft={};file='html';restoreDraft('');++epoch;return true;}
+   function beforeCollectionSelection(intent,next){if(intent!=='intent:choose-site')return false;if(!canDepart()){notice('Save or discard the current draft and finish pending work before changing websites.');return false;}if(next&&!validId(next))return false;if(!addressCommit(next))return false;preview?.close();design?.close();selected=next;runtimeEvidence=null;publishingEvidence=null;placementEvidence=null;publishPlan=null;aiProposal=null;snapshot=null;drafts={};assetDraft={};file='html';restoreDraft('');++epoch;return true;}
+   function studioUrl(value){
+     try{const u=new URL(value);return !u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/admin/'&&(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))?u.href:'';}catch(_){return '';}
+   }
+   function runtimeView(v){
+     const p=v.runtime_plan||{},c=v.connection||{},d=v.sqlite||{},l=Object.fromEntries((v.layers||[]).map(x=>[x.id,x.status])),g=p.trusted_gates||{};
+     const blog=p.selected===true||p.enabled===true, bound=!!c.service_name, prepared=d.connection_configured===true&&d.source_exists===true;
+     const safe=c.mode!=='overwrite_existing'&&!c.reset_requested;
+     const priorCms=['ready','configured'].includes(l.cms), priorBlog=['ready','pending_deploy','configured'].includes(l.blog);
+     const studio=studioUrl(v.studio_url), saved=x=>x===true?'Saved verification evidence':'Not verified';
+     const composition=compositionEvidence(v), kinds=new Set(composition?.runtimes.map(r=>r.runtime)||[]);
+     return {applicationRuntimeSummary:composition?(composition.runtimes.length?composition.runtimes.map(r=>r.runtime+' · '+r.entry+' · '+r.routes.length+' HTTP routes').join(' | '):'Static application backend'):'Review existing declaration in Advanced before selecting runtimes',compositionExecution:composition?(composition.format==='legacy'&&kinds.size?'Legacy declaration — review and save to convert':composition.publication_blocked?'Publication blocked — review private source and routes':kinds.size?'Declared — not deployment verified':'Static application backend; CMS separate'):'Selection unavailable',fastapi:kinds.has('fastapi'),express:kinds.has('node-express'),worker:kinds.has('worker'),canConfigureRuntimes:!!composition,summary:'Saved configuration only — inspect does not probe live services. Publication is separate.',site:v.site_id,revision:v.revision,
+       contentRuntime:blog?'Blog':'Standard',configuration:String(p.state||'Unknown'),sqlite:prepared?'Prepared':'Not prepared',databaseLocation:d.source||'Not configured',
+       directus:bound?(v.dedicated_start_scope?'Dedicated binding saved':'Ownership review required; startup blocked'):(v.directus?.configured?'Existing CMS configuration; inspect binding':'Not bound'),
+       storageMode:c.mode||'Not configured',service:c.service_name||v.site_id+'-directus (default)',port:c.public_port?String(c.public_port):'28200 (default)',
+       databaseVolume:c.database_volume||v.site_id+'_directus_database (default)',uploadsVolume:c.uploads_volume||v.site_id+'_directus_uploads (default)',
+       blogFiles:String(l.blog||'Not prepared'),serviceEvidence:saved(g.directus_service),schemaEvidence:saved(g.directus_schema),permissionsEvidence:saved(g.directus_permissions),publicReadEvidence:saved(g.published_read_verification),draftProtectionEvidence:saved(g.draft_protection_verification),studioUrl:studio||'Not configured',
+       configRaw:JSON.stringify(v.config,null,2),evidenceRaw:JSON.stringify(v,null,2),
+       canSelectBlog:v.can_select_blog===true,canPrepareSqlite:blog&&safe&&!prepared&&!p.enabled,
+       canBind:blog&&safe&&prepared&&!bound&&!priorCms&&!p.enabled,canPrepareBlog:blog&&safe&&bound&&prepared&&!priorBlog&&!p.enabled,
+       canStart:blog&&safe&&bound&&prepared&&v.dedicated_start_scope===true&&['configured','ready','failed','blocked','deploying'].includes(l.cms),canOpenStudio:!!studio};
+   }
    async function invoke(r,settlement){check(!closed&&admitted(r),'Website operation not admitted');const n=r.operation,a=r.arguments;
      if(n==='list-sites'){const v=await api();check(Array.isArray(v.sites)&&v.sites.every(s=>validId(s.id)&&typeof s.name==='string'&&typeof s.kind==='string'),'Invalid website inventory');return v.sites.map(({id,name,kind})=>({id,name,kind}));}
      if(n==='cancel-ai'){check(a.site===selected&&cancelAi(),'No current AI proposal to cancel');return 'AI result discarded; server cancellation requested, provider may still be running';}
+     if(n==='inspect-runtime'){
+       check(snapshot&&selected&&a.site===selected,'Open a website first');const ticket=epoch,rev=snapshot.revision,id=selected;
+       const v=await api('/runtime?site='+encodeURIComponent(id));
+       check(!closed&&ticket===epoch&&selected===id&&v.site_id===id&&v.revision===rev&&snapshot?.revision===rev,'Saved website changed; reopen before acting on runtime evidence');
+       stage(settlement,()=>{runtimeEvidence={site:id,revision:rev,url:studioUrl(v.studio_url),composition:compositionEvidence(v)};});
+       return runtimeView(v);
+     }
+     if(n==='open-directus'){
+       check(!busy&&snapshot&&selected===a.site&&runtimeEvidence?.site===selected&&runtimeEvidence.revision===snapshot.revision&&runtimeEvidence.url,'Inspect the current website runtime first');
+       openStudio(runtimeEvidence.url);return 'Requested Directus Studio · '+runtimeEvidence.url+' (configured address, not live verification)';
+     }
      check(!busy,'Website operation already pending');
      if('site' in a)check(a.site===selected,'Selected website changed');
      const unsaved=dirty();
@@ -61,7 +101,18 @@
      if(n==='discard-draft'&&unsaved)check(confirm('Discard all unsaved website changes and reload the selected website?'),'Discard cancelled');
      if(n==='save-file')check(snapshot&&snapshot.site.id===selected&&!active()&&editable.includes(file)&&a.body===readDraft(),'Stage visual changes and open an editable source file first');
      if(n==='archive-site'){check(snapshot&&snapshot.site.id===selected&&selected!=='hub-site','Open a non-protected website before archiving');check(confirm('Archive website '+selected+'? This removes it from active websites.'),'Archive cancelled');}
-     if(runtimeWrites.includes(n)){check(snapshot&&snapshot.site.id===selected,'Open the website before changing runtime configuration');check(confirm(n+' for '+selected+'? This is a real backend operation; no website deployment.'),'Runtime operation cancelled');}
+     let selectedConfig=null;
+     if(n==='configure-runtimes'){
+       check(runtimeEvidence?.site===selected&&runtimeEvidence.revision===snapshot?.revision&&runtimeEvidence.composition,'Inspect the current saved runtime declaration first');
+       const prior=runtimeEvidence.composition.runtimes;
+       const chosen=new Set(Object.entries(runtimeKinds).filter(([key])=>a[key]).map(([,kind])=>kind));
+       const config=JSON.parse(a.config);
+       check(config&&Object.keys(config).join(',')==='runtimes'&&Array.isArray(config.runtimes)&&config.runtimes.length===chosen.size&&new Set(config.runtimes.map(row=>row.runtime)).size===chosen.size&&config.runtimes.every(row=>chosen.has(row.runtime)&&row.entry&&row.base_path&&Array.isArray(row.capabilities)&&Array.isArray(row.routes)),'Review explicit declarations for exactly the selected runtimes');
+       selectedConfig=JSON.stringify(config);
+       const removed=prior.filter(row=>!chosen.has(row.runtime));
+       check(confirm('Save runtime selection for '+selected+'? '+([...chosen].join(', ')||'Static application backend')+'. '+(removed.length?'Remove declarations and routes for '+removed.map(row=>row.runtime).join(', ')+' from the next publication. Source files are retained. ':'')+'No website deployment or source creation.'),'Runtime selection cancelled');
+     }
+     if(runtimeWrites.includes(n)&&n!=='configure-runtimes'){check(snapshot&&snapshot.site.id===selected,'Open the website before changing runtime configuration');check(confirm(n+' for '+selected+'? This is a real backend operation; no website deployment.'+(n==='bind-directus'?' Database: '+(a.database_volume||selected+'_directus_database')+'; uploads: '+(a.uploads_volume||selected+'_directus_uploads')+'. Custom/shared storage requires separate startup ownership review. Existing bindings cannot be overwritten.':'')),'Runtime operation cancelled');}
      if(publishWrites.includes(n)||n==='plan-publishing')check(snapshot&&snapshot.site.id===selected,'Open the saved website first');
      if(n==='publish-site'){
        check(publishPlan&&publishPlan.site_id===selected&&publishPlan.revision===snapshot.revision&&publishPlan.target.lane===a.lane,'Plan this saved website and lane first');
@@ -131,11 +182,11 @@
        }
        if(n==='inspect-publishing'){
          check(snapshot,'Open a website first');const v=await api('/publishing?site='+encodeURIComponent(selected));
-         check(v.site_id===selected&&v.revision===snapshot.revision,'Saved website changed; reopen');return JSON.stringify(v,null,2);
+         check(!closed&&ticket===epoch&&v.site_id===selected&&v.revision===snapshot.revision,'Saved website changed; reopen');stage(settlement,()=>{publishingEvidence=v;placementEvidence=null;});return JSON.stringify(v,null,2);
        }
        if(n==='discover-controller'){
          check(snapshot,'Open a website first');const v=await api('/publishing',{site_id:selected,revision:snapshot.revision,operation:n,config:a.config});
-         check(!closed&&ticket===epoch&&v.site_id===selected&&v.revision===snapshot.revision&&v.inventory?.read_only===true,'Invalid controller inventory');return JSON.stringify(v.inventory,null,2);
+         const wanted=JSON.parse(a.config);check(!closed&&ticket===epoch&&v.site_id===selected&&v.revision===snapshot.revision&&v.inventory?.read_only===true&&v.inventory.controller_id===wanted.controller_id&&v.inventory.network===wanted.network,'Invalid controller inventory');stage(settlement,()=>{placementEvidence={site:selected,revision:snapshot.revision,inventory:v.inventory};});return JSON.stringify(v.inventory,null,2);
        }
        if(n==='reconcile-publishing'){
          check(snapshot&&selected&&/^[a-f0-9]{32}$/.test(a.receipt_id),'Open the website and enter an exact remote receipt ID');
@@ -157,21 +208,17 @@
          stage(settlement,()=>{snapshot=updated;drafts={};assetDraft={};restoreDraft(updated[file]);});
          return display(updated,file,v.receipt.action+' · '+(v.receipt.verified?'verified':'not deployment-verified'));
        }
-       if(n==='inspect-runtime'){
-         check(snapshot&&selected,'Open a website first');const v=await api('/runtime?site='+encodeURIComponent(selected));
-         check(!closed&&ticket===epoch&&v.site_id===selected&&v.revision===snapshot.revision,'Saved website changed; reopen before acting on runtime evidence');
-         return JSON.stringify(v,null,2);
-       }
        preview?.close();
        if(runtimeWrites.includes(n)){
-         const args={...a};delete args.site;
-         const v=await api('/runtime',{site_id:selected,revision:snapshot.revision,operation:n,confirm:true,...args});
-         const updated=observed(v.project,selected);check(v.receipt?.site_id===selected&&v.receipt?.operation===n&&v.receipt?.source==='backend'&&v.runtime?.site_id===selected&&v.runtime?.revision===updated.revision,'Runtime receipt identity mismatch; reopen before retrying');
+         const operation=n==='configure-runtimes'?'configure-backend':n;
+         const args=n==='configure-runtimes'?{config:selectedConfig}:{...a};delete args.site;
+         const v=await api('/runtime',{site_id:selected,revision:snapshot.revision,operation,confirm:true,...args});
+         const updated=observed(v.project,selected);check(v.receipt?.site_id===selected&&v.receipt?.operation===operation&&v.receipt?.source==='backend'&&v.runtime?.site_id===selected&&v.runtime?.revision===updated.revision,'Runtime receipt identity mismatch; reopen before retrying');
          check(!closed&&ticket===epoch,'Runtime operation completed but workspace changed; reopen to verify');
          // Preserve new source typing, but do not rebase it implicitly if the
          // backend changed the very file being edited. A stale CAS then refuses.
          if(readDraft()!==prior){throw Error('Runtime operation completed while source was edited; preserve draft and reopen after explicit reconciliation');}
-         stage(settlement,()=>{snapshot=updated;drafts={};assetDraft={};restoreDraft(updated[file]);});
+         stage(settlement,()=>{snapshot=updated;runtimeEvidence=null;publishPlan=null;drafts={};assetDraft={};restoreDraft(updated[file]);});
          return display(updated,file,n+' · '+v.receipt.action+' · '+(v.receipt.verified?'local runtime verified':'configuration only; not deployment-verified'));
        }
        if(n==='create-site'){check(validId(a.id),'Enter a canonical 3–64 character website id');const v=await api('/create',{site_id:a.id,name:a.name});check(validId(v.site?.id),'Creation response missing website identity');observed(v,v.site.id);created=v.site.id;return 'Created '+created+'; refresh and open the allocated website.';}
@@ -218,7 +265,7 @@
        return display(v,f,v?'Opened '+selected+' · '+f:'No website selected');
      }catch(e){notice(String(e.message||e));throw e;}finally{busy=false;}
    }
-   return Object.freeze({authorize:async r=>!closed&&admitted(r),invoke,previewRefreshKey:()=>closed||busy?null:previewKey(),cancelAi,invalidateAi,aiThreadSwitchAllowed:()=>!closed&&!busy,mountEmbeddedChat:(host,node,read)=>chat.mount(host,node,read),beforeCollectionSelection,canDepart,dirty,active,setAddressCommit:fn=>{addressCommit=fn;},releasePreview,takeRevision:()=>{const v=revisionHandoff;revisionHandoff=null;return v;},revisionCurrent:v=>canDepart()&&!active()&&selected===v.site&&snapshot?.revision===v.revision,takeCreated:()=>{const v=created;created='';return v;},takeArchived:()=>{const v=archived;archived='';return v;},dispose:()=>{cancelAi();closed=true;++epoch;preview?.dispose();design?.dispose();for(const c of controllers)c.abort();controllers.clear();}});
+   return Object.freeze({configurationEvidence:()=>({runtime:runtimeEvidence&&runtimeEvidence.site===selected&&runtimeEvidence.revision===snapshot?.revision?runtimeEvidence.composition:null,publishing:publishingEvidence&&publishingEvidence.site_id===selected&&publishingEvidence.revision===snapshot?.revision?publishingEvidence:null,placement:placementEvidence&&placementEvidence.site===selected&&placementEvidence.revision===snapshot?.revision?placementEvidence.inventory:null}),authorize:async r=>!closed&&admitted(r),invoke,previewRefreshKey:()=>closed||busy?null:previewKey(),cancelAi,invalidateAi,aiThreadSwitchAllowed:()=>!closed&&!busy,mountEmbeddedChat:(host,node,read)=>chat.mount(host,node,read),beforeCollectionSelection,canDepart,dirty,active,setAddressCommit:fn=>{addressCommit=fn;},releasePreview,invalidateRuntimeEvidence:()=>{runtimeEvidence=null;},takeRevision:()=>{const v=revisionHandoff;revisionHandoff=null;return v;},revisionCurrent:v=>canDepart()&&!active()&&selected===v.site&&snapshot?.revision===v.revision,takeCreated:()=>{const v=created;created='';return v;},takeArchived:()=>{const v=archived;archived='';return v;},dispose:()=>{cancelAi();closed=true;++epoch;preview?.dispose();design?.dispose();for(const c of controllers)c.abort();controllers.clear();}});
  }
  global.McelWebStudioPorts=Object.freeze({create,admitted});
 })(globalThis);

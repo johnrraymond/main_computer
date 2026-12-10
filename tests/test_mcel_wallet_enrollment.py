@@ -30,4 +30,4 @@ def test_wallet_requirements_projection_is_source_derived():
         assert actual[key]['wallet'] == expected[key]['wallet']
     contract = actual['app_contracts']['wallet']
     assert contract['current_runtime_status'] == 'scope-limited-semantic-runtime'
-    assert contract['contract_complete'] is False
+    assert contract['contract_complete'] is True

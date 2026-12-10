@@ -44,7 +44,7 @@ static inline SORef so_http_listen(SORef *a,size_t n){
     for(size_t i=0;i<8;i++)if(!so_http_integer(a[3+i],1,hi[i],v+i))return so_err("ValueError","HTTP resource ceiling exceeded");
     if(!so_get(a[2])||so_get(a[2])->kind!=PY3_SOBJ_CALLBACK)return so_err("TypeError","HTTP callback required");
     SORef p[]={a[0],a[1],so_num(PY3_SOBJ_INT,SO_HTTP_BODY_MAX),a[2],a[2],so_num(PY3_SOBJ_INT,4),so_num(PY3_SOBJ_INT,8),so_http_nil(),so_num(PY3_SOBJ_INT,1)};
-    SORef r=so_ws_listen(p,9);SOWire *w=so_ws_wire(so_get(r));if(!w)return r;
+    SORef r=so_ws_listen_with_reuse(p,9,1);SOWire *w=so_ws_wire(so_get(r));if(!w)return r;
     SOHTTP *h=so_http_new();if(!h){so_ws_close_fd(w);return so_err("OSError","HTTP listener allocation failed");}
     w->http=h;h->max_connections=v[0];h->max_headers=v[1];h->max_peer=v[2];h->header_limit=v[3];h->body_limit=v[4];h->header_ms=v[5];h->body_ms=v[6];h->idle_ms=v[7];h->timeout_ms=-1;return r;
 }

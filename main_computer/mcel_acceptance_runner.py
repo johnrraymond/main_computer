@@ -53,7 +53,7 @@ ENFORCEABLE_STATUSES = frozenset(
 )
 NON_ENFORCEABLE_STATUSES = frozenset({"draft", "planned", "open"})
 PYTEST_SUMMARY_PATTERN = re.compile(
-    r"(?P<count>\d+)\s+(?P<kind>passed|failed|skipped|xfailed|xpassed|errors?|warnings?)"
+    r"(?P<count>\d+)\s+(?P<kind>passed|failed|skipped|xfailed|xpassed|deselected|errors?|warnings?)"
 )
 
 
@@ -193,7 +193,8 @@ def load_requirements_registry(repo: Path):
 
 def acceptance_contracts(registry: Any) -> list[Any]:
     return sorted(
-        (block for block in registry.blocks if block.block_type == "mcel-acceptance" and block.app),
+        (block for block in registry.blocks
+         if block.block_type == "mcel-acceptance" and block.app),
         key=lambda block: (block.app or "", block.block_id),
     )
 
@@ -357,7 +358,9 @@ def load_package_acceptance(
             raise McelAcceptanceError(
                 f"Application package {record.package_root!r} is not valid for acceptance discovery."
             )
-        if not record.requirements or not record.tests_root or not record.acceptance_bindings:
+        if not record.acceptance_bindings:
+            continue
+        if not record.requirements or not record.tests_root:
             raise McelAcceptanceError(
                 f"Application package {record.app_id!r} does not declare package-local acceptance inputs."
             )
@@ -524,15 +527,14 @@ def load_package_acceptance(
 
 def combine_acceptance_sources(
     *,
-    central_contracts: Sequence[Any],
+    contracts: Sequence[Any],
     central_bindings: Mapping[str, Binding],
     central_metadata: Mapping[str, Any],
-    package_contracts: Sequence[Any],
     package_bindings: Mapping[str, Binding],
     package_metadata: Mapping[str, Any],
 ) -> tuple[list[Any], dict[str, Binding], dict[str, Any]]:
     contracts = sorted(
-        [*central_contracts, *package_contracts],
+        contracts,
         key=lambda block: (safe_string(block.app), block.block_id),
     )
     contract_counts = Counter(block.block_id for block in contracts)
@@ -541,7 +543,7 @@ def combine_acceptance_sources(
     )
     if duplicate_contracts:
         raise McelAcceptanceError(
-            "Duplicate acceptance contract ids across central and package sources: "
+            "Duplicate acceptance contract ids in registry inventory: "
             + ", ".join(duplicate_contracts)
         )
 
@@ -597,14 +599,27 @@ def validate_bindings(contracts: Sequence[Any], bindings: Mapping[str, Binding])
 
 
 def parse_pytest_summary(output: str) -> dict[str, int]:
+    # Only the final pytest terminal summary is evidence; diagnostic text is not.
+    lines = output.rstrip().splitlines()
+    if not lines:
+        return {}
+    line = lines[-1].strip().strip("=").strip()
+    match = re.fullmatch(r"(.+?) in \d+(?:\.\d+)?s(?: \(\d+:\d{2}:\d{2}\))?", line)
+    if match is None:
+        return {}
     counts: Counter[str] = Counter()
-    for match in PYTEST_SUMMARY_PATTERN.finditer(output):
-        kind = match.group("kind").lower()
+    for outcome in match.group(1).split(", "):
+        item = PYTEST_SUMMARY_PATTERN.fullmatch(outcome)
+        if item is None:
+            return {}
+        kind = item.group("kind").lower()
         if kind == "error":
             kind = "errors"
         elif kind == "warning":
             kind = "warnings"
-        counts[kind] += int(match.group("count"))
+        if kind in counts:
+            return {}
+        counts[kind] = int(item.group("count"))
     return dict(sorted(counts.items()))
 
 
@@ -638,6 +653,7 @@ def run_pytest_binding(
         *binding.selectors,
         "-q",
         *extra_pytest_args,
+        "--color=no",
     ]
     node_executable = None
     try:
@@ -662,26 +678,36 @@ def run_pytest_binding(
         timed_out = True
 
     duration_ms = round((time.monotonic() - started) * 1000)
-    summary = parse_pytest_summary("\n".join([stdout, stderr]))
+    summary = parse_pytest_summary(stdout)
     collected = sum(
         summary.get(key, 0)
         for key in ("passed", "failed", "skipped", "xfailed", "xpassed", "errors")
     )
+    incomplete = any(summary.get(key, 0) for key in ("skipped", "xfailed", "xpassed", "deselected"))
     if timed_out:
         status = "execution-error"
         reason = "pytest timed out"
-    elif return_code == 0 and summary.get("passed", 0) > 0:
-        status = "pass"
-        reason = ""
-    elif return_code == 5 or collected == 0:
-        status = "no-tests"
-        reason = "pytest did not collect any tests"
-    elif return_code == 1 or summary.get("failed", 0) or summary.get("errors", 0):
+    elif return_code == 1:
         status = "fail"
         reason = "one or more bound tests failed"
-    else:
+    elif return_code not in (0, 5):
         status = "execution-error"
         reason = f"pytest exited with code {return_code}"
+    elif incomplete:
+        status = "fail"
+        reason = "one or more bound tests did not pass (skipped, xfailed, xpassed or deselected)"
+    elif return_code == 5:
+        status = "no-tests"
+        reason = "pytest did not collect any tests"
+    elif summary.get("failed", 0) or summary.get("errors", 0):
+        status = "fail"
+        reason = "one or more bound tests failed"
+    elif summary.get("passed", 0) > 0:
+        status = "pass"
+        reason = ""
+    else:
+        status = "execution-error"
+        reason = "pytest did not produce a reliable passing test summary"
 
     return {
         "status": status,
@@ -1005,14 +1031,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     repo = (args.repo_root or repo_root_from_script()).resolve()
     try:
         registry = load_requirements_registry(repo)
-        central_contracts = acceptance_contracts(registry)
+        contracts = acceptance_contracts(registry)
         central_bindings, central_binding_metadata = load_bindings(args.bindings, repo)
-        package_contracts, package_bindings, package_binding_metadata = load_package_acceptance(repo)
+        _package_contracts, package_bindings, package_binding_metadata = load_package_acceptance(repo)
         contracts, bindings, binding_metadata = combine_acceptance_sources(
-            central_contracts=central_contracts,
+            contracts=contracts,
             central_bindings=central_bindings,
             central_metadata=central_binding_metadata,
-            package_contracts=package_contracts,
             package_bindings=package_bindings,
             package_metadata=package_binding_metadata,
         )

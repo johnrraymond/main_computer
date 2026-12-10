@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 from tools import mcel_code_editor_functional_parity_frob as frob
 
@@ -28,8 +29,9 @@ def test_oracle_is_bound_to_canonical_sources_only():
     assert set(evidence) == {str(path) for path in (frob.SOURCE, frob.MARKUP, frob.PORT, frob.RUNTIME)}
     for path, digest in evidence.items():
         assert digest == hashlib.sha256((frob.ROOT / path).read_text('utf8').encode()).hexdigest()
-    assert 'mcel_apps/code-editor/application.js' in evidence
-    assert 'mcel_apps/code-editor/application.html' in evidence
+    evidence_paths = {Path(path).as_posix() for path in evidence}
+    assert 'mcel_apps/code-editor/application.js' in evidence_paths
+    assert 'mcel_apps/code-editor/application.html' in evidence_paths
 
 
 def test_missing_semantic_save_intent_fails_inventory(monkeypatch):

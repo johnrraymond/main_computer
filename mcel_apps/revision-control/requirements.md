@@ -159,3 +159,16 @@ without changing their execution, condition, confirmation or sequence. Forms,
 state projections, navigation and semantic template groups are boundaries.
 The generic presentation options are opt-in; no app-specific renderer or
 chrome rules are introduced. All 111 effects and 125 intents remain intact.
+
+## REVCTRL-03 — Isolated canonical acceptance
+
+```mcel-acceptance
+id: revision-control.acceptance.canonical-isolated
+app: revision-control
+status: specified
+requires:
+  - The canonical paired HTML and JavaScript package compiles with the admitted revision authority, launcher and addressable workspace routes; no legacy Git Tools API fallback.
+  - Real disposable repository operations demonstrate project-scoped workspace and operation-list observations, pagination and isolation.
+  - The isolated browser fixture demonstrates inventory-only startup, explicit selected-work review and approval, preservation of unrelated staged changes, and native navigation with repository-scoped operation observations.
+  - Installed signed HTTPS, live Gitea writes, live publication, comprehensive security parity and production cutover require separate evidence; isolated acceptance does not certify them.
+```

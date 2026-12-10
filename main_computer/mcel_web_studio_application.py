@@ -17,7 +17,7 @@ ASSETS = tuple(BASE + name for name in (
     "mcel-semantic-color-presentation.js")) + (str(CONTROLLER_JS), BASE + "mcel-semantic-operational-runtime.js", BASE + "mcel-web-studio-design.js", BASE + "mcel-web-studio-preview.js", BASE + "mcel-web-studio-ports.js") + tuple(BASE + name for name in (
     "calculator-core.js", "dom-bindings/chat-console.js", "chat-thread-store.js",
     "chat-thread-controller.js", "chat-console-state.js", "chat-console-code-runtime.js",
-    "mcel-semantic-chat-console.js", "chat-console.js", "mcel-web-studio-chat.js", "mcel-web-studio-bootstrap.js"))
+    "mcel-semantic-chat-console.js", "chat-console.js", "mcel-web-studio-chat.js", "mcel-web-studio-configuration.js", "mcel-web-studio-bootstrap.js"))
 CSS = "main_computer/web/applications/styles/mcel-semantic-workbench.css"
 
 
@@ -27,7 +27,7 @@ def compile_web_studio(repo: Path = ROOT):
         raise CandidateHostError(f"Web Studio paired source invalid: {report.diagnostics}")
     ir = report.normalized_ir
     if (ir["application"]["appId"] != "web-studio" or ir["layouts"] or len(ir["surfaces"]) != 1
-            or {i["id"] for i in ir["intents"]} != {"intent:" + n for n in ("list-sites", "choose-site", "open-site", "open-file", "open-design", "stage-design", "discard-draft", "create-site", "save-file", "archive-site", "open-preview", "resize-preview", "close-preview", "set-preview-refresh", "inspect-runtime", "configure-backend", "select-blog", "prepare-sqlite", "bind-directus", "prepare-blog", "start-directus", "inspect-publishing", "reconcile-publishing", "plan-publishing", "publish-site", "configure-target", "discover-controller", "open-revisions", "propose-ai", "propose-ai-batch", "cancel-ai", "stage-ai")}):
+            or {i["id"] for i in ir["intents"]} != {"intent:" + n for n in ("list-sites", "choose-site", "open-site", "open-file", "open-design", "stage-design", "discard-draft", "create-site", "save-file", "archive-site", "open-preview", "resize-preview", "close-preview", "set-preview-refresh", "inspect-runtime", "open-directus", "configure-backend", "configure-runtimes", "select-blog", "prepare-sqlite", "bind-directus", "prepare-blog", "start-directus", "inspect-publishing", "reconcile-publishing", "plan-publishing", "publish-site", "configure-target", "discover-controller", "open-revisions", "propose-ai", "propose-ai-batch", "cancel-ai", "stage-ai")}):
         raise CandidateHostError("Unexpected WS08A application contract")
     return ir
 

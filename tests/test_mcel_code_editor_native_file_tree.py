@@ -159,3 +159,50 @@ def test_native_tree_fills_explorer_at_resizable_widths():
                     assert abs(ancestor['leftGap'])<=1 and abs(ancestor['rightGap'])<=1,geometry
             assert len(set(widths))==3,widths
         finally:browser.close()
+
+
+def test_native_toolbar_reconciles_availability_after_refresh_in_both_scheduler_modes():
+    from tools.mcel_code_editor_signal_acceptance import TRANSPORT_CONTROL
+    from tools.mcel_code_editor_functional_parity_frob import FIXTURE_JS
+    html=candidate_html(ROOT,promoted=True)
+    assert html.count(FIXTURE_JS)==1
+    html=html.replace(FIXTURE_JS,FIXTURE_JS+TRANSPORT_CONTROL,1)
+    assert html.count("signalSchedulerIntegration:true")==1
+    assert html.count("signalSchedulerStartEnabled:true")==1
+    with sync_playwright() as p:
+        browser,_=launch_semantic_browser(p)
+        try:
+            for enabled in (False,True):
+                page=browser.new_page(viewport={'width':1272,'height':900})
+                try:
+                    page.set_content(html if enabled else html.replace("signalSchedulerIntegration:true","signalSchedulerIntegration:false",1).replace("signalSchedulerStartEnabled:true","signalSchedulerStartEnabled:false",1))
+                    page.locator(TREE+' [data-record-key="src"]').wait_for()
+                    mode=page.evaluate('window.__mcelWorkbench.app.signalCandidateReport()')
+                    assert mode['integrationEnabled']==enabled,mode
+                    refresh=page.get_by_role('button',name='Refresh project files',exact=True)
+                    collapse=page.get_by_role('button',name='Collapse all',exact=True)
+                    page.mouse.move(0,0)
+                    def treatments():
+                        return [button.evaluate('''e=>{const c=getComputedStyle(e);return {
+                          disabled:e.disabled,role:e.getAttribute('data-mcel-color-role'),
+                          state:e.getAttribute('data-mcel-color-state'),foreground:c.color,
+                          background:c.backgroundColor,border:c.borderTopColor};}''') for button in (refresh,collapse)]
+                    before=treatments()
+                    assert all(not item['disabled'] and item['role']=='action.generic' and item['state'] for item in before),before
+                    for failure in (False,True):
+                        page.evaluate("window.__editorHoldNext='/editor/files'")
+                        if failure:page.evaluate("window.__editorFailNext='/editor/files'")
+                        count=len(calls(page,'/editor/files'))
+                        refresh.evaluate('e=>e.click()')
+                        page.wait_for_function('()=>window.__editorHeld.length===1')
+                        during=treatments()
+                        assert all(item['disabled'] for item in during),during
+                        assert all(item['state']!=prior['state'] for item,prior in zip(during,before)),(during,before)
+                        assert page.evaluate('window.__editorRelease()')==1
+                        page.wait_for_function('''()=>!document.querySelector('[aria-label="Refresh project files"]').disabled &&
+                          !document.querySelector('[aria-label="Collapse all"]').disabled''')
+                        assert treatments()==before,(enabled,failure,before,treatments())
+                        if not failure:assert len(calls(page,'/editor/files'))==count+1
+                        else:assert page.locator('[data-mcel-file-tree-status]').inner_text()
+                finally:page.close()
+        finally:browser.close()

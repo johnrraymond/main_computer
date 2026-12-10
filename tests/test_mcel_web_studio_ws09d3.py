@@ -36,6 +36,44 @@ def publish(root,site=SITE):
     p=plan(root,site);return ok(root,'publish',site,lane='remote-prod',plan_id=p['plan_id'],confirm=True)['receipt']
 
 
+def create_via_mcel(root,site):
+    code,result=call(root,BASE+'/create',{'site_id':site,'name':site})
+    assert code==200,result
+    assert result['site']['id']==site,'Unexpected site allocation; no publication admitted'
+    return result
+
+
+def save_revision(root,site,**files):
+    before=w.read_website_project_files(root,site)['revision']
+    code,result=call(root,BASE+'/save',{'site_id':site,'revision':before,'files':files})
+    assert code==200,result
+    assert result['site']['id']==site and result['revision']!=before
+    return result
+
+
+def verify_publication(root,site,receipt):
+    # Reuse the qualified, pinned TLS witness for the confidentiality probes;
+    # deployment and receipt verification remain the canonical MCEL authority.
+    from tools.web_studio_ws09d2a import PRIVATE, public_request
+    from main_computer.website_coolify_harness import safe_status
+    assert receipt['verified'] and receipt['site_id']==site
+    target=receipt['target']
+    assert remote.verify_public(target,receipt['receipt_id'])
+    witness={'domain':target['url'],'server_ip':target['server_ip']}
+    for path in (*PRIVATE,'site.json',protocol.MARKER):
+        assert public_request(witness,'/'+path)[0]==404, 'Private resource reachable: '+path
+    stored=next(r for r in pub._remote_receipts(root,site) if r['receipt_id']==receipt['receipt_id'])
+    client,binding=api.context(root,pub._target(root,w.load_website_project(root,site)))
+    assert all(target.get(k)==v for k,v in binding.items())
+    item=api.owned(client,target,stored['remote_owner'],stored['resource_uuid'])
+    assert item and api.observed_spec(item)==stored['compose_digest']
+    assert safe_status(item['applications'][0].get('status')).split(':')[0]=='running'
+    status,visit=call(root,URL+'?site='+site+'&lane=remote-prod')
+    assert status==200 and visit['url']==target['url'] and visit['evidence']=='recorded-verified'
+    print('WS09D3 MCEL PUBLICATION VERIFIED',site,receipt['receipt_id'],receipt['resource_uuid'],flush=True)
+
+
+
 class Client:
     def __init__(self,root):self.root=root;self.item=None;self.calls=[];self.online=False;self.fail=False
     def services(self):return [self.item] if self.item else []
@@ -56,7 +94,8 @@ class Client:
 
 @pytest.fixture
 def repo(tmp_path,monkeypatch):
-    seed(tmp_path)
+    create_via_mcel(tmp_path,SITE)
+    for other in ('beta-site','hub-site'):w.create_website_project(tmp_path,other,other)
     for n in (w.SITE_RUNTIME_SOURCE,Path('deploy/coolify/remote_site_release.py')):
         p=tmp_path/n;p.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/n,p)
     client=Client(tmp_path)
@@ -79,7 +118,7 @@ def test_canonical_create_reconcile_redeploy(repo):
     assert op(root,'plan',lane='remote-prod')[0]==400
     r=ok(root,'reconcile',receipt_id=r['receipt_id'])['receipt'];assert r['verified'] and len(c.calls)==2
     assert op(root,'reconcile',receipt_id=r['receipt_id'])[0]==400
-    w.save_website_project_files(root,SITE,css='body { color: red }')
+    save_revision(root,SITE,css='body { color: red }')
     r=publish(root);assert r['verified'] and r['resource_uuid']==RID
     assert c.calls[-2:]==[('PATCH','/services/'+RID),('POST','/services/'+RID+'/restart?latest=false')]
     assert call(root,URL+'?site='+SITE+'&lane=remote-prod')[1]['evidence']=='recorded-verified'
@@ -138,17 +177,24 @@ def test_live_canonical_coolify():
     if host in ('localhost','127.0.0.1','::1','host.docker.internal'):host=api.urlsplit(client.url).hostname
     ip=next(iter(api.addresses(host)));assert ':' not in ip
     config['domain']='https://'+site+'.'+ip+'.sslip.io/'
-    w.create_website_project(ROOT,site,site)
+    _,binding=api.context(ROOT,config)
+    assert binding['environment_name']=='website-harness','Only the dedicated website-harness environment is admitted'
+    assert not (ROOT/'runtime/websites'/site).exists(),'Disposable site collision'
     print('WS09D3 DISPOSABLE',site,config['domain'],flush=True)
+    create_via_mcel(ROOT,site)
+    save_revision(ROOT,site,html='<html><body><h1>MCEL publication one '+site+'</h1></body></html>')
     ok(ROOT,'configure-target',site,config=json.dumps(config),confirm=True)
     def reconcile(r):
         print('WS09D3 RECEIPT',r['receipt_id'],r.get('resource_uuid'),flush=True)
         if r['verified']:return r
-        exited_since=None
+        exited_since=None;last_state=None;last_print=0
         def observe():
-            nonlocal exited_since
+            nonlocal exited_since,last_state,last_print
             v=ok(ROOT,'reconcile',site,receipt_id=r['receipt_id'])['receipt']
-            print('WS09D3 OBSERVE',v.get('remote_state'),v.get('verification_error'),flush=True)
+            state=(v.get('remote_state'),v.get('verification_error',{}).get('code'))
+            now=time.monotonic()
+            if state!=last_state or now-last_print>=15:
+                print('WS09D3 OBSERVE',*state,flush=True);last_state=state;last_print=now
             if v.get('verification_error',{}).get('code')=='CONTAINER_EXITED':
                 if exited_since is None: exited_since=time.monotonic()
                 elif time.monotonic()-exited_since>=30:
@@ -156,8 +202,11 @@ def test_live_canonical_coolify():
             else: exited_since=None
             return v if v['verified'] else None
         return wait(observe,360,'CANONICAL_RELEASE_NOT_VERIFIED')
-    first=reconcile(publish(ROOT,site));w.save_website_project_files(ROOT,site,css='body { color: blue }')
-    second=reconcile(publish(ROOT,site));assert first['resource_uuid']==second['resource_uuid'] and first['target']['artifact_digest']!=second['target']['artifact_digest']
+    first=reconcile(publish(ROOT,site));verify_publication(ROOT,site,first)
+    save_revision(ROOT,site,html='<html><body><h1>MCEL publication two '+site+'</h1></body></html>',css='body { color: blue }')
+    second=reconcile(publish(ROOT,site));verify_publication(ROOT,site,second)
+    assert first['resource_uuid']==second['resource_uuid'] and first['receipt_id']!=second['receipt_id']
+    assert first['target']['artifact_digest']!=second['target']['artifact_digest'] and first['target']['index_sha256']!=second['target']['index_sha256']
     rows=pub._remote_receipts(ROOT,site);last=rows[-1];item=api.owned(client,last['target'],last['remote_owner'],last['resource_uuid']);assert item
     client.request('POST','/services/'+item['uuid']+'/stop?docker_cleanup=false')
     wait(lambda:client.request('GET','/services/'+item['uuid']).get('status','').split(':')[0] in ('exited','stopped'),180,'DISPOSABLE_STOP_NOT_VERIFIED')

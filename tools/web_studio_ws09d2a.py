@@ -106,7 +106,7 @@ _TRACE = ContextVar('website_trace', default=None)
 
 
 def safe_state(value):
-    if isinstance(value,str) and re.fullmatch(r'(?:running|exited|stopped|starting|restarting|created|unknown|degraded|unhealthy|healthy|dead|paused|removing)(?::(?:unknown|healthy|unhealthy|starting))?',value.lower()):
+    if isinstance(value,str) and re.fullmatch(r'(?:running|exited|stopped|starting|restarting|created|unknown|degraded|unhealthy|healthy|dead|paused|removing)(?::(?:unknown|healthy|unhealthy|starting))?(?::excluded)?',value.lower()):
         return value.lower()
     return 'unknown'
 
@@ -838,24 +838,71 @@ def staged_push(client,j,timeout,server,domain_suffix,*,static_only=False,lifecy
     if static_only:return
     j.set(status='INCOMPLETE')
     for profile in ('runtime','cms'):
-        tag=uuid.uuid4().hex[:16];target=target_for(client,server,'ws09d2-'+tag,domain_suffix)
-        child=Journal(ROOT/REPORTS/tag/'report.json',{'schema':j.data['schema'],'run_id':tag,'controller':j.data['controller'],'network':j.data['network'],'generation':j.data['generation'],'origin_digest':j.data['origin_digest'],'management_transport':j.data['management_transport'],'status':'INCOMPLETE','stage':'admission','checks':{},'transport':'COOLIFY_API_ONLY','placement':j.data['placement'],'target':target,'profile':profile,'parent_run_id':j.data['run_id']})
-        j.stage('gate-'+profile);j.set(gates={**j.data['gates'],profile:{'status':'INCOMPLETE','run_id':tag,'domain':target['domain']}})
-        print('WEBSITE HARNESS GATE',profile,'RUN',tag,'URL',target['domain'],flush=True)
-        token=_TRACE.set(Trace(child))
-        try:
-            if profile=='runtime':simple_release(client,child,timeout,profile)
-            elif lifecycle:campaign(client,child,timeout)
-            else:push_website(client,child,timeout)
-            require(child.data.get('status')=='PASS','GATE_NOT_VERIFIED')
-        except (Exception,KeyboardInterrupt) as exc:
-            reason=failure(exc)['code'];child.set(status='FAIL',error=reason);raise
-        finally:
-            _TRACE.reset(token)
-            j.set(gates={**j.data['gates'],profile:{'status':child.data['status'],'run_id':tag,'resource':child.data.get('resource'),'domain':target['domain'],'error':child.data.get('error')}})
-            print('WEBSITE HARNESS GATE REPORT',child.path,flush=True)
-    j.set(status='PASS',stage='gates-complete',error=None)
+        next_gate(client,j,timeout,server,domain_suffix,profile,lifecycle=lifecycle)
+    finish_ladder(j)
+
+
+def next_gate(client,j,timeout,server,domain_suffix,profile,*,lifecycle=False):
+    require(profile not in j.data['gates'],'GATE_ALREADY_ADMITTED')
+    tag=uuid.uuid4().hex[:16];target=target_for(client,server,'ws09d2-'+tag,domain_suffix)
+    child=Journal(ROOT/REPORTS/tag/'report.json',{'schema':j.data['schema'],'run_id':tag,'controller':j.data['controller'],'network':j.data['network'],'generation':j.data['generation'],'origin_digest':j.data['origin_digest'],'management_transport':j.data['management_transport'],'status':'INCOMPLETE','stage':'admission','checks':{},'transport':'COOLIFY_API_ONLY','placement':j.data['placement'],'target':target,'profile':profile,'parent_run_id':j.data['run_id']})
+    j.stage('gate-'+profile);j.set(gates={**j.data['gates'],profile:{'status':'INCOMPLETE','run_id':tag,'domain':target['domain']}})
+    print('WEBSITE HARNESS GATE',profile,'RUN',tag,'URL',target['domain'],flush=True)
+    token=_TRACE.set(Trace(child))
+    try:
+        if profile=='runtime':simple_release(client,child,timeout,profile)
+        elif lifecycle:campaign(client,child,timeout)
+        else:push_website(client,child,timeout)
+        require(child.data.get('status')=='PASS','GATE_NOT_VERIFIED')
+    except (Exception,KeyboardInterrupt) as exc:
+        reason=failure(exc)['code'];child.set(status='FAIL',error=reason);raise
+    finally:
+        _TRACE.reset(token)
+        j.set(gates={**j.data['gates'],profile:{'status':child.data['status'],'run_id':tag,'resource':child.data.get('resource'),'domain':target['domain'],'error':child.data.get('error')}})
+        print('WEBSITE HARNESS GATE REPORT',child.path,flush=True)
+
+
+def finish_ladder(j):
+    j.set(status='PASS',stage='gates-complete',error=None,last_operator_error=None)
     print('WEBSITE HARNESS ALL GATES PASS',flush=True)
+
+
+def resume_ladder(client,j,timeout):
+    """Recheck already deployed static and runtime gates; admit only CMS.
+
+    This is not a restart. A recorded CMS admission is never replayed.
+    """
+    d=j.data;gates=d.get('gates',{});p=d['placement'];target=d['target']
+    require(d.get('campaign')=='website-deployment-ladder' and d.get('profile')=='static' and d.get('stage')=='gate-runtime' and d.get('status') in ('FAIL','INCOMPLETE') and set(gates)=={'static','runtime'} and not d.get('parent_run_id'),'LADDER_RESUME_NOT_ADMITTED')
+    require(p.get('environment_name')==WEBSITE_ENVIRONMENT and gates['static']=={'status':'PASS','run_id':d['run_id'],'resource':d['resource'],'domain':target['domain']},'STATIC_GATE_NOT_ACCEPTED')
+    tag=gates['runtime'].get('run_id');require(isinstance(tag,str) and re.fullmatch(r'[a-f0-9]{16}',tag) and tag!=d['run_id'],'RUNTIME_GATE_IDENTITY_CHANGED')
+    child=Journal(ROOT/REPORTS/tag/'report.json');r=child.data
+    keys=('schema','controller','network','generation','origin_digest','management_transport','transport','placement')
+    require(all(r.get(k)==d.get(k) for k in keys) and r.get('run_id')==tag and r.get('parent_run_id')==d['run_id'] and r.get('profile')=='runtime' and r['target']['site']=='ws09d2-'+tag and r['target']['server_ip']==target['server_ip'] and r.get('resource')==gates['runtime'].get('resource') and r['target']['domain']==gates['runtime'].get('domain'),'RUNTIME_GATE_IDENTITY_CHANGED')
+    require(r.get('status') in ('FAIL','PASS') and r.get('stage') in ('reconcile-runtime-release','runtime-running') and (r.get('status')=='PASS' or r.get('error')=='HTTPS_RELEASE_VERIFICATION_TIMEOUT'),'RUNTIME_GATE_NOT_ADMITTED')
+    for witness,profile in ((j,'static'),(child,'runtime')):
+        wd=witness.data
+        require(wd.get('create_intent') is True and wd.get('start_intent') is True and wd.get('checks',{}).get('controller-resource-identity')=='PASS' and wd.get('initial_release',{}).get('profile')==profile and not any(wd.get(k) for k in ('deleted','delete_intent','cleanup_stop_intent','update_intent','second_release')),'GATE_WITNESS_NOT_ADMITTED')
+        require(owned(client,witness)==wd.get('resource'),'RESOURCE_IDENTITY_CHANGED')
+    # Resolve the exact saved environment and server before permitting a new resource.
+    env=api_call(client,'GET','/projects/'+p['project_uuid']+'/'+p['environment_uuid'])
+    require(env.get('uuid')==p['environment_uuid'] and env.get('name')==WEBSITE_ENVIRONMENT and env.get('id')==p['environment_id'],'ENVIRONMENT_IDENTITY_UNVERIFIED')
+    server=api_call(client,'GET','/servers/'+p['server_uuid'])
+    require(server.get('uuid')==p['server_uuid'],'SERVER_IDENTITY_UNVERIFIED')
+    host=urlsplit(target['domain']).hostname or '';prefix=target['site']+'.'
+    require(host.startswith(prefix),'DISPOSABLE_DNS_MISMATCH');suffix=host[len(prefix):]
+    require(target_for(client,server,target['site'],suffix)==target and target_for(client,server,r['target']['site'],suffix)==r['target'],'GATE_TARGET_CHANGED')
+    # Both verifications use the original strict TLS, release and privacy checks.
+    evidence=observe_release(client,j,d['initial_release'],timeout,verifier=inspect_simple)
+    j.set(initial_evidence=evidence);j.passed('static-https-runtime')
+    token=_TRACE.set(Trace(child))
+    try:
+        evidence=observe_release(client,child,r['initial_release'],timeout,verifier=inspect_simple)
+        child.set(initial_evidence=evidence,status='PASS',stage='runtime-running',stopped=False,error=None,last_operator_error=None);child.passed('runtime-https-runtime')
+    finally:_TRACE.reset(token)
+    j.set(gates={**gates,'runtime':{'status':'PASS','run_id':tag,'resource':r['resource'],'domain':r['target']['domain'],'error':None}},status='INCOMPLETE',error=None)
+    next_gate(client,j,timeout,server,suffix,'cms')
+    finish_ladder(j)
 
 
 def campaign(client,j,timeout):
@@ -911,7 +958,7 @@ def resume_redeploy(client,j,timeout):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument('action',choices=('discover','push','run','static','ladder','ladder-lifecycle','status','cleanup','resume','retry-start'))
+    parser.add_argument('action',choices=('discover','push','run','static','ladder','ladder-lifecycle','status','cleanup','resume','retry-start','resume-ladder'))
     parser.add_argument('--failed-activity-id',type=int,help='Operator-attested failed startup activity for this exact existing service');parser.add_argument('--host',default='coolify-b');parser.add_argument('--network',choices=('mainnet','testnet','test','dev'))
     parser.add_argument('--runtime-state-root',type=Path,default=Path('runtime/state'))
     for kind in ('server','project','environment'):
@@ -920,11 +967,11 @@ def main(argv=None):
     args=parser.parse_args(argv)
     require(30<=args.timeout<=900,'INVALID_TIMEOUT')
     require(args.failed_activity_id is None or (args.action=='retry-start' and args.failed_activity_id>0),'INVALID_FAILED_ACTIVITY_ID')
-    require(args.action not in ('push','run','static','ladder','ladder-lifecycle','cleanup','resume','retry-start') or args.admit_disposable,'EXPLICIT_DISPOSABLE_ADMISSION_REQUIRED')
+    require(args.action not in ('push','run','static','ladder','ladder-lifecycle','cleanup','resume','retry-start','resume-ladder') or args.admit_disposable,'EXPLICIT_DISPOSABLE_ADMISSION_REQUIRED')
     require(not args.delete_service or args.action=='cleanup','DELETE_ONLY_EXPLICIT_CLEANUP')
     require(not args.dedicated_website_environment or (args.action in ('push','run','static','ladder','ladder-lifecycle') and not args.environment_uuid and not args.environment_name),'WEBSITE_ENVIRONMENT_OVERRIDE_REFUSED')
     require(args.action not in ('static','ladder','ladder-lifecycle') or args.dedicated_website_environment,'DEDICATED_WEBSITE_ENVIRONMENT_REQUIRED')
-    existing=args.action in ('status','cleanup','resume','retry-start');require(existing==bool(args.run_id),'EXACT_RUN_ID_REQUIRED_FOR_EXISTING_RUN')
+    existing=args.action in ('status','cleanup','resume','retry-start','resume-ladder');require(existing==bool(args.run_id),'EXACT_RUN_ID_REQUIRED_FOR_EXISTING_RUN')
     tag=args.run_id or uuid.uuid4().hex[:16];require(re.fullmatch(r'[a-f0-9]{16}',tag),'INVALID_RUN_ID')
     require(existing or args.network is not None,'EXACT_NETWORK_REQUIRED')
     print('WEBSITE HARNESS RUN',tag,flush=True)
@@ -957,6 +1004,9 @@ def main(argv=None):
             if args.action=='retry-start':
                 require(observed and observed==j.data.get('resource'),'NO_OWNED_RESOURCE')
                 recover_static(client,j,args.timeout,failed_activity_id=args.failed_activity_id);return 0
+            if args.action=='resume-ladder':
+                require(observed and observed==j.data.get('resource'),'NO_OWNED_RESOURCE')
+                resume_ladder(client,j,args.timeout);return 0
             if args.action=='resume':
                 resume_redeploy(client,j,args.timeout);return 0
             require(j.data.get('create_intent') and observed and (j.data.get('resource') in (None,observed)),'NO_OWNED_RESOURCE');j.set(resource=observed)

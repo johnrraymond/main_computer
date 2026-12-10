@@ -6,6 +6,7 @@ runtime verification. Destructive reset is intentionally not admitted by WS05.
 import json
 import re
 from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 from main_computer import blog_install as blog
 from main_computer import website_project_manifest as websites
@@ -43,10 +44,12 @@ def route_path(value):
     return isinstance(value, str) and len(value) <= 240 and bool(re.fullmatch(r'/(?:[A-Za-z0-9_{}:.-]+/)*[A-Za-z0-9_{}:.-]*', value)) and not any(x in ('.','..') for x in value.split('/'))
 
 
-def validate_config(text):
-    require(isinstance(text, str) and 0 < len(text) <= 65536, 'Supply a backend configuration JSON object (maximum 64 KiB)')
-    config = json.loads(text)
-    require(isinstance(config, dict) and set(config) == {'runtime','base_path','entry','capabilities','routes'}, 'Backend configuration requires runtime, base_path, entry, capabilities and routes')
+LEGACY_FIELDS = {'runtime', 'base_path', 'entry', 'capabilities', 'routes'}
+DEFAULT_BACKEND = {'runtime': 'none', 'base_path': '/api', 'entry': 'backend/app.py', 'capabilities': [], 'routes': []}
+
+
+def _validate_runtime(config):
+    require(isinstance(config, dict) and set(config) == LEGACY_FIELDS, 'Backend configuration requires runtime, base_path, entry, capabilities and routes')
     require(isinstance(config['runtime'], str) and config['runtime'] in RUNTIMES, 'Unknown backend runtime')
     require(route_path(config['base_path']) and relative_entry(config['entry']), 'Invalid backend base path or entry')
     caps, routes = config['capabilities'], config['routes']
@@ -61,8 +64,142 @@ def validate_config(text):
     return config
 
 
+def _route_shape(path):
+    # A parameter can match any literal segment. Treat two overlapping routes
+    # conservatively as ambiguous, irrespective of the eventual framework.
+    parts = path.strip('/').split('/') if path != '/' else []
+    for part in parts:
+        require(bool(re.fullmatch(r'[A-Za-z0-9_.-]+|\{[A-Za-z_][A-Za-z0-9_]*\}', part)),
+                'Composition routes require literal segments or {parameter} segments')
+    names = [part for part in parts if part.startswith('{')]
+    require(len(names) == len(set(names)), 'Duplicate route parameter name')
+    # Express defaults to case-insensitive paths; reserve route ownership
+    # conservatively across frameworks.
+    return tuple(None if part.startswith('{') else part.casefold() for part in parts)
+
+
+def _overlap(a, b):
+    return len(a) == len(b) and all(x is None or y is None or x == y for x, y in zip(a, b))
+
+
+def validate_composition(config):
+    require(isinstance(config, dict) and set(config) == {'runtimes'}, 'Composition requires exactly runtimes')
+    rows = config['runtimes']
+    require(isinstance(rows, list) and len(rows) <= len(RUNTIMES - {'none'}), 'Runtimes must be a bounded list')
+    owners, entries, sources, routes = set(), set(), {}, []
+    for row in rows:
+        _validate_runtime(row)
+        runtime = row['runtime']
+        require(runtime != 'none' and runtime not in owners, 'Select each executable runtime at most once; empty list means static')
+        owners.add(runtime)
+        entry = row['entry'].casefold()
+        require(entry.startswith('backend/'), 'Composition entry must be private under backend/')
+        require(entry not in entries, 'Runtime entry paths must be distinct')
+        entries.add(entry)
+        require(sources.setdefault(entry, runtime) == runtime, 'Backend source cannot belong to different runtimes')
+        require(row['base_path'] == '/' or (not row['base_path'].endswith('/') and all(x is not None for x in _route_shape(row['base_path']))), 'Runtime base path must be literal and canonical')
+        require(runtime != 'worker' or not row['routes'], 'Worker runtime cannot own HTTP routes')
+        for route in row['routes']:
+            source = route['source'].casefold()
+            require(source.startswith('backend/'), 'Composition route source must be private under backend/')
+            require(sources.setdefault(source, runtime) == runtime, 'Backend source cannot belong to different runtimes')
+            path = route['path']
+            base = row['base_path']
+            require(path == base or base == '/' or path.startswith(base + '/'), 'Route is outside its runtime base path')
+            require(path == '/' or not path.endswith('/'), 'Composition routes must be canonical')
+            shape = _route_shape(path)
+            # The website server's reserved API namespace and homepage are not
+            # application routes. Parameter patterns cannot claim the namespace.
+            require(shape and not (len(shape) >= 2 and all(x is None or x == y for x, y in zip(shape[:2], ('api', 'site'))))
+                    and not _overlap(shape, ('api', 'hub', 'status'))
+                    and not (len(shape) == 1 and shape[0] in (None, 'api', 'index.html', 'style.css', 'script.js', 'runtime.js', 'favicon.ico')), 'Website-owned route namespace is reserved')
+            # GET may implicitly serve HEAD.
+            methods = {'GET', 'HEAD'} if route['method'] == 'GET' else {route['method']}
+            require(not any(methods & prior_methods and _overlap(shape, prior_shape) for prior_methods, prior_shape in routes), 'Ambiguous or duplicate composition route ownership')
+            routes.append((methods, shape))
+    return config
+
+
+def validate_config(text):
+    require(isinstance(text, str) and 0 < len(text) <= 65536, 'Supply a backend configuration JSON object (maximum 64 KiB)')
+    config = json.loads(text)
+    return validate_composition(config) if isinstance(config, dict) and 'runtimes' in config else _validate_runtime(config)
+
+
+def composition_config(raw):
+    """One saved authority: never retain a competing singular declaration."""
+    require(isinstance(raw, dict) and 'runtimes' in raw and not (LEGACY_FIELDS & set(raw)), 'Composition cannot coexist with a singular backend declaration')
+    return validate_config(json.dumps({'runtimes': raw['runtimes']}))
+
+
+def runtime_composition(raw):
+    if isinstance(raw, dict) and 'runtimes' in raw:
+        config = composition_config(raw)
+        return {'format': 'composition', 'runtimes': config['runtimes'],
+                'execution': 'remote_admission_required' if config['runtimes'] else 'static',
+                'publication_blocked': bool(config['runtimes'])}
+    # Existing sites are not rewritten; show the legacy choice as a projection.
+    # An incomplete legacy declaration is not silently promoted to a new one.
+    if not isinstance(raw, dict) or not LEGACY_FIELDS <= raw.keys():
+        return {'format': 'legacy', 'runtimes': [], 'execution': 'legacy_review_required', 'publication_blocked': False}
+    config = {k: raw[k] for k in LEGACY_FIELDS}
+    try:
+        _validate_runtime(config)
+    except (ValueError, TypeError, Error):
+        return {'format': 'legacy', 'runtimes': [], 'execution': 'legacy_review_required', 'publication_blocked': False}
+    return {'format': 'legacy', 'runtimes': [] if config['runtime'] == 'none' else [config],
+            'execution': 'legacy_declaration_only' if config['runtime'] != 'none' else 'static', 'publication_blocked': False}
+
+
+def validate_builder_transition(previous, current):
+    old = record(record(previous).get('backend'))
+    new = record(record(current).get('backend'))
+    if 'runtimes' in old:
+        require('runtimes' in new, 'Existing runtime composition cannot be replaced by a singular backend declaration; explicitly edit runtimes')
+    if 'runtimes' in new:
+        composition_config(new)
+
+
+def require_publishable_runtime(project):
+    raw = record(builder(project).get('backend'))
+    if 'runtimes' in raw:
+        require(not composition_config(raw)['runtimes'], 'Backend runtime composition is configured but execution is not admitted by the existing website publisher')
+
+
 def cms_connection(project):
     return record(record(record(project.manifest.get('backend')).get('cms')).get('local_connection'))
+
+
+def can_select_blog(project, plan, connection):
+    return bool(not plan['selected'] and not plan['enabled'] and not connection and not project.manifest.get('blog_install') and not record(project.manifest.get('runtime_config')).get('content') and not record(project.manifest.get('backend')).get('cms') and not sqlite_database_connections(project))
+
+
+def dedicated_connection(site, connection):
+    return (connection.get('managed') is True and connection.get('external') is False
+            and connection.get('service_name') == websites._safe_directus_service_name(site)
+            and connection.get('database_volume') == f'{site}_directus_database'
+            and connection.get('uploads_volume') == f'{site}_directus_uploads')
+
+
+def studio_address(project, plan, connection):
+    # Navigation only; never probe an arbitrary URL from the server. An inactive
+    # legacy CMS entry is not an active Blog dependency.
+    if not (plan['selected'] or plan['enabled']):
+        return ''
+    candidates = (connection.get('public_url'), websites._publish_directus_url_from_manifest(project.manifest))
+    for value in candidates:
+        if not isinstance(value, str) or not value or any(c.isspace() or ord(c) < 32 for c in value) or '\\' in value:
+            continue
+        try:
+            parsed = urlsplit(value)
+            if (parsed.hostname and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment
+                    and parsed.path in ('', '/') and (parsed.scheme == 'https' or
+                    (parsed.scheme == 'http' and parsed.hostname in ('127.0.0.1', 'localhost', '::1')))):
+                _ = parsed.port  # reject malformed ports
+                return value.rstrip('/') + '/admin/'
+        except ValueError:
+            continue
+    return ''
 
 
 def inspect_runtime(root, site):
@@ -70,9 +207,21 @@ def inspect_runtime(root, site):
     revision = websites._website_revision(project)
     contract = blog.blog_install_assumptions(root, site)
     connection = cms_connection(project)
-    config = builder(project).get('backend', {'runtime':'none','base_path':'/api','entry':'backend/app.py','capabilities':[],'routes':[]})
+    raw = builder(project).get('backend', DEFAULT_BACKEND)
+    composition = runtime_composition(raw)
+    config = composition_config(raw) if composition['format'] == 'composition' else raw
+    if composition['format']=='composition' and composition['runtimes']:
+        from main_computer import web_studio_runtime_release as release
+        try:
+            evidence,_=release.capture(project)
+            composition['publication_blocked']=not bool(evidence)
+        except (OSError,ValueError):
+            composition['execution']='source_required'
     return {'site_id':site,'revision':revision,'config':config,
-            'configuration_only':True,'runtime_plan':contract['blog_runtime_plan'],
+            'configuration_only':True,'runtime_composition':composition,'runtime_plan':contract['blog_runtime_plan'],
+            'studio_url':studio_address(project,contract['blog_runtime_plan'],connection),
+            'dedicated_start_scope':dedicated_connection(site,connection),
+            'can_select_blog':can_select_blog(project,contract['blog_runtime_plan'],connection),
             'layers':[{k:l[k] for k in ('id','label','status','existing_resource_detected')} for l in contract['layers']],
             'sqlite':contract['sqlite'], 'directus':contract['directus'],
             'connection':{k:connection[k] for k in ('mode','service_name','database_volume','uploads_volume','public_port','managed','external','reset_requested') if k in connection}}
@@ -112,7 +261,11 @@ def verify_start_scope(root, project, connection):
 def mutation(root, site, body):
     operation = body.get('operation')
     require(isinstance(operation,str) and operation in OPS, 'Unsupported runtime operation; storage reset is not admitted')
-    require(set(body) == {'site_id','revision','operation','confirm'} | OPS[operation] and body['confirm'] is True
+    fields = {'site_id','revision','operation','confirm'} | OPS[operation]
+    # Older callers omit both optional names; the UI submits both explicitly.
+    if operation == 'bind-directus' and set(body) == fields | {'database_volume','uploads_volume'}:
+        fields |= {'database_volume','uploads_volume'}
+    require(set(body) == fields and body['confirm'] is True
             and isinstance(body['revision'],str) and bool(body['revision']), 'Exact runtime operation, revision and confirmation required')
     project = websites.load_website_project(root, site)
     websites._require_website_revision(project, body['revision'])
@@ -124,11 +277,16 @@ def mutation(root, site, body):
     if operation == 'configure-backend':
         config = validate_config(body['config']); data = builder(project)
         # Preserve other builder sections and unknown incumbent backend fields.
-        data['backend'] = {**record(data.get('backend')), **config}
+        prior = record(data.get('backend'))
+        if 'runtimes' in config:
+            data['backend'] = {**{k:v for k,v in prior.items() if k not in LEGACY_FIELDS}, **config}
+        else:
+            require('runtimes' not in prior, 'Existing runtime composition requires a runtimes declaration; singular update refused')
+            data['backend'] = {**prior, **config}
         websites.save_website_project_files(root,site,builder=json.dumps(data,ensure_ascii=False,indent=2)+'\n',expected_revision=body['revision'])
         receipt['action'] = 'configuration_saved'
     elif operation == 'select-blog':
-        require(not plan['selected'] and not plan['enabled'] and not connection and not project.manifest.get('blog_install') and not record(project.manifest.get('runtime_config')).get('content') and not record(project.manifest.get('backend')).get('cms') and not sqlite_database_connections(project), 'Existing Blog/CMS/database configuration will not be reset; inspect it instead')
+        require(can_select_blog(project,plan,connection), 'Existing Blog/CMS/database configuration will not be reset; inspect it instead')
         result = blog.persist_blog_intent(root,site,{'runtime_lane':'local'})
         require(result.get('ok') is True,'Blog intent persistence failed')
         receipt['action'] = 'intent_saved'
@@ -154,7 +312,13 @@ def mutation(root, site, body):
             require(contract['sqlite']['connection_configured'] and contract['sqlite']['source_exists'],'Prepare SQLite first')
             require(body['mode'] in ('use_existing','create_new') and isinstance(body['port'],str) and re.fullmatch(r'[0-9]{1,5}',body['port']) and 1024 <= int(body['port']) <= 65535,'Choose a non-destructive Directus mode and valid port')
             require(not connection and status['cms'] not in ('ready','configured') and not plan['enabled'],'Existing CMS binding must not be silently replaced; inspect it instead')
-            result = blog.install_blog_layer(root,site,'cms',{'directus_connection':{'mode':body['mode'],'public_port':int(body['port'])},'keep_existing':True})
+            volumes = {}
+            for key, default in (('database_volume',f'{site}_directus_database'),('uploads_volume',f'{site}_directus_uploads')):
+                value = body.get(key,'')
+                require(isinstance(value,str) and (value == '' or websites.DIRECTUS_VOLUME_RE.fullmatch(value)), 'Choose valid Docker named volumes or leave both defaults')
+                volumes[key] = value or default
+            require(volumes['database_volume'] != volumes['uploads_volume'], 'Database and uploads require distinct volumes')
+            result = blog.install_blog_layer(root,site,'cms',{'directus_connection':{'mode':body['mode'],'public_port':int(body['port']),**volumes},'keep_existing':True})
             require(result.get('ok') is True,str(result.get('message') or 'Directus configuration failed'))
             receipt['action'] = 'binding_saved_not_started'
         elif operation == 'prepare-blog':
@@ -168,8 +332,7 @@ def mutation(root, site, body):
             receipt['action'] = 'prepared_pending_deploy'
         elif operation == 'start-directus':
             require(bool(connection) and status['cms'] in ('configured','ready','failed','blocked','deploying') and contract['sqlite']['source_exists'], 'Prepare SQLite and bind Directus first')
-            require(connection.get('managed') is True and connection.get('external') is False and connection.get('service_name') == websites._safe_directus_service_name(site)
-                    and connection.get('database_volume') == f'{site}_directus_database' and connection.get('uploads_volume') == f'{site}_directus_uploads', 'Shared or custom Directus storage requires separate ownership review; WS05 will not start it')
+            require(dedicated_connection(site,connection), 'Shared or custom Directus storage requires separate ownership review; WS05 will not start it')
             # Refuse known cross-site references even if the names look dedicated.
             for other in websites.list_website_projects(root,ensure_defaults=False):
                 if other.id != site:

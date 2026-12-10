@@ -47,6 +47,10 @@ class _Py3HTTPWriter:
         self.wire = wire
     def write(self, data):
         return _py3_http_wire.write(self.wire, data)
+    def flush(self):
+        # The wire write polls until every byte has been sent. There is no
+        # Python-side output buffer to drain, just as for SocketWriter.
+        return None
 class _Py3HTTPSocket:
     def __init__(self, wire):
         self.wire = wire

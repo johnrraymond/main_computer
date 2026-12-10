@@ -65,11 +65,22 @@ def test_current_catalog_references_real_requirements_contracts() -> None:
     assert "calculator.acceptance.no-hidden-mutation" in bindings
     assert bindings["calculator.acceptance.no-hidden-mutation"].selectors == (
         "tests/test_mcel_calculator_acceptance.py",
+        "tests/test_mcel_calculator_expanded.py::test_forged_capabilities_and_html_metadata_denied",
+        "tests/test_mcel_calculator_semantic_parity_migration.py::test_retired_result_question_port_refuses_legacy_and_forged_requests",
     )
-    assert "code-editor.acceptance.full-semantic-runtime" in bindings
-    assert bindings["code-editor.acceptance.full-semantic-runtime"].selectors == (
-        "tests/test_mcel_code_editor_semantic_adapter.py",
+    assert bindings["code-editor.acceptance.canonical-isolated"].selectors == (
+        "tests/test_mcel_code_editor_4b12_unification.py",
+        "tests/test_mcel_code_editor_functional_parity_frob.py",
+        "tests/test_mcel_code_editor_4b3_semantic_workspace.py",
+        "tests/test_mcel_code_editor_authorized_write_proof.py",
+        "tests/test_mcel_code_editor_write_receipt_validation.py",
+        "tests/test_mcel_project_edit_transaction.py",
+        "tests/test_mcel_semantic_editor_scm_definition_parity.py::test_studio_source_checks_and_clean_serialization_are_readonly_and_authorized",
     )
+    # Full-runtime acceptance remains due until its outstanding evidence is bound.
+    full_runtime = "code-editor.acceptance.full-semantic-runtime"
+    assert by_id[full_runtime].status == "specified"
+    assert full_runtime not in bindings
     for contract_id in (
         "website-builder.acceptance.website-project-model",
         "website-builder.acceptance.save-preview-publish-separated",
@@ -159,6 +170,47 @@ def test_pytest_binding_passes_only_after_collecting_a_passing_test(tmp_path: Pa
     assert result["passed"] is True
     assert result["testCount"] == 1
     assert result["summary"]["passed"] == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "args", "expected_status", "outcome"),
+    [
+        ("@pytest.mark.skip\ndef test_other(): pass", (), "fail", "skipped"),
+        ("@pytest.mark.xfail\ndef test_other(): assert False", (), "fail", "xfailed"),
+        ("@pytest.mark.xfail\ndef test_other(): pass", (), "fail", "xpassed"),
+        ("def test_other(): assert False", ("-k", "test_ok"), "fail", "deselected"),
+        ("def test_other(): assert False", ("-k", "nonexistent"), "fail", "deselected"),
+        ("def test_other(): assert False", (), "fail", "failed"),
+        ("def test_other(missing_fixture): pass", (), "fail", "errors"),
+        ("def test_other(): pass", ("--collect-only", "-s"), "execution-error", None),
+        ("def test_other(): pass", ("--invalid-mcel-test-option",), "execution-error", None),
+        ("def test_other(): pass", ("-qq",), "execution-error", None),
+    ],
+)
+def test_pytest_binding_refuses_incomplete_evidence(
+    tmp_path: Path, source: str, args: tuple[str, ...], expected_status: str, outcome: str | None
+) -> None:
+    (tmp_path / "test_demo.py").write_text(
+        "import pytest\nprint('1 passed')\ndef test_ok(): pass\n" + source + "\n",
+        encoding="utf-8",
+    )
+    bound = runner.Binding("demo.binding", "demo", "demo.acceptance", "pytest", ("test_demo.py",), "")
+    result = runner.run_pytest_binding(binding=bound, repo=tmp_path, extra_pytest_args=args, timeout_seconds=30)
+    assert result["status"] == expected_status, result
+    assert result["passed"] is False
+    if outcome:
+        assert result["summary"][outcome] > 0
+
+
+def test_pytest_summary_uses_only_terminal_outcomes() -> None:
+    assert runner.parse_pytest_summary("diagnostic: 999 passed\n1 passed, 1 warning in 0.01s\n") == {
+        "passed": 1, "warnings": 1,
+    }
+    assert runner.parse_pytest_summary("1 passed\n2 tests collected in 0.01s\n") == {}
+    assert runner.parse_pytest_summary("1 passed in 0.01s\ntrailing non-summary output\n") == {}
+    assert runner.parse_pytest_summary("=== 2 passed, 3 deselected in 65.12s (0:01:05) ===\n") == {
+        "passed": 2, "deselected": 3,
+    }
 
 
 def test_pytest_environment_prepends_resolved_node(tmp_path: Path) -> None:
@@ -277,6 +329,8 @@ def test_cli_lists_contracts_without_running_pytest() -> None:
     assert "calculator.acceptance.full-semantic-runtime" in completed.stdout
     assert "calculator.acceptance.layout-inference" in completed.stdout
     assert "calculator.binding.acceptance.full-semantic-runtime" in completed.stdout
+    assert "revision-control.acceptance.canonical-isolated" in completed.stdout
+    assert "revision-control.binding.acceptance.canonical-isolated" in completed.stdout
     package_contracts, _package_bindings, _metadata = runner.load_package_acceptance(ROOT)
     assert any(block.block_id in completed.stdout for block in package_contracts)
 
@@ -378,6 +432,25 @@ def test_package_local_acceptance_is_discovered_with_package_provenance() -> Non
     packages_by_app = {item["appId"]: item for item in metadata["packages"]}
     assert case.app_id in packages_by_app
 
+    catalog = runner.build_application_package_catalog(ROOT)
+    assert catalog.ok and not catalog.invalid_count
+    declared_apps = {record.app_id for record in catalog.packages if record.acceptance_bindings}
+    assert set(packages_by_app) == declared_apps
+    assert {bound.app_id for bound in bindings.values()} == declared_apps
+
+    # Packages without local bindings can retain centrally bound contracts.
+    registry_contracts = runner.acceptance_contracts(runner.load_requirements_registry(ROOT))
+    registry_ids = [block.block_id for block in registry_contracts]
+    assert len(registry_ids) == len(set(registry_ids))
+    assert {block.block_id for block in contracts} <= set(registry_ids)
+    assert registry_ids.count("email.acceptance.package") == 1
+    assert registry_ids.count("slh.acceptance.canonical-operations") == 1
+    central_bindings, _ = runner.load_bindings(runner.DEFAULT_BINDINGS, ROOT)
+    calculator_contracts = {block.block_id for block in registry_contracts if block.app == "calculator"}
+    assert "calculator" not in packages_by_app
+    assert calculator_contracts
+    assert calculator_contracts <= set(central_bindings)
+
     selected_bindings = [
         bound for bound in bindings.values()
         if bound.app_id == case.app_id and bound.source_kind == "package"
@@ -424,11 +497,30 @@ def test_central_and_package_binding_identity_collision_is_refused() -> None:
 
     with pytest.raises(runner.McelAcceptanceError, match="Duplicate acceptance binding ids"):
         runner.combine_acceptance_sources(
-            central_contracts=[block],
+            contracts=[block, package_block],
             central_bindings={central.contract_id: central},
             central_metadata={},
-            package_contracts=[package_block],
             package_bindings={package.contract_id: package},
+            package_metadata={},
+        )
+
+    from dataclasses import replace
+
+    overlapping = replace(package, binding_id="demo.binding.package", contract_id=central.contract_id)
+    with pytest.raises(runner.McelAcceptanceError, match="bound by both central and package sources"):
+        runner.combine_acceptance_sources(
+            contracts=[block],
+            central_bindings={central.contract_id: central},
+            central_metadata={},
+            package_bindings={overlapping.contract_id: overlapping},
+            package_metadata={},
+        )
+    with pytest.raises(runner.McelAcceptanceError, match="Duplicate acceptance contract ids in registry inventory"):
+        runner.combine_acceptance_sources(
+            contracts=[block, block],
+            central_bindings={},
+            central_metadata={},
+            package_bindings={},
             package_metadata={},
         )
 
