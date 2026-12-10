@@ -3120,6 +3120,10 @@ def create_website_project(
     clean_name = str(name or "").strip() or clean_id.replace("-", " ").title()
     clean_kind = str(kind or "static-site").strip() or "static-site"
     site_dir = safe_site_dir(repo_root, clean_id)
+    if clean_id == "great-library" and (site_dir / "site.json").exists():
+        from main_computer import web_studio_glr_local as glr
+        if glr.external(load_website_project(repo_root, clean_id)):
+            raise WebsiteProjectError("Adopted Great Library project cannot be replaced by static project creation")
     ensure_website_project_artifacts(
         site_dir,
         site_id=clean_id,
@@ -3330,6 +3334,9 @@ def archive_website_project(
     if clean_id in PROTECTED_ARCHIVE_SITE_IDS:
         raise WebsiteProjectError("Hub Site is protected and cannot be archived.")
     project = load_website_project(repo_root, clean_id)
+    from main_computer import web_studio_glr_local as glr
+    if glr.external(project):
+        raise WebsiteProjectError("Adopted Great Library cannot be archived by the static website manager")
     _require_website_revision(project, expected_revision)
     archive_dir = _archive_folder_for_site(repo_root, clean_id)
     archived_at = utc_now()
@@ -3506,6 +3513,9 @@ def save_website_project_files(
     assets: dict | None = None,
 ) -> WebsiteProject:
     project = load_website_project(repo_root, site_id)
+    from main_computer import web_studio_glr_local as glr
+    if glr.external(project):
+        raise WebsiteProjectError("Great Library source belongs to Backend-Frontend; static source save refused")
     _require_website_revision(project, expected_revision)
     from main_computer.website_assets import admit_imports
     if assets is not None and expected_revision is None:
@@ -4351,8 +4361,12 @@ def publish_website_remote_deploy(
     timeout_s: float = 45.0,
     strict_identity: bool = False,
 ) -> dict[str, Any]:
+    from main_computer import web_studio_glr_local as glr
+    project = load_website_project(repo_root, site_id)
+    if glr.external(project):
+        raise WebsiteProjectError("Adopted Great Library remote publication is not admitted")
     plan = remote_publish_plan(repo_root, site_id, lane)
-    site = load_website_project(repo_root, site_id).to_dict(repo_root)
+    site = project.to_dict(repo_root)
     command_result: dict[str, Any] = {
         "ok": False,
         "skipped": True,

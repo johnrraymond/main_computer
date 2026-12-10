@@ -28,6 +28,10 @@ def handle_web_studio_projects(handler, method):
             if not isinstance(body, dict) or path.query:
                 raise WebsiteProjectError('Exact AI proposal request required')
             site = exact_id(body.get('site_id'))
+            from main_computer import web_studio_glr_local as glr
+            from main_computer.website_project_manifest import load_website_project
+            if site==glr.SITE and glr.external(load_website_project(root,site)):
+                raise WebsiteProjectError('Great Library source belongs to Backend-Frontend; static AI editing refused')
             if set(body) == {'site_id', 'cancel_request_id'}:
                 result = cancel(root, site, body['cancel_request_id'])
             else:
@@ -87,6 +91,10 @@ def handle_web_studio_projects(handler, method):
                     from main_computer.web_studio_runtime import mutation
                     result = mutation(root, site, body)
                 elif path.path == BASE + '/preview' and set(body) in ({'site_id', 'revision', 'overlay', 'mode'}, {'site_id', 'revision', 'overlay', 'mode', 'assets'}):
+                    from main_computer import web_studio_glr_local as glr
+                    from main_computer.website_project_manifest import load_website_project
+                    if site==glr.SITE and glr.external(load_website_project(root,site)):
+                        raise WebsiteProjectError('Use the published local lane for Great Library')
                     from main_computer.web_studio_preview import SERVICE
                     result = SERVICE.create(root, site, body['revision'], body['overlay'], body['mode'], assets=body.get('assets', {}))
                 elif path.path == BASE + '/create' and set(body) == {'site_id', 'name'}:

@@ -5,7 +5,7 @@
  const fields=['html','css','js','builder','runtime_js'],editable=fields.slice(0,-1);
  const runtimeWrites=["configure-runtimes","configure-backend","select-blog","prepare-sqlite","bind-directus","prepare-blog","start-directus"];
  const publishWrites=["publish-site","configure-target"];
- const specs={"reconcile-publishing":["external-read",["receipt_id","site"]],"cancel-ai":["external-read",["site"]],"propose-ai-batch":["external-read",["site","tasks"]],"propose-ai":["external-read",["prompt","site"]],"stage-ai":["external-read",["site"]],"open-revisions":["external-read",["site","view"]],"inspect-publishing":["external-read",["site"]],"plan-publishing":["external-read",["lane","site"]],"publish-site":["consequential",["lane","site"]],"configure-target":["consequential",["config","site"]],"discover-controller":["external-read",["config","site"]],"inspect-runtime":["external-read",["site"]],"open-directus":["external-read",["site"]],"configure-runtimes":["consequential",["config","express","fastapi","site","worker"]],"configure-backend":["consequential",["config","site"]],"select-blog":["consequential",["site"]],"prepare-sqlite":["consequential",["site"]],"bind-directus":["consequential",["database_volume","mode","port","site","uploads_volume"]],"prepare-blog":["consequential",["site"]],"start-directus":["consequential",["site"]],"open-preview":["external-read",["device","mode","site"]],"resize-preview":["external-read",["device","site"]],"close-preview":["external-read",["site"]],"set-preview-refresh":["external-read",["enabled","site"]],"list-sites":["external-read",[]],"open-site":["external-read",["site"]],"open-file":["external-read",["file","site"]],"open-design":["external-read",["site"]],"stage-design":["external-read",["site"]],"discard-draft":["external-read",["site"]],"create-site":["consequential",["id","name"]],"save-file":["consequential",["body","site"]],"archive-site":["consequential",["site"]]};
+ const specs={"manage-local":["consequential",["action","site"]],"reconcile-publishing":["external-read",["receipt_id","site"]],"cancel-ai":["external-read",["site"]],"propose-ai-batch":["external-read",["site","tasks"]],"propose-ai":["external-read",["prompt","site"]],"stage-ai":["external-read",["site"]],"open-revisions":["external-read",["site","view"]],"inspect-publishing":["external-read",["site"]],"plan-publishing":["external-read",["lane","site"]],"publish-site":["consequential",["lane","site"]],"configure-target":["consequential",["config","site"]],"discover-controller":["external-read",["config","site"]],"inspect-runtime":["external-read",["site"]],"open-directus":["external-read",["site"]],"configure-runtimes":["consequential",["config","express","fastapi","site","worker"]],"configure-backend":["consequential",["config","site"]],"select-blog":["consequential",["site"]],"prepare-sqlite":["consequential",["site"]],"bind-directus":["consequential",["database_volume","mode","port","site","uploads_volume"]],"prepare-blog":["consequential",["site"]],"start-directus":["consequential",["site"]],"open-preview":["external-read",["device","mode","site"]],"resize-preview":["external-read",["device","site"]],"close-preview":["external-read",["site"]],"set-preview-refresh":["external-read",["enabled","site"]],"list-sites":["external-read",[]],"open-site":["external-read",["site"]],"open-file":["external-read",["file","site"]],"open-design":["external-read",["site"]],"stage-design":["external-read",["site"]],"discard-draft":["external-read",["site"]],"create-site":["consequential",["id","name"]],"save-file":["consequential",["body","site"]],"archive-site":["consequential",["site"]]};
  const check=(v,m)=>{if(!v)throw Error(m);};
  const validId=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(v);
  const normalized=v=>v.replace(/\r\n?/g,'\n');
@@ -23,8 +23,9 @@
    let drafts={}, assetDraft={}, publishPlan=null,revisionHandoff=null,aiProposal=null,aiRun=null,runtimeEvidence=null,publishingEvidence=null,placementEvidence=null;
    const controllers=new Set();
    const active=()=>!!design?.active();
+   const isExternal=v=>v?.site?.kind==="glr-local-existing";
    const currentValue=f=>drafts[f]??snapshot?.[f]??'';
-   function capture(){if(snapshot&&!active()&&editable.includes(file)){
+   function capture(){if(snapshot&&!isExternal(snapshot)&&!active()&&editable.includes(file)){
      const text=readDraft();
      // The textarea normalizes line endings; don't manufacture an edit.
      if(normalized(text)===normalized(snapshot[file]))delete drafts[file];
@@ -53,7 +54,7 @@
    }
    async function releasePreview(token){try{const r=await fetcher(base+'/preview/release',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});check(r.ok,'Preview release failed');}catch(e){notice('Preview release unconfirmed; session expires automatically');}}
    function observed(v,id){check(v.site?.id===id&&/^[0-9a-f]{64}$/.test(v.revision)&&fields.every(f=>typeof v[f]==='string'),'Website response identity or source mismatch');return v;}
-   function display(v,f,status,body=v?.[f]||'',designOpen=false){return {site:v?.site.id||'',revision:v?.revision||'',file:f,body,editable:!!v&&editable.includes(f)&&!designOpen,designOpen,status};}
+   function display(v,f,status,body=v?.[f]||'',designOpen=false){return {site:v?.site.id||'',revision:v?.revision||'',file:f,body,editable:!!v&&!isExternal(v)&&editable.includes(f)&&!designOpen,designOpen,status};}
    function beforeCollectionSelection(intent,next){if(intent!=='intent:choose-site')return false;if(!canDepart()){notice('Save or discard the current draft and finish pending work before changing websites.');return false;}if(next&&!validId(next))return false;if(!addressCommit(next))return false;preview?.close();design?.close();selected=next;runtimeEvidence=null;publishingEvidence=null;placementEvidence=null;publishPlan=null;aiProposal=null;snapshot=null;drafts={};assetDraft={};file='html';restoreDraft('');++epoch;return true;}
    function studioUrl(value){
      try{const u=new URL(value);return !u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/admin/'&&(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))?u.href:'';}catch(_){return '';}
@@ -65,8 +66,9 @@
      const priorCms=['ready','configured'].includes(l.cms), priorBlog=['ready','pending_deploy','configured'].includes(l.blog);
      const studio=studioUrl(v.studio_url), saved=x=>x===true?'Saved verification evidence':'Not verified';
      const composition=compositionEvidence(v), kinds=new Set(composition?.runtimes.map(r=>r.runtime)||[]);
-     return {applicationRuntimeSummary:composition?(composition.runtimes.length?composition.runtimes.map(r=>r.runtime+' · '+r.entry+' · '+r.routes.length+' HTTP routes').join(' | '):'Static application backend'):'Review existing declaration in Advanced before selecting runtimes',compositionExecution:composition?(composition.format==='legacy'&&kinds.size?'Legacy declaration — review and save to convert':composition.publication_blocked?'Publication blocked — review private source and routes':kinds.size?'Declared — not deployment verified':'Static application backend; CMS separate'):'Selection unavailable',fastapi:kinds.has('fastapi'),express:kinds.has('node-express'),worker:kinds.has('worker'),canConfigureRuntimes:!!composition,summary:'Saved configuration only — inspect does not probe live services. Publication is separate.',site:v.site_id,revision:v.revision,
-       contentRuntime:blog?'Blog':'Standard',configuration:String(p.state||'Unknown'),sqlite:prepared?'Prepared':'Not prepared',databaseLocation:d.source||'Not configured',
+     const local=v.local_lifecycle;
+     return {canManageLocal:!!local&&local.state!=="unavailable",applicationRuntimeSummary:local?"Great Library · adopted persistent deployment · "+local.state:composition?(composition.runtimes.length?composition.runtimes.map(r=>r.runtime+' · '+r.entry+' · '+r.routes.length+' HTTP routes').join(' | '):'Static application backend'):'Review existing declaration in Advanced before selecting runtimes',compositionExecution:local?'Existing containers only — no build or replacement':composition?(composition.format==='legacy'&&kinds.size?'Legacy declaration — review and save to convert':composition.publication_blocked?'Publication blocked — review private source and routes':kinds.size?'Declared — not deployment verified':'Static application backend; CMS separate'):'Selection unavailable',fastapi:kinds.has('fastapi'),express:kinds.has('node-express'),worker:kinds.has('worker'),canConfigureRuntimes:!!composition,summary:local?'Observed local Docker and release identity; static source editing not admitted.':'Saved configuration only — inspect does not probe live services. Publication is separate.',site:v.site_id,revision:v.revision,
+       contentRuntime:blog?'Blog':'Standard',configuration:String(local?.state||p.state||'Unknown'),sqlite:prepared?'Prepared':'Not prepared',databaseLocation:d.source||'Not configured',
        directus:bound?(v.dedicated_start_scope?'Dedicated binding saved':'Ownership review required; startup blocked'):(v.directus?.configured?'Existing CMS configuration; inspect binding':'Not bound'),
        storageMode:c.mode||'Not configured',service:c.service_name||v.site_id+'-directus (default)',port:c.public_port?String(c.public_port):'28200 (default)',
        databaseVolume:c.database_volume||v.site_id+'_directus_database (default)',uploadsVolume:c.uploads_volume||v.site_id+'_directus_uploads (default)',
@@ -92,6 +94,8 @@
      }
      check(!busy,'Website operation already pending');
      if('site' in a)check(a.site===selected,'Selected website changed');
+     if(isExternal(snapshot)&&!['open-site','open-file','discard-draft','open-preview','resize-preview','close-preview','set-preview-refresh','inspect-publishing','manage-local','create-site'].includes(n))throw Error('Adopted Great Library: manage its local lifecycle; edit source in Backend-Frontend');
+     if(n==='manage-local'){check(isExternal(snapshot)&&['start','stop','restart'].includes(a.action),'Open the adopted Great Library first');check(confirm(a.action+' the existing Great Library containers? Persistent storage is retained; no rebuild.'),'Local lifecycle cancelled');}
      const unsaved=dirty();
      if(['propose-ai','propose-ai-batch'].includes(n))aiProposal=null;
      if(['propose-ai','propose-ai-batch','stage-ai'].includes(n))check(snapshot&&selected&&!active()&&!unsaved,'Save or discard draft and close visual design before AI authoring');
@@ -179,6 +183,13 @@
          const v=await api('/preview',{site_id:selected,revision:snapshot.revision,overlay,mode:a.mode,...(Object.keys(assets).length?{assets}:{})});
          try{check(!closed&&ticket===epoch&&preview.generation?.()===previewGeneration&&readDraft()===prior&&(!active()||design.fingerprint()===visualBefore),'Preview superseded by a source edit or changed selection');const result=preview.open(v,selected,snapshot.revision,a.mode,a.device,key);settlement?.stageDiscard(()=>preview.close());return result;}
          catch(e){if(typeof v.token==='string')await releasePreview(v.token);throw e;}
+       }
+       if(n==='manage-local'){
+         preview?.close();
+         const v=await api('/publishing',{site_id:selected,revision:snapshot.revision,operation:n,action:a.action,confirm:true});
+         const updated=observed(v.project,selected);
+         check(!closed&&ticket===epoch&&updated.revision===snapshot.revision&&v.receipt?.site_id===selected&&v.receipt.operation===n&&v.receipt.lifecycle_action===a.action,'Lifecycle receipt mismatch; inspect before retrying');
+         return JSON.stringify(v.receipt,null,2);
        }
        if(n==='inspect-publishing'){
          check(snapshot,'Open a website first');const v=await api('/publishing?site='+encodeURIComponent(selected));

@@ -276,6 +276,9 @@ def _observe_remote(root,project,receipt,files=None):
 
 def inspect(root, site):
     project = w.load_website_project(root, site)
+    from main_computer import web_studio_glr_local as glr
+    if glr.external(project):
+        return {'site_id':site,'revision':w._website_revision(project),'local_lifecycle':glr.inspect(project),'target_locked':True,'target_unresolved':False,'mother_controllers':{'status':'unavailable','controllers':[]},'remote_receipts':[]}
     rows=_remote_receipts(root,site)
     return {'site_id':site,'revision':w._website_revision(project),'controller_authority':'Mother registered Coolify API only','legacy_targets_read_only':dc.site_publish_targets(project.manifest | {'id':site},root),
             'mother_controllers':mother_controllers(root),'target_locked':bool(project.manifest.get(api.ADOPTION_KEY) or any(r.get('verified') for r in rows)), 'target_unresolved':bool(_unresolved(rows)), 'coolify_target':project.manifest.get(api.KEY),'adoption':project.manifest.get(api.ADOPTION_KEY),'remote_receipts':[{k:r.get(k) for k in ('receipt_id','action','verified','remote_state','resource_uuid','remote_intent','verification_detail','recorded_at')} for r in rows[-20:]]}
@@ -325,6 +328,11 @@ def visit(root, site, lane):
     require(lane in LANES, 'Select an exact published website lane')
     project = w.load_website_project(root, site)
     revision = w._website_revision(project)
+    from main_computer import web_studio_glr_local as glr
+    if glr.external(project):
+        glr._binding(project)
+        require(lane=='local','Only the adopted Great Library local lane is admitted')
+        return {'site_id':site,'revision':revision,'lane':lane,'url':glr.URLS['public'],'port':8780,'evidence':'configured','recorded_at':'','live_verified':False,'read_only':True}
     evidence = 'configured'
     recorded_at = ''
     port = None
@@ -360,13 +368,19 @@ def visit(root, site, lane):
 
 def operation(root, site, body):
     op = body.get('operation')
-    extras = {'plan':{'lane'}, 'publish':{'lane','plan_id','confirm'}, 'configure-target':{'config','confirm'}, 'discover-controller':{'config'}, 'configure-controller':{'config','confirm'}, 'reconcile':{'receipt_id'}, 'review-adoption':{'config','resource_uuid'}, 'adopt-resource':{'config','resource_uuid','review_id','confirm'}}
+    extras = {'manage-local':{'action','confirm'}, 'plan':{'lane'}, 'publish':{'lane','plan_id','confirm'}, 'configure-target':{'config','confirm'}, 'discover-controller':{'config'}, 'configure-controller':{'config','confirm'}, 'reconcile':{'receipt_id'}, 'review-adoption':{'config','resource_uuid'}, 'adopt-resource':{'config','resource_uuid','review_id','confirm'}}
     require(op in extras and set(body)=={'site_id','revision','operation'} | extras[op], 'Exact publishing operation required')
     project = w.load_website_project(root, site)
     expected=root/'runtime/websites'/site
     require(not expected.is_symlink() and not getattr(expected,'is_junction',lambda:False)() and expected.resolve()==project.path, 'Linked website root refused')
     require(isinstance(body['revision'],str) and bool(body['revision']), 'Observed revision required')
     w._require_website_revision(project, body['revision'])
+    from main_computer import web_studio_glr_local as glr
+    if glr.external(project):
+        require(op=='manage-local' and body['confirm'] is True, 'Adopted Great Library allows only confirmed local lifecycle; source and remote deployment remain separate')
+        receipt=glr.manage(root,project,body['action'])
+        return {'project':w.read_website_project_files(root,site),'receipt':receipt}
+    require(op!='manage-local','Only an adopted Great Library supports this lifecycle operation')
     if op in ('review-adoption','adopt-resource'):
         require(isinstance(body['config'],str) and len(body['config'])<=16384,'Bounded adoption configuration required')
         config=api.validate(json.loads(body['config']))

@@ -161,6 +161,8 @@ def validate_builder_transition(previous, current):
 
 
 def require_publishable_runtime(project):
+    from main_computer import web_studio_glr_local as glr
+    require(not glr.external(project),'Adopted Great Library cannot use the generic website publisher')
     raw = record(builder(project).get('backend'))
     if 'runtimes' in raw:
         require(not composition_config(raw)['runtimes'], 'Backend runtime composition is configured but execution is not admitted by the existing website publisher')
@@ -205,6 +207,9 @@ def studio_address(project, plan, connection):
 def inspect_runtime(root, site):
     project = websites.load_website_project(root, site)
     revision = websites._website_revision(project)
+    from main_computer import web_studio_glr_local as glr
+    if glr.external(project):
+        return {'site_id':site,'revision':revision,'config':{},'local_lifecycle':glr.inspect(project)}
     contract = blog.blog_install_assumptions(root, site)
     connection = cms_connection(project)
     raw = builder(project).get('backend', DEFAULT_BACKEND)
@@ -269,6 +274,8 @@ def mutation(root, site, body):
             and isinstance(body['revision'],str) and bool(body['revision']), 'Exact runtime operation, revision and confirmation required')
     project = websites.load_website_project(root, site)
     websites._require_website_revision(project, body['revision'])
+    from main_computer import web_studio_glr_local as glr
+    require(not glr.external(project),'Adopted Great Library runtime configuration is owned by its source repository')
     contract = blog.blog_install_assumptions(root, site)
     plan = contract['blog_runtime_plan']
     connection = cms_connection(project)
