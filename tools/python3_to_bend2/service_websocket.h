@@ -31,7 +31,7 @@ static inline SORef so_ws_handle(int fd,int listener,unsigned size,unsigned port
     if(so_bytes+sizeof(SOWire)>SO_MAX_HEAP_BYTES){close(fd);return 0;}SOWire *w=calloc(1,sizeof(*w));if(!w){close(fd);return 0;}w->fd=fd;w->listener=listener;w->max_size=size;w->port=port;w->open_timeout_ms=8000;w->deadline=so_ws_clock()+w->open_timeout_ms;
     SORef r=so_new(listener?PY3_SOBJ_WS_SERVER:PY3_SOBJ_WS_CONNECTION);if(!r){close(fd);free(w);return 0;}so_get(r)->transport=w;so_bytes+=sizeof(*w);if(!listener)so_ws_live++;return r;
 }
-static inline SORef so_ws_listen(SORef *args,size_t n){
+static inline SORef so_ws_listen_with_reuse(SORef *args,size_t n,int reuse_address){
     if(n!=5&&n!=7&&n!=9)return 0;long long open_ms=8000,ping_ms=0,close_ms=0;int extended=0;
     if(n>=7){SOValue *queue=so_get(args[5]),*timeout=so_get(args[6]);double t,im;
         if(!queue||queue->kind!=PY3_SOBJ_INT||queue->num!=4)return so_err("ValueError","native WebSocket laboratory requires max_queue=4");
@@ -45,11 +45,16 @@ static inline SORef so_ws_listen(SORef *args,size_t n){
     SOValue *host=so_get(args[0]),*port=so_get(args[1]),*size=so_get(args[2]);
     if(!so_is_text(host)||(strcmp(host->text,"127.0.0.1")&&(!extended||strcmp(host->text,"0.0.0.0")))||!so_is_number(port)||port->num<0||port->num>65535||!so_is_number(size)||size->num<1||size->num>SO_WS_LIMIT)return so_err("ValueError","native WebSocket laboratory requires loopback and max_size <= 2105344");
     int fd=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);if(fd<0)return so_err("OSError","socket failed");
+    /* HTTPServer.allow_reuse_address permits rebinding after TIME_WAIT,
+     * not simultaneous listening. Do not enable SO_REUSEPORT. */
+    if(reuse_address){int one=1;if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof one)){int error=errno;close(fd);char msg[96];snprintf(msg,sizeof msg,"listener SO_REUSEADDR failed (errno=%d)",error);return so_err("OSError",msg);}}
     struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons((unsigned short)port->num),.sin_addr={.s_addr=htonl(!strcmp(host->text,"0.0.0.0")?INADDR_ANY:INADDR_LOOPBACK)}};socklen_t len=sizeof(a);
-    if(bind(fd,(struct sockaddr *)&a,sizeof a)||listen(fd,extended?128:32)||getsockname(fd,(struct sockaddr *)&a,&len)){close(fd);return so_err("OSError","listener bind failed");}
+    const char *stage=NULL;if(bind(fd,(struct sockaddr *)&a,sizeof a))stage="bind";else if(listen(fd,extended?128:32))stage="listen";else if(getsockname(fd,(struct sockaddr *)&a,&len))stage="getsockname";
+    if(stage){int error=errno;close(fd);char msg[96];snprintf(msg,sizeof msg,"listener %s failed (errno=%d)",stage,error);return so_err("OSError",msg);}
     SORef r=so_ws_handle(fd,1,(unsigned)size->num,ntohs(a.sin_port));SOValue *v=so_get(r);if(!v)return 0;SOWire *wire=v->transport;wire->open_timeout_ms=open_ms;wire->extended=extended;wire->ping_ms=ping_ms;wire->close_ms=close_ms;snprintf(wire->host,sizeof wire->host,"%s",host->text);
     if(!so_add(v,0,args[3])||!so_add(v,0,args[4])){so_ws_close_fd(v->transport);return 0;}return r;
 }
+static inline SORef so_ws_listen(SORef *args,size_t n){return so_ws_listen_with_reuse(args,n,0);}
 /* 0=pending, -1=end/error, 1=data. Buffer contains only bounded bytes. */
 static inline int so_ws_grow(unsigned char **buf,size_t *cap,size_t need,size_t limit){
     if(need>*cap){if(need>limit)return 0;size_t next=*cap?*cap:4096;while(next<need){if(next>limit/2){next=limit;break;}next*=2;}if(next>limit)next=limit;

@@ -171,7 +171,7 @@ def independent(args):
     action = args.action
     if action == 'push':action = 'static' if args.static_only else ('ladder-lifecycle' if args.exercise_lifecycle else 'ladder')
     command = [action]
-    if action in ('status','cleanup','retry-start'):
+    if action in ('status','cleanup','retry-start','resume-ladder'):
         command += ['--run-id',args.run_id]
     else:
         command += ['--network',args.network,'--host',args.controller]
@@ -181,7 +181,7 @@ def independent(args):
                 if value is not None:command += ['--'+kind+'-'+field,value]
         if getattr(args,'domain_suffix',None):command += ['--domain-suffix',args.domain_suffix]
     if action in ('static','ladder','ladder-lifecycle'):command += ['--dedicated-website-environment']
-    if action in ('static','ladder','ladder-lifecycle','cleanup','retry-start'):command += ['--admit-disposable']
+    if action in ('static','ladder','ladder-lifecycle','cleanup','retry-start','resume-ladder'):command += ['--admit-disposable']
     if hasattr(args,'wait_seconds'):command += ['--timeout',str(args.wait_seconds)]
     if getattr(args,'failed_activity_id',None) is not None:command += ['--failed-activity-id',str(args.failed_activity_id)]
     return deployment.main(command)
@@ -202,9 +202,9 @@ def main(argv=None):
         p=subs.add_parser(name,allow_abbrev=False);p.add_argument('--receipt-id',required=True)
         if name=='reconcile':p.add_argument('--wait-seconds',type=int,default=360)
     p=subs.add_parser('discover',allow_abbrev=False);placement_options(p)
-    for name in ('status','cleanup','retry-start'):
+    for name in ('status','cleanup','retry-start','resume-ladder'):
         p=subs.add_parser(name,allow_abbrev=False);p.add_argument('--run-id',required=True)
-        if name in ('cleanup','retry-start'):
+        if name in ('cleanup','retry-start','resume-ladder'):
             p.add_argument('--confirm',action='store_true');p.add_argument('--wait-seconds',type=int,default=360)
         if name=='retry-start':p.add_argument('--failed-activity-id',type=int,help='Confirm the latest failed Coolify startup activity for this run')
     p=subs.add_parser('push',allow_abbrev=False);group=p.add_mutually_exclusive_group()
@@ -216,10 +216,10 @@ def main(argv=None):
     if args.action=='discover':
         if not args.network or not args.controller:parser.error('discover requires --network and --controller')
         return independent(args)
-    if args.action in ('status','cleanup','retry-start'):
+    if args.action in ('status','cleanup','retry-start','resume-ladder'):
         if not re.fullmatch(r'[a-f0-9]{16}',args.run_id):parser.error('exact independent website run ID required')
         if getattr(args,'failed_activity_id',None) is not None and args.failed_activity_id<=0:parser.error('--failed-activity-id must be positive')
-        if args.action in ('cleanup','retry-start') and (not args.confirm or args.wait_seconds<30):parser.error(args.action+' requires --confirm and --wait-seconds >= 30')
+        if args.action in ('cleanup','retry-start','resume-ladder') and (not args.confirm or args.wait_seconds<30):parser.error(args.action+' requires --confirm and --wait-seconds >= 30')
         return independent(args)
     if args.action=='push':
         identity=bool(args.network or args.controller)

@@ -14,3 +14,55 @@ Native XLSX remains authoritative. The authenticated program API stores only cel
 
 ## OO04 / OO05 system integration
 File Manager classifies XLSX, XLS, CSV and TSV files as spreadsheets owned by ONLYOFFICE. The canonical link carries the observed root identifier and relative path; the user explicitly accepts the handoff. The backend re-resolves the file using the existing File Manager root boundary. A managed XLSX opens directly; outside files are imported as uniquely named native copies, without modifying the source or migrating any historical workbook. Direct imports support the same four formats. XLS uses the local signed Document Server conversion API and an expiring, server-bound capability to exactly the source bytes; no remote URLs are supplied by the browser. CSV/TSV import supports UTF-8 (with optional BOM) and BOM-marked UTF-16, types only unambiguous numbers, preserves leading zeros and treats formula-like text literally. CSV export from the MCEL header exports a bounded selected range of live values, escaping formula-like strings. Native editor export remains available for other ranges/formats. New blank XLSX generation has no legacy Spreadsheet dependency. ONLYOFFICE is the sole spreadsheet application. The original Spreadsheet application, routes, grid/formula engine, and legacy-only tests are retired; no compatibility reader or data migration is required. Run `python -m tools.mcel_onlyoffice_oo04_oo05_acceptance --authorize-disposable-writes` to run integration plus the certified OO01 and OO02/03 batteries. Add `--live-ai` to include real model inference. Structural worksheet relocation of code definitions remains unsupported.
+
+## Structured requirements
+
+```mcel-region
+id: onlyoffice.region.workbook
+app: onlyoffice
+status: specified
+region: Native workbook workspace
+role: isolated-editor-composition
+responsibility: Compose workbook inventory and selection, isolated Document Server editor, Advanced pane with shared Chat Console and code comments, saved revision history and activity.
+```
+
+```mcel-requirement
+id: onlyoffice.requirement.editor-authority
+app: onlyoffice
+status: specified
+type: safety
+aspect: authorization
+object: Authenticated workbook and admitted editor
+requirement: Preserve isolated HTTPS editor origin, authenticated workbook APIs, document keys, callback JWT, revision fencing and durable journal. Privileged MCEL pages never load Document Server JavaScript. Workbook mutation requires explicit reviewed approval.
+acceptance: Bound reads and writes by existing OO01 limits; enforce origin, source, channel and editor-token checks, expected values and dependency guards. Serialize editor switches; reload and verify uncertain mutations without automatic retry. Saved revision inspection, confirmed group checkpoints and historical copy preserve existing Revision Control authority.
+```
+
+```mcel-intent
+id: onlyoffice.intent.apply-workbook-writes
+app: onlyoffice
+status: specified
+intent: Apply reviewed writes through the admitted workbook editor
+risk: remote-mutation
+requires: Trusted approval after user review, matching workbook and editor token, at most 128 unique destinations, expected values and formulas and existing dependency guards.
+produces: Existing workbook mutation result; timeout or partial or unknown outcome requires editor reload and verification, never automatic retry.
+```
+
+```mcel-finding
+id: onlyoffice.finding.durable-save-evidence
+app: onlyoffice
+status: open
+aspect: evidence
+severity: info
+problem: A force-save request is not a durable-save receipt; isolated checks do not establish actual Document Server runtime parity.
+desired_behavior: Require durable persistence evidence and browser acceptance with the actual Document Server; reload and verify uncertain mutations.
+```
+
+```mcel-use-case
+id: onlyoffice.use-case.programmable-workbook
+app: onlyoffice
+status: specified
+type: roadmap-use-case
+primary_object: Workbook
+user_goal: Create, import, edit, program and save native workbooks.
+acceptance: Native XLSX remains authoritative; supported imports preserve original sources. Bounded live reads, opaque-origin code workers and explicitly reviewed writes retain their existing guards. Code attachment has separate approval and revision checking; no shared transaction or automatic code relocation is claimed.
+```

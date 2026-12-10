@@ -51,9 +51,13 @@
       "selectors": [
         "tests/test_mcel_code_editor_4b12_unification.py",
         "tests/test_mcel_code_editor_functional_parity_frob.py",
-        "tests/test_mcel_code_editor_4b3_semantic_workspace.py"
+        "tests/test_mcel_code_editor_4b3_semantic_workspace.py",
+        "tests/test_mcel_code_editor_authorized_write_proof.py",
+        "tests/test_mcel_code_editor_write_receipt_validation.py",
+        "tests/test_mcel_project_edit_transaction.py",
+        "tests/test_mcel_semantic_editor_scm_definition_parity.py::test_studio_source_checks_and_clean_serialization_are_readonly_and_authorized"
       ],
-      "notes": "Canonical paired-source compiler and browser acceptance against simulated external IO; live Windows source effects, Monaco and Aider remain separately required."
+      "notes": "Canonical paired-source compiler, simulated browser IO, disposable real-file writes through editor endpoints, hash-matched receipts, transaction recovery and source-only serialization preview. Native Monaco, live Windows source effects, real Aider and Code Editor annotation-to-finding evidence remain separately required."
     },
     {
       "id": "git-tools.binding.acceptance.semantic-readiness",
@@ -253,9 +257,12 @@
         "tests/test_mcel_worker_hub_navigation.py",
         "tests/test_mcel_worker_wallet_compat.py",
         "tests/test_mcel_worker_marketplace_parity.py",
-        "tests/test_worker_app_layout_contract.py"
+        "tests/test_worker_app_layout_contract.py",
+        "tests/test_mcel_worker_native_migration.py",
+        "tests/test_mcel_worker_enrollment_bridge.py",
+        "tests/test_mcel_worker_hub_choice_server.py"
       ],
-      "notes": "Canonical route and isolated browser controls; live signing and settlement remain separate."
+      "notes": "Canonical route, isolated browser controls, local observation and request-only enrollment boundaries; live approval, registration, signing, employment and settlement remain separate."
     },
     {
       "id": "wallet.binding.acceptance.canonical-treasury",
@@ -294,18 +301,6 @@
         "tests/test_mcel_chat_console_retirement.py"
       ],
       "notes": "Isolated browser and retirement checks; live provider and tool acceptance separate."
-    },
-    {
-      "id": "slh.binding.acceptance.canonical-operations",
-      "appId": "slh",
-      "acceptanceContractId": "slh.acceptance.canonical-operations",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_slh_canonical_enrollment.py",
-        "tests/test_mcel_slh_software_authenticator_ui.py",
-        "tests/test_mcel_slh_declared_semantic_updates.py::test_slh_owns_update_declarations_for_every_tab_and_identity_row"
-      ],
-      "notes": "Canonical composition, target context and isolated authority checks; no live service certification."
     }
   ]
 }

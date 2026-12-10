@@ -34,3 +34,55 @@ requires:
   - AI analysis is advisory and cannot itself authorize a mutation.
   - Isolated functional acceptance and live controller acceptance remain separate.
 ```
+
+## Structured requirements
+
+```mcel-region
+id: task-manager.region.operations
+app: task-manager
+status: specified
+region: Task Manager operations workspace
+role: observation-and-operations-surface
+responsibility: Present separate server processes, all processes, connections, hardware, schedules, operations and advisory AI.
+```
+
+```mcel-requirement
+id: task-manager.requirement.mutation-authority
+app: task-manager
+status: specified
+type: safety
+aspect: authorization
+object: Observed process, service and schedule identities
+requirement: Require explicit confirmation for process mutations bound to observed PID and creation generation. Refuse stale or consumed targets. Server lifecycle and schedule operations require explicit authorization; stale schedule revisions are refused. AI remains advisory.
+acceptance: Bounded polling and automatic first snapshot; mutations retain target identity and authorization checks and reject stale targets. AI analysis never authorizes a mutation.
+```
+
+```mcel-intent
+id: task-manager.intent.server-lifecycle
+app: task-manager
+status: specified
+intent: Explicitly authorize a bounded server lifecycle operation
+risk: remote-mutation
+requires: Explicit authorization through existing controller operations and existing target checks.
+produces: Existing operation result or refusal.
+```
+
+```mcel-finding
+id: task-manager.finding.live-controller-evidence
+app: task-manager
+status: open
+aspect: evidence
+severity: info
+problem: Enrollment and isolated functional acceptance do not establish full live controller certification. The P3 generated candidate is diagnostic, not a second package authority.
+desired_behavior: Keep the canonical paired package authoritative and live controller acceptance separate from isolated acceptance.
+```
+
+```mcel-use-case
+id: task-manager.use-case.system-administration
+app: task-manager
+status: specified
+type: roadmap-use-case
+primary_object: Observed process, service and schedule identities
+user_goal: Observe system resources and explicitly authorize bounded process, server and scheduling operations.
+acceptance: Separate process, connection, hardware and operations views; preserve observed identity and revision checks for authorized mutations; AI remains advisory.
+```

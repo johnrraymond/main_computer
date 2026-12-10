@@ -17,15 +17,31 @@ from main_computer import deployment_controllers as dc
 from main_computer import web_studio_remote_release as remote
 from main_computer import web_studio_coolify as api
 from main_computer.local_platform_registry import load_local_platform_registry
-from main_computer.web_studio_runtime import require, cms_connection, verify_start_scope, record
+from main_computer.web_studio_runtime import require, cms_connection, verify_start_scope, record, require_publishable_runtime
 
 LANES = {'local', 'dev', 'remote-prod'}
 # Process-local, single-use plans; durable execution evidence precedes external effects.
 _PLANS = {}
+_ADOPTIONS = {}
 
 
 def controllers(root):
     return dc.load_deployment_controller_registry(root, persist=False).to_dict()['controllers']
+
+
+def mother_controllers(root):
+    """Public inventory only; never disclose registry documents or credentials."""
+    from tools.seh_control import identity as st
+    try:
+        _, binding, document = st.read(root / 'runtime/state', 'mainnet')
+        rows = [{'controller_id': row['identity'], 'network': row['network']}
+                for row in st.sources(document)
+                if row['kind'] == 'network-controller' and row['enabled'] is True
+                and row['network'] in ('mainnet', 'testnet', 'test', 'dev')
+                and re.fullmatch(r'coolify-[A-Za-z0-9_-]{1,119}', row['identity'])]
+        return {'status': 'available', 'generation': binding.binding.generation, 'controllers': rows}
+    except Exception:
+        return {'status': 'unavailable', 'generation': None, 'controllers': []}
 
 
 def _tree_digest(project):
@@ -45,7 +61,64 @@ def _target(root, project):
     return api.validate(config)
 
 
+def _adoption_history(rows,target):
+    legacy=[r for r in rows if r.get('verified') and r.get('target',{}).get('mode')!='coolify-api']
+    if legacy:
+        adopted=target.get('adoption')
+        require(adopted and all(r.get('resource_uuid')==adopted['resource_uuid'] and not r.get('remote_owner') and _visit_url(r['target'].get('url'))==target['url'] for r in legacy),'Legacy managed release history requires separate migration review')
+    return [r for r in rows if r.get('verified') and r.get('target',{}).get('mode')=='coolify-api']
+
+
+def _adoption_review(root,project,config,rid):
+    require(not project.manifest.get(api.ADOPTION_KEY),'Existing adoption is immutable; review required')
+    rows=_remote_receipts(root,project.id)
+    require(not _unresolved(rows) and not any(r.get('verified') and r.get('target',{}).get('mode')=='coolify-api' for r in rows),'Existing managed or unresolved publication; adoption refused')
+    c=cms_connection(project)
+    require(not w._directus_reset_required(c) and c.get('mode')!='overwrite_existing','Destructive CMS reset is not admitted')
+    incumbent=project.manifest.get(api.KEY)
+    require(incumbent is None or incumbent==config,'Existing configured target differs')
+    legacy=record(record(project.manifest.get('publish_targets')).get('remote_prod'))
+    if legacy.get('domain'):
+        old_domain=urlsplit(_visit_url(legacy['domain']))
+        require(old_domain.hostname==urlsplit(config['domain']).hostname and old_domain.port in (None,80,443),'Existing website domain differs')
+    for key in ('resource_uuid','service_uuid'):
+        if legacy.get(key):require(legacy[key]==rid,'Recorded legacy resource differs')
+    existing_cms=w._publish_directus_url_from_manifest(project.manifest)
+    require(not existing_cms or existing_cms==config['cms_url'],'Existing CMS binding differs')
+    for other in w.list_website_projects(root,ensure_defaults=False):
+        if other.id==project.id:continue
+        raw=record(other.manifest.get(api.KEY));old=record(record(other.manifest.get('publish_targets')).get('remote_prod'))
+        for domain in (raw.get('domain'),old.get('domain')):
+            if domain:require(urlsplit(_visit_url(domain)).hostname!=urlsplit(config['domain']).hostname,'Website domain already assigned to another local project')
+        require(record(other.manifest.get(api.ADOPTION_KEY)).get('resource_uuid')!=rid and all(old.get(key)!=rid for key in ('resource_uuid','service_uuid')),'Resource already assigned to another local project')
+        require(not any(r.get('resource_uuid')==rid for r in _remote_receipts(root,other.id)),'Resource already has another local publication history')
+    client,target,_=api.target(root,project,config)
+    snapshot=api.adoption_snapshot(client,target,rid)
+    _adoption_history(rows,target|{'adoption':snapshot})
+    return snapshot
+
+
+def _assert_adoption_snapshot(client,target):
+    adopted=target['adoption']
+    require(api.adoption_snapshot(client,target,adopted['resource_uuid'])=={k:v for k,v in adopted.items() if k!='owner'},'Reviewed incumbent changed; no adoption update admitted')
+
+
+def _runtime_topology(target, prior):
+    """Bind a topology transition to verified history, never controller guesses."""
+    if not prior:return target
+    before=api.runtimes.names(prior[-1]['target']);after=api.runtimes.names(target)
+    known=set().union(*(api.runtimes.names(row['target']) for row in prior))
+    retired=known-after
+    if before!=after or retired:
+        require(not target.get('adoption'),'Legacy adoption cannot change runtime topology')
+        return target|{'runtime_topology':{'before':sorted(before),'after':sorted(after),'retired':sorted(retired),
+                                          'previous_receipt':prior[-1]['receipt_id'],'previous_compose_digest':prior[-1]['compose_digest']}}
+    return target
+
+
 def _scope(root, project, lane):
+    if lane != 'remote-prod':require_publishable_runtime(project)
+    else:api.runtimes.capture(project)  # Refuse missing private source before controller access.
     c = cms_connection(project)
     require(not w._directus_reset_required(c) and c.get('mode') != 'overwrite_existing', 'Destructive CMS reset is not admitted')
     if lane == 'remote-prod':
@@ -59,13 +132,16 @@ def _scope(root, project, lane):
                         require(urlsplit(_visit_url(domain)).hostname!=urlsplit(config['domain']).hostname,'Website domain already assigned to another local project')
         client,target,_=api.target(root,project,config)
         rows=_remote_receipts(root,project.id)
-        require(not any(r.get('verified') and r.get('target',{}).get('mode')!='coolify-api' for r in rows),'Legacy managed release history requires separate migration review')
-        prior=[r for r in rows if r.get('verified')]
+        prior=_adoption_history(rows,target)
         if prior:
             old=prior[-1];_remote_owner(rows,target)
+            target=_runtime_topology(target,prior)
             require(old['target'].get('origin_digest')==target['origin_digest'],'Controller origin changed')
-            item=api.owned(client,target,old['remote_owner'],old.get('resource_uuid'))
+            require(old['target'].get('environment_id')==target['environment_id'],'Coolify environment changed')
+            item=api.owned(client,old['target'],old['remote_owner'],old.get('resource_uuid'))
             require(item is not None and api.observed_spec(item)==old['compose_digest'],'Prior managed Compose changed; no update admitted')
+        elif target.get('adoption'):
+            _assert_adoption_snapshot(client,target)
         return target
     registry = load_local_platform_registry(root, create_if_missing=False)
     entry = registry.sites.get(project.id)
@@ -115,15 +191,19 @@ def _unresolved(rows):
 
 
 def _location(target):
-    return tuple(target.get(k) for k in ('controller_id','network','server_uuid','project_uuid','environment_uuid','url','cms_url'))
+    return tuple(target.get(k) for k in ('controller_id','network','server_uuid','project_uuid','environment_uuid','url','cms_url','cms_mode'))
 
 
 def _remote_owner(rows,target):
     require(not _unresolved(rows),'Unresolved remote deployment; reconcile existing receipt before any new release')
-    verified=[r for r in rows if r.get('verified') is True]
+    verified=_adoption_history(rows,target)
     require(all(r.get('target',{}).get('mode')=='coolify-api' and _location(r['target'])==_location(target) for r in verified),'Existing managed target cannot be rebound automatically')
     owners={row.get('remote_owner') for row in verified}
     require(len(owners)<=1 and all(isinstance(x,str) and re.fullmatch(r'[a-f0-9]{32}',x) for x in owners),'Remote ownership evidence requires review')
+    if target.get('adoption'):
+        owner=target['adoption']['owner']
+        require(not owners or owners=={owner},'Adopted owner changed')
+        return owner
     return next(iter(owners)) if owners else uuid.uuid4().hex
 
 
@@ -139,22 +219,34 @@ def _observe_remote(root,project,receipt,files=None):
         client,binding=api.context(root,_target(root,project))
         require(all(target.get(k)==v for k,v in binding.items()),'Controller registration or placement changed; review required')
         if files is not None:
-            spec=api.spec(root,target,files,owner,receipt_id)
-            prior=[r for r in _remote_receipts(root,project.id) if r.get('verified') and r['receipt_id']!=receipt_id]
+            prior=_adoption_history([r for r in _remote_receipts(root,project.id) if r['receipt_id']!=receipt_id],target)
             previous=prior[-1] if prior else None
-            item=api.owned(client,target,owner,previous.get('resource_uuid') if previous else None)
+            require(_runtime_topology({k:v for k,v in target.items() if k!='runtime_topology'},prior)==target,'Prior runtime topology changed after admission')
+            item=api.owned(client,previous['target'] if previous else target,owner,previous.get('resource_uuid') if previous else None)
             if previous:
                 require(item is not None and api.observed_spec(item)==previous['compose_digest'],'Prior managed Compose changed; no update admitted')
                 require(previous['target'].get('origin_digest')==target['origin_digest'],'Controller origin changed')
-                # Verify the old live release before replacing it. No storage mounts are admitted.
+                require(previous['target'].get('environment_id')==target['environment_id'],'Coolify environment changed')
+                # Verify the old live release and preserve the exact admitted CMS/volumes.
                 require(remote.verify_public(previous['target'],previous['receipt_id']),'Previous runtime unavailable')
+                spec=api.spec(root,target,files,owner,receipt_id,previous_spec=api.saved_spec(item))
                 receipt.update(resource_uuid=item['uuid'],compose_digest=api.sha(spec),remote_intent='update')
+                _save_receipt(root,receipt)
+                client.request('PATCH','/services/'+item['uuid'],api.payload(target,spec))
+                receipt['remote_intent']='restart';_save_receipt(root,receipt)
+                client.request('POST','/services/'+item['uuid']+'/restart?latest=false')
+            elif target.get('adoption'):
+                _assert_adoption_snapshot(client,target)
+                require(item is not None and api.observed_spec(item)==target['adoption']['compose_digest'],'Reviewed incumbent changed')
+                spec=api.spec(root,target,files,owner,receipt_id,previous_spec=api.saved_spec(item))
+                receipt.update(resource_uuid=item['uuid'],compose_digest=api.sha(spec),remote_intent='adopt-update')
                 _save_receipt(root,receipt)
                 client.request('PATCH','/services/'+item['uuid'],api.payload(target,spec))
                 receipt['remote_intent']='restart';_save_receipt(root,receipt)
                 client.request('POST','/services/'+item['uuid']+'/restart?latest=false')
             else:
                 require(item is None,'Unowned preexisting Coolify service; no adoption')
+                spec=api.spec(root,target,files,owner,receipt_id)
                 receipt.update(compose_digest=api.sha(spec),remote_intent='create');_save_receipt(root,receipt)
                 body={k:target[k] for k in ('project_uuid','environment_uuid','environment_name','server_uuid')} | api.payload(target,spec) | {'name':api.name(target,owner),'description':'Web Studio managed '+project.id+' '+owner}
                 result=client.request('POST','/services',body);rid=result.get('uuid')
@@ -186,7 +278,7 @@ def inspect(root, site):
     project = w.load_website_project(root, site)
     rows=_remote_receipts(root,site)
     return {'site_id':site,'revision':w._website_revision(project),'controller_authority':'Mother registered Coolify API only','legacy_targets_read_only':dc.site_publish_targets(project.manifest | {'id':site},root),
-            'coolify_target':project.manifest.get(api.KEY),'remote_receipts':[{k:r.get(k) for k in ('receipt_id','action','verified','remote_state','resource_uuid','remote_intent','verification_detail','recorded_at')} for r in rows[-20:]]}
+            'mother_controllers':mother_controllers(root),'target_locked':bool(project.manifest.get(api.ADOPTION_KEY) or any(r.get('verified') for r in rows)), 'target_unresolved':bool(_unresolved(rows)), 'coolify_target':project.manifest.get(api.KEY),'adoption':project.manifest.get(api.ADOPTION_KEY),'remote_receipts':[{k:r.get(k) for k in ('receipt_id','action','verified','remote_state','resource_uuid','remote_intent','verification_detail','recorded_at')} for r in rows[-20:]]}
 
 
 def _visit_url(value, *, local_port=None):
@@ -268,13 +360,35 @@ def visit(root, site, lane):
 
 def operation(root, site, body):
     op = body.get('operation')
-    extras = {'plan':{'lane'}, 'publish':{'lane','plan_id','confirm'}, 'configure-target':{'config','confirm'}, 'discover-controller':{'config'}, 'configure-controller':{'config','confirm'}, 'reconcile':{'receipt_id'}}
+    extras = {'plan':{'lane'}, 'publish':{'lane','plan_id','confirm'}, 'configure-target':{'config','confirm'}, 'discover-controller':{'config'}, 'configure-controller':{'config','confirm'}, 'reconcile':{'receipt_id'}, 'review-adoption':{'config','resource_uuid'}, 'adopt-resource':{'config','resource_uuid','review_id','confirm'}}
     require(op in extras and set(body)=={'site_id','revision','operation'} | extras[op], 'Exact publishing operation required')
     project = w.load_website_project(root, site)
     expected=root/'runtime/websites'/site
     require(not expected.is_symlink() and not getattr(expected,'is_junction',lambda:False)() and expected.resolve()==project.path, 'Linked website root refused')
     require(isinstance(body['revision'],str) and bool(body['revision']), 'Observed revision required')
     w._require_website_revision(project, body['revision'])
+    if op in ('review-adoption','adopt-resource'):
+        require(isinstance(body['config'],str) and len(body['config'])<=16384,'Bounded adoption configuration required')
+        config=api.validate(json.loads(body['config']))
+        rid=body['resource_uuid']
+        snapshot=_adoption_review(root,project,config,rid)
+        now=time.monotonic()
+        for key,value in list(_ADOPTIONS.items()):
+            if value[-1]<now:del _ADOPTIONS[key]
+        binding=(str(root.resolve()),site,body['revision'],config,snapshot)
+        if op=='review-adoption':
+            while len(_ADOPTIONS)>=64:_ADOPTIONS.pop(next(iter(_ADOPTIONS)))
+            token=secrets.token_hex(24);_ADOPTIONS[token]=(*binding,now+300)
+            return {'site_id':site,'revision':body['revision'],'review_id':token,'snapshot':snapshot,'target':config,'expires_in_seconds':300,'read_only':True}
+        require(body['confirm'] is True and isinstance(body['review_id'],str),'Explicit adoption confirmation required')
+        admission=_ADOPTIONS.pop(body['review_id'],None)
+        require(admission is not None and admission[:-1]==binding,'Adoption review expired, used, or incumbent changed; review again')
+        w._require_website_revision(w.load_website_project(root,site),body['revision'])
+        manifest=dict(project.manifest);manifest[api.KEY]=config
+        manifest[api.ADOPTION_KEY]=snapshot|{'owner':uuid.uuid4().hex}
+        from main_computer.website_mutation_authority import commit
+        commit(root,site,{'site.json':(json.dumps(manifest,indent=2)+'\n').encode('utf-8')})
+        return {'project':w.read_website_project_files(root,site),'receipt':{'site_id':site,'operation':op,'verified':False,'action':'adoption_recorded_no_remote_write','resource_uuid':rid}}
     if op=='reconcile':
         require(isinstance(body['receipt_id'],str) and re.fullmatch(r'[a-f0-9]{32}',body['receipt_id']),'Exact remote receipt required')
         rows=_remote_receipts(root,site)
@@ -282,7 +396,7 @@ def operation(root, site, body):
         require(receipt is not None and receipt.get('remote_owner'),'Managed remote receipt required')
         require(not receipt.get('verified') and receipt in _unresolved(rows),'Only unresolved receipts may be reconciled')
         t=_target(root,project); prior=receipt['target']
-        require(prior.get('mode')=='coolify-api' and all(prior.get(k)==v for k,v in t.items()),'Remote target changed or legacy receipt; ownership review required')
+        require(prior.get('mode')=='coolify-api' and all(prior.get(k)==v for k,v in t.items()) and prior.get('adoption')==project.manifest.get(api.ADOPTION_KEY),'Remote target changed or legacy receipt; ownership review required')
         # Observe the admitted historical release, not the current local draft.
         return {'site_id':site,'revision':body['revision'],'receipt':{k:v for k,v in _observe_remote(root,project,receipt).items() if k!='remote_owner'}}
     if op=='discover-controller':
@@ -295,7 +409,7 @@ def operation(root, site, body):
         require(not _unresolved(_remote_receipts(root,site)),'Reconcile unresolved remote deployment before changing target')
         config=api.validate(json.loads(body['config']))
         prior=[r for r in _remote_receipts(root,site) if r.get('verified')]
-        require(not prior or project.manifest.get(api.KEY)==config,'Existing managed placement is immutable; migration review required')
+        require(not (prior or project.manifest.get(api.ADOPTION_KEY)) or project.manifest.get(api.KEY)==config,'Existing managed placement is immutable; migration review required')
         api.context(root,config)
         manifest=dict(project.manifest);manifest[api.KEY]=config
         atomic_bytes(project.path/'site.json',(json.dumps(manifest,indent=2)+'\n').encode('utf-8'))
@@ -324,6 +438,7 @@ def operation(root, site, body):
                'state':'execution_admitted'}
     if lane=='remote-prod':
         _,current,files=api.target(root,project,_target(root,project))
+        current=_runtime_topology(current,_adoption_history(_remote_receipts(root,site),current))
         require(target==current,'Remote artifact or placement changed after plan')
         receipt['remote_owner']=_remote_owner(_remote_receipts(root,site),target)
         _save_receipt(root,receipt)

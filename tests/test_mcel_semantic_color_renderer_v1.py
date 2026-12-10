@@ -127,3 +127,57 @@ def test_non_authored_app_infers_theme_without_any_explicit_color_opt_in():
     assert result['report']['status']=='applied' and result['report']['source']=='semantic-inference',result
     assert result['report']['authored']==0 and result['bindings']==111 and result['styles']==1,result
     assert result['generatedRoles']==0,result
+
+
+def test_generated_color_respects_native_ownership_across_rebind_and_unmount():
+    with sync_playwright() as p:
+        browser=_chrome(p,None)
+        try:
+            page=browser.new_page()
+            _storage(page)
+            page.set_content(_page())
+            result=page.evaluate('''() => {
+              const root=document.createElement('div');
+              root.innerHTML=`<div data-mcel-region="region:ownership">
+                <button id="ordinary">Ordinary</button>
+                <button id="boundary" data-mcel-unchromable="true">Native root</button>
+                <div id="native" data-mcel-unchromable="true">
+                  <textarea id="input" style="background:transparent;color:transparent;border-color:transparent"></textarea>
+                  <button id="row">Native row</button>
+                </div>
+                <div id="transfer"><button id="transferred">Transfer</button></div>
+              </div>`;
+              document.body.append(root);
+              const ir={schema:'mcel.application-ir.v1',intents:[],surfaces:[{
+                nodes:[],interfaceIntent:{regions:[{id:'region:ownership',purpose:'workspace'}]}}]};
+              const e=id=>root.querySelector('#'+id);
+              const attributes=id=>['data-mcel-color-state','data-mcel-color-role'].map(k=>e(id).getAttribute(k));
+              const appearance=()=>{const c=getComputedStyle(e('input'));return [c.backgroundColor,c.color,c.borderTopColor];};
+              const before=appearance();
+              const binding=McelSemanticColorPresentation.mount({root,ir,inference:true,theme:'theme-machine'});
+              const initial={status:binding.status,ordinary:attributes('ordinary'),boundary:attributes('boundary'),
+                input:attributes('input'),row:attributes('row'),transferred:attributes('transferred'),appearance:appearance()};
+              e('transfer').setAttribute('data-mcel-unchromable','true');
+              e('native').insertAdjacentHTML('beforeend','<input id="late">');
+              const refreshed=binding.refresh({structureChanged:true});
+              const after={status:refreshed.status,ordinary:attributes('ordinary'),late:attributes('late'),
+                transferred:attributes('transferred'),appearance:appearance()};
+              e('transfer').removeAttribute('data-mcel-unchromable');
+              binding.refresh({structureChanged:true});
+              const regained=attributes('transferred');
+              binding.unmount();
+              const unmounted={ordinary:attributes('ordinary'),transferred:attributes('transferred'),appearance:appearance()};
+              root.remove();
+              return {before,initial,after,regained,unmounted};
+            }''')
+        finally:browser.close()
+    blank=[None,None]
+    assert result['initial']['status']==result['after']['status']=='applied',result
+    for name in ('boundary','input','row'):
+        assert result['initial'][name]==blank,result
+    assert result['initial']['ordinary'][1]==result['initial']['transferred'][1]=='action.generic',result
+    assert result['after']['ordinary']==result['initial']['ordinary'],result
+    assert result['after']['late']==result['after']['transferred']==blank,result
+    assert result['regained'][1]=='action.generic',result
+    assert result['unmounted']['ordinary']==result['unmounted']['transferred']==blank,result
+    assert result['before']==result['initial']['appearance']==result['after']['appearance']==result['unmounted']['appearance'],result

@@ -2,7 +2,7 @@
 """Build a machine-readable registry from MCEL requirements documentation.
 
 The registry is deliberately documentation-first. It parses fenced Markdown blocks named
-``mcel-*`` under ``pretty_docs/``, preserves their source locations, validates stable IDs,
+``mcel-*`` under ``pretty_docs/`` and declared application package requirements, preserves their source locations, validates stable IDs,
 and reports schema gaps without pretending that planned prose is implementation proof.
 
 The first registry operates in adoption mode:
@@ -20,7 +20,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -232,6 +232,7 @@ class RegistryBlock:
     end_line: int
     raw: str
     canonical_risk: str | None = None
+    additional_sources: tuple[tuple[str, int, int], ...] = ()
 
     @property
     def app(self) -> str | None:
@@ -256,6 +257,11 @@ class RegistryBlock:
             },
             "fields": self.fields,
         }
+        if self.additional_sources:
+            data["additional_sources"] = [
+                {"file": file, "start_line": start, "end_line": end}
+                for file, start, end in self.additional_sources
+            ]
         if self.canonical_risk:
             data["canonical_risk"] = self.canonical_risk
         return data
@@ -660,6 +666,50 @@ def _has_value(value: Any) -> bool:
     return True
 
 
+def _include_package_requirements(registry: RequirementsRegistry) -> None:
+    # Reuse the package authority; never scan undeclared Markdown files.
+    if str(repo_root_from_here()) not in sys.path:
+        sys.path.insert(0, str(repo_root_from_here()))
+    from main_computer.mcel_application_packages import build_application_package_catalog
+
+    catalog = build_application_package_catalog(registry.repo_root)
+    if not catalog.ok or catalog.invalid_count or catalog.errors:
+        registry.errors.append(RegistryIssue(
+            severity="error", code="invalid-package-catalog",
+            message="Package catalog is invalid; combined discovery refused.",
+            file="mcel_apps",
+        ))
+        return
+
+    central = {block.block_id: i for i, block in enumerate(registry.blocks)}
+    package_ids: set[str] = set()
+    for record in catalog.packages:
+        if not record.requirements:
+            registry.errors.append(RegistryIssue(
+                severity="error", code="missing-package-requirements",
+                message=f"Package {record.app_id!r} has no declared requirements file.",
+                file=record.manifest,
+            ))
+            continue
+        blocks, errors = extract_blocks_from_file(
+            registry.repo_root / record.requirements, registry.repo_root,
+        )
+        registry.errors.extend(errors)
+        for block in blocks:
+            index = central.get(block.block_id)
+            if index is not None and block.block_id not in package_ids:
+                original = registry.blocks[index]
+                if original.block_type == block.block_type and original.fields == block.fields:
+                    registry.blocks[index] = replace(original, additional_sources=(
+                        (block.source_file, block.start_line, block.end_line),
+                    ))
+                    package_ids.add(block.block_id)
+                    continue
+            # Conflicts and repeated package IDs remain visible to existing duplicate validation.
+            registry.blocks.append(block)
+            package_ids.add(block.block_id)
+
+
 def build_registry(
     repo_root: Path | str | None = None,
     pretty_docs_root: Path | str | None = None,
@@ -677,6 +727,7 @@ def build_registry(
         registry.blocks.extend(blocks)
         registry.errors.extend(errors)
 
+    _include_package_requirements(registry)
     registry.grammar_required_fields = derive_required_fields_from_grammar(registry.blocks)
     validate_registry(registry, strict_schema=strict_schema)
     return registry
@@ -1074,7 +1125,7 @@ def build_lab_payload(registry: RequirementsRegistry) -> dict[str, Any]:
         "registry_version": REGISTRY_VERSION,
         "strict_schema_ready": registry.strict_schema_ready,
         "valid": registry.valid,
-        "source": "pretty_docs/*.md",
+        "source": "pretty_docs/*.md and package-declared requirements",
         "truth_gate": "requirements describe the contract; adapters and tests prove implementation",
         "summary": registry.summary(),
         "apps": compact_contracts,
@@ -1201,7 +1252,7 @@ def _print_summary(registry: RequirementsRegistry) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the MCEL requirements registry from pretty_docs/*.md")
+    parser = argparse.ArgumentParser(description="Build the MCEL requirements registry from central and package requirements")
     parser.add_argument("--repo-root", type=Path, default=repo_root_from_here(), help="Repository root")
     parser.add_argument("--pretty-docs", type=Path, default=None, help="Override pretty_docs directory")
     parser.add_argument("--json", action="store_true", help="Emit full registry JSON")

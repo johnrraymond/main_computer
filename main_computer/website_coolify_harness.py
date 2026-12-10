@@ -185,7 +185,7 @@ def verify_server(client,row):
 
 
 def safe_status(value):
-    return value.lower() if isinstance(value,str) and re.fullmatch(r'(?:running|exited|stopped|starting|restarting|created|unknown|degraded|unhealthy|healthy|dead|paused|removing)(?::(?:unknown|healthy|unhealthy|starting))?',value.lower()) else 'unknown'
+    return value.lower() if isinstance(value,str) and re.fullmatch(r'(?:running|exited|stopped|starting|restarting|created|unknown|degraded|unhealthy|healthy|dead|paused|removing)(?::(?:unknown|healthy|unhealthy|starting))?(?::excluded)?',value.lower()) else 'unknown'
 
 
 def log_summary(logs):

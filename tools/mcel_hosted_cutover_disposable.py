@@ -31,11 +31,11 @@ def write_decision(base, url, method, body_text, exact_path):
         return 'deny-disposable-write-scope'
     try:body=json.loads(body_text or '')
     except (ValueError,TypeError):return 'deny-disposable-write-json'
-    keys={'repo_dir','project_root','path','replacement_text','expected_before_sha256',
+    keys={'repo_scope','project_root','path','replacement_text','expected_before_sha256',
           'explicit_save','stale_source_checked','write_policy','validation_profile'}
     if not isinstance(body,dict) or set(body)!=keys:
         return 'deny-disposable-write-contract'
-    if (body['repo_dir']!='.' or body['project_root']!='.' or body['path']!=exact_path or
+    if (body['repo_scope']!='.' or body['project_root']!='.' or body['path']!=exact_path or
         body['replacement_text']!=REPLACEMENT or
         body['expected_before_sha256']!=hashlib.sha256(ORIGINAL.encode()).hexdigest() or
         body['explicit_save'] is not True or body['stale_source_checked'] is not True or
@@ -47,12 +47,15 @@ def write_decision(base, url, method, body_text, exact_path):
 def verify_workspace(browser,base,repo,storage_state=None):
     ctx=new_context(browser, base, storage_state=storage_state,service_workers='block')
     try:
-        response=ctx.request.post(base+'/api/applications/editor/files',
-            data=json.dumps({'repo_dir':'.','path':'','limit':500}),
+        response=ctx.request.post(base+'/api/applications/editor/repository/resolve',
+            data=json.dumps({'repo':'.'}),
             headers={'Content-Type':'application/json'},timeout=20000,max_redirects=0)
         if response.status!=200:raise ValueError('EDITOR_WORKSPACE_READ_PRECHECK_FAILED')
         data=response.json()
-        workspace=data.get('repo_dir') if isinstance(data,dict) else None
+        record=data.get('repository') if isinstance(data,dict) and data.get('ok') is True else None
+        if not isinstance(record,dict) or record.get('repo')!='.':
+            raise ValueError('EDITOR_WORKSPACE_IDENTITY_UNAVAILABLE')
+        workspace=record.get('directory')
         if not isinstance(workspace,str) or not workspace:
             raise ValueError('EDITOR_WORKSPACE_IDENTITY_UNAVAILABLE')
         if os.path.normcase(os.path.realpath(workspace))!=os.path.normcase(os.path.realpath(str(repo))):

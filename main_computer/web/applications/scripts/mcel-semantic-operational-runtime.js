@@ -4891,7 +4891,12 @@
             }
             directory.listingError="";
           }catch(error){directory.listingError=String(error.message||error);}
-          finally{directory.refreshing=false;refreshButton.disabled=false;collapse.disabled=false;updateNativeTreeStatus(directory);}
+          finally{
+            directory.refreshing=false;refreshButton.disabled=false;collapse.disabled=false;
+            updateNativeTreeStatus(directory);
+            // execute() finalized while these native toolbar controls were still disabled.
+            if(!disposed)refreshColor();
+          }
         };
         refreshButton.addEventListener("click",()=>void directory.refresh());
         collapse.addEventListener("click",()=>{

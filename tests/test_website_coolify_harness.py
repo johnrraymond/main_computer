@@ -92,6 +92,13 @@ def test_mother_registration_exact_network(monkeypatch,tmp_path):
     with pytest.raises(h.WebsiteCoolifyError):h.registered_controller(tmp_path,'testnet','coolify-b','test')
 
 
+def test_status_preserves_coolify_excluded_health_suffix():
+    for value in ('running:unknown:excluded','running:healthy:excluded','running:unknown','exited','starting:unhealthy'):
+        assert h.safe_status(value)==value
+    for value in ('running:unknown:excluded:foreign','running:secret','not-running',None):
+        assert h.safe_status(value)=='unknown'
+
+
 def test_safe_failure_receipts():
     import ssl
     assert h.failure_evidence(ssl.SSLCertVerificationError('private'))=={'code':'WEBSITE_TLS_CERTIFICATE_UNVERIFIED'}

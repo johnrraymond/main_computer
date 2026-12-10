@@ -12,7 +12,9 @@ def test_slh_package_checks_are_collected_in_live_test_tree():
     for path in sorted((ROOT / "mcel_apps/slh/tests").glob("test_*.py")):
         namespace = runpy.run_path(str(path))
         for name, test in namespace.items():
-            if name.startswith("test_") and callable(test):
+            # Imported repository tests run via pytest with their fixtures.
+            if (name.startswith("test_") and callable(test)
+                    and getattr(test, "__module__", None) == namespace["__name__"]):
                 test()
 
 
@@ -35,4 +37,15 @@ console.log(JSON.stringify({policy:c.McelAppSurfaceRegistry.listConformanceRequi
     assert data["contract"]["mutation_intent_count"] >= 1
     bindings = json.loads((ROOT / "main_computer/mcel_acceptance_bindings.json").read_text(encoding="utf-8"))["bindings"]
     matches = [b for b in bindings if b["appId"] == "slh"]
-    assert len(matches) == 1 and matches[0]["acceptanceContractId"] == "slh.acceptance.canonical-operations"
+    assert not matches, "SLH must have exactly one binding authority, in its package"
+    package = ROOT / "mcel_apps/slh"
+    manifest = json.loads((package / "mcel.app.json").read_text(encoding="utf-8"))
+    payload = json.loads((package / manifest["tests"]["acceptanceBindings"]).read_text(encoding="utf-8"))
+    assert payload["appId"] == "slh"
+    assert len(payload["bindings"]) == 1
+    binding = payload["bindings"][0]
+    assert binding["acceptanceContractId"] == "slh.acceptance.canonical-operations"
+    assert set(binding["selectors"]) == {
+        path.relative_to(package).as_posix()
+        for path in (package / "tests").glob("test_*.py")
+    }

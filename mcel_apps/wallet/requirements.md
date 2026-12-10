@@ -25,6 +25,9 @@ verification:
 ```mcel-use-case
 id: wallet.use-case.inspect
 app: wallet
+status: specified
+type: roadmap-use-case
+primary_object: WalletPortfolio
 user_goal: See all authorized browser accounts, cached public wallet addresses, watched addresses, and authenticated ORG-SLH wallets across configured networks.
 acceptance: Show distinct network and Hub scope, current balances, held credits, cumulative bridge deposits, on-chain escrow where configured, transaction history and explicit unavailable states.
 ```
@@ -32,6 +35,8 @@ acceptance: Show distinct network and Hub scope, current balances, held credits,
 ```mcel-region
 id: wallet.region.generated
 app: wallet
+status: specified
+region: Generated Wallet workspace
 role: generated-application-surface
 responsibility: Generate portfolio, wallet details, source and destination selection, ORG-SLH identity and target selection, transfer review and receipt evidence.
 ```
@@ -39,6 +44,9 @@ responsibility: Generate portfolio, wallet details, source and destination selec
 ```mcel-requirement
 id: wallet.requirement.authority
 app: wallet
+status: specified
+aspect: authorization
+object: Wallet spending authority
 type: safety
 requirement: A read proof or MSK cannot spend. A managed ORG signer must be explicitly configured, match the verified ORG binding, and remain inside its service. Native sends require the matching browser account and verified chain checkpoint.
 acceptance: No debit without exact network/cluster scope, recipient and amount, explicit confirmation, matching signature and atomic Hub accounting; no cross-network ledger transfer.
@@ -47,7 +55,9 @@ acceptance: No debit without exact network/cluster scope, recipient and amount, 
 ```mcel-intent
 id: wallet.intent.send-credits
 app: wallet
-risk: consequential
+status: specified
+intent: Send reviewed funds or Hub Compute Credits
+risk: security-sensitive
 requires: Fresh observation, exact amount and recipient, user review, source-wallet signature.
 produces: Hub-verified receipt or chain receipt, or an explicitly unverified result; Hub retries reuse the original signed intent and expired uncommitted intents are atomically sealed.
 ```
@@ -55,20 +65,24 @@ produces: Hub-verified receipt or chain receipt, or an explicitly unverified res
 ```mcel-acceptance
 id: wallet.acceptance.candidate
 app: wallet
+status: specified
 requires:
   - Valid native semantic P3 composition without authored HTML
   - Canonical semantic shell registry and route
   - Separate observation and consequential transfer capabilities
-  - Explicit confirmation for transfer and retry
-  - Wallet-scoped balances, history and bridge evidence
-  - Disposable wallet tests and explicit distinction from live acceptance
+  - Transfer and retry intents both declare mandatory confirmation
+  - Structural package tests only; wallet-scoped balances, history, bridge evidence and disposable behavioral wallet tests belong to wallet.acceptance.canonical-treasury
+  - Explicit distinction from behavioral treasury acceptance and live acceptance
 ```
 
 ```mcel-finding
 id: wallet.finding.promotion
 app: wallet
-status: canonical-cutover
-finding: Canonical route is implemented. Live acceptance requires updated deployed Hubs and ORG-SLH services plus real wallet authorization; this source snapshot cannot establish those facts.
+aspect: evidence
+severity: info
+desired_behavior: Keep canonical route implementation distinct from live acceptance; require evidence of updated deployed Hubs and ORG-SLH services and real wallet authorization.
+status: open
+problem: Canonical route is implemented. Live acceptance requires updated deployed Hubs and ORG-SLH services plus real wallet authorization; this source snapshot cannot establish those facts.
 ```
 
 ## Runtime authority

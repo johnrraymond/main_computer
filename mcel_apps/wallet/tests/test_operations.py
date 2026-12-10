@@ -6,3 +6,5 @@ def test_wallet_transfer_is_consequential():
     assert intents['intent:send-credits']['risk'] == 'consequential'
     assert intents['intent:retry-transfer']['risk'] == 'consequential'
     assert intents['intent:inspect-wallet']['risk'] == 'external-read'
+    assert intents['intent:send-credits']['confirmationRequired'] is True
+    assert intents['intent:retry-transfer']['confirmationRequired'] is True

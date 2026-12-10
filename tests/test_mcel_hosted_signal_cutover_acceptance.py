@@ -49,8 +49,39 @@ def test_network_guard_denies_writes_remote_and_arbitrary_mathics():
         assert acceptance._safe_request(app,base,base+'/api/applications/aider/run','POST','{}').startswith('deny-')
     assert acceptance._safe_request('file-manager',base,base+'/api/applications/file-explorer/roots','POST','{}')=='allow-api-read'
     assert acceptance._safe_request('code-editor',base,base+'/api/applications/editor/files','POST',
-             json.dumps({'repo_dir':'.','path':'','limit':500}))=='allow-api-read'
+             json.dumps({'repo_scope':'.','path':'','limit':500,'probe_children':False}))=='allow-api-read'
 
+
+
+def test_editor_repository_scope_is_exact_and_status_is_not_execution():
+    base='http://127.0.0.1:8765'
+    prefix='/api/applications/editor/'
+    cases={
+        'repository/resolve': {'repo':'.'},
+        'files': {'repo_scope':'.','path':'','limit':500,'probe_children':False},
+        'read': {'repo_scope':'.','files':['README.md']},
+        'aider/status': {'repo_scope':'.'},
+    }
+    for endpoint, payload in cases.items():
+        url=base+prefix+endpoint
+        def decision(body, target=url, method='POST', app='code-editor'):
+            return acceptance._safe_request(app,base,target,method,json.dumps(body),allow_editor_read_history=True)
+        assert decision(payload)=='allow-api-read'
+        key='repo' if endpoint=='repository/resolve' else 'repo_scope'
+        for invalid in ('other','../other','/absolute',None):
+            assert decision({**payload,key:invalid}).startswith('deny-')
+        assert decision({**payload,'repo_dir':'.'}).startswith('deny-')
+        assert decision(payload,target=url+'?extra=1').startswith('deny-')
+        assert decision(payload,target='http://127.0.0.2:8765'+prefix+endpoint).startswith('deny-')
+        assert decision(payload,method='GET').startswith('deny-')
+        assert decision(payload,app='calculator').startswith('deny-')
+    for invalid in ({'path':'../outside'},{'path':'bad\\path'},{'limit':501}, {'limit':True}, {'probe_children':True}):
+        assert acceptance._safe_request('code-editor',base,base+prefix+'files','POST',
+            json.dumps({**cases['files'],**invalid})).startswith('deny-')
+    assert acceptance._safe_request('code-editor',base,base+prefix+'read','POST',
+        json.dumps(cases['read'])).startswith('deny-editor-read')
+    assert acceptance._safe_request('code-editor',base,base+'/api/applications/aider/run','POST',
+        json.dumps({'repo_scope':'.'}),allow_editor_read_history=True).startswith('deny-')
 
 def test_input_rejects_non_loopback():
     for value in ('https://127.0.0.1:8765','http://localhost:8765','http://8.8.8.8:8765',
@@ -116,7 +147,7 @@ def test_prior_isolated_gate_requires_matching_app_and_runtime_hash(tmp_path):
 def test_editor_read_requires_explicit_history_consent():
     base='http://127.0.0.1:8765'
     path=base+'/api/applications/editor/read'
-    body=json.dumps({'repo_dir':'.','files':['README.md']})
+    body=json.dumps({'repo_scope':'.','files':['README.md']})
     assert acceptance._safe_request('code-editor',base,path,'POST',body).startswith('deny-editor-read')
     assert acceptance._safe_request('code-editor',base,path,'POST',body,allow_editor_read_history=True)=='allow-api-read'
 
@@ -157,14 +188,14 @@ def test_disposable_write_guard_binds_exact_file_body_and_origin():
     base='http://127.0.0.1:8765'
     target='runtime/reports/mcel-hosted-signal-abcdefgh/candidate.js'
     route=base+'/api/applications/editor/project/file/save'
-    request={'repo_dir':'.','project_root':'.','path':target,
+    request={'repo_scope':'.','project_root':'.','path':target,
         'replacement_text':d.REPLACEMENT,
         'expected_before_sha256':sha256(d.ORIGINAL.encode()).hexdigest(),
         'explicit_save':True,'stale_source_checked':True,
         'write_policy':'author-owned-source','validation_profile':'none'}
     assert acceptance._safe_request('code-editor',base,route,'POST',json.dumps(request),
                    disposable_write_path=target)=='allow-disposable-source-write'
-    for change in ('path','replacement_text','expected_before_sha256'):
+    for change in ('repo_scope','project_root','path','replacement_text','expected_before_sha256'):
         forged={**request,change:'not-authorized'}
         assert acceptance._safe_request('code-editor',base,route,'POST',json.dumps(forged),
                    disposable_write_path=target).startswith('deny-')
@@ -174,6 +205,29 @@ def test_disposable_write_guard_binds_exact_file_body_and_origin():
     with pytest.raises(ValueError,match='DISPOSABLE_WRITES_REQUIRE'):
         acceptance.run(base,ROOT,('file-manager',),authorize_disposable_writes=True)
 
+
+
+def test_disposable_workspace_precheck_uses_explicit_repository_resolution(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from tools import mcel_hosted_cutover_disposable as d
+    base='http://127.0.0.1:8765'
+    result={'ok':True,'repository':{'repo':'.','directory':str(tmp_path)}}
+    calls=[]
+    def post(url, **kwargs):
+        assert url==base+'/api/applications/editor/repository/resolve'
+        assert json.loads(kwargs['data'])=={'repo':'.'}
+        assert kwargs['max_redirects']==0
+        return SimpleNamespace(status=200,json=lambda:result)
+    monkeypatch.setattr(d,'new_context',lambda *a,**kw:SimpleNamespace(
+        request=SimpleNamespace(post=post),close=lambda:calls.append('closed')))
+    d.verify_workspace(None,base,tmp_path)
+    result['repository']['directory']=str(tmp_path/'other')
+    with pytest.raises(ValueError,match='EDITOR_WORKSPACE_NOT_SAME_AS_TEST_CHECKOUT'):
+        d.verify_workspace(None,base,tmp_path)
+    result['repository']['repo']='other'
+    with pytest.raises(ValueError,match='EDITOR_WORKSPACE_IDENTITY_UNAVAILABLE'):
+        d.verify_workspace(None,base,tmp_path)
+    assert calls==['closed']*3
 
 def test_temporary_disposable_fixture_never_overwrites_existing_file(tmp_path):
     from tools import mcel_hosted_cutover_disposable as d
@@ -218,7 +272,7 @@ def test_disposable_fixture_is_newline_independent_and_revalidates_at_checkpoint
     assert all(d._disposable_file_evidence(p)['original'] is True
                for p in fixture['local'].values())
     target=fixture['paths']['incumbent']
-    request={'repo_dir':'.','project_root':'.','path':target,
+    request={'repo_scope':'.','project_root':'.','path':target,
         'replacement_text':d.REPLACEMENT,
         'expected_before_sha256':hashlib.sha256(raw).hexdigest(),
         'explicit_save':True,'stale_source_checked':True,
@@ -282,7 +336,7 @@ def test_native_child_route_reproduces_actual_router_contract():
     assert len(sha256(shell).hexdigest())==64
     for app in acceptance.APPS:
         child=acceptance.native_child_route(app)
-        assert child==acceptance.ROUTES[app]+'?mcel-shell-child=1'
+        assert child==acceptance.ROUTES[app]+'?mcel-shell-child=1'+('&repo=.' if app=='code-editor' else '')
         assert _is_mcel_native_shell_child(SimpleNamespace(path=child,headers={})) is True
         assert _is_mcel_native_shell_child(SimpleNamespace(path=acceptance.ROUTES[app],headers={})) is False
         assert _is_mcel_native_shell_child(SimpleNamespace(path=acceptance.ROUTES[app],
@@ -298,6 +352,22 @@ def test_document_firewall_only_instruments_exact_native_child_and_rejects_paren
     shell=render_applications_shell_candidate(ROOT,canonical_promoted=True)
 
     class Context:
+        def __init__(self, body, status=200):
+            self.handler=None
+            self.body=body
+            self.status=status
+            self.fetches=[]
+            self.request=SimpleNamespace(get=self.get)
+        def get(self,url,**kwargs):
+            assert self.handler is None, 'Must fetch before installing the application firewall'
+            assert url==base+child
+            assert kwargs=={'max_redirects':0,'timeout':20000,'headers':{'Cache-Control':'no-store'}}
+            self.fetches.append(url)
+            if isinstance(self.body, Exception):
+                raise self.body
+            return SimpleNamespace(status=self.status,body=lambda:self.body.encode(),
+                headers={'content-type':'text/html; charset=utf-8','content-length':'42',
+                         'content-encoding':'gzip','etag':'old','set-cookie':'private'})
         def route(self,match,handler):
             assert match=='**/*'
             self.handler=handler
@@ -305,39 +375,64 @@ def test_document_firewall_only_instruments_exact_native_child_and_rejects_paren
             self.socket_handler=handler
 
     class Route:
-        def __init__(self,body):
-            self.body=body
+        def __init__(self):
             self.fulfilled=None
             self.aborted=False
-        def fetch(self,**kwargs):
-            return SimpleNamespace(status=200,text=lambda:self.body,
-                body=lambda:self.body.encode(),headers={'content-type':'text/html; charset=utf-8'})
+        def fetch(self,**kwargs):raise AssertionError('Do not use a second HTTP/TLS transport')
         def fulfill(self,**kwargs):self.fulfilled=kwargs
         def abort(self):self.aborted=True
         def continue_(self):raise AssertionError('Forbidden implicit network continuation')
 
+    def fresh_firewall():
+        return {'blocked':[],'requests':[],'responses':[],'servedHashes':[]}
+
     for role in ('incumbent','signals'):
-        firewall={'blocked':[],'requests':[],'responses':[],'servedHashes':[]}
-        ctx=Context()
+        firewall=fresh_firewall()
+        ctx=Context(canonical)
         acceptance._guard_context(ctx,app,base,candidate=role=='signals',original_html=canonical,
                                   firewall=firewall,parent_shell=shell.encode())
         req=SimpleNamespace(url=base+child,method='GET',post_data=None,resource_type='document')
-        exact=Route(canonical)
+        exact=Route()
         ctx.handler(exact,req)
         assert not exact.aborted and exact.fulfilled is not None
         assert exact.fulfilled['body']==(acceptance.instrument_candidate(app,canonical)
                                         if role=='signals' else acceptance.instrument_reference(app,canonical))
+        assert exact.fulfilled['status']==200
+        assert exact.fulfilled['headers']=={'content-type':'text/html; charset=utf-8','cache-control':'no-store'}
         assert firewall['servedHashes']==[acceptance._sha(canonical)]
+        assert ctx.fetches==[base+child]
 
-        wrong=Route(shell)
-        ctx.handler(wrong,req)
-        assert wrong.aborted and wrong.fulfilled is None
-        assert firewall['documentDrift']['reason']=='PARENT_SHELL_RETURNED_FOR_NATIVE_CHILD'
+        denied=Route()
+        ctx.handler(denied,SimpleNamespace(url=base+'/api/chat?secret=hidden',method='POST',
+                                           post_data='secret-body',resource_type='fetch'))
+        assert denied.aborted
+        assert firewall['deniedRequests']==[{'method':'POST','path':'/api/chat','reason':'deny-query-or-path'}]
 
-        parent=Route(shell)
+        repeat=Route()
+        ctx.handler(repeat,req)
+        assert repeat.aborted and repeat.fulfilled is None
+        assert 'UNEXPECTED_REPEAT_DOCUMENT_NAVIGATION' in firewall['blocked']
+
+        parent=Route()
         ctx.handler(parent,SimpleNamespace(url=base+acceptance.ROUTES[app],method='GET',
                                           post_data=None,resource_type='document'))
         assert parent.aborted and parent.fulfilled is None
+
+        drift=fresh_firewall()
+        wrong=Context(shell)
+        with pytest.raises(RuntimeError,match='SERVED_CANONICAL_HTML_MISMATCH_PARENT_SHELL'):
+            acceptance._guard_context(wrong,app,base,candidate=role=='signals',original_html=canonical,
+                                      firewall=drift,parent_shell=shell.encode())
+        assert wrong.handler is None and not drift['servedHashes']
+        assert drift['documentDrift']['reason']=='PARENT_SHELL_RETURNED_FOR_NATIVE_CHILD'
+
+        failed=fresh_firewall()
+        bad=Context(RuntimeError('private diagnostic'))
+        with pytest.raises(RuntimeError,match='DOCUMENT_FETCH_FAILED_RuntimeError'):
+            acceptance._guard_context(bad,app,base,candidate=role=='signals',original_html=canonical,
+                                      firewall=failed,parent_shell=shell.encode())
+        assert bad.handler is None and not failed['servedHashes']
+        assert failed['blocked']==['DOCUMENT_FETCH_FAILED_RuntimeError']
 
 
 def test_preflight_only_accepts_real_promoted_shell_and_all_three_native_children(tmp_path,monkeypatch):
@@ -519,6 +614,41 @@ def test_hosted_diff_diagnostics_are_content_redacted_and_path_specific():
     assert 'private live status' not in json.dumps(result)
     assert acceptance._snapshot_difference_diagnostics(a,b,[{'path':'rows.length'}])==[
         {'path':'rows.length'}]
+
+
+def test_editor_boundary_diagnostics_do_not_waive_full_snapshot_differences():
+    from copy import deepcopy
+    def row(path, attrs, text=None):
+        return {'path':path,'tag':'DIV','attrs':attrs,'text':text,'visible':True,
+                'appearance':['block','visible','rgb(1, 2, 3)']}
+    left={'rows':[row('0',{}),row('0/0',{'data-mcel-document-surface':''}),
+                  row('0/0/0',{'class':'monaco-editor'}),
+                  row('0/0/0/0',{},'private source A'),
+                  row('0/1',{'data-mcel-node':'node:refresh','data-mcel-color-state':'mcel-color-1-1'})],
+          'state':{'source':'private state'},'receipts':[]}
+    right=deepcopy(left)
+    right['rows'].insert(4,row('0/0/0/1',{},'private source B'))
+    full,samples=acceptance._diff(left,right)
+    assert full>0
+    details=acceptance._editor_snapshot_boundaries(left,right)
+    assert details['diagnosticOnly'] is True
+    assert details['outsideNativeEditorDifferences']==0
+    assert details['nonDomDifferences']==0
+    assert details['rowCounts']['signals']['nativeEditorDescendants']==2
+    assert acceptance._diff(left,right)[0]==full
+    assert 'private source' not in json.dumps(details)
+    right['rows'][-1]['attrs']['data-mcel-color-state']='mcel-color-1-2'
+    right['rows'][-1]['appearance'][2]='rgb(4, 5, 6)'
+    details=acceptance._editor_snapshot_boundaries(left,right)
+    assert details['outsideNativeEditorDifferences']==2
+    entries=details['outsideDifferenceDiagnostics']
+    assert all(e['signals']['nearestSemanticAncestor']=='data-mcel-node=node:refresh' for e in entries)
+    assert all(e['signals']['insideMonaco'] is False for e in entries)
+    assert any(e['signals'].get('appearanceValue')=='rgb(4, 5, 6)' for e in entries)
+    right['state']['source']='different private state'
+    details=acceptance._editor_snapshot_boundaries(left,right)
+    assert details['nonDomDifferences']==1
+    assert 'private state' not in json.dumps(details)
 
 
 def test_editor_monaco_ready_barrier_verifies_real_native_model_identity():

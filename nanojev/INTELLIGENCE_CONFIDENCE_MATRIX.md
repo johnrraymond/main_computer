@@ -1,0 +1,154 @@
+# NanoJev application confidence matrix
+
+Research handbook — revision 2, 2026-12-09; through completed SC11B live campaigns; SC12A exploratory protocol (results pending).
+
+The unit of assessment is a method applied to a specified task, not the class in the abstract. See [classification](INTELLIGENCE_CLASSIFICATION.md), [composition](INTELLIGENCE_COMPOSITION.md) and [qualification](INTELLIGENCE_QUALIFICATION.md). Ratings are ordinal engineering judgments, not fitted probabilities, confidence intervals or universal intelligence scores. Do not average the three dimensions into an adoption score.
+
+## Scale and interpretation
+
+C = correctness (implements the stated mechanism); E = effectiveness (supports the stated use); G = generality (transfer outside the development evidence). The same 0–5 levels mean different evidence requirements on each axis, as specified in the qualification protocol. In brief, 0 is no supporting evidence; 1 preliminary; 2 controlled diagnostic; 3 closed-loop or directly demonstrated application; 4 replicated relevant conditions; 5 independently qualified within a bounded scope. For a mathematical property, direct proof or exhaustive bounded verification can qualify correctness without gameplay. For an empirical claim, a deterministic replay does not constitute independent conditions. Counterevidence lowers confidence in the specific use and is retained separately; 0 does not necessarily mean disproven. Confidence is not a score of intrinsic faculty quality.
+
+Disposition: Reference = provisional control; Challenger = opt-in comparative experiment; Diagnostic = use for research, not policy admission; Infrastructure = functioning measurement/authority mechanism; Open = unmet qualification requirement; Disfavored = evidence against this particular use. No entry authorizes production cutover. Costs are relative classes: CPU arithmetic (A), game-law forecasting (F), native neural inference (N), statistical fitting (T), live campaigns (L), recording/storage (R). Multiple costs apply where shown; no measured cross-method timing is implied.
+
+## R — Representation
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| R01 | Observation-derived lawful state panels for prospective evaluation | 4/3/2 | Infrastructure | A/F | EV01,EV07,EV09; hidden-state isolation tests, actual use; not a guarantee of complete knowledge |
+| R02 | Context-matched scalar prompts for ordinary judgment | 4/3/2 | Reference | N | EV01; matched ordinary performance, later Wide used live; crisis adequacy not inferred |
+| R03 | Pairwise and comparative probability-form prompts for ordinal choice | 4/2/1 | Diagnostic | N | EV01; different conditional regret and ordering; no probability calibration |
+| R04 | Relative checkpoint/trajectory prompts for crisis decisions | 4/2/1 | Diagnostic | N | EV01,EV02; LoRA trajectory preserves three conditional loss opportunities; forecasts can use different continuation laws |
+| R05 | Original seven normalized faculties for population and resource interdependence | 4/3/2 | Reference | A/F | EV05,EV08,EV10; restored in 75/25, population preserved; individual effect not isolated in gameplay |
+| R06 | Expanded V3 22-component representation for broad strategic valuation | 4/3/1 | Reference | A/F | EV07,EV10; working V3, missed population opportunities; not equivalent to seven faculties |
+| R07 | Shifted geometric/weakest-first representation to discriminate depleted states | 4/3/2 | Diagnostic | A | EV05; repair restored informative numerical panels, improved conditional population regret; shift is modeling choice |
+
+## M — Mathematical valuation
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| M01 | Additive utility for aggregate strategic choice | 4/3/2 | Reference | A/F | EV04,EV05,EV10; strong conditional optimization and live operation, not sufficient for survival |
+| M02 | Shifted geometry for joint capability development | 4/2/2 | Diagnostic | A | EV05,EV08; population regret 0.25 vs AB 0.7917 in combined evidence, original utility sacrificed; standalone live benefit unisolated |
+| M03 | Weakest-first for vulnerable resource dependencies | 4/2/2 | Diagnostic | A | EV05,EV08; discriminates bottlenecks; does not guarantee adequate coverage of each resource |
+| M04 | Additive trajectory for resource sustainability | 4/2/1 | Diagnostic | A/F | EV04,EV05; conditional improvements, some food/energy displacement; long duration unqualified |
+| M05 | Minimax-like adverse trajectory valuation for survival | 4/2/1 | Diagnostic | A/F | EV01,EV05; worst-case alone failed fresh crisis; depends on relevant hypotheses |
+| M06 | Local and connected reserve/runway for resource nomination | 4/3/1 | Reference | A/F | EV07,EV09,EV10; targeted substitution improves Current shortages, mixed Restructured outcomes |
+| M07 | Marginal reserve and diminishing credit value for bilateral trade | 4/3/1 | Reference | A/F | EV07,EV11; conditional trade differentiation and actual sale in hybrid; price calibration and standalone effect unknown |
+
+## P — Predictive intelligence
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| P01 | Isolated next-tick counterfactual for immediate opportunities | 4/3/2 | Diagnostic | F | EV04,EV09; recorded alternatives identify immediate loss/relief opportunities; suffix legality must be checked |
+| P02 | Four-tick responsive policy continuation for strategic alternatives | 4/3/2 | Reference | F | EV01,EV04,EV07; supports decisions; imperfect policy continuation and horizon |
+| P03 | Two observation-derived hypotheses for uncertainty | 4/2/1 | Reference | F | EV01,EV07; lawful assumptions, not calibrated probabilities or exhaustive future space |
+| P04 | Accepted/nonaccepted trade branches for conditional opportunity screening | 4/3/1 | Reference | F | EV07,EV11; seven historical tied trade roots differentiated; actual trade later achieved with hybrid |
+| P05 | Deep cooperative/noncooperative institutional continuation | 4/3/1 | Reference | F | EV07,EV11; actual forecasting authority used; response fidelity not independently established |
+| P06 | Extended horizon and predicted-versus-actual actor behavior for long-run sustainability | 2/1/0 | Open | F/L | EV10,EV11; six-turn shortage accumulation, no supplied long-run qualification |
+
+## N — Neural intelligence
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| N01 | Frozen Wide scalar for ordinary action preference | 4/3/2 | Reference | N | EV01,EV11,EV15; conditional and live evidence; V3+Wide alone worsened shortages; incremental generalization beyond deterministic control unqualified |
+| N02 | LoRA combined numerical readout for conditional crisis survival | 4/2/1 | Diagnostic | N/T | EV01; avoids three observed conditional capital losses; not a live adversarial result |
+| N03 | LoRA trajectory ridge for complementary survival preference | 4/2/1 | Diagnostic | N/T | EV01; standalone optimal in fresh archived crisis where blend failed |
+| N04 | Base/fitted ridge readouts for general conditional utility judgment | 4/2/1 | Diagnostic | N/T | EV01; base combined best pooled regret but one avoidable capital loss; no universal winner |
+| N05 | Wide economic specialist as candidate-specific domain advice | 4/1/1 | Diagnostic | N | EV03; attractive reused-case result fails fresh integrated replication; forecast economic domain more accurate on new deck |
+| N06 | Formula-Wide military specialist for focused advice | 3/2/1 | Diagnostic | N | EV03; development-selected specialist; no independent live combat competence |
+| N07 | Wide logistics scalar/probability/trajectory/blend advice | 4/1/1 | Diagnostic | N | EV04; inconsistent utility/population/energy consequences; some arithmetic forecasts stronger |
+| N08 | Native numerical capture with prompt identity, cache and replay | 4/4/2 | Infrastructure | N/R | EV01,EV12,EV13,EV15; actual model calls and archived receipt checks; cache is not new inference or learning |
+
+## S — Candidate selection
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| S01 | Complete legal action enumeration before screening | 4/4/2 | Infrastructure | A/F | EV07,EV09,EV10,EV11,EV15; 3,288 alternatives in retrospective screen; no invalid orders in matched campaigns |
+| S02 | V3 bounded nominations for diverse opportunities | 4/3/1 | Reference | F | EV09; 23/23 conditional positions retained, 4/12 population-preserving positions retained; omissions remain |
+| S03 | Broad geometric reallocation of finalists for general improvement | 4/1/1 | Disfavored | F/A | EV09; pure variants recover population options but conditional retention as low as 4/23; challenger live mixed |
+| S04 | Uncovered-runway substitution for Current mathematical resource sustainability | 4/3/1 | Challenger | F/A | EV09,EV10; same 585 deep slots, Current shortages 9→5, food without energy loss at Union capital |
+| S04b | Same targeted substitution for general hybrid improvement | 4/1/1 | Challenger | F/A/N | EV11; Restructured hybrid shortages 1→5 and loss 0→1; possible rank coupling |
+| S05 | Existing dominance eligibility for exclusion of inferior alternatives | 4/3/1 | Reference | A | EV09,EV12; zero of 30 population alternatives omitted by dominance; neural rank may still include rejected alternatives |
+| S06 | Discrimination/frontier gate to bound neural work | 4/3/1 | Reference | A/N | EV12,EV13,EV15; legitimate inactive cases, SC11A gate changes under removal; effectiveness of gate strategy not isolated |
+
+## C — Intelligence composition
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| C01 | 75/25 composition for short-term population preservation | 4/4/2 | Reference | A/F | EV08,EV10,EV11,EV15; repeated same-seed math results across two law variants and preserved in original-nomination hybrid; no independent seed |
+| C02 | 75/25 composition for long-term joint civilization sustainability | 4/1/0 | Open | A/F/L | EV10,EV11,EV15; Restructured wait-relative zero shortages over six turns, Current five; lower reserves/capacity and no long-run evidence |
+| C03 | Fixed Wide/LoRA blends for ordinary/crisis complementarity | 4/2/1 | Diagnostic | N/A | EV01; AB and other blends differ, naive blending loses a fresh crisis; independent transfer limited |
+| C04 | Fixed AB + economic residual for general utility improvement | 4/1/1 | Disfavored | N/A | EV03; reused 1.517628→0.095833 regret; fresh 0.928526→1.100080 worsens |
+| C05 | Learned fixed/global/role/contextual specialist coordination | 4/2/1 | Diagnostic | T/A | EV03,EV04; candidate-specific advice needs separate relevance; no B3C arm passed joint gate |
+| C06 | Neural interpretation of specialist relevance vs no advice/shuffle | 3/1/1 | Diagnostic | N | EV03; designed controls exist; no independently qualified general relevance result in supplied record |
+| C07 | Bounded relative rank hybrid for complementary judgment | 4/3/1 | Reference | A/N | EV12,EV11; 55 direct overrides, completed trade with 75/25; original V3 hybrid worsens shortages |
+| C08 | Relative rank as candidate-independent valuation | 4/0/0 | Disfavored | A | EV13; reversals with fixed forecasts/readouts; eligible-only ranking also dependent |
+| C09 | Wait-relative continuous scoring for invariant offsets/selection under irrelevant removal, fixed inputs | 5/4/3 | Challenger | A/N | EV13,EV15; live score receipts additionally verified; formula gives invariant offsets for fixed anchor/gate/eligibility, 0/560 tested reversals; proof scoped to retained inputs/tie semantics |
+| C10 | Wait-relative scoring for overall superior live gameplay versus rank | 4/1/0 | Challenger | A/N/L | EV13,EV15; live mixed objective outcomes: Current reserves improve at unchanged major outcomes; Restructured shortages 1→0 but fleet 30→26, capacity 15→14, capital energy 17→10; no overall superiority established |
+| C10b | Wait-relative scoring for short-horizon economic stability and complementary judgment | 4/3/1 | Reference | A/N/L | EV13,EV15; 16 direct neural overrides across 144 decisions; Current maintains trade and improves capital food/energy, Restructured achieves zero shortages and losses; only one seed, six turns; forward exploratory reference, not production admission |
+| C10c | Incremental generalization of hybrid intelligence beyond deterministic forecasting | 4/1/0 | Open | A/F/N/L | EV10,EV11,EV15; wait-relative versus math reduces combined shortages 10→5 and enables one trade but fleet 64→52; same seed, no independent transfer comparison; SC12A probe pending |
+| C11 | Bounded neural adjustment with legal eligibility and sealed decision authority | 4/4/2 | Infrastructure | A/N/R | EV12,EV11,EV13,EV15; 576 full-campaign hybrid decisions without invalid orders, offline scoring parity and live wait-relative arithmetic; manual hybrid qualification open |
+
+## I — Institutional coordination
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| I01 | Scheduled autonomous institutions and legal human delegation | 4/3/1 | Infrastructure | L/R | EV07,EV12; autonomous live evidence; new hybrid interactive/manual live path unqualified |
+| I02 | One-time shipments and recurring domestic routes for actual logistics | 4/3/1 | Reference | F/L | EV04,EV09,EV10; real shipments and routes; shortages remain and opportunity displacements documented |
+| I03 | Relief, industrial development and capacity-dependent growth | 4/3/1 | Reference | F/L | EV07,EV10,EV11; population and industry develop; Restructured law effect not isolated as planner improvement |
+| I04 | Bilateral reserve evaluation and diplomacy for recognizing mutual opportunities | 4/3/1 | Reference | F | EV07,EV11; agreements and offers, not all accepted; no calibrated mutual welfare guarantee |
+| I05 | Hybrid judgment to realize voluntary international commerce | 4/3/1 | Reference | F/N/L | EV11,EV15; two Current rank-hybrid arms and the wait-relative arm complete one sale each; neither math-only nor V3 hybrid did; shared seed, no independent commerce transfer |
+| I06 | Persistent complementary commitments and recurring bilateral commerce | 1/0/0 | Open | L | EV11,EV15; one sale per successful campaign, no sustained foreign dependency resolution |
+
+## A — Adversarial intelligence
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| A01 | Reconnaissance and observation-bound beliefs for opposition | 4/3/1 | Infrastructure | F/L | EV07,EV10,EV11; recon actions recorded; belief accuracy/intent inference unqualified |
+| A02 | Adverse hypothesis/minimax evaluation for avoiding catastrophic loss | 4/2/1 | Diagnostic | F/A | EV01,EV05; minimum of two hypotheses can miss threats, no guarantee |
+| A03 | Supervised survival/utility coordination | 3/2/1 | Diagnostic | T/N | EV01,EV02; historical crisis learning; new P5 crisis did not contain informative avoidable loss |
+| A04 | Independent seeded military/diplomatic crisis fixtures for testing transfer | 4/2/1 | Diagnostic | F/N | EV02; four predeclared fixture slots CPU-qualified, native result not supplied; diagnostic selection not natural frequency |
+| A05 | Autonomous tactical and strategic military employment / competitive victory | 3/1/0 | Open | L | EV10,EV11,EV14; fleet growth, one SC09 V3 battle; no sustained adversarial competition qualification |
+
+## E — Experiential intelligence
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| E01 | Sealed campaign recording, checkpoint replay and receipt verification | 4/4/3 | Infrastructure | R | EV06,EV12,EV13,EV15; 1,092 SC09/SC10B/SC11B checkpoints across two law variants; source-bound receipts do not prove reexecution |
+| E02 | Own observation-history refinement for subsequent choice | 3/2/1 | Diagnostic | A/N | EV06; history representation and matched gameplay designed; no general adaptation claim |
+| E03 | Reuse sealed inference/forecast evidence for controlled comparisons | 4/4/2 | Infrastructure | R/A | EV06,EV12,EV13,EV15; offline parity and candidate-removal tests, matched live receipt comparison, no fresh inference |
+| E04 | Experience-driven adaptation against changed objectives/opponents | 1/0/0 | Open | T/N/L | EV14; original research requirement, not established by recording or memory alone |
+
+## D — Dispositional intelligence
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| D01 | Authored institutional objectives and baked strategic dispositions for differentiated choice | 3/2/1 | Diagnostic | A/F | EV14; historical architectures/disposition work; no independent competitive victory qualification |
+| D02 | Raw affix conditioning for controllable competitive behavior | 2/1/0 | Open | N/L | EV14; requirements and earlier reported mapping evidence, no supplied general transfer result |
+| D03 | Completion-conditioned affix effects distinct from raw conditioning | 2/1/0 | Open | N/L | EV14; preserve raw/completion treatments, no supplied general superiority result |
+| D04 | Controlled 88-word affix substitution trajectories and dictionary effect prediction | 1/0/0 | Open | T/N/L | EV14; predeclared research requirements, no completed dictionary qualification |
+| D05 | Experience overcoming initial disposition and transfer to unseen opponents | 1/0/0 | Open | T/N/L | EV14; open research requirement, not inferred from policy divergence |
+
+
+## Evidence register
+
+Evidence IDs here are provenance groups, distinct from class/application IDs. Historical documents mix delivered implementation, locally tested behavior, proposed experiments and reported live findings. Treat only the explicitly executed evidence as results. Where a raw historical report is absent, the cited document is the available secondary experimental record. The current snapshot is `main_computer_test-nanojev-20261209-133006.zip` plus the SC10A and SC11B patches; the completed live SC11B archive is now supplied and registered below.
+
+| Evidence | Sources and coverage |
+|---|---|
+| EV01 | [GS03 findings](SC08_GS03_INTELLIGENCE_RESEARCH_FINDINGS.md), [P2](SC08_GS03P2_SMALL_PROMPT_BAKEOFF.md), [P3](SC08_GS03P3_COMPLEMENTARY_INTELLIGENCE.md): prompt/readout distinctions, ordinary/crisis results, failed naive blend and worst-case controls |
+| EV02 | [P4](SC08_GS03P4_COORDINATION.md), [P5](SC08_GS03P5_SURVIVAL_COORDINATION.md), [P6](SC08_GS03P6_INDEPENDENT_FIXTURES.md): coordination and independent stress preparation; do not confuse CPU fixtures with native qualification |
+| EV03 | [Focused findings](SC08_GS04B_FOCUSED_INTELLIGENCE_FINDINGS.md), [B2A](SC08_GS04B2A_ECONOMIC_REPLICATION.md), [B2B](SC08_GS04B2B_ADVICE_RELEVANCE.md): specialist development, fresh replication failure, advice-relevance protocol |
+| EV04 | [Logistics and coordination findings](SC08_GS04B3_GAMEPLAY_LOGISTICS_COORDINATION_FINDINGS.md): realized gameplay, causal audit, logistics specialist and failed joint qualification |
+| EV05 | [Objective representation findings](SC08_GS04B3D_OBJECTIVE_REPRESENTATION_FINDINGS.md), [D2](SC08_GS04B3D2_GEOMETRIC_STRATEGIC_COMPOSITION.md): repaired representations, generic mathematical composition, declared transfer tests |
+| EV06 | [Campaign replay](SC08_GS02_CAMPAIGN_REPLAY.md), [History refinement](SC08_GS04A1_HISTORY_REFINEMENT.md), [Matched gameplay](SC08_GS04A2_MATCHED_GAMEPLAY.md): observation history, sealed playback and experimental controls |
+| EV07 | [Versions](SC08_STRATEGIC_TRANSFORMATION_VERSIONS.md), [V3 trade](SC08_STRATEGIC_TRANSFORMATION_TRADE.md), `SC08-transformation-trade-audit(2).zip`: game-law variants, original conditional trade forecasting and neural-assisted baseline |
+| EV08 | [Existing composition](SC08_EXISTING_COMPOSITION_QUALIFICATION.md): 75/25 restoration, mathematical-only game outcomes |
+| EV09 | [Screening](SC08_SCREENING_QUALIFICATION.md), [Omission](SC08_OMISSION_QUALIFICATION.md), supplied qualification ZIPs: retained/omitted alternatives, same-budget tests and opt-in challengers |
+| EV10 | `SC09-baseline-20261209-135337.zip`: six mathematical campaigns, 468 checkpoints; fresh current-source baseline |
+| EV11 | `SC10B-20261209-144316.zip`: six matched hybrid campaigns, 468 checkpoints, 624 calls, two completed sales across two Current arms |
+| EV12 | [SC10A](SC10A_EXPERIMENT_CONVERGENCE.md), `SC10A-20261209-142859.zip`: common experiment controls, offline parity and 26 live smoke checkpoints |
+| EV13 | [SC11B](SC11B_NEURAL_COMPOSITION_QUALIFICATION.md), SC11A exploratory analysis of SC10B recorded decisions: fixed-reference conversion and offline qualification; completed live evidence separately registered as EV15 |
+| EV14 | [Affix research](SC08_AFFIX_COMPETITIVE_RESEARCH.md), [Disposition bake-in](SC08_STRATEGIC_DISPOSITION_BAKEIN.md), [GS01](SC08_GS01_STRATEGIC_ARCHITECTURE_BAKEOFF.md): original competitive and conditioning requirements, earlier architecture evidence |
+| EV15 | `SC11B-20261209-153454.zip`: two complete matched six-turn wait-relative campaigns, 156 checkpoints, 215 calls; compare SC10B original-nomination rank and SC09 math-only arms; final reports and checkpoints, no independent seed or long-horizon qualification |
+
+The matrix is a conservative assessment, not a final exhaustive registry of every historical sub-arm. Newly examined historical artifacts may justify additional rows. Never increase generality solely because the same seed was replayed with a different numerical configuration.

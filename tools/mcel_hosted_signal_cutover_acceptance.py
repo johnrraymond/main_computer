@@ -3,8 +3,8 @@
 This runner DOES NOT promote schedulers, change shared application code, mutate
 files, invoke Aider/model providers, or impersonate an authenticated browser.
 Both Playwright tabs fetch canonical application HTML from the existing server;
-only the candidate tab receives a strictly fingerprinted, in-memory opt-in.
-The reference tab receives the original bytes. Actual same-origin backends are
+only the browser-local scheduler comparison differs from the verified host bytes.
+For a promoted Code Editor, the reference receives an in-memory opt-out. Actual same-origin backends are
 used for bounded read operations, with a deny-by-default route firewall.
 
 Run on the *same Windows machine* as Main Computer:
@@ -33,8 +33,7 @@ from main_computer.mcel_applications_shell_host import render_applications_shell
 from main_computer.mcel_semantic_other_apps_host import render_semantic_page
 from tools.mcel_phase2b_browser import launch_semantic_browser
 from tools.mcel_v1_four_app_hosted_acceptance import validate_loopback_base
-from tools.mcel_four_app_live_readonly_frob import request_decision
-from tools.mcel_code_editor_functional_parity_frob import reveal as reveal_editor_control
+from tools.mcel_four_app_live_readonly_frob import request_decision, _relative_path
 from tools import mcel_hosted_cutover_disposable as disposable
 from tools.mcel_signal_differential_acceptance import SNAPSHOT, PIXELS, _diff
 
@@ -54,7 +53,8 @@ NATIVE_CHILD_QUERY = 'mcel-shell-child=1'
 
 
 def native_child_route(app: str) -> str:
-    return ROUTES[app] + '?' + NATIVE_CHILD_QUERY
+    query = NATIVE_CHILD_QUERY + ('&repo=.' if app == 'code-editor' else '')
+    return ROUTES[app] + '?' + query
 DEPENDENCIES = ('/applications/chat-console', '/applications/browser')
 ISOLATED_REPORTS={
  'file-manager':'runtime/reports/mcel-file-manager-full-functional/report.json',
@@ -234,21 +234,27 @@ def instrument_candidate(app: str, original: str) -> str:
              ',signalSchedulerIntegration:true,signalSchedulerStartEnabled:true', 1)
         return result.replace('</head>',
             '<script>window.__MCEL_CALCULATOR_SIGNAL_ACCEPTANCE__=true;</script></head>', 1)
+    if app == 'code-editor':
+        if (original.count('signalSchedulerIntegration:true') != 1 or
+                original.count('signalSchedulerStartEnabled:true') != 1):
+            raise ValueError('EDITOR_PRODUCTION_SIGNAL_MOUNT_DRIFT')
+        matches = list(GATE.finditer(original))
+        if len(matches) != 1 or 'ir.application.appId==="code-editor"' not in matches[0].group():
+            raise ValueError('EDITOR_RUNTIME_GATE_DRIFT')
+        return original
     if original.count('signalSchedulerIntegration:false') != 1 or original.count('signalSchedulerStartEnabled:false') != 1:
         raise ValueError('HOST_DEFAULT_NOT_INCUMBENT')
-    result = (original.replace('signalSchedulerIntegration:false', 'signalSchedulerIntegration:true', 1)
-                      .replace('signalSchedulerStartEnabled:false', 'signalSchedulerStartEnabled:true', 1))
-    if app == 'code-editor':
-        matches = list(GATE.finditer(result))
-        if len(matches) != 1 or result.count('<head>') != 1:
-            raise ValueError('EDITOR_RUNTIME_GATE_DRIFT')
-        match = matches[0]
-        code = match.group()
-        code = code[:-2] + '||(ir.application.appId==="code-editor" && global.__MCEL_CODE_EDITOR_SIGNAL_ACCEPTANCE__===true));'
-        result = result[:match.start()] + code + result[match.end():]
-        result = result.replace('<head>',
-               '<head><script>window.__MCEL_CODE_EDITOR_SIGNAL_ACCEPTANCE__=true;</script>', 1)
-    return result
+    return (original.replace('signalSchedulerIntegration:false', 'signalSchedulerIntegration:true', 1)
+                    .replace('signalSchedulerStartEnabled:false', 'signalSchedulerStartEnabled:true', 1))
+
+
+def instrument_reference(app: str, original: str) -> str:
+    """Use the same canonical document with a browser-only incumbent opt-out."""
+    if app != 'code-editor':
+        return original
+    instrument_candidate(app, original)  # Verify the promoted mount and gate first.
+    return (original.replace('signalSchedulerIntegration:true', 'signalSchedulerIntegration:false', 1)
+                    .replace('signalSchedulerStartEnabled:true', 'signalSchedulerStartEnabled:false', 1))
 
 
 def _app_handle(app: str) -> str:
@@ -258,14 +264,51 @@ def _app_handle(app: str) -> str:
 def _safe_request(app: str, base: str, url: str, method: str, body: str | None,
                   *, allow_editor_read_history: bool=False,
                   disposable_write_path: str | None=None) -> str:
-    # Existing read-allowlist is the authority for File Explorer + Code Editor.
+    # The hosted editor explicitly opens only the verified workspace root.
+    # Its current scoped POSTs replace the legacy root-address requests.
+    parsed = urlsplit(url)
+    if app == 'code-editor' and parsed.path in {
+        '/api/applications/editor/repository/resolve',
+        '/api/applications/editor/files', '/api/applications/editor/read',
+        '/api/applications/editor/aider/status',
+    }:
+        origin = urlsplit(base)
+        if (parsed.scheme, parsed.netloc) != (origin.scheme, origin.netloc) or parsed.username or parsed.password:
+            return 'deny-off-origin'
+        if parsed.query or parsed.fragment:
+            return 'deny-query-or-path'
+        if method != 'POST' or not isinstance(body, str) or len(body) > 8192:
+            return 'deny-editor-scoped-request'
+        if parsed.path.endswith('/read') and not allow_editor_read_history:
+            return 'deny-editor-read-has-session-history-side-effect'
+        try:
+            payload = json.loads(body)
+        except (ValueError, TypeError):
+            return 'deny-body'
+        if not isinstance(payload, dict):
+            return 'deny-body'
+        if parsed.path.endswith('/repository/resolve'):
+            allowed = payload == {'repo': '.'}
+        elif parsed.path.endswith('/aider/status'):
+            allowed = payload == {'repo_scope': '.'}
+        elif parsed.path.endswith('/files'):
+            allowed = (set(payload) == {'repo_scope', 'path', 'limit', 'probe_children'}
+                       and payload['repo_scope'] == '.'
+                       and _relative_path(payload['path'], empty_ok=True)
+                       and not any(ord(c) < 32 or ord(c) == 127 for c in payload['path'])
+                       and type(payload['limit']) is int and 1 <= payload['limit'] <= 500
+                       and payload['probe_children'] is False)
+        else:
+            allowed = (set(payload) == {'repo_scope', 'files'} and payload['repo_scope'] == '.'
+                       and isinstance(payload['files'], list) and 1 <= len(payload['files']) <= 4
+                       and all(_relative_path(path) and not any(ord(c) < 32 or ord(c) == 127 for c in path)
+                               for path in payload['files']))
+        return 'allow-api-read' if allowed else 'deny-editor-scoped-payload'
+    # Existing read-allowlist remains the authority for other read operations.
     # Calculator operates locally here; Mathics initialization can be costly,
     # so its POSTs remain blocked until a distinct provider acceptance lane.
     if app=='code-editor' and urlsplit(url).path=='/api/applications/editor/project/file/save':
         return disposable.write_decision(base,url,method,body,disposable_write_path)
-    if (app=='code-editor' and urlsplit(url).path=='/api/applications/editor/read'
-            and not allow_editor_read_history):
-        return 'deny-editor-read-has-session-history-side-effect'
     decision = request_decision(app, base, url, method, body)
     if decision.startswith('allow-'):
         return decision
@@ -278,34 +321,62 @@ def _guard_context(ctx, app: str, base: str, *, candidate: bool, original_html: 
                    parent_shell: bytes | None=None):
     """No non-GET effects other than declared read-only POSTs."""
     route_path = ROUTES[app]
+    route_query = urlsplit(native_child_route(app)).query
+    # Fetch in this role's own authenticated context before installing the
+    # application firewall. BrowserRequest uses a separate bounded page;
+    # route.fetch() would instead use Playwright's separate HTTP/TLS stack.
+    try:
+        response = ctx.request.get(base+native_child_route(app), max_redirects=0,
+                                   timeout=20000, headers={'Cache-Control':'no-store'})
+        body = response.body()
+        headers = response.headers
+        status = response.status
+    except Exception as exc:
+        reason = 'DOCUMENT_FETCH_FAILED_' + type(exc).__name__
+        firewall['blocked'].append(reason)
+        raise RuntimeError(reason) from None
+    try:
+        info = _host_document_diagnostic(app, original_html, status=status, body=body,
+                    content_type=headers.get('content-type',''), parent_shell=parent_shell)
+    except Exception as exc:
+        reason = 'DOCUMENT_VALIDATION_FAILED_' + type(exc).__name__
+        firewall['blocked'].append(reason)
+        raise RuntimeError(reason) from None
+    if info['status'] != 'PASS_EXACT':
+        firewall['documentDrift'] = info
+        reason = 'SERVED_CANONICAL_HTML_MISMATCH_' + info['reason']
+        firewall['blocked'].append(reason)
+        raise RuntimeError(reason)
+    try:
+        content = body.decode('utf-8')
+        result = (instrument_candidate(app, content) if candidate
+                  else instrument_reference(app, content))
+        served_headers = {k: v for k, v in headers.items()
+                          if k.lower() not in ('content-length', 'content-encoding',
+                                               'transfer-encoding', 'etag', 'set-cookie')}
+        served_headers['cache-control'] = 'no-store'
+    except Exception as exc:
+        reason = 'DOCUMENT_INSTRUMENTATION_FAILED_' + type(exc).__name__
+        firewall['blocked'].append(reason)
+        raise RuntimeError(reason) from None
 
     def guard(route, request):
         parsed = urlsplit(request.url)
         same = (parsed.scheme, parsed.netloc) == (urlsplit(base).scheme, urlsplit(base).netloc)
         if (same and request.method == 'GET' and parsed.path == route_path
-                and parsed.query == NATIVE_CHILD_QUERY):
+                and parsed.query == route_query):
             if request.resource_type != 'document':
                 firewall['blocked'].append('UNEXPECTED_MAIN_ROUTE_RESOURCE_TYPE')
                 route.abort(); return
+            # Only the verified exact native-child URL can consume these bytes.
+            if firewall['servedHashes']:
+                firewall['blocked'].append('UNEXPECTED_REPEAT_DOCUMENT_NAVIGATION')
+                route.abort(); return
             try:
-                response = route.fetch(max_redirects=0, timeout=20000)
-                content = response.text()
-                if response.status != 200 or content != original_html:
-                    info=_host_document_diagnostic(app,original_html,status=response.status,
-                         body=response.body(),content_type=response.headers.get('content-type',''),
-                         parent_shell=parent_shell)
-                    firewall['documentDrift']=info
-                    firewall['blocked'].append('SERVED_CANONICAL_HTML_MISMATCH_'+info['reason'])
-                    route.abort(); return
-                firewall['servedHashes'].append(_sha(content))
-                result = instrument_candidate(app, content) if candidate else content
-                route.fulfill(response=response, body=result, headers={
-                    **{k: v for k, v in response.headers.items()
-                       if k.lower() not in ('content-length', 'content-encoding', 'etag')},
-                    'cache-control': 'no-store',
-                })
+                route.fulfill(status=status, body=result, headers=served_headers)
+                firewall['servedHashes'].append(info['observedSha256'])
             except Exception as exc:
-                firewall['blocked'].append('DOCUMENT_FETCH_FAILED_' + type(exc).__name__)
+                firewall['blocked'].append('DOCUMENT_FULFILLMENT_FAILED_' + type(exc).__name__)
                 route.abort()
             return
         # A child-mounted acceptance session must never silently navigate to
@@ -324,6 +395,11 @@ def _guard_context(ctx, app: str, base: str, *, candidate: bool, original_html: 
             route.continue_()
         else:
             firewall['blocked'].append('DENIED_' + decision)
+            # No query strings, bodies, source paths, or authentication data.
+            firewall.setdefault('deniedRequests', []).append({
+                'method': request.method,
+                'path': parsed.path[:160] if parsed.path.startswith('/api/') else '<non-api>',
+                'reason': decision})
             route.abort()
 
     ctx.route('**/*', guard)
@@ -412,43 +488,85 @@ def _stabilize_file_manager_live_listing(pages: dict, max_resamples: int=3) -> d
     return evidence
 
 def _snapshot_difference_diagnostics(left: dict, right: dict, samples: list[dict]) -> list[dict]:
-    '''Report location and digests, never source text or private cell contents.
-
-    This identifies differing static UI labels without logging their contents.
-    Large Monaco subtree differences are represented by paths/row counts only.
-    '''
+    """Identify affected rows without exposing source text or raw style values."""
     result=[]
+    indexed={role:{r.get('path'):r for r in snapshot.get('rows',[])}
+             for role,snapshot in [('incumbent',left),('signals',right)]}
     for sample in samples[:8]:
         path=sample.get('path','')
         entry={'path':path}
-        found=re.fullmatch(r'rows\[(\d+)\]\.(text|value)',path)
+        found=re.fullmatch(r'rows\[(\d+)\](?:\.(.*))?',path)
         if found:
             idx=int(found.group(1))
+            field=found.group(2) or ''
             for role,snapshot in [('incumbent',left),('signals',right)]:
                 rows=snapshot.get('rows',[])
                 if idx>=len(rows):continue
                 item=rows[idx]
-                raw=item.get(found.group(2))
-                if not isinstance(raw,str):continue
-                entry[role]={'length':len(raw),'sha256':_sha(raw),
-                    'tag':item.get('tag'), 'nodePath':item.get('path'),
-                    'id':item.get('attrs',{}).get('id'),
-                    'visible':item.get('visible')}
-                # Resolve nearest named ancestor from a recorded DOM path.
+                attrs=item.get('attrs',{})
+                detail={'tag':item.get('tag'),'nodePath':item.get('path'),
+                        'visible':item.get('visible')}
+                # These are authored semantic identities, not file/record keys.
+                for key in ('data-mcel-node','data-mcel-region','data-mcel-purpose',
+                            'data-mcel-color-role','data-mcel-color-state'):
+                    if key in attrs:detail[key]=attrs[key]
+                if 'class' in attrs:detail['classSha256']=_sha(attrs['class'])
+                if 'style' in attrs:
+                    detail['styleSha256']=_sha(attrs['style'])
+                if field in ('text','value') and isinstance(item.get(field),str):
+                    raw=item[field]
+                    detail.update(length=len(raw),sha256=_sha(raw))
+                if field.startswith('appearance['):
+                    pos=int(field.split('[',1)[1].split(']',1)[0])
+                    appearance=item.get('appearance') or []
+                    if pos<len(appearance):detail['appearanceValue']=appearance[pos]
                 path0=item.get('path','')
-                by_path={r.get('path'):r for r in rows}
-                while path0 and path0!='0':
+                inside_monaco=False
+                inside_surface=False
+                while path0:
+                    parent=indexed[role].get(path0,{})
+                    pa=parent.get('attrs',{})
+                    if 'monaco-editor' in pa.get('class','').split():inside_monaco=True
+                    if 'data-mcel-document-surface' in pa:inside_surface=True
+                    for key in ('data-mcel-node','data-mcel-region'):
+                        if key in pa and 'nearestSemanticAncestor' not in detail:
+                            detail['nearestSemanticAncestor']=f'{key}={pa[key]}'
+                    if field in ('text','value') and 'nearestNamedAncestor' not in detail and path0!=item.get('path'):
+                        named=next((f'{key}={str(value)[:100]}' for key,value in pa.items()
+                                    if key=='id' or key.startswith('data-mcel-document-') or
+                                    key in ('data-mcel-embedded-chat','data-mcel-tabpanel')),None)
+                        if named:detail['nearestNamedAncestor']=named
+                    if '/' not in path0:break
                     path0=path0.rsplit('/',1)[0]
-                    parent=by_path.get(path0,{})
-                    attrs=parent.get('attrs',{})
-                    named=next((f'{key}={str(value)[:100]}' for key,value in attrs.items()
-                                if key=='id' or key.startswith('data-mcel-document-') or
-                                key in ('data-mcel-embedded-chat','data-mcel-tabpanel')) ,None)
-                    if named:
-                        entry[role]['nearestNamedAncestor']=named
-                        break
+                detail['insideMonaco']=inside_monaco and inside_surface
+                detail['insideDocumentSurface']=inside_surface
+                entry[role]=detail
         result.append(entry)
     return result
+
+
+def _editor_snapshot_boundaries(left: dict, right: dict) -> dict:
+    """Diagnostic only: separate native editor descendants from the other rows.
+
+    Keep Monaco's outer element in the outside comparison. The original full
+    snapshot and pixel verdict is unchanged, including every Monaco child.
+    """
+    outside={};counts={}
+    for role,snapshot in [('incumbent',left),('signals',right)]:
+        rows=snapshot.get('rows',[])
+        surfaces=[r['path'] for r in rows if 'data-mcel-document-surface' in r.get('attrs',{})]
+        roots=[r['path'] for r in rows if 'monaco-editor' in r.get('attrs',{}).get('class','').split()
+               and any(r['path'].startswith(p+'/') for p in surfaces)]
+        outside[role]=[r for r in rows if not any(r['path'].startswith(p+'/') for p in roots)]
+        counts[role]={'totalRows':len(rows),'nativeEditorRoots':len(roots),
+                      'nativeEditorDescendants':len(rows)-len(outside[role]),
+                      'outsideRows':len(outside[role])}
+    a={'rows':outside['incumbent']};b={'rows':outside['signals']}
+    count,samples=_diff(a,b)
+    non_dom,_=_diff({**left,'rows':[]},{**right,'rows':[]})
+    return {'diagnosticOnly':True,'rowCounts':counts,
+            'outsideNativeEditorDifferences':count,'nonDomDifferences':non_dom,
+            'outsideDifferenceDiagnostics':_snapshot_difference_diagnostics(a,b,samples)}
 
 
 def _await_editor_monaco_ready(page, path: str, timeout: int=30000) -> dict:
@@ -567,7 +685,7 @@ def _exercise_pending(pages, app, record):
         endpoint = '/api/applications/editor/files'
         intent = 'intent:list-files'
         def trigger(page):
-            page.locator('button[data-intent="intent:list-files"], form[data-intent="intent:list-files"] button[type="submit"]').first.click()
+            page.get_by_role('button', name='Refresh project files', exact=True).click()
     else:
         return {'status': 'NOT_TESTED_PROVIDER_LANE_REQUIRED'}
     earlier = {}
@@ -655,6 +773,15 @@ def _single_app(browser, app, base, repo, storage_state=None,
                 raise RuntimeError('HOSTED_CANONICAL_ROUTE_NOT_200')
             key=_app_handle(app)
             page.wait_for_function('handle=>!!window[handle]?.app',arg=key,timeout=18000)
+            if app == 'code-editor':
+                # __mcelWorkbench is published before asynchronous repository restore finishes.
+                page.wait_for_function("""()=>{
+                  const root=document.getElementById('mcel-workbench'),
+                        status=document.getElementById('mcel-workbench-status');
+                  return status?.dataset.error==='true'||(root?.dataset.mcelRepository==='.' && !root.inert &&
+                    window.__mcelWorkbench.app.receipts().some(r=>r.intentId==='intent:list-files'&&r.disposition==='completed')&&
+                    window.__mcelWorkbench.app.receipts().some(r=>r.intentId==='intent:aider-jobs'&&r.disposition==='completed'));
+                }""",timeout=25000)
             status='#mcel-expanded-diagnostic' if app=='calculator' else '#mcel-workbench-status'
             expected_status='Semantic Calculator ready' if app=='calculator' else 'Semantic application ready'
             if page.locator(status).inner_text(timeout=6000)!=expected_status:
@@ -709,6 +836,8 @@ def _single_app(browser, app, base, repo, storage_state=None,
                    'pixelDifferences':pixels['count'],'pixelMaxDelta':pixels['maximum'],
                    'candidateMode':right['signal'].get('mode'),
                    'candidateSkipCounter':current}
+            if app=='code-editor' and differences:
+                stage['nativeEditorBoundaryDiagnostics']=_editor_snapshot_boundaries(left,right)
             data['stages'].append(stage)
             print('MCEL_HOSTED_STAGE',app,phase,stage['status'],
                   'differences='+str(differences),'skips='+str(current),
@@ -763,11 +892,10 @@ def _single_app(browser, app, base, repo, storage_state=None,
             data['pendingRollback']=_exercise_pending(pages,app,record)['status']
         else:
             for page in pages.values():
-                controls=page.locator('button[data-intent="intent:list-files"],form[data-intent="intent:list-files"] button[type="submit"]')
-                if controls.count()==0:raise RuntimeError('HOSTED_FILE_INVENTORY_CONTROL_MISSING')
-                reveal_editor_control(page, controls.first)
-                controls.first.click()
+                # Explicit repository admission already performs the initial root inventory.
                 page.locator('[data-record-key="README.md"] button').first.wait_for(timeout=18000)
+                if _receipt_count(page,app,'intent:list-files') != 1:
+                    raise RuntimeError('HOSTED_INITIAL_ROOT_LISTING_COUNT_INVALID')
             record('hosted-source-list')
             if allow_editor_read_history:
                 for page in pages.values():
@@ -807,8 +935,9 @@ def _single_app(browser, app, base, repo, storage_state=None,
             'file-manager':{'/api/applications/file-explorer/roots','/api/applications/file-explorer/list',
                             '/api/applications/file-explorer/read','/api/applications/file-explorer/search'},
             'calculator':set(),
-            'code-editor':({'/api/applications/editor/files','/api/applications/editor/read'}
-                           if allow_editor_read_history else {'/api/applications/editor/files'}),
+            'code-editor':({'/api/applications/editor/repository/resolve',
+                            '/api/applications/editor/files','/api/applications/editor/aider/status'}
+                           | ({'/api/applications/editor/read'} if allow_editor_read_history else set())),
         }[app]
         for path in expected_reads:
             data['requiredReadApi'][path]=all(any(x['path']==path and x['status']==200
@@ -842,7 +971,8 @@ def _single_app(browser, app, base, repo, storage_state=None,
     finally:
         if 'requestGuard' not in data:
             data['requestGuard']={role:{'blocked':list(f['blocked']),'servedHashes':list(f['servedHashes']),
-                                        'readApiCount':len(f['responses'])} for role,f in firewalls.items()}
+                                        'readApiCount':len(f['responses']), 'deniedRequests':list(f.get('deniedRequests',[]))}
+                                  for role,f in firewalls.items()}
         for ctx in contexts.values():
             try:ctx.close()
             except Exception:

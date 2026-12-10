@@ -24,13 +24,19 @@ from tools.mcel_requirements_registry import (  # noqa: E402
 )
 
 
-EXPECTED_APP_CONTRACTS = {
+RUNTIME_DIAGNOSTIC_APPS = {
     "calculator",
     "code-editor",
     "file-explorer",
     "git-tools",
     "mcel-lab",
     "website-builder",
+}
+
+
+EXPECTED_APP_CONTRACTS = RUNTIME_DIAGNOSTIC_APPS | {
+    "chat-console", "document", "email", "onlyoffice", "slh",
+    "task-manager", "terminal", "wallet", "worker",
 }
 
 
@@ -42,7 +48,7 @@ def test_registry_parses_current_mcel_docs_without_hard_errors() -> None:
     assert summary["registry_version"] == REGISTRY_VERSION
     assert set(summary["app_contracts"]) == EXPECTED_APP_CONTRACTS
     assert summary["total_blocks"] >= 300
-    assert summary["block_type_counts"]["mcel-app"] == 6
+    assert summary["block_type_counts"]["mcel-app"] == len(EXPECTED_APP_CONTRACTS)
     assert summary["block_type_counts"]["mcel-grammar"] >= 18
     assert summary["block_type_counts"]["mcel-requirement"] >= 55
     assert summary["block_type_counts"]["mcel-intent"] >= 57
@@ -74,6 +80,14 @@ def test_registry_preserves_source_locations_and_expected_use_cases() -> None:
     }
     assert expected_ids <= set(blocks)
 
+    for app_id in ("chat-console", "document", "onlyoffice", "task-manager", "terminal"):
+        for block_type in ("mcel-region", "mcel-requirement", "mcel-intent", "mcel-finding", "mcel-use-case"):
+            assert any(
+                block.app == app_id and block.block_type == block_type
+                and block.source_file == f"mcel_apps/{app_id}/requirements.md"
+                for block in registry.blocks
+            )
+
     calculator_case = blocks["calculator.use-case.compare-monthly-costs"]
     assert calculator_case.block_type == "mcel-use-case"
     assert calculator_case.app == "calculator"
@@ -83,13 +97,13 @@ def test_registry_preserves_source_locations_and_expected_use_cases() -> None:
     assert "acceptance" in calculator_case.fields
 
 
-def test_registry_loads_grammar_and_is_strict_schema_ready() -> None:
+def test_registry_loads_grammar_and_passes_strict_schema() -> None:
     registry = build_registry(ROOT)
     warning_codes = Counter(issue.code for issue in registry.warnings)
 
     assert registry.valid
     assert registry.strict_schema_ready
-    assert registry.warnings == []
+    assert not warning_codes
 
     assert registry.grammar_required_fields["mcel-intent"] == [
         "id",
@@ -120,23 +134,22 @@ def test_registry_loads_grammar_and_is_strict_schema_ready() -> None:
         "relationships",
         "constraints",
     ]
-    assert "missing-required-field" not in warning_codes
     assert "custom-risk-alias" not in warning_codes
     assert "unknown-adapter-status" not in warning_codes
-    assert "missing-app-use-case" not in warning_codes
     assert "current-plus-planned" not in warning_codes
 
     strict_registry = build_registry(ROOT, strict_schema=True)
     assert strict_registry.valid
-    assert strict_registry.errors == []
-    assert strict_registry.warnings == []
     assert strict_registry.strict_schema_ready
+    assert strict_registry.warnings == []
+    assert strict_registry.errors == []
 
 
 def test_runtime_checks_compile_into_browser_diagnosis_contracts() -> None:
     registry = build_registry(ROOT)
     contracts = build_runtime_diagnostic_contracts(registry)
-    for app_id in EXPECTED_APP_CONTRACTS:
+    assert set(contracts) == RUNTIME_DIAGNOSTIC_APPS
+    for app_id in RUNTIME_DIAGNOSTIC_APPS:
         assert app_id in contracts
         mode_contracts = contracts[app_id]["mode_contracts"]
         assert mode_contracts
@@ -261,17 +274,23 @@ def test_intent_blocks_use_canonical_risk_and_io_fields() -> None:
     for block in registry.blocks:
         if block.block_type != "mcel-intent":
             continue
-        assert isinstance(block.fields.get("requires"), list) and block.fields["requires"]
-        assert isinstance(block.fields.get("produces"), list) and block.fields["produces"]
+        # The grammar accepts nonempty scalar or list fields; retain list coverage
+        # for the original detailed runtime contracts.
+        allowed_types = (list,) if block.app in RUNTIME_DIAGNOSTIC_APPS else (str, list)
+        assert isinstance(block.fields.get("requires"), allowed_types) and block.fields["requires"]
+        assert isinstance(block.fields.get("produces"), allowed_types) and block.fields["produces"]
 
 
 def test_registry_groups_blocks_by_app_contract() -> None:
     registry = build_registry(ROOT)
     by_app = registry.by_app()
 
-    assert set(by_app) == EXPECTED_APP_CONTRACTS
+    assert set(by_app) == EXPECTED_APP_CONTRACTS | {"revision-control"}
+    assert [(block.block_type, block.block_id) for block in by_app["revision-control"]] == [
+        ("mcel-acceptance", "revision-control.acceptance.canonical-isolated"),
+    ]
 
-    for app_id in EXPECTED_APP_CONTRACTS:
+    for app_id in RUNTIME_DIAGNOSTIC_APPS:
         block_types = Counter(block.block_type for block in by_app[app_id])
         assert block_types["mcel-app"] == 1
         assert block_types["mcel-region"] >= 7
@@ -279,6 +298,9 @@ def test_registry_groups_blocks_by_app_contract() -> None:
         assert block_types["mcel-intent"] >= 7
         assert block_types["mcel-acceptance"] >= 1
         assert block_types["mcel-finding"] >= 1
+
+    for app_id in EXPECTED_APP_CONTRACTS:
+        assert {"mcel-app", "mcel-region", "mcel-requirement", "mcel-intent", "mcel-acceptance", "mcel-finding", "mcel-use-case"} <= {block.block_type for block in by_app[app_id]}
 
     calculator_counts = Counter(block.block_type for block in by_app["calculator"])
     assert calculator_counts["mcel-use-case"] >= 1
@@ -500,6 +522,7 @@ def test_registry_report_and_lab_payload_are_useful_app_contract_views() -> None
     contracts = build_app_contract_summaries(registry)
     contracts_by_app = {contract["app"]: contract for contract in contracts}
     assert set(contracts_by_app) == EXPECTED_APP_CONTRACTS
+    assert all(contract["contract_complete"] for contract in contracts_by_app.values())
     assert contracts_by_app["calculator"]["contract_complete"] is True
     assert contracts_by_app["git-tools"]["block_type_counts"]["mcel-use-case"] >= 4
     assert contracts_by_app["git-tools"]["mutation_intents"]
@@ -620,7 +643,7 @@ def test_browser_requirements_registry_api_feeds_lab_comparison_snapshot() -> No
     data = json.loads(result.stdout)
 
     assert data["strictSchemaReady"] is True
-    assert data["appCount"] == 6
+    assert data["appCount"] == len(EXPECTED_APP_CONTRACTS)
     assert data["totalBlocks"] >= 270
     assert data["gitUseCaseCount"] >= 4
     assert data["labFormPrimitiveCount"] == 9
@@ -635,7 +658,7 @@ def test_browser_requirements_registry_api_feeds_lab_comparison_snapshot() -> No
     assert data["missingStatus"] == "requirements-runtime-gap"
     assert "No live domain adapter snapshot is available." in data["missingGaps"]
     assert data["gitStatus"] == "requirements-runtime-aligned-or-unverified"
-    assert data["snapshotAppCount"] == 6
+    assert data["snapshotAppCount"] == len(EXPECTED_APP_CONTRACTS)
     assert data["snapshotStatusCounts"]["requirements-runtime-gap"] >= 1
 
 
@@ -653,3 +676,79 @@ def test_mcel_lab_loads_requirements_registry_surface() -> None:
     assert 'aria-label="Requirements registry"' in mcel_lab_html
     assert "mcel-requirements-registry-v1" in mcel_lab_html
     assert "requirements → adapter readiness" in mcel_lab_html
+
+
+def test_default_discovery_preserves_all_declared_identities_and_provenance() -> None:
+    from main_computer.mcel_application_packages import build_application_package_catalog
+    from tools.mcel_requirements_registry import discover_markdown_files, extract_blocks_from_file
+    from main_computer.mcel_acceptance_runner import acceptance_contracts
+    catalog = build_application_package_catalog(ROOT)
+    assert catalog.ok and not catalog.invalid_count
+    paths = discover_markdown_files(ROOT / "pretty_docs")
+    central = {}
+    package = {}
+    for path, source in [(p, central) for p in paths] + [
+        (ROOT / record.requirements, package) for record in catalog.packages
+    ]:
+        blocks, errors = extract_blocks_from_file(path, ROOT)
+        assert not errors
+        for block in blocks:
+            assert block.block_id not in source
+            source[block.block_id] = block
+    registry = build_registry(ROOT)
+    assert registry.valid
+    assert len(registry.blocks) == len(registry.by_id())
+    assert set(registry.by_id()) == central.keys() | package.keys()
+    for ident, block in registry.by_id().items():
+        original = central[ident] if ident in central else package[ident]
+        assert (block.block_type, block.fields, block.source_file, block.start_line, block.end_line) == (
+            original.block_type, original.fields, original.source_file, original.start_line, original.end_line
+        )
+        if ident in central and ident in package:
+            duplicate = package[ident]
+            assert block.fields == duplicate.fields and block.block_type == duplicate.block_type
+            assert block.additional_sources == ((duplicate.source_file, duplicate.start_line, duplicate.end_line),)
+            assert block.to_dict()["additional_sources"][0]["file"] == duplicate.source_file
+    # Acceptance discovery consumes the reconciled registry inventory.
+    contracts = acceptance_contracts(registry)
+    assert len(contracts) == len({block.block_id for block in contracts})
+    assert {block.block_id for block in contracts} == {
+        ident for source in (central, package) for ident, block in source.items()
+        if block.block_type == "mcel-acceptance" and block.app
+    }
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_package_conflicts_and_same_source_duplicates_remain_errors(monkeypatch, duplicate) -> None:
+    from dataclasses import replace
+    from tools import mcel_requirements_registry as tool
+    original = tool.extract_blocks_from_file
+    def extract(path, root):
+        blocks, errors = original(path, root)
+        if path == ROOT / "mcel_apps/wallet/requirements.md":
+            block = next(b for b in blocks if b.block_id == "wallet")
+            if duplicate:
+                blocks.append(block)
+            else:
+                blocks[blocks.index(block)] = replace(block, fields={**block.fields, "status": "draft"})
+        return blocks, errors
+    monkeypatch.setattr(tool, "extract_blocks_from_file", extract)
+    registry = tool.build_registry(ROOT)
+    assert not registry.valid
+    assert any(e.code == "duplicate-id" and e.block_id == "wallet" for e in registry.errors)
+
+
+def test_invalid_package_catalog_fails_closed(monkeypatch) -> None:
+    from dataclasses import replace
+    from main_computer import mcel_application_packages as packages
+    catalog = packages.build_application_package_catalog(ROOT)
+    monkeypatch.setattr(packages, "build_application_package_catalog", lambda root: replace(catalog, ok=False))
+    registry = build_registry(ROOT)
+    assert not registry.valid
+    assert any(e.code == "invalid-package-catalog" for e in registry.errors)
+
+
+def test_generated_browser_payload_matches_registry() -> None:
+    from tools.mcel_sanity_check import _extract_browser_payload, _normalise_payload_for_freshness
+    path = ROOT / "main_computer/web/applications/scripts/mcel-requirements-registry.js"
+    assert _normalise_payload_for_freshness(_extract_browser_payload(path.read_text(encoding="utf-8"))) == _normalise_payload_for_freshness(build_lab_payload(build_registry(ROOT)))

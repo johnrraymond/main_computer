@@ -136,7 +136,8 @@
     const bindings=[],unresolved=[];
     // A built-in widget with its own semantic Color Law (E/W/G), or an
     // embedded, independently governed app, is not reclassified by the host.
-    const excluded='.mcel-document-surface-element .mc-page-content,[data-mcel-embedded-chat],.mcel-diagnostics-counter,[data-mcel-color-role^="diagnostic."]';
+    // Honor the same explicit native ownership boundary as Chrome Presentation Law.
+    const excluded='.mcel-document-surface-element .mc-page-content,[data-mcel-embedded-chat],[data-mcel-unchromable="true"],.mcel-diagnostics-counter,[data-mcel-color-role^="diagnostic."]';
     const isExcluded=element=>!!element.closest(excluded);
     function add(element,color,kind="control") {
       if(consumed.has(element)||isExcluded(element))return;

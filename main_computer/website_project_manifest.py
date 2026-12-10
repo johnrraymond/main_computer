@@ -3518,6 +3518,16 @@ def save_website_project_files(
     js_text = _coerce_limited_text(js, "script.js") if js is not None else None
     builder_text = _coerce_limited_text(builder, "builder.json") if builder is not None else _read_optional_text(project.path / "builder.json")
     builder_text, page_runtime_id = _normalize_builder_text_for_page_runtime(builder_text)
+    # A native or source-editor save must not flatten an already composed
+    # backend into a single runtime, or bypass its declaration validation.
+    if builder is not None:
+        from main_computer.web_studio_runtime import validate_builder_transition
+        prior_builder = _read_optional_text(project.path / "builder.json")
+        try:
+            previous_builder = json.loads(prior_builder) if prior_builder.strip() else {}
+        except ValueError:
+            previous_builder = {}  # existing invalid JSON may be repaired
+        validate_builder_transition(previous_builder, json.loads(builder_text) if builder_text.strip() else {})
 
     html_for_detection = html_text if html_text is not None else _read_optional_text(project.path / "index.html")
     html_for_detection = ensure_page_runtime_script(html_for_detection)
@@ -5798,6 +5808,8 @@ def publish_website(
     timeout_s: float = 600.0,
     strict_identity: bool = False,
 ) -> dict[str, Any]:
+    from main_computer.web_studio_runtime import require_publishable_runtime
+    require_publishable_runtime(load_website_project(repo_root, site_id))
     requested_lane = normalize_publish_request_lane(lane, "local")
     if requested_lane in REMOTE_PUBLISH_LANE_NAMES:
         return publish_website_remote_deploy(

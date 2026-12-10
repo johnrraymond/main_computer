@@ -93,36 +93,116 @@ def test_shared_directus_refused(repo,monkeypatch):
     assert mutate(repo,'start-directus')[0]==400
 
 def test_browser_runtime_contract(repo,monkeypatch):
+    from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from tools.mcel_phase2b_browser import launch_semantic_browser
     monkeypatch.setattr(websites,'_main_computer_directus_owner_for_port',lambda *a:None)
     with sync_playwright() as p:
-        browser,_=launch_semantic_browser(p)
+        browser,browser_source=launch_semantic_browser(p)
+        print("WS05 BROWSER",browser_source,flush=True)
         try:
-            page=browser.new_page(viewport={'width':1360,'height':900}); errors=[]
-            page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
-            page.expose_function('wsTestRequest',lambda path,body:call(repo,path,body))
-            bridge='''<script>window.fetch=async(path,opts={})=>{const [status,value]=await window.wsTestRequest(String(path),opts.body?JSON.parse(opts.body):null);return new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});};</script>'''
-            page.set_content(render_web_studio_page(ROOT).replace('</head>',bridge+'</head>',1),wait_until='load')
-            assert page.evaluate('window.__mcelAppMountReady') is True
-            run=lambda n,a={}:page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[n,a])
+            page=browser.new_page(viewport={'width':1360,'height':900},service_workers='block'); errors=[]
+            origin='https://web-studio-acceptance.invalid'
+            address=origin+'/applications/web-studio'
+            served=False; unexpected=[]; mutations=[]
+            html=render_web_studio_page(ROOT)
+            def note(*args):
+                print('WS05 BROWSER',*args,flush=True)
+            def dialog(d):
+                note('DIALOG',d.type)
+                if d.type=='beforeunload':
+                    unexpected.append(('beforeunload',page.url));d.dismiss()
+                else:d.accept()
+            def request(req):
+                if req.is_navigation_request() and req.frame==page.main_frame:
+                    note('MAIN NAVIGATION REQUEST',req.method,req.url)
+            def fixture_route(route):
+                nonlocal served
+                req=route.request;u=urlsplit(req.url)
+                path=u.path+('?' + u.query if u.query else '')
+                if req.is_navigation_request() and req.frame==page.main_frame and req.url==address and not served:
+                    served=True;route.fulfill(status=200,content_type='text/html; charset=utf-8',body=html);return
+                if req.url==origin+'/favicon.ico' and req.method=='GET' and not req.is_navigation_request():
+                    route.fulfill(status=204,body='');return
+                if req.url.startswith(origin+'/') and not req.is_navigation_request() and ((req.method=='GET' and u.path in (BASE,BASE+'/open',BASE+'/runtime')) or (req.method=='POST' and u.path==BASE+'/runtime')):
+                    body=req.post_data_json if req.method=='POST' else None
+                    if req.method=='POST':
+                        assert isinstance(body,dict)
+                        mutations.append(body.get('operation'))
+                    note('API',req.method,u.path)
+                    status,value=call(repo,path,body)
+                    note('API STATUS',status)
+                    route.fulfill(status=status,content_type='application/json',body=json.dumps(value));return
+                unexpected.append((req.method,req.url));note('UNEXPECTED REQUEST',req.method,req.url);route.abort()
+            page.on('pageerror',lambda e:errors.append(str(e)))
+            page.on('dialog',dialog)
+            page.on('request',request)
+            page.on('framenavigated',lambda f:note('MAIN NAVIGATED',f.url) if f==page.main_frame else None)
+            page.on('crash',lambda *_:note('PAGE CRASH'))
+            page.on('close',lambda *_:note('PAGE CLOSED'))
+            cdp=page.context.new_cdp_session(page)
+            cdp.send('Page.enable')
+            main_frame_id=cdp.send('Page.getFrameTree')['frameTree']['frame']['id']
+            def requested_navigation(event):
+                if event.get('frameId')==main_frame_id:
+                    note('CDP MAIN NAVIGATION',event.get('reason'),event.get('url'))
+            cdp.on('Page.frameRequestedNavigation',requested_navigation)
+            cdp.on('Page.frameScheduledNavigation',requested_navigation)
+            main_contexts=set()
+            def created_context(event):
+                ctx=event.get('context',{});aux=ctx.get('auxData',{})
+                if aux.get('frameId')==main_frame_id and aux.get('isDefault'):
+                    main_contexts.add(ctx['id']);note('MAIN CONTEXT CREATED',ctx['id'])
+            def destroyed_context(event):
+                cid=event.get('executionContextId')
+                if cid in main_contexts:main_contexts.discard(cid);note('MAIN CONTEXT DESTROYED',cid)
+            def cleared_contexts(_):
+                main_contexts.clear();note('EXECUTION CONTEXTS CLEARED')
+            cdp.on('Runtime.executionContextCreated',created_context)
+            cdp.on('Runtime.executionContextDestroyed',destroyed_context)
+            cdp.on('Runtime.executionContextsCleared',cleared_contexts)
+            cdp.send('Runtime.enable')
+            # Real document origin and native fetch, but every request stays in
+            # the test process. Never fulfill a second document navigation.
+            page.route('**/*',fixture_route)
+            page.goto(address,wait_until='load')
+            assert served and page.evaluate('window.__mcelAppMountReady') is True
+            page.evaluate('window.__ws05DocumentIdentity = crypto.randomUUID()')
+            identity=page.evaluate('window.__ws05DocumentIdentity')
+            def same_document():
+                assert page.evaluate('window.__ws05DocumentIdentity')==identity,'Unexpected document replacement'
+                assert not unexpected,unexpected
+            def run(n,a=None):
+                note('INTENT BEGIN',n,'URL',page.url)
+                try:
+                    result=page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[n,a or {}])
+                except Exception as exc:
+                    note('INTENT INTERRUPTED',n,type(exc).__name__,'URL',page.url)
+                    raise
+                same_document()
+                note('INTENT END',n,result.get('disposition'))
+                return result
             assert run('choose-site',{'key':SITE})['disposition']=='selected'
             page.wait_for_function('window.__mcelWorkbench.app.readState("state:source")?.site==="alpha-site"')
             assert run('inspect-runtime')['disposition']=='completed'
-            config=json.loads(page.evaluate('window.__mcelWorkbench.app.readState("state:runtime-report")'))['config']
+            assert page.url==address+'?site='+SITE
+            config=json.loads(page.evaluate('window.__mcelWorkbench.app.readState("state:runtime-report").configRaw'))
             config={**config,'runtime':'fastapi','capabilities':['api','forms'],'routes':[]}
             assert run('configure-backend',{'config':json.dumps(config)})['disposition']=='completed'
             assert json.loads(project(repo)['builder'])['backend']['runtime']=='fastapi'
             textarea=page.locator('form[data-intent="intent:save-file"] textarea[name="body"]');old=textarea.input_value();textarea.fill('<h1>unsaved</h1>')
             assert run('select-blog')['disposition']=='failed';assert textarea.input_value()=='<h1>unsaved</h1>';textarea.fill(old)
-            for n,a in [('select-blog',{}),('prepare-sqlite',{}),('bind-directus',{'mode':'create_new','port':'28200'}),('prepare-blog',{})]:
+            for n,a in [('select-blog',{}),('prepare-sqlite',{}),('bind-directus',{'mode':'create_new','port':'28200','database_volume':'','uploads_volume':''}),('prepare-blog',{})]:
                 r=run(n,a);assert r['disposition']=='completed',r
                 assert page.evaluate('window.__mcelWorkbench.app.readState("state:source").revision')==project(repo)['revision']
             assert run('inspect-runtime')['disposition']=='completed'
-            report=json.loads(page.evaluate('window.__mcelWorkbench.app.readState("state:runtime-report")'));assert report['site_id']==SITE and report['runtime_plan']['state']!='ready'
+            report=page.evaluate('window.__mcelWorkbench.app.readState("state:runtime-report")');assert report['site']==SITE and report['configuration']!='ready'
             assert run('choose-site',{'key':'beta-site'})['disposition']=='selected'
             page.wait_for_function('window.__mcelWorkbench.app.readState("state:source")?.site==="beta-site"')
-            assert not page.evaluate('window.__mcelWorkbench.app.readState("state:runtime-report")')
+            page.wait_for_function('window.__mcelWorkbench.app.readState("state:runtime-report")?.site==="beta-site"')
+            assert page.url==address+'?site=beta-site'
+            assert mutations==['configure-backend','select-blog','prepare-sqlite','bind-directus','prepare-blog'],mutations
+            same_document()
             page.evaluate('window.__mcelWorkbench.app.unmount()');assert not errors,errors
         finally:browser.close()
 

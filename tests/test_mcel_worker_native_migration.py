@@ -247,7 +247,7 @@ function req(name,cap,op,method,risk,args={}){
   console.log('MCEL_WORKER_BOUNDARY_PASS');
 })().catch(error=>{console.error(error);process.exitCode=1});
 '''
-    result = subprocess.run([node, '-e', script + '\n' + test], text=True,
+    result = subprocess.run([node, '-'], input=script + '\n' + test, text=True,
                             capture_output=True, timeout=20, cwd=ROOT)
     assert result.returncode == 0, result.stderr
     assert 'MCEL_WORKER_BOUNDARY_PASS' in result.stdout

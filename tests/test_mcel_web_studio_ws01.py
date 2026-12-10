@@ -21,7 +21,7 @@ def test_canonical_package_and_bounded_project_authority():
     assert ir['application']['appId'] == 'web-studio'
     assert not ir['layouts']
     assert {c['id'] for c in ir['capabilities']} == {'capability:project-reader','capability:project-writer'}
-    assert len(ir['intents']) == 32 and len(ir['effects']) == 31
+    assert len(ir['intents']) == 34 and len(ir['effects']) == 33
     assert len(ir['surfaces']) == 1
 
 

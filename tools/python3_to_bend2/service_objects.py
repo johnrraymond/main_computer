@@ -1193,7 +1193,13 @@ class Compiler:
             cap=['frame',*v];receiver=v[0]
             def bad(kind,msg):return self.check(self.rawtext('text',msg),'String',cap,lambda r:[self.raw('error:'+kind,[r])])
             def branch(i):
-                if i==len(rows):return bad('AttributeError','unknown instance method '+name)
+                if i==len(rows):
+                    fail=bad('AttributeError','unknown instance method '+name)
+                    # A linked source writer and an ordinary FILE may both
+                    # expose flush(). Preserve actual FILE effects by kind.
+                    if name=='flush' and not explicit:
+                        return self.check(self.raw('is_file_handle',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,[self.raw('file_flush',[receiver])],fail))
+                    return fail
                 m,c,owner,oc,f=rows[i]
                 try:
                     if f.args.vararg:self.fail(n,'variadic method not reviewed',sc.module)
@@ -2397,6 +2403,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     if not (isinstance(parent,ast.Call) and self.lookup_binding(parent.func,sc)==('builtin','list') or isinstance(parent,ast.For) and parent.iter is n):self.fail(n,'FDB range needs immediate bounded materialization',sc.module)
                     return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:self.check(self.raw(cmd,[v[0],*[v[i+1] for i in order]]),'String',[],lambda future:[self.call('SOFdb.wait',future)])))
                 return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw(cmd,[v[0],*[v[i+1] for i in order]])]))
+            if name=='flush' and not n.args and not n.keywords:
+                rows=self.method_rows(name)
+                if rows:return self.linked_method_call(n,sc,name,rows)
             # Scoped file handles share the object store. Do not steal methods
             # from known source classes; descriptor dispatch remains authoritative.
             if name in ('read','write','flush','close') and len(n.args)==(1 if name=='write' else 0) and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
@@ -2416,15 +2425,17 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     return E(self.eval_nodes([n.func.value],sc,'String',['frame'],lambda v:[self.call('SOThread.start',v[0])]))
                 return primitive(name,[n.func.value])
             if name=='cancel' and not n.args and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive('timer_cancel',[n.func.value])
-            if name=='join' and isinstance(n.func.value,ast.Constant) and type(n.func.value.value) is str and len(n.args)==1 and not n.keywords:
+            if name=='join' and isinstance(n.func.value,ast.Constant) and type(n.func.value.value) in (str,bytes) and len(n.args)==1 and not n.keywords:
+                # A literal binary separator is a sequence join, never a thread join.
+                cmd='bytes_join' if type(n.func.value.value) is bytes else 'str_join'
                 item=n.args[0]
                 if self.generator_runtime:
-                    return E(self.eval_nodes([n.func.value,item],sc,'String',['frame'],lambda v:self.check(self.raw('needs_iter_consume',[v[1]]),'String',v,lambda flag:self.truth(flag,'String',v,self.check(self.call('SOGenerator.materialize',v[1]),'String',[v[0]],lambda material:[self.raw('str_join',[v[0],material])]),[self.raw('str_join',v)]))))
+                    return E(self.eval_nodes([n.func.value,item],sc,'String',['frame'],lambda v:self.check(self.raw('needs_iter_consume',[v[1]]),'String',v,lambda flag:self.truth(flag,'String',v,self.check(self.call('SOGenerator.materialize',v[1]),'String',[v[0]],lambda material:[self.raw(cmd,[v[0],material])]),[self.raw(cmd,v)]))))
                 if isinstance(item,ast.GeneratorExp):
                     if len(item.generators)!=1 or item.generators[0].is_async or not isinstance(item.generators[0].target,ast.Name) or any(isinstance(x,(ast.GeneratorExp,ast.ListComp,ast.DictComp,ast.SetComp,ast.NamedExpr)) for x in ast.walk(item) if x is not item):self.fail(n,'join generator outside single lexical target domain',sc.module)
                     gen=self.comprehension(item,sc)
-                    return E(self.evals([self.call(self.expr(n.func.value,sc),'frame'),self.call(gen,'frame')],'String',['frame'],lambda v:[self.raw('str_join',v)]))
-                return primitive('str_join',[n.func.value,item])
+                    return E(self.evals([self.call(self.expr(n.func.value,sc),'frame'),self.call(gen,'frame')],'String',['frame'],lambda v:[self.raw(cmd,v)]))
+                return primitive(cmd,[n.func.value,item])
             if name in ('isalnum','isdigit','isalpha','isdecimal') and not n.args and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive(name,[n.func.value])
             if name=='strip' and len(n.args)==1 and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive('strip_chars',[n.func.value,*n.args])
             if name=='join' and (n.args or n.keywords) and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):

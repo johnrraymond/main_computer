@@ -192,8 +192,10 @@ def differential(repo:Path=ROOT,*,profile='full',kinds=None)->dict:
                              'No production Code Editor scheduler authorization or cutover']}
 
         record('initial-mount')
-        for_each(lambda page:_click(page,'list-files'))
-        for page in pages.values():page.locator('[data-record-key="src"] button[data-select-key="src"]').wait_for()
+        for page in pages.values():
+            page.locator('[data-mcel-native-file-tree] [data-record-key="src"] button[data-select-key="src"]').wait_for()
+            root_calls=parity.calls(page,'/editor/files')
+            assert len(root_calls)==1 and root_calls[0]['body']['path']=='','EDITOR_AUTOMATIC_ROOT_INVENTORY_MISMATCH'
         record('workspace-roots')
         for page in pages.values():
             page.locator('[data-record-key="src"] button[data-select-key="src"]').click()
@@ -318,8 +320,10 @@ def differential(repo:Path=ROOT,*,profile='full',kinds=None)->dict:
             epoch+=1;counter=0
             pages={role:mount(role) for role in ('incumbent','signals')}
             record('unmount-remount-bootstrap')
-            for_each(lambda page:_click(page,'list-files'))
-            for page in pages.values():page.locator('[data-record-key="src"] button').wait_for()
+            for page in pages.values():
+                page.locator('[data-mcel-native-file-tree] [data-record-key="src"] button[data-select-key="src"]').wait_for()
+                root_calls=parity.calls(page,'/editor/files')
+                assert len(root_calls)==1 and root_calls[0]['body']['path']=='','EDITOR_REMOUNT_ROOT_INVENTORY_MISMATCH'
             record('remount-followup-inventory')
         return finish()
       finally:
