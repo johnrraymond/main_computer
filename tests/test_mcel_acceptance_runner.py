@@ -77,10 +77,27 @@ def test_current_catalog_references_real_requirements_contracts() -> None:
         "tests/test_mcel_project_edit_transaction.py",
         "tests/test_mcel_semantic_editor_scm_definition_parity.py::test_studio_source_checks_and_clean_serialization_are_readonly_and_authorized",
     )
-    # Full-runtime acceptance remains due until its outstanding evidence is bound.
+    assert bindings["code-editor.acceptance.hosted-core"].selectors == (
+        "tests/test_mcel_hosted_signal_cutover_acceptance.py::test_current_code_editor_hosted_core_evidence",
+    )
+    # Full runtime is conjunctive; neither isolated nor hosted evidence suffices alone.
     full_runtime = "code-editor.acceptance.full-semantic-runtime"
     assert by_id[full_runtime].status == "specified"
-    assert full_runtime not in bindings
+    assert bindings[full_runtime].selectors == tuple(dict.fromkeys(
+        bindings["code-editor.acceptance.canonical-isolated"].selectors
+        + bindings["code-editor.acceptance.hosted-core"].selectors
+    ))
+    required = by_id[full_runtime].fields["requires"]
+    assert any("canonical-isolated and hosted-core" in item for item in required)
+    assert any("optional provider execution is separately qualified" in item for item in required)
+    assert any("safeguards mandatory" in item for item in required)
+    assert not any("MCEL Lab" in item or "Mathics" in item for item in required)
+    editor_doc = (ROOT / "pretty_docs/mcel-code-editor-requirements.md").read_text(encoding="utf-8")
+    lab_doc = (ROOT / "pretty_docs/mcel-lab-blueprint-studio.md").read_text(encoding="utf-8")
+    assert "Live Aider provider execution is optional for both hosted-core and full-runtime" in editor_doc
+    assert "Annotation-to-finding validation belongs to this Lab intent" in lab_doc
+    assert "structured findings derived from relevant selected-app annotations" in lab_doc
+    assert "remains independently unverified" in lab_doc
     for contract_id in (
         "website-builder.acceptance.website-project-model",
         "website-builder.acceptance.save-preview-publish-separated",
@@ -211,6 +228,57 @@ def test_pytest_summary_uses_only_terminal_outcomes() -> None:
     assert runner.parse_pytest_summary("=== 2 passed, 3 deselected in 65.12s (0:01:05) ===\n") == {
         "passed": 2, "deselected": 3,
     }
+
+
+
+def test_pytest_summary_preserves_subtest_outcomes() -> None:
+    assert runner.parse_pytest_summary(
+        "36 failed, 10 passed, 1 skipped, 17 subtests passed in 28.67s"
+    ) == {"failed": 36, "passed": 10, "skipped": 1, "subtests_passed": 17}
+    assert runner.parse_pytest_summary("1 passed, 1 subtests passed in 0.01s") == {
+        "passed": 1, "subtests_passed": 1,
+    }
+    assert runner.parse_pytest_summary("1 passed, 1 subtests passed, 2 subtests passed in 0.01s") == {}
+    assert runner.parse_pytest_summary("1 passed, 2 unknown outcomes in 0.01s") == {}
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "outcome"),
+    [
+        ("pass", "pass", None),
+        ("assert False", "fail", "failed"),
+        ("pytest.skip('unexecuted')", "fail", "skipped"),
+        ("pytest.xfail('expected failure')", "fail", "xfailed"),
+    ],
+)
+def test_pytest_binding_subtest_evidence(tmp_path: Path, body: str, status: str, outcome: str | None) -> None:
+    (tmp_path / "test_demo.py").write_text(
+        "import pytest\ndef test_nested(subtests):\n"
+        "    with subtests.test(case=1): pass\n"
+        f"    with subtests.test(case=2): {body}\n",
+        encoding="utf-8",
+    )
+    bound = runner.Binding("demo.binding", "demo", "demo.acceptance", "pytest", ("test_demo.py",), "")
+    result = runner.run_pytest_binding(binding=bound, repo=tmp_path, timeout_seconds=30)
+    assert result["status"] == status, result
+    assert result["passed"] is (status == "pass")
+    assert result["summary"]["subtests_passed"] == (2 if outcome is None else 1)
+    if outcome is None:
+        assert result["testCount"] == 1
+    else:
+        assert result["summary"][outcome] > 0
+        assert result["testCount"] > 0
+
+
+def test_subtests_alone_cannot_certify_a_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Even an exit-zero report of nested successes must have a passing test.
+    monkeypatch.setattr(runner.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, "2 subtests passed in 0.01s\n", ""
+    ))
+    bound = runner.Binding("demo.binding", "demo", "demo.acceptance", "pytest", ("test_demo.py",), "")
+    result = runner.run_pytest_binding(binding=bound, repo=tmp_path, timeout_seconds=30)
+    assert result["status"] == "execution-error"
+    assert result["testCount"] == 0
 
 
 def test_pytest_environment_prepends_resolved_node(tmp_path: Path) -> None:
@@ -567,3 +635,83 @@ def test_app_scoped_acceptance_report_carries_package_fingerprint(tmp_path: Path
     assert persisted["applicationPackages"][0]["packageFingerprint"] == package_fingerprint
     assert persisted["results"][0]["contracts"][0]["packageFingerprint"] == package_fingerprint
 
+
+
+def test_acceptance_progress_preserves_results_and_reuses_binding(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    blocks = [
+        FakeBlock("demo.acceptance.one", "demo", "specified", {}),
+        FakeBlock("demo.acceptance.two", "demo", "specified", {}),
+        FakeBlock("demo.acceptance.missing", "demo", "specified", {}),
+        FakeBlock("demo.acceptance.future", "demo", "planned", {}),
+    ]
+    bindings = {block.block_id: binding(block.block_id) for block in blocks[:2]}
+    calls = []
+
+    def execute(**kwargs):
+        calls.append(kwargs["binding"].contract_id)
+        return {"status": "pass", "passed": True, "testCount": 2, "stdout": "2 passed in 0.01s\n"}
+
+    monkeypatch.setattr(runner, "run_pytest_binding", execute)
+    monkeypatch.setattr(runner, "build_repository_provenance", lambda repo: {"fingerprint": "fixture"})
+    monkeypatch.setattr(runner, "utc_now_iso", lambda: "fixture-time")
+    kwargs = dict(repo=tmp_path, registry=SimpleNamespace(summary=lambda: {}, valid=True, strict_schema_ready=True),
+                  contracts=blocks, bindings=bindings, binding_metadata={}, selected_apps=set(),
+                  extra_pytest_args=(), timeout_seconds=30)
+    quiet = runner.build_report(**kwargs)
+    assert capsys.readouterr() == ("", "")
+    visible = runner.build_report(**kwargs, progress=True)
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert visible == quiet
+    assert calls == [blocks[0].block_id, blocks[0].block_id]
+    assert visible["summary"]["pytestExecutionCount"] == 1
+    assert "PLAN apps=1 contracts=4" in err
+    assert "APP 1/1 demo BEGIN" in err
+    assert "CONTRACT 1/4 demo.acceptance.one PYTEST selectors=1 timeout=30s" in err
+    assert "CONTRACT 2/4 demo.acceptance.two REUSE" in err
+    assert "CONTRACT 3/4 demo.acceptance.missing END status=missing-binding" in err
+    assert "CONTRACT 4/4 demo.acceptance.future END status=not-due" in err
+    assert "APP 1/1 demo END status=fail passed=2/3" in err
+    assert "SOURCE PROVENANCE END" in err
+
+
+def test_progress_heartbeat_stops_on_interrupt(monkeypatch, capsys):
+    import threading
+
+    heartbeat = threading.Event()
+    original = runner._progress
+
+    def observe(message):
+        original(message)
+        if "RUNNING" in message:
+            heartbeat.set()
+
+    monkeypatch.setattr(runner, "_progress", observe)
+    monkeypatch.setattr(runner, "PROGRESS_INTERVAL_SECONDS", 0.01)
+    threads_before = set(threading.enumerate())
+    with pytest.raises(KeyboardInterrupt):
+        with runner._progress_stage("fixture", enabled=True):
+            assert heartbeat.wait(3)
+            raise KeyboardInterrupt
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "fixture BEGIN" in err
+    assert "fixture RUNNING elapsed=" in err
+    assert "fixture INTERRUPTED" in err
+    assert not (set(threading.enumerate()) - threads_before)
+
+
+def test_progress_does_not_change_real_pytest_timeout(tmp_path, monkeypatch, capsys):
+    (tmp_path / "test_slow.py").write_text("import time\ndef test_slow(): time.sleep(10)\n", encoding="utf-8")
+    bound = runner.Binding("demo.binding", "demo", "demo.acceptance", "pytest", ("test_slow.py",), "")
+    monkeypatch.setattr(runner, "PROGRESS_INTERVAL_SECONDS", 0.1)
+    with runner._progress_stage("timeout-fixture", enabled=True):
+        result = runner.run_pytest_binding(binding=bound, repo=tmp_path, timeout_seconds=1)
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "timeout-fixture RUNNING" in err
+    assert result["status"] == "execution-error"
+    assert result["returnCode"] == 124
+    assert result["reason"] == "pytest timed out"

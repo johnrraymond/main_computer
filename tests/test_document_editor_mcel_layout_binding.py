@@ -1,5 +1,5 @@
 """Canonical document layout: real browser composition, not the retired SPA."""
-from test_mcel_document_candidate import browser, page, open_sample
+from test_mcel_document_candidate import browser, document_origin, page, open_sample
 
 
 def test_document_editor_lanes_and_stationary_controls(page):

@@ -9,12 +9,7 @@
     }
 
     function syncApplicationRoute(appName, {replace = false} = {}) {
-      const selectedWebsiteBuilderSite = String(
-        window.MainComputerWebsiteBuilderRouteState?.selectedSiteId || ""
-      ).trim();
-      const nextPath = appName === "website-builder"
-          ? websiteBuilderPath(selectedWebsiteBuilderSite || websiteBuilderSiteIdFromPath(window.location.pathname))
-          : applicationPath(appName);
+      const nextPath = applicationPath(appName);
       if (window.location.pathname === nextPath) return;
       const routeTarget = nextPath;
       const state = {app: appName};
@@ -25,18 +20,6 @@
       }
     }
 
-    function syncWebsiteBuilderRoute(siteId, {replace = false} = {}) {
-      if (applicationFromPath(window.location.pathname) !== "website-builder") return;
-      const routeSiteId = normalizeWebsiteBuilderRouteSiteId(siteId);
-      const nextPath = websiteBuilderPath(routeSiteId);
-      if (window.location.pathname === nextPath) return;
-      const state = {app: "website-builder", websiteSite: routeSiteId};
-      if (replace) {
-        window.history.replaceState(state, "", nextPath);
-      } else {
-        window.history.pushState(state, "", nextPath);
-      }
-    }
     // The four accepted semantic apps are canonical standalone routes.
     // A desktop-icon click must navigate there, rather than rendering the
     // incumbent panel inside the already-loaded legacy application shell.
@@ -69,7 +52,6 @@
       const isAiControl = normalizedApp === "ai-control";
       const isGitTools = normalizedApp === "git-tools";
       const isGameEditor = normalizedApp === "game-editor";
-      const isWebsiteBuilder = normalizedApp === "website-builder";
       const isMcelLab = normalizedApp === "mcel-lab";
       if (previousApp === "webgl" && normalizedApp !== "webgl") {
         pauseGameSurface();
@@ -87,9 +69,8 @@
       if (aiControlApp) aiControlApp.style.display = isAiControl ? "grid" : "none";
       gitToolsApp.style.display = isGitTools ? "grid" : "none";
       gameEditorApp.style.display = isGameEditor ? "grid" : "none";
-      if (websiteBuilderApp) websiteBuilderApp.style.display = isWebsiteBuilder ? "grid" : "none";
       if (mcelLabApp) mcelLabApp.style.display = isMcelLab ? "grid" : "none";
-      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isConductor || isAiControl || isGitTools || isGameEditor || isWebsiteBuilder || isMcelLab ? "none" : "grid";
+      stubMessage.style.display = isDesktop || isWebgl || isAstrometric || isConductor || isAiControl || isGitTools || isGameEditor || isMcelLab ? "none" : "grid";
       demoControls.style.display = isWebgl ? "grid" : "none";
       layoutDesktopIcons(normalizedApp);
       if (isDesktop) {
@@ -119,10 +100,6 @@
         running = false;
         glStatus.textContent = "scene builder ready";
         initGameEditorApp().catch(() => {});
-      } else if (isWebsiteBuilder) {
-        running = false;
-        glStatus.textContent = "website builder ready";
-        initWebsiteBuilderApp();
       } else if (isMcelLab) {
         running = false;
         glStatus.textContent = "MCEL Lab ready";

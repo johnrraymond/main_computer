@@ -94,13 +94,6 @@
         <path d="m14 7.5 2.5 2.5" />
         <path d="M4.5 19.5h15" />
       `,
-      "website-builder": `
-        <rect x="4" y="5" width="16" height="14" rx="2" />
-        <path d="M4 8.5h16" />
-        <path d="M8 12h3" />
-        <path d="M13 12h4" />
-        <path d="M8 15.5h9" />
-      `,
       "mcel-lab": `
         <circle cx="8" cy="8" r="2" />
         <circle cx="16" cy="8" r="2" />

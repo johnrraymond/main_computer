@@ -5,7 +5,6 @@
     <!-- @include applications/scripts/dom-bindings/ai-control.js -->
     <!-- @include applications/scripts/dom-bindings/git-tools.js -->
     <!-- @include applications/scripts/dom-bindings/game-editor.js -->
-    <!-- @include applications/scripts/dom-bindings/websites.js -->
     <!-- @include applications/scripts/dom-bindings/mcel-lab.js -->
     <!-- @include applications/scripts/dom-bindings/navigation.js -->
     <!-- @include applications/scripts/dom-bindings/runtime-state.js -->

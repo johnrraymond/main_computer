@@ -535,8 +535,15 @@ requires:
   - available implementation evidence
 produces:
   - validation findings
+  - structured findings derived from relevant selected-app annotations
   - missing evidence list
 ```
+
+Annotation-to-finding validation belongs to this Lab intent for all selected app
+blueprints, including Code Editor. The requirement to derive structured findings
+from relevant annotations is specified and remains independently unverified;
+annotation persistence and adapter routing alone do not establish that finding
+generation works. No Code Editor acceptance result certifies this Lab workflow.
 
 ```mcel-intent
 id: mcel-lab.intent.export-repair-context

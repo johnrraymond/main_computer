@@ -21,8 +21,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -53,7 +55,7 @@ ENFORCEABLE_STATUSES = frozenset(
 )
 NON_ENFORCEABLE_STATUSES = frozenset({"draft", "planned", "open"})
 PYTEST_SUMMARY_PATTERN = re.compile(
-    r"(?P<count>\d+)\s+(?P<kind>passed|failed|skipped|xfailed|xpassed|deselected|errors?|warnings?)"
+    r"(?P<count>\d+)\s+(?P<kind>subtests passed|passed|failed|skipped|xfailed|xpassed|deselected|errors?|warnings?)"
 )
 
 
@@ -613,7 +615,9 @@ def parse_pytest_summary(output: str) -> dict[str, int]:
         if item is None:
             return {}
         kind = item.group("kind").lower()
-        if kind == "error":
+        if kind == "subtests passed":
+            kind = "subtests_passed"
+        elif kind == "error":
             kind = "errors"
         elif kind == "warning":
             kind = "warnings"
@@ -679,6 +683,8 @@ def run_pytest_binding(
 
     duration_ms = round((time.monotonic() - started) * 1000)
     summary = parse_pytest_summary(stdout)
+    # Successful nested subtests are recorded separately, not counted again
+    # as top-level test outcomes or accepted as standalone passing evidence.
     collected = sum(
         summary.get(key, 0)
         for key in ("passed", "failed", "skipped", "xfailed", "xpassed", "errors")
@@ -830,6 +836,40 @@ def app_result(app_id: str, contracts: Sequence[Mapping[str, Any]]) -> dict[str,
     }
 
 
+PROGRESS_INTERVAL_SECONDS = 10.0
+
+
+def _progress(message: str) -> None:
+    # Keep stdout usable as machine-readable JSON or a contract inventory.
+    print(f"MCEL ACCEPTANCE {message}", file=sys.stderr, flush=True)
+
+
+@contextmanager
+def _progress_stage(label: str, *, enabled: bool):
+    """Show liveness without changing subprocess output capture or timeout policy."""
+    if not enabled:
+        yield
+        return
+    started = time.monotonic()
+    stopped = threading.Event()
+    _progress(f"{label} BEGIN")
+
+    def heartbeat() -> None:
+        while not stopped.wait(PROGRESS_INTERVAL_SECONDS):
+            _progress(f"{label} RUNNING elapsed={time.monotonic() - started:.0f}s")
+
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    try:
+        yield
+    except BaseException:
+        _progress(f"{label} INTERRUPTED elapsed={time.monotonic() - started:.1f}s")
+        raise
+    finally:
+        stopped.set()
+        thread.join()
+
+
 def build_report(
     *,
     repo: Path,
@@ -840,6 +880,7 @@ def build_report(
     selected_apps: set[str],
     extra_pytest_args: Sequence[str],
     timeout_seconds: float,
+    progress: bool = False,
 ) -> dict[str, Any]:
     generated_at = utc_now_iso()
     grouped: dict[str, list[Any]] = defaultdict(list)
@@ -851,19 +892,51 @@ def build_report(
 
     execution_cache: dict[tuple[str, ...], dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
-    for app_id in sorted(grouped):
-        contract_results = [
-            contract_result(
-                block=block,
-                binding=bindings.get(block.block_id),
-                repo=repo,
-                extra_pytest_args=extra_pytest_args,
-                timeout_seconds=timeout_seconds,
-                execution_cache=execution_cache,
+    total_contracts = sum(len(blocks) for blocks in grouped.values())
+    contract_index = 0
+    if progress:
+        _progress(f"PLAN apps={len(grouped)} contracts={total_contracts}")
+    for app_index, app_id in enumerate(sorted(grouped), start=1):
+        app_started = time.monotonic()
+        app_label = f"APP {app_index}/{len(grouped)} {app_id}"
+        if progress:
+            _progress(f"{app_label} BEGIN contracts={len(grouped[app_id])}")
+        contract_results = []
+        for block in grouped[app_id]:
+            contract_index += 1
+            binding = bindings.get(block.block_id)
+            enforceable = safe_string(block.status).lower() in ENFORCEABLE_STATUSES
+            cached = enforceable and binding is not None and binding.selectors in execution_cache
+            label = f"CONTRACT {contract_index}/{total_contracts} {block.block_id}"
+            started = time.monotonic()
+            if progress and enforceable and binding is not None:
+                _progress(
+                    f"{label} {'REUSE' if cached else 'PYTEST'} "
+                    f"selectors={len(binding.selectors)} timeout={max(1.0, float(timeout_seconds)):g}s"
+                )
+            with _progress_stage(label, enabled=progress):
+                result = contract_result(
+                    block=block,
+                    binding=binding,
+                    repo=repo,
+                    extra_pytest_args=extra_pytest_args,
+                    timeout_seconds=timeout_seconds,
+                    execution_cache=execution_cache,
+                )
+            contract_results.append(result)
+            if progress:
+                _progress(
+                    f"{label} END status={result['status']} tests={result['testCount']} "
+                    f"elapsed={time.monotonic() - started:.1f}s"
+                )
+        result = app_result(app_id, contract_results)
+        results.append(result)
+        if progress:
+            _progress(
+                f"{app_label} END status={result['status']} "
+                f"passed={result['passedContractCount']}/{result['enforceableContractCount']} "
+                f"elapsed={time.monotonic() - app_started:.1f}s"
             )
-            for block in grouped[app_id]
-        ]
-        results.append(app_result(app_id, contract_results))
 
     status = "pass" if all(item["passed"] for item in results) else "fail"
     app_status_counts = Counter(item["status"] for item in results)
@@ -872,6 +945,10 @@ def build_report(
         for item in results
         for contract in item["contracts"]
     )
+    with _progress_stage("SOURCE PROVENANCE", enabled=progress):
+        provenance = build_repository_provenance(repo)
+    if progress:
+        _progress("SOURCE PROVENANCE END")
     return {
         "schema": REPORT_SCHEMA,
         "version": REPORT_VERSION,
@@ -883,7 +960,7 @@ def build_report(
             covered_apps=grouped,
             all_apps=(safe_string(block.app) for block in contracts),
         ),
-        "repositoryProvenance": build_repository_provenance(repo),
+        "repositoryProvenance": provenance,
         "requirementsRegistry": {
             "version": safe_string(getattr(registry, "summary")().get("registry_version")),
             "valid": bool(registry.valid),
@@ -1030,6 +1107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     repo = (args.repo_root or repo_root_from_script()).resolve()
     try:
+        if not args.list_contracts:
+            _progress("DISCOVERY BEGIN")
         registry = load_requirements_registry(repo)
         contracts = acceptance_contracts(registry)
         central_bindings, central_binding_metadata = load_bindings(args.bindings, repo)
@@ -1072,6 +1151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             overwrite_canonical=bool(args.overwrite_canonical),
             repo=repo,
         )
+        _progress("DISCOVERY END")
         report = build_report(
             repo=repo,
             registry=registry,
@@ -1081,8 +1161,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             selected_apps=selected_apps,
             extra_pytest_args=tuple(args.pytest_arg),
             timeout_seconds=args.timeout_seconds,
+            progress=True,
         )
+        _progress("REPORT WRITE BEGIN")
         json_path, markdown_path = write_report(report, output_dir, repo)
+        _progress("REPORT WRITE END")
     except McelAcceptanceError as exc:
         print(f"mcel acceptance error: {exc}", file=sys.stderr)
         return 2

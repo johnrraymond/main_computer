@@ -390,22 +390,6 @@
           ]),
           docHints: Object.freeze(["pretty_docs/mcel-lab-blueprint-studio.md"]),
           riskFamilies: Object.freeze(["self-recursion", "specimen-boundary", "live-self-overwrite"])
-        }),
-        "website-builder": Object.freeze({
-          label: "Website Builder",
-          route: "/applications/website-builder",
-          rootSelector: "#website-builder-app",
-          sourceHints: Object.freeze([
-            "main_computer/web/applications/apps/website-builder.html",
-            "main_computer/web/applications/scripts/website-builder.js",
-            "main_computer/web/applications/styles/website-builder.css"
-          ]),
-          testHints: Object.freeze([
-            "tests/test_website_builder_application.py",
-            "tests/test_mcel_requirements_registry.py"
-          ]),
-          docHints: Object.freeze(["pretty_docs/mcel-website-builder-requirements.md"]),
-          riskFamilies: Object.freeze(["site-save", "site-publish", "runtime-page-generation"])
         })
       });
 

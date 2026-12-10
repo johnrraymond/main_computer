@@ -29,9 +29,8 @@ def isolated_functions(path, assignments, functions):
 def test_admission_dispatch_and_host_share_route_declaration():
     state = isolated_functions('main_computer/viewport_state.py', {
         'APPLICATION_ROUTE_PREFIXES', 'APPLICATION_ROUTE_NAMES', 'APPLICATION_ROUTE_ALIASES',
-        'APPLICATION_ROUTE_DEFAULT', 'APPLICATION_TASK_MANAGER_TABS',
-        'APPLICATION_WEBSITE_BUILDER_ROUTE', 'APPLICATION_WEBSITE_BUILDER_SITE_RE'}, {
-        '_application_route_parts', '_website_builder_route_site_id', '_application_route_target'})
+        'APPLICATION_ROUTE_DEFAULT', 'APPLICATION_TASK_MANAGER_TABS'}, {
+        '_application_route_parts', '_application_route_target'})
     dispatch = isolated_functions('main_computer/viewport_route_dispatch.py', {
         '_SEMANTIC_CANONICAL_APPLICATIONS', '_SEMANTIC_TASK_TABS'}, {'_semantic_canonical_route'})
     assert state['APPLICATION_TASK_MANAGER_TABS'] == set(TASK_MANAGER_VIEW_TABS)

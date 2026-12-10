@@ -526,7 +526,7 @@
       "adapter_status_counts": {},
       "app": "code-editor",
       "block_type_counts": {
-        "mcel-acceptance": 2,
+        "mcel-acceptance": 3,
         "mcel-app": 1,
         "mcel-finding": 3,
         "mcel-form-primitive": 7,
@@ -738,7 +738,7 @@
       },
       "mutation_intent_count": 4,
       "open_finding_count": 2,
-      "planned_or_open_count": 44,
+      "planned_or_open_count": 45,
       "primary_user_goal": "Inspect, edit, preview, and safely change project source with AI assistance while preserving explicit write, patch, execution, and remote-mutation boundaries.",
       "prohibited_intent_count": 0,
       "region_count": 7,
@@ -795,7 +795,7 @@
         "deprecated": 1,
         "open": 2,
         "planned": 6,
-        "specified": 36
+        "specified": 37
       },
       "target_runtime_status": "semantic-runtime-proven",
       "title": "Code Editor",
@@ -2714,7 +2714,7 @@
       "adapter_status_counts": {},
       "app": "code-editor",
       "block_type_counts": {
-        "mcel-acceptance": 2,
+        "mcel-acceptance": 3,
         "mcel-app": 1,
         "mcel-finding": 3,
         "mcel-form-primitive": 7,
@@ -2926,7 +2926,7 @@
       },
       "mutation_intent_count": 4,
       "open_finding_count": 2,
-      "planned_or_open_count": 44,
+      "planned_or_open_count": 45,
       "primary_user_goal": "Inspect, edit, preview, and safely change project source with AI assistance while preserving explicit write, patch, execution, and remote-mutation boundaries.",
       "prohibited_intent_count": 0,
       "region_count": 7,
@@ -2983,7 +2983,7 @@
         "deprecated": 1,
         "open": 2,
         "planned": 6,
-        "specified": 36
+        "specified": 37
       },
       "target_runtime_status": "semantic-runtime-proven",
       "title": "Code Editor",
@@ -4896,9 +4896,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 938,
+                "end_line": 987,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 894
+                "start_line": 943
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -4945,9 +4945,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 967,
+                "end_line": 1016,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 940
+                "start_line": 989
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -4988,9 +4988,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 816,
+                "end_line": 865,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 790
+                "start_line": 839
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -5055,9 +5055,9 @@
               ],
               "severity": "critical",
               "source": {
-                "end_line": 847,
+                "end_line": 896,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 818
+                "start_line": 867
               },
               "source_binding": "code-editor.binding.authoring-monaco-surface",
               "status": "specified",
@@ -5125,9 +5125,9 @@
               "required_regions": [],
               "severity": "warning",
               "source": {
-                "end_line": 892,
+                "end_line": 941,
                 "file": "pretty_docs/mcel-code-editor-requirements.md",
-                "start_line": 850
+                "start_line": 899
               },
               "source_binding": "code-editor.binding.authoring-cockpit-layout",
               "status": "specified",
@@ -5717,9 +5717,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 608,
+                "end_line": 615,
                 "file": "pretty_docs/mcel-lab-blueprint-studio.md",
-                "start_line": 587
+                "start_line": 594
               },
               "source_binding": "",
               "status": "specified",
@@ -5790,9 +5790,9 @@
               ],
               "severity": "error",
               "source": {
-                "end_line": 635,
+                "end_line": 642,
                 "file": "pretty_docs/mcel-lab-blueprint-studio.md",
-                "start_line": 610
+                "start_line": 617
               },
               "source_binding": "",
               "status": "specified",
@@ -5838,9 +5838,9 @@
               "required_regions": [],
               "severity": "warning",
               "source": {
-                "end_line": 690,
+                "end_line": 697,
                 "file": "pretty_docs/mcel-lab-blueprint-studio.md",
-                "start_line": 666
+                "start_line": 673
               },
               "source_binding": "",
               "status": "specified",
@@ -5889,9 +5889,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 664,
+                "end_line": 671,
                 "file": "pretty_docs/mcel-lab-blueprint-studio.md",
-                "start_line": 637
+                "start_line": 644
               },
               "source_binding": "",
               "status": "specified",
@@ -6210,7 +6210,7 @@
     "app_counts": {
       "calculator": 48,
       "chat-console": 6,
-      "code-editor": 45,
+      "code-editor": 46,
       "document": 6,
       "email": 8,
       "file-explorer": 44,
@@ -6226,7 +6226,7 @@
       "worker": 7
     },
     "block_type_counts": {
-      "mcel-acceptance": 31,
+      "mcel-acceptance": 32,
       "mcel-app": 15,
       "mcel-finding": 27,
       "mcel-form-primitive": 40,
@@ -6245,7 +6245,7 @@
     "registry_version": "mcel-requirements-registry-v1",
     "repo_root": "<repo-root>",
     "strict_schema_ready": true,
-    "total_blocks": 382,
+    "total_blocks": 383,
     "valid": true,
     "warning_count": 0
   },

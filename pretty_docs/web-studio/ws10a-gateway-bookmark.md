@@ -1,0 +1,13 @@
+# WS10A — Authenticated legacy bookmark redirect
+
+**Final status update (2026-12-10):** WS10A passed the actual authenticated post-cutover acceptance (39 passed, 0 failed, 0 skipped). The native app is operationally retired. [Final closure](ws10-closure.md) supersedes earlier pending-cutover statements below; historical requirements and evidence boundaries remain recorded.
+
+The operator's WS10 hosted regression reported 37 passed, one failed (262.14 seconds). All Web Studio gates, incumbent preservation, fixture archival, and native launcher removal passed. Legacy bookmark navigation failed with Chromium reporting `Download is starting`.
+
+The upstream retirement handler produces an empty HTTP 302 response with a canonical relative Location. The authenticated gateway forwards only status, bytes and content type, losing Location and defaulting to application/octet-stream. This exact response was reproduced before correction through the actual disposable TLS gateway: HTTP 302, no Location, zero body, application/octet-stream.
+
+The fix preserves the gateway's authority and response allowlist. Only authenticated hardened GET requests for valid retired Website Builder bookmarks, with upstream status 302, exactly one Location equal to the canonical replacement computed from the requested path, and an empty response body, use the gateway's existing 303 redirect mechanism. Mismatched, absent, duplicate, external or nonempty redirect responses for these recognized bookmarks return 502. Other upstream responses retain their existing handling. No arbitrary upstream redirect forwarding, credential forwarding, API redirect or new deployment mechanism is introduced.
+
+The new test uses real disposable TLS authentication, signed backend ingress and the actual retirement handler. Its upstream target page is a fixture, not the live Web Studio application. It verifies the root/site aliases, conflicting query exclusion, correct destination, unauthenticated refusal, malformed redirect refusal, unrelated redirect containment and legacy API 410. It passes after the change. Existing gateway backend retry and large HTML tests also pass: 3 passed in 5.24 seconds. The original gateway fails the new test as expected.
+
+Apply the verified bundle with new_patch.py from the installation root. Do not bypass a reference mismatch. Restart the normal Main Computer deployment including the HTTPS gateway process (a viewport-only restart cannot load this change). Repeat WS10 hosted acceptance with the new WS10A test appended. No actual Coolify publication or Git restoration is required. Live post-cutover bookmark migration and completion of WS10 remain pending until the hosted run passes.

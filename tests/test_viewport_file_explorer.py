@@ -75,60 +75,27 @@ class ViewportFileExplorerTests(unittest.TestCase):
         return raised.exception
 
     def test_page_hooks_and_route(self) -> None:
-        for text in [
-            "File Explorer",
-            'data-app="file-explorer"',
-            'id="file-explorer-app"',
-            'id="file-explorer-roots"',
-            'id="file-explorer-path"',
-            'id="file-explorer-list"',
-            'id="file-explorer-preview"',
-            'id="file-explorer-search"',
-            'id="file-explorer-status"',
-            "/api/applications/file-explorer/roots",
-            "/api/applications/file-explorer/list",
-            "/api/applications/file-explorer/read",
-            "/api/applications/file-explorer/search",
-            'data-file-explorer-tree',
-            "FILE_EXPLORER_WUNDERBAUM_VERSION",
-            "cdn.jsdelivr.net/gh/mar10/wunderbaum",
-            "function systemFileExplorerWunderbaumConstructor()",
-            "function systemFileExplorerLoadWunderbaum()",
-            "function systemFileExplorerEntryToTreeNode(entry = {}, index = 0)",
-            "function systemFileExplorerEntryNodeData(entry = {}, index = 0)",
-            "fileExplorerEntry: normalizedEntry",
-            "entries.map((entry, index) => systemFileExplorerEntryToTreeNode(entry, index))",
-            "file-explorer:${ordinal}:${kind}:${path}:${title}",
-            "function systemFileExplorerEntryFromNodeData(node = {})",
-            "function systemFileExplorerEntryFromTreeEvent(event = {})",
-            "function systemFileExplorerPreviewTreeEvent(event = {})",
-            "data.fileExplorerEntry",
-            "node.fileExplorerEntry",
-            "click: (event) =>",
-            "select: (event) =>",
-            "function systemFileExplorerCreateWunderbaumHost(token)",
-            "function systemFileExplorerRenderStillCurrent(token, host)",
-            "function systemFileExplorerSelectLocation(rootId, relativePath = \"\")",
-            "function systemFileExplorerSizeWunderbaum(element)",
-            "element: treeHost",
-            "new Wunderbaum({",
-            "systemFileExplorerSelectLocation(root.id, \"\")",
-            "Wunderbaum unavailable; using fallback list",
-            ".file-explorer-list",
-            ".file-explorer-list.wunderbaum",
-            ".file-explorer-wunderbaum-host",
-            ".file-explorer-fallback-list",
-            ".file-explorer-list-with-wunderbaum",
-            "overflow: hidden !important",
-            ".file-explorer-list.wunderbaum .wb-row.wb-active .wb-title",
-            "background: #123247 !important",
-            "color: #ffffff !important",
-            "Loading Wunderbaum file tree",
-            "grid-auto-rows: max-content",
-            "align-content: start",
-        ]:
-            with self.subTest(text=text):
-                self.assertIn(text, APPLICATIONS_INDEX_HTML)
+        from main_computer.mcel_semantic_other_apps_host import compile_semantic_app
+
+        # Assert the canonical child route, not the retired desktop widget.
+        with urlopen(f"{self.base}/applications/file-explorer?mcel-shell-child=1", timeout=30) as response:
+            self.assertEqual(response.status, 200)
+            html = response.read().decode("utf-8")
+        for text in (
+            'id="mcel-workbench"', 'id="mcel-workbench-ir"',
+            "/api/applications/file-explorer/roots", "/api/applications/file-explorer/list",
+            "/api/applications/file-explorer/read", "/api/applications/file-explorer/search",
+        ):
+            self.assertIn(text, html, text)
+        for retired in ('id="file-explorer-app"', 'FILE_EXPLORER_WUNDERBAUM_VERSION',
+                        'function systemFileExplorerLoadWunderbaum()'):
+            self.assertNotIn(retired, APPLICATIONS_INDEX_HTML, retired)
+            self.assertNotIn(retired, html, retired)
+        ir = compile_semantic_app("file-manager")
+        self.assertEqual(ir['application']['appId'], 'file-explorer')
+        self.assertEqual({c['risk'] for c in ir['capabilities']}, {'external-read'})
+        self.assertTrue({'intent:enter-directory', 'intent:search', 'intent:preview-entry'}
+                        <= {i['id'] for i in ir['intents']})
         self.assertEqual(_application_route_target("/applications/file-explorer"), "file-explorer")
         self.assertIsNone(_application_route_target("/applications/not-a-real-app"))
 

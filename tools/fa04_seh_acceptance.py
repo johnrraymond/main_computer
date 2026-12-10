@@ -45,12 +45,21 @@ SCOPE_TESTS = (
 SCOPE_WITNESSES = {x.split('::')[1] for x in SCOPE_TESTS}
 # Any new runtime method requires review of the shipped scope, not an automatic
 # absence claim. Compare the actual served IR to the installed authored source.
-METHODS = frozenset('''selectWorkerDestination disconnectWorkerDestination retryWorkerDestination
+HISTORICAL_METHODS = frozenset('''selectWorkerDestination disconnectWorkerDestination retryWorkerDestination
 requestWorkerEnrollment observeWorkerEnrollment saveWorkerHubChoice registerMarketplaceOffer
 startMarketplaceWorkNow finishMarketplaceWorkNow pauseMarketplaceSelling observeMarketplaceSeller
 observeMarketplaceRequester observeMarketplaceStatus saveMarketplaceSeller saveMarketplaceRequester
 observeWorkerDestinations observeWorkerDestination observeWorkerRuntime observeWorkerPolicy
 observeWorkerSlhTarget observeWorkerIdentities observeWorkerIdentityStatus saveWorkerPolicy saveWorkerSlhTarget'''.split())
+# Native wallet migration adds these reviewed methods, not SEH connection
+# authority. Keep the historical inventory exact for existing scoped receipts.
+METHODS = HISTORICAL_METHODS | frozenset('''observeWalletGuards observeWalletSessionReason
+observeWalletFaucetReason observeWalletKeyReason observeWalletFundingReason observeWalletReadiness
+observeWalletFaucetResult observeWalletEmails observeWalletWallets observeWalletRecoveryResult
+observeWalletKeyResult observeWalletBalances observeWalletFundingResult executeWalletRefresh
+executeWalletConnect executeWalletDisconnect executeWalletFaucet executeWalletAddEmail
+executeWalletAddWallet executeWalletRemoveEmail executeWalletRemoveWallet executeWalletConfirmRecovery
+executeWalletRequestKey executeWalletRevokeKey executeWalletCheckBalances executeWalletFund'''.split())
 REMOTE_CHECKS = frozenset('''canonicalHttp200 canonicalParentMarker canonicalFrameElement canonicalFrameAttached
 canonicalChildUrl canonicalShellAndChild workerEnrollmentCapabilityDeclared workerEnrollmentControlDeclared
 slhAdministratorVerified disposableIdentitySelected unapprovedAccessRefused workerSignedRequestPending
@@ -137,9 +146,12 @@ def valid_lifecycle(r):
             primary_preserved(r) and tests_valid(r.get('tests'),LIFECYCLE_TESTS,WITNESSES))
 
 
-def valid_remote(r):
+def valid_remote(r, *, require_current_scope=False):
+    # Historical discovery accepts either exact reviewed inventory. A new live
+    # run must witness the current one; neither is candidate certification.
     if r.get('productionDeploymentMutations')!='NONE':return False
     b=r.get('browser',{}); scope=b.get('remoteSurfaceScope',{})
+    inventories = (sorted(METHODS),) if require_current_scope else (sorted(METHODS), sorted(HISTORICAL_METHODS))
     return (r.get('schema')==SCHEMA and r.get('scope')=='live-canonical-worker-remote-seh' and
             r.get('status')=='PASS' and r.get('stage')=='complete' and r.get('authorized') is True and r.get('residentPeerVerified') is True and
             primary_preserved(r) and tests_valid(r.get('scopeTests'),SCOPE_TESTS,SCOPE_WITNESSES) and
@@ -148,7 +160,7 @@ def valid_remote(r):
             b.get('remoteEndpoint')==r['primaryBefore']['uri'] and b.get('organizationCleanup')=='REMOVED' and
             b.get('sessionCleanup')=='REVOKED' and b.get('localTestIdentityRetained') is True and
             all(b.get('checks',{}).get(k) is True for k in REMOTE_CHECKS) and
-            scope.get('runtimeMethods')==sorted(METHODS) and scope.get('servedIrMatchesSource') is True and
+            scope.get('runtimeMethods') in inventories and scope.get('servedIrMatchesSource') is True and
             scope.get('persistentRemoteConnect')=='NOT_SHIPPED_IN_CANONICAL_UI')
 
 
@@ -283,7 +295,7 @@ def run(suite, *, authorized=False):
             except Exception as e:r['postflightErrorClass']=type(e).__name__
     if 'errorClass' not in r and 'postflightErrorClass' not in r:
         r['status']='PASS';r['stage']='complete'
-        if not (valid_remote if remote else valid_lifecycle)(r):
+        if not (valid_remote(r, require_current_scope=True) if remote else valid_lifecycle(r)):
             r['status']='INCOMPLETE';r['stage']='evidence-validation';r['reason']='EVIDENCE_NOT_VERIFIED'
     return r
 

@@ -1,6 +1,7 @@
 """Historical mutations composed over the B2 approval/operation authority.
 Working restore deliberately does not commit. Reversal deliberately does not
-write working files. All effects are limited to isolated trusted repositories.
+write working files. Installation restoration is restricted to a digest-bound
+website scope; all other existing admission laws remain in force.
 """
 from __future__ import annotations
 
@@ -61,25 +62,69 @@ class HistoricalOperations:
             db.execute('INSERT INTO revision_plans VALUES (?,?,?,?)',(payload['id'],pid,digest,canonical(payload)))
         return {**payload,'digest':digest}
 
-    def plan_restore(self,pid,version,revision,path,historical):
+    def plan_restore(self,pid,version,revision,path,historical,*,website_site=None):
+        from .cutover import authorize_plan, protected_installation
         path=historical_path(path);historical=historical_path(path if historical is None else historical)
         with self.a.db() as db: root=self.a.project(db,pid,version)
-        evidence,_=self.restore_snapshot(root,revision,path,historical)
-        return self.save_plan(pid,version,'restore_historical_file',evidence,revision=revision,path=path,historical_path=historical,
+        binding={}
+        if website_site is not None:
+            from .website_scope import resolve, admit_intent
+            scope=resolve(self.s,website_site,pid)
+            admit_intent(scope,{'kind':'restore_historical_file','path':path,'historical_path':historical})
+            if protected_installation(self.s,root):
+                binding={'website_site':scope['site_id']}
+        authorize_plan(self.s,root,{'kind':'restore_historical_file','path':path,'historical_path':historical,**binding})
+        evidence,_=self.restore_snapshot(root,revision,path,historical,website_bound=bool(binding))
+        return self.save_plan(pid,version,'restore_historical_file',evidence,revision=revision,path=path,historical_path=historical,**binding,
                               effects={'working_file':path,'commit':False,'index_changed':False,'dirty_file_policy':'refuse'})
 
-    def restore_snapshot(self,root,revision,path,historical):
-        state=self.a.check_repo(root)
+    def restore_line_policy(self,root,path,*,website_bound):
+        # Git's read wrapper excludes system/global config and attributes.
+        # No Git filter, checkout, encoding, or external process is invoked.
+        names=('filter','text','eol','working-tree-encoding','ident','crlf')
+        parts=self.a.git(root,'check-attr','-z',*names,'--',path).split(b'\0')
+        if len(parts)!=3*len(names)+1 or parts[-1]!=b'' or any(
+                parts[i*3]!=path.encode() or parts[i*3+1]!=name.encode()
+                for i,name in enumerate(names)):
+            fail('CONTENT_UNVERIFIED','Malformed destination attribute observation.',422)
+        attrs=dict(zip(names,parts[2::3]))
+        inactive=(b'unspecified',b'unset')
+        if all(v in inactive for v in attrs.values()): return None
+        if (website_bound and attrs['text']==b'set' and attrs['eol'] in (b'lf',b'crlf')
+                and all(attrs[n] in inactive for n in ('filter','working-tree-encoding','ident','crlf'))):
+            return attrs['eol'].decode('ascii')
+        fail('UNSUPPORTED_CONTENT_CONVERSION','Restore destination uses unsupported Git content conversion.',422)
+
+    @staticmethod
+    def restore_worktree_bytes(data,policy):
+        if policy is None: return data
+        # Explicit normalized text only. Refuse noncanonical historical blobs
+        # instead of guessing how an old or binary blob should be normalized.
+        if b'\r' in data or b'\0' in data:
+            fail('UNSUPPORTED_CONTENT_CONVERSION','Historical text blob is not canonical LF text.',422)
+        if policy=='crlf':
+            if len(data)+data.count(b'\n')>MAX_FILE:
+                fail('CONTENT_TOO_LARGE','Restored working file exceeds 16 MiB.',422)
+            return data.replace(b'\n',b'\r\n')
+        return data
+
+    def restore_snapshot(self,root,revision,path,historical,*,website_bound=False):
+        # A scoped installation restore still validates the entire index and
+        # HEAD inventory for conflicts. Use the existing index-size budget for
+        # these three metadata observations, not the ordinary 512 KiB read cap.
+        inventory_limit=MAX_INDEX if website_bound else None
+        state=self.a.check_repo(root,incumbent_hooks=website_bound,inventory_limit=inventory_limit)
         if not state['head_oid']: fail('HEAD_UNRESOLVED','Historical restoration requires a current revision.',422)
         gd=root/'.git'; idx=signature(file_bytes(gd/'index',MAX_INDEX)); cfg=signature(file_bytes(gd/'config',MAX_INDEX))
         exact_commit(self.s,root,revision)
         target=tree_entry(self.s,root,revision,historical)
         if target is None: fail('HISTORICAL_FILE_NOT_FOUND','Historical source path is absent.',404)
-        data=blob(self.s,root,target)
+        policy=self.restore_line_policy(root,path,website_bound=website_bound)
+        data=self.restore_worktree_bytes(blob(self.s,root,target),policy)
         destination=safe_path(root,path)
         if not destination.parent.is_dir(): fail('UNSUPPORTED_PATH','Restore destination parent must already exist.',422)
-        key=path.encode(); index=parse_entries(self.a.git(root,'ls-files','--stage','-z'))
-        tree=parse_entries(self.a.git(root,'ls-tree','-r','-z',state['head_oid']),tree=True)
+        key=path.encode(); index=parse_entries(self.a.git(root,'ls-files','--stage','-z',output_limit=inventory_limit))
+        tree=parse_entries(self.a.git(root,'ls-tree','-r','-z',state['head_oid'],output_limit=inventory_limit),tree=True)
         if any(k.decode('utf-8',errors='replace').casefold()==path.casefold() and k!=key for k in set(index)|set(tree)):
             fail('CASE_COLLISION','Destination spelling conflicts with existing tracked path.',422)
         base=tree.get(key); staged=index.get(key)
@@ -90,17 +135,17 @@ class HistoricalOperations:
             rc,_=self.s.git.run(root,'check-ignore','--no-index','-q','--',path,allow=(0,1))
             if rc==0: fail('IGNORED_SELECTION','Restore destination is ignored.',422)
         else:
-            base_bytes=blob(self.s,root,base)
+            base_bytes=self.restore_worktree_bytes(blob(self.s,root,base),policy)
             if current is None or current['sha256']!=sha(base_bytes) or (os.name!='nt' and current['executable']!=(base[0]=='100755')):
                 fail('DIRTY_RESTORE_DESTINATION','Preserve working destination changes before restoration.',409)
-        attrs=self.a.git(root,'check-attr','-z','filter','text','eol','working-tree-encoding','ident','crlf','--',path).split(b'\0')
-        if any(x not in (b'unspecified',b'unset') for x in attrs[2::3]):
-            fail('UNSUPPORTED_CONTENT_CONVERSION','Restore destination uses Git content conversion.',422)
         target_file={'sha256':sha(data),'size':len(data),'executable':target[0]=='100755' if os.name!='nt' else None}
         if current==target_file: fail('NO_SELECTED_CHANGE','Destination already contains this historical content.',422)
         if self.s.git.state(root)!=state or signature(file_bytes(gd/'index',MAX_INDEX))!=idx or signature(file_bytes(gd/'config',MAX_INDEX))!=cfg or regular_evidence(destination)!=current:
             fail('STALE_PLAN','Repository changed while observing restoration.',412)
-        return {'state':state,'index_sha256':idx,'config_sha256':cfg,'before':current,'target':target_file,'blob_oid':target[1]},data
+        if self.restore_line_policy(root,path,website_bound=website_bound)!=policy:
+            fail('STALE_PLAN','Destination line-ending policy changed during observation.',412)
+        return {'state':state,'index_sha256':idx,'config_sha256':cfg,'before':current,'target':target_file,'blob_oid':target[1],
+                **({'line_ending_policy':policy} if policy is not None else {})},data
 
     def plan_checkpoint(self,pid,version,revision,name):
         if not isinstance(name,str) or not REF_NAME.fullmatch(name): fail('INVALID_REF','Invalid checkpoint name.')
@@ -123,10 +168,13 @@ class HistoricalOperations:
         raise AssertionError(plan['kind'])
 
     def restore(self,op,plan,root):
+        if plan.get('website_site') is not None:
+            from .website_scope import resolve, admit_intent
+            admit_intent(resolve(self.s,plan['website_site'],plan['project_id']),plan)
         expected=plan['evidence'];gd=root/'.git';dest=safe_path(root,plan['path'])
         try:
             if plan['kind']=='restore_historical_file':
-                observed,data=self.restore_snapshot(root,plan['revision'],plan['path'],plan['historical_path'])
+                observed,data=self.restore_snapshot(root,plan['revision'],plan['path'],plan['historical_path'],website_bound=bool(plan.get('website_site')))
             else:
                 from .advanced import Advanced
                 observed,data=Advanced(self.a).file_replacement(root,plan)
@@ -185,9 +233,14 @@ class HistoricalOperations:
         candidate.unlink(missing_ok=True)
 
     def assert_restore_context(self,root,plan):
+        from .cutover import authorize_plan
+        authorize_plan(self.s,root,plan)
         expected=plan['evidence'];gd=root/'.git'
         if self.s.git.state(root)!=expected['state'] or signature(file_bytes(gd/'index',MAX_INDEX))!=expected['index_sha256'] or signature(file_bytes(gd/'config',MAX_INDEX))!=expected['config_sha256']:
             fail('RECOVERY_BLOCKED','Repository branch, index or config differs from approved restoration.',409)
+        if plan['kind']=='restore_historical_file' and plan.get('website_site') is not None:
+            if self.restore_line_policy(root,plan['path'],website_bound=True)!=expected.get('line_ending_policy'):
+                fail('RECOVERY_BLOCKED','Destination line-ending policy differs from approved restoration.',409)
 
     def checkpoint(self,op,plan,root):
         expected=plan['evidence'];ref=expected['ref'];target=expected['target_oid']

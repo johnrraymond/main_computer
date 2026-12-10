@@ -1,6 +1,6 @@
 # NanoJev intelligence composition
 
-Research handbook — revision 2, 2026-12-09; through completed SC11B live campaigns; SC12A exploratory protocol (results pending).
+Research handbook — revision 3, 2026-12-10; SC15 bundle closeout and expanded-universe handoff; earlier qualification ledger retained.
 
 Companion documents: [classification](INTELLIGENCE_CLASSIFICATION.md), [confidence matrix](INTELLIGENCE_CONFIDENCE_MATRIX.md), [qualification](INTELLIGENCE_QUALIFICATION.md).
 
@@ -24,7 +24,7 @@ Lawful observation + own permitted history
   -> next institutional observation
 ```
 
-This is receding decision-making: only the selected legal order is committed, not the entire forecast. Historical runners implement different controlled arms and are preserved for source-bound replay. SC11B is the forward common experimental entry point; it does not replace the older default gameplay launcher. No model training or law modification is needed to vary the existing experimental controls.
+This is receding decision-making: only the selected legal order is committed, not the entire forecast. Historical runners implement different controlled arms and are preserved for source-bound replay. SC11B remains the historical two-civilization experimental entry point; the SC16A forward expanded-universe entry point is described below. Neither replaces the older default gameplay launcher. No model training or law modification is needed to vary the existing experimental controls.
 
 ## 2. Numerical representation and mathematical composition
 
@@ -134,4 +134,12 @@ All rows use seed 62027015, six turns, 75/25 and original nomination. The hybrid
 | Hybrid rank control | 75-25 / v3 / influence 5 / rank | SC10B completed; retain for comparison |
 | Forward exploratory hybrid reference | 75-25 / v3 / influence 5 / wait-relative | SC11B live complete; provisional for exploration, not qualified for general deployment |
 
-Use `tools.nanojev_sc11b_experiment` for forward research. Select `--version`, `--composition`, `--screening`, `--neural-influence`, `--neural-scoring`, `--seed`, `--turns`, `--width`, `--root` explicitly; `--headless` or existing interactive/`--player` mode as required. The common runner does not introduce automatic per-institution assignment. Preserve historical source-bound runners and reports. No change to operational defaults, no universal architecture claim and no automatic adoption on the basis of this handbook.
+Use `tools.nanojev_sc11b_experiment` for historical two-civilization research. Select `--version`, `--composition`, `--screening`, `--neural-influence`, `--neural-scoring`, `--seed`, `--turns`, `--width`, `--root` explicitly; `--headless` or existing interactive/`--player` mode as required. The common runner does not introduce automatic per-institution assignment. Preserve historical source-bound runners and reports. No change to operational defaults, no universal architecture claim and no automatic adoption on the basis of this handbook.
+
+## 7. SC15 closeout — optional temporal composition
+
+The forward expanded-universe reference is SC14B atomic mathematics (75/25, V3, influence 0, four ticks). `tools.nanojev_space_captain` delegates to SC14B by default. Explicit `--neural-influence 5` selects its existing wait-relative hybrid. `--bundles` delegates to SC15H1 (with SC15I integrity fixes); `--bundles --adaptive-horizon` delegates to SC15K. These are research configurations, not production promotion. See [SC16A](SC16A_BUNDLE_PROJECT_CLOSEOUT.md).
+
+The bundle mechanism nominates sequences under the existing legal-order authority. Single-action proposals retain their atomic identity. A winning virtual label projects to its first real order; remaining stages are retained in checkpoint-bound intention memory. Changed guards trigger strategic reconsideration; continuation must remain legal. In adaptive mode all compared finalists share a horizon, while the neural faculty sees the unchanged four-tick prefix. No forced authorization or extra score weight is admissible.
+
+SC15I/J/K/M did not authorize a new multistage undertaking in their autonomous campaigns. SC15L did find a conditional mathematical multistage winner in one historical state, without changing weights. The extended horizon improves some relative scores and changes atomic choices; it does not prove benefit from persistent execution. Explicit compact intention remains shadow research only. The three-slot variant increased autonomous decision time without demonstrating authorization or strategic advantage over SC15J; do not adopt it by default. Throughput-aware valuation also remains diagnostic.

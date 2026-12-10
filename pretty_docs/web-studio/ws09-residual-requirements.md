@@ -1,5 +1,7 @@
 # WS09 — Residual requirements and cutover disposition
 
+**Final status update (2026-12-10):** WS10A passed the actual authenticated post-cutover acceptance (39 passed, 0 failed, 0 skipped). The native app is operationally retired. [Final closure](ws10-closure.md) supersedes earlier pending-cutover statements below; historical requirements and evidence boundaries remain recorded.
+
 **2026-12-09: runtime composition / live remote publication closed; full native replacement not yet certified.** This is a delta audit against the binding [WS00 requirements](requirements.md), [acceptance gates](acceptance.md), [WB01](../website-builder-wb01-mcel-migration.md), and [WS09 convergence ledger](ws09-operational-convergence.md). The [WS09D9 closure](ws09d9-closure.md) records the latest operator evidence. Source basis is the December 9 export plus the applied WS09D9 patches; there is no fresh full-checkout inventory or new operational test in this patch. Older audit entries are historical rather than current blanket statements. A scoped witness does not waive an unmet portion of a requirement.
 
 ## All 15 successor requirements

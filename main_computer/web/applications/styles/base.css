@@ -473,14 +473,6 @@
       --desktop-icon-panel: rgba(52, 211, 153, 0.15);
       --desktop-icon-ink: #03140c;
     }
-    .desktop-icon[data-app="website-builder"] {
-      --desktop-icon-accent: #c084fc;
-      --desktop-icon-accent-bright: #e9d5ff;
-      --desktop-icon-border: rgba(192, 132, 252, 0.5);
-      --desktop-icon-glow: rgba(192, 132, 252, 0.42);
-      --desktop-icon-panel: rgba(192, 132, 252, 0.16);
-      --desktop-icon-ink: #10051a;
-    }
     .desktop-icon[data-app="mcel-lab"] {
       --desktop-icon-accent: #e879f9;
       --desktop-icon-accent-bright: #f5d0fe;

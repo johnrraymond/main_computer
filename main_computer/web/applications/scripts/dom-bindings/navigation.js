@@ -18,7 +18,6 @@
       "code-editor": ["Code Editor", "Edit project source and review changes.", "MCEL Code Editor."],
       "file-explorer": ["File Explorer", "Read-only system file browser is ready.", "File Explorer is running read-only."],
       "game-editor": ["Game Editor", "Project-backed scene editor is ready.", "Game Editor is scene-backed."],
-      "website-builder": ["Website Builder", "Manage site manifests, save website files, and publish local Docker lanes.", "Website Builder is running."],
       "mcel-lab": ["MCEL Lab", "App blueprint and point-inspection workbench is ready.", "MCEL Lab mounts inspectable app previews and records selected-element evidence."],
       worker: ["Worker", "Configure remote AI use and local AI rental behavior.", "Worker configuration is ready."],
       wallet: ["Wallet", "Standalone wallet connect/disconnect workbench is ready.", "Wallet connection workbench is running."],
@@ -40,7 +39,6 @@
       {app: "code-editor", glyph: "E", title: "Code Editor", summary: "Source workspace"},
       {app: "file-explorer", glyph: "F", title: "File Explorer", summary: "system files"},
       {app: "game-editor", glyph: "P", title: "Game Editor", summary: "scene builder"},
-      {app: "website-builder", glyph: "W", title: "Website Builder", summary: "site manager"},
       {app: "mcel-lab", glyph: "M", title: "MCEL Lab", summary: "semantic compiler"},
       {app: "worker", glyph: "A", title: "Worker", summary: "AI rental config"},
       {app: "wallet", glyph: "W", title: "Wallet", summary: "connect hooks"},
@@ -48,32 +46,7 @@
     ];
     const routeableApps = new Set(Object.keys(appCopy));
     const applicationRouteAliases = {"layout-builder": "game-editor", "web-test-bed": "mcel-lab"};
-    const websiteBuilderRouteSitePattern = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
-
-    function normalizeWebsiteBuilderRouteSiteId(siteId = "") {
-      const value = String(siteId || "").trim().toLowerCase();
-      return websiteBuilderRouteSitePattern.test(value) ? value : "";
-    }
-
-    function websiteBuilderSiteIdFromPath(pathname = window.location.pathname) {
-      const cleaned = String(pathname || "").replace(/\/+$/, "") || "/";
-      const parts = cleaned.split("/").filter(Boolean);
-      if (!parts.length || !["applications", "apps", "app"].includes(parts[0])) return "";
-      if (parts[1] !== "website-builder") return "";
-      return normalizeWebsiteBuilderRouteSiteId(parts[2] || "");
-    }
-
-    function websiteBuilderPath(siteId = "") {
-      const normalizedSiteId = normalizeWebsiteBuilderRouteSiteId(siteId);
-      return normalizedSiteId
-        ? `/applications/website-builder/${encodeURIComponent(normalizedSiteId)}`
-        : "/applications/website-builder";
-    }
-
     function applicationPath(appName, options = {}) {
       const normalized = routeableApps.has(appName) ? appName : "desktop";
-      if (normalized === "website-builder") {
-        return websiteBuilderPath(options.siteId || "");
-      }
       return normalized === "desktop" ? "/applications" : `/applications/${normalized}`;
     }

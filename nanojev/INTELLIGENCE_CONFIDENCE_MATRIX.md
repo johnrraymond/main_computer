@@ -1,6 +1,6 @@
 # NanoJev application confidence matrix
 
-Research handbook — revision 2, 2026-12-09; through completed SC11B live campaigns; SC12A exploratory protocol (results pending).
+Research handbook — revision 3, 2026-12-10; SC15 bundle closeout and expanded-universe handoff; earlier qualification ledger retained.
 
 The unit of assessment is a method applied to a specified task, not the class in the abstract. See [classification](INTELLIGENCE_CLASSIFICATION.md), [composition](INTELLIGENCE_COMPOSITION.md) and [qualification](INTELLIGENCE_QUALIFICATION.md). Ratings are ordinal engineering judgments, not fitted probabilities, confidence intervals or universal intelligence scores. Do not average the three dimensions into an adoption score.
 
@@ -21,6 +21,9 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 | R05 | Original seven normalized faculties for population and resource interdependence | 4/3/2 | Reference | A/F | EV05,EV08,EV10; restored in 75/25, population preserved; individual effect not isolated in gameplay |
 | R06 | Expanded V3 22-component representation for broad strategic valuation | 4/3/1 | Reference | A/F | EV07,EV10; working V3, missed population opportunities; not equivalent to seven faculties |
 | R07 | Shifted geometric/weakest-first representation to discriminate depleted states | 4/3/2 | Diagnostic | A | EV05; repair restored informative numerical panels, improved conditional population regret; shift is modeling choice |
+| R08 | Nominal installed-route flow and recipe dependency representation | 4/2/1 | Infrastructure | A | EV16,EV17; cheap bounded search, false negatives versus actual tick; nominal coverage is not physical completion |
+| R09 | Gross productive throughput as diagnostic and alternative valuation representation | 4/2/1 | Diagnostic | F/A | EV17,EV18; gross output instrumentation parity; throughput substitution changed neither winner at matched horizons in two cases |
+| R10 | Explicit compact intention transient for frozen neural understanding | 3/1/0 | Open | N | EV16,EV18; shorter prompt and changed readouts, semantic understanding unqualified; shadow only |
 
 ## M — Mathematical valuation
 
@@ -44,6 +47,8 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 | P04 | Accepted/nonaccepted trade branches for conditional opportunity screening | 4/3/1 | Reference | F | EV07,EV11; seven historical tied trade roots differentiated; actual trade later achieved with hybrid |
 | P05 | Deep cooperative/noncooperative institutional continuation | 4/3/1 | Reference | F | EV07,EV11; actual forecasting authority used; response fidelity not independently established |
 | P06 | Extended horizon and predicted-versus-actual actor behavior for long-run sustainability | 2/1/0 | Open | F/L | EV10,EV11; six-turn shortage accumulation, no supplied long-run qualification |
+| P07 | Matched selective four/eight-tick strategic frontier | 4/2/1 | Challenger | F/L | EV18,EV19,EV20; exact prefixes, some rankings improve, no autonomous multistage authorization; full frontier extended |
+| P08 | Shared-prefix forecast reuse | 4/2/1 | Diagnostic | F | EV16; exact controlled parity, 34 orders avoided per relevant benchmark, no reliable net runtime advantage |
 
 ## N — Neural intelligence
 
@@ -69,6 +74,8 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 | S04b | Same targeted substitution for general hybrid improvement | 4/1/1 | Challenger | F/A/N | EV11; Restructured hybrid shortages 1→5 and loss 0→1; possible rank coupling |
 | S05 | Existing dominance eligibility for exclusion of inferior alternatives | 4/3/1 | Reference | A | EV09,EV12; zero of 30 population alternatives omitted by dominance; neural rank may still include rejected alternatives |
 | S06 | Discrimination/frontier gate to bound neural work | 4/3/1 | Reference | A/N | EV12,EV13,EV15; legitimate inactive cases, SC11A gate changes under removal; effectiveness of gate strategy not isolated |
+| S07 | Objective-derived promotion of legal atomic candidates and deduplication | 4/3/1 | Challenger | A/F | EV17,EV18,EV19; preserve original frontier and existing action identity; some changed atomic choices, benefit not isolated |
+| S08 | Binding-dependency and reordered three-slot nomination | 4/1/1 | Disfavored | A/F/L | EV21; 33/33 historical nominations, two conditional winner changes; no authorization and higher observed cost in SC15M |
 
 ## C — Intelligence composition
 
@@ -85,7 +92,7 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 | C09 | Wait-relative continuous scoring for invariant offsets/selection under irrelevant removal, fixed inputs | 5/4/3 | Challenger | A/N | EV13,EV15; live score receipts additionally verified; formula gives invariant offsets for fixed anchor/gate/eligibility, 0/560 tested reversals; proof scoped to retained inputs/tie semantics |
 | C10 | Wait-relative scoring for overall superior live gameplay versus rank | 4/1/0 | Challenger | A/N/L | EV13,EV15; live mixed objective outcomes: Current reserves improve at unchanged major outcomes; Restructured shortages 1→0 but fleet 30→26, capacity 15→14, capital energy 17→10; no overall superiority established |
 | C10b | Wait-relative scoring for short-horizon economic stability and complementary judgment | 4/3/1 | Reference | A/N/L | EV13,EV15; 16 direct neural overrides across 144 decisions; Current maintains trade and improves capital food/energy, Restructured achieves zero shortages and losses; only one seed, six turns; forward exploratory reference, not production admission |
-| C10c | Incremental generalization of hybrid intelligence beyond deterministic forecasting | 4/1/0 | Open | A/F/N/L | EV10,EV11,EV15; wait-relative versus math reduces combined shortages 10→5 and enables one trade but fleet 64→52; same seed, no independent transfer comparison; SC12A probe pending |
+| C10c | Incremental generalization of hybrid intelligence beyond deterministic forecasting | 4/1/0 | Open | A/F/N/L | EV10,EV11,EV15; wait-relative versus math reduces combined shortages 10→5 and enables one trade but fleet 64→52; same seed, no independent transfer comparison; SC12A was the earlier exploratory protocol; see EV20 for expanded-universe evidence |
 | C11 | Bounded neural adjustment with legal eligibility and sealed decision authority | 4/4/2 | Infrastructure | A/N/R | EV12,EV11,EV13,EV15; 576 full-campaign hybrid decisions without invalid orders, offline scoring parity and live wait-relative arithmetic; manual hybrid qualification open |
 
 ## I — Institutional coordination
@@ -98,6 +105,9 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 | I04 | Bilateral reserve evaluation and diplomacy for recognizing mutual opportunities | 4/3/1 | Reference | F | EV07,EV11; agreements and offers, not all accepted; no calibrated mutual welfare guarantee |
 | I05 | Hybrid judgment to realize voluntary international commerce | 4/3/1 | Reference | F/N/L | EV11,EV15; two Current rank-hybrid arms and the wait-relative arm complete one sale each; neither math-only nor V3 hybrid did; shared seed, no independent commerce transfer |
 | I06 | Persistent complementary commitments and recurring bilateral commerce | 1/0/0 | Open | L | EV11,EV15; one sale per successful campaign, no sustained foreign dependency resolution |
+| I07 | Receipt-backed persistent objective, guarded deterministic continuation, interruption/resumption | 4/3/1 | Infrastructure | F/R | EV16,EV17; controlled legal execution and replay, no autonomous completion claim |
+| I08 | Autonomous multistage undertaking to sustain industrial output | 3/0/0 | Open | A/F/L | EV19,EV20,EV21; no autonomous authorization or sustained completion, conditional winner only; no default adoption |
+| I09 | Prospective reversal and cancellation consequences | 3/2/1 | Diagnostic | F | EV17; cancellation versus retain/reinstall examined in bounded native-state experiment, no universal penalty |
 
 ## A — Adversarial intelligence
 
@@ -117,6 +127,7 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 | E02 | Own observation-history refinement for subsequent choice | 3/2/1 | Diagnostic | A/N | EV06; history representation and matched gameplay designed; no general adaptation claim |
 | E03 | Reuse sealed inference/forecast evidence for controlled comparisons | 4/4/2 | Infrastructure | R/A | EV06,EV12,EV13,EV15; offline parity and candidate-removal tests, matched live receipt comparison, no fresh inference |
 | E04 | Experience-driven adaptation against changed objectives/opponents | 1/0/0 | Open | T/N/L | EV14; original research requirement, not established by recording or memory alone |
+| E05 | Batching already authorized/passive actions and immutable snapshot replay | 4/3/1 | Infrastructure | R/F | EV17,EV19,EV22; six-action parity and 9.18x benchmark, repaired replay, no batching of unresolved decisions |
 
 ## D — Dispositional intelligence
 
@@ -131,7 +142,7 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 
 ## Evidence register
 
-Evidence IDs here are provenance groups, distinct from class/application IDs. Historical documents mix delivered implementation, locally tested behavior, proposed experiments and reported live findings. Treat only the explicitly executed evidence as results. Where a raw historical report is absent, the cited document is the available secondary experimental record. The current snapshot is `main_computer_test-nanojev-20261209-133006.zip` plus the SC10A and SC11B patches; the completed live SC11B archive is now supplied and registered below.
+Evidence IDs here are provenance groups, distinct from class/application IDs. Historical documents mix delivered implementation, locally tested behavior, proposed experiments and reported live findings. Treat only the explicitly executed evidence as results. Where a raw historical report is absent, the cited document is the available secondary experimental record. EV01–EV15 describe the earlier snapshot and controls. EV16–EV22 add SC15 evidence; the closeout baseline is `main_computer_test-nanojev-20261210-110737.zip` plus SC15K and the matching regular Game export. No historical evidence is overwritten.
 
 | Evidence | Sources and coverage |
 |---|---|
@@ -150,5 +161,12 @@ Evidence IDs here are provenance groups, distinct from class/application IDs. Hi
 | EV13 | [SC11B](SC11B_NEURAL_COMPOSITION_QUALIFICATION.md), SC11A exploratory analysis of SC10B recorded decisions: fixed-reference conversion and offline qualification; completed live evidence separately registered as EV15 |
 | EV14 | [Affix research](SC08_AFFIX_COMPETITIVE_RESEARCH.md), [Disposition bake-in](SC08_STRATEGIC_DISPOSITION_BAKEIN.md), [GS01](SC08_GS01_STRATEGIC_ARCHITECTURE_BAKEOFF.md): original competitive and conditioning requirements, earlier architecture evidence |
 | EV15 | `SC11B-20261209-153454.zip`: two complete matched six-turn wait-relative campaigns, 156 checkpoints, 215 calls; compare SC10B original-nomination rank and SC09 math-only arms; final reports and checkpoints, no independent seed or long-horizon qualification |
+| EV16 | `SC15C-20261209-201929.zip`, SC15B/D recorded reports and `Pasted text(20261210-073921).txt` (SC15E): controlled lifecycle, objective infeasibility, prefix/compact-prompt experiment and dynamic demand; physical completion unproven |
+| EV17 | `SC15F-20261209-235852.zip`, `SC15G-20261210-002140.zip`, `SC15H_backend_evidence.zip`: causal dependency probe, passive batching, joint solver, preview and reversal experiments |
+| EV18 | `SC15H1_regular_export_backend_acceptance.zip`, `SC15H2_responsive_horizon_throughput_evidence.zip`: corrected nomination, responsive horizon/throughput controls; no weight change |
+| EV19 | `SC15I_matched_campaign_evidence.zip`, `SC15J_extended_campaign_evidence.zip`: six-turn matching and twelve-turn extensions; zero autonomous multistage authorization |
+| EV20 | `SC15K-20261210-121152.zip`, `SC15K_rejection_analysis_evidence.zip`: hybrid live receipts, 366 calls, 35 changed same-state decisions; all eleven undertakings rejected |
+| EV21 | `SC15L_dependency_order_backend_evidence.zip`, `SC15M_mathematical_campaign_evidence.zip`: historical conditional selection, three-slot comparison and negative autonomous result |
+| EV22 | [SC16A](SC16A_BUNDLE_PROJECT_CLOSEOUT.md): launcher dispatch, source-law fingerprint parity, actual archived SC15I receipt verification and SC15K native replay; no model reinference |
 
 The matrix is a conservative assessment, not a final exhaustive registry of every historical sub-arm. Newly examined historical artifacts may justify additional rows. Never increase generality solely because the same seed was replayed with a different numerical configuration.

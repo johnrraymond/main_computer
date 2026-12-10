@@ -1261,6 +1261,20 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                                   f'body;dur={(received_at-headers_at)*1000:.2f}, '
                                   f'gateway;dur={(received_at-started)*1000:.2f}')
             phase = 'client_response'
+            # WS10: relay only the explicitly admitted retired application
+            # bookmark redirect. Never forward arbitrary upstream Location
+            # headers or let an API response select a browser destination.
+            if (HARDENED and method == 'GET' and response.status == HTTPStatus.FOUND
+                    and route.startswith(('/applications/website-builder', '/apps/website-builder', '/app/website-builder'))):
+                from main_computer.web_studio_retirement import replacement
+                expected_location = replacement(path)
+                if expected_location is not None:
+                    locations = response.headers.get_all('Location', [])
+                    if locations != [expected_location] or data:
+                        self._json(HTTPStatus.BAD_GATEWAY, {'ok': False, 'error': 'INVALID_RETIRED_APPLICATION_REDIRECT'})
+                    else:
+                        self._redirect(expected_location)
+                    return
             self._send(response.status, data, kind=kind)
         except (OSError, TimeoutError, http.client.HTTPException) as exc:
             if revision_intent:

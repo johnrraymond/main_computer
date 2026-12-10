@@ -7,8 +7,9 @@ import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-# Never replace files or switch the running installation's worktree. Selected
-# commits may update its index and HEAD through the already journaled authority.
+# Never switch the running installation's worktree. Selected commits may
+# update its index and HEAD. An exact website-bound restoration is the only
+# working-file exception; it is not a repository-wide intent grant.
 INSTALL_INTENTS=frozenset({'preserve_selected_work','preserve_changeset','preserve_precise_work','establish_checkpoint','create_branch','publish_revision','publish_all','publish_checkpoint','fetch_remote_revision'})
 
 
@@ -43,11 +44,39 @@ def production_paths(root):
     return result
 
 
-def authorize_intent(service,pid,kind):
+def protected_installation(service,root):
+    return root in (service.main_root,service.checkout_root) and root in service.production_paths
+
+
+def authorize_plan(service,root,plan):
+    """Recheck a server-created, digest-bound exception without acquiring another DB lock.
+
+    Initial planning resolves the actual website via website_scope.resolve.
+    Execution and recovery recheck literal paths and repository boundaries;
+    recovery must also work while the destination (possibly site.json) is absent.
+    """
     from .service import fail
+    kind=plan.get('kind')
+    site=plan.get('website_site')
+    if site is None and (not protected_installation(service,root) or isinstance(kind,str) and kind in INSTALL_INTENTS):
+        return
+    if kind=='restore_historical_file' and root==service.main_root and isinstance(site,str):
+        from .website_scope import SITE, admit_intent
+        from .selected import safe_path
+        if SITE.fullmatch(site):
+            prefix='runtime/websites/'+site
+            admit_intent({'path_prefix':prefix},plan)
+            # safe_path refuses traversal, links, nested repositories and non-files.
+            dest=safe_path(root,plan['path'])
+            if not (root/prefix).is_dir() or not dest.parent.is_dir():
+                fail('WEBSITE_SCOPE_UNAVAILABLE','Website or destination directory no longer exists.',403)
+            return
+    fail('INSTALLATION_WORKTREE_PROTECTED','Running installation permits preservation, publication and explicitly scoped website restoration only.',403)
+
+
+def authorize_intent(service,pid,kind):
     with service.db() as db:_,root=service.record(db,pid)
-    if root in (service.main_root, service.checkout_root) and root in service.production_paths and (not isinstance(kind,str) or kind not in INSTALL_INTENTS):
-        fail('INSTALLATION_WORKTREE_PROTECTED','Running installation permits preservation and publication only; worktree replacement and checkout refused.',403)
+    authorize_plan(service,root,{'kind':kind})
 
 
 def production_target(service,root,target,repo_info):

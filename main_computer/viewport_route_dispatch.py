@@ -1973,6 +1973,9 @@ def _legacy_app_child_html() -> str:
 
 
 def dispatch_get(self) -> None:
+    from main_computer.web_studio_retirement import handle_retired_website_builder
+    if handle_retired_website_builder(self, method="GET"):
+        return
     from main_computer.revision_service.cutover import handle_retired
     if handle_retired(self):return
     route_path = urlsplit(self.path).path
@@ -2285,17 +2288,6 @@ def dispatch_get(self) -> None:
         self.server.signal("route-energy-credits", path=self.path)
         self._send_text(ENERGY_INDEX_HTML, "text/html; charset=utf-8")
         return
-    if _is_website_builder_application_route(self.path):
-        self.server.signal(
-            "route-applications-website-builder",
-            path=self.path,
-            app="website-builder",
-            site_id=_website_builder_route_site_id(self.path) or "",
-        )
-        native_child = _is_mcel_native_shell_child(self)
-        self._send_text(_legacy_app_child_html() if native_child else APPLICATIONS_INDEX_HTML,
-                        "text/html; charset=utf-8")
-        return
     application_target = _application_route_target(self.path)
     if application_target is not None:
         self.server.signal("route-applications", path=self.path, app=application_target)
@@ -2319,12 +2311,6 @@ def dispatch_get(self) -> None:
     if route_path in {"/api/applications/web-studio/projects", "/api/applications/web-studio/projects/open", "/api/applications/web-studio/projects/runtime", "/api/applications/web-studio/projects/publishing", "/api/applications/web-studio/projects/assets"}:
         from main_computer.web_studio_project_routes import handle_web_studio_projects
         handle_web_studio_projects(self, "GET")
-        return
-    if route_path == "/api/applications/websites/sites":
-        self._handle_websites_sites()
-        return
-    if route_path == "/api/applications/websites/site":
-        self._handle_websites_site_read()
         return
     if route_path.startswith("/api/sites/") and route_path.endswith("/blog/install-assumptions"):
         self._handle_blog_install_assumptions()
@@ -2543,6 +2529,9 @@ def _chat_console_native_execution_allowed(self) -> bool:
 
 
 def dispatch_post(self) -> None:
+    from main_computer.web_studio_retirement import handle_retired_website_builder
+    if handle_retired_website_builder(self, method="POST"):
+        return
     from main_computer.revision_service.cutover import handle_retired
     if handle_retired(self):return
     if urlsplit(self.path).path == "/api/applications/worker/enrollment":
@@ -2757,33 +2746,9 @@ def dispatch_post(self) -> None:
     if route_path == "/api/applications/deployment/controller/save":
         self._handle_deployment_controller_save()
         return
-    if route_path == "/api/applications/website-builder/chat/apply-rag-proposal":
-        self._handle_website_builder_rag_apply()
-        return
-    if route_path in {"/api/applications/website-builder/chat", "/api/applications/website-builder/chat/edit"}:
-        self._handle_website_builder_chat_edit()
-        return
     if route_path in {"/api/applications/web-studio/projects/ai/propose", "/api/applications/web-studio/projects/create", "/api/applications/web-studio/projects/save", "/api/applications/web-studio/projects/archive", "/api/applications/web-studio/projects/preview", "/api/applications/web-studio/projects/preview/release", "/api/applications/web-studio/projects/runtime", "/api/applications/web-studio/projects/publishing"}:
         from main_computer.web_studio_project_routes import handle_web_studio_projects
         handle_web_studio_projects(self, "POST")
-        return
-    if route_path == "/api/applications/websites/site/create":
-        self._handle_websites_site_create()
-        return
-    if route_path == "/api/applications/websites/site/save":
-        self._handle_websites_site_save()
-        return
-    if route_path == "/api/applications/websites/site/archive":
-        self._handle_websites_site_archive()
-        return
-    if route_path == "/api/applications/websites/site/git":
-        self._handle_websites_site_git()
-        return
-    if route_path == "/api/applications/websites/site/publish-target":
-        self._handle_websites_site_publish_target()
-        return
-    if route_path == "/api/applications/websites/site/publish":
-        self._handle_websites_site_publish()
         return
     if route_path.startswith("/api/sites/") and route_path.endswith("/blog/intent"):
         self._handle_blog_intent()

@@ -1,6 +1,6 @@
 # NanoJev intelligence classification
 
-Research handbook — revision 2, 2026-12-09; through completed SC11B live campaigns; SC12A exploratory protocol (results pending).
+Research handbook — revision 3, 2026-12-10; SC15 bundle closeout and expanded-universe handoff; earlier qualification ledger retained.
 
 ## Purpose and scope
 
@@ -82,6 +82,10 @@ Implementation: `tools/nanojev_sc08b_replay.py`, `tools/nanojev_sc08b_gs04a1.py`
 Methods and uses: authored institutional objectives and strategic disposition (D01); raw affix conditioning and completion conditioning as distinct treatments (D02–D03); controlled dictionary substitutions and competitive morphology (D04); experience overcoming initial disposition (D05). An affix effect is a contrast within a background, not an intrinsic absolute power of a word. Preserve the original 88-word starting affixes, randomized opponents, repeated mutation trajectories, real victory/draw/loss endpoints and held-out combinations as requirements, not claimed successes. Baseline unconditioned competence is a prerequisite to interpreting competitive conditioning. Do not use proxy utility as victory or select only successful mutations.
 
 Evidence and implementation lineage: [affix research and original requirements](SC08_AFFIX_COMPETITIVE_RESEARCH.md), [strategic disposition bake-in](SC08_STRATEGIC_DISPOSITION_BAKEIN.md), [GS01 architecture bakeoff](SC08_GS01_STRATEGIC_ARCHITECTURE_BAKEOFF.md). Cost: matched opponents, backgrounds and seeds, model captures and closed-loop campaigns; comprehensive dictionary qualification is not completed. See source documents for exact historical modes and readiness. No new implementation is authorized by this taxonomy.
+
+## SC15 closeout — applications, not a new faculty
+
+Persistent objective execution is an institutional coordination application (I07), not a new strategic intelligence. Nominal resource-network and realized-throughput representations (R08–R09), matched extended forecasts and prefix reuse (P07–P08), atomic promotion and binding-dependency nomination (S07–S08), and batched replay (E05) use existing classes. Record each application separately: legal staged execution is demonstrated, actual autonomous multistage authorization/continuation is not. The experimental intention representation (R10) changes readouts, but semantic comprehension is unqualified. The seven authored catalog entries are application examples, not seven certified independent systems. The primary forward expanded-universe research reference is atomic SC14B; use [SC16A](SC16A_BUNDLE_PROJECT_CLOSEOUT.md) for the optional bundle modes and exact historical authority. No default application change.
 
 ## Maintenance
 
