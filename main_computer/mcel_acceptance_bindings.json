@@ -87,62 +87,6 @@
       "notes": "Conjunctive full-runtime gate: existing isolated functional and safety tests plus current exact-source hosted-core evidence. Optional live provider qualification and MCEL Lab findings are outside this gate. No promotion authorization."
     },
     {
-      "id": "git-tools.binding.acceptance.semantic-readiness",
-      "appId": "git-tools",
-      "acceptanceContractId": "git-tools.acceptance.semantic-readiness",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_git_tools_semantic_adapter.py"
-      ],
-      "notes": "Covers adapter readiness, intent classification, governed execution, receipts, and no mutation fallback."
-    },
-    {
-      "id": "git-tools.binding.acceptance.governed-push",
-      "appId": "git-tools",
-      "acceptanceContractId": "git-tools.acceptance.governed-push",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_git_tools_semantic_adapter.py"
-      ],
-      "notes": "Covers confirmation, stale-state revalidation, decline behavior, backend call boundaries, and push receipts."
-    },
-    {
-      "id": "git-tools.binding.acceptance.project-publishing",
-      "appId": "git-tools",
-      "acceptanceContractId": "git-tools.acceptance.project-publishing",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_git_tools_project_workflow.py",
-        "tests/test_git_tools_project_panel.py"
-      ],
-      "notes": "Covers project-level workflow ownership, publishing actions, and project panel compatibility boundaries."
-    },
-    {
-      "id": "git-tools.binding.acceptance.file-triage",
-      "appId": "git-tools",
-      "acceptanceContractId": "git-tools.acceptance.file-triage",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_git_tools.py::GitToolsServiceTests::test_read_gitignore_file_returns_line_elements_for_ui_workbench",
-        "tests/test_git_tools.py::GitToolsServiceTests::test_secrets_filter_draft_scan_uses_left_choices_without_saving",
-        "tests/test_git_tools.py::GitToolsServiceTests::test_patch_inventory_preview_and_dry_run_manifest",
-        "tests/test_git_tools.py::GitToolsServiceTests::test_archive_files_status_splits_staged_unstaged_and_untracked_groups",
-        "tests/test_git_tools.py::GitToolsServiceTests::test_archive_files_preserves_selected_status_groups_on_archive_branch_and_removes_them",
-        "tests/test_git_tools_gitignore_workbench.py"
-      ],
-      "notes": "Covers file status grouping, selected-project mutation boundaries, ignore workbench behavior, and secret/filter evidence."
-    },
-    {
-      "id": "git-tools.binding.acceptance.recovery",
-      "appId": "git-tools",
-      "acceptanceContractId": "git-tools.acceptance.recovery",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_git_tools_semantic_adapter.py"
-      ],
-      "notes": "Covers failed refresh receipts, recovery classification, retry guidance, and prohibited-action alternatives."
-    },
-    {
       "id": "calculator.binding.acceptance.full-semantic-runtime",
       "appId": "calculator",
       "acceptanceContractId": "calculator.acceptance.full-semantic-runtime",
@@ -177,56 +121,6 @@
         "tests/test_mcel_calculator_semantic_parity_migration.py::test_retired_result_question_port_refuses_legacy_and_forged_requests"
       ],
       "notes": "Read-only computation, explicit service boundaries and refusal of forged authority."
-    },
-    {
-      "id": "website-builder.binding.acceptance.website-project-model",
-      "appId": "website-builder",
-      "acceptanceContractId": "website-builder.acceptance.website-project-model",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_website_builder_acceptance.py::test_website_project_model_exposes_saved_sites_and_artifacts"
-      ],
-      "notes": "Covers saved hub-site/johnrraymond identities, required project artifacts, and selected-site UI state."
-    },
-    {
-      "id": "website-builder.binding.acceptance.save-preview-publish-separated",
-      "appId": "website-builder",
-      "acceptanceContractId": "website-builder.acceptance.save-preview-publish-separated",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_website_builder_acceptance.py::test_website_builder_save_preview_publish_actions_are_separate"
-      ],
-      "notes": "Covers distinct save, preview, publish, and Git handoff boundaries without executing unrelated Website Builder tests."
-    },
-    {
-      "id": "website-builder.binding.acceptance.publish-lanes-separated",
-      "appId": "website-builder",
-      "acceptanceContractId": "website-builder.acceptance.publish-lanes-separated",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_website_builder_acceptance.py::test_website_builder_publish_lanes_and_verification_are_separate"
-      ],
-      "notes": "Covers separately labeled local/dev/remote lanes, accepted remote target evidence, visit controls, and success-only verification updates."
-    },
-    {
-      "id": "website-builder.binding.acceptance.blog-runtime-evidence",
-      "appId": "website-builder",
-      "acceptanceContractId": "website-builder.acceptance.blog-runtime-evidence",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_website_builder_blog_install_wizard.py"
-      ],
-      "notes": "Covers dependency order, Directus/SQLite choices, generated runtime controls, persisted install intent, and deploy preflight evidence."
-    },
-    {
-      "id": "website-builder.binding.acceptance.semantic-runtime",
-      "appId": "website-builder",
-      "acceptanceContractId": "website-builder.acceptance.semantic-runtime",
-      "runner": "pytest",
-      "selectors": [
-        "tests/test_mcel_website_builder_semantic_adapter.py"
-      ],
-      "notes": "Covers the registered Website Builder domain adapter, executable site catalog/selection/draft/save/preview/runtime setup/publish/visit/Git handoff/generated edit intents, lane-specific preflight and receipts, recovery coverage, and Git commit/push delegation."
     },
     {
       "id": "mcel-lab.binding.acceptance.semantic-runtime",
@@ -328,6 +222,125 @@
         "tests/test_mcel_chat_console_retirement.py"
       ],
       "notes": "Isolated browser and retirement checks; live provider and tool acceptance separate."
+    },
+    {
+      "id": "revision-control.binding.acceptance.file-triage",
+      "appId": "revision-control",
+      "acceptanceContractId": "revision-control.acceptance.file-triage",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_revision_service_revctrl02b1.py::test_status_read_only_and_rename",
+        "tests/test_revision_service_revctrl02b2.py::test_exact_selected_commit_preserves_unrelated_staging_and_bytes",
+        "tests/test_revision_service_revctrl02b2.py::test_stale_evidence_refuses_before_ref_write",
+        "tests/test_revision_service_revctrl02b2.py::test_approval_scope_and_path_refusals",
+        "tests/test_revision_service_revctrl02c.py::test_ignore_rules_order_preserved_and_safe_dirty_replacement",
+        "tests/test_revision_control_main02e.py::test_actual_hook_pass_and_selected_index_only",
+        "tests/test_revision_control_main02e.py::test_hook_blocks_exact_candidate_preserves_original",
+        "tests/test_revision_control_ui03.py::test_rendered_commit_uses_real_hook"
+      ],
+      "notes": "Isolated successor evidence: Git Tools file-triage; R02\u2013R07, A02\u2013A05. Live and installed evidence remains separate."
+    },
+    {
+      "id": "revision-control.binding.acceptance.governed-publication",
+      "appId": "revision-control",
+      "acceptanceContractId": "revision-control.acceptance.governed-publication",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_revision_control_main02a.py::test_dry_run",
+        "tests/test_revision_control_main02b.py::test_origin_publication",
+        "tests/test_revision_control_main02b.py::test_stale_revision",
+        "tests/test_revision_control_main02c.py::test_actual_push_and_preserve_origin",
+        "tests/test_revision_control_main02d.py",
+        "tests/test_revision_control_ui01a.py::test_rendered_publication_working_unit"
+      ],
+      "notes": "Isolated successor evidence: Git Tools governed-push and project-publishing; R11\u2013R14, R19\u2013R20, A08\u2013A09, A15\u2013A16. Live and installed evidence remains separate."
+    },
+    {
+      "id": "revision-control.binding.acceptance.recovery-and-retirement",
+      "appId": "revision-control",
+      "acceptanceContractId": "revision-control.acceptance.recovery-and-retirement",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_revision_service_revctrl02b2.py::test_interrupted_commit_reconciles_without_duplicate",
+        "tests/test_revision_service_revctrl02b2.py::test_foreign_index_lock_is_never_removed",
+        "tests/test_revision_control_main02d.py::test_reconcile_one_unknown_without_replaying_other",
+        "tests/test_revision_control_revctrl04.py::test_legacy_import_preview_atomic_apply_and_preservation",
+        "tests/test_revision_control_revctrl04.py::test_retirement_denies_legacy_routes_and_keeps_native_launcher"
+      ],
+      "notes": "Isolated successor evidence: Git Tools recovery and semantic-readiness; R20\u2013R24, A18\u2013A24. Live and installed evidence remains separate."
+    },
+    {
+      "id": "web-studio.binding.acceptance.canonical-isolated",
+      "appId": "web-studio",
+      "acceptanceContractId": "web-studio.acceptance.canonical-isolated",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_web_studio_ws01.py",
+        "tests/test_mcel_web_studio_ws10.py"
+      ],
+      "notes": "Isolated successor evidence: Website Builder semantic-runtime; WS-R12\u2013R15, WB-A01\u2013A03, A05, A27, A30\u2013A35. Live and installed evidence remains separate."
+    },
+    {
+      "id": "web-studio.binding.acceptance.website-project-model",
+      "appId": "web-studio",
+      "acceptanceContractId": "web-studio.acceptance.website-project-model",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_web_studio_ws02.py",
+        "tests/test_mcel_web_studio_ws09a.py::test_existing_site_observation_and_snapshot_preserve_artifacts"
+      ],
+      "notes": "Isolated successor evidence: Website Builder website-project-model; WS-R01\u2013R03, WB-A04\u2013A10, A13. Live and installed evidence remains separate."
+    },
+    {
+      "id": "web-studio.binding.acceptance.save-preview-revision-boundaries",
+      "appId": "web-studio",
+      "acceptanceContractId": "web-studio.acceptance.save-preview-revision-boundaries",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_web_studio_ws03.py::test_batch_save_admission",
+        "tests/test_mcel_web_studio_ws03.py::test_browser_visual_contract_double",
+        "tests/test_mcel_web_studio_ws04.py::test_snapshot_static_http_and_revocation",
+        "tests/test_mcel_web_studio_ws04.py::test_snapshot_refuses_invalid_overlay_and_stale_revision",
+        "tests/test_mcel_web_studio_ws04.py::test_browser_opaque_script_boundary",
+        "tests/test_mcel_web_studio_ws07.py::test_exact_scope_resolution_and_stale_revision",
+        "tests/test_mcel_web_studio_ws07.py::test_ignored_and_unregistered_sites_not_auto_enrolled",
+        "tests/test_mcel_web_studio_ws07.py::test_real_scoped_commit_and_restore",
+        "tests/test_mcel_web_studio_ws07.py::test_browser_web_studio_handoff_guard"
+      ],
+      "notes": "Isolated successor evidence: Website Builder save-preview-publish-separated; WS-R02\u2013R05, R10, WB-A11\u2013A15, A26\u2013A27. Live and installed evidence remains separate."
+    },
+    {
+      "id": "web-studio.binding.acceptance.publishing-lanes",
+      "appId": "web-studio",
+      "acceptanceContractId": "web-studio.acceptance.publishing-lanes",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_web_studio_ws06.py::test_plan_and_inspection_are_read_only",
+        "tests/test_mcel_web_studio_ws06.py::test_single_use_and_content_binding",
+        "tests/test_mcel_web_studio_ws06.py::test_failed_verification_and_foreign_port",
+        "tests/test_mcel_web_studio_ws06.py::test_legacy_controller_and_scp_config_refused",
+        "tests/test_mcel_web_studio_ws06.py::test_browser_publishing_contract",
+        "tests/test_mcel_web_studio_ws09c3.py::test_lane_visit_is_read_only_and_site_bound",
+        "tests/test_mcel_web_studio_ws09c3.py::test_browser_published_view_contract",
+        "tests/test_mcel_web_studio_ws09d9e.py::test_resume_checkpoint_admits_only_verified_prefix"
+      ],
+      "notes": "Isolated successor evidence: Website Builder publish-lanes-separated and semantic-runtime publication; WS-R09, WB-A21\u2013A25. Live and installed evidence remains separate."
+    },
+    {
+      "id": "web-studio.binding.acceptance.blog-runtime-evidence",
+      "appId": "web-studio",
+      "acceptanceContractId": "web-studio.acceptance.blog-runtime-evidence",
+      "runner": "pytest",
+      "selectors": [
+        "tests/test_mcel_web_studio_ws05.py::test_read_only_config_and_declarations",
+        "tests/test_mcel_web_studio_ws05.py::test_real_sqlite_and_blog_preparation_preserve_data",
+        "tests/test_mcel_web_studio_ws05.py::test_stale_mutation_and_destructive_operations_refused",
+        "tests/test_mcel_web_studio_ws05.py::test_directus_execution_requires_actual_verified_receipt",
+        "tests/test_mcel_web_studio_ws05.py::test_browser_runtime_contract",
+        "tests/test_mcel_web_studio_ws05.py::test_directus_owner_scope_refuses_foreign_port_and_volume",
+        "tests/test_mcel_web_studio_ws05.py::test_blog_preparation_refuses_existing_custom_source"
+      ],
+      "notes": "Isolated successor evidence: Website Builder blog-runtime-evidence; WS-R06\u2013R08, WB-A16\u2013A20. Live and installed evidence remains separate."
     }
   ]
 }

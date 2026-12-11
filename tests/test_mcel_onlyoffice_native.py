@@ -73,12 +73,28 @@ def assert_workspace_geometry(page, advanced=False):
     for name in ('header','library','activity'):
         panel=region(name)
         assert panel['x']+panel['width'] <= editor['x']+1, (name,panel,editor)
+    # Saved Revisions remains visible when Advanced is closed, so the
+    # inspection lane must remain allocated in both disclosure states.
+    lane=page.locator('#mcel-onlyoffice-root [data-mcel-natural-scroller="inspection"]')
+    assert lane.count()==1 and lane.is_visible()
+    inspection=lane.bounding_box()
+    assert inspection and inspection['width']>0 and inspection['height']>0
+    assert abs(editor['x']+editor['width']-inspection['x']) <= 1, (editor,inspection)
+    assert abs(inspection['x']+inspection['width']-root['x']-root['width']) <= 1, (inspection,root)
+    assert abs(inspection['y']-root['y']) <= 1
+    assert abs(inspection['height']-root['height']) <= 1
+    assert page.locator('[data-mcel-region="interface-region:onlyoffice.revision-history"]').is_visible()
+    panels=[region('revision-history')]
     if advanced:
-        panel=region('advanced')
-        assert editor['x']+editor['width'] <= panel['x']+1
+        panels.append(region('advanced'))
     else:
         assert not page.locator('[data-mcel-region="interface-region:onlyoffice.advanced"]').is_visible()
-        assert abs(editor['x']+editor['width']-root['x']-root['width']) <= 1
+    for panel in panels:
+        assert inspection['x'] <= panel['x']+1, (panel,inspection)
+        assert panel['x']+panel['width'] <= inspection['x']+inspection['width']+1, (panel,inspection)
+    if advanced:
+        revisions,tools=panels
+        assert tools['y']+tools['height'] <= revisions['y']+1 or revisions['y']+revisions['height'] <= tools['y']+1, panels
 
 
 def test_native_browser_controls_and_port(browser):

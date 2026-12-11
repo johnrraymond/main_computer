@@ -34,3 +34,79 @@ WS09D9D2 exposes runtime checkboxes with explicit per-runtime declarations and M
 ## Current convergence status (2026-12-09)
 
 Historical tranche restrictions above must be interpreted with later authority and acceptance evidence. WS09B superseded the process-local-only/tokenless incumbent mutation situation for participating HTTP writers; external writers and final coexistence remain bounded. WS09C5F passed consolidated authoring in its admitted scope. WS09D9 passed real remote composition, configuration, publication and topology changes through browser controls and production route handlers, using Mother's registered Coolify authority. See [WS09D9 closure](../../pretty_docs/web-studio/ws09d9-closure.md) and [residual requirements](../../pretty_docs/web-studio/ws09-residual-requirements.md). Local/dev composition, full hosted shell, unqualified AI model and final retirement remain distinct limitations. No requirement or safety restriction is waived by this status supplement.
+
+## RC05B9B4F — successor acceptance enrollment
+
+The retired application records remain historical. These are scoped isolated successor obligations, not full live certification. The original requirement IDs and remaining evidence obligations are retained in the existing successor requirements and acceptance ledgers.
+
+Inherited coverage: Website Builder semantic-runtime; WS-R12–R15, WB-A01–A03, A05, A27, A30–A35.
+
+```mcel-acceptance
+id: web-studio.acceptance.canonical-isolated
+app: web-studio
+status: specified
+requires:
+  - Canonical paired package and native mount use actual Web Studio capability authority, independent launcher and shared presentation; no native fallback.
+  - Retired routes and bookmark migration preserve resource identity and refuse legacy API operations.
+```
+
+Inherited coverage: Website Builder website-project-model; WS-R01–R03, WB-A04–A10, A13.
+
+```mcel-acceptance
+id: web-studio.acceptance.website-project-model
+app: web-studio
+status: specified
+requires:
+  - Discover saved website identities and observe manifest, builder, entry HTML, CSS, JS and runtime files; preserve existing site artifacts on disposable copies.
+  - Create and archive scoped sites, refuse protected archive and stale saves, preserve other site files.
+```
+
+Inherited coverage: Website Builder save-preview-publish-separated; WS-R02–R05, R10, WB-A11–A15, A26–A27.
+
+```mcel-acceptance
+id: web-studio.acceptance.save-preview-revision-boundaries
+app: web-studio
+status: specified
+requires:
+  - Save, preview, deployment and repository mutation are distinct; draft preview cannot mutate source or access parent authority.
+  - Revision Control handoff is exact site and repository scoped, rejects stale/foreign scope and never auto-enrolls or commits from Web Studio.
+  - Visual/source contract and saved revision checks preserve author-owned artifacts.
+```
+
+Inherited coverage: Website Builder publish-lanes-separated and semantic-runtime publication; WS-R09, WB-A21–A25.
+
+```mcel-acceptance
+id: web-studio.acceptance.publishing-lanes
+app: web-studio
+status: specified
+requires:
+  - Local, dev and remote production lanes remain distinct; visit evidence is read-only and target-bound.
+  - Planning is read-only and explicit approval binds the saved revision; stale, failed or unverifiable publication cannot certify a lane.
+  - Recovery preserves verified progress and refuses unsupported transport.
+```
+
+Inherited coverage: Website Builder blog-runtime-evidence; WS-R06–R08, WB-A16–A20.
+
+```mcel-acceptance
+id: web-studio.acceptance.blog-runtime-evidence
+app: web-studio
+status: specified
+requires:
+  - Runtime declarations, blog layers, Directus and SQLite choices are explicit; actual preparation preserves existing data and custom artifacts.
+  - Stale or destructive mutation and foreign storage are refused; an unverified backend response cannot claim success.
+  - Browser runtime configuration exposes routes and distinguishes intent from verified execution.
+```
+
+WS-R01–R15 and WB-A01–A35 remain governing. Actual GrapesJS, live Directus, local/dev/remote publishing, authenticated navigation and hosted cutover evidence are independently required where applicable; these isolated contracts do not certify them. The opt-in live selectors are not invoked by this offline runner.
+
+### Inherited evidence gaps retained
+
+| Former contract | Successor evidence still required outside the isolated binding |
+| --- | --- |
+| website-project-model | Actual resident existing-site inventory and hosted resource identity, not only disposable copies. |
+| save-preview-publish-separated | Actual visual engine and live hosted operation boundaries, including distinct save/preview/publish receipts and no implicit commit. |
+| publish-lanes-separated | Independently verified local, dev and admitted production lane execution/visit evidence. |
+| blog-runtime-evidence | Actual runtime installation and Directus storage/ownership witnesses, visible dependency order and deployed database protection. |
+| semantic-runtime | Full canonical mounting, real operational receipts, recovery and all applicable WB-A gates; no adapter-readiness shortcut. |
+
+The existing WS acceptance ledger owns these gates. Retirement does not waive any of them.

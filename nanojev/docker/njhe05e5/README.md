@@ -1,0 +1,16 @@
+# NJHE05E5 — Depth-first speed bakeoff
+
+Scope: isolated real Qwen post-head-normalization/RoPE four-token attention, one request, 16 heads, all causal positions, actual pretrained fixtures. No changes to production, previous qualification, model or thresholds. No intermediate decryption. Not a full block or a cryptographic security audit.
+
+Apply the repo-relative ZIP with `python new_patch.py` from Main Computer. From `nanojev`, run `docker\njhe05e5\run.ps1`. Optional `-PriorReport` selects the exact E4 report (otherwise latest E4 `resume-*/report.json`). `-AllCandidates` prevents early stopping if the absolute target is reached. Keep the earlier reports and existing qualified image/volume. The runner validates E4 source files, historical report chain, original per-trial records, selected Coarse3 result and input digests. It retains previous Q/K/V and attention evidence but never reuses old ciphertexts. No repeat of the register sweep or Coarse3 control. It remeasures native attention on identical inputs and reports worker-only, staged and cold ratios separately. The historical control had 13 bootstraps and a 37.5377-second confirmed median.
+
+Candidates:
+- `early6`: six squares, Coarse3 polynomial law, real linear/quadratic factors in raw coordinates, fused score scaling/packing, explicit level-12 exponential input preparation.
+- `factor6`: identical polynomial law and fused packing, automatic rather than scheduled exponential refresh.
+- `factor5`: five squares, fixed degree-11 exponential on [-2,2], degree-9 initial reciprocal, three cubic intermediate reciprocals, degree-5 penultimate and degree-9 final reciprocal. Explicit exponential input preparation. The score bound remains [-64,64].
+
+All three use immutable public coefficient manifests, share x^2 across factors, balanced factor products, single final probability refresh and ciphertext-only V ingress. Unscaled scores may not bootstrap. Public-domain numerical tests and bounds are distinct from live CKKS precision; actual bootstrap counts are measured, not predicted. Candidate admission requires complete schedule, terminal full-slot checks, 1% relative L2 and 0.999 cosine, original V identity check, no intermediate decryptions, zero context refreshes, register-profile evidence and matching input hashes. Candidate must have fewer than 13 bootstraps and at least 10% median worker-time reduction per fixture against the historical Coarse3 control, including independent confirmations. Absolute target remains <10 seconds and <10 bootstraps in every accepted trial. `PASS_DEPTH_ACCELERATED_ATTENTION` means confirmed improvement, not necessarily attainment of that absolute target.
+
+Read-only cache audit records the installed stage/compiler source and identities and historical compile, encoding, and worker-load costs. No compilation cache or cross-key reuse is enabled. The baseline backend must be inspected and cache keys qualified before persistent reuse. Existing disk and memory guards remain; no OS or driver modifications. Reports: `runtime/reports/nanojev-he/NJHE05E5/`.
+
+Local validation: symbolic differential, original regressions, admission gates, fixed public coefficients, and cache audit. Live GPU execution remains unverified.

@@ -80,16 +80,34 @@ def test_legacy_import_preview_atomic_apply_and_preservation(tmp_path):
     s.transition(rows[str(a)]['id'],'unlock',rows[str(a)]['version']);r=migrate(s,root,True);assert not r['ok'] and not r['applied'] and r['errors'][0]['code']=='EXISTING_RESTRICTION_CONFLICT'
 
 
-def test_retirement_denies_legacy_routes_and_keeps_native_launcher(monkeypatch):
+@pytest.mark.parametrize('legacy_flag', [None, '', '0', '1'])
+def test_retirement_denies_legacy_routes_and_keeps_native_launcher(monkeypatch, legacy_flag):
     from html.parser import HTMLParser
     class Icons(HTMLParser):
         def __init__(self):super().__init__();self.ids=[]
         def handle_starttag(self,tag,attrs):
             d=dict(attrs)
             if tag=='a' and 'data-shell-launch' in d:self.ids.append(d['data-shell-launch'])
-    monkeypatch.delenv('MAIN_COMPUTER_REVISION_LEGACY_RETIRED',raising=False);assert not retired_path('/api/applications/git/status')
-    monkeypatch.setenv('MAIN_COMPUTER_REVISION_LEGACY_RETIRED','1');assert retired_path('/api/applications/git/status?x=y') and retired_path('/apps/git-tools') and retired_path('/api/applications/%67it/status');assert not retired_path('/api/revision/version') and not retired_path('/api/revisions/status')
-    out=[];assert handle_retired(SimpleNamespace(path='/api/applications/git/console/run',_send_json=lambda payload,status:out.append((status,payload))));assert out[0][0]==410
+    if legacy_flag is None:
+        monkeypatch.delenv('MAIN_COMPUTER_REVISION_LEGACY_RETIRED', raising=False)
+    else:
+        monkeypatch.setenv('MAIN_COMPUTER_REVISION_LEGACY_RETIRED', legacy_flag)
+    from main_computer.revision_service.cutover import retired
+    assert retired() is True
+    for path in ('/applications/git-tools', '/applications/git-tools?mcel-shell-child=1',
+                 '/apps/git-tools', '/app/git-tools', '/api/applications/git',
+                 '/api/applications/git/status?x=y', '/api/applications/%67it/status',
+                 '/api/applications/git/console/run'):
+        assert retired_path(path)
+        out = []
+        assert handle_retired(SimpleNamespace(path=path, _send_json=lambda payload,status:out.append((status,payload))))
+        assert len(out) == 1 and out[0][0] == 410
+        assert out[0][1]['code'] == 'GIT_TOOLS_RETIRED'
+        assert out[0][1]['replacement'] == '/applications/revision-control'
+    for path in ('/api/revision/version', '/api/revisions/status', '/applications/revision-control',
+                 '/api/applications/docs/files', '/applications/web-studio'):
+        assert not retired_path(path)
+        assert not handle_retired(SimpleNamespace(path=path))
     page=Icons();page.feed(render_applications_shell_candidate(canonical_promoted=True));assert 'git-tools' not in page.ids and 'revision-control' in page.ids
 
 

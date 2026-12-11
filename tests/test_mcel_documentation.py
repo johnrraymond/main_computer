@@ -353,6 +353,9 @@ def test_git_tools_requirements_are_registered_and_machine_readable() -> None:
     assert entry["kind"] == "markdown"
 
     text = GIT_TOOLS_REQUIREMENTS_DOC.read_text(encoding="utf-8")
+    assert "Historical specification — retired application" in text
+    # Interpret archived records only for this historical documentation witness.
+    text = text.replace("```historical-mcel-", "```mcel-")
     required_phrases = [
         "documentation-first requirements contract",
         "git-tools.repository.evidence-first",
@@ -517,6 +520,9 @@ def test_website_builder_requirements_are_registered_and_machine_readable() -> N
     assert entry["kind"] == "markdown"
 
     text = WEBSITE_BUILDER_REQUIREMENTS_DOC.read_text(encoding="utf-8")
+    assert "Historical specification — retired application" in text
+    # Interpret archived records only for this historical documentation witness.
+    text = text.replace("```historical-mcel-", "```mcel-")
     required_phrases = [
         "documentation-first requirements contract",
         "Website Builder owns site editing, runtime setup, preview, and publish planning",

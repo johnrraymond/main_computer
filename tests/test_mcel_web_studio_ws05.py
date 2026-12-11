@@ -92,11 +92,14 @@ def test_shared_directus_refused(repo,monkeypatch):
     monkeypatch.setattr(websites,'configure_website_directus_runtime',lambda *a,**k:pytest.fail('Shared volumes were admitted'))
     assert mutate(repo,'start-directus')[0]==400
 
-def test_browser_runtime_contract(repo,monkeypatch):
+def test_browser_runtime_contract(repo,monkeypatch,request):
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from tools.mcel_phase2b_browser import launch_semantic_browser
+    from tools.mcel_test_intent_witness import install_intent_witness, execute_intent, intent_witness_snapshot
+    from uuid import uuid4
     monkeypatch.setattr(websites,'_main_computer_directus_owner_for_port',lambda *a:None)
+    witness=None
     with sync_playwright() as p:
         browser,browser_source=launch_semantic_browser(p)
         print("WS05 BROWSER",browser_source,flush=True)
@@ -113,7 +116,7 @@ def test_browser_runtime_contract(repo,monkeypatch):
                 if d.type=='beforeunload':
                     unexpected.append(('beforeunload',page.url));d.dismiss()
                 else:d.accept()
-            def request(req):
+            def note_request(req):
                 if req.is_navigation_request() and req.frame==page.main_frame:
                     note('MAIN NAVIGATION REQUEST',req.method,req.url)
             def fixture_route(route):
@@ -136,7 +139,7 @@ def test_browser_runtime_contract(repo,monkeypatch):
                 unexpected.append((req.method,req.url));note('UNEXPECTED REQUEST',req.method,req.url);route.abort()
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.on('dialog',dialog)
-            page.on('request',request)
+            page.on('request',note_request)
             page.on('framenavigated',lambda f:note('MAIN NAVIGATED',f.url) if f==page.main_frame else None)
             page.on('crash',lambda *_:note('PAGE CRASH'))
             page.on('close',lambda *_:note('PAGE CLOSED'))
@@ -169,13 +172,14 @@ def test_browser_runtime_contract(repo,monkeypatch):
             assert served and page.evaluate('window.__mcelAppMountReady') is True
             page.evaluate('window.__ws05DocumentIdentity = crypto.randomUUID()')
             identity=page.evaluate('window.__ws05DocumentIdentity')
+            witness=install_intent_witness(page, 'web-studio', request.node.nodeid)
             def same_document():
                 assert page.evaluate('window.__ws05DocumentIdentity')==identity,'Unexpected document replacement'
                 assert not unexpected,unexpected
             def run(n,a=None):
                 note('INTENT BEGIN',n,'URL',page.url)
                 try:
-                    result=page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[n,a or {}])
+                    result=execute_intent(page,witness,n,a)
                 except Exception as exc:
                     note('INTENT INTERRUPTED',n,type(exc).__name__,'URL',page.url)
                     raise
@@ -204,7 +208,21 @@ def test_browser_runtime_contract(repo,monkeypatch):
             assert mutations==['configure-backend','select-blog','prepare-sqlite','bind-directus','prepare-blog'],mutations
             same_document()
             page.evaluate('window.__mcelWorkbench.app.unmount()');assert not errors,errors
-        finally:browser.close()
+        finally:
+            try:
+                if witness is not None:
+                    witness['finalObservation']=intent_witness_snapshot(page)
+                    witness['mutations']=mutations
+                    witness['unexpectedRequests']=unexpected
+                    witness['pageErrors']=errors
+                    path=ROOT/'runtime/reports/mcel-web-studio-intent-witness'/f'{uuid4().hex}.json'
+                    try:
+                        path.parent.mkdir(parents=True,exist_ok=True)
+                        path.write_text(json.dumps(witness,indent=2,ensure_ascii=True)+'\n',encoding='utf-8')
+                        print(f'MCEL WEB STUDIO INTENT WITNESS {path}',flush=True)
+                    except OSError as exc:
+                        print(f'MCEL WEB STUDIO INTENT WITNESS WRITE FAILED {exc}\n'+json.dumps(witness),flush=True)
+            finally:browser.close()
 
 
 def test_directus_owner_scope_refuses_foreign_port_and_volume(repo,monkeypatch):

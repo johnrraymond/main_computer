@@ -1,6 +1,6 @@
 # NanoJev intelligence classification
 
-Research handbook — revision 3, 2026-12-10; SC15 bundle closeout and expanded-universe handoff; earlier qualification ledger retained.
+Research handbook — revision 4, 2026-12-10; SC16 faculty recovery and SC17 competitive mathematical qualification; earlier qualification ledger retained.
 
 ## Purpose and scope
 
@@ -21,7 +21,7 @@ A class is a responsibility, not necessarily a distinct implementation or a clai
 | S | Candidate selection | Legal set and preliminary evidence → bounded finalists and eligibility | Working; localized omissions and displacement documented |
 | C | Intelligence composition | Faculty judgments and context → selected legal alternative | Hybrid complementarity demonstrated; scoring and gate research open |
 | I | Institutional coordination | Separate institutional decisions and bilateral opportunities → realized cooperation | Domestic logistics and a completed sale demonstrated; general coordination open |
-| A | Adversarial intelligence | Lawful beliefs, threats and responses → robust strategic action | Conditional stress evidence; military and competitive competence unqualified |
+| A | Adversarial intelligence | Lawful beliefs, threats and responses → robust strategic action | Bounded capital-security application admitted in SC18 atomic planner; broader generality remains open |
 | E | Experiential intelligence | Prior observations, decisions and outcomes → subsequent evidence and learned adaptation | Recording established; actual adaptation research open |
 | D | Dispositional intelligence | Objectives, affixes and conditioning → differentiated behavior | Requirements preserved; competitive dictionary transfer open |
 
@@ -85,7 +85,19 @@ Evidence and implementation lineage: [affix research and original requirements](
 
 ## SC15 closeout — applications, not a new faculty
 
-Persistent objective execution is an institutional coordination application (I07), not a new strategic intelligence. Nominal resource-network and realized-throughput representations (R08–R09), matched extended forecasts and prefix reuse (P07–P08), atomic promotion and binding-dependency nomination (S07–S08), and batched replay (E05) use existing classes. Record each application separately: legal staged execution is demonstrated, actual autonomous multistage authorization/continuation is not. The experimental intention representation (R10) changes readouts, but semantic comprehension is unqualified. The seven authored catalog entries are application examples, not seven certified independent systems. The primary forward expanded-universe research reference is atomic SC14B; use [SC16A](SC16A_BUNDLE_PROJECT_CLOSEOUT.md) for the optional bundle modes and exact historical authority. No default application change.
+Persistent objective execution is an institutional coordination application (I07), not a new strategic intelligence. Nominal resource-network and realized-throughput representations (R08–R09), matched extended forecasts and prefix reuse (P07–P08), atomic promotion and binding-dependency nomination (S07–S08), and batched replay (E05) use existing classes. Record each application separately: legal staged execution is demonstrated, actual autonomous multistage authorization/continuation is not. The experimental intention representation (R10) changes readouts, but semantic comprehension is unqualified. The seven authored catalog entries are application examples, not seven certified independent systems. SC14B is the preserved atomic mathematical control; [SC18](SC18_PRODUCTION_MATHEMATICAL_INTELLIGENCE.md) supersedes the SC16A atomic launcher default for new runs. Use [SC16A](SC16A_BUNDLE_PROJECT_CLOSEOUT.md) for optional bundle modes and exact historical authority. No change to the older gameplay application launcher.
+
+## SC17 competitive mathematical intelligence — applications of existing faculties
+
+Do not invent a new intelligence class for these applications. Regime-security precedence (A06) is conditional minimax over native legal orders and observation-derived worlds; its horizon ends at the next friendly military activation, not the economic tick. A treaty changes legal conditions but can be broken before that activation. Independent hostile staging and joint direct hostile actions are distinct branches. If every joint branch tier is unsafe, retain the independent-risk distinction; report residual danger rather than calling the least unsafe alternative safe. Incumbent survival, civilization survival and population welfare are distinct objectives.
+
+Relative capability valuation (M08) measures changes in the weakest bilateral geometric position across military strength, effective capacity and territory; it supplements rather than replaces the established composition. Dependency-sensitive leverage (M09) concerns dependence, substitutes, reserves and recovery, not damage alone. Economic reconnaissance (R11) is a bounded experimental observation, not omniscience. Decision-sensitive reconnaissance (A07) measures whether an observation could improve a decision, not the amount of data acquired. Behavioral opponent inference (A08) estimates objective and action risk from observation history; a low inferred probability cannot remove a credible catastrophic branch. Strategic synthesis (A09) composes these applications; not all have decision authority. See [SC17L qualification](SC17L_MATHEMATICAL_QUALIFICATION.md).
+
+SC16D (N09) demonstrated source-bound native recovery and typed abstention. Its live parity reproduced the original ten held-out questions; resource subtraction on twelve game transfers was poor. An exact deterministic calculation is not a reason to invoke neural intelligence. Strategic neural authorization remains unqualified. The [SC16D dispatch](SC16D_FACULTY_DISPATCH.md) is a shadow mechanism; do not revive the universal mean prompt as a default. The SC17 experiments made zero neural calls.
+
+## SC18 — bounded application admission
+
+SC18 promotes the A06 security-tier application, not the entire A09 synthesis. The default forward atomic planner uses the same SC14B mathematical faculties and native law; on military decisions protecting a held capital, it computes the best attainable security tier before ordinary nondominance, with bounded promotion when the screen omitted every candidate in that tier. M08 relative weighting, M09 dependency leverage, R11 economic reconnaissance, A07 decision-sensitive reconnaissance and A08 enemy-intent inference remain experimental/advisory; none has new default selection authority. This is application-level admission on the maintained atomic path, not a claim of comprehensive intelligence or a new faculty. See [SC18](SC18_PRODUCTION_MATHEMATICAL_INTELLIGENCE.md).
 
 ## Maintenance
 

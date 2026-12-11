@@ -222,20 +222,32 @@ class ViewportFileExplorerTests(unittest.TestCase):
         documents = self.repo / "Documents"
         documents.mkdir()
         alias = self.repo / "My Documents"
-        try:
+        # Exercise a real directory alias on both platforms. Windows junctions
+        # do not require the symbolic-link privilege or Developer Mode.
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(documents), str(alias))
+        else:
             os.symlink(documents, alias, target_is_directory=True)
-        except (OSError, NotImplementedError) as exc:
-            self.skipTest(f"directory symlink unavailable: {exc}")
+        try:
+            self.assertTrue(alias.samefile(documents))
+            self.assertNotEqual(alias.absolute(), documents.absolute())
+            data = self._post("/api/applications/file-explorer/list", {"root_id": "workspace", "relative_path": ""})
+            entries_by_name = {entry["name"]: entry for entry in data["entries"]}
 
-        data = self._post("/api/applications/file-explorer/list", {"root_id": "workspace", "relative_path": ""})
-        entries_by_name = {entry["name"]: entry for entry in data["entries"]}
-
-        self.assertEqual(entries_by_name["Documents"]["relative_path"], "Documents")
-        self.assertEqual(entries_by_name["My Documents"]["relative_path"], "My Documents")
-        self.assertEqual(
-            len({entries_by_name["Documents"]["relative_path"], entries_by_name["My Documents"]["relative_path"]}),
-            2,
-        )
+            self.assertEqual(entries_by_name["Documents"]["relative_path"], "Documents")
+            self.assertEqual(entries_by_name["My Documents"]["relative_path"], "My Documents")
+            self.assertEqual(
+                len({entries_by_name["Documents"]["relative_path"], entries_by_name["My Documents"]["relative_path"]}),
+                2,
+            )
+        finally:
+            # Remove the link itself, never its target or its contents.
+            if os.name == "nt":
+                alias.rmdir()
+            else:
+                alias.unlink()
 
     def test_nested_code_and_game_classification(self) -> None:
         code = self._post("/api/applications/file-explorer/list", {"root_id": "workspace", "relative_path": "main_computer"})

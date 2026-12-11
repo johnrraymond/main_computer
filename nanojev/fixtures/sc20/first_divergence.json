@@ -1,0 +1,1299 @@
+{
+  "schema": "sc20.first-divergence.v1",
+  "source": "SC17L_final_mathematical_evidence.zip/evidence/directed_synthesis/records.jsonl",
+  "verifiedPrefix": 38,
+  "state": {
+    "schema": "sc07ab.lab.v1",
+    "seed": 62027160,
+    "t": 2,
+    "systems": [
+      {
+        "id": 0,
+        "name": "Union 0",
+        "owner": 0,
+        "kind": "mine",
+        "x": 40.52668373612694,
+        "y": -17.134407061580625,
+        "z": -5.850314076058567,
+        "stock": {
+          "ore": 16,
+          "energy": 15,
+          "food": 6,
+          "parts": 5,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": {
+          "remaining": 1,
+          "owner": 0,
+          "actor": 1
+        },
+        "blockadedUntil": 0
+      },
+      {
+        "id": 1,
+        "name": "Union 1",
+        "owner": 0,
+        "kind": "reactor",
+        "x": 48.02326231422084,
+        "y": -9.734797208958,
+        "z": -3.500208830460906,
+        "stock": {
+          "ore": 8,
+          "energy": 48,
+          "food": 7,
+          "parts": 4,
+          "equipment": 2
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 3,
+        "population": 10,
+        "project": {
+          "remaining": 2,
+          "owner": 0,
+          "actor": 1
+        },
+        "blockadedUntil": 0
+      },
+      {
+        "id": 2,
+        "name": "Union 2",
+        "owner": 0,
+        "kind": "farm",
+        "x": 54,
+        "y": 0,
+        "z": -3.8069886015728116,
+        "stock": {
+          "ore": 10,
+          "energy": 16,
+          "food": 20,
+          "parts": 6,
+          "equipment": 2
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 5,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 3,
+        "name": "Union 3",
+        "owner": 0,
+        "kind": "fabricator",
+        "x": 57.82392809263325,
+        "y": 11.721490516908611,
+        "z": 0.7787360474467278,
+        "stock": {
+          "ore": 5,
+          "energy": 9,
+          "food": 10,
+          "parts": 13,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 4,
+        "name": "Union 4",
+        "owner": 0,
+        "kind": "shipyard",
+        "x": 58.94790361618465,
+        "y": 24.922773907753633,
+        "z": -0.18433263804763556,
+        "stock": {
+          "ore": 10,
+          "energy": 10,
+          "food": 12,
+          "parts": 9,
+          "equipment": 8
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 5,
+        "name": "Union 5",
+        "owner": 0,
+        "kind": "capital",
+        "x": 28,
+        "y": 0,
+        "z": -3.134316259995103,
+        "stock": {
+          "ore": 9,
+          "energy": 16,
+          "food": 8,
+          "parts": 0,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 2,
+        "population": 30,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 6,
+        "name": "League 0",
+        "owner": 1,
+        "kind": "mine",
+        "x": -5.424510073951171,
+        "y": 43.66434117741389,
+        "z": -5.715052851475775,
+        "stock": {
+          "ore": 17,
+          "energy": 18,
+          "food": 10,
+          "parts": 6,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 8,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 7,
+        "name": "League 1",
+        "owner": 1,
+        "kind": "reactor",
+        "x": -15.581049473462935,
+        "y": 46.456763741198124,
+        "z": -1.5541813932359219,
+        "stock": {
+          "ore": 9,
+          "energy": 49,
+          "food": 12,
+          "parts": 4,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": {
+          "remaining": 2,
+          "owner": 1,
+          "actor": 7
+        },
+        "blockadedUntil": 0
+      },
+      {
+        "id": 8,
+        "name": "League 2",
+        "owner": 1,
+        "kind": "farm",
+        "x": -26.99999999999999,
+        "y": 46.76537180435969,
+        "z": 1.7250958057120442,
+        "stock": {
+          "ore": 9,
+          "energy": 12,
+          "food": 17,
+          "parts": 6,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 6,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 9,
+        "name": "League 3",
+        "owner": 1,
+        "kind": "fabricator",
+        "x": -39.063072604177876,
+        "y": 44.216245416370754,
+        "z": 4.969193743541837,
+        "stock": {
+          "ore": 6,
+          "energy": 9,
+          "food": 12,
+          "parts": 12,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 10,
+        "name": "League 4",
+        "owner": 1,
+        "kind": "shipyard",
+        "x": -51.05770714498292,
+        "y": 38.58899507757568,
+        "z": 4.750572728924453,
+        "stock": {
+          "ore": 9,
+          "energy": 6,
+          "food": 7,
+          "parts": 1,
+          "equipment": 8
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": {
+          "remaining": 1,
+          "owner": 1,
+          "actor": 7
+        },
+        "blockadedUntil": 0
+      },
+      {
+        "id": 11,
+        "name": "League 5",
+        "owner": 1,
+        "kind": "capital",
+        "x": -13.999999999999993,
+        "y": 24.248711305964285,
+        "z": -1.2839690297842026,
+        "stock": {
+          "ore": 10,
+          "energy": 14,
+          "food": 9,
+          "parts": 7,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 8,
+        "population": 30,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 12,
+        "name": "Directorate 0",
+        "owner": 2,
+        "kind": "mine",
+        "x": -35.10217366217578,
+        "y": -26.529934115833257,
+        "z": 4.523325526155531,
+        "stock": {
+          "ore": 16,
+          "energy": 10,
+          "food": 8,
+          "parts": 5,
+          "equipment": 0
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 7,
+        "population": 10,
+        "project": {
+          "remaining": 2,
+          "owner": 2,
+          "actor": 13
+        },
+        "blockadedUntil": 0
+      },
+      {
+        "id": 13,
+        "name": "Directorate 1",
+        "owner": 2,
+        "kind": "reactor",
+        "x": -32.44221284075792,
+        "y": -36.721966532240096,
+        "z": 5.670065252110362,
+        "stock": {
+          "ore": 10,
+          "energy": 50,
+          "food": 12,
+          "parts": 5,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": {
+          "remaining": 1,
+          "owner": 2,
+          "actor": 13
+        },
+        "blockadedUntil": 0
+      },
+      {
+        "id": 14,
+        "name": "Directorate 2",
+        "owner": 2,
+        "kind": "farm",
+        "x": -27.000000000000025,
+        "y": -46.76537180435968,
+        "z": 5.833196206949651,
+        "stock": {
+          "ore": 10,
+          "energy": 16,
+          "food": 14,
+          "parts": 7,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 3,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 15,
+        "name": "Directorate 3",
+        "owner": 2,
+        "kind": "fabricator",
+        "x": -18.760855488455395,
+        "y": -55.937735933279356,
+        "z": 2.9181952737271786,
+        "stock": {
+          "ore": 6,
+          "energy": 10,
+          "food": 11,
+          "parts": 12,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 16,
+        "name": "Directorate 4",
+        "owner": 2,
+        "kind": "shipyard",
+        "x": -7.890196471201719,
+        "y": -63.51176898532929,
+        "z": 4.999799539335072,
+        "stock": {
+          "ore": 8,
+          "energy": 9,
+          "food": 10,
+          "parts": 2,
+          "equipment": 8
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 1,
+        "population": 10,
+        "project": null,
+        "blockadedUntil": 0
+      },
+      {
+        "id": 17,
+        "name": "Directorate 5",
+        "owner": 2,
+        "kind": "capital",
+        "x": -14.000000000000012,
+        "y": -24.248711305964278,
+        "z": 4.82204563356936,
+        "stock": {
+          "ore": 10,
+          "energy": 17,
+          "food": 9,
+          "parts": 7,
+          "equipment": 4
+        },
+        "capacity": 1,
+        "damage": 0,
+        "fleet": 6,
+        "population": 30,
+        "project": null,
+        "blockadedUntil": 0
+      }
+    ],
+    "links": [
+      {
+        "a": 0,
+        "b": 5,
+        "capacity": 8
+      },
+      {
+        "a": 1,
+        "b": 5,
+        "capacity": 8
+      },
+      {
+        "a": 2,
+        "b": 5,
+        "capacity": 8
+      },
+      {
+        "a": 3,
+        "b": 5,
+        "capacity": 8
+      },
+      {
+        "a": 4,
+        "b": 5,
+        "capacity": 8
+      },
+      {
+        "a": 0,
+        "b": 1,
+        "capacity": 8
+      },
+      {
+        "a": 1,
+        "b": 2,
+        "capacity": 8
+      },
+      {
+        "a": 2,
+        "b": 3,
+        "capacity": 8
+      },
+      {
+        "a": 3,
+        "b": 4,
+        "capacity": 8
+      },
+      {
+        "a": 5,
+        "b": 11,
+        "capacity": 8
+      },
+      {
+        "a": 0,
+        "b": 8,
+        "capacity": 8
+      },
+      {
+        "a": 6,
+        "b": 11,
+        "capacity": 8
+      },
+      {
+        "a": 7,
+        "b": 11,
+        "capacity": 8
+      },
+      {
+        "a": 8,
+        "b": 11,
+        "capacity": 8
+      },
+      {
+        "a": 9,
+        "b": 11,
+        "capacity": 8
+      },
+      {
+        "a": 10,
+        "b": 11,
+        "capacity": 8
+      },
+      {
+        "a": 6,
+        "b": 7,
+        "capacity": 8
+      },
+      {
+        "a": 7,
+        "b": 8,
+        "capacity": 8
+      },
+      {
+        "a": 8,
+        "b": 9,
+        "capacity": 8
+      },
+      {
+        "a": 9,
+        "b": 10,
+        "capacity": 8
+      },
+      {
+        "a": 11,
+        "b": 17,
+        "capacity": 8
+      },
+      {
+        "a": 6,
+        "b": 14,
+        "capacity": 8
+      },
+      {
+        "a": 12,
+        "b": 17,
+        "capacity": 8
+      },
+      {
+        "a": 13,
+        "b": 17,
+        "capacity": 8
+      },
+      {
+        "a": 14,
+        "b": 17,
+        "capacity": 8
+      },
+      {
+        "a": 15,
+        "b": 17,
+        "capacity": 8
+      },
+      {
+        "a": 16,
+        "b": 17,
+        "capacity": 8
+      },
+      {
+        "a": 12,
+        "b": 13,
+        "capacity": 8
+      },
+      {
+        "a": 13,
+        "b": 14,
+        "capacity": 8
+      },
+      {
+        "a": 14,
+        "b": 15,
+        "capacity": 8
+      },
+      {
+        "a": 15,
+        "b": 16,
+        "capacity": 8
+      },
+      {
+        "a": 5,
+        "b": 17,
+        "capacity": 8
+      },
+      {
+        "a": 2,
+        "b": 12,
+        "capacity": 8
+      }
+    ],
+    "actors": [
+      {
+        "id": 0,
+        "p": 0,
+        "role": "ruler",
+        "credits": 37,
+        "loyalty": 100,
+        "objective": "retain-office",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 1,
+        "p": 0,
+        "role": "industry",
+        "credits": 24,
+        "loyalty": 60,
+        "objective": "productive-capacity",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 2,
+        "p": 0,
+        "role": "military",
+        "credits": 24,
+        "loyalty": 60,
+        "objective": "security",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 3,
+        "p": 0,
+        "role": "civic",
+        "credits": 24,
+        "loyalty": 68,
+        "objective": "population-welfare",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 4,
+        "p": 0,
+        "role": "intelligence",
+        "credits": 26,
+        "loyalty": 60,
+        "objective": "verified-information",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 5,
+        "p": 0,
+        "role": "commerce",
+        "credits": 26,
+        "loyalty": 60,
+        "objective": "profit",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 6,
+        "p": 1,
+        "role": "ruler",
+        "credits": 37,
+        "loyalty": 100,
+        "objective": "retain-office",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 7,
+        "p": 1,
+        "role": "industry",
+        "credits": 24,
+        "loyalty": 60,
+        "objective": "productive-capacity",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 8,
+        "p": 1,
+        "role": "military",
+        "credits": 30,
+        "loyalty": 60,
+        "objective": "security",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 9,
+        "p": 1,
+        "role": "civic",
+        "credits": 27,
+        "loyalty": 65,
+        "objective": "population-welfare",
+        "completed": 1,
+        "refused": 0
+      },
+      {
+        "id": 10,
+        "p": 1,
+        "role": "intelligence",
+        "credits": 26,
+        "loyalty": 60,
+        "objective": "verified-information",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 11,
+        "p": 1,
+        "role": "commerce",
+        "credits": 26,
+        "loyalty": 60,
+        "objective": "profit",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 12,
+        "p": 2,
+        "role": "ruler",
+        "credits": 45,
+        "loyalty": 100,
+        "objective": "retain-office",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 13,
+        "p": 2,
+        "role": "industry",
+        "credits": 24,
+        "loyalty": 60,
+        "objective": "productive-capacity",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 14,
+        "p": 2,
+        "role": "military",
+        "credits": 24,
+        "loyalty": 60,
+        "objective": "security",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 15,
+        "p": 2,
+        "role": "civic",
+        "credits": 27,
+        "loyalty": 65,
+        "objective": "population-welfare",
+        "completed": 1,
+        "refused": 0
+      },
+      {
+        "id": 16,
+        "p": 2,
+        "role": "intelligence",
+        "credits": 26,
+        "loyalty": 60,
+        "objective": "verified-information",
+        "completed": 2,
+        "refused": 0
+      },
+      {
+        "id": 17,
+        "p": 2,
+        "role": "commerce",
+        "credits": 26,
+        "loyalty": 60,
+        "objective": "profit",
+        "completed": 2,
+        "refused": 0
+      }
+    ],
+    "polities": [
+      {
+        "id": 0,
+        "name": "Union",
+        "legitimacy": 73,
+        "unrest": 0,
+        "leader": 0,
+        "tenure": 2,
+        "technology": 2,
+        "doctrine": "standard",
+        "decoyUntil": 0,
+        "autonomy": 0
+      },
+      {
+        "id": 1,
+        "name": "League",
+        "legitimacy": 69,
+        "unrest": 6,
+        "leader": 0,
+        "tenure": 2,
+        "technology": 2,
+        "doctrine": "standard",
+        "decoyUntil": 0,
+        "autonomy": 0
+      },
+      {
+        "id": 2,
+        "name": "Directorate",
+        "legitimacy": 69,
+        "unrest": 6,
+        "leader": 0,
+        "tenure": 2,
+        "technology": 0,
+        "doctrine": "standard",
+        "decoyUntil": 0,
+        "autonomy": 0
+      }
+    ],
+    "pacts": {},
+    "offers": {
+      "0:2": {
+        "from": 2,
+        "until": 4
+      },
+      "1:2": {
+        "from": 2,
+        "until": 5
+      }
+    },
+    "tradeOffers": [],
+    "orders": [],
+    "routes": [
+      {
+        "actor": 5,
+        "i": 5,
+        "j": 4,
+        "g": "parts"
+      },
+      {
+        "actor": 11,
+        "i": 8,
+        "j": 11,
+        "g": "food"
+      },
+      {
+        "actor": 17,
+        "i": 14,
+        "j": 17,
+        "g": "food"
+      },
+      {
+        "actor": 5,
+        "i": 1,
+        "j": 5,
+        "g": "food"
+      },
+      {
+        "actor": 11,
+        "i": 7,
+        "j": 11,
+        "g": "energy"
+      },
+      {
+        "actor": 17,
+        "i": 13,
+        "j": 12,
+        "g": "energy"
+      }
+    ],
+    "acted": [],
+    "transportUsed": {},
+    "reports": {
+      "0": {
+        "6": {
+          "fleet": 8,
+          "at": 0,
+          "verified": true
+        },
+        "8": {
+          "fleet": 6,
+          "at": 1,
+          "verified": true
+        }
+      },
+      "1": {
+        "0": {
+          "fleet": 1,
+          "at": 0,
+          "verified": true
+        },
+        "14": {
+          "fleet": 3,
+          "at": 1,
+          "verified": true
+        }
+      },
+      "2": {
+        "2": {
+          "fleet": 5,
+          "at": 1,
+          "verified": true
+        },
+        "11": {
+          "fleet": 12,
+          "at": 0,
+          "verified": true
+        }
+      }
+    },
+    "events": [
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 0,
+        "order": {
+          "k": "research",
+          "i": 0
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 1,
+        "order": {
+          "k": "expand",
+          "i": 0
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 2,
+        "order": {
+          "k": "recruit",
+          "i": 2
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 3,
+        "order": {
+          "k": "relief",
+          "i": 0
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 4,
+        "order": {
+          "k": "recon",
+          "i": 6
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 5,
+        "order": {
+          "k": "route",
+          "i": 5,
+          "j": 4,
+          "g": "parts"
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 6,
+        "order": {
+          "k": "research",
+          "i": 1
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 7,
+        "order": {
+          "k": "expand",
+          "i": 10
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 8,
+        "order": {
+          "k": "attack",
+          "i": 8,
+          "j": 0
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 9,
+        "order": {
+          "k": "relief",
+          "i": 10
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 10,
+        "order": {
+          "k": "recon",
+          "i": 0
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 11,
+        "order": {
+          "k": "route",
+          "i": 8,
+          "j": 11,
+          "g": "food"
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 12,
+        "order": {
+          "k": "offer",
+          "i": 2,
+          "j": 0
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 13,
+        "order": {
+          "k": "expand",
+          "i": 13
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 14,
+        "order": {
+          "k": "recruit",
+          "i": 12
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 15,
+        "order": {
+          "k": "relief",
+          "i": 12
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 16,
+        "order": {
+          "k": "recon",
+          "i": 11
+        }
+      },
+      {
+        "t": 0,
+        "type": "order",
+        "actor": 17,
+        "order": {
+          "k": "route",
+          "i": 14,
+          "j": 17,
+          "g": "food"
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 1,
+        "order": {
+          "k": "expand",
+          "i": 1
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 2,
+        "order": {
+          "k": "recruit",
+          "i": 1
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 3,
+        "order": {
+          "k": "relief",
+          "i": 0
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 4,
+        "order": {
+          "k": "recon",
+          "i": 8
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 5,
+        "order": {
+          "k": "route",
+          "i": 1,
+          "j": 5,
+          "g": "food"
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 6,
+        "order": {
+          "k": "research",
+          "i": 1
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 7,
+        "order": {
+          "k": "expand",
+          "i": 7
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 8,
+        "order": {
+          "k": "attack",
+          "i": 11,
+          "j": 5
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 10,
+        "order": {
+          "k": "recon",
+          "i": 14
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 11,
+        "order": {
+          "k": "route",
+          "i": 7,
+          "j": 11,
+          "g": "energy"
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 12,
+        "order": {
+          "k": "offer",
+          "i": 2,
+          "j": 1
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 13,
+        "order": {
+          "k": "expand",
+          "i": 12
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 14,
+        "order": {
+          "k": "recruit",
+          "i": 12
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 16,
+        "order": {
+          "k": "recon",
+          "i": 2
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 17,
+        "order": {
+          "k": "route",
+          "i": 13,
+          "j": 12,
+          "g": "energy"
+        }
+      },
+      {
+        "t": 1,
+        "type": "order",
+        "actor": 0,
+        "order": {
+          "k": "research",
+          "i": 0
+        }
+      }
+    ],
+    "ledger": {
+      "source": {
+        "ore": 24,
+        "energy": 120,
+        "food": 24,
+        "parts": 18,
+        "equipment": 12
+      },
+      "sink": {
+        "ore": 12,
+        "energy": 133,
+        "food": 30,
+        "parts": 24,
+        "equipment": 8
+      },
+      "creditsSource": 42,
+      "creditsSink": 124
+    },
+    "metrics": {
+      "shortages": 0,
+      "production": 198,
+      "trade": 0,
+      "shipments": 6,
+      "routeShipments": 6,
+      "routeBlocked": 0,
+      "recruits": 8,
+      "attrition": 0,
+      "battles": 2,
+      "captures": 0,
+      "raids": 0,
+      "agreements": 0,
+      "breaches": 0,
+      "recon": 6,
+      "deceptions": 0,
+      "detected": 0,
+      "overthrows": 0,
+      "populationLost": 0,
+      "refusals": 0,
+      "accepted": 0,
+      "projects": 0,
+      "relief": 4,
+      "invalid": 0
+    },
+    "initial": {
+      "stock": {
+        "ore": 166,
+        "energy": 347,
+        "food": 200,
+        "parts": 117,
+        "equipment": 72
+      },
+      "credits": 585
+    }
+  },
+  "stateDigest": "bcf3bcbcabb3cbccdc9e2b0efe2cd66430f7fdf8be790ef51d8346b9bcf78acb",
+  "actor": 2,
+  "initialCapitals": [
+    5
+  ],
+  "expected": {
+    "math": "recruit:5:-1::",
+    "offense": "recruit:5:-1::",
+    "relative": "recruit:0:-1::",
+    "recon": "recruit:5:-1::",
+    "combined": "recruit:0:-1::"
+  }
+}

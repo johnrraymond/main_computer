@@ -28,9 +28,7 @@ RUNTIME_DIAGNOSTIC_APPS = {
     "calculator",
     "code-editor",
     "file-explorer",
-    "git-tools",
     "mcel-lab",
-    "website-builder",
 }
 
 
@@ -47,14 +45,14 @@ def test_registry_parses_current_mcel_docs_without_hard_errors() -> None:
     assert registry.valid
     assert summary["registry_version"] == REGISTRY_VERSION
     assert set(summary["app_contracts"]) == EXPECTED_APP_CONTRACTS
-    assert summary["total_blocks"] >= 300
+    assert summary["total_blocks"] >= 270
     assert summary["block_type_counts"]["mcel-app"] == len(EXPECTED_APP_CONTRACTS)
     assert summary["block_type_counts"]["mcel-grammar"] >= 18
-    assert summary["block_type_counts"]["mcel-requirement"] >= 55
-    assert summary["block_type_counts"]["mcel-intent"] >= 57
-    assert summary["block_type_counts"]["mcel-region"] >= 50
-    assert summary["block_type_counts"]["mcel-form-primitive"] >= 40
-    assert summary["block_type_counts"]["mcel-runtime-check"] >= 19
+    assert summary["block_type_counts"]["mcel-requirement"] >= 45
+    assert summary["block_type_counts"]["mcel-intent"] >= 40
+    assert summary["block_type_counts"]["mcel-region"] >= 35
+    assert summary["block_type_counts"]["mcel-form-primitive"] >= 28
+    assert summary["block_type_counts"]["mcel-runtime-check"] >= 13
 
 
 def test_registry_preserves_source_locations_and_expected_use_cases() -> None:
@@ -65,16 +63,8 @@ def test_registry_preserves_source_locations_and_expected_use_cases() -> None:
         "calculator.use-case.compare-monthly-costs",
         "file-explorer.use-case.inspect-project-file-safely",
         "file-explorer.use-case.browse-mounted-windows-drive",
-        "website-builder.use-case.edit-preview-saved-site",
-        "website-builder.use-case.configure-blog-runtime",
-        "website-builder.use-case.publish-selected-lane",
-        "website-builder.use-case.git-tools-handoff",
         "code-editor.use-case.review-apply-ai-source-change",
         "code-editor.use-case.edit-save-source-file",
-        "git-tools.use-case.push-current-branch-local-gitea",
-        "git-tools.use-case.add-ignore-rule",
-        "git-tools.use-case.switch-branch-safely",
-        "git-tools.use-case.select-files-stage-commit",
         "mcel-lab.use-case.inspect-blueprint-from-doc-contract",
         "mcel-lab.use-case.self-host-refactor-context",
     }
@@ -202,12 +192,6 @@ def test_runtime_checks_compile_into_browser_diagnosis_contracts() -> None:
     file_explorer = contracts["file-explorer"]["mode_contracts"]["default"]
     assert file_explorer["primarySurface"]["hostSelector"] == ".file-explorer-main"
 
-    git_tools = contracts["git-tools"]["mode_contracts"]["default"]
-    assert git_tools["primarySurface"]["hostSelector"] == "#git-project-workflow-surface"
-
-    website_builder = contracts["website-builder"]["mode_contracts"]["default"]
-    assert website_builder["primarySurface"]["hostSelector"] == "[data-mcel-surface-id='website-builder.surface.preview']"
-
     lab = contracts["mcel-lab"]["mode_contracts"]["default"]
     assert lab["contractId"] == "mcel-lab.contract.default.blueprint-studio-health"
     assert lab["primarySurface"]["hostSelector"] == ".mcel-lab-blueprint-primary"
@@ -224,19 +208,11 @@ def test_runtime_checks_compile_into_browser_diagnosis_contracts() -> None:
     }
     assert payload["app_contracts"]["calculator"]["form_primitive_count"] >= 6
     assert payload["app_contracts"]["file-explorer"]["form_primitive_count"] >= 6
-    assert payload["app_contracts"]["git-tools"]["form_primitive_count"] >= 6
-    assert payload["app_contracts"]["website-builder"]["form_primitive_count"] >= 6
     assert "calculator.form.feedback.validation-and-compute-state" in {
         entry["id"] for entry in payload["app_contracts"]["calculator"]["form_primitives"]
     }
     assert "file-explorer.form.feedback.boundary-and-preview-state" in {
         entry["id"] for entry in payload["app_contracts"]["file-explorer"]["form_primitives"]
-    }
-    assert "git-tools.form.feedback.risk-and-operation-state" in {
-        entry["id"] for entry in payload["app_contracts"]["git-tools"]["form_primitives"]
-    }
-    assert "website-builder.form.feedback.save-preview-publish-state" in {
-        entry["id"] for entry in payload["app_contracts"]["website-builder"]["form_primitives"]
     }
     assert "calculator" in payload["runtime_diagnostic_contracts"]
     assert "mcel-lab" in payload["runtime_diagnostic_contracts"]
@@ -246,7 +222,7 @@ def test_runtime_checks_compile_into_browser_diagnosis_contracts() -> None:
         for contract in payload["app_contracts"].values()
         for primitive in contract["form_primitives"]
     ]
-    assert len(all_form_primitives) == 40
+    assert len(all_form_primitives) == 28
     assert all(
         primitive["source"]["file"].startswith("pretty_docs/")
         and primitive["source"]["start_line"] > 0
@@ -261,7 +237,6 @@ def test_intent_blocks_use_canonical_risk_and_io_fields() -> None:
 
     representative_risks = {
         "calculator.intent.ask-model-expression": "read-only",
-        "git-tools.intent.refresh-status": "read-only",
         "code-editor.intent.run-code": "execution",
         "file-explorer.intent.delete-file": "prohibited",
     }
@@ -285,10 +260,10 @@ def test_registry_groups_blocks_by_app_contract() -> None:
     registry = build_registry(ROOT)
     by_app = registry.by_app()
 
-    assert set(by_app) == EXPECTED_APP_CONTRACTS | {"revision-control"}
-    assert [(block.block_type, block.block_id) for block in by_app["revision-control"]] == [
-        ("mcel-acceptance", "revision-control.acceptance.canonical-isolated"),
-    ]
+    assert set(by_app) == EXPECTED_APP_CONTRACTS | {"revision-control", "web-studio"}
+    for app_id, expected_count in (("revision-control", 4), ("web-studio", 5)):
+        assert len(by_app[app_id]) == expected_count
+        assert all(block.block_type == "mcel-acceptance" for block in by_app[app_id])
 
     for app_id in RUNTIME_DIAGNOSTIC_APPS:
         block_types = Counter(block.block_type for block in by_app[app_id])
@@ -311,12 +286,6 @@ def test_registry_groups_blocks_by_app_contract() -> None:
     file_explorer_counts = Counter(block.block_type for block in by_app["file-explorer"])
     assert file_explorer_counts["mcel-use-case"] >= 1
     assert file_explorer_counts["mcel-form-primitive"] >= 6
-    git_tools_counts = Counter(block.block_type for block in by_app["git-tools"])
-    assert git_tools_counts["mcel-use-case"] >= 1
-    assert git_tools_counts["mcel-form-primitive"] >= 6
-    website_builder_counts = Counter(block.block_type for block in by_app["website-builder"])
-    assert website_builder_counts["mcel-use-case"] >= 1
-    assert website_builder_counts["mcel-form-primitive"] >= 6
     lab_counts = Counter(block.block_type for block in by_app["mcel-lab"])
     assert lab_counts["mcel-use-case"] >= 2
     assert lab_counts["mcel-form-primitive"] >= 8
@@ -393,22 +362,6 @@ def test_core_apps_have_semantic_form_coverage() -> None:
             "file-explorer.form.context.selection-and-classification",
             "file-explorer.form.feedback.boundary-and-preview-state",
             "file-explorer.form.transient.search-and-selection-evidence",
-        },
-        "git-tools": {
-            "git-tools.form.subject.repository-project",
-            "git-tools.form.action.governed-repository-change",
-            "git-tools.form.work-surface.repository-workflow",
-            "git-tools.form.context.evidence-and-preflight",
-            "git-tools.form.feedback.risk-and-operation-state",
-            "git-tools.form.transient.confirmation-and-recovery",
-        },
-        "website-builder": {
-            "website-builder.form.subject.website-project",
-            "website-builder.form.action.author-preview-publish",
-            "website-builder.form.work-surface.site-authoring",
-            "website-builder.form.context.runtime-and-publish-evidence",
-            "website-builder.form.feedback.save-preview-publish-state",
-            "website-builder.form.transient.setup-publish-and-handoff",
         },
     }
 
@@ -516,7 +469,7 @@ def test_registry_report_and_lab_payload_are_useful_app_contract_views() -> None
     assert "Strict schema ready: `true`" in report
     assert "## App contracts" in report
     assert "Calculator" in report
-    assert "`git-tools.use-case.push-current-branch-local-gitea`" in report
+    assert "`calculator.use-case.compare-monthly-costs`" in report
     assert "## MCEL Lab handoff" in report
 
     contracts = build_app_contract_summaries(registry)
@@ -524,8 +477,6 @@ def test_registry_report_and_lab_payload_are_useful_app_contract_views() -> None
     assert set(contracts_by_app) == EXPECTED_APP_CONTRACTS
     assert all(contract["contract_complete"] for contract in contracts_by_app.values())
     assert contracts_by_app["calculator"]["contract_complete"] is True
-    assert contracts_by_app["git-tools"]["block_type_counts"]["mcel-use-case"] >= 4
-    assert contracts_by_app["git-tools"]["mutation_intents"]
     assert contracts_by_app["file-explorer"]["intent_risk_counts"]["read-only"] >= 5
 
     payload = build_lab_payload(registry)
@@ -533,7 +484,7 @@ def test_registry_report_and_lab_payload_are_useful_app_contract_views() -> None
     assert payload["strict_schema_ready"] is True
     assert payload["summary"]["total_blocks"] >= 270
     assert set(payload["app_contracts"]) == EXPECTED_APP_CONTRACTS
-    assert payload["app_comparison_seeds"]["git-tools"]["required_use_case_count"] >= 4
+    assert not ({"git-tools", "website-builder"} & set(payload["app_comparison_seeds"]))
     assert payload["app_comparison_seeds"]["calculator"]["runtime_comparison_status"] == "pending-live-adapter-snapshot"
 
 
@@ -592,11 +543,11 @@ def test_browser_requirements_registry_api_feeds_lab_comparison_snapshot() -> No
     sandbox.window = sandbox;
     vm.runInNewContext(fs.readFileSync({json.dumps(str(script_path))}, "utf8"), sandbox, {{filename: "mcel-requirements-registry.js"}});
     const api = sandbox.McelRequirementsRegistry;
-    const gitContract = api.getAppContract("git-tools");
+    const gitContract = api.getAppContract("file-explorer");
     const labContract = api.getAppContract("mcel-lab");
     const codeEditorDiagnosis = api.getRuntimeDiagnosisContract("code-editor", "authoring");
     const missingComparison = api.compareAppToRuntime("calculator", {{}});
-    const gitComparison = api.compareAppToRuntime("git-tools", {{
+    const gitComparison = api.compareAppToRuntime("file-explorer", {{
       registryAdapterPresent: true,
       runtimeCoreReady: true,
       fullApplicationSemanticReady: false,
@@ -604,7 +555,7 @@ def test_browser_requirements_registry_api_feeds_lab_comparison_snapshot() -> No
     }});
     const snapshot = api.buildLabComparisonSnapshot({{
       evaluateAdapterReadiness(appId) {{
-        if (appId === "git-tools") {{
+        if (appId === "file-explorer") {{
           return {{
             registryAdapterPresent: true,
             runtimeCoreReady: true,
@@ -645,7 +596,7 @@ def test_browser_requirements_registry_api_feeds_lab_comparison_snapshot() -> No
     assert data["strictSchemaReady"] is True
     assert data["appCount"] == len(EXPECTED_APP_CONTRACTS)
     assert data["totalBlocks"] >= 270
-    assert data["gitUseCaseCount"] >= 4
+    assert data["gitUseCaseCount"] >= 1
     assert data["labFormPrimitiveCount"] == 9
     assert data["labFirstPrimitiveSource"]["file"] == "pretty_docs/mcel-lab-blueprint-studio.md"
     assert data["labFirstPrimitiveSource"]["start_line"] > 0

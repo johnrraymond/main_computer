@@ -357,39 +357,20 @@ def test_website_builder_adapter_executes_author_preview_publish_handoff_workflo
     assert result["evidence"]["boundaries"]["gitCommitPush"] == "delegated-to-git-tools"
 
 
-def test_website_builder_requirements_and_acceptance_binding_are_enforceable() -> None:
-    result = run_node_json(
-        textwrap.dedent(
-            f"""
-            const requirements = require({json.dumps(str(REQUIREMENTS))});
-            const contract = requirements.getAppContract("website-builder");
-            process.stdout.write(JSON.stringify({{
-              currentRuntimeStatus: contract.current_runtime_status,
-              appSummary: requirements.getSummary().app_counts["website-builder"],
-              acceptanceCount: contract.block_type_counts["mcel-acceptance"],
-              adapterStatusCounts: contract.adapter_status_counts
-            }}));
-            """
-        )
-    )
-
-    bindings = json.loads((ROOT / "main_computer" / "mcel_acceptance_bindings.json").read_text(encoding="utf-8"))
-    website_builder_bindings = [
-        binding for binding in bindings["bindings"]
-        if binding["acceptanceContractId"] == "website-builder.acceptance.semantic-runtime"
-    ]
-    requirements_doc = (ROOT / "pretty_docs" / "mcel-website-builder-requirements.md").read_text(encoding="utf-8")
-
-    assert result["currentRuntimeStatus"] == "fullApplicationSemanticReady"
-    assert result["appSummary"] == 54
-    assert result["acceptanceCount"] == 5
-    assert result["adapterStatusCounts"] == {
-        "current_adapter_status:executable": 12,
-        "target_adapter_status:executable": 12,
+def test_website_builder_requirements_are_historical_and_not_enrolled() -> None:
+    from tools.mcel_requirements_registry import build_registry
+    registry = build_registry(ROOT, strict_schema=True)
+    assert registry.valid and registry.strict_schema_ready
+    assert not any(block.app == "website-builder" for block in registry.blocks)
+    bindings = json.loads((ROOT / "main_computer/mcel_acceptance_bindings.json").read_text(encoding="utf-8"))["bindings"]
+    assert not any(binding["appId"] == "website-builder" for binding in bindings)
+    assert {binding["acceptanceContractId"] for binding in bindings if binding["appId"] == "web-studio"} == {
+        "web-studio.acceptance.canonical-isolated",
+        "web-studio.acceptance.website-project-model",
+        "web-studio.acceptance.save-preview-revision-boundaries",
+        "web-studio.acceptance.publishing-lanes",
+        "web-studio.acceptance.blog-runtime-evidence",
     }
-    assert len(website_builder_bindings) == 1
-    assert website_builder_bindings[0]["selectors"] == ["tests/test_mcel_website_builder_semantic_adapter.py"]
-    assert "current_semantic_runtime_scope: website-builder-site-authoring-publish-handoff-v1" in requirements_doc
-    assert "id: website-builder.acceptance.semantic-runtime" in requirements_doc
-    assert "status: specified" in requirements_doc
-    assert "Website Builder domain adapter derives selected site state" in requirements_doc
+    doc = (ROOT / "pretty_docs/mcel-website-builder-requirements.md").read_text(encoding="utf-8")
+    assert doc.count("```historical-mcel-acceptance\n") == 5
+    assert "id: website-builder.acceptance.semantic-runtime" in doc

@@ -1,6 +1,6 @@
 # NanoJev intelligence qualification
 
-Research handbook — revision 3, 2026-12-10; SC15 bundle closeout and expanded-universe handoff; earlier qualification ledger retained.
+Research handbook — revision 4, 2026-12-10; SC16 faculty recovery and SC17 competitive mathematical qualification; earlier qualification ledger retained.
 
 Companion documents: [classification](INTELLIGENCE_CLASSIFICATION.md), [composition](INTELLIGENCE_COMPOSITION.md), [confidence matrix](INTELLIGENCE_CONFIDENCE_MATRIX.md).
 
@@ -141,12 +141,62 @@ if ($LASTEXITCODE -ne 0) { throw 'SC12A failed' }
 
 This is a historical protocol, not an instruction to rerun it. SC12A/B recordings are supplied; see the subsequent SC15 closeout for the current research direction. Use `--verify --root <recording>` under the applicable runner to verify receipts. Preserve immutable plan roots. A changed plan gets a new root. Do not overwrite old runner bytes simply to consolidate historical implementations. Use [SC11B](SC11B_NEURAL_COMPOSITION_QUALIFICATION.md) for optional archive-dependent tests and exact CLI behavior. No rerun of that historical protocol is required.
 
-### Current forward work (SC16A)
+### Historical forward work (SC16A)
 
 Use `tools.nanojev_space_captain` for expanded-universe research; default atomic math, with optional bundles and adaptive horizon only by explicit request. No full campaign is required to apply the closeout. Next discriminating investigation: fixed-budget atomic screening/forecast profiling on identical states, then a fresh matched exploratory seed only when justified. Record all omitted alternatives, dominance exclusions and cost, and distinguish nomination from strategic worth. Do not reopen bundle development solely to produce an authorization. The new forward reference does not change the existing application launcher.
+
+### SC17 final competitive mathematical tranche
+
+See [SC17L](SC17L_MATHEMATICAL_QUALIFICATION.md) and EV23–EV28 in the [matrix](INTELLIGENCE_CONFIDENCE_MATRIX.md). SC17A–K establish controlled mechanisms and eight four-turn matched campaigns; SC17L evaluates six fresh eight-turn autonomous campaigns and six coalition fixtures. Evaluate continuous original-capital ownership, final territory and population, resource shortages, attrition, fleet, capacity, credit and inventory trajectories, legality and replay. Report all unresolved security tiers; do not confuse minimizing modeled risk with eliminating it. Score and compare only lawful alternatives, and recompute ordinary dominance within the security tier. Verify source fingerprints and independent native replays; distinguish controlled fixtures and scripted-opponent autonomous campaigns from independent general deployment evidence.
+
+SC17L bounded qualification passed. At that tranche production admission was withheld: joint staging is not exhaustively considered, threat assumptions remain uncalibrated, economic sustainability and acquisition costs remain open, and the synthesis has not been integrated into the historical source-bound production replay path. The SC17L candidate remains a reproducible separate research runner, not a replacement. SC18 subsequently admits the bounded security-tier subset as described below. Further qualification should target these actual limitations, not reopen the entire mathematical architecture. Neural research can resume against the documented mathematical reference and candidate with explicit matched controls; no automatic neural authority.
+
+### SC18 bounded production admission
+
+The operator has authorized production consolidation of the qualified mathematical mechanisms. SC18 changes the maintained forward atomic launcher default only; no game-law or older application launcher change. The admission contract is A06 capital security through the next own military activation, including independent staging and joint direct attack, raid and treaty rupture. The existing V3, 75/25, resource and institution authorities are retained. Explicitly distinguish the security-only candidate from the full SC17L synthesis: relative weight, special offensive/recon nomination, economic observation and intent estimation have no new default score authority.
+
+Use an unchanged SC14B control (`--legacy-atomic`) for matched comparisons, preserve prior schema authority, and verify complete legal-order, tier, nondominance, score and native transition receipts. Do not equate a known threat witness with an actual defeat; do not claim the fixed prior bounds actual adversary strength. Nonmilitary and no-held-capital decisions retain ordinary mathematical evaluation. See [SC18](SC18_PRODUCTION_MATHEMATICAL_INTELLIGENCE.md) for exact evidence, limitations and commands.
 
 ## 9. Updating the handbook
 
 For each new completed experiment, add its evidence identifier and source path to the matrix, distinguish direct observations from inferred mechanisms, update the affected application rows (including downward changes), and state which assumptions changed. Add a new method only if its responsibility or mathematical mechanism is genuinely distinct. A different coefficient or prompt variant can be a separate application/arm rather than an invented class. Preserve class definitions unless evidence justifies a change. Retain incompatible or failed uses as negative knowledge; do not erase them when another arm succeeds. Keep the evidence, code and historical documents authoritative for exact equations and receipts. The handbook is an indexed synthesis, not a substitute for those artifacts.
 
 A change of confidence does not itself change runtime policy. A provisional reference may be used for subsequent research while independent generalization remains unqualified. Production admission, if requested later, requires an explicit separate decision based on the applicable qualification gates.
+
+### SC19E outcome-first neural research
+
+Begin with matched autonomous campaigns, not a newly fitted neural head. Use the separate [SC19E outcome-first qualification](SC19E_OUTCOME_FIRST_QUALIFICATION.md) runner against SC18, preserving legal-order, security-tier and ordinary eligibility authority. Raw paired binary logits and activations are evidence for backward diagnosis only. The native control and targeted interface tests are verified; live frozen-backbone competitive performance remains unmeasured. No neural production admission is implied.
+
+### SC19E1 individual bias transfer smoke
+
+See the affix/bias smoke section of [SC19E](SC19E_OUTCOME_FIRST_QUALIFICATION.md). An optional branch generates an original raw 88-word affix, one-position replacement and independent full affix with separately bound own preference shards. Cross the affixes and shards at fixed synthetic forecast pairs whose existing anonymous mathematical reductions tie, then test raw signed Wide inference against the independently known preference direction. Keep original and replacement identities immutable; record raw reversal and transfer results without post-hoc sign correction or adding the intended bias to the neural output. This is a controlled conditional-preference smoke, not yet a native competitive or generalization qualification. No production changes or model training.
+
+### SC19E2 exact mathematical preference reference
+
+[SC19E2 mathematical reference qualification](SC19E2_MATHEMATICAL_REFERENCE_QUALIFICATION.md) establishes an exact raw-unit preference function, independent arithmetic parity, strength and neutrality, affine-free identity/reversal and multi-axis linear composition. The original swap deck has rank one; complete pair swaps have rank six and require a nonzero-sum anchor for full seven-weight identifiability. Exact magnitude recovery and binary threshold recovery each reconstruct 200 hidden shards and predict 1000 unseen synthetic comparisons. Zero-threshold binary signs alone do not identify scale. No model inference or production modification; strategic adequacy and learned-shard substitution remain unqualified.
+
+### SC20 game intelligence closeout
+
+See [SC20 game intelligence closeout](SC20_GAME_INTELLIGENCE_CLOSEOUT.md). SC20A establishes the exact individual preference adapter and bounded, neutral-preserving experimental insertion at the real SC18 forecast boundary. No default policy changes.
+
+SC20B exercises the same exact preference contract on native matched campaign forecasts; neutral, own and exchanged individual shards are explicit experimental arms. Optional frozen Wide binary threshold probes are shadow only. No neural substitution or default score changes.
+
+SC20C replays the first 38 shared transitions of the SC18/SC17L directed-hostility recordings and isolates their first differing decision. Relative-power valuation alone reproduces the SC17L choice on that state. Attack nomination alone does not. The optional matched relative/offense/recon/combined arms are separate from SC18 production and use the common native campaign harness. See the SC20 closeout document for gates; no unqualified mechanism is automatically admitted.
+
+Executed SC20C relative-only directed-hostility campaign: exact full SC17L action sequence (144), eight tick summaries and final native state; 152 independent native replay transitions, zero model calls. One relative-power selection change on the trajectory explains the historical recovery. This closes the attribution and historical-seed reproduction issue, not independent strategic qualification. The default remains SC18.
+
+### SC21 — Neural strategic frontier (experimental)
+
+See [SC21 neural strategic frontier](SC21_NEURAL_STRATEGIC_FRONTIER.md). SC21A–C retain SC18 security and dominance and the SC20C relative-power mathematical incumbent, then expose the nondominated deep alternatives to exact individual preference, frozen Wide ordinal selection, a separately lineage-checked historical LoRA trajectory specialist, and bounded nomination of one additional native deep forecast. The native score vector transports the selected action; no arbitrary neural utility coefficient is introduced. Explicit shard swap and affix replacement have matched mathematical controls. This is a new optional campaign path, not a production replacement. Backend acceptance and test doubles do not certify the actual model, learned shards, or strategic generalization. The full game UI, independent relative-power qualification and long-horizon economic sufficiency remain open.
+
+### SC22 — Probability substitution replaces the SC21 forward research direction
+
+See [SC22 probability substitution](SC22_PROBABILITY_SUBSTITUTION.md). The operator's completed SC21 live frozen-Wide comparison reported 150/150 abstentions over 300 model calls and no neural overrides. Retain this negative evidence; do not reinterpret tied-reference correctness as neural competence. SC22 returns to the original GS03P/P2 probability prompts and lineage-bound base-geometric, base component matched-ridge and LoRA trajectory matched-ridge readouts. The exact probability reformulation is a separate control; each neural arm replaces only declared probability functions. Preserve SC18 security, native laws and SC20C relative-power control. Conditional branch probabilities are not calibrated enemy intent. Out-of-range readouts explicitly fall back to the mathematical incumbent; report actual active decisions and errors, not only campaign totals. Backend tests and native prefix/test-double evidence do not qualify live model behavior or learned shards. Production remains SC18.
+
+### SC22A — Directional probability shim qualification
+
+See [SC22A](SC22A_DIRECTIONAL_SHIM_QUALIFICATION.md) for the current live SC22 results and smoke contract. SC22 genuine neural substitution succeeded operationally; component ridge agreed at 6/6 active decisions with no fallbacks, but none of the specialists beat constant-half MAE. Directional response to an intervention now takes priority over absolute approximation. Preserve the same five historical objective weights, original prompt constructors, conditional forecast probabilities, frozen base component and LoRA trajectory readouts. Independently compute exact changes, retain neutral and both signed directions, evaluate L8 and foldover main effects and unseen combinations, and report informative coverage separately. Invalid or abstaining neural responses do not count as correct informative responses. Learn readout-feature shims on two calibration blocks and apply them only to held-out neutral representations; no oracle labels enter the learned directions. Explicit conditioning and additive feature editing are separate tests. Twenty-five retained/targeted backend tests passed and 258 exact-reference rows executed; live shim competence, independent-world generalization, competitive superiority and learned affix shards remain unqualified. SC18 production unchanged.
+
+### SC22B — Retain observed shim composition and expand qualification
+
+The live [SC22A](SC22A_DIRECTIONAL_SHIM_QUALIFICATION.md) report (344 calls, zero exact historical training-prompt overlap) provides positive held-out learned-feature composition evidence (24/28 informative L8/foldover, 7/8 unseen combinations), weak individual control (4/20; 2/10 main-effect signs), failed combined null preservation (0/4), and no informative held-out trajectory directions. Two held-out positions from one campaign are not independent-world generalization. [SC22B](SC22B_CROSS_SPECIALIST_SHIM_BAKEOFF.md) retains the five objective-weight axes, compares central-difference and orthogonal-array learned representations against explicit conditioning, and expands to historical component, win probability, pairwise, and trajectory matched-ridge specialists with both base and LoRA available. Controlled informative fixtures and actual verified native transfer are separate cohorts. No teacher targets in shard learning, no Wide fallback, no production admission; require true directional competence and competitive advantage before strategic promotion. 32 backend tests passed; expanded live qualification pending.

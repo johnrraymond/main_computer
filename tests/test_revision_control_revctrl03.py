@@ -28,7 +28,15 @@ def test_native_package_and_route_contract():
     assert app['launcher'] and app['mount']=='semantic' and app['route']==routes['overview']
     assert get_icon('application.revision-control')['family']=='application'
     shell=render_applications_shell_candidate(ROOT,canonical_promoted=True)
-    assert 'data-app="revision-control"' in shell and 'data-app="git-tools"' in shell
+    from html.parser import HTMLParser
+    class Launcher(HTMLParser):
+        def __init__(self): super().__init__(); self.ids = set()
+        def handle_starttag(self, tag, attrs):
+            fields = dict(attrs)
+            if tag == 'a' and 'data-shell-launch' in fields:
+                self.ids.add(fields['data-shell-launch'])
+    launcher = Launcher(); launcher.feed(shell)
+    assert 'revision-control' in launcher.ids and 'git-tools' not in launcher.ids
     assert 'revision-control' in shell and routes['changes'] in shell
     html=render_revision_control_page(ROOT,initial_view='changes')
     assert 'McelSemanticOperationalRuntime.mount' in html and 'McelRevisionControlBootstrap.start' in html

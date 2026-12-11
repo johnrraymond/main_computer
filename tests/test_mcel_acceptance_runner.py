@@ -98,19 +98,19 @@ def test_current_catalog_references_real_requirements_contracts() -> None:
     assert "Annotation-to-finding validation belongs to this Lab intent" in lab_doc
     assert "structured findings derived from relevant selected-app annotations" in lab_doc
     assert "remains independently unverified" in lab_doc
-    for contract_id in (
-        "website-builder.acceptance.website-project-model",
-        "website-builder.acceptance.save-preview-publish-separated",
-        "website-builder.acceptance.publish-lanes-separated",
-    ):
-        selectors = bindings[contract_id].selectors
-        assert selectors
-        assert all("::test_" in selector for selector in selectors)
-        assert "tests/test_website_builder_app.py" not in selectors
-    assert "website-builder.acceptance.semantic-runtime" in bindings
-    assert bindings["website-builder.acceptance.semantic-runtime"].selectors == (
-        "tests/test_mcel_website_builder_semantic_adapter.py",
-    )
+    assert not ({"git-tools", "website-builder"} & {block.app for block in contracts})
+    assert not ({"git-tools", "website-builder"} & {binding.app_id for binding in bindings.values()})
+    successor_contracts = {
+        "revision-control": {"canonical-isolated", "file-triage", "governed-publication", "recovery-and-retirement"},
+        "web-studio": {"canonical-isolated", "website-project-model", "save-preview-revision-boundaries", "publishing-lanes", "blog-runtime-evidence"},
+    }
+    for app_id, suffixes in successor_contracts.items():
+        expected = {f"{app_id}.acceptance.{suffix}" for suffix in suffixes}
+        assert {block.block_id for block in contracts if block.app == app_id} == expected
+        assert expected <= set(bindings)
+    for retired in ("git-tools", "website-builder"):
+        historical = (ROOT / f"pretty_docs/mcel-{retired}-requirements.md").read_text(encoding="utf-8")
+        assert historical.count("```historical-mcel-acceptance\n") == 5
     assert "mcel-lab.acceptance.semantic-runtime" in bindings
     assert bindings["mcel-lab.acceptance.semantic-runtime"].selectors == (
         "tests/test_mcel_lab_semantic_adapter.py",

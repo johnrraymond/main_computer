@@ -7,12 +7,15 @@ from threading import Thread
 import json
 import hashlib
 import ast
+from time import monotonic
+from uuid import uuid4
 from urllib.parse import urlsplit
 import pytest
 from main_computer.mcel_document_candidate_host import render_document_candidate, compile_document_candidate
 from main_computer.mcel_document_candidate_drafts import handle_candidate_draft
 from main_computer.mcel_application_packages import build_application_package_catalog
 from tools.mcel_phase2b_browser import launch_semantic_browser, BrowserUnavailable
+from tools.mcel_test_intent_witness import install_intent_witness, execute_intent, intent_witness_snapshot
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -102,24 +105,39 @@ def document_origin():
     finally:server.shutdown();server.server_close();thread.join()
 
 @pytest.fixture
-def page(browser,document_origin):
+def page(browser,document_origin,request):
     page=browser.new_page(viewport={'width':1440,'height':1000});errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
+    witness = None
     try:
         page.goto(document_origin,wait_until='load')
         page.wait_for_function("document.querySelector('#mcel-workbench-status')?.textContent.includes('ready') && window.__mcelWorkbench?.app")
-        page.evaluate('window.app=__mcelWorkbench.app;window.s=app.getDocumentSurface("surface-node:document.draft");window.__fixtureDocumentIdentity=crypto.randomUUID()')
-        identity=page.evaluate('window.__fixtureDocumentIdentity')
+        page.evaluate('window.app=__mcelWorkbench.app;window.s=app.getDocumentSurface("surface-node:document.draft")')
+        witness = install_intent_witness(page, 'document', request.node.nodeid)
+        initial = {'identity': witness['initialIdentity'], 'timeOrigin': witness['initialTimeOrigin']}
+        page._document_intent_witness = witness
+        page.on('download', lambda download: witness['downloads'].append({
+            'filename': download.suggested_filename, 'url': download.url}))
         yield page
-        assert page.evaluate('window.__fixtureDocumentIdentity')==identity,'Document editor unexpectedly remounted'
+        assert page.evaluate('({identity:window.__fixtureDocumentIdentity,timeOrigin:performance.timeOrigin})')==initial,'Document editor unexpectedly remounted'
         assert not errors,errors
-    finally:page.close()
+    finally:
+        try:
+            if witness is not None:
+                witness['finalObservation'] = intent_witness_snapshot(page)
+                witness['pageErrors'] = errors
+                path = ROOT/'runtime/reports/mcel-document-intent-witness'/f'{uuid4().hex}.json'
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps(witness, indent=2, ensure_ascii=True)+'\n', encoding='utf-8')
+                    print(f'MCEL DOCUMENT INTENT WITNESS {path}', flush=True)
+                except OSError as exc:
+                    print(f'MCEL DOCUMENT INTENT WITNESS WRITE FAILED {exc}\n'+json.dumps(witness), flush=True)
+        finally: page.close()
 
 
 def execute(page, name, args=None, success=True):
-    receipt=page.evaluate('([name,args])=>app.execute("intent:"+name,args)',[name,args or {}])
-    assert (receipt['disposition']=='completed')==success, receipt
-    return receipt
+    return execute_intent(page, page._document_intent_witness, name, args, success=success)
 
 
 def open_sample(page):
@@ -169,12 +187,97 @@ def test_unsupported_import_does_not_change_document(page):
 
 
 def test_pdf_payload_and_math_roundtrip(page):
-    open_sample(page)
-    assert page.evaluate('s.insertMath("x^2","paragraph")')
-    execute(page,'save-candidate-draft');saved=page.evaluate('s.getState().html')
-    execute(page,'open-scratchpad');execute(page,'open-document');assert page.evaluate('s.getState().html')==saved
-    execute(page,'export-pdf')
-    assert page.evaluate('calls.at(-1)[1].pages.length')>=1
+    # Observe the original operation sequence without redispatch or changes to
+    # navigation authority. CDP distinguishes history updates from new loaders.
+    started = monotonic()
+    events = []
+    stage = 'diagnostic-setup'
+    report = {'schema': 'mcel.document-navigation-diagnostic.v1', 'events': events,
+              'bodyStatus': 'interrupted', 'cdpAvailable': False}
+
+    def record(kind, **fields):
+        events.append({'elapsedMs': round((monotonic()-started)*1000, 3),
+                       'stage': stage, 'event': kind, **fields})
+
+    def step(name, action):
+        nonlocal stage
+        stage = name
+        record('step-begin', url=page.url)
+        try:
+            result = action()
+        except Exception as exc:
+            record('step-error', errorType=type(exc).__name__, message=str(exc), url=page.url)
+            raise
+        record('step-end', url=page.url)
+        return result
+
+    def snapshot():
+        return page.evaluate("""() => ({url: location.href, identity: window.__fixtureDocumentIdentity ?? null,
+            timeOrigin: performance.timeOrigin, readyState: document.readyState,
+            hasWorkbench: !!window.__mcelWorkbench?.app, hasFixtureApp: !!window.app,
+            hasFixtureSurface: !!window.s})""")
+
+    page.on('framenavigated', lambda frame: record('frame-navigated', url=frame.url,
+                                                  mainFrame=frame == page.main_frame))
+    page.on('request', lambda req: record('navigation-request', url=req.url, method=req.method)
+            if req.is_navigation_request() else None)
+    page.on('requestfailed', lambda req: record('navigation-request-failed', url=req.url, failure=req.failure)
+            if req.is_navigation_request() else None)
+    page.on('domcontentloaded', lambda: record('domcontentloaded', url=page.url))
+    page.on('load', lambda: record('load', url=page.url))
+    page.on('pageerror', lambda error: record('page-error', message=str(error)))
+    page.on('crash', lambda: record('page-crash'))
+    cdp = None
+    try:
+        try:
+            cdp = page.context.new_cdp_session(page)
+            for event in ('Page.navigatedWithinDocument', 'Page.frameNavigated',
+                          'Page.frameRequestedNavigation', 'Page.frameStartedLoading',
+                          'Page.frameStoppedLoading', 'Runtime.executionContextCreated',
+                          'Runtime.executionContextDestroyed', 'Runtime.executionContextsCleared'):
+                cdp.on(event, lambda payload, event=event: record(event, payload=payload))
+            cdp.send('Page.enable')
+            cdp.send('Runtime.enable')
+            report['cdpAvailable'] = True
+        except Exception as exc:
+            record('cdp-unavailable', message=str(exc))
+        # Keep the navigation witness separate from intent completion observation.
+        report['before'] = snapshot()
+        step('open-sample', lambda: open_sample(page))
+        assert step('insert-math', lambda: page.evaluate('s.insertMath("x^2","paragraph")'))
+        step('save-candidate-draft', lambda: execute(page,'save-candidate-draft'))
+        saved = step('read-saved-html', lambda: page.evaluate('s.getState().html'))
+        step('open-scratchpad', lambda: execute(page,'open-scratchpad'))
+        step('open-document', lambda: execute(page,'open-document'))
+        assert step('read-reopened-html', lambda: page.evaluate('s.getState().html')) == saved
+        step('export-pdf', lambda: execute(page,'export-pdf'))
+        assert step('verify-pdf-payload', lambda: page.evaluate('calls.at(-1)[1].pages.length')) >= 1
+        report['bodyStatus'] = 'pass'
+    except Exception as exc:
+        report.update(bodyStatus='fail', failedStage=stage, errorType=type(exc).__name__, error=str(exc))
+        raise
+    finally:
+        stage = 'diagnostic-finalize'
+        try:
+            report['after'] = snapshot()
+            report['sameDocumentIdentity'] = (report.get('before', {}).get('identity') is not None
+                and report['before']['identity'] == report['after']['identity'])
+        except Exception as exc:
+            record('final-snapshot-unavailable', message=str(exc))
+        if cdp is not None:
+            try:
+                cdp.detach()
+            except Exception as exc:
+                record('cdp-detach-error', message=str(exc))
+        path = ROOT/'runtime/reports/mcel-document-navigation'/f'{uuid4().hex}.json'
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(report, indent=2, ensure_ascii=True)+'\n', encoding='utf-8')
+            print(f'MCEL DOCUMENT NAVIGATION REPORT {path}', flush=True)
+        except OSError as exc:
+            # Do not replace the original application failure with a report IO error.
+            print(f'MCEL DOCUMENT NAVIGATION REPORT WRITE FAILED {exc}\n'+json.dumps(report), flush=True)
+    # The original page fixture still checks document identity and page errors.
 
 
 def test_workspace_scroll_outline_and_chrome_boundary(page):

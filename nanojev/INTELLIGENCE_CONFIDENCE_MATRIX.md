@@ -1,6 +1,6 @@
 # NanoJev application confidence matrix
 
-Research handbook — revision 3, 2026-12-10; SC15 bundle closeout and expanded-universe handoff; earlier qualification ledger retained.
+Research handbook — revision 4, 2026-12-10; SC16 faculty recovery and SC17 competitive mathematical qualification; earlier qualification ledger retained.
 
 The unit of assessment is a method applied to a specified task, not the class in the abstract. See [classification](INTELLIGENCE_CLASSIFICATION.md), [composition](INTELLIGENCE_COMPOSITION.md) and [qualification](INTELLIGENCE_QUALIFICATION.md). Ratings are ordinal engineering judgments, not fitted probabilities, confidence intervals or universal intelligence scores. Do not average the three dimensions into an adoption score.
 
@@ -8,7 +8,7 @@ The unit of assessment is a method applied to a specified task, not the class in
 
 C = correctness (implements the stated mechanism); E = effectiveness (supports the stated use); G = generality (transfer outside the development evidence). The same 0–5 levels mean different evidence requirements on each axis, as specified in the qualification protocol. In brief, 0 is no supporting evidence; 1 preliminary; 2 controlled diagnostic; 3 closed-loop or directly demonstrated application; 4 replicated relevant conditions; 5 independently qualified within a bounded scope. For a mathematical property, direct proof or exhaustive bounded verification can qualify correctness without gameplay. For an empirical claim, a deterministic replay does not constitute independent conditions. Counterevidence lowers confidence in the specific use and is retained separately; 0 does not necessarily mean disproven. Confidence is not a score of intrinsic faculty quality.
 
-Disposition: Reference = provisional control; Challenger = opt-in comparative experiment; Diagnostic = use for research, not policy admission; Infrastructure = functioning measurement/authority mechanism; Open = unmet qualification requirement; Disfavored = evidence against this particular use. No entry authorizes production cutover. Costs are relative classes: CPU arithmetic (A), game-law forecasting (F), native neural inference (N), statistical fitting (T), live campaigns (L), recording/storage (R). Multiple costs apply where shown; no measured cross-method timing is implied.
+Disposition: Reference = provisional control; Challenger = opt-in comparative experiment; Diagnostic = use for research, not policy admission; Infrastructure = functioning measurement/authority mechanism; Open = unmet qualification requirement; Disfavored = evidence against this particular use; Admitted (bounded) = explicitly authorized application under the declared operational scope. Confidence scores alone do not authorize production cutover. Costs are relative classes: CPU arithmetic (A), game-law forecasting (F), native neural inference (N), statistical fitting (T), live campaigns (L), recording/storage (R). Multiple costs apply where shown; no measured cross-method timing is implied.
 
 ## R — Representation
 
@@ -140,6 +140,19 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 | D05 | Experience overcoming initial disposition and transfer to unseen opponents | 1/0/0 | Open | T/N/L | EV14; open research requirement, not inferred from policy divergence |
 
 
+## SC16–SC17 — bounded competitive applications
+
+| ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
+|---|---|---|---|---|---|
+| N09 | Evidence-bound typed faculty recovery and abstention | 4/2/1 | Diagnostic | N/A | EV23; original native parity; arithmetic transfer weak, no strategic authorization |
+| A06 | Conditional security tier through next military activation, including rupture and direct coalition attacks | 4/3/2 | Admitted (bounded) | F/A/L | EV24, EV27, EV28, EV29; eight coalition full-planner regression cases; SC18 atomic path and sealed replay; SC17L residual joint danger in 19/24 military decisions; no guarantee or exhaustive coalition staging |
+| M08 | Supplementary relative geometric capability valuation | 4/3/2 | Challenger | F/A/L | EV25, EV27; selected five of six favorable acquisitions in SC17F and three of three fresh SC17K fixtures; coefficient 0.4 not independently calibrated |
+| M09 | Dependency, substitutability, resilience and recovery as leverage | 3/2/1 | Diagnostic | F/A | EV25, EV26; physical counterfactuals discriminate targets, no autonomous benefit qualified |
+| R11 | Verified timestamped local economic observations | 4/2/1 | Diagnostic | F/R | EV26; narrower in-library ranges, hidden reserves defeat narrowed forecasts; advisory only |
+| A07 | Decision-sensitive intelligence acquisition | 3/2/1 | Diagnostic | F/A | EV26, EV28; controlled defense selection improvement; zero of two nominated SC17L recon positions selected |
+| A08 | Behavioral opponent-objective and action-risk estimation | 4/3/2 | Diagnostic | A/T | EV27; held-out seeds and historical transfers; hidden objective switch defeats prediction; no safety-pruning authority |
+| A09 | Combined competitive mathematical synthesis | 4/3/2 | Challenger | F/A/L | EV27, EV28; six eight-turn runs, continuous capital protection in betrayal, additional territory under hostility; economic costs; no full-synthesis admission (SC18 admits A06 only) |
+
 ## Evidence register
 
 Evidence IDs here are provenance groups, distinct from class/application IDs. Historical documents mix delivered implementation, locally tested behavior, proposed experiments and reported live findings. Treat only the explicitly executed evidence as results. Where a raw historical report is absent, the cited document is the available secondary experimental record. EV01–EV15 describe the earlier snapshot and controls. EV16–EV22 add SC15 evidence; the closeout baseline is `main_computer_test-nanojev-20261210-110737.zip` plus SC15K and the matching regular Game export. No historical evidence is overwritten.
@@ -168,5 +181,69 @@ Evidence IDs here are provenance groups, distinct from class/application IDs. Hi
 | EV20 | `SC15K-20261210-121152.zip`, `SC15K_rejection_analysis_evidence.zip`: hybrid live receipts, 366 calls, 35 changed same-state decisions; all eleven undertakings rejected |
 | EV21 | `SC15L_dependency_order_backend_evidence.zip`, `SC15M_mathematical_campaign_evidence.zip`: historical conditional selection, three-slot comparison and negative autonomous result |
 | EV22 | [SC16A](SC16A_BUNDLE_PROJECT_CLOSEOUT.md): launcher dispatch, source-law fingerprint parity, actual archived SC15I receipt verification and SC15K native replay; no model reinference |
+| EV23 | `SC16C-faculty-evidence-20261210-141526.zip`, `SC16D_backend_dispatch_evidence.json`, [SC16D](SC16D_FACULTY_DISPATCH.md) and live SC16D report supplied 2026-12-10: recovery and poor real-ledger transfer; no strategic admission |
+| EV24 | `SC16E_intelligence_observation_audit.zip`, `SC16F_reconnaissance_bargaining_evidence.zip`, `SC16G_reconnaissance_uncertainty_evidence.zip`, `SC17A_competitive_intelligence_evidence.zip` through `SC17D_institutional_coordination_evidence.zip`: recon, defense, regime and institutional fixtures |
+| EV25 | `SC17E_offensive_intelligence_evidence.zip`, `SC17F_relative_power_evidence.zip`, `SC17G_strategic_leverage_evidence.zip`: offensive discrimination, relative power, dependency counterfactuals |
+| EV26 | `SC17H_economic_intelligence_evidence.zip`, `SC17I_strategic_uncertainty_evidence.zip`: observation scope, hidden-reserve failure and value-of-information diagnostics |
+| EV27 | `SC17J_enemy_intent_evidence.zip`, `SC17K_strategic_synthesis_evidence.zip`: held-out intent test, objective switch failure and eight matched four-turn campaigns |
+| EV28 | `SC17L_final_mathematical_evidence.zip`, [SC17L](SC17L_MATHEMATICAL_QUALIFICATION.md): six eight-turn campaigns, coalition fixtures and full-planner checks; 912 replay transitions, production admission withheld |
+| EV29 | [SC18](SC18_PRODUCTION_MATHEMATICAL_INTELLIGENCE.md), `SC18_production_mathematical_evidence.zip`: native atomic path, retained control, bounded coalition regression, receipt and native replay evidence; A06 only. |
 
 The matrix is a conservative assessment, not a final exhaustive registry of every historical sub-arm. Newly examined historical artifacts may justify additional rows. Never increase generality solely because the same seed was replayed with a different numerical configuration.
+
+### SC21 (experimental; no model qualification inferred)
+
+| Boundary | Status |
+|---|---|
+| Exact explicit shard reference | Previously mathematically qualified (SC19E2) |
+| Ordinal deep-frontier selection | Backend implementation; live frozen Wide transfer unqualified |
+| Pairwise trajectory selection | Exact reference implemented; Wide transfer unqualified |
+| Historical GS03P5 LoRA trajectory | Separate frozen historical ridge reconstruction path; live artifact/transfer qualification pending |
+| Bounded nomination | Native forecast path; model nomination effectiveness unqualified |
+| Learned individual shards | Not implemented by SC21; explicit controlled weights only |
+| Production admission | Withheld |
+
+### SC22 probability substitution
+
+| Boundary | Evidence disposition |
+|---|---|
+| SC21 frozen Wide ordinal | Negative live result: all 150 comparisons abstained, zero overrides |
+| GS03P/P2 conditional probability references | Historical constructors plus independent scalar-loop parity in SC22; not real-event probabilities |
+| Base geometric probability | Promising narrow historical synthetic evidence; native transfer unqualified |
+| Base component matched ridge / LoRA trajectory matched ridge | Historical conditional evidence; new lineage-bound loader implemented, live transfer pending |
+| SC22 exact probability composition | 38 targeted/retained tests passed; three native exact decisions replayed, two changed; full campaign incomplete |
+| Neural substitution and native execution | Twelve native one-step test-double transitions replayed; actual model not exercised in SC22 backend |
+| Learned individual shards and enemy-intent probability | Not qualified |
+| Production | SC18 unchanged |
+
+### SC22 live results and SC22A directional cutover examination
+
+| Boundary | Current evidence disposition |
+|---|---|
+| Base geometric transfer | Negative live SC22: 22/22 out of range, 6/6 fallback; excluded from SC22A |
+| Base component probability ridge | Genuine live substitution, 6/6 exact active agreements, 3 overrides, 0 fallbacks; MAE .133388 vs constant .126953; no superiority established |
+| LoRA trajectory ridge | Genuine live substitution, 4/6 exact active agreements, 3 overrides, 0 fallbacks; MAE .351165 vs constant .294318; no superiority established |
+| Combined specialists | 4/6 exact active agreements, 1 override, 0 fallbacks; both operator MAEs worse than their matched constants |
+| Explicit multi-shim probability reference | SC22A independent Fraction/reference parity, L8 plus full foldover, 258 math-only rows on three archived native positions; component informative, trajectory flat on those positions |
+| Learned additive readout-feature shims | Implementation and frozen test-double check only; no model performance inferred |
+| Directional neural competence | Live SC22A pending; evaluate informative responses and negative controls, not numerical MAE alone |
+| Learned affix-specific shard / real-event probability | Unqualified |
+| Production | SC18 remains unchanged |
+
+See [SC22A](SC22A_DIRECTIONAL_SHIM_QUALIFICATION.md) for operator-supplied live report metrics, exact design, interpretation boundaries and reproducible commands.
+
+### SC22A live directional evidence / SC22B expanded smoke (supersedes pending-live entries)
+
+| Boundary | Current disposition |
+|---|---|
+| Learned component shim composition | Positive preliminary evidence: 24/28 informative array directions (12/14 both signs), 7/8 unseen combinations; 2 held-out positions, one campaign |
+| Explicit component shim composition | 22/28 array, 5/8 unseen; matched baseline |
+| Independent learned axis control | Negative/weak: 4/20 single, 3/10 reversal, 4/20 strength, 2/10 main-effect directions |
+| Learned component null preservation | 0/4 combined null; 2/2 scale and repeat are zero edits, not independent selectivity evidence |
+| Trajectory shim direction | Unqualified: held-out reference flat; 8/32 neutral array rows preserved by learned path |
+| Historical probability/relational families | SC22B exact and test-double backend verified across component, win, pairwise, trajectory; optional base/LoRA full matrix; live expanded evidence pending |
+| Actual neural superiority | Unqualified; no independent-world competitive advantage established |
+| Learned affix-specific individual identity or enemy-intent probability | Unqualified |
+| Production | SC18 unchanged |
+
+Evidence: [SC22A](SC22A_DIRECTIONAL_SHIM_QUALIFICATION.md) records the supplied live report hash, exact counts and negative controls. [SC22B](SC22B_CROSS_SPECIALIST_SHIM_BAKEOFF.md) records expanded design, coverage and backend tests; no new neural measurements claimed.
