@@ -160,7 +160,9 @@ def test_browser_web_studio_handoff_guard(websites):
             page=browser.new_page(viewport={'width':1400,'height':900});page.expose_function('ws07Request',bridge)
             shim='''<script>window.fetch=async(path,opts={})=>{const [status,value]=await window.ws07Request(String(path),opts.body?JSON.parse(opts.body):null);return new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});};</script>'''
             page.set_content(render_web_studio_page(ROOT).replace('</head>',shim+'</head>',1),wait_until='load');assert page.evaluate('window.__mcelAppMountReady') is True
-            run=lambda n,args={}:page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[n,args])
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"web-studio","WS07 isolated browser contract")
+            run=lambda n,a=None:execute_intent(page,witness,n,a)
             assert run('choose-site',{'key':'alpha-site'})['disposition']=='selected'
             page.wait_for_function('window.__mcelWorkbench.app.readState("state:source")?.site==="alpha-site"')
             t=page.locator('form[data-intent="intent:save-file"] textarea[name="body"]');original=t.input_value();t.fill('unsaved source')

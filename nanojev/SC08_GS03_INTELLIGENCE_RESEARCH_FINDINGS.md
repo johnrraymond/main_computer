@@ -1,5 +1,7 @@
 # SC08 GS03 — Unconditioned intelligence: findings and research direction
 
+> **Current disposition (2026-12-11):** Historical faculty-specific evidence is retained. Do not choose generic Wide or the failed native geometric probability transfer for new integration, or infer contextual control from the narrow probability result. See [the binding deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). Historical findings and commands below are preserved for reproduction, not a recommendation to repeat them.
+
 Status: evidence and research decisions through GS03P3, 2026-12-08. Diagnostic research, not production admission. This document supplements [the governing SC08 requirements](SC08_AFFIX_COMPETITIVE_RESEARCH.md), not replaces them. The earlier experimental specifications remain historical records. The sequence proposed in GS03A is refined by the evidence below.
 
 ## 1. The problem we are actually solving

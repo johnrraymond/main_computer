@@ -337,3 +337,65 @@ def test_historical_hash_only_does_not_certify_current_candidate(case):
     assert get(run(case,observations=({'fa09-reserve-sweep':prior},[])),ident)['reason']=='CANDIDATE_PROVENANCE_UNVERIFIED'
     out=r.evaluate_functional(case[0],observations=({'fa09-reserve-sweep':prior},[]))
     assert get(out,ident)['status']=='PASS'
+
+
+def test_certify_progress_preserves_report_and_decision(case, monkeypatch, capsys):
+    # Freeze the observation clock so the entire report can be compared.
+    monkeypatch.setattr(r, 'now', lambda: '2026-12-11T00:00:00+00:00')
+    from tools import release_application_gate as app_gate
+    def audit(root, *, progress=None):
+        if progress:
+            progress('test application audit')
+        return {'status': 'BLOCKED', 'reason': 'APPLICATION_ACCEPTANCE_INCOMPLETE', 'blockers': []}
+    monkeypatch.setattr(app_gate, 'audit', audit)
+    expected = run(case)
+    assert not capsys.readouterr().out
+    actual = run(case, progress=True)
+    assert actual == expected
+    output = capsys.readouterr().out
+    for marker in ('SOURCE IDENTITY BEGIN', 'CANDIDATE IDENTITY BEGIN',
+                   'HISTORICAL EVIDENCE BEGIN', 'APPLICATION AUTHORITIES PHASE test application audit',
+                   'SUBGATE REVIEW PHASE subgate P0-01/public-mainnet BEGIN',
+                   'SUBGATE REVIEW PHASE subgate P0-01/public-mainnet NOT_RUN',
+                   'PROOF REVALIDATION PLAN END'):
+        assert marker in output
+
+
+def test_certify_cli_emits_progress_before_report_write(case, monkeypatch, capsys):
+    root, review, _ = case
+    monkeypatch.setattr(r, 'ROOT', root)
+    put(root, r.BASE/'review.json', review)
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    def historical(root, **kwargs):
+        assert kwargs['progress'] is not None
+        kwargs['progress']('test receipt discovery')
+        assert 'HISTORICAL EVIDENCE BEGIN' in capsys.readouterr().out
+        return {}, []
+    monkeypatch.setattr(r, 'historical', historical)
+    assert r.main(['--version', r.VERSION, '--certify']) == 1
+    output = capsys.readouterr().out
+    assert 'WRITE REPORT BEGIN' in output and 'WRITE REPORT END' in output
+    assert r.obj(root/r.BASE/'report.json')['status'] == 'NO_GO'
+
+
+def test_progress_heartbeat_and_interruption(monkeypatch):
+    import threading
+    import builtins
+    heartbeat = threading.Event()
+    messages = []
+    def capture(*args, **kwargs):
+        assert kwargs.get('flush') is True
+        message = ' '.join(map(str, args))
+        messages.append(message)
+        if 'RUNNING' in message:
+            heartbeat.set()
+    monkeypatch.setattr(r, 'PROGRESS_INTERVAL_SECONDS', 0.01)
+    monkeypatch.setattr(builtins, 'print', capture)
+    with pytest.raises(RuntimeError, match='fixture failure'):
+        with r.progress_phase('TEST', True) as update:
+            update('slow operation')
+            assert heartbeat.wait(timeout=2)
+            raise RuntimeError('fixture failure')
+    assert any('RUNNING phase=slow operation' in m for m in messages)
+    assert 'INTERRUPTED' in messages[-1]
+    assert not any('TEST END' in m for m in messages)

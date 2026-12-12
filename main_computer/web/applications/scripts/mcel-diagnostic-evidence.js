@@ -248,17 +248,61 @@
     current.history=history.slice(-HISTORY);
     return current;
   }
-  function register(appId,root,ir,childIr) {
+  function nativeReport(appId, root) {
+    const native=global.McelSemanticOperationalRuntime?.inspectSurface?.(root);
+    if(!native||native.appId!==appId||entries.get(appId)?.root!==root)return null;
+    const {host,...binding}=native;
+    const probes=global.McelSelfDiagnosis?._private;
+    const evaluator=global.McelAppSurfaceConformance;
+    if(!probes?.computeBox||!probes.detectLayoutCollisions||!probes.detectContentFitViolations||
+       !probes.detectVisualIntegrityViolations||!evaluator?.evaluateAppSurfaceConformance)
+      throw Error("native-diagnostic-dependencies-unavailable");
+    const evidence=snapshot(appId);
+    if(!evidence||evidence.coverage?.status!=="measured")throw Error("native-diagnostic-coverage-unavailable");
+    const measured=probes.computeBox(host);
+    const primaryBox={exists:measured.exists,visible:measured.visible,width:measured.width,height:measured.height,
+      x:measured.x,y:measured.y,selector:measured.selector};
+    const primary={expected:binding.surfaceId,host:primaryBox,
+      usable:!!(measured.exists&&measured.visible&&measured.width>0&&measured.height>0&&
+        binding.visibleWorkspaceRegions>0&&!host?.closest("[hidden],[inert]")),
+      exactlyOneAuthoritativeSurface:binding.primaryCount===1};
+    // Preserve violation identity and counts, but not text previews, labels,
+    // input values or arbitrary DOM content from the legacy geometry probes.
+    const structural=items=>items.map(item=>({type:item.type||item.code||"visual-fit",selector:item.selector||""}));
+    const context={appId,mode:"default"};
+    const measurements={surfaces:{primaryHost:primaryBox},nativeSurface:binding,
+      visualIntegrityViolations:structural(probes.detectVisualIntegrityViolations(root,context)),
+      layoutCollisions:structural(probes.detectLayoutCollisions(root,context)),
+      contentFitViolations:structural(probes.detectContentFitViolations(root,context))};
+    const findings=(evidence.findings||[]).map(item=>({...item,
+      finding:item.code+": "+(item.identity?.region||item.identity?.role||"rendered composition")}));
+    for(const [key,items] of Object.entries(measurements))if(Array.isArray(items)&&items.length)
+      findings.push({severity:"error",code:"native-"+key,finding:items.length+" "+key});
+    const report={schema:"mcel-self-diagnosis-report-v2",appId,contractId:evidence.contractId,
+      route:evidence.route,timestamp:evidence.timestamp,nativeSurfaceEvidence:true,verdict:"pass",
+      summary:{primarySurface:primary},measurements,findings,diagnosticEvidence:evidence};
+    const conformance=evaluator.evaluateAppSurfaceConformance({appId,report});
+    report.summary.appSurfaceConformance=conformance;
+    if(!conformance.valid)findings.push({severity:"error",code:"native-surface-conformance-failed",
+      finding:"Required surface layers failed: "+[...conformance.policyFailedLayerIds,...conformance.policyUnavailableLayerIds].join(", ")});
+    if(!primary.usable||!primary.exactlyOneAuthoritativeSurface)findings.push({severity:"error",code:"native-primary-surface-unusable",finding:"Native primary ownership or geometry is invalid"});
+    report.summary.critical=findings.filter(x=>["critical","error"].includes(x.severity)).length;
+    report.summary.warning=findings.filter(x=>x.severity==="warning").length;
+    report.summary.info=findings.filter(x=>x.severity==="info").length;
+    report.verdict=report.summary.critical?"fail":report.summary.warning?"warning":"pass";
+    return report;
+  }
+  function register(appId,root,ir,childIr,options={}) {
     if(!appId||!root)throw Error('MCEL diagnostic evidence registration needs an app and root');
     entries.set(String(appId),{root,ir,childIr});
-    return snapshot(String(appId));
+    return options.defer?null:snapshot(String(appId));
   }
   function registerOperational(appId,reader) {
     if(!appId||typeof reader!=='function')throw Error('MCEL operational diagnostic registration requires a reader');
     operationalReaders.set(String(appId),reader);
     return {appId:String(appId),status:'registered'};
   }
-  const api=Object.freeze({VERSION:'mcel-diagnostic-evidence-v1',register,registerOperational,snapshot,
+  const api=Object.freeze({VERSION:'mcel-diagnostic-evidence-v1',register,registerOperational,snapshot,nativeReport,
     history:appId=>(histories.get(appId)||[]).slice()});
   global.MCELDiagnosticEvidence=api;
 })(typeof window!=='undefined'?window:null);

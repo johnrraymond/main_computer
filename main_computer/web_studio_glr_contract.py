@@ -1,4 +1,4 @@
-"""Read-only projection of the trusted sibling Great Library package.
+"""Read-only projection of the explicitly registered external Great Library package.
 No site-supplied path, environment values, service creation or network requests.
 """
 import hashlib
@@ -8,7 +8,7 @@ import re
 import yaml
 
 NAMESPACE = '/api/v1'
-PACKAGE_ROOT = Path(__file__).resolve().parents[2] / 'Backend-Frontend' / 'great-library-runtime'
+
 UPLOAD = ('POST', '/api/v1/publications/{pid}/editions')
 DOWNLOADS = {('GET', '/api/v1/editions/{eid}/assets/{role}'), ('GET', '/api/v1/editions/{eid}/content')}
 LIMIT = 1024 * 1024
@@ -19,7 +19,8 @@ METHODS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options'}
 
 def _read(root, name, limit):
     path = root / name
-    if path.resolve() != path.absolute() or not path.is_file():
+    from main_computer.website_mutation_authority import linked
+    if path.resolve() != path.absolute() or any(linked(p) for p in (path, *path.parents)) or not path.is_file():
         raise ValueError('Missing or indirect runtime contract file')
     with path.open('rb') as f:
         raw = f.read(limit + 1)
@@ -28,8 +29,8 @@ def _read(root, name, limit):
     return raw
 
 
-def contract(root=None):
-    root = Path(root if root is not None else PACKAGE_ROOT).absolute()
+def contract(root):
+    root = Path(root).absolute()
     manifest = json.loads(_read(root, 'runtime.json', 65536))
     p = manifest['web_studio']; d = manifest['deployment']
     if (manifest['schema'] != 'mcwp.runtime.v1' or manifest['runtime_id'] != 'great-library'
@@ -92,9 +93,10 @@ def contract(root=None):
             'routes':routes,'openapi':spec}
 
 
-def inspect():
+def inspect(repo_root):
     try:
-        return contract()
+        from main_computer.web_studio_glr_binding import package_root
+        return contract(package_root(repo_root))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError):
         return {'status':'unavailable','runtime_id':'great-library',
-                'reason':'Trusted Great Library package or contract unavailable or incompatible; provisioning blocked'}
+                'reason':'Register an available, compatible external Great Library package; provisioning blocked'}

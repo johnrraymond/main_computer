@@ -73,12 +73,28 @@ def assert_workspace_geometry(page, advanced=False):
     for name in ('header','library','activity'):
         panel=region(name)
         assert panel['x']+panel['width'] <= editor['x']+1, (name,panel,editor)
+    # Saved Revisions remains visible when Advanced is closed, so the
+    # inspection lane must remain allocated in both disclosure states.
+    lane=page.locator('#mcel-onlyoffice-root [data-mcel-natural-scroller="inspection"]')
+    assert lane.count()==1 and lane.is_visible()
+    inspection=lane.bounding_box()
+    assert inspection and inspection['width']>0 and inspection['height']>0
+    assert abs(editor['x']+editor['width']-inspection['x']) <= 1, (editor,inspection)
+    assert abs(inspection['x']+inspection['width']-root['x']-root['width']) <= 1, (inspection,root)
+    assert abs(inspection['y']-root['y']) <= 1
+    assert abs(inspection['height']-root['height']) <= 1
+    assert page.locator('[data-mcel-region="interface-region:onlyoffice.revision-history"]').is_visible()
+    panels=[region('revision-history')]
     if advanced:
-        panel=region('advanced')
-        assert editor['x']+editor['width'] <= panel['x']+1
+        panels.append(region('advanced'))
     else:
         assert not page.locator('[data-mcel-region="interface-region:onlyoffice.advanced"]').is_visible()
-        assert abs(editor['x']+editor['width']-root['x']-root['width']) <= 1
+    for panel in panels:
+        assert inspection['x'] <= panel['x']+1, (panel,inspection)
+        assert panel['x']+panel['width'] <= inspection['x']+inspection['width']+1, (panel,inspection)
+    if advanced:
+        revisions,tools=panels
+        assert tools['y']+tools['height'] <= revisions['y']+1 or revisions['y']+revisions['height'] <= tools['y']+1, panels
 
 
 def test_native_browser_controls_and_port(browser):
@@ -104,12 +120,16 @@ def test_native_browser_controls_and_port(browser):
             assert page.locator(f'[data-mcel-node="surface-node:onlyoffice.{node}"]').count()==0
         for label in ('Refresh Server Status','Save Now','Reload Editor','Open Workbook','Upload Workbook'):
             assert page.get_by_role('button',name=label,exact=True).count()==0
-        result=page.evaluate("async()=>await __mcelWorkbench.app.execute('intent:save-now')")
+        from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+        witness=install_intent_witness(page,"onlyoffice","ONLYOFFICE native controls")
+        result=execute_intent(page,witness,"save-now")
         assert result['disposition']=='completed'
         page.wait_for_function("window.__mcelWorkbench.app.readState('state:operation-result').startsWith('Force-save requested')")
-        result=page.evaluate("async()=>{window.saveError=3;return await __mcelWorkbench.app.execute('intent:save-now')}")
+        page.evaluate("()=>{window.saveError=3}")
+        result=execute_intent(page,witness,"save-now")
         assert result['disposition']!='completed'
-        result=page.evaluate("async()=>{window.badConfig=true;return await __mcelWorkbench.app.execute('intent:reload-editor')}")
+        page.evaluate("()=>{window.badConfig=true}")
+        result=execute_intent(page,witness,"reload-editor")
         assert result['disposition']!='completed'
         assert page.locator('#onlyoffice-editor-host > iframe').is_visible()
         page.evaluate('window.badConfig=false')
@@ -130,7 +150,7 @@ def test_native_browser_controls_and_port(browser):
         assert page.evaluate("originalEditor===document.querySelector('#onlyoffice-editor-host').firstElementChild")
         page.set_viewport_size({'width':1400,'height':900})
         assert page.locator('#onlyoffice-advanced-chat-notebook').count()==1, page.locator('#onlyoffice-advanced-chat-panel').inner_text()
-        result=page.evaluate("async()=>await __mcelWorkbench.app.execute('intent:attach-code',{language:'python',code:'x=1'})")
+        result=execute_intent(page,witness,"attach-code",{"language":"python","code":"x=1"})
         assert result['disposition']=='completed'
         assert 'Workbook: Probe.xlsx' in page.evaluate('window.comment')
         assert 'x=1' in page.evaluate('window.comment')

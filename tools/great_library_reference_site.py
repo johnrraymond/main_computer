@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from main_computer import website_project_manifest as w
-from main_computer import web_studio_runtime as runtime, web_studio_glr_contract as contract
+from main_computer import web_studio_runtime as runtime
 from main_computer.website_mutation_authority import authority
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +27,8 @@ def create_reference(root, site):
             raise ValueError('Reference site already exists or is archived; no overwrite')
         config = json.dumps({'runtimes':[{'runtime':'great-library'}]})
         runtime.validate_config(config)
-        contract.contract()  # Refuse missing or changed package before creating a project.
+        from main_computer.web_studio_glr_provision import package
+        package(root)  # Refuse missing or incompatible package before creating a project.
         sources = reference_files()
         # Same project creation and runtime mutation authorities as the Web Studio route.
         w.create_local_platform_website_project(root,site,'Open Shelf')

@@ -64,10 +64,12 @@ def _digest(files):
     return _hash(json.dumps({k:_hash(v) for k,v in files.items()},sort_keys=True,separators=(',',':')).encode())
 
 
-def package():
+def package(root, *, source=None):
     """Capture the trusted implementation and gateway recipe, not user site files."""
     from main_computer.web_studio_runtime_release import GATEWAY
-    c=contract.contract(); p=contract.PACKAGE_ROOT.absolute()
+    from main_computer.web_studio_glr_binding import package_root
+    p=Path(source) if source is not None else package_root(root)
+    c=contract.contract(p)
     names=['Dockerfile','.dockerignore','requirements.txt','runtime.json','compose.yaml','contracts/openapi-v1.json']
     names += [x.relative_to(p).as_posix() for x in sorted((p/'library').rglob('*')) if x.suffix in ('.py','.sql') and '__pycache__' not in x.parts]
     require(len(names)<=128 and 'library/app.py' in names,'Invalid packaged runtime source inventory')
@@ -86,7 +88,7 @@ def admission(root,project,lane):
     from main_computer import website_project_manifest as w
     from main_computer.local_platform_compose import _directus_required
     require(not runtime.cms_connection(project) and not _directus_required(project.manifest) and not w._blog_runtime_required(project),'Great Library with CMS provisioning is not admitted yet')
-    ev,_=package()
+    ev,_=package(root)
     if bound(root,project.id):
         require(read_state(root,project.id)['digest']==ev['source_digest'],'Packaged runtime release changed; explicit upgrade qualification required')
     return ev
@@ -151,7 +153,7 @@ def _private(path,data):
 
 
 def prepare(root,project,service,port,expected=None):
-    ev,files=package(); admitted=admission(root,project,'local'); folder=directory(root,project.id)
+    ev,files=package(root); admitted=admission(root,project,'local'); folder=directory(root,project.id)
     require(ev==admitted and (expected is None or expected==ev),'Packaged runtime changed after planning')
     if folder.exists():
         s=read_state(root,project.id)

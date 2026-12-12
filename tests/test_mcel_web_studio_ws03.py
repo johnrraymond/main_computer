@@ -150,9 +150,11 @@ def browser_workflow(tmp_path, actual):
             assert page.evaluate('window.__mcelAppMountReady') is True
             page.evaluate('window.__ws03DocumentIdentity = Math.random().toString(36)')
             identity=page.evaluate('window.__ws03DocumentIdentity')
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"web-studio","WS03 visual workflow")
             def run(name,args=None):
                 mark('intent-start',intent=name,url=page.url)
-                receipt=page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[name,args or {}])
+                receipt=execute_intent(page,witness,name,args)
                 assert page.evaluate('window.__ws03DocumentIdentity')==identity,'Unexpected document replacement during '+name
                 mark('intent-end',intent=name,disposition=receipt.get('disposition'),url=page.url)
                 return receipt

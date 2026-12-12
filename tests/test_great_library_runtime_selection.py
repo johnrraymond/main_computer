@@ -47,7 +47,7 @@ def test_publication_refused_before_external_effects(repo, monkeypatch):
     for lane in ('dev', 'remote-prod'):
         status, value = call(repo, BASE+'/publishing', {'site_id':SITE, 'revision':project(repo)['revision'], 'operation':'plan', 'lane':lane})
         assert status == 400, value
-        assert ('not admitted' if lane=='dev' else 'Configure an explicit Mother Coolify API target') in value['error']
+        assert ('not admitted' if lane=='dev' else 'External Great Library package is not registered') in value['error']
     with pytest.raises(websites.WebsiteProjectError, match='not admitted'):
         release.capture(websites.load_website_project(repo, SITE))
     assert files(repo) == before
@@ -90,3 +90,25 @@ def test_browser_package_selection(repo):
             assert not errors, errors
         finally:
             browser.close()
+
+
+
+def test_missing_package_blocks_publication_before_effects(repo, monkeypatch):
+    from main_computer import web_studio_glr_contract as contract
+    from main_computer import web_studio_glr_provision as provision
+    from test_mcel_web_studio_ws06 import files as all_files
+
+    ok(repo, 'configure-backend', config=json.dumps({'runtimes': [GLR]}))
+    before = all_files(repo)
+    report = inspect(repo)
+    assert report['packaged_runtime_contracts']['great-library']['status'] == 'unavailable'
+    assert report['runtime_composition']['publication_blocked'] is True
+    assert report['configuration_only'] is True
+    monkeypatch.setattr(publishing.api, 'target', lambda *a: pytest.fail('Reached remote controller'))
+    monkeypatch.setattr(publishing, 'load_local_platform_registry', lambda *a, **k: pytest.fail('Reached local placement'))
+    monkeypatch.setattr(provision, 'prepare', lambda *a, **k: pytest.fail('Reached package preparation'))
+    for lane in ('local', 'remote-prod', 'dev'):
+        status, value = call(repo, BASE+'/publishing', {'site_id':SITE, 'revision':project(repo)['revision'], 'operation':'plan', 'lane':lane})
+        assert status == 400, value
+        assert ('not admitted' if lane == 'dev' else 'External Great Library package is not registered') in value['error']
+    assert all_files(repo) == before and not provision.bound(repo, SITE)

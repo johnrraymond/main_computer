@@ -101,7 +101,12 @@ def test_canonical_rendered_host_with_injected_transport(page,app):
 
 def test_session_navigation_add_switch_delete_and_busy_isolation(page):
     html=render_terminal_page()
-    transport=SERVICE+'window.deferRun=true;'
+    # Exercise the asynchronous creation boundary while Terminal 1 is ready
+    # and busy, rather than relying on an immediately resolved mock response.
+    transport=SERVICE.replace(
+        "if(req.action==='create'){const n=",
+        "if(req.action==='create'){if(nextSession===1)await new Promise(r=>setTimeout(r,600));const n=",
+    )+'window.deferRun=true;'
     page.set_content(html.replace('<head>','<head><script>'+STUB+transport+'</script>',1))
     nav=page.locator('[data-mcel-purpose="navigation"] [data-mcel-terminal-navigation]')
     assert nav.count()==1
@@ -116,7 +121,11 @@ def test_session_navigation_add_switch_delete_and_busy_isolation(page):
     assert nav.get_by_role('button',name='Delete Terminal 1').is_disabled()
     nav.get_by_role('button',name='New terminal').click()
     second=page.locator('[data-mcel-terminal-session="session-2"]')
-    page.wait_for_function('__mcelWorkbench.app.getTerminalSurface(terminalNode).getState().ready')
+    page.wait_for_function('''()=>{
+        const app=__mcelWorkbench.app;
+        return app.getTerminalSessions(terminalNode).some(s=>s.id==='session-2'&&s.selected)
+            && app.getTerminalSurface(terminalNode)?.getState().ready;
+    }''')
     assert first.is_hidden() and second.is_visible()
     assert page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).getState().cwd')=='.'
     page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).stageCommand("second draft")')
@@ -139,7 +148,11 @@ def test_session_navigation_add_switch_delete_and_busy_isolation(page):
     assert page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode)') is None
     assert page.evaluate('__mcelWorkbench.app.getTerminalSessions(terminalNode)')==[]
     nav.get_by_role('button',name='New terminal').click()
-    page.wait_for_function('__mcelWorkbench.app.getTerminalSurface(terminalNode).getState().ready')
+    page.wait_for_function('''()=>{
+        const app=__mcelWorkbench.app;
+        return app.getTerminalSessions(terminalNode).some(s=>s.id==='session-3'&&s.selected)
+            && app.getTerminalSurface(terminalNode)?.getState().ready;
+    }''')
     assert nav.get_by_role('button',name='Terminal 3',exact=True).is_visible()
     assert page.evaluate('__mcelWorkbench.app.getTerminalSurface(terminalNode).getState().history')==[]
     assert page.evaluate('runRequests.length')==1

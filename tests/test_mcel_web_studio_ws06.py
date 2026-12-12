@@ -59,10 +59,13 @@ def test_legacy_controller_and_scp_config_refused(repo):
     assert op(repo,'plan',lane='remote-prod')[0]==400 and files(repo)==before
 
 
-def test_browser_publishing_contract(repo,monkeypatch):
+def test_browser_publishing_contract(repo,monkeypatch,request):
     from playwright.sync_api import sync_playwright
     from tools.mcel_phase2b_browser import launch_semantic_browser
+    from tools.mcel_test_intent_witness import install_intent_witness, execute_intent, intent_witness_snapshot
+    from uuid import uuid4
     calls=[]
+    witness=None
     def execute(*a,**k):calls.append(k);return {'ok':True,'returncode':0,'verified':False}
     monkeypatch.setattr(w,'publish_website',execute)
     with sync_playwright() as p:
@@ -72,7 +75,8 @@ def test_browser_publishing_contract(repo,monkeypatch):
             page.expose_function('wsTestRequest',lambda path,body:call(repo,path,body))
             bridge='''<script>window.fetch=async(path,opts={})=>{const [status,value]=await window.wsTestRequest(String(path),opts.body?JSON.parse(opts.body):null);return new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});};</script>'''
             page.set_content(render_web_studio_page(ROOT).replace('</head>',bridge+'</head>',1),wait_until='load');assert page.evaluate('window.__mcelAppMountReady') is True
-            run=lambda n,a={}:page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[n,a])
+            witness=install_intent_witness(page, 'web-studio', request.node.nodeid)
+            run=lambda n,a=None:execute_intent(page,witness,n,a)
             assert run('choose-site',{'key':SITE})['disposition']=='selected';page.wait_for_function('window.__mcelWorkbench.app.readState("state:source")?.site==="alpha-site"')
             assert run('publish-site',{'lane':'local'})['disposition']=='failed';assert not calls
             textarea=page.locator('form[data-intent="intent:save-file"] textarea[name="body"]');old=textarea.input_value();textarea.fill('<h1>unsaved</h1>')
@@ -83,7 +87,19 @@ def test_browser_publishing_contract(repo,monkeypatch):
             assert 'not deployment-verified' in page.evaluate('window.__mcelWorkbench.app.readState("state:source").status')
             assert run('publish-site',{'lane':'local'})['disposition']=='failed';assert len(calls)==1
             page.evaluate('window.__mcelWorkbench.app.unmount()')
-        finally:browser.close()
+        finally:
+            try:
+                if witness is not None:
+                    witness['finalObservation']=intent_witness_snapshot(page)
+                    witness['publisherCallCount']=len(calls)
+                    path=ROOT/'runtime/reports/mcel-web-studio-intent-witness'/f'{uuid4().hex}.json'
+                    try:
+                        path.parent.mkdir(parents=True,exist_ok=True)
+                        path.write_text(json.dumps(witness,indent=2,ensure_ascii=True)+'\n',encoding='utf-8')
+                        print(f'MCEL WEB STUDIO INTENT WITNESS {path}',flush=True)
+                    except OSError as exc:
+                        print(f'MCEL WEB STUDIO INTENT WITNESS WRITE FAILED {exc}\n'+json.dumps(witness),flush=True)
+            finally:browser.close()
 
 @pytest.mark.skipif(os.environ.get('MCEL_WS06_LIVE_LOCAL')!='1',reason='Opt-in disposable Docker local/dev publishing')
 def test_live_disposable_local_dev(tmp_path):

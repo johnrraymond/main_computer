@@ -49,7 +49,7 @@ def _authority_corpus() -> dict[Path, str]:
 def _finding_block(path: Path, finding_id: str) -> str:
     text = path.read_text(encoding="utf-8")
     for match in re.finditer(
-        r"```mcel-finding\s*\n(?P<body>.*?)\n```",
+        r"```(?:historical-)?mcel-finding\s*\n(?P<body>.*?)\n```",
         text,
         flags=re.DOTALL,
     ):

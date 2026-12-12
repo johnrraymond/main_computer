@@ -1013,9 +1013,11 @@ var McelAppSurfaceConformance = (() => {
     const minWidth = contractMin(runtimeReport, "minWidth");
     const minHeight = contractMin(runtimeReport, "minHeight");
     const hostUseful = isVisibleUsefulBox(host, minWidth, minHeight);
-    const primaryUsable = !!primary.usable || hostUseful;
-    const uniqueAuthoritative = primary.exactlyOneAuthoritativeSurface !== false;
-    const visualClean = visualViolationCount(runtimeReport) === 0 &&
+    const native = measurementObject.nativeSurface?.schema === "mcel.native-surface-evidence.v1";
+    const primaryUsable = native ? primary.usable === true && hostUseful : !!primary.usable || hostUseful;
+    const uniqueAuthoritative = native ? primary.exactlyOneAuthoritativeSurface === true : primary.exactlyOneAuthoritativeSurface !== false;
+    const visualClean = (!native || ["visualIntegrityViolations","contentFitViolations","layoutCollisions"]
+      .every(key=>Array.isArray(measurementObject[key]))) && visualViolationCount(runtimeReport) === 0 &&
       !hasFinding(runtimeReport, "visual-integrity-violation") &&
       !hasFinding(runtimeReport, "semantic-content-fit-violation") &&
       !hasFindingContaining(runtimeReport, "layout");
@@ -1115,8 +1117,20 @@ var McelAppSurfaceConformance = (() => {
       policy.surfaceId ||
       "";
     const surfaceHtml = input.surfaceHtml || input.html || options.surfaceHtml || options.html || "";
-    const surfaceBundle = resolveSurfaceBundle({...input, surfaceHtml}, {...options, appId, surfaceId});
-    const staticResult = evaluateSurfaceBundle(surfaceBundle, {
+    const native = input.report?.measurements?.nativeSurface;
+    const nativeResult = native?.schema === "mcel.native-surface-evidence.v1" ? (() => {
+      const semantic = native.appId === appId && !!native.surfaceId && !!native.sourceIrHash &&
+        native.declaredRegionCount > 0 && native.declaredRegionCount === native.observedRegionCount &&
+        native.declaredNodeCount > 0 && native.declaredNodeCount === native.observedNodeCount &&
+        Array.isArray(native.semanticErrors) && native.semanticErrors.length === 0;
+      const layout = semantic && ["authored","generated","verified-workspace"].includes(native.composition) &&
+        Array.isArray(native.regions) && native.regions.length === native.declaredRegionCount &&
+        Array.isArray(native.layoutErrors) && native.layoutErrors.length === 0;
+      return {surfaceId:native.surfaceId,layers:[
+        layer("semantic-surface",semantic?"pass":"fail","Native validated declaration and rendered bindings",{errors:native.semanticErrors}),
+        layer("layout-grammar",layout?"pass":"fail","Native validated hierarchy and workspace placement",{errors:native.layoutErrors})],diagnostics:[]};
+    })() : null;
+    const staticResult = nativeResult || evaluateSurfaceBundle(resolveSurfaceBundle({...input, surfaceHtml}, {...options, appId, surfaceId}), {
       ...options,
       appId,
       surfaceId,

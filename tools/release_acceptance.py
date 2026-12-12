@@ -22,6 +22,7 @@ and deployment comparison. Never claim an untested scope in a review.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
@@ -30,6 +31,8 @@ import re
 import subprocess
 import tempfile
 import os
+import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = '0.1.0'
@@ -125,6 +128,49 @@ SPECS = {
 }
 
 
+PROGRESS_INTERVAL_SECONDS = 10.0
+
+
+@contextmanager
+def progress_phase(label, enabled=False):
+    """Console-only liveness; never changes evidence or decision fingerprints."""
+    if not enabled:
+        yield lambda message: None
+        return
+    started = time.monotonic()
+    stopped = threading.Event()
+    lock = threading.Lock()
+    phase = 'begin'
+
+    def emit(message):
+        print('RELEASE_CERTIFY', label, message, flush=True)
+
+    def update(message):
+        nonlocal phase
+        with lock:
+            phase = message
+            emit(f'PHASE {phase}')
+
+    def heartbeat():
+        while not stopped.wait(PROGRESS_INTERVAL_SECONDS):
+            with lock:
+                emit(f'RUNNING phase={phase} elapsed={time.monotonic()-started:.1f}s')
+
+    emit('BEGIN')
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    outcome = 'END'
+    try:
+        yield update
+    except BaseException:
+        outcome = 'INTERRUPTED'
+        raise
+    finally:
+        stopped.set()
+        thread.join()
+        emit(f'{outcome} elapsed={time.monotonic()-started:.1f}s')
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -204,21 +250,28 @@ def candidate(root, source, review):
         return {'status':'BLOCKED','reason':str(exc) if isinstance(exc,ValueError) and str(exc).isupper() else 'CANDIDATE_MANIFEST_INCOMPLETE'}
 
 
-def historical(root, *, include_release=True):
+def historical(root, *, include_release=True, progress=None):
     """Discover existing scoped proof; no invocation of any test or live operation."""
     found={}; rejected=[]
+    update = progress or (lambda message: None)
     def load(key, path, validator, *, diagnose=None):
         p=root/path
-        if not p.is_file(): return
+        update(f"evidence {key} BEGIN")
+        if not p.is_file():
+            update(f"evidence {key} MISSING")
+            return
         try:
             row=obj(p); check(validator(row), 'SCOPED_REPORT_NOT_VERIFIED')
             found[key]={'path':path.as_posix(),'sha256':sha(p),'disposition':'HISTORICAL_SCOPED_ONLY'}
+            outcome = "ADMITTED_HISTORICAL"
         except Exception:
             entry={'key':key,'path':path.as_posix(),'reason':'SCOPED_REPORT_NOT_VERIFIED'}
             if diagnose is not None:
                 try: entry.update(diagnose(obj(p)))
                 except Exception: entry['detail_reason']='REPORT_UNREADABLE'
             rejected.append(entry)
+            outcome = "REJECTED"
+        update(f"evidence {key} {outcome}")
     for network, chain in (('mainnet',42424240),('testnet',42424241)):
         load('chain-'+network,Path(f'runtime/hub/hub_network_client_smoke_{network}.json'),
              lambda r: r.get('phase')=='hub-network-client-smoke-v2' and r.get('scope')=='canonical-public-network-read-only' and r.get('network')==network and r.get('ok') is True and r.get('canonical_live_ok') is True and r.get('chain',{}).get('chain_id')==chain and all(r.get('checks',{}).get(k) is True for k in ('canonical_endpoints','hub','chain','contract_registry','contracts','manifest')))
@@ -270,6 +323,7 @@ def historical(root, *, include_release=True):
 
     # Revalidate source reports directly using the existing R06 validator; do
     # not trust its aggregate PASS string or call its optional live runner.
+    update("worker consolidated receipt discovery")
     try:
         from tools import worker_consolidated_acceptance as r06
         lanes, bad=r06.discover(root)
@@ -287,6 +341,7 @@ def historical(root, *, include_release=True):
     from tools import fa11_native_requester as native_requester
     load('fa11-native-requester', native_requester.REPORT, lambda r:native_requester.valid_report(root,r),
          diagnose=lambda r:native_scope_diagnostic(r,native_requester.manifest))
+    update("browser historical receipts")
     browser_path=p/'mcel-worker-live-functional/report.json'
     if (root/browser_path).is_file():
         try:
@@ -324,6 +379,7 @@ def historical(root, *, include_release=True):
         except Exception as exc:
             rejected.append({'key':'browser','reason':'BROWSER_VALIDATOR_UNAVAILABLE','error_class':type(exc).__name__})
     # Late cleanup is separate evidence, never a fabricated browser PASS.
+    update("late cleanup recovery receipts")
     from tools.fa12_reconcile_completed import validate_recovery
     for archive in sorted((root/browser_path.parent/'fa12').glob('*/late-cleanup-recovery-v2'),reverse=True):
         proof=validate_recovery(root,archive)
@@ -333,6 +389,7 @@ def historical(root, *, include_release=True):
         for key in ('browser-work-cycle','fa05-wallet-msk','fa05-offer-registration'):
             found.setdefault(key,dict(proof))
         break
+    update("source preflight receipt discovery")
     from tools.release_certification_checks import valid_preflight
     for path in sorted((root/'release_reports').glob('*.json'),key=lambda x:x.stat().st_mtime_ns,reverse=True) if include_release else ():
         load('source-preflight',path.relative_to(root),lambda r:valid_preflight(r,root))
@@ -355,6 +412,7 @@ def historical(root, *, include_release=True):
         'deployed-testnet-intentional-worker-failure': ('fa02-failed-work',valid_failed_work),
         'deployed-testnet-preacceptance-offer-cancellation': ('fa02-cancelled-offer',valid_cancelled_offer),
     }
+    update("historical failed-work and cancellation receipt discovery")
     seen=set()
     for path in sorted((root/p/'mcel_worker_employment_acceptance').glob('*/report.json'), key=lambda x:x.stat().st_mtime_ns, reverse=True):
         try: row=obj(path)
@@ -390,6 +448,7 @@ def historical(root, *, include_release=True):
         path=final_campaign.BASE/(lane+'.json')
         load(key,path,lambda r:current(r) or completed(r))
         if key in found:
+            update(f"evidence {key} current-source comparison")
             r=obj(root/path); matched=current(r)
             found[key].update(source_fingerprint=r['source_fingerprint'],
                               matches_current_source=matched,
@@ -404,6 +463,7 @@ def historical(root, *, include_release=True):
                  **dict.fromkeys(('fa06-requester-isolated','fa07-pinky-policy','fa07-org-maintenance','fa07-testnet-readiness'),final_campaign.source_manifest)}
     for key, manifest_fn in core_scopes.items():
         if key not in found: continue
+        update(f"evidence {key} source-scope comparison")
         row=obj(root/found[key]['path']); present=manifest_fn(root)
         scope=comparison(row.get('source_manifest'),present)
         found[key].update(source_fingerprint=row.get('source_fingerprint'),
@@ -411,6 +471,7 @@ def historical(root, *, include_release=True):
                           matches_current_source=row.get('source_fingerprint')==final_campaign.manifest_fingerprint(present),
                           source_scope_policy=scope_schema,source_scope_comparison=scope,
                           source_provenance='SCOPED_SOURCE_EQUIVALENT' if scope['equivalent'] else 'LEGACY_SCOPED_VALIDATOR')
+    update(f"discovery complete admitted={len(found)} rejected={len(rejected)}")
     return found,rejected
 
 
@@ -498,15 +559,25 @@ def reviewed(root, c, record, scope, criterion, *, subgate, found):
             **({'p1_exceptions':[{k:e[k] for k in ('area','owner','reason','restriction','disposition','p0_unaffected')} for e in record['p1_exceptions']]} if subgate=='CRITICAL/defect-review' and status=='PASS' else {})}
 
 
-def evaluate(root, review, *, approve=None, reviewer=None, source=None, observations=None):
-    source=source if source is not None else source_identity(root)
-    c=candidate(root,source,review)
-    found,rejected=observations if observations is not None else historical(root)
+def evaluate(root, review, *, approve=None, reviewer=None, source=None, observations=None, progress=False):
+    with progress_phase('SOURCE IDENTITY', progress) as update:
+        source=source if source is not None else source_identity(root)
+        update(f"clean={source.get('clean') is True}")
+    with progress_phase('CANDIDATE IDENTITY', progress) as update:
+        update('verify source, package and deployment identities')
+        c=candidate(root,source,review)
+        update(f"status={c['status']} reason={c.get('reason', 'VERIFIED')}")
+    with progress_phase('HISTORICAL EVIDENCE', progress) as update:
+        found,rejected=observations if observations is not None else historical(root, **({'progress': update} if progress else {}))
+        update(f"admitted={len(found)} rejected={len(rejected)}")
     if 'fa02-owner-death' in found and 'crash' not in found:
         found={**found,'crash':found['fa02-owner-death']}
     report={'schema':SCHEMA,'version':VERSION,'generated_at':now(),'source':source,'candidate':c,'gates':{},'historical_evidence':found,'rejected_historical_reports':rejected,'limitations':['Historical proof never automatically becomes candidate proof.','Candidate reviews are operator attestations, not independently verified runtime signatures.','No test, deployment, payment, release tag or package publication is executed.','Full candidate fingerprint changes conservatively invalidate reviews. No automatic scope exemptions.','RC01A validates portable source ZIP bytes and observed deployment identities, not installed package or deployed binary equivalence.','Clean install, upgrade/rollback and critical defect review fail closed until substantive certification validators are implemented.']}
     from tools.release_application_gate import audit as application_audit
-    application = application_audit(root) if 'APPLICATIONS' in SPECS else None
+    with progress_phase('APPLICATION AUTHORITIES', progress) as update:
+        application = application_audit(root, **({'progress': update} if progress else {})) if 'APPLICATIONS' in SPECS else None
+        if application is not None:
+            update(f"status={application['status']} blockers={len(application.get('blockers', []))} reason={application.get('reason', '')}")
     reviews=review.get('subgates',{})
     known={g+'/'+n for g,specs in SPECS.items() for n,*_ in specs}
     review_valid=isinstance(reviews,dict) and set(reviews)<=known
@@ -515,30 +586,35 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
         reviews={}
     rejected_keys={r.get('key') for r in rejected}
     rejected_keys.update(k for r in rejected for k in ('R03A','R03B','R03C','R04','R05') if str(r.get('reason','')).startswith(k+'_'))
-    for gate, specs in SPECS.items():
-        rows={}
-        for name,scope,criterion,commands,keys in specs:
-            ident=gate+'/'+name
-            required=REQUIRED_PROOFS.get(ident,())
-            keys=tuple(dict.fromkeys((*keys,*required)))
-            present=[key for key in keys if key in found]
-            row={'status':'BLOCKED' if present else 'NOT_RUN','reason':'HISTORICAL_ONLY_CANDIDATE_BINDING_REQUIRED' if present else 'REQUIRED_EVIDENCE_MISSING','scope':scope,'criterion':criterion,'criterion_sha256':digest(criterion),'existing_commands':commands,'historical_evidence_keys':present,'required_proof_keys':list(required),'missing_proof_keys':[k for k in required if k not in found]}
-            if any(k in rejected_keys for k in row['missing_proof_keys']):
-                row.update(status='BLOCKED',reason='SCOPED_REPORT_NOT_VERIFIED')
-            if ident!='APPLICATIONS/authority-and-truth' and ident in reviews and (not isinstance(reviews[ident],dict) or reviews[ident].get('status')!='NOT_RUN'):
-                try:
-                    check(review.get('schema')==REVIEW_SCHEMA,'WRONG_REVIEW_SCHEMA')
-                    row.update(reviewed(root,c,reviews[ident],scope,criterion,subgate=ident,found=found)); row.pop('reason',None)
-                except Exception as exc:
-                    row.update(status='BLOCKED',reason=str(exc) if isinstance(exc,ValueError) and str(exc).isupper() else 'REVIEW_RECORD_INVALID')
-            if ident=='APPLICATIONS/authority-and-truth':
-                row.update(application)
-                if c.get('status')!='PASS' and row['status']=='PASS':
-                    row.update(status='BLOCKED',reason='CANDIDATE_NOT_BOUND')
-            rows[name]=row
-        statuses=[v['status'] for v in rows.values()]
-        status='FAIL' if 'FAIL' in statuses else 'PASS' if all(s=='PASS' for s in statuses) else 'BLOCKED' if 'BLOCKED' in statuses or 'PASS' in statuses else 'NOT_RUN'
-        report['gates'][gate]={'title':TITLES[gate],'status':status,'subgates':rows}
+    with progress_phase('SUBGATE REVIEW', progress) as update:
+        for gate_index, (gate, specs) in enumerate(SPECS.items(), 1):
+            update(f"gate {gate_index}/{len(SPECS)} {gate} BEGIN")
+            rows={}
+            for name,scope,criterion,commands,keys in specs:
+                ident=gate+'/'+name
+                update(f"subgate {ident} BEGIN")
+                required=REQUIRED_PROOFS.get(ident,())
+                keys=tuple(dict.fromkeys((*keys,*required)))
+                present=[key for key in keys if key in found]
+                row={'status':'BLOCKED' if present else 'NOT_RUN','reason':'HISTORICAL_ONLY_CANDIDATE_BINDING_REQUIRED' if present else 'REQUIRED_EVIDENCE_MISSING','scope':scope,'criterion':criterion,'criterion_sha256':digest(criterion),'existing_commands':commands,'historical_evidence_keys':present,'required_proof_keys':list(required),'missing_proof_keys':[k for k in required if k not in found]}
+                if any(k in rejected_keys for k in row['missing_proof_keys']):
+                    row.update(status='BLOCKED',reason='SCOPED_REPORT_NOT_VERIFIED')
+                if ident!='APPLICATIONS/authority-and-truth' and ident in reviews and (not isinstance(reviews[ident],dict) or reviews[ident].get('status')!='NOT_RUN'):
+                    try:
+                        check(review.get('schema')==REVIEW_SCHEMA,'WRONG_REVIEW_SCHEMA')
+                        row.update(reviewed(root,c,reviews[ident],scope,criterion,subgate=ident,found=found)); row.pop('reason',None)
+                    except Exception as exc:
+                        row.update(status='BLOCKED',reason=str(exc) if isinstance(exc,ValueError) and str(exc).isupper() else 'REVIEW_RECORD_INVALID')
+                if ident=='APPLICATIONS/authority-and-truth':
+                    row.update(application)
+                    if c.get('status')!='PASS' and row['status']=='PASS':
+                        row.update(status='BLOCKED',reason='CANDIDATE_NOT_BOUND')
+                rows[name]=row
+                update(f"subgate {ident} {row['status']} {row.get('reason', 'REVIEWED')}")
+            statuses=[v['status'] for v in rows.values()]
+            status='FAIL' if 'FAIL' in statuses else 'PASS' if all(s=='PASS' for s in statuses) else 'BLOCKED' if 'BLOCKED' in statuses or 'PASS' in statuses else 'NOT_RUN'
+            report['gates'][gate]={'title':TITLES[gate],'status':status,'subgates':rows}
+            update(f"gate {gate} {status} candidate={sum(v['status']=='PASS' for v in rows.values())}/{len(rows)}")
     mandatory={k:v for k,v in report['gates'].items() if k.startswith('P0-')}
     report['p0_passed']=sum(v['status']=='PASS' for v in mandatory.values()); report['p0_total']=len(mandatory)
     ready=review_valid and c['status']=='PASS' and all(v['status']=='PASS' for v in report['gates'].values())
@@ -551,19 +627,24 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     report['status']='GO' if approved else 'NO_GO'
     report['next_action']=({'reason':'CANDIDATE_MANIFEST_REQUIRED','action':'Bind clean source, exact package and reviewed deployment identities in review.json.'} if c['status']!='PASS' else next(({'gate':g,'subgate':n,'reason':r.get('reason',r['status']),'criterion':r['criterion'],'existing_commands':r['existing_commands']} for g,v in report['gates'].items() for n,r in v['subgates'].items() if r['status']!='PASS'),{'reason':'APPROVAL_REQUIRED' if not approved else 'ALL_GATES_ACCEPTED','action':'Explicitly approve this exact decision fingerprint; no automatic publication.' if not approved else 'Release authority may tag and publish the accepted package.'}))
     # Also surface the next operational proof even when candidate packaging is not yet ready.
-    report['deployment_observation_candidates']={}
-    from tools.release_certification_checks import deployment_observation
-    for name,key in {'mainnet_chain':'fa01-topology-finality','testnet_chain':'fa01-topology-finality','mainnet_hubs':'fa01-all-hubs','testnet_hubs':'fa01-all-hubs','resident_slh':'slh-resident-lifecycle','deployed_seh':'fa04-seh-lifecycle'}.items():
-        if key not in found: continue
-        try:
-            ref=reference(root,found[key]); identity=deployment_observation(name,obj(root/ref['path']))
-            report['deployment_observation_candidates'][name]={'identity':identity,'evidence':ref}
-        except (ValueError,OSError,KeyError,TypeError,RuntimeError,AttributeError):
-            continue
-    from tools.release_proof_provenance import historic_core, proof_plan
-    stale = historic_core(root, rejected)
-    report['historical_but_not_current'] = stale
-    report['proof_revalidation_plan'] = proof_plan(found, rejected, stale, REQUIRED_PROOFS)
+    with progress_phase('DEPLOYMENT OBSERVATIONS', progress) as update:
+        report['deployment_observation_candidates']={}
+        from tools.release_certification_checks import deployment_observation
+        for name,key in {'mainnet_chain':'fa01-topology-finality','testnet_chain':'fa01-topology-finality','mainnet_hubs':'fa01-all-hubs','testnet_hubs':'fa01-all-hubs','resident_slh':'slh-resident-lifecycle','deployed_seh':'fa04-seh-lifecycle'}.items():
+            update(f"deployment {name}")
+            if key not in found: continue
+            try:
+                ref=reference(root,found[key]); identity=deployment_observation(name,obj(root/ref['path']))
+                report['deployment_observation_candidates'][name]={'identity':identity,'evidence':ref}
+            except (ValueError,OSError,KeyError,TypeError,RuntimeError,AttributeError):
+                continue
+    with progress_phase('PROOF REVALIDATION PLAN', progress) as update:
+        from tools.release_proof_provenance import historic_core, proof_plan
+        update("validate historical receipts and source scopes")
+        stale = historic_core(root, rejected)
+        update(f"historical valid but not current={len(stale)}; build revalidation plan")
+        report['historical_but_not_current'] = stale
+        report['proof_revalidation_plan'] = proof_plan(found, rejected, stale, REQUIRED_PROOFS)
     report['next_evidence_gap']=next(({'gate':g,'subgate':n,'criterion':r['criterion'],'existing_commands':r['existing_commands']} for g,v in report['gates'].items() for n,r in v['subgates'].items() if r['missing_proof_keys'] and r['status']!='PASS'),None)
     return report
 
@@ -817,13 +898,19 @@ def main(argv=None):
         return 0 if report['status']=='PASS_FUNCTIONAL_ACCEPTANCE' else 1
     if bool(args.approve_release)!=bool(args.reviewer): parser.error('approval fingerprint and reviewer must be provided together')
     review_path=ROOT/args.review
-    try: review=obj(review_path) if review_path.exists() else {}
-    except (OSError,ValueError):
-        review={}; print('RELEASE_ACCEPTANCE REVIEW_INVALID',flush=True)
-    report=evaluate(ROOT,review,approve=args.approve_release,reviewer=args.reviewer)
+    with progress_phase('READ REVIEW', True) as update:
+        try:
+            review=obj(review_path) if review_path.exists() else {}
+            update('review loaded' if review else 'no populated review')
+        except (OSError,ValueError):
+            review={}; print('RELEASE_ACCEPTANCE REVIEW_INVALID',flush=True)
+    report=evaluate(ROOT,review,approve=args.approve_release,reviewer=args.reviewer,progress=True)
     path=ROOT/BASE/'report.json'
-    write_json(path,report)
-    if args.write_review_template: write_json(ROOT/BASE/'review.template.json',template(report,review))
+    with progress_phase('WRITE REPORT', True) as update:
+        write_json(path,report)
+        if args.write_review_template:
+            update('write review template')
+            write_json(ROOT/BASE/'review.template.json',template(report,review))
     for gate,v in report['gates'].items():
         print('RELEASE_ACCEPTANCE',gate,v['status'],v['title'],f"candidate={sum(r['status']=='PASS' for r in v['subgates'].values())}/{len(v['subgates'])}",f"historical={sum(bool(r['historical_evidence_keys']) for r in v['subgates'].values())}")
         for n,r in v['subgates'].items():

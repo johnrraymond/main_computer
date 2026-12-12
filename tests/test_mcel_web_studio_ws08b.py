@@ -17,7 +17,7 @@ def test_chat_uses_existing_ai_intent():
     nodes=[x for x in walk(ir['surfaces']) if x.get('nodeKind')=='embedded-chat']
     assert len(nodes)==1 and nodes[0]['intent']=={'ref':'intent:propose-ai'}
     assert nodes[0]['targetKind']=='website-project'
-    assert len(ir['intents']) == 35 and len(ir['effects']) == 34
+    assert len(ir['intents']) == 36 and len(ir['effects']) == 35
     page=render_web_studio_page(ROOT)
     assert 'McelWebStudioChat.create' in page and 'MainComputerChatConsole.mountEmbedded' in page
     assert 'website-builder.js' not in page

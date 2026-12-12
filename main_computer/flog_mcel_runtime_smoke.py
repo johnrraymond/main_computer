@@ -4,7 +4,7 @@
 This is the small active counterpart to the passive MCEL diagnostics widget.
 It opens contracted MCEL apps in a real browser, waits past the startup grace
 window, uses the same diagnostics widget payload the user sees, keeps the raw
-``window.MCEL.diagnose(appId)`` report as evidence, and classifies the normalized
+diagnosis report as evidence, and classifies the normalized
 widget contract payload.
 
 The script deliberately builds on the existing FLOG convention in this repo:
@@ -13,7 +13,7 @@ and treats the browser result as proof material, not as a CSS fixer.
 
 Run from the repository root after the viewport is running:
 
-    python main_computer/flog_mcel_runtime_smoke.py --base-url http://127.0.0.1:8765
+    python -m main_computer.flog_mcel_runtime_smoke
 
 Useful options:
 
@@ -25,7 +25,7 @@ Useful options:
     python main_computer/flog_mcel_runtime_smoke.py --json
 
 FLOG v2 is registry-driven.  It proves the desktop green contract baseline for every conformance-required app:
-page loads, the app-surface registry policy is carried into the scenario, the diagnosis API and widget payload are available, primary surface
+the canonical shell and native application load, the app-surface registry policy is carried into the scenario, the app-owned widget report is available, primary surface
 is usable, active warnings and errors are zero, visual-integrity violations are
 absent, required app-surface conformance layers pass, and verdict/counts agree.  The default viewport is an explicit desktop baseline; responsive viewport scenarios can be added separately as each app contract becomes more detailed.
 """
@@ -37,11 +37,22 @@ import hashlib
 import json
 import re
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
-from urllib.parse import urljoin
+from typing import Any, Callable, TextIO
+from urllib.parse import parse_qs, urljoin, urlsplit
+
+# Preserve the documented direct-script entry point as well as module execution.
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools import mcel_functional_auth
+from main_computer.mcel_applications_registry import canonical_route_names
+from main_computer.revision_service.cutover import retired_path
 
 try:
     from .mcel_evidence_provenance import build_repository_provenance
@@ -617,10 +628,18 @@ def build_scenarios(
 ) -> list[RuntimeScenario]:
     repo = repo or repo_root_from_script()
     policies = load_app_surface_policies(repo)
+    active_routes = {app for app in canonical_route_names(repo)
+                     if not retired_path(f"/applications/{app}")}
     if apps:
         app_names = sorted(dict.fromkeys(apps))
+        unavailable = sorted(set(app_names) - active_routes)
+        if unavailable:
+            raise ValueError("Noncanonical or retired app(s): " + ", ".join(unavailable))
     else:
-        app_names = sorted(policy.app_id for policy in policies.values() if policy.conformance_required)
+        app_names = sorted(policy.app_id for policy in policies.values()
+                           if policy.conformance_required and policy.app_id in active_routes)
+    if not app_names:
+        raise ValueError("No active runtime scenarios enrolled")
     scenarios = [
         scenario_for_app(
             app,
@@ -1008,6 +1027,9 @@ def trial_result_summary(trial: dict[str, Any], *, evidence_limit: int = 5) -> d
         "requiredLayerIds": classification.get("requiredLayerIds") or [],
         "appTruth": trial.get("appTruth") if isinstance(trial.get("appTruth"), dict) else {},
         "appTruthAvailable": trial.get("appTruthAvailable") is True,
+        "diagnosisInterface": trial.get("diagnosisInterface") or "unknown",
+        "mountSelfTestsOnly": trial.get("mountSelfTestsOnly") is True,
+        "childNavigation": trial.get("childNavigation") or {},
         "issueEvidence": issues[:evidence_limit],
         "visualIntegrityViolations": (measurements.get("visualIntegrityViolations") or [])[:evidence_limit],
         "layoutCollisions": (measurements.get("layoutCollisions") or [])[:evidence_limit],
@@ -1068,6 +1090,7 @@ def compact_diagnosis(diagnosis: dict[str, Any]) -> dict[str, Any]:
             "visualIntegrityViolations": measurements.get("visualIntegrityViolations") or [],
             "layoutCollisions": measurements.get("layoutCollisions") or [],
             "contentFitViolations": measurements.get("contentFitViolations") or [],
+            **({"nativeSurface": measurements["nativeSurface"]} if isinstance(measurements.get("nativeSurface"), dict) else {}),
             "appSurfaceConformance": measurements.get("appSurfaceConformance") or app_surface_conformance or {},
         },
     }
@@ -1108,6 +1131,7 @@ def compact_widget_payload(payload: dict[str, Any]) -> dict[str, Any]:
             "visualIntegrityViolations": measurements.get("visualIntegrityViolations") or [],
             "layoutCollisions": measurements.get("layoutCollisions") or [],
             "contentFitViolations": measurements.get("contentFitViolations") or [],
+            **({"nativeSurface": measurements["nativeSurface"]} if isinstance(measurements.get("nativeSurface"), dict) else {}),
             "appSurfaceConformance": measurements.get("appSurfaceConformance") or app_surface_conformance or {},
         },
         "issues": issues[:25],
@@ -1158,6 +1182,107 @@ def _absolute_url(base_url: str, route: str) -> str:
     return urljoin(normalize_base_url(base_url), route.lstrip("/"))
 
 
+PROGRESS_INTERVAL_SECONDS = 10.0
+
+
+def _progress(stream: TextIO | None, message: str) -> None:
+    if stream is not None:
+        print(f"MCEL FLOG {message}", file=stream, flush=True)
+
+
+@contextmanager
+def _progress_stage(stream: TextIO | None, label: str):
+    """Report liveness without interacting with the browser from another thread."""
+    if stream is None:
+        yield lambda phase: None
+        return
+    started = time.monotonic()
+    stopped = threading.Event()
+    lock = threading.Lock()
+    phase = "begin"
+
+    def set_phase(value: str) -> None:
+        nonlocal phase
+        with lock:
+            phase = value
+            _progress(stream, f"{label} PHASE {phase}")
+
+    def heartbeat() -> None:
+        while not stopped.wait(PROGRESS_INTERVAL_SECONDS):
+            with lock:
+                _progress(stream, f"{label} RUNNING phase={phase} elapsed={time.monotonic() - started:.1f}s")
+
+    _progress(stream, f"{label} BEGIN")
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    try:
+        yield set_phase
+    except BaseException:
+        _progress(stream, f"{label} INTERRUPTED phase={phase} elapsed={time.monotonic() - started:.1f}s")
+        raise
+    finally:
+        stopped.set()
+        thread.join()
+        _progress(stream, f"{label} END elapsed={time.monotonic() - started:.1f}s")
+
+
+def _native_child_document(page: Any, scenario: RuntimeScenario, route_url: str,
+                           navigation_responses: list[Any], timeout_ms: int) -> tuple[Any, dict[str, Any]]:
+    """Observe the actual active canonical iframe, not a second top-level app load."""
+    page.wait_for_function("""appId => {
+      const shell = window.__mcelApplicationsShell;
+      return shell?.canonicalPromoted === true && shell.getActive() === appId &&
+        document.body?.dataset.mcelShellReady === "true";
+    }""", arg=scenario.app, timeout=timeout_ms)
+    handle = page.locator("#mcel-shell-frame").element_handle(timeout=timeout_ms)
+    frame = handle.content_frame() if handle is not None else None
+    if frame is None:
+        raise RuntimeError("NATIVE_CHILD_FRAME_MISSING")
+    # The shell may remove the child discriminator from the visible URL during
+    # same-document workspace restoration. Attest its original HTTP response.
+    target = urlsplit(route_url)
+    frame.wait_for_function("""({origin,path}) => location.origin === origin &&
+      (location.pathname === path || location.pathname.startsWith(path + "/")) &&
+      document.readyState !== "loading" && !document.getElementById("mcel-applications-shell")""",
+        arg={"origin": f"{target.scheme}://{target.netloc}", "path": target.path.rstrip("/")}, timeout=timeout_ms)
+    matches = []
+    for response in navigation_responses:
+        try:
+            observed = urlsplit(response.url)
+            if (response.request.frame == frame and
+                (observed.scheme, observed.netloc, observed.path.rstrip("/")) ==
+                (target.scheme, target.netloc, target.path.rstrip("/")) and
+                parse_qs(observed.query).get("mcel-shell-child") == ["1"]):
+                matches.append(response)
+        except Exception:
+            continue
+    if len(matches) != 1 or matches[0].status != 200:
+        raise RuntimeError("NATIVE_CHILD_NAVIGATION_NOT_VERIFIED")
+    if page.locator("#mcel-shell-frame").element_handle(timeout=timeout_ms).content_frame() != frame:
+        raise RuntimeError("NATIVE_CHILD_FRAME_REPLACED")
+    # Hash the actual navigation response, not a second request or reconstructed DOM.
+    source = {"status": "unavailable"}
+    try:
+        body = matches[0].body()
+        if body:
+            source = {"status": "observed", "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
+    except Exception as exc:
+        source["errorClass"] = type(exc).__name__
+    geometry = frame.evaluate("()=>({width:innerWidth,height:innerHeight,timeOrigin:performance.timeOrigin})")
+    return frame, {"httpStatus": matches[0].status, "url": matches[0].url,
+                   "currentUrl": frame.url, "scope": "canonical-shell-child",
+                   "viewport": {key: geometry[key] for key in ("width", "height")},
+                   "documentTimeOrigin": geometry.get("timeOrigin"), "documentSource": source}
+
+
+DIAGNOSTICS_WIDGET_READY = """appId => {
+  const widget = window.MCELDiagnosticsCounterWidget;
+  return typeof widget?.refresh === "function" &&
+    Array.from(document.querySelectorAll("[data-mcel-diagnostics-counter]"))
+      .some(element => element.isConnected && element.getAttribute("data-mcel-diagnostics-counter") === appId);
+}"""
+
+
 def run_browser_scenarios(
     scenarios: list[RuntimeScenario],
     *,
@@ -1169,6 +1294,7 @@ def run_browser_scenarios(
     viewport: dict[str, int] | None = None,
     trial_probe: Callable[[Any, RuntimeScenario], dict[str, Any]] | None = None,
     browser_executable: str | None = None,
+    progress_stream: TextIO | None = None,
 ) -> list[dict[str, Any]]:
     try:
         from playwright.sync_api import sync_playwright
@@ -1178,50 +1304,77 @@ def run_browser_scenarios(
             "`python -m pip install playwright` and `python -m playwright install chromium`."
         ) from exc
 
+    base_url = mcel_functional_auth.secure_target(normalize_base_url(base_url))
     viewport = viewport or dict(DEFAULT_VIEWPORT)
     trials: list[dict[str, Any]] = []
     with sync_playwright() as playwright:
         launch_options: dict[str, Any] = {"headless": not headed}
         if browser_executable:
             launch_options["executable_path"] = browser_executable
-        browser = playwright.chromium.launch(**launch_options)
-        context = browser.new_context(viewport=viewport)
+        with _progress_stage(progress_stream, "BROWSER LAUNCH") as phase:
+            phase("launch-chromium")
+            browser = playwright.chromium.launch(**launch_options)
+        context = None
         try:
-            for scenario in scenarios:
-                started = datetime.now(timezone.utc).isoformat()
-                page = context.new_page()
-                route_url = _absolute_url(base_url, scenario.route)
-                trial: dict[str, Any] = {
-                    "scenarioId": scenario.id,
-                    "app": scenario.app,
-                    "route": scenario.route,
-                    "url": route_url,
-                    "intent": scenario.intent,
-                    "startedAt": started,
-                    "viewport": dict(viewport),
-                    "appSurfacePolicy": scenario.to_dict().get("appSurfacePolicy", {}),
-                }
-                try:
-                    page.goto(route_url, wait_until="domcontentloaded", timeout=timeout_ms)
-                    page.wait_for_function(
-                        "() => window.MCEL && typeof window.MCEL.diagnose === 'function'",
-                        timeout=timeout_ms,
-                    )
-                    page.wait_for_function(
-                        "() => window.MCELDiagnosticsCounterWidget && "
-                        "typeof window.MCELDiagnosticsCounterWidget.refresh === 'function'",
-                        timeout=timeout_ms,
-                    )
-                    if scenario.startup_wait_ms > 0:
-                        page.wait_for_timeout(scenario.startup_wait_ms)
-                    prior_truth_evidence = [
-                        app_truth_runtime_evidence_from_trial(evidence_trial)
-                        for evidence_trial in trials
-                    ]
-                    result = page.evaluate(
-                        """({appId, priorEvidence}) => {
+            with _progress_stage(progress_stream, "BROWSER ADMISSION") as phase:
+                phase("authenticated-context" if mcel_functional_auth.is_secure(base_url) else "fixture-context")
+                context = mcel_functional_auth.new_context(browser, base_url, viewport=viewport)
+            for index, scenario in enumerate(scenarios, 1):
+                label = f"SCENARIO {index}/{len(scenarios)} {scenario.id}"
+                with _progress_stage(progress_stream, label) as phase:
+                    started = datetime.now(timezone.utc).isoformat()
+                    phase("create-page")
+                    page = context.new_page()
+                    route_url = _absolute_url(base_url, scenario.route)
+                    trial: dict[str, Any] = {
+                        "scenarioId": scenario.id,
+                        "app": scenario.app,
+                        "route": scenario.route,
+                        "url": route_url,
+                        "intent": scenario.intent,
+                        "startedAt": started,
+                        "viewport": dict(viewport),
+                        "appSurfacePolicy": scenario.to_dict().get("appSurfacePolicy", {}),
+                    }
+                    try:
+                        phase("navigate")
+                        surface = page
+                        child_responses: list[Any] = []
+                        if mcel_functional_auth.is_secure(base_url):
+                            def observe_navigation(response):
+                                if response.request.is_navigation_request():
+                                    child_responses.append(response)
+                            page.on("response", observe_navigation)
+                        response = page.goto(route_url, wait_until="domcontentloaded", timeout=timeout_ms)
+                        if progress_stream is not None:
+                            _progress(progress_stream, f"{label} NAVIGATION http={response.status if response is not None else 'none'} url={page.url}")
+                        trial["navigation"] = {"httpStatus": response.status if response is not None else None, "url": page.url}
+                        if response is None or not 200 <= response.status < 300:
+                            raise RuntimeError(f"NAVIGATION_HTTP_{response.status if response is not None else 'NO_RESPONSE'}")
+                        expected = urlsplit(route_url)
+                        observed = urlsplit(page.url)
+                        if (observed.scheme, observed.netloc, observed.path.rstrip("/")) != (expected.scheme, expected.netloc, expected.path.rstrip("/")):
+                            raise RuntimeError("NAVIGATION_TARGET_MISMATCH")
+                        if mcel_functional_auth.is_secure(base_url):
+                            phase("wait-native-shell-child")
+                            surface, trial["childNavigation"] = _native_child_document(
+                                page, scenario, route_url, child_responses, timeout_ms)
+                            _progress(progress_stream, f"{label} CHILD NAVIGATION http=200 url={surface.url}")
+                        phase("wait-diagnostics-widget")
+                        surface.wait_for_function(DIAGNOSTICS_WIDGET_READY, arg=scenario.app, timeout=timeout_ms)
+                        if scenario.startup_wait_ms > 0:
+                            phase(f"startup-grace {scenario.startup_wait_ms}ms")
+                            page.wait_for_timeout(scenario.startup_wait_ms)
+                        phase("collect-diagnosis-and-truth")
+                        prior_truth_evidence = [
+                            app_truth_runtime_evidence_from_trial(evidence_trial)
+                            for evidence_trial in trials
+                        ]
+                        result = surface.evaluate(
+                            """({appId, priorEvidence}) => {
                           const widgetApi = window.MCELDiagnosticsCounterWidget || null;
-                          const raw = window.MCEL.diagnose(appId, {silent: true});
+                          const legacy = typeof window.MCEL?.diagnose === "function";
+                          let legacyRaw = null;
                           let payload = null;
                           let status = null;
                           if (widgetApi && typeof widgetApi.refresh === "function") {
@@ -1232,6 +1385,14 @@ def run_browser_scenarios(
                             }
                           }
 
+                          const nativeMounted = [...(window.document?.querySelectorAll("[data-mcel-semantic-operational]") || [])]
+                            .some(el => el.getAttribute("data-mcel-semantic-operational") === appId);
+                          if (legacy && !nativeMounted) legacyRaw = window.MCEL.diagnose(appId, {silent: true});
+                          if (!status?.report || status.report.appId !== appId ||
+                              (payload && payload.appId !== appId) || (legacyRaw && legacyRaw.appId !== appId)) {
+                            throw new Error("NATIVE_APP_DIAGNOSTIC_REPORT_MISSING_OR_MISMATCHED");
+                          }
+                          const raw = nativeMounted ? status.report : (legacyRaw || status.report);
                           const conformance =
                             payload?.appSurfaceConformance ||
                             raw?.appSurfaceConformance ||
@@ -1240,7 +1401,8 @@ def run_browser_scenarios(
                             null;
                           const currentEvidence = {
                             appId,
-                            status: payload?.verdict || raw?.verdict || conformance?.status || "unknown",
+                            status: status.report.mountSelfTestsOnly === true ? "fail" :
+                              (payload?.verdict || raw?.verdict || conformance?.status || "unknown"),
                             timestamp: payload?.timestamp || new Date().toISOString(),
                             widgetPayload: payload || null,
                             diagnosis: raw || {},
@@ -1316,9 +1478,23 @@ def run_browser_scenarios(
                               runtimeBindingCoverageValidation: readiness.runtimeBindingCoverageValidation
                             };
                           }
+                          // Observe the actual native mount owner, without executing intents.
+                          const roots = [...(window.document?.querySelectorAll("[data-mcel-semantic-operational]") || [])]
+                            .filter(el => el.getAttribute("data-mcel-semantic-operational") === appId);
+                          const nativeOwner = roots.length === 1 ?
+                            window.McelSemanticOperationalRuntime?.inspectMount?.(roots[0]) : null;
+                          const nativeMount = nativeOwner ? {
+                            schema: nativeOwner.schema, appId: nativeOwner.appId,
+                            generation: nativeOwner.generation, status: nativeOwner.status,
+                            composition: nativeOwner.composition, rootCount: roots.length,
+                            documentTimeOrigin: window.performance?.timeOrigin || null
+                          } : null;
                           return JSON.parse(JSON.stringify({
+                            nativeMount,
                             semanticBinding,
                             semanticBindingProbe,
+                            diagnosisInterface: legacy ? "legacy-api-and-widget" : "mounted-widget",
+                            mountSelfTestsOnly: status.report.mountSelfTestsOnly === true,
                             diagnosis: raw || {},
                             widgetPayload: payload || null,
                             widgetStatusAvailable: Boolean(status),
@@ -1329,59 +1505,69 @@ def run_browser_scenarios(
                             appTruthError
                           }));
                         }""",
-                        {
-                            "appId": scenario.app,
-                            "priorEvidence": prior_truth_evidence,
-                        },
-                    )
-                    raw_diagnosis = result.get("diagnosis") if isinstance(result, dict) and isinstance(result.get("diagnosis"), dict) else {}
-                    widget_payload = result.get("widgetPayload") if isinstance(result, dict) and isinstance(result.get("widgetPayload"), dict) else {}
-
-                    trial["semanticBinding"] = result.get("semanticBinding") if isinstance(result.get("semanticBinding"), dict) else None
-                    trial["semanticBindingProbe"] = result.get("semanticBindingProbe") if isinstance(result.get("semanticBindingProbe"), dict) else None
-                    trial["semanticBindingSource"] = attest_browser_adapter_source(page, scenario.app)
-                    trial["diagnosis"] = compact_diagnosis(raw_diagnosis)
-                    trial["widgetPayload"] = compact_widget_payload(widget_payload) if widget_payload else {}
-                    trial["widgetStatusAvailable"] = bool(result.get("widgetStatusAvailable")) if isinstance(result, dict) else False
-                    trial["widgetPayloadAvailable"] = bool(result.get("widgetPayloadAvailable")) if isinstance(result, dict) else False
-                    trial["appTruthAvailable"] = bool(result.get("appTruthAvailable")) if isinstance(result, dict) else False
-                    trial["appTruth"] = (
-                        result.get("appTruth")
-                        if isinstance(result, dict) and isinstance(result.get("appTruth"), dict)
-                        else {}
-                    )
-                    trial["appTruthSnapshot"] = (
-                        result.get("appTruthSnapshot")
-                        if isinstance(result, dict) and isinstance(result.get("appTruthSnapshot"), dict)
-                        else {}
-                    )
-                    trial["appTruthError"] = str(result.get("appTruthError") or "") if isinstance(result, dict) else ""
-
-                    classification_source = trial["widgetPayload"] or trial["diagnosis"]
-                    trial["classification"] = classify_diagnosis(
-                        classification_source,
-                        require_zero_warnings=require_zero_warnings,
-                        conformance_required=scenario.conformance_required,
-                        required_layer_ids=scenario.required_layer_ids,
-                    )
-                    if not trial["widgetPayloadAvailable"]:
-                        trial["classification"].setdefault("warnings", []).append(
-                            "diagnostics widget payload was unavailable; classified raw MCEL diagnosis fallback"
+                            {
+                                "appId": scenario.app,
+                                "priorEvidence": prior_truth_evidence,
+                            },
                         )
-                    if not trial["appTruthAvailable"]:
-                        truth_error = trial.get("appTruthError") or "truth-gate result was unavailable"
-                        trial["classification"].setdefault("warnings", []).append(
-                            f"MCEL app truth was not attached: {truth_error}"
+                        raw_diagnosis = result.get("diagnosis") if isinstance(result, dict) and isinstance(result.get("diagnosis"), dict) else {}
+                        widget_payload = result.get("widgetPayload") if isinstance(result, dict) and isinstance(result.get("widgetPayload"), dict) else {}
+
+                        trial["diagnosisInterface"] = result.get("diagnosisInterface", "unknown")
+                        trial["mountSelfTestsOnly"] = result.get("mountSelfTestsOnly") is True
+                        trial["nativeMount"] = result.get("nativeMount") if isinstance(result.get("nativeMount"), dict) else None
+                        trial["semanticBinding"] = result.get("semanticBinding") if isinstance(result.get("semanticBinding"), dict) else None
+                        trial["semanticBindingProbe"] = result.get("semanticBindingProbe") if isinstance(result.get("semanticBindingProbe"), dict) else None
+                        phase("attest-browser-source")
+                        trial["semanticBindingSource"] = attest_browser_adapter_source(surface, scenario.app)
+                        trial["diagnosis"] = compact_diagnosis(raw_diagnosis)
+                        trial["widgetPayload"] = compact_widget_payload(widget_payload) if widget_payload else {}
+                        trial["widgetStatusAvailable"] = bool(result.get("widgetStatusAvailable")) if isinstance(result, dict) else False
+                        trial["widgetPayloadAvailable"] = bool(result.get("widgetPayloadAvailable")) if isinstance(result, dict) else False
+                        trial["appTruthAvailable"] = bool(result.get("appTruthAvailable")) if isinstance(result, dict) else False
+                        trial["appTruth"] = (
+                            result.get("appTruth")
+                            if isinstance(result, dict) and isinstance(result.get("appTruth"), dict)
+                            else {}
                         )
-                    if trial_probe is not None:
-                        probe_result = trial_probe(page, scenario)
-                        if not isinstance(probe_result, dict):
-                            raise TypeError("runtime trial probe must return a dictionary")
-                        trial["supplementalEvidence"] = probe_result
-                    if emit_events:
-                        event = diagnostic_event_from_trial({**trial, "finishedAt": datetime.now(timezone.utc).isoformat()})
-                        event_result = page.evaluate(
-                            """async (event) => {
+                        trial["appTruthSnapshot"] = (
+                            result.get("appTruthSnapshot")
+                            if isinstance(result, dict) and isinstance(result.get("appTruthSnapshot"), dict)
+                            else {}
+                        )
+                        trial["appTruthError"] = str(result.get("appTruthError") or "") if isinstance(result, dict) else ""
+
+                        phase("classify-diagnosis")
+                        classification_source = trial["widgetPayload"] or trial["diagnosis"]
+                        trial["classification"] = classify_diagnosis(
+                            classification_source,
+                            require_zero_warnings=require_zero_warnings,
+                            conformance_required=scenario.conformance_required,
+                            required_layer_ids=scenario.required_layer_ids,
+                        )
+                        if trial["mountSelfTestsOnly"]:
+                            trial["classification"]["status"] = "fail"
+                            trial["classification"]["failures"].append("mount self-tests alone do not prove the full runtime contract")
+                        if not trial["widgetPayloadAvailable"]:
+                            trial["classification"].setdefault("warnings", []).append(
+                                "diagnostics widget payload was unavailable; classified raw app diagnosis fallback"
+                            )
+                        if not trial["appTruthAvailable"]:
+                            truth_error = trial.get("appTruthError") or "truth-gate result was unavailable"
+                            trial["classification"].setdefault("warnings", []).append(
+                                f"MCEL app truth was not attached: {truth_error}"
+                            )
+                        if trial_probe is not None:
+                            phase("supplemental-probe")
+                            probe_result = trial_probe(surface, scenario)
+                            if not isinstance(probe_result, dict):
+                                raise TypeError("runtime trial probe must return a dictionary")
+                            trial["supplementalEvidence"] = probe_result
+                        if emit_events:
+                            phase("emit-event")
+                            event = diagnostic_event_from_trial({**trial, "finishedAt": datetime.now(timezone.utc).isoformat()})
+                            event_result = surface.evaluate(
+                                """async (event) => {
                               const response = await fetch("/api/mcel/diagnostics/events", {
                                 method: "POST",
                                 headers: {"Content-Type": "application/json"},
@@ -1389,27 +1575,36 @@ def run_browser_scenarios(
                               });
                               return {ok: response.ok, status: response.status, text: await response.text()};
                             }""",
-                            event,
-                        )
-                        trial["eventEmission"] = event_result
-                except Exception as exc:
-                    trial["diagnosis"] = {}
-                    trial["classification"] = {
-                        "status": "fail",
-                        "verdict": "runtime-error",
-                        "counts": {"errors": 1, "warnings": 0, "infos": 0},
-                        "primarySurface": {},
-                        "visualIntegrityViolationCount": 0,
-                        "failures": [f"{type(exc).__name__}: {exc}"],
-                        "warnings": [],
-                    }
-                finally:
-                    trial["finishedAt"] = datetime.now(timezone.utc).isoformat()
-                    page.close()
-                    trials.append(trial)
+                                event,
+                            )
+                            trial["eventEmission"] = event_result
+                    except Exception as exc:
+                        _progress(progress_stream, f"{label} ERROR {type(exc).__name__}: {exc}")
+                        trial["diagnosis"] = {}
+                        trial["classification"] = {
+                            "status": "fail",
+                            "verdict": "runtime-error",
+                            "counts": {"errors": 1, "warnings": 0, "infos": 0},
+                            "primarySurface": {},
+                            "visualIntegrityViolationCount": 0,
+                            "failures": [f"{type(exc).__name__}: {exc}"],
+                            "warnings": [],
+                        }
+                    finally:
+                        trial["finishedAt"] = datetime.now(timezone.utc).isoformat()
+                        phase("close-page")
+                        page.close()
+                        trials.append(trial)
+                        _progress(progress_stream, f"{label} RESULT status={trial.get('classification', {}).get('status', 'interrupted')}")
         finally:
-            context.close()
-            browser.close()
+            with _progress_stage(progress_stream, "BROWSER CLEANUP") as phase:
+                try:
+                    if context is not None:
+                        phase("close-context-and-revoke-session")
+                        context.close()
+                finally:
+                    phase("close-browser")
+                    browser.close()
     return trials
 
 
@@ -1474,8 +1669,8 @@ def build_report(
         "baseUrl": normalize_base_url(base_url).rstrip("/"),
         "viewport": viewport or dict(DEFAULT_VIEWPORT),
         "source": {
-            "scenarioSource": "mcel-app-surface-registry-conformance-required-apps-with-route-overrides",
-            "diagnosisSource": "window.MCELDiagnosticsCounterWidget.refresh with appSurfaceConformance and window.MCEL.diagnose fallback",
+            "scenarioSource": "mcel-app-surface-registry-conformance-required-active-canonical-routes-with-route-overrides",
+            "diagnosisSource": "active canonical native child; mounted MCELDiagnosticsCounterWidget.refresh and optional window.MCEL.diagnose",
             "truthSource": "window.McelAppTruthGate evaluateAppTruth/buildTruthSnapshot",
             "eventSource": "mcel-diagnostic-event-v1",
         },
@@ -1621,7 +1816,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             "",
             "- Start the viewport before running this FLOG.",
             "- The default viewport is the MCEL desktop baseline (`1920x1200`); use `--viewport WIDTHxHEIGHT` for explicit responsive probes.",
-            "- The script uses the diagnostics widget payload (`MCELDiagnosticsCounterWidget.refresh`) and keeps the raw `window.MCEL.diagnose(appId)` report as fallback evidence.",
+            "- The authenticated canonical route is the parent shell; the script observes its active native iframe and uses the app-owned diagnostics widget report, retaining `window.MCEL.diagnose(appId)` where available. Mount-only diagnostics do not prove the full runtime contract.",
             "- FLOG v2 uses `McelAppSurfaceRegistry` as the default scenario source and verifies conformance-required apps only unless `--app` is supplied.",
             "- Each browser scenario asks `McelAppTruthGate` to attach app truth and a gate-built repository snapshot. Truth findings do not rewrite the FLOG surface verdict.",
             "- Use `--emit-events` to post the compact FLOG result, including attached app truth when available, to `/api/mcel/diagnostics/events`.",
@@ -1642,7 +1837,7 @@ def write_report_files(report: dict[str, Any], output_dir: Path) -> dict[str, st
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the MCEL runtime FLOG contract smoke.")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8765", help="Viewport base URL.")
+    parser.add_argument("--base-url", default=mcel_functional_auth.ORIGIN, help="Viewport base URL (default: authenticated development HTTPS gateway).")
     parser.add_argument("--app", action="append", help="Run only this app. May be supplied multiple times.")
     parser.add_argument("--scenario", action="append", help="Run only this scenario id. May be supplied multiple times.")
     parser.add_argument("--startup-wait-ms", type=int, default=DEFAULT_STARTUP_WAIT_MS, help="Wait after load before diagnosis.")
@@ -1675,12 +1870,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo = repo_root_from_script()
     viewport = parse_viewport(args.viewport)
-    scenarios = build_scenarios(
-        repo,
-        apps=args.app,
-        scenario_ids=args.scenario,
-        startup_wait_ms=max(0, int(args.startup_wait_ms)),
-    )
+    try:
+        scenarios = build_scenarios(
+            repo,
+            apps=args.app,
+            scenario_ids=args.scenario,
+            startup_wait_ms=max(0, int(args.startup_wait_ms)),
+        )
+        args.base_url = mcel_functional_auth.secure_target(normalize_base_url(args.base_url)).rstrip("/")
+    except ValueError as exc:
+        print(f"mcel runtime flog error: {exc}", file=sys.stderr)
+        return 2
 
     if args.list_scenarios:
         for scenario in scenarios:
@@ -1702,24 +1902,34 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"mcel runtime flog error: {exc}", file=sys.stderr)
         return 2
-    trials = run_browser_scenarios(
-        scenarios,
-        base_url=args.base_url,
-        headed=bool(args.headed),
-        timeout_ms=max(1000, int(args.timeout_ms)),
-        emit_events=bool(args.emit_events),
-        require_zero_warnings=not bool(args.allow_warnings),
-        viewport=viewport,
-    )
-    report = build_report(
-        repo=repo,
-        base_url=args.base_url,
-        scenarios=scenarios,
-        trials=trials,
-        viewport=viewport,
-        evidence_scope=evidence_scope,
-    )
-    paths = write_report_files(report, output_dir)
+    # Normal human-readable runs report progress on stdout. Keep --json pure.
+    progress_stream = sys.stderr if args.json else sys.stdout
+    _progress(progress_stream, f"PLAN scenarios={len(scenarios)} base_url={args.base_url} viewport={viewport_label(viewport)} timeout_ms={max(1000, int(args.timeout_ms))}")
+    try:
+        trials = run_browser_scenarios(
+            scenarios,
+            base_url=args.base_url,
+            headed=bool(args.headed),
+            timeout_ms=max(1000, int(args.timeout_ms)),
+            emit_events=bool(args.emit_events),
+            require_zero_warnings=not bool(args.allow_warnings),
+            viewport=viewport,
+            progress_stream=progress_stream,
+        )
+    except Exception as exc:
+        _progress(progress_stream, f"RUN ABORTED {type(exc).__name__}: {exc}; no new report written")
+        return 2
+    with _progress_stage(progress_stream, "REPORT BUILD / SOURCE PROVENANCE"):
+        report = build_report(
+            repo=repo,
+            base_url=args.base_url,
+            scenarios=scenarios,
+            trials=trials,
+            viewport=viewport,
+            evidence_scope=evidence_scope,
+        )
+    with _progress_stage(progress_stream, "REPORT WRITE"):
+        paths = write_report_files(report, output_dir)
     report["artifacts"] = paths
 
     if args.json:

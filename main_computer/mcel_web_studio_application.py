@@ -27,7 +27,7 @@ def compile_web_studio(repo: Path = ROOT):
         raise CandidateHostError(f"Web Studio paired source invalid: {report.diagnostics}")
     ir = report.normalized_ir
     if (ir["application"]["appId"] != "web-studio" or ir["layouts"] or len(ir["surfaces"]) != 1
-            or {i["id"] for i in ir["intents"]} != {"intent:" + n for n in ("list-sites", "choose-site", "open-site", "open-file", "open-design", "stage-design", "discard-draft", "create-site", "save-file", "archive-site", "open-preview", "resize-preview", "close-preview", "set-preview-refresh", "inspect-runtime", "open-directus", "configure-backend", "configure-runtimes", "select-blog", "prepare-sqlite", "bind-directus", "prepare-blog", "start-directus", "inspect-publishing", "manage-local", "reconcile-publishing", "plan-publishing", "publish-site", "configure-target", "discover-controller", "open-revisions", "propose-ai", "propose-ai-batch", "cancel-ai", "stage-ai")}):
+            or {i["id"] for i in ir["intents"]} != {"intent:" + n for n in ("list-sites", "choose-site", "open-site", "open-file", "open-design", "stage-design", "discard-draft", "create-site", "save-file", "archive-site", "open-preview", "resize-preview", "close-preview", "set-preview-refresh", "inspect-runtime", "register-glr-package", "open-directus", "configure-backend", "configure-runtimes", "select-blog", "prepare-sqlite", "bind-directus", "prepare-blog", "start-directus", "inspect-publishing", "manage-local", "reconcile-publishing", "plan-publishing", "publish-site", "configure-target", "discover-controller", "open-revisions", "propose-ai", "propose-ai-batch", "cancel-ai", "stage-ai")}):
         raise CandidateHostError("Unexpected WS08A application contract")
     return ir
 

@@ -17,7 +17,7 @@ RUNTIMES = {'none', 'fastapi', 'node-express', 'worker'}
 PACKAGED_RUNTIME = 'great-library'
 PACKAGED_PENDING = 'Great Library packaged runtime provisioning is not admitted yet'
 PRODUCTS = {'api', 'forms', 'database', 'blog', 'auth', 'email', 'jobs', 'webhooks', 'ai', 'secrets', 'logs'}
-OPS = {'configure-backend': {'config'}, 'select-blog': set(), 'prepare-sqlite': set(),
+OPS = {'register-glr-package': {'package_path'}, 'configure-backend': {'config'}, 'select-blog': set(), 'prepare-sqlite': set(),
        'bind-directus': {'mode', 'port'}, 'prepare-blog': set(), 'start-directus': set()}
 
 
@@ -235,11 +235,13 @@ def inspect_runtime(root, site):
             composition['publication_blocked']=not bool(evidence)
         except (OSError,ValueError):
             composition['execution']='source_required'
+    from main_computer import web_studio_glr_binding
+    package_binding = web_studio_glr_binding.inspect(root)
     packaged = {}
     if any(row['runtime'] == PACKAGED_RUNTIME for row in composition['runtimes']):
         from main_computer import web_studio_glr_contract
-        packaged[PACKAGED_RUNTIME] = web_studio_glr_contract.inspect()
-        if composition['runtimes']==[{'runtime':PACKAGED_RUNTIME}] and packaged[PACKAGED_RUNTIME]['status']!='unavailable':
+        packaged[PACKAGED_RUNTIME] = web_studio_glr_contract.inspect(root)
+        if composition['runtimes']==[{'runtime':PACKAGED_RUNTIME}] and packaged[PACKAGED_RUNTIME]['status']!='unavailable' and package_binding['status']=='registered':
             composition['execution']='packaged_local_remote_admitted'
             composition['publication_blocked']=False
         from main_computer import web_studio_glr_provision as provision
@@ -249,7 +251,7 @@ def inspect_runtime(root, site):
     local_binding=record(record(packaged.get(PACKAGED_RUNTIME)).get('local_binding'))
     return {'site_id':site,'revision':revision,'config':config,
             **({'local_lifecycle':{'state':'configured','adoption_only':False}} if local_binding.get('deployment_id') else {}),
-            'packaged_runtime_contracts':packaged,
+            'packaged_runtime_contracts':packaged,'great_library_package_binding':package_binding,
             'configuration_only':True,'runtime_composition':composition,'runtime_plan':contract['blog_runtime_plan'],
             'studio_url':studio_address(project,contract['blog_runtime_plan'],connection),
             'dedicated_start_scope':dedicated_connection(site,connection),
@@ -303,6 +305,11 @@ def mutation(root, site, body):
     websites._require_website_revision(project, body['revision'])
     from main_computer import web_studio_glr_local as glr
     require(not glr.external(project),'Adopted Great Library runtime configuration is owned by its source repository')
+    if operation == 'register-glr-package':
+        from main_computer.web_studio_glr_binding import register
+        binding = register(root, body['package_path'], write=True)
+        return {'project':websites.read_website_project_files(root,site),'runtime':inspect_runtime(root,site),
+                'receipt':{'operation':operation,'site_id':site,'verified':False,'source':'backend','action':'external_package_registered','binding':binding}}
     from main_computer import web_studio_glr_provision as packaged
     require(not packaged.bound(root,site) or operation=='configure-backend','Packaged runtime dependency topology is pinned; additional CMS not admitted')
     contract = blog.blog_install_assumptions(root, site)

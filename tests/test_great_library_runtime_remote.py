@@ -67,8 +67,8 @@ def test_refusal_before_update(repo,monkeypatch,change):
     elif change=='topology':choose(root,rows=[])
     elif change=='source':
         old=local.package
-        def drift():
-            ev,fs=old();fs=dict(fs,**{'library/app.py':fs['library/app.py']+b'\n'});return ev|{'source_digest':local._digest(fs)},fs
+        def drift(*args,**kwargs):
+            ev,fs=old(*args,**kwargs);fs=dict(fs,**{'library/app.py':fs['library/app.py']+b'\n'});return ev|{'source_digest':local._digest(fs)},fs
         monkeypatch.setattr(local,'package',drift)
     elif change=='identity':
         monkeypatch.setattr(remote,'https_read',lambda *a,**kw:json.dumps({'runtime_id':'great-library','deployment_id':str(uuid.uuid4()),'network_scope':glr.scope(pub._remote_receipts(root,SITE)[0]['remote_owner'])}).encode())
@@ -283,7 +283,7 @@ def test_live_coolify():
 
 def test_remote_gateway_requires_scope_schema_and_incumbent_identity(monkeypatch):
     import http.client
-    owner='a'*32;deployment=str(uuid.uuid4());row=local.package()[0]
+    owner='a'*32;deployment=str(uuid.uuid4());row=local.package(ROOT)[0]
     responses={'/readyz':{'ok':True,'dependencies':{'database':{'ok':True,'schema_version':row['schema_version']},'assets':{'ok':True}}},'/api/v1/runtime':{'runtime_id':'great-library','runtime_version':row['runtime_version'],'api_version':'v1'},'/api/v1/auth/scope':{'runtime_id':'great-library','deployment_id':deployment,'network_scope':glr.scope(owner)}}
     class Connection:
         def __init__(self,host,port,timeout):assert (host,port)==(glr.API,8080)

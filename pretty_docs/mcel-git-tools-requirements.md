@@ -1,5 +1,7 @@
 # MCEL Git Tools Requirements
 
+**Historical specification — retired application.** Active acceptance obligations are owned by `revision-control`; see its package requirements and successor acceptance ledger. Historical MCEL records below retain their original IDs, fields and statuses, but are not active registry enrollment. Shared grammar records remain active.
+
 ## Status
 
 This is the documentation-first requirements contract for the Git Tools app.
@@ -17,7 +19,7 @@ planned: future backend mutation contracts may turn preflight receipts into expl
 
 The requirements registry parses this document. MCEL Lab and the repository truth audit compare it with app blueprints, adapter coverage, surface policy, runtime evidence, and acceptance evidence. This document is specification evidence, not implementation proof.
 
-```mcel-app
+```historical-mcel-app
 id: git-tools
 title: Git Tools
 status: specified
@@ -95,7 +97,7 @@ evidence-first work surfaces, supporting preflight context, risk feedback, and
 explicit transients for confirmation and recovery. Visual arrangement is inferred
 from those semantics so raw Git plumbing does not become the default user path.
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: git-tools.form.subject.repository-project
 app: git-tools
 status: specified
@@ -111,7 +113,7 @@ constraints:
   - Raw Git details may support evidence but must not become hidden default authority.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: git-tools.form.action.governed-repository-change
 app: git-tools
 status: specified
@@ -127,7 +129,7 @@ constraints:
   - Failed actions must produce recovery evidence without pretending repository or remote state changed.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: git-tools.form.work-surface.repository-workflow
 app: git-tools
 status: specified
@@ -143,7 +145,7 @@ constraints:
   - Evidence views must not silently execute Git commands.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: git-tools.form.context.evidence-and-preflight
 app: git-tools
 status: specified
@@ -159,7 +161,7 @@ constraints:
   - Receipts must name the affected repository, branch, remote, or target when available.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: git-tools.form.feedback.risk-and-operation-state
 app: git-tools
 status: specified
@@ -175,7 +177,7 @@ constraints:
   - High-risk or failed operations may demand attention but must remain tied to recovery evidence.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: git-tools.form.transient.confirmation-and-recovery
 app: git-tools
 status: specified
@@ -200,7 +202,7 @@ These use cases define Git Tools as a governed repository workflow app. The exis
 
 A user has committed local work and wants to push the current branch to the configured local Gitea remote without using raw Git commands.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: git-tools.use-case.push-current-branch-local-gitea
 app: git-tools
 status: partially-implemented
@@ -235,7 +237,7 @@ layout_implications:
 
 A user sees generated or unwanted files in the working tree and wants to add the right ignore rule without confusing ignored, untracked, and already-tracked files.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: git-tools.use-case.add-ignore-rule
 app: git-tools
 status: planned
@@ -269,7 +271,7 @@ layout_implications:
 
 A user wants to switch to another branch while preserving or resolving local work instead of silently overwriting files.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: git-tools.use-case.switch-branch-safely
 app: git-tools
 status: planned
@@ -301,7 +303,7 @@ layout_implications:
 
 A user wants to create a local commit from a deliberate subset of changed files while leaving unrelated work untouched.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: git-tools.use-case.select-files-stage-commit
 app: git-tools
 status: planned
@@ -349,7 +351,7 @@ Raw Git commands remain advanced or prohibited unless an explicit execution adap
 Remote sync is a user-governed action, never an implicit side effect of save, inspect, refresh, or checkpoint workflows.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.repository.evidence-first
 app: git-tools
 status: specified
@@ -373,7 +375,7 @@ acceptance:
   - Receipts are retained for governed actions.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.push.governed
 app: git-tools
 status: partially-implemented
@@ -397,7 +399,7 @@ acceptance:
   - Push execution emits a receipt with repository, branch, remote, result, and recovery hints.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.project-card.primary-publishing
 app: git-tools
 status: planned
@@ -420,7 +422,7 @@ acceptance:
   - Advanced server repair remains available without becoming the primary project path.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.remote-sync.explicit
 app: git-tools
 status: specified
@@ -442,7 +444,7 @@ acceptance:
   - Remote sync receipts identify the target remote and URL family.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.manual-command.prohibited
 app: git-tools
 status: specified
@@ -464,7 +466,7 @@ acceptance:
   - Recovery guidance points to governed actions before suggesting terminal use.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.file-triage.explicit-selection
 app: git-tools
 status: planned
@@ -487,7 +489,7 @@ acceptance:
   - Selected-file branch work is separate from full-project publish.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.secrets-filter.required-gates
 app: git-tools
 status: planned
@@ -506,7 +508,7 @@ acceptance:
   - Gate bypass requires an explicit advanced-policy decision and receipt.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.adapter.truth-gated-readiness
 app: git-tools
 status: specified
@@ -531,7 +533,7 @@ acceptance:
   - Intent and recovery coverage audits remain machine-readable.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.recovery.receipts
 app: git-tools
 status: partially-implemented
@@ -557,7 +559,7 @@ acceptance:
 
 The Git Tools app should normally be inspected through these regions.
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.identity
 app: git-tools
 status: specified
@@ -579,7 +581,7 @@ must_not_contain:
   - raw command input
 ```
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.navigation
 app: git-tools
 status: specified
@@ -600,7 +602,7 @@ must_not_contain:
   - unconfirmed remote mutation
 ```
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.primary
 app: git-tools
 status: specified
@@ -621,7 +623,7 @@ must_not_contain:
   - unrelated global Git administration as the dominant surface
 ```
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.inspector
 app: git-tools
 status: specified
@@ -642,7 +644,7 @@ must_not_contain:
   - mutation controls without adjacent evidence
 ```
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.evidence
 app: git-tools
 status: specified
@@ -663,7 +665,7 @@ must_not_contain:
   - source-of-truth controls that bypass the primary project workflow
 ```
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.actions
 app: git-tools
 status: specified
@@ -685,7 +687,7 @@ must_not_contain:
   - arbitrary Git command input as a normal action
 ```
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.status
 app: git-tools
 status: specified
@@ -706,7 +708,7 @@ must_not_contain:
   - hidden action results
 ```
 
-```mcel-region
+```historical-mcel-region
 id: git-tools.region.advanced
 app: git-tools
 status: specified
@@ -731,7 +733,7 @@ must_not_contain:
 
 The app should expose these intents to the MCEL domain adapter registry.
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.refresh-status
 app: git-tools
 intent: refreshStatus
@@ -748,7 +750,7 @@ produces:
 receipt: git-tools-refresh-status-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.inspect-working-tree
 app: git-tools
 intent: inspectWorkingTree
@@ -765,7 +767,7 @@ produces:
 receipt: git-tools-inspect-working-tree-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.inspect-remotes
 app: git-tools
 intent: inspectRemotes
@@ -783,7 +785,7 @@ produces:
 receipt: git-tools-inspect-remotes-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.inspect-patch-inventory
 app: git-tools
 intent: inspectPatchInventory
@@ -800,7 +802,7 @@ produces:
 receipt: git-tools-inspect-patch-inventory-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.prepare-push
 app: git-tools
 intent: preparePush
@@ -820,7 +822,7 @@ produces:
 receipt: git-tools-prepare-push-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.push-current-branch
 app: git-tools
 intent: pushCurrentBranch
@@ -841,7 +843,7 @@ produces:
 receipt: git-tools-push-current-branch-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.run-manual-command
 app: git-tools
 intent: runManualCommand
@@ -856,7 +858,7 @@ produces:
 receipt: git-tools-run-manual-command-block-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.commit-selected-files
 app: git-tools
 intent: commitSelectedFiles
@@ -881,7 +883,7 @@ constraints:
 receipt: git-tools-commit-selected-files-preflight-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.prepare-local-gitea-target
 app: git-tools
 intent: prepareLocalGiteaTarget
@@ -906,7 +908,7 @@ constraints:
 receipt: git-tools-prepare-local-gitea-target-preflight-receipt
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: git-tools.intent.preview-ignore-rule
 app: git-tools
 intent: previewIgnoreRule
@@ -932,7 +934,7 @@ receipt: git-tools-preview-ignore-rule-receipt
 
 ## Acceptance criteria
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: git-tools.acceptance.semantic-readiness
 app: git-tools
 status: specified
@@ -947,7 +949,7 @@ requires:
   - MCEL truth gate reports fullApplicationSemanticReady only after intent and recovery coverage are complete.
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: git-tools.acceptance.governed-push
 app: git-tools
 status: specified
@@ -961,7 +963,7 @@ requires:
   - Local Gitea and origin remain separate user decisions.
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: git-tools.acceptance.project-publishing
 app: git-tools
 status: specified
@@ -973,7 +975,7 @@ requires:
   - remote repair is not confused with push execution.
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: git-tools.acceptance.file-triage
 app: git-tools
 status: specified
@@ -985,7 +987,7 @@ requires:
   - generated and patch-artifact files are not silently committed.
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: git-tools.acceptance.recovery
 app: git-tools
 status: specified
@@ -1001,7 +1003,7 @@ requires:
 
 These are documentation-authored finding seeds. MCEL Lab and the repository truth audit compare them with the current app, adapter, and evidence state. Historical seeds remain for traceability and are marked `deprecated` when their gap has closed.
 
-```mcel-finding
+```historical-mcel-finding
 id: git-tools.finding.declared-only-read-intents
 app: git-tools
 status: deprecated
@@ -1018,7 +1020,7 @@ required_checks:
   - tests/test_mcel_domain_adapter_registry.py
 ```
 
-```mcel-finding
+```historical-mcel-finding
 id: git-tools.finding.prepare-push-gap
 app: git-tools
 status: deprecated
@@ -1035,7 +1037,7 @@ required_checks:
   - tests/test_mcel_git_tools_semantic_panel.py
 ```
 
-```mcel-finding
+```historical-mcel-finding
 id: git-tools.finding.project-card-publishing-contract
 app: git-tools
 status: open
@@ -1054,7 +1056,7 @@ required_checks:
   - tests/test_mcel_git_tools_semantic_panel.py
 ```
 
-```mcel-finding
+```historical-mcel-finding
 id: git-tools.finding.file-triage-semantic-model
 app: git-tools
 status: open
@@ -1076,7 +1078,7 @@ required_checks:
 
 ## Non-goals
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.non-goal.git-terminal
 app: git-tools
 status: specified
@@ -1092,7 +1094,7 @@ acceptance:
   - Dangerous operations are represented as governed intents, not shell strings.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: git-tools.non-goal.remote-by-default
 app: git-tools
 status: specified
@@ -1113,7 +1115,7 @@ acceptance:
 
 ## Runtime diagnosis contract
 
-```mcel-runtime-check
+```historical-mcel-runtime-check
 id: git-tools.runtime-check.default-primary-workflow
 app: git-tools
 status: specified
@@ -1137,7 +1139,7 @@ source_binding: git-tools.binding.project-workflow
 test_binding: git-tools.test.semantic-adapter
 ```
 
-```mcel-runtime-check
+```historical-mcel-runtime-check
 id: git-tools.runtime-check.default-required-regions
 app: git-tools
 status: specified
@@ -1163,7 +1165,7 @@ source_binding: git-tools.binding.project-workflow
 test_binding: git-tools.test.semantic-adapter
 ```
 
-```mcel-runtime-check
+```historical-mcel-runtime-check
 id: git-tools.runtime-check.default-overlay-policy
 app: git-tools
 status: specified

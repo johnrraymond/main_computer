@@ -362,3 +362,15 @@ The truth gate does not perform inference and does not promote claims. Claim
 construction, conflict preservation, observation lenses, and validator-result
 requirements are specified in
 `pretty_docs/mcel-observation-and-inference.md`.
+
+## Native application host integration
+
+Promoted native documents receive the existing requirements, domain-adapter,
+epistemic and surface registries and truth evaluator through the shared host
+asset assembly in `mcel_applications_registry.py`. FLOG evaluates truth in the
+actual application document (including native shell children), using the
+full diagnostic evidence collected on demand. The browser snapshot does not
+load historical acceptance receipts or register retired adapters as substitutes
+for native operational binding evidence. A passing runtime surface therefore
+remains distinct from complete semantic-runtime proof. The repository audit
+continues to reconcile acceptance evidence under its existing provenance rules.

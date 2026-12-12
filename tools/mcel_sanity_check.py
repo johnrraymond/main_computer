@@ -50,8 +50,7 @@ EXPECTED_PARSED_DOCS = {
     "pretty_docs/mcel-calculator-requirements.md",
     "pretty_docs/mcel-code-editor-requirements.md",
     "pretty_docs/mcel-file-explorer-requirements.md",
-    "pretty_docs/mcel-git-tools-requirements.md",
-    "pretty_docs/mcel-website-builder-requirements.md",
+    # Retired specifications are historical, not required parsed app contracts.
     "pretty_docs/mcel-requirements-language.md",
 }
 

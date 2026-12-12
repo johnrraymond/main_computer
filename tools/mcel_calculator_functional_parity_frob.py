@@ -78,6 +78,7 @@ def browser_comparison(repo: Path) -> dict:
     """Independent behavioral witnesses against fixed expected values, never live effects."""
     from playwright.sync_api import sync_playwright
     evidence: list[dict] = []
+    observed_receipts: list[dict] = []
     page_errors: dict[str, list[str]] = {'canonical': []}
     with sync_playwright() as p:
         browser, backend = launch_semantic_browser(p)
@@ -121,14 +122,21 @@ def browser_comparison(repo: Path) -> dict:
             # Genuine keypad path, including clear and submit; not merely core API.
 
             pad = right.locator('[data-mcel-expression-pad]')
+            arithmetic_field=right.locator('form[data-intent="intent:evaluate"] input[name="expression"]')
+            assert arithmetic_field.input_value() and prior
+            receipt_count=right.locator('li[data-intent="intent:evaluate"]').count()
             pad.locator('button[data-pad-action="clear"]').click()
+            assert arithmetic_field.input_value()==''
+            assert right.evaluate('window.__mcelExpanded.app.readState("state:arithmetic-result")')==''
             for key in ('2','+','3'):
 
                 pad.locator('button[data-pad-action="'+key+'"]').click()
             incumbent_input = '2+3'
             candidate_input = right.locator('form[data-intent="intent:evaluate"] input[name="expression"]').input_value()
             evidence.append(_comparison('keypad-entry','expression-keypad',incumbent_input,
-                                        candidate_input,incumbent_input==candidate_input))
+                                        candidate_input,incumbent_input==candidate_input
+                                        and right.locator('li[data-intent="intent:evaluate"]').count()==receipt_count
+                                        and right.evaluate('window.__mcelExpanded.app.readState("state:arithmetic-result")')==''))
 
             pad.locator('button[data-pad-action="submit"]').click()
             right.locator('[data-state="state:arithmetic-result"]').get_by_text('5').wait_for(timeout=5000)
@@ -178,7 +186,7 @@ def browser_comparison(repo: Path) -> dict:
             candidate_defaults = {k:graph_form.locator('input[name="'+v+'"]').input_value()
                                   for k,v in (('x-min','xMin'),('x-max','xMax'),('y-min','yMin'),('y-max','yMax'))}
             evidence.append(_comparison('graph-reset-defaults','graph-reset',left_defaults,candidate_defaults,
-                                        left_defaults==candidate_defaults))
+                                        left_defaults==candidate_defaults and graph_form.locator('input[name="expression"]').input_value()=='2+2'))
             # The incumbent reset also re-renders, while resetting input
             # fields alone leaves the previous plotted sample coordinates.
             displayed_sample_limits={'minX':round(min(x['x'] for x in samples),5),
@@ -210,14 +218,23 @@ def browser_comparison(repo: Path) -> dict:
             # *one* embedded Help/Chat Console. Real, reviewed handoff actions
             # below preserve the old completion behavior without reviving
             # competing model prompts. HTTP responses remain test mocks.
+            def compute_snapshot():
+                return right.evaluate("""() => Object.fromEntries([
+                    'arithmetic-expression','arithmetic-result','graph-expression',
+                    'graph-x-min','graph-x-max','graph-y-min','graph-y-max','graph-points',
+                    'symbolic-expression','symbolic-result'
+                ].map(k=>[k,window.__mcelExpanded.app.readState('state:'+k)]))""")
+
             def ask_help(prompt: str):
                 _select_mode(right,'help')
+                computation_before=compute_snapshot()
                 notebook=right.locator('[data-chat-console-embedded-notebook]')
                 editor=notebook.locator('textarea').last
                 editor.fill(prompt)
                 before=notebook.locator('.chat-console-cell-output').count()
                 notebook.get_by_role('button',name='Run',exact=True).last.click()
                 right.wait_for_function('''count=>document.querySelectorAll('[data-chat-console-embedded-notebook] .chat-console-cell-output').length>count''',arg=before,timeout=6000)
+                assert compute_snapshot()==computation_before, "Model output mutated computation before explicit handoff"
                 return notebook
 
             help_notebook=ask_help('arithmetic: two and two')
@@ -394,11 +411,14 @@ def browser_comparison(repo: Path) -> dict:
                 {'nativeController':'required','threadMetadata':'calculator-session',
                  'liveContext':True,'multipleCells':True},chat,chat_ok,
                 note='Tests shared Chat Console controller reuse and session metadata; not live chat-provider parity.'))
+            # Observe the real settled dispatch receipts. Embedded Help is a
+            # delegated controller binding, not a direct capability invocation.
+            observed_receipts = right.evaluate("() => window.__mcelExpanded.app.receipts().map(({intentId,disposition,sequence})=>({intentId,disposition,sequence}))")
         except Exception as exc:
             raise BrowserProbeError(f'{type(exc).__name__}: {exc}', evidence, page_errors) from exc
         finally:
             browser.close()
-    return {'engine':'chromium', 'backend':backend, 'cases':evidence, 'pageErrors':page_errors,
+    return {'engine':'chromium', 'backend':backend, 'cases':evidence, 'pageErrors':page_errors, 'nativeReceipts':observed_receipts,
             'status': 'PASS' if evidence and all(x['status']=='PASS' for x in evidence)
                       and not any(page_errors.values()) else 'INCOMPLETE'}
 
@@ -414,6 +434,40 @@ EXPECTED_CASES=frozenset({
     'contextual-chat:controller-thread-context',
 })
 
+# Test coverage of existing expected-value cases, not an application registry.
+NATIVE_EFFECT_CASES = {
+    'intent:evaluate': ('arithmetic:2.5 + 3.25', 'arithmetic:incompatible-units', 'keypad-entry', 'keypad-equals'),
+    'intent:draw-graph': ('graph:x^2', 'graph-reset-defaults', 'graph-reset-redraw'),
+    'intent:evaluate-symbolic': ('symbolic:evaluate',),
+    'intent:edit-graph-expression': ('graph-editor:sin()', 'graph-editor:x', 'graph-editor:backspace', 'graph-editor:clear'),
+    'intent:clear-symbolic': ('symbolic-clear-output',),
+    'intent:switch-mode': ('mode-preserves-arithmetic-input',),
+    'intent:calculator-chat': ('chat-applies-arithmetic', 'chat-applies-graph', 'chat-reviews-symbolic', 'chat-result-qa-with-full-context', 'help-prose-never-creates-handoff', 'help-single-model-terminus', 'contextual-chat:controller-thread-context'),
+}
+
+
+def native_intent_effects(ir: dict, browser: dict) -> dict:
+    """Join observed effects and receipts against the compiled intent inventory."""
+    ids = [item['id'] for item in ir['intents']]
+    cases = browser.get('cases', [])
+    completed = {item.get('intentId') for item in browser.get('nativeReceipts', [])
+                 if item.get('disposition') == 'completed' and type(item.get('sequence')) is int
+                 and item['sequence'] > 0}
+    effects = {}
+    for intent_id, required in NATIVE_EFFECT_CASES.items():
+        delegated = intent_id == 'intent:calculator-chat'
+        passed = all(sum(case.get('id') == case_id and case.get('status') == 'PASS'
+                         for case in cases) == 1 for case_id in required)
+        effects[intent_id] = {
+            'bindingKind': 'embedded-chat-controller' if delegated else 'native-dispatch',
+            'cases': list(required), 'completedReceiptObserved': intent_id in completed,
+            'passed': passed and (delegated or intent_id in completed),
+        }
+    return {'intentIds': sorted(ids), 'effects': effects,
+            'passed': len(ids) == len(set(ids)) and set(ids) == set(effects)
+                      and all(effect['passed'] for effect in effects.values())}
+
+
 def assess(repo: Path=ROOT, *, browser: bool=True) -> dict:
     report={'schema':'mcel.calculator-canonical-functional.v1','status':'INCOMPLETE',
             'canonicalRoute':'/applications/calculator','promotionAuthorized':False,
@@ -425,11 +479,13 @@ def assess(repo: Path=ROOT, *, browser: bool=True) -> dict:
         if browser:
             try:report['browser']=browser_comparison(repo)
             except BrowserProbeError as exc:report['browser']={'status':'INCOMPLETE','reason':str(exc),'cases':exc.cases,'pageErrors':exc.page_errors}
+        report['nativeIntentEffects'] = native_intent_effects(ir, report['browser'])
         cases=report['browser']['cases']; ids=[x['id'] for x in cases]
         report['summary']={'browserCases':len(cases),'browserMismatches':sum(x['status']!='PASS' for x in cases),
             'missingCases':sorted(EXPECTED_CASES-set(ids)),'unexpectedCases':sorted(set(ids)-EXPECTED_CASES)}
         if (report['browser']['status']=='PASS' and len(ids)==len(EXPECTED_CASES) and set(ids)==EXPECTED_CASES
-            and not report['summary']['browserMismatches']): report['status']='PASS_ISOLATED'
+            and not report['summary']['browserMismatches']
+            and report['nativeIntentEffects']['passed']): report['status']='PASS_ISOLATED'
     except Exception as exc:report['error']=f'{type(exc).__name__}: {exc}'
     return report
 

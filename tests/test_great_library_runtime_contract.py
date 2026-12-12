@@ -12,12 +12,14 @@ from main_computer import web_studio_runtime as runtime
 from main_computer import web_studio_runtime_release as release
 from test_mcel_web_studio_ws05 import repo, SITE, ROOT, files, inspect, ok, mutate
 from test_mcel_web_studio_ws09d9 import declaration
+from glr_external_fixture import bind_test_package
+from main_computer import web_studio_glr_binding as binding
 
 GLR = {'runtime':'great-library'}
 
 
 def test_package_contract():
-    v = glr.contract()
+    v = glr.contract(bind_test_package(ROOT))
     assert v['status']=='described_not_provisioned' and v['production_commerce_enabled'] is False
     assert v['database_image']=='postgres:16-alpine'
     assert v['configuration']['secret_names']==['GLR_DB_PASSWORD']
@@ -32,20 +34,21 @@ def test_package_contract():
 
 
 def test_missing_and_damaged_contract(tmp_path,monkeypatch):
-    source=glr.PACKAGE_ROOT;target=tmp_path/'package';monkeypatch.setattr(glr,'PACKAGE_ROOT',target)
-    assert glr.inspect()['status']=='unavailable'
-    for name in ('runtime.json','compose.yaml','Dockerfile','contracts/openapi-v1.json'):
-        dst=target/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source/name,dst)
-    assert glr.inspect()['status']=='described_not_provisioned'
+    root=tmp_path/'main';root.mkdir();target=tmp_path/'external'/'package'
+    assert glr.inspect(root)['status']=='unavailable'
+    shutil.copytree(bind_test_package(ROOT),target)
+    binding.register(root,str(target),write=True)
+    assert glr.inspect(root)['status']=='described_not_provisioned'
     p=target/'contracts/openapi-v1.json';p.write_bytes(p.read_bytes()+b' ')
-    assert glr.inspect()['status']=='unavailable'
+    assert glr.inspect(root)['status']=='unavailable'
 
 
 def test_project_inspector_no_side_effect(repo):
+    source=bind_test_package(repo)
     ok(repo,'configure-backend',config=json.dumps({'runtimes':[GLR]})); before=files(repo)
     v=inspect(repo)
     assert v['config']=={'runtimes':[GLR]}
-    assert v['packaged_runtime_contracts']['great-library']==glr.contract()
+    assert v['packaged_runtime_contracts']['great-library']==glr.contract(source)
     assert not v['runtime_composition']['publication_blocked'] and v['runtime_composition']['execution']=='packaged_local_remote_admitted'
     assert files(repo)==before
     ok(repo,'configure-backend',config=json.dumps({'runtimes':[]}))
@@ -124,6 +127,7 @@ def test_gateway_route_specific_byte_limits():
 
 
 def test_browser_displays_saved_contract(repo):
+    source=bind_test_package(repo)
     from playwright.sync_api import sync_playwright, expect
     from tools.mcel_phase2b_browser import launch_semantic_browser
     from main_computer.mcel_web_studio_application import render_web_studio_page
@@ -143,6 +147,6 @@ def test_browser_displays_saved_contract(repo):
             group=page.locator('[data-ws-runtime="greatLibrary"]')
             expect(group).to_contain_text('34 HTTP operations')
             group.get_by_text('API, configuration and transport contract',exact=True).click();group.get_by_text('Full OpenAPI JSON',exact=True).click()
-            assert json.loads(group.get_by_role('textbox',name='Great Library OpenAPI JSON').input_value())==glr.contract()['openapi']
+            assert json.loads(group.get_by_role('textbox',name='Great Library OpenAPI JSON').input_value())==glr.contract(source)['openapi']
             assert not errors,errors
         finally:browser.close()

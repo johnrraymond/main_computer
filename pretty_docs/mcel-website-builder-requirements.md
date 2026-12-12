@@ -1,5 +1,7 @@
 # MCEL Website Builder and Websites Requirements
 
+**Historical specification — retired application.** Active acceptance obligations are owned by `web-studio`; see its package requirements and successor acceptance ledger. Historical MCEL records below retain their original IDs, fields and statuses, but are not active registry enrollment. Shared grammar records remain active.
+
 ## Status
 
 **WS00 successor decision (2026-12-06):** [Web Studio](web-studio/README.md) (`web-studio`) is the independently registered target MCEL application. Website Builder (`website-builder`) remains the incumbent native application until accepted retirement. Existing machine-readable IDs in this document are incumbent requirements and migration traceability, not a direction to register a canonical package under the incumbent ID. New implementation requirements are governed by [Web Studio requirements](web-studio/requirements.md) and [migration and acceptance](web-studio/acceptance.md). The WB01 findings and domain requirements remain binding as inherited obligations. No runtime enrollment is performed by WS00.
@@ -27,7 +29,7 @@ These use cases are the roadmap for the rest of this document. They make the web
 
 A user opens Website Builder, selects a saved site such as `hub-site` or `johnrraymond`, edits page content or style, previews the draft, saves the site source, and verifies the local preview without publishing to a remote server.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: website-builder.use-case.edit-preview-saved-site
 app: website-builder
 status: specified
@@ -61,7 +63,7 @@ layout_implications:
 
 A user enables or inspects the blog/runtime layer for a website, understands which layers are local files, SQLite data, Directus/CMS state, API routes, and generated blog pages, then accepts only the required setup steps.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: website-builder.use-case.configure-blog-runtime
 app: website-builder
 status: specified
@@ -96,7 +98,7 @@ layout_implications:
 
 A user has saved a site and wants to publish it to a lane: local server, dev, or remote production through Coolify. Website Builder should show the target, command preview, publish preflight, required acknowledgement, visit URL, and receipt.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: website-builder.use-case.publish-selected-lane
 app: website-builder
 status: specified
@@ -132,7 +134,7 @@ layout_implications:
 
 A website edit changes repository files. The user should be able to hand those website-scoped changes to Revision Control, select exactly which site files belong in a commit, commit them locally, and push through the existing governed local-Gitea workflow.
 
-```mcel-use-case
+```historical-mcel-use-case
 id: website-builder.use-case.git-tools-handoff
 app: website-builder
 status: specified
@@ -159,7 +161,7 @@ layout_implications:
   - commit/push receipts must be distinct from publish receipts
 ```
 
-```mcel-app
+```historical-mcel-app
 id: website-builder
 title: Website Builder and Websites
 status: specified
@@ -203,7 +205,7 @@ context, feedback about save/publish state, and explicit transients for setup,
 generation, and confirmation. Visual arrangement is inferred from those
 semantics instead of fixed physical placement.
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: website-builder.form.subject.website-project
 app: website-builder
 status: specified
@@ -219,7 +221,7 @@ constraints:
   - Remote or deployment state must not be implied by local save or preview.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: website-builder.form.action.author-preview-publish
 app: website-builder
 status: specified
@@ -235,7 +237,7 @@ constraints:
   - Failed preview, save, setup, publish, or handoff actions must preserve recovery evidence.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: website-builder.form.work-surface.site-authoring
 app: website-builder
 status: specified
@@ -251,7 +253,7 @@ constraints:
   - Generated evidence must not claim source authority.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: website-builder.form.context.runtime-and-publish-evidence
 app: website-builder
 status: specified
@@ -267,7 +269,7 @@ constraints:
   - Receipts must name the selected website and target lane when available.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: website-builder.form.feedback.save-preview-publish-state
 app: website-builder
 status: specified
@@ -283,7 +285,7 @@ constraints:
   - Feedback must identify the selected website, lane, runtime layer, or handoff target when possible.
 ```
 
-```mcel-form-primitive
+```historical-mcel-form-primitive
 id: website-builder.form.transient.setup-publish-and-handoff
 app: website-builder
 status: specified
@@ -350,7 +352,7 @@ Saving, previewing, publishing, committing, and pushing are separate user action
 
 Website Builder is not a raw deployment terminal and not a hidden Git client. It is a governed website workbench.
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.source.project-folder-canonical
 app: website-builder
 status: specified
@@ -371,7 +373,7 @@ acceptance:
   - Author-owned page files remain visible as repository files.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.layers.separated
 app: website-builder
 status: specified
@@ -388,7 +390,7 @@ acceptance:
   - Git receipts are not mistaken for public deployment verification.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.save.no-publish
 app: website-builder
 status: specified
@@ -404,7 +406,7 @@ acceptance:
   - Save failures leave dirty state visible.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.preview.no-mutation
 app: website-builder
 status: specified
@@ -420,7 +422,7 @@ acceptance:
   - Preview errors are shown as preview failures, not save or publish success.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.publish.explicit-lane
 app: website-builder
 status: specified
@@ -438,7 +440,7 @@ acceptance:
   - Failed publish does not mark another lane as published.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.remote.coolify-governed
 app: website-builder
 status: specified
@@ -459,7 +461,7 @@ acceptance:
   - Visit URL is only enabled when a valid target URL is known.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.blog-runtime.explicit-dependencies
 app: website-builder
 status: specified
@@ -477,7 +479,7 @@ acceptance:
   - Generated blog pages are labeled as generated artifacts.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.git.delegated-to-git-tools
 app: website-builder
 status: planned
@@ -498,7 +500,7 @@ acceptance:
   - Direct website Git mutation endpoint and UI are retired after equivalent delegated operations pass acceptance.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.generated-editor.no-cheats
 app: website-builder
 status: specified
@@ -520,7 +522,7 @@ acceptance:
   - Site-scoped patch commands are visible.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.adapter.truth-gated-readiness
 app: website-builder
 status: planned
@@ -546,7 +548,7 @@ acceptance:
 
 ## WB01 canonical migration laws
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.canonical-application
 app: website-builder
 status: specified
@@ -560,7 +562,7 @@ acceptance:
   - Native shell, navigation, presentation and fallback are absent at cutover.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.identity-and-drafts
 app: website-builder
 status: specified
@@ -575,7 +577,7 @@ acceptance:
   - Create and archive are explicit backend operations; protected hub-site cannot be archived.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.preview-isolation
 app: website-builder
 status: specified
@@ -589,7 +591,7 @@ acceptance:
   - Preview cannot save or deploy.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.publish-planning-pure
 app: website-builder
 status: specified
@@ -603,7 +605,7 @@ acceptance:
   - Reject stale plan or changed site/lane; receipt distinguishes execution from verification.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.backend-truth
 app: website-builder
 status: specified
@@ -617,7 +619,7 @@ acceptance:
   - Unavailable runtime or deployment modes are not advertised as executable.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.canonical-lifecycle
 app: website-builder
 status: specified
@@ -632,7 +634,7 @@ acceptance:
   - Outgoing chrome unapply succeeds before incoming apply.
 ```
 
-```mcel-requirement
+```historical-mcel-requirement
 id: website-builder.generated-edit-scope
 app: website-builder
 status: specified
@@ -650,7 +652,7 @@ acceptance:
 
 The Website Builder layout should be organized around the website project and its separated layers.
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.identity
 app: website-builder
 status: specified
@@ -674,7 +676,7 @@ layout_laws:
   - site identity remains visible while editing, previewing, and publishing
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.site-selector
 app: website-builder
 status: specified
@@ -694,7 +696,7 @@ must_not_contain:
   - destructive site delete without danger boundary
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.design-surface
 app: website-builder
 status: specified
@@ -716,7 +718,7 @@ layout_laws:
   - helper panels must not obscure the selected page without explicit mode change
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.preview-surface
 app: website-builder
 status: specified
@@ -739,7 +741,7 @@ layout_laws:
   - preview lane is not the same as publish lane mutation
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.source-and-manifest
 app: website-builder
 status: specified
@@ -760,7 +762,7 @@ layout_laws:
   - generated runtime evidence is secondary to author-owned page source
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.runtime-products
 app: website-builder
 status: specified
@@ -782,7 +784,7 @@ must_not_contain:
   - page styling controls
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.publish-actions
 app: website-builder
 status: specified
@@ -808,7 +810,7 @@ layout_laws:
   - remote production is visually higher risk than local preview
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.deploy-preflight
 app: website-builder
 status: specified
@@ -831,7 +833,7 @@ layout_laws:
   - risky deployment requires explicit acknowledgement
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.git-evidence
 app: website-builder
 status: planned
@@ -852,7 +854,7 @@ must_not_contain:
   - default raw Git plumbing
 ```
 
-```mcel-region
+```historical-mcel-region
 id: website-builder.region.chat-helper
 app: website-builder
 status: specified
@@ -878,7 +880,7 @@ layout_laws:
 
 The legacy `prepareGitToolsHandoff` identifier is preserved solely to describe the incumbent adapter. WB07 replaces it with the canonical Revision Control handoff; it must not remain a second operational path. The additional capability obligations and acceptance gates are enumerated in the WB01 ledger.
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.list-sites
 app: website-builder
 status: specified
@@ -894,7 +896,7 @@ produces:
   - manifest availability evidence
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.select-site
 app: website-builder
 status: specified
@@ -911,7 +913,7 @@ produces:
   - preview source state
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.edit-draft
 app: website-builder
 status: specified
@@ -927,7 +929,7 @@ produces:
   - changed field evidence
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.save-site
 app: website-builder
 status: specified
@@ -947,7 +949,7 @@ produces:
   - dirty state cleared or save error
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.preview-draft
 app: website-builder
 status: specified
@@ -963,7 +965,7 @@ produces:
   - parse/runtime error evidence
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.configure-blog-runtime
 app: website-builder
 status: specified
@@ -986,7 +988,7 @@ produces:
   - activity log
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.publish-local-server
 app: website-builder
 status: specified
@@ -1009,7 +1011,7 @@ produces:
   - verification status
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.publish-dev
 app: website-builder
 status: specified
@@ -1031,7 +1033,7 @@ produces:
   - verification status
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.publish-remote-prod
 app: website-builder
 status: specified
@@ -1057,7 +1059,7 @@ produces:
   - recovery guidance on failure
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.open-visit-url
 app: website-builder
 status: specified
@@ -1072,7 +1074,7 @@ produces:
   - navigation receipt or unavailable reason
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.prepare-git-handoff
 app: website-builder
 status: planned
@@ -1089,7 +1091,7 @@ produces:
   - suggested delegated revision action (incumbent adapter still names Git Tools)
 ```
 
-```mcel-intent
+```historical-mcel-intent
 id: website-builder.intent.apply-generated-edit
 app: website-builder
 status: specified
@@ -1116,7 +1118,7 @@ produces:
 
 ## Acceptance
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: website-builder.acceptance.website-project-model
 app: website-builder
 status: specified
@@ -1128,7 +1130,7 @@ requires:
   - selected site identity is shown in the app
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: website-builder.acceptance.save-preview-publish-separated
 app: website-builder
 status: specified
@@ -1141,7 +1143,7 @@ requires:
   - each action produces its own status or receipt
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: website-builder.acceptance.publish-lanes-separated
 app: website-builder
 status: specified
@@ -1153,7 +1155,7 @@ requires:
   - failed publish does not mark the lane verified
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: website-builder.acceptance.blog-runtime-evidence
 app: website-builder
 status: specified
@@ -1166,7 +1168,7 @@ requires:
   - existing deployed database protection is visible
 ```
 
-```mcel-acceptance
+```historical-mcel-acceptance
 id: website-builder.acceptance.semantic-runtime
 app: website-builder
 status: specified
@@ -1180,7 +1182,7 @@ requires:
 
 ## MCEL Lab findings this document should generate
 
-```mcel-finding
+```historical-mcel-finding
 id: website-builder.finding.no-semantic-adapter
 app: website-builder
 status: open
@@ -1194,7 +1196,7 @@ desired_behavior: >
   compilation, operational mounting, actual effects and recovery receipts.
 ```
 
-```mcel-finding
+```historical-mcel-finding
 id: website-builder.finding.layout-layer-separation
 app: website-builder
 status: open
@@ -1209,7 +1211,7 @@ desired_behavior: >
   preview, runtime configuration, publish, and Git evidence have distinct owners.
 ```
 
-```mcel-finding
+```historical-mcel-finding
 id: website-builder.finding.git-handoff
 app: website-builder
 status: open
@@ -1225,7 +1227,7 @@ desired_behavior: >
   save or publish.
 ```
 
-```mcel-finding
+```historical-mcel-finding
 id: website-builder.finding.website-use-cases-drive-layout
 app: website-builder
 status: open
@@ -1252,7 +1254,7 @@ desired_behavior: >
 
 The following existing selectors are incumbent diagnostic bindings, not canonical HTML/CSS requirements. WB09 must rebind them to the canonical semantic surfaces without weakening usability or overlay checks.
 
-```mcel-runtime-check
+```historical-mcel-runtime-check
 id: website-builder.runtime-check.default-primary-preview
 app: website-builder
 status: specified
@@ -1276,7 +1278,7 @@ source_binding: website-builder.binding.builder-runtime
 test_binding: website-builder.test.documentation-contract
 ```
 
-```mcel-runtime-check
+```historical-mcel-runtime-check
 id: website-builder.runtime-check.default-required-regions
 app: website-builder
 status: specified
@@ -1304,7 +1306,7 @@ source_binding: website-builder.binding.builder-runtime
 test_binding: website-builder.test.documentation-contract
 ```
 
-```mcel-runtime-check
+```historical-mcel-runtime-check
 id: website-builder.runtime-check.default-overlay-policy
 app: website-builder
 status: specified

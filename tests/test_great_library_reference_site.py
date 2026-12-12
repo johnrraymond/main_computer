@@ -17,10 +17,11 @@ from main_computer.multisession_key_signing import private_key_to_address, sign_
 from tools.great_library_reference_site import create_reference, reference_files
 from test_mcel_web_studio_ws02 import ROOT, BASE, call
 from test_mcel_web_studio_ws09d3 import CONFIG, ok, publish, repo
+from glr_external_fixture import bind_test_package
 
 
 def test_create_and_inspect(tmp_path):
-    site='open-shelf'; result=create_reference(tmp_path,site)
+    bind_test_package(tmp_path);site='open-shelf'; result=create_reference(tmp_path,site)
     assert not result['deployed']
     code,info=call(tmp_path,BASE+'/runtime?site='+site)
     assert code==200 and info['config']=={'runtimes':[{'runtime':'great-library'}]}
@@ -37,11 +38,11 @@ def test_create_and_inspect(tmp_path):
 def test_reference_admitted_release_artifacts(tmp_path,monkeypatch):
     from main_computer import web_studio_coolify as api, web_studio_glr_remote as remote
     from test_mcel_web_studio_ws09d3 import BINDING
-    site='open-shelf';create_reference(tmp_path,site)
+    bind_test_package(tmp_path);site='open-shelf';create_reference(tmp_path,site)
     # Local plan is read-only and package identity is attached. No Docker calls.
     monkeypatch.setattr(w,'_site_web_port_preflight',lambda *a:{'ok':True,'docker_checked':True,'owners':[]})
     monkeypatch.setattr(local,'check_ownership',lambda *a,**k:set())
-    plan=ok(tmp_path,'plan',site,lane='local');assert plan['read_only'] and plan['target']['packaged_runtime']==local.package()[0]
+    plan=ok(tmp_path,'plan',site,lane='local');assert plan['read_only'] and plan['target']['packaged_runtime']==local.package(tmp_path)[0]
     for n in (w.SITE_RUNTIME_SOURCE,ROOT/'deploy/coolify/remote_site_release.py'):
         n=str(n.relative_to(ROOT)) if hasattr(n,'is_absolute') and n.is_absolute() else str(n)
         dest=tmp_path/n;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/n,dest)
@@ -102,7 +103,7 @@ def browser_flow(page,base,scope,title,content):
 def test_reference_browser(tmp_path,fault):
     from playwright.sync_api import sync_playwright, expect
     from tools.mcel_phase2b_browser import launch_semantic_browser
-    create_reference(tmp_path,'open-shelf');saved=w.read_website_project_files(tmp_path,'open-shelf')
+    bind_test_package(tmp_path);create_reference(tmp_path,'open-shelf');saved=w.read_website_project_files(tmp_path,'open-shelf')
     scope={'runtime_id':'great-library','deployment_id':str(uuid.uuid4()),'network_scope':'ws-local-'+'a'*32}
     key=secrets.randbelow(2**255-1)+1;state={};requests=[]
     content='<script>window.executed=true</script> café'; title='Reference book'
@@ -208,7 +209,7 @@ def test_live_local_reference(tmp_path):
     site='glr07f-'+uuid.uuid4().hex[:16];report=ROOT/'runtime/reports/great_library_runtime'/site/'reference-local.json';report.parent.mkdir(parents=True)
     result={'site':site,'status':'FAIL','cleanup':'NOT_CREATED'}
     try:
-        create_reference(tmp_path,site)
+        bind_test_package(tmp_path);create_reference(tmp_path,site)
         plan=ok(tmp_path,'plan',site,lane='local');r=ok(tmp_path,'publish',site,lane='local',plan_id=plan['plan_id'],confirm=True)['receipt'];assert r['verified'],r
         s=local.read_state(tmp_path,site);scope={'runtime_id':'great-library','deployment_id':s['deployment_id'],'network_scope':local.scope_name(s)}
         result.update(scope=scope,checks=live_browser(f"http://127.0.0.1:{s['port']}/",scope),status='PASS_LOCAL_REFERENCE')
@@ -280,7 +281,7 @@ def test_reference_resume_selection(monkeypatch,site,receipt,valid):
 
 @pytest.mark.parametrize('change',['none','fixed','html','css','js','revision'])
 def test_reference_resume_source(tmp_path,change):
-    site='glr07f-'+'a'*16;create_reference(tmp_path,site);source=reference_files()
+    bind_test_package(tmp_path);site='glr07f-'+'a'*16;create_reference(tmp_path,site);source=reference_files()
     w.save_website_project_files(tmp_path,site,js=legacy_reference_js(source['js']) if change!='fixed' else source['js'])
     saved=w.read_website_project_files(tmp_path,site);first={'observed_revision':saved['revision']}
     if change in ('html','css','js'):w.save_website_project_files(tmp_path,site,**{change:'edited'})

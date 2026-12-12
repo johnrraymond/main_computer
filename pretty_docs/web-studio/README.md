@@ -43,3 +43,6 @@ Documentation registration, canonical application enrollment, and operational ac
 19. [WS09E Revision Control parity audit](ws09e-revision-parity-audit.md): existing authority, tested scoped operations, semantic decisions and remaining production admission.
 
 20. [WS10 final closure](ws10-closure.md): final acceptance, operational retirement, source-retention decision and known boundaries.
+
+21. [GLR07G Great Library packaged runtime](glr07g-closure.md): local and remote runtime qualification, reference website, acceptance enrollment and residual gates.
+22. [GLR08 external runtime binding](glr08-external-runtime.md): installation registration, external package verification and reverse merge.

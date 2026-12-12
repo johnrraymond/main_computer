@@ -131,7 +131,9 @@ def test_browser_published_view_contract(repo):
             shim='''<script>window.fetch=async(path,opts={})=>{const [status,value]=await window.wsTestRequest(String(path),opts.body?JSON.parse(opts.body):null);return new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});};</script>'''
             page.set_content(render_web_studio_page(ROOT).replace('</head>',shim+'</head>',1),wait_until='load')
             assert page.evaluate('window.__mcelAppMountReady') is True
-            run=lambda n,a={}:page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[n,a])
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"web-studio","WS09c3 isolated browser contract")
+            run=lambda n,a=None:execute_intent(page,witness,n,a)
             assert run('choose-site',{'key':SITE})['disposition']=='selected'
             page.wait_for_function('window.__mcelWorkbench.app.readState("state:source")?.site==="alpha-site"')
             textarea=page.locator('form[data-intent="intent:save-file"] textarea[name="body"]');textarea.fill('<h1>Unpublished draft</h1>')

@@ -14,9 +14,11 @@ from main_computer import web_studio_publishing as pub
 from main_computer import local_platform_lifecycle as life
 from test_mcel_web_studio_ws06 import repo, success, op, files, SITE, ROOT
 from test_mcel_web_studio_ws05 import ok
+from glr_external_fixture import bind_test_package
 
 
 def choose(root,site=SITE,rows=None):
+    bind_test_package(root)
     project=w.load_website_project(root,site)
     data=json.loads((project.path/'builder.json').read_text())
     data['backend']={'runtimes':p.ONLY if rows is None else rows}
@@ -37,7 +39,7 @@ def fake_docker(monkeypatch):
 def test_plan_is_read_only_and_other_lanes_refused(repo,monkeypatch):
     choose(repo);fake_docker(monkeypatch);before=files(repo)
     result=success(repo,'plan',lane='local')
-    assert result['target']['packaged_runtime']==p.package()[0] and result['read_only']
+    assert result['target']['packaged_runtime']==p.package(repo)[0] and result['read_only']
     assert files(repo)==before and not p.bound(repo,SITE)
     for lane in ('dev','remote-prod'):assert op(repo,'plan',lane=lane)[0]==400
     assert files(repo)==before
@@ -83,8 +85,8 @@ def test_snapshot_isolation_and_reuse(repo,monkeypatch):
 def test_plan_source_drift_and_direct_publish_refused(repo,monkeypatch):
     choose(repo);fake_docker(monkeypatch);plan=success(repo,'plan',lane='local')
     original=p.package
-    def drift():
-        ev,fs=original();return ev|{'source_digest':'f'*64},fs
+    def drift(*args,**kwargs):
+        ev,fs=original(*args,**kwargs);return ev|{'source_digest':'f'*64},fs
     monkeypatch.setattr(p,'package',drift)
     assert op(repo,'publish',lane='local',plan_id=plan['plan_id'],confirm=True)[0]==400
     with pytest.raises(w.WebsiteProjectError,match='not admitted'):w.publish_website(repo,SITE,strict_identity=True)

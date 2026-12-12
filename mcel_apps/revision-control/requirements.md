@@ -172,3 +172,56 @@ requires:
   - The isolated browser fixture demonstrates inventory-only startup, explicit selected-work review and approval, preservation of unrelated staged changes, and native navigation with repository-scoped operation observations.
   - Installed signed HTTPS, live Gitea writes, live publication, comprehensive security parity and production cutover require separate evidence; isolated acceptance does not certify them.
 ```
+
+## RC05B9B4F — successor acceptance enrollment
+
+The retired application records remain historical. These are scoped isolated successor obligations, not full live certification. The original requirement IDs and remaining evidence obligations are retained in the existing successor requirements and acceptance ledgers.
+
+Inherited coverage: Git Tools file-triage; R02–R07, A02–A05.
+
+```mcel-acceptance
+id: revision-control.acceptance.file-triage
+app: revision-control
+status: specified
+requires:
+  - Observe scoped status and exact selected paths; do not mutate during inspection or planning.
+  - Commit only reviewed files, preserve unrelated staged changes, and refuse stale or unauthorized selection.
+  - Preview ignore rules before writing and preserve unrelated state; selected revisions use the incumbent pre-commit hook and reject blocked candidates.
+```
+
+Inherited coverage: Git Tools governed-push and project-publishing; R11–R14, R19–R20, A08–A09, A15–A16.
+
+```mcel-acceptance
+id: revision-control.acceptance.governed-publication
+app: revision-control
+status: specified
+requires:
+  - Project-scoped publication shows separate origin and local Gitea targets; preflight is read-only, plans bind exact repository and revision, and execution requires approval.
+  - Use disposable remote witnesses for exact attached HEAD publication, stale-state refusal and preservation of origin.
+  - Expose blocked destinations and durable per-destination outcomes; partial failure or reconciliation never blindly repeats publication.
+```
+
+Inherited coverage: Git Tools recovery and semantic-readiness; R20–R24, A18–A24.
+
+```mcel-acceptance
+id: revision-control.acceptance.recovery-and-retirement
+app: revision-control
+status: specified
+requires:
+  - Refuse stale approval, preserve exact scoped state and reconcile interrupted commits without duplicate effects.
+  - Unknown remote outcomes must reconcile recorded state without replay; legacy route refusal and migrated lock restrictions remain enforceable.
+```
+
+The existing canonical-isolated contract carries the semantic readiness mount/selected-work witness. R01–R24 and A01–A24 remain governing, including unresolved advanced capability, scanner/hook scope, live remote publication, mirror, scheduler and recovery obligations. No legacy UI parity or live remote pass is implied by these bindings.
+
+### Inherited evidence gaps retained
+
+| Former contract | Successor evidence still required outside the isolated binding |
+| --- | --- |
+| semantic-readiness | Full native runtime and presentation evidence; patch inventory and governed advanced/manual command policy remain R08/R10, not proof of the retired adapter. |
+| governed-push | Installed exact-target publication and confirmation evidence; no implicit publication from autosave or refresh. |
+| project-publishing | Live remote provisioning/repair, Gitea administration, mirror and actual remote readback where supported; R11–R14 remain binding. |
+| file-triage | Full risk grouping and Secrets Filter visibility, generated/patch artifact exclusions and any unsupported commit modes; R02–R07 remain binding. |
+| recovery | Backend unavailable and missing-remote recovery, failed refresh, durable cancellation and advanced command refusal remain R20/R24 witnesses. |
+
+Do not infer complete parity from passing isolated successor contracts. Missing implementation or evidence is an outstanding obligation, not a retirement exemption.

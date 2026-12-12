@@ -27,6 +27,7 @@ var McelWebStudioConfiguration=(()=>{
       if(k==='greatLibrary'){
         group.append(node('p','Packaged publication, catalogue, assets, identity, commerce and entitlements. Requires PostgreSQL and persistent asset and monetary fence storage. Local or remote publication provisions this runtime when selected alone. Saving selects the runtime only; mixed and development provisioning remain blocked.'));
         const contract=port.configurationEvidence().packages?.['great-library'];
+        group.append(node('p','External package: '+(state('runtime-report')?.packageLocation||'Not registered')));
         if(contract?.status==='described_not_provisioned'){
           group.append(node('p','Runtime '+contract.runtime_version+' · '+contract.routes.length+' HTTP operations · '+contract.api_namespace+' · '+contract.database_image+' · production commerce locked.'));
           const details=node('details');details.append(node('summary','API, configuration and transport contract'));

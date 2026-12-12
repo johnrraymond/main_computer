@@ -1,5 +1,7 @@
 # GLR07C — Great Library package contract
 
+Historical GLR07C record: the implicit sibling path and initial publication refusal below are superseded by [GLR08](glr08-external-runtime.md) and GLR07D/E respectively.
+
 The selected `great-library` row remains `{ "runtime": "great-library" }`. The existing Web Studio inspector reads the trusted sibling `Backend-Frontend/great-library-runtime/runtime.json`, its digest-bound OpenAPI snapshot and Compose declaration. This is configuration evidence, not a live readiness probe or release. An unavailable contract is reported explicitly; it does not trigger a network call or provisioning. The package is trusted local source, not a website-provided path. Installed Main Computer instances without that sibling package cannot inspect it yet.
 
 The runtime owns `/api/v1` while selected. Custom declarations that overlap that namespace, including wildcard parameter prefixes, are refused. The contract lists every operation and distinguishes website routes, internal/operator routes and locked monetary writes. The upstream runtime remains the authentication and access-control authority; OpenAPI security annotations are descriptive, not a substitute for runtime checks (optional bearer handling is not necessarily annotated).

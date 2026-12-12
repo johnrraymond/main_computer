@@ -100,7 +100,9 @@ def test_browser_actual_project_handlers(tmp_path):
             page.set_content(page_html.replace('</head>',bridge+'</head>',1),wait_until='load')
             assert page.evaluate('window.__mcelAppMountReady') is True, page.locator('#mcel-workbench-status').inner_text()
             read=lambda:page.evaluate('window.__mcelWorkbench.app.readState("state:source")')
-            execute=lambda name,args={}:page.evaluate('([n,a])=>window.__mcelWorkbench.app.execute("intent:"+n,a)',[name,args])
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"web-studio","WS02 isolated browser contract")
+            execute=lambda n,a=None:execute_intent(page,witness,n,a)
             assert execute('choose-site',{'key':'alpha-site'})['disposition']=='selected'
             page.wait_for_function('window.__mcelWorkbench.app.readState("state:source")?.site==="alpha-site"')
             assert read()['site']=='alpha-site'

@@ -4,23 +4,13 @@
 
 This is the documentation-first requirements contract for the Calculator app.
 
-Calculator is now a `dsl-authoritative` host-bound MCEL application. The durable
-semantic source is `mcel_apps/calculator/application.js`; the durable presentation
-surface remains the existing `/applications/calculator` route, `#calculator-app`
-root, `calculator.html`, `calculator.css`, `calculator-core.js`, and
-`calculator.js` runtime facade.
-
-The generated MCEL adapter is mounted onto the existing HTML through
-`MainComputerCalculatorRuntime`. Generated contracts, normalized IR, runtime
-manifests, browser catalog entries, proof inputs, and promotion reports are
-derived artifacts and are not checked into the Calculator package.
-
-The generic authoring surface for this pattern is documented in
-`pretty_docs/mcel-dsl-app-authoring-surface.md`.
-
-The former handwritten Calculator semantic adapter and Calculator-specific
-surface script have been retired. Historical docs may describe that bridge, but
-the current semantic authority is the DSL and its generated host-bound adapter.
+Calculator is the canonical paired native MCEL application. Its authored sources
+are `mcel_apps/calculator/application.html` and `application.js`, compiled to
+normalized IR and mounted by `main_computer/mcel_calculator_expanded_host.py`
+on `/applications/calculator`. The shared semantic operational runtime owns
+rendering, layout, intent execution and receipts. The deterministic Calculator
+core and capability ports remain the computation and service boundaries.
+The legacy SPA, handwritten adapter and host-bound proof path are retired.
 
 The current semantic runtime is intentionally lane-explicit:
 
@@ -29,17 +19,16 @@ local arithmetic: deterministic browser evaluation
 local arithmetic implementation: deterministic parser/evaluator in calculator-core.js
 local graphing: deterministic parser/evaluator and canvas rendering in calculator-core.js
 Mathics: explicit symbolic backend request
-model arithmetic/graph/Mathics: explicit provider requests
-result Q&A: explicit provider request over a visible calculator context snapshot
+model arithmetic/graph/Mathics: explicit embedded Chat Console requests and reviewed handoffs
+result Q&A: explicit embedded Chat Console request over a visible calculator context snapshot
 hidden file/Git/shell/package/publish mutation: prohibited
 ```
 
 The requirements registry parses this document. MCEL Lab and the repository truth
-audit compare it with app blueprints, adapter coverage, surface policy, runtime
-evidence, and acceptance evidence. This document is specification evidence, not
-implementation proof. Calculator should be the small reference app and is now the reference host-bound MCEL app because its
-stable HTML/CSS presentation surface remains live while its semantic authority is
-provided by the DSL.
+audit compare it with app blueprints, native bindings, surface policy, runtime
+evidence and acceptance evidence. This document is specification evidence, not
+implementation proof. Calculator should be the small reference app; runtime
+conformance, isolated effect coverage and live provider evidence remain distinct.
 
 
 ## Roadmap use case: compare monthly costs
@@ -99,8 +88,8 @@ layout_implications:
 id: calculator
 title: Calculator
 status: specified
-current_runtime_status: fullApplicationSemanticReady
-current_semantic_runtime_scope: calculator-compute-and-helper-lanes-v1
+current_runtime_status: native-paired-runtime
+current_semantic_runtime_scope: native-intent-and-isolated-effect-evidence
 target_runtime_status: full-application-semantic-runtime
 dominant_object: CalculationSession
 primary_user_goal: >
@@ -108,25 +97,22 @@ primary_user_goal: >
   symbolic evaluations, and ask contextual questions without hidden filesystem,
   remote-sync, or command-execution side effects.
 current_sources:
+  - mcel_apps/calculator/application.html
   - mcel_apps/calculator/application.js
-  - main_computer/web/applications/apps/calculator.html
-  - main_computer/web/applications/scripts/calculator.js
-  - main_computer/web/applications/scripts/mcel-host-bound-application-runtime.js
-  - main_computer/web/applications/scripts/the retired Calculator semantic-adapter bridge
-  - main_computer/web/applications/scripts/the retired Calculator semantic-surface bridge
-  - main_computer/web/applications/scripts/dom-bindings/calculator.js
-  - main_computer/web/applications/scripts/mcel-supercut-packs-calculator.js
-  - main_computer/web/applications/styles/calculator.css
-  - main_computer/web/applications/scripts/mcel-specimen-planner.js
+  - main_computer/mcel_calculator_expanded_host.py
+  - main_computer/web/applications/scripts/calculator-core.js
+  - main_computer/web/applications/scripts/mcel-calculator-expanded-port.js
+  - main_computer/web/applications/scripts/calculator-capabilities.js
+  - main_computer/web/applications/scripts/mcel-semantic-operational-runtime.js
+  - main_computer/web/applications/scripts/mcel-semantic-chat-console.js
 semantic_adapter:
-  - main_computer/web/applications/scripts/the retired Calculator semantic-adapter bridge
+  - main_computer/web/applications/scripts/mcel-calculator-expanded-port.js
 verification:
-  - tests/test_viewport_app_routes.py
-  - tests/test_viewport_applications_static_core.py
-  - tests/test_mcel_calculator_semantic_adapter.py
-  - tests/test_mcel_calculator_host_bound_runtime.py
-  - tests/test_mcel_calculator_surface.py
-  - tests/test_mcel_documentation.py
+  - tests/test_mcel_calculator_expanded.py
+  - tests/test_mcel_calculator_functional_parity_frob.py
+  - tests/test_mcel_calculator_acceptance.py
+  - tests/test_mcel_calculator_ai_tool.py
+  - tests/test_mcel_calculator_semantic_parity_migration.py
 ```
 
 ## Semantic app form
@@ -332,10 +318,10 @@ requirement: >
   but they must not silently evaluate, persist, send remote sync, or rewrite
   calculator state without the user's visible action boundary.
 current_state: >
-  The live frontend has explicit Ask model controls for arithmetic prompts and
-  graph prompts. The result is used to populate calculator fields.
+  The embedded Chat Console provides one model terminus. Typed suggestions require
+  an explicit user handoff before changing Calculator fields or executing computation.
 acceptance:
-  - Model ask buttons are visually separate from local evaluate/draw buttons.
+  - The Help notebook and reviewed handoff actions are distinct from local evaluate/draw controls.
   - A failed model response leaves the previous calculation state understandable.
   - Model output is constrained to expression suggestion or explanation context.
   - No model ask action writes files or performs remote Git operations.
@@ -354,9 +340,8 @@ requirement: >
   documented as a separate backend evaluation lane, not confused with local
   arithmetic or arbitrary terminal execution.
 current_state: >
-  The live app exposes /api/applications/calculator/mathics/ask and
-  /api/applications/calculator/mathics/evaluate endpoints, with tests for blank
-  input validation and model-assisted expression generation.
+  The native app uses the explicit Mathics preparation and evaluation endpoints.
+  Model-assisted expression generation belongs to embedded Chat Console, not the retired Mathics ask intent.
 acceptance:
   - Blank Mathics expressions are rejected with a validation error.
   - Evaluate Mathics is not triggered by graph draw, basic equals, or Q&A.
@@ -377,12 +362,12 @@ requirement: >
   explain results. It must be read-only with respect to calculation state unless
   a separate explicit action copies a suggestion into an input field.
 current_state: >
-  The live app exposes a calculator result Q&A panel and an endpoint that
-  validates blank questions and sends calculator context to the model provider.
+  The embedded Chat Console accepts result questions with a Calculator-scoped
+  context snapshot. Blank questions must be refused; the answer is notebook output.
 acceptance:
   - Blank questions are rejected.
   - Q&A receives current calculator context.
-  - Q&A output appears in the Q&A answer region.
+  - Q&A output appears in the embedded notebook answer region.
   - Q&A does not alter the arithmetic expression, graph expression, or Mathics expression by default.
 ```
 
@@ -705,7 +690,209 @@ layout_laws:
 
 ## Semantic intents
 
+The seven active declarations below match the canonical compiled intent IDs.
+Renderer-local editing and reset are independently tested user operations, not
+additional dispatch intents. All four former model-help workflows use the same
+embedded Chat Console; consolidation does not remove their functional obligations.
+
 ```mcel-intent
+id: calculator.intent.switch-mode
+app: calculator
+status: specified
+intent: switch-mode
+object: CalculationMode
+current_adapter_status: executable
+target_adapter_status: executable
+risk: read-only
+requires:
+  - requested mode is supported
+produces:
+  - active mode changes
+  - visible compute surface updates
+  - working input is preserved
+evidence:
+  - previous mode
+  - next mode
+  - preserved expression state
+```
+
+```mcel-intent
+id: calculator.intent.evaluate
+app: calculator
+status: specified
+intent: evaluate
+object: ArithmeticExpression
+current_adapter_status: executable
+target_adapter_status: executable
+risk: read-only
+requires:
+  - arithmetic expression is present
+  - expression passes calculator grammar validation
+produces:
+  - numeric result or explicit validation error
+  - invalid evaluation preserves the last valid result
+evidence:
+  - raw expression
+  - normalized expression and parse status
+  - result or error and completed receipt
+```
+
+```mcel-intent
+id: calculator.intent.draw-graph
+app: calculator
+status: specified
+intent: draw-graph
+object: GraphExpression
+current_adapter_status: executable
+target_adapter_status: executable
+risk: read-only
+requires:
+  - graph expression is present
+  - axis ranges parse to finite bounds
+produces:
+  - graph redraw and visible status
+  - range reset restores defaults and redraws the retained expression
+evidence:
+  - graph expression
+  - x range
+  - y range
+  - sampled points and draw status
+```
+
+```mcel-intent
+id: calculator.intent.edit-graph-expression
+app: calculator
+status: specified
+intent: edit-graph-expression
+object: GraphExpression
+current_adapter_status: executable
+target_adapter_status: executable
+risk: read-only
+requires:
+  - graphing editor is mounted
+  - edit belongs to the allowed graph editor grammar
+produces:
+  - token or template insertion, backspace or expression clear
+  - updated expression and caret selection without implicit evaluation
+evidence:
+  - previous expression and selection
+  - edited expression and selection
+  - edit receipt
+```
+
+```mcel-intent
+id: calculator.intent.evaluate-symbolic
+app: calculator
+status: specified
+intent: evaluate-symbolic
+object: SymbolicExpression
+current_adapter_status: executable
+target_adapter_status: executable
+adapter_boundary: backend-boundary
+risk: local-state
+requires:
+  - Mathics expression is non-empty
+  - backend evaluator is available or can return diagnostics
+produces:
+  - Mathics output or error appears in the Mathics output region
+evidence:
+  - expression
+  - timeout
+  - result text
+  - error and diagnostics when evaluation fails
+```
+
+```mcel-intent
+id: calculator.intent.clear-symbolic
+app: calculator
+status: specified
+intent: clear-symbolic
+object: SymbolicExpression
+current_adapter_status: executable
+target_adapter_status: executable
+risk: read-only
+requires:
+  - symbolic editor is mounted
+produces:
+  - symbolic expression is cleared
+  - symbolic output returns to Mathics ready state
+evidence:
+  - previous expression and output
+  - cleared expression and ready output
+  - completed receipt
+```
+
+```mcel-intent
+id: calculator.intent.calculator-chat
+app: calculator
+status: specified
+intent: calculator-chat
+object: CalculatorConversation
+current_adapter_status: executable
+target_adapter_status: executable
+adapter_boundary: provider-boundary
+risk: read-only
+requires:
+  - non-empty user prompt or result question
+  - Calculator-scoped embedded Chat Console and current context snapshot
+  - model provider available or explicit error returned
+produces:
+  - arithmetic expression suggestion with explicit user-controlled handoff
+  - graph expression suggestion with explicit user-controlled handoff
+  - Mathics expression suggestion for review without implicit evaluation
+  - result explanation in notebook output without modifying computation state
+  - no filesystem, Git, shell, package or publication mutation
+evidence:
+  - prompt and provider status
+  - returned expression or explanation and context fields used
+  - validation and separately authorized handoff effects
+  - unchanged computation before handoff and for explanation-only requests
+```
+
+```mcel-requirement
+id: calculator.arithmetic.keypad-and-clear
+app: calculator
+status: specified
+type: execution-boundary
+aspect: actions
+object: ArithmeticExpression
+requirement: >
+  Native keypad input must support valid arithmetic tokens and clear without
+  requiring separate enterToken or clearExpression dispatch intents.
+acceptance:
+  - Valid tokens update the expression without evaluation.
+  - Clear resets the expression and result to the empty ready state.
+  - Explicit equals submits the resulting expression to deterministic evaluation.
+```
+
+```mcel-requirement
+id: calculator.graph.reset-and-clear
+app: calculator
+status: specified
+type: execution-boundary
+aspect: actions
+object: GraphSurface
+requirement: >
+  Restore graph ranges and redraw without losing the authored expression.
+  Clearing the expression is a separate explicit graph editor action.
+acceptance:
+  - Reset restores default x and y bounds and redraws the retained expression.
+  - Expression clear removes the expression through the native graph editor.
+  - The two controls remain distinct and neither calls a model provider.
+```
+
+### Historical intent migration
+
+The former switchMode, enterToken, clearExpression, evaluateExpression,
+drawGraph, resetGraph, askModelForExpression, askModelForGraphExpression,
+askModelForMathicsExpression, evaluateMathics and askResultQuestion contract is
+retained below for traceability. It is historical, not an additional active
+intent inventory. The former graph reset combined expression and range reset;
+the native range reset and explicit expression clear now divide that operation.
+Provider transport is mocked in isolated tests; live availability is not inferred.
+
+
+```yaml
 id: calculator.intent.switch-mode
 app: calculator
 status: specified
@@ -725,7 +912,7 @@ evidence:
   - preserved expression state
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.enter-token
 app: calculator
 status: specified
@@ -744,7 +931,7 @@ evidence:
   - next expression
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.clear-expression
 app: calculator
 status: specified
@@ -763,7 +950,7 @@ evidence:
   - reset state
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.evaluate-expression
 app: calculator
 status: specified
@@ -784,7 +971,7 @@ evidence:
   - result or error
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.draw-graph
 app: calculator
 status: specified
@@ -806,7 +993,7 @@ evidence:
   - draw status
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.reset-graph
 app: calculator
 status: specified
@@ -825,7 +1012,7 @@ evidence:
   - reset graph settings
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.ask-model-expression
 app: calculator
 status: specified
@@ -848,7 +1035,7 @@ evidence:
   - parse validation
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.ask-model-graph
 app: calculator
 status: specified
@@ -871,7 +1058,7 @@ evidence:
   - graph grammar validation
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.ask-model-mathics
 app: calculator
 status: specified
@@ -894,7 +1081,7 @@ evidence:
   - no arithmetic, graph, file, Git, shell, package, or publish mutation
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.evaluate-mathics
 app: calculator
 status: specified
@@ -916,7 +1103,7 @@ evidence:
   - error and diagnostics when evaluation fails
 ```
 
-```mcel-intent
+```yaml
 id: calculator.intent.ask-qa
 app: calculator
 status: specified
@@ -938,20 +1125,21 @@ evidence:
   - answer or error
 ```
 
+
 ## Acceptance and findings
 
 ```mcel-acceptance
 id: calculator.acceptance.full-semantic-runtime
 app: calculator
 status: specified
-target: host-bound-full-application-semantic-readiness
+target: native-full-application-semantic-readiness
 requires:
-  - Calculator's canonical DSL and normalized IR, rather than the retired legacy adapter registry, provide semantic authority for eleven bound runtime intents.
-  - The mounted generated adapter refuses silent fallback and classifies all local, model-provider, Mathics, and Q&A effects.
+  - Calculator's canonical DSL and normalized IR provide semantic authority for exactly seven native intents.
+  - The mounted native runtime refuses silent fallback and classifies all local, model-provider, Mathics, and Q&A effects.
   - Mode, expression, result, graph expression/range, Mathics context, and result Q&A context are declared and observable within their appropriate local or provider boundaries.
-  - Browser observations demonstrate all eleven intents with closed effect accounting and independent source provenance.
+  - Independent browser observations verify all seven bindings, native keypad entry and clear, graph range reset and separate expression clear, and all four model-help workflows with explicit handoff and closed effect accounting.
   - The existing JavaScript arithmetic core is invoked through the read-only MCEL AI tool intent and returns a verifiable result without shell execution.
-  - The host-bound proof scope is not represented as equivalent to the package-host repository-wide semantic-runtime truth gate.
+  - Isolated native effect coverage is not live provider, installed-runtime or repository-wide release certification.
 ```
 
 ```mcel-acceptance
@@ -990,17 +1178,17 @@ problem: >
   The earlier Calculator runtime had a domain-ready planner entry and domain pack
   but no dedicated adapter registered with the MCEL domain-adapter registry.
 desired_behavior: >
-  Keep the Calculator semantic adapter registered, lane-explicit, receipt-backed,
+  Keep the canonical native Calculator binding lane-explicit, receipt-backed,
   and fully classified so the truth gate can verify fullApplicationSemanticReady
   without allowing hidden mutation or lane fallback.
 source_candidates:
   - main_computer/web/applications/scripts/calculator.js
-  - main_computer/web/applications/scripts/the retired Calculator semantic-adapter bridge
-  - main_computer/web/applications/scripts/mcel-domain-adapter-registry.js
+  - main_computer/web/applications/scripts/mcel-calculator-expanded-port.js
+  - main_computer/mcel_truth_audit.py
 required_checks:
-  - adapter reports runtimeCoreReady
-  - adapter reports fullApplicationSemanticReady only after all calculator intents are covered
-  - evaluateExpression and drawGraph receipts include input and result evidence
+  - native binding proof reports runtimeCoreReady
+  - fullApplicationSemanticReady requires independently verified coverage of all native intents
+  - evaluate and draw-graph receipts include input and result evidence
 ```
 
 ```mcel-finding

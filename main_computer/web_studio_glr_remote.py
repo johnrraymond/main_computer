@@ -80,7 +80,7 @@ def glr_ready(composition, owner, previous):
 
 def capture(root,project):
     local.admission(root,project,'remote-prod')
-    row,files=local.package()
+    row,files=local.package(root)
     evidence={'runtimes':[row|{'service':API}], 'recipe':release.sha([BOOTSTRAP,READY,release.GATEWAY]),'packaged':KIND}
     evidence['digest']=release.sha(evidence)
     return evidence,files

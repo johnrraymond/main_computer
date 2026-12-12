@@ -13,7 +13,9 @@ from urllib.parse import unquote, urlsplit
 INSTALL_INTENTS=frozenset({'preserve_selected_work','preserve_changeset','preserve_precise_work','establish_checkpoint','create_branch','publish_revision','publish_all','publish_checkpoint','fetch_remote_revision'})
 
 
-def retired():return os.environ.get('MAIN_COMPUTER_REVISION_LEGACY_RETIRED')=='1'
+def retired():
+    # Completed hard cutover: no environment-dependent legacy admission.
+    return True
 
 
 def retired_path(path):
