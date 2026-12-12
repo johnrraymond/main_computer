@@ -901,6 +901,13 @@
     const owner = mountOwners.get(root);
     return owner ? Object.freeze({...owner}) : null;
   }
+  // Read-only evidence from the same owner that admitted and rendered the IR.
+  // No capabilities, state values, or DOM mutations are involved.
+  function inspectSurface(root) {
+    const owner=mountOwners.get(root);
+    return owner?.status==="mounted" && root.isConnected && owner.readSurface
+      ? owner.readSurface() : null;
+  }
   function mount(root, ir, options = {}) {
     assert(root && root.nodeType === 1, "missing-root");
     assert(!mountOwners.has(root) && !root.hasAttribute("data-mcel-semantic-operational"), "already-mounted");
@@ -1168,7 +1175,7 @@
     }
     const refreshers = [];
     const taskRefreshPeriodMs = 5000;
-    const collectionHosts = new Map(), plotHosts = new Map(), documentHosts = new Map(), actionButtons = [], regionHosts = new Map(), receiptHosts = [], tabSwitchers = [], current = new Map(), targetRuns = new Map(), plotVersions = new WeakMap(), actionLabelStates = new WeakMap();
+    const collectionHosts = new Map(), plotHosts = new Map(), documentHosts = new Map(), actionButtons = [], regionHosts = new Map(), diagnosticNodeHosts = new Map(), receiptHosts = [], tabSwitchers = [], current = new Map(), targetRuns = new Map(), plotVersions = new WeakMap(), actionLabelStates = new WeakMap();
     let workAreaHosts=null;
     const collectionGroups=new WeakMap();
     const conditionedNodes=new Map(), sharedFieldInputs=new Map(), keyedCollectionRows=new WeakMap(), selectedRecordHosts=new Map(), typedRecordHosts=new Map();
@@ -2929,6 +2936,7 @@
     function renderNode(n) {
       const showLabel=options.labelGeneratedNodes||operationalNodeIds.has(n.id);
       const holder=elt("div",{"data-mcel-node":n.id,"data-node-kind":n.nodeKind});
+      diagnosticNodeHosts.set(n.id,holder);
       const formPresentation=options.formPresentation?.[n.sourceName||n.id.split(".").at(-1)];
       const formStyle=typeof formPresentation==="string"?formPresentation:formPresentation?.style;
       if(["toolbar","stacked"].includes(formStyle))holder.setAttribute("data-mcel-workarea-form",formStyle);
@@ -5282,6 +5290,55 @@
       const chosen=await execute('intent:select-file',{key:path},'workspace-restore');if(chosen.disposition!=='selected')return false;
       const opened=await execute('intent:open-source',{},'workspace-restore');return opened.disposition==='completed'&&documentWorkspaceState().activeFile===path;
     }
+    // Retain actual mount bindings rather than reconstructing ownership from
+    // an old adapter selector. The reader is non-enumerable so inspectMount
+    // remains the existing small lifecycle receipt.
+    Object.defineProperty(owner,"readSurface",{value:()=>{
+      const owned=el=>el?.closest("[data-mcel-semantic-operational]")===root;
+      const regions=[...root.querySelectorAll("[data-mcel-region]")].filter(owned);
+      const nodes=[...root.querySelectorAll("[data-mcel-node]")].filter(owned);
+      const semanticErrors=[],layoutErrors=[];
+      const boundRegions=[...regionHosts].map(([r,el])=>{
+        const matches=regions.filter(e=>e.getAttribute("data-mcel-region")===r.id);
+        if(matches.length!==1||matches[0]!==el)semanticErrors.push("region:"+r.id);
+        const parent=el.parentElement?.closest("[data-mcel-region]");
+        const expected=r.parentId===null?null:regionHosts.get(c.regions.get(r.parentId));
+        if((parent||null)!==expected)layoutErrors.push("parent:"+r.id);
+        return {id:r.id,parentId:r.parentId,observedParentId:parent?.getAttribute("data-mcel-region")||null};
+      });
+      for(const id of c.nodes.keys()){
+        const matches=nodes.filter(e=>e.getAttribute("data-mcel-node")===id);
+        if(matches.length!==1||matches[0]!==diagnosticNodeHosts.get(id))semanticErrors.push("node:"+id);
+      }
+      if(regions.length!==c.regions.size)semanticErrors.push("region-inventory");
+      // Embedded components may carry their own internal node markers; only
+      // the source-declared nodes above participate in the native contract.
+      if(workspacePlan&&!workspacePlan.documentWorkbench){
+        for(const zone of workspacePlan.zones)for(const id of zone.members){
+          const el=regionHosts.get(c.regions.get(id));
+          if(el?.closest("[data-mcel-zone]")?.getAttribute("data-mcel-zone")!==zone.id)
+            layoutErrors.push("zone:"+id);
+        }
+      }
+      const workspaces=[...tree.querySelectorAll('[data-mcel-zone="workspace"]')]
+        .filter(el=>owned(el)&&!el.parentElement.closest('[data-mcel-zone="workspace"]'));
+      const workspaceRequired=!!workspacePlan||expert;
+      const host=workspaces.length===1?workspaces[0]:workspaceRequired||workspaces.length>1?null:tree;
+      const roots=[...root.ownerDocument.querySelectorAll("[data-mcel-semantic-operational]")]
+        .filter(el=>el.getAttribute("data-mcel-semantic-operational")===ir.application.appId);
+      const primaryCount=host&&root.contains(host)&&roots.length===1&&
+        roots[0]===root&&tree===regionHosts.get(c.regions.get(c.rootId))&&regions.includes(tree)?1:0;
+      const primaryRegions=[...regionHosts].filter(([r,el])=>r.id!==c.rootId&&host?.contains(el)&&
+        el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0&&
+        global.getComputedStyle(el).visibility!=="hidden"&&!el.closest("[hidden],[inert]"));
+      return {schema:"mcel.native-surface-evidence.v1",appId:ir.application.appId,
+        surfaceId:ir.surfaces[0].id,composition:owner.composition,sourceIrHash:ir.fingerprints?.semantic||"",
+        declaredRegionCount:c.regions.size,observedRegionCount:regions.length,
+        declaredNodeCount:c.nodes.size,observedNodeCount:c.nodes.size-semanticErrors.filter(e=>e.startsWith("node:")).length,
+        regions:boundRegions,semanticErrors,layoutErrors,primaryCount,workspaceCount:workspaces.length,
+        visibleWorkspaceRegions:primaryRegions.length,host};
+    }});
+    try {global.MCELDiagnosticEvidence?.register?.(ir.application.appId,root,ir,undefined,{defer:true});}catch(_){}
     return Object.freeze({execute,
       ...(options.workspaceViewAddress?{restoreAddressableView:path=>addressableView?.restoreView(path)===true,workspaceOperationPending:()=>pendingConsequential.size>0}:{}),
       operationalPresentationReport:()=>nativeOperational?clone(nativeOperational):null,
@@ -5352,5 +5409,5 @@
         if(documentHosts.size) global.MainComputerMonacoAdapter?.dispose?.("semantic-unmount");
         root.replaceChildren();root.removeAttribute("data-mcel-semantic-operational");}});
   }
-  global.McelSemanticOperationalRuntime = Object.freeze({mount,inspectMount,checkSchema,contract,createSignalCandidate,composeEmbeddedNavigation});
+  global.McelSemanticOperationalRuntime = Object.freeze({mount,inspectMount,inspectSurface,checkSchema,contract,createSignalCandidate,composeEmbeddedNavigation});
 })(typeof globalThis !== "undefined" ? globalThis : this);

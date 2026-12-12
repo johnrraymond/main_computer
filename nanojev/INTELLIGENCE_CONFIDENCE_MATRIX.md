@@ -4,11 +4,13 @@ Research handbook — revision 4, 2026-12-10; SC16 faculty recovery and SC17 com
 
 The unit of assessment is a method applied to a specified task, not the class in the abstract. See [classification](INTELLIGENCE_CLASSIFICATION.md), [composition](INTELLIGENCE_COMPOSITION.md) and [qualification](INTELLIGENCE_QUALIFICATION.md). Ratings are ordinal engineering judgments, not fitted probabilities, confidence intervals or universal intelligence scores. Do not average the three dimensions into an adoption score.
 
+The [binding method-admission and deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation) supersedes older forward-reference and challenger labels for affected uses. Deprecation does not erase historical confidence scores.
+
 ## Scale and interpretation
 
 C = correctness (implements the stated mechanism); E = effectiveness (supports the stated use); G = generality (transfer outside the development evidence). The same 0–5 levels mean different evidence requirements on each axis, as specified in the qualification protocol. In brief, 0 is no supporting evidence; 1 preliminary; 2 controlled diagnostic; 3 closed-loop or directly demonstrated application; 4 replicated relevant conditions; 5 independently qualified within a bounded scope. For a mathematical property, direct proof or exhaustive bounded verification can qualify correctness without gameplay. For an empirical claim, a deterministic replay does not constitute independent conditions. Counterevidence lowers confidence in the specific use and is retained separately; 0 does not necessarily mean disproven. Confidence is not a score of intrinsic faculty quality.
 
-Disposition: Reference = provisional control; Challenger = opt-in comparative experiment; Diagnostic = use for research, not policy admission; Infrastructure = functioning measurement/authority mechanism; Open = unmet qualification requirement; Disfavored = evidence against this particular use; Admitted (bounded) = explicitly authorized application under the declared operational scope. Confidence scores alone do not authorize production cutover. Costs are relative classes: CPU arithmetic (A), game-law forecasting (F), native neural inference (N), statistical fitting (T), live campaigns (L), recording/storage (R). Multiple costs apply where shown; no measured cross-method timing is implied.
+Disposition: Deprecated = legacy controls or explicitly justified narrow diagnostics only; not a new integration default or fallback. Reference = provisional control; Challenger = opt-in comparative experiment; Diagnostic = use for research, not policy admission; Infrastructure = functioning measurement/authority mechanism; Open = unmet qualification requirement; Disfavored = evidence against this particular use; Admitted (bounded) = explicitly authorized application under the declared operational scope. Confidence scores alone do not authorize production cutover. Costs are relative classes: CPU arithmetic (A), game-law forecasting (F), native neural inference (N), statistical fitting (T), live campaigns (L), recording/storage (R). Multiple costs apply where shown; no measured cross-method timing is implied.
 
 ## R — Representation
 
@@ -54,13 +56,13 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 
 | ID | Method and application | C/E/G | Disposition | Cost | Evidence and limits |
 |---|---|---|---|---|---|
-| N01 | Frozen Wide scalar for ordinary action preference | 4/3/2 | Reference | N | EV01,EV11,EV15; conditional and live evidence; V3+Wide alone worsened shortages; incremental generalization beyond deterministic control unqualified |
+| N01 | Frozen Wide scalar for ordinary action preference | 4/3/2 | Deprecated | N | EV01,EV11,EV15; conditional and live evidence; V3+Wide alone worsened shortages; incremental generalization beyond deterministic control unqualified |
 | N02 | LoRA combined numerical readout for conditional crisis survival | 4/2/1 | Diagnostic | N/T | EV01; avoids three observed conditional capital losses; not a live adversarial result |
 | N03 | LoRA trajectory ridge for complementary survival preference | 4/2/1 | Diagnostic | N/T | EV01; standalone optimal in fresh archived crisis where blend failed |
 | N04 | Base/fitted ridge readouts for general conditional utility judgment | 4/2/1 | Diagnostic | N/T | EV01; base combined best pooled regret but one avoidable capital loss; no universal winner |
-| N05 | Wide economic specialist as candidate-specific domain advice | 4/1/1 | Diagnostic | N | EV03; attractive reused-case result fails fresh integrated replication; forecast economic domain more accurate on new deck |
-| N06 | Formula-Wide military specialist for focused advice | 3/2/1 | Diagnostic | N | EV03; development-selected specialist; no independent live combat competence |
-| N07 | Wide logistics scalar/probability/trajectory/blend advice | 4/1/1 | Diagnostic | N | EV04; inconsistent utility/population/energy consequences; some arithmetic forecasts stronger |
+| N05 | Wide economic specialist as candidate-specific domain advice | 4/1/1 | Deprecated | N | EV03; attractive reused-case result fails fresh integrated replication; forecast economic domain more accurate on new deck |
+| N06 | Formula-Wide military specialist for focused advice | 3/2/1 | Deprecated | N | EV03; development-selected specialist; no independent live combat competence |
+| N07 | Wide logistics scalar/probability/trajectory/blend advice | 4/1/1 | Deprecated | N | EV04; inconsistent utility/population/energy consequences; some arithmetic forecasts stronger |
 | N08 | Native numerical capture with prompt identity, cache and replay | 4/4/2 | Infrastructure | N/R | EV01,EV12,EV13,EV15; actual model calls and archived receipt checks; cache is not new inference or learning |
 
 ## S — Candidate selection
@@ -83,15 +85,15 @@ Disposition: Reference = provisional control; Challenger = opt-in comparative ex
 |---|---|---|---|---|---|
 | C01 | 75/25 composition for short-term population preservation | 4/4/2 | Reference | A/F | EV08,EV10,EV11,EV15; repeated same-seed math results across two law variants and preserved in original-nomination hybrid; no independent seed |
 | C02 | 75/25 composition for long-term joint civilization sustainability | 4/1/0 | Open | A/F/L | EV10,EV11,EV15; Restructured wait-relative zero shortages over six turns, Current five; lower reserves/capacity and no long-run evidence |
-| C03 | Fixed Wide/LoRA blends for ordinary/crisis complementarity | 4/2/1 | Diagnostic | N/A | EV01; AB and other blends differ, naive blending loses a fresh crisis; independent transfer limited |
-| C04 | Fixed AB + economic residual for general utility improvement | 4/1/1 | Disfavored | N/A | EV03; reused 1.517628→0.095833 regret; fresh 0.928526→1.100080 worsens |
+| C03 | Fixed Wide/LoRA blends for ordinary/crisis complementarity | 4/2/1 | Deprecated | N/A | EV01; AB and other blends differ, naive blending loses a fresh crisis; independent transfer limited |
+| C04 | Fixed AB + economic residual for general utility improvement | 4/1/1 | Deprecated | N/A | EV03; reused 1.517628→0.095833 regret; fresh 0.928526→1.100080 worsens |
 | C05 | Learned fixed/global/role/contextual specialist coordination | 4/2/1 | Diagnostic | T/A | EV03,EV04; candidate-specific advice needs separate relevance; no B3C arm passed joint gate |
 | C06 | Neural interpretation of specialist relevance vs no advice/shuffle | 3/1/1 | Diagnostic | N | EV03; designed controls exist; no independently qualified general relevance result in supplied record |
-| C07 | Bounded relative rank hybrid for complementary judgment | 4/3/1 | Reference | A/N | EV12,EV11; 55 direct overrides, completed trade with 75/25; original V3 hybrid worsens shortages |
+| C07 | Bounded relative rank hybrid for complementary judgment | 4/3/1 | Deprecated | A/N | EV12,EV11; 55 direct overrides, completed trade with 75/25; original V3 hybrid worsens shortages |
 | C08 | Relative rank as candidate-independent valuation | 4/0/0 | Disfavored | A | EV13; reversals with fixed forecasts/readouts; eligible-only ranking also dependent |
 | C09 | Wait-relative continuous scoring for invariant offsets/selection under irrelevant removal, fixed inputs | 5/4/3 | Challenger | A/N | EV13,EV15; live score receipts additionally verified; formula gives invariant offsets for fixed anchor/gate/eligibility, 0/560 tested reversals; proof scoped to retained inputs/tie semantics |
-| C10 | Wait-relative scoring for overall superior live gameplay versus rank | 4/1/0 | Challenger | A/N/L | EV13,EV15; live mixed objective outcomes: Current reserves improve at unchanged major outcomes; Restructured shortages 1→0 but fleet 30→26, capacity 15→14, capital energy 17→10; no overall superiority established |
-| C10b | Wait-relative scoring for short-horizon economic stability and complementary judgment | 4/3/1 | Reference | A/N/L | EV13,EV15; 16 direct neural overrides across 144 decisions; Current maintains trade and improves capital food/energy, Restructured achieves zero shortages and losses; only one seed, six turns; forward exploratory reference, not production admission |
+| C10 | Wait-relative scoring for overall superior live gameplay versus rank | 4/1/0 | Deprecated | A/N/L | EV13,EV15; live mixed objective outcomes: Current reserves improve at unchanged major outcomes; Restructured shortages 1→0 but fleet 30→26, capacity 15→14, capital energy 17→10; no overall superiority established |
+| C10b | Wait-relative scoring for short-horizon economic stability and complementary judgment | 4/3/1 | Deprecated | A/N/L | EV13,EV15; 16 direct neural overrides across 144 decisions; Current maintains trade and improves capital food/energy, Restructured achieves zero shortages and losses; only one seed, six turns; historical exploratory reference; deprecated for forward Wide integration |
 | C10c | Incremental generalization of hybrid intelligence beyond deterministic forecasting | 4/1/0 | Open | A/F/N/L | EV10,EV11,EV15; wait-relative versus math reduces combined shortages 10→5 and enables one trade but fleet 64→52; same seed, no independent transfer comparison; SC12A was the earlier exploratory protocol; see EV20 for expanded-universe evidence |
 | C11 | Bounded neural adjustment with legal eligibility and sealed decision authority | 4/4/2 | Infrastructure | A/N/R | EV12,EV11,EV13,EV15; 576 full-campaign hybrid decisions without invalid orders, offline scoring parity and live wait-relative arithmetic; manual hybrid qualification open |
 
@@ -247,3 +249,67 @@ See [SC22A](SC22A_DIRECTIONAL_SHIM_QUALIFICATION.md) for operator-supplied live 
 | Production | SC18 unchanged |
 
 Evidence: [SC22A](SC22A_DIRECTIONAL_SHIM_QUALIFICATION.md) records the supplied live report hash, exact counts and negative controls. [SC22B](SC22B_CROSS_SPECIALIST_SHIM_BAKEOFF.md) records expanded design, coverage and backend tests; no new neural measurements claimed.
+
+### SC22B live and SC22C context-dependent application (supersedes pending-live entries)
+
+| Boundary | Current disposition |
+|---|---|
+| SC22A composition | Positive preliminary historical evidence, 24/28 array and 7/8 unseen; two native positions |
+| SC22B cross-specialist transfer | Negative generalization: 2,408 calls; controlled array 84/200 central, 69/200 orthogonal; native 19/80, 20/80; controlled strength 6/80, 4/80 |
+| Contextual limitation | Fixed additive shifts before a linear ridge yield constant output differentials away from clipping; source-confirmed mechanism |
+| Multiplicative and context-conditioned feature shims | SC22C implemented, algebra and test-double acceptance; actual model competence unqualified |
+| Earlier-layer residual shim | Scoped actual PyTorch hook implementation and small-module test passed; pretrained model compatibility and benefit unqualified |
+| Context differences / opposite exact directions | 1,166/1,166 and 434/434 exact-reference checks on fresh controlled arm-position deck; model performance unknown |
+| Native transfer / competitive superiority | Unqualified; native source cohort reused, pairwise coverage absent in SC22B |
+| Production | SC18 unchanged |
+
+Full evidence, definitions, hashes, commands and limitations: [SC22C](SC22C_CONTEXT_DEPENDENT_SHIMS.md).
+
+### SC22C live closeout — current method dispositions
+
+| Application | Current disposition |
+|---|---|
+| Generic Wide strategic inference and legacy hybrid readouts | Deprecated; historical-only for new strategic integration |
+| Base geometric native probability | Deprecated; 22/22 out of range in SC22 |
+| Historical matched ridge and explicit prompt objective conditioning for contextual shim control | Deprecated for this application; retain bounded historical controls |
+| Fixed additive, multiplicative, RBF-conditioned and layer-4 broadcast SC22 shims | Deprecated in tested configurations; native opposite-context 0/46 each |
+| Exact SC22 reference, Taguchi/foldover, contextual tests, capture/replay | Retained infrastructure and mathematical controls |
+| SC22A composition | Preliminary positive observation retained, not general qualification |
+| New neural method | Unqualified pending evidence reconciliation; no legacy fallback |
+| SC18 production | Unchanged |
+
+[Full measured live results](SC22C_CONTEXT_DEPENDENT_SHIMS.md#live-closeout-and-disposition). The fixed-input scoring invariance result C09 remains mathematically valid; its Wide application is deprecated, not the algebraic property. No new score is invented from deprecation.
+
+
+## SC23A — deterministic operator substitution (2026-12-11)
+
+See [SC23A deterministic inference architecture](SC23A_DETERMINISTIC_INFERENCE_ARCHITECTURE.md). Before any neural substitution, implement exact deterministic head contracts and qualify the resulting native game behavior. The preferred neutral witness preserves the SC18/SC20C objective (geometric-capability and faculty-trajectory contracts); the SC22 probability/trajectory/preference formulation remains a separate challenger because it changes strategic priorities. 76 regression tests pass, source-bound SC18 replay preserves 38 transitions and fresh neutral stable-base peace preserves 38 matched transitions. Probability challenger parity and a one-turn all-civilization personality witness do not qualify neural inference or superiority. Stable-base extended campaigns and personality qualification remain open. All deprecations and existing production authority remain binding.
+
+### SC23B native candidate (open)
+
+| Mechanism | Disposition | Evidence |
+|---|---|---|
+| Pinned bare Qwen empty-thinking decoder + newly fitted NC direct/complex readouts for SC23A stable slots | Unqualified research candidate | [SC23B](SC23B_NATIVE_INFERENCE_QUALIFICATION.md); 75 backend tests, exact held-out winner gates 12/12 per arm under reference values; native model unavailable. No empirical Qwen inference or gameplay authority demonstrated. |
+
+No reactivation of deprecated methods. The stable neutral objective remains unchanged; the two numerical-head contracts are now explicit live qualification targets.
+
+## SC23C evidence update
+
+SC23B fresh readouts: all four live numerical groups failed; retired for forward integration. SC23C mathematical equivalence and deterministic native implementation verified (38 transitions; 1,260 mock calls). Retained SC16D Bayesian head: two historical held-out cases, shadow-only; new 152-question native acceptance not yet executed on actual model. No evidence for neural decision competence or personality control in this application. See [SC23C](SC23C_RETAINED_BAYES_SUBSTITUTION.md).
+
+## SC23D — integrated personality qualification
+
+See [SC23D](SC23D_CIVILIZATION_PERSONALITY_SHIMS.md) for the single native run replacing the SC23C neutral-only entry. The unchanged retained Bayesian faculty is examined with original AI16 token-address interventions, independent calibration and held-out directional effects, L8 multi-site composition, and matched neutral and per-civilization gameplay. The mock defines a precise prior-odds perception effect; actual inference uses the original unchanged native prompt and selected existing token address, never a teacher adjustment. This is a research candidate, not admission or a revival of generic Wide/failed feature shims. No new head or fitting.
+
+### AI18 evidence policy and SC23D correction
+
+SC23D's 152-case live neutral failure supersedes the small Bayesian shadow sample for strategic relative-power use (MAE .2033 versus .1450 constant, 2/6 decisions). The former two-case qualification is not broad transfer evidence. No learned personality result was obtained. Preserve historical entries but treat this application as deprecated for forward integration. [AI18](AI18_COMPREHENSIVE_INFERENCE_AUDIT.md) will provide same-contract fresh screening and confirmation evidence, not a global score. Until actual receipts exist, new binding slots, unavailable artifacts and test-double success do not raise competence ratings.
+
+### AI18 faculty-scoped evidence update (2026-12-11)
+
+See [ranked whitelist and live receipts](AI18_FACULTY_WHITELIST.md#new-live-evidence-0122-a_bare). 0122-A bare reader: G1 object F1 .97549 (3/4 exact), graph object F1 .96311 but relationship F1 .20395, relational binding G2 .17182, counterfactual G2 .14773, reversal G2 zero. All 28 outputs valid; 0/24 exact non-object rows, 0/8 complete paired groups. Retain G1 object-only research; exclude the tested G2/contextual uses from integration. 3.812746 seconds for 28 scored cells, 73.27 seconds initialization. Small independent group count and no confirmation preclude production qualification. Dual original/restart graylisted: blocked at tokenizer identity, not measured; excluded from the active whitelist and examination queue (AI18G). GS03 LoRA win probability and base trajectory remain provisional narrow candidates only. All prior negative results and confidence boundaries remain intact.
+
+
+### AI18K — Current operator disposition (2026-12-11)
+
+See [binding faculty adjudication](AI18_FACULTY_WHITELIST.md#ai18k--operator-adjudication). Whitelist Taguchi/L8-selected multifactor conditioning within its demonstrated scope, not SC22 independent contextual shims. Graylist AI16 adaptive addressing and recovered native checkpoints 100/200/300/400 (400 blocked, no measured recovery denominator for the others). Blacklist the tested unconditioned native vocabulary mathematical/strategic substitution, not literal recognition or AI15 conditioned vocabulary. Earlier experimental authorizations for these entries are closed; no new inference, repair, fallback or production admission. Preserve existing integrated G1, AI15, fixed-address, Dual and other dispositions.

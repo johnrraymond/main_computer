@@ -56,6 +56,7 @@ except ImportError:  # Direct script execution from the repository root.
 
 REPORT_SCHEMA = "mcel-repository-truth-audit-v1"
 REPORT_VERSION = "mcel-repository-truth-audit-v1"
+APPLICATION_REPORT_SCHEMA = "mcel-application-truth-audit-v1"
 DEFAULT_MAX_EVIDENCE_AGE_HOURS = 7 * 24
 DEFAULT_PORTABLE_CERTIFICATE = Path("runtime/reports/mcel-portable/mcel-portable-certification.json")
 DEFAULT_OUTPUT_DIR = Path("runtime/reports/mcel-truth-audit")
@@ -190,6 +191,7 @@ const originalRegistry = sandbox.McelDomainAdapterRegistry;
 const admittedPackage = input.packageProofs || {};
 const admittedHostBound = input.hostBoundSemanticProofs || {};
 const admittedBindings = input.browserBindings || {};
+const admittedNative = input.nativeOperationalProofs || {};
 const adapterRegistry = {
   REGISTRY_VERSION: originalRegistry.REGISTRY_VERSION,
   AUTHORITY: originalRegistry.AUTHORITY,
@@ -198,12 +200,25 @@ const adapterRegistry = {
       appId, adapterId: admittedPackage[appId].adapterId
     })), ...Object.keys(admittedHostBound).map(appId => ({
       appId, adapterId: admittedHostBound[appId].adapterId
+    })), ...Object.keys(admittedNative).filter(appId => admittedNative[appId].readiness).map(appId => ({
+      appId, adapterId: admittedNative[appId].readiness.adapterId
     }))];
   },
   evaluateAdapterReadiness(appId) {
     const base = originalRegistry.evaluateAdapterReadiness(appId);
     const pkg = admittedPackage[appId];
     const host = admittedHostBound[appId];
+    const native = admittedNative[appId];
+    // Native proof is admitted only by the repository audit, never by a
+    // mounted DOM or an adapter's own readiness assertion. Do not resurrect a
+    // retired adapter; the readiness object is an audit-only evidence view.
+    if (native?.schema === "mcel.native-operational-admission.v1" && native.appId === appId &&
+        native.nativeEffectsVerified === true && native.readiness &&
+        ["admitted", "requirements-reconciliation-required"].includes(native.status)) {
+      return {...native.readiness, appId,
+        authority: input.appId ? "admitted-application-native-operational-evidence" :
+          "admitted-canonical-native-operational-evidence"};
+    }
     // Host-bound generated adapters are not retired DOM domain adapters.
     // Only Python's independently admitted, source-bound effect witness can
     // supply readiness to the unchanged canonical JavaScript truth gate.
@@ -251,7 +266,18 @@ const options = {
   now: input.now,
   maxEvidenceAgeMs: input.maxEvidenceAgeMs
 };
-const truthSnapshot = sandbox.McelAppTruthGate.buildTruthSnapshot(options);
+const gate = sandbox.McelAppTruthGate;
+let truthSnapshot;
+if (input.appId) {
+  const app = gate.evaluateAppTruth(input.appId, options);
+  const findingCounts = {};
+  for (const code of app.findingCodes) findingCounts[code] = (findingCounts[code] || 0) + 1;
+  truthSnapshot = {schema: gate.SNAPSHOT_SCHEMA, contractVersion: gate.CONTRACT_VERSION,
+    generatedAt: app.generatedAt, appCount: 1, appIds: [app.appId],
+    statusCounts: {[app.overallStatus]: 1}, findingCounts, apps: [app]};
+} else {
+  truthSnapshot = gate.buildTruthSnapshot(options);
+}
 
 process.stdout.write(JSON.stringify({
   truthSnapshot,
@@ -390,11 +416,20 @@ def evidence_freshness(
     }
 
 
+def _scope_covers_app(scope: Mapping[str, Any], app_id: str) -> bool:
+    """Declared coverage is necessary, but not sufficient for admission."""
+    return (scope.get("schema") == "mcel-evidence-scope-v1"
+            and scope.get("kind") in {"canonical", "app-scoped", "scenario-scoped"}
+            and scope.get("canonical") is (scope.get("kind") == "canonical")
+            and app_id in _safe_list(scope.get("coveredApps")))
+
+
 def discover_latest_evidence_path(
     *,
     repo: Path,
     search_root: Path,
     label: str,
+    app_id: str | None = None,
 ) -> Path | None:
     """Return the newest schema-matching evidence report under *search_root*."""
 
@@ -413,7 +448,13 @@ def discover_latest_evidence_path(
         if not _matches_evidence_schema(value, label=label):
             continue
         declared_scope = _declared_evidence_scope(value)
-        if declared_scope and declared_scope.get("canonical") is False:
+        if app_id:
+            if not (app_id in _safe_list(declared_scope.get("coveredApps"))
+                    or app_id in _safe_list(declared_scope.get("selectedApps"))
+                    or any(isinstance(scenario, str) and scenario.startswith(app_id + ".")
+                           for scenario in _safe_list(declared_scope.get("selectedScenarioIds")))):
+                continue
+        elif declared_scope and declared_scope.get("canonical") is False:
             continue
         top = value if isinstance(value, Mapping) else {}
         generated = _parse_timestamp(
@@ -438,6 +479,7 @@ def select_evidence_path(
     default_path: Path,
     search_root: Path,
     label: str,
+    app_id: str | None = None,
 ) -> tuple[Path | None, str, bool]:
     """Resolve explicit, latest-discovered, or conventional evidence selection."""
 
@@ -447,9 +489,9 @@ def select_evidence_path(
         )
     if requested_path is not None:
         return requested_path, "explicit", True
-    if use_latest:
+    if use_latest or app_id:
         return (
-            discover_latest_evidence_path(repo=repo, search_root=search_root, label=label),
+            discover_latest_evidence_path(repo=repo, search_root=search_root, label=label, app_id=app_id),
             "latest",
             False,
         )
@@ -571,9 +613,13 @@ def evidence_binding(
     )
 
 
-def truth_eligible_evidence(evidence: EvidenceInput, binding: Mapping[str, Any]) -> Any:
+def truth_eligible_evidence(evidence: EvidenceInput, binding: Mapping[str, Any], *,
+                            app_id: str | None = None) -> Any:
     """Never allow explicitly mismatched or unsupported evidence to prove truth."""
 
+    if app_id:
+        return evidence.value if (binding.get("status") == "exact"
+                                  and _evidence_input_ready(evidence.metadata, app_id=app_id)) else None
     if binding.get("status") in {"mismatch", "unsupported"}:
         return None
     scope = _safe_dict(evidence.metadata.get("evidenceScope"))
@@ -919,6 +965,242 @@ def _admitted_browser_bindings(runtime_evidence: Any) -> dict[str, Any]:
     return result
 
 
+
+NATIVE_OPERATIONAL_SCHEMA = "mcel.native-operational-admission.v1"
+
+
+def _evidence_input_ready(meta: Mapping[str, Any], *, app_id: str | None = None) -> bool:
+    if not (_safe_dict(meta.get("repositoryBinding")).get("status") == "exact"
+            and _safe_dict(meta.get("freshness")).get("status") == "fresh"):
+        return False
+    if app_id:
+        admission = _safe_dict(meta.get("applicationAdmission"))
+        return (_scope_covers_app(_safe_dict(meta.get("evidenceScope")), app_id)
+                and admission.get("appId") == app_id and admission.get("admitted") is True)
+    return _safe_dict(meta.get("evidenceScope")).get("status") == "canonical"
+
+
+def _native_evidence_inputs_ready(runtime: Mapping[str, Any], acceptance: Mapping[str, Any], *,
+                                  app_id: str | None = None) -> bool:
+    return all(_evidence_input_ready(meta, app_id=app_id) for meta in (runtime, acceptance))
+
+
+def _native_effect_contracts_pass(repo: Path, registry: Any, app_id: str,
+                                  acceptance: Mapping[str, Any], oracle_selector: str | None = None) -> bool:
+    """Independently check the existing runner's exact contract execution records.
+
+    A generic app-level pass is not an effect witness. Every currently due
+    contract must be present exactly once, use its current selectors, have a
+    complete successful execution, and include the reviewed effect oracle when one is required.
+    Filtered, skipped, xfailed or merely declared tests cannot qualify.
+    """
+    from main_computer import mcel_acceptance_runner as runner
+    bindings, _ = runner.load_bindings(runner.DEFAULT_BINDINGS, repo)
+    blocks = [b for b in runner.acceptance_contracts(registry) if b.app == app_id]
+    due = {b.block_id: b for b in blocks if b.status in runner.ENFORCEABLE_STATUSES}
+    apps = [a for a in _safe_list(acceptance.get("results")) if _safe_dict(a).get("appId") == app_id]
+    if not due or len(apps) != 1 or apps[0].get("status") != "pass" or apps[0].get("passed") is not True:
+        return False
+    records = _safe_list(apps[0].get("contracts"))
+    ids = [_safe_dict(r).get("contractId") for r in records]
+    if len(ids) != len(set(ids)) or set(ids) != {b.block_id for b in blocks}:
+        return False
+    oracle_executed = False
+    for record in records:
+        contract_id = record["contractId"]
+        if contract_id not in due:
+            if record.get("enforceable") is not False or record.get("status") != "not-due":
+                return False
+            continue
+        binding = bindings.get(contract_id)
+        if binding is None or binding.app_id != app_id:
+            return False
+        selectors = list(binding.selectors)
+        command = _safe_list(record.get("command"))
+        summary = runner.parse_pytest_summary(_safe_string(record.get("stdout")))
+        passed = summary.get("passed", 0)
+        if not all((record.get("appId") == app_id, record.get("bindingId") == binding.binding_id,
+                    record.get("bindingSourcePath") == binding.source_path,
+                    record.get("bindingSource") == binding.source_kind,
+                    record.get("declaredSelectors") == list(binding.declared_selectors),
+                    record.get("declarationStatus") == due[contract_id].status,
+                    record.get("enforceable") is True, record.get("executed") is True,
+                    record.get("status") == "pass", record.get("passed") is True,
+                    type(record.get("returnCode")) is int and record["returnCode"] == 0,
+                    record.get("selectors") == selectors,
+                    command[1:] == ["-m", "pytest", *selectors, "-q", "--color=no"],
+                    passed > 0, record.get("testCount") == passed,
+                    record.get("summary") == summary,
+                    not any(summary.get(key, 0) for key in
+                            ("failed", "errors", "skipped", "xfailed", "xpassed", "deselected")))):
+            return False
+        oracle_executed |= oracle_selector in selectors
+    return oracle_selector is None or oracle_executed
+
+
+def _application_evidence_admission(repo: Path, evidence: EvidenceInput, metadata: Mapping[str, Any],
+                                    app_id: str, scenarios: Sequence[Any]) -> dict[str, Any]:
+    """Check actual selected-app coverage against the existing producer authorities."""
+    label = metadata.get("label")
+    value = evidence.value
+    reason = "admitted"
+    if metadata.get("present") is not True:
+        reason = "missing"
+    elif not _matches_evidence_schema(value, label=label):
+        reason = "unsupported-schema"
+    elif _safe_dict(metadata.get("repositoryBinding")).get("status") != "exact":
+        reason = "repository-not-exact"
+    elif _safe_dict(metadata.get("freshness")).get("status") != "fresh":
+        reason = "freshness-required"
+    elif not _scope_covers_app(_safe_dict(metadata.get("evidenceScope")), app_id):
+        reason = "application-not-covered"
+    elif label == "runtime":
+        expected = {scenario.id: scenario.route for scenario in scenarios}
+        scope = _safe_dict(metadata.get("evidenceScope"))
+        if not expected or not set(expected).issubset(_safe_list(scope.get("coveredScenarioIds"))):
+            reason = "incomplete-scenario-scope"
+        else:
+            for key in ("results", "trials"):
+                rows = [row for row in _safe_list(value.get(key))
+                        if isinstance(row, Mapping) and row.get("app") == app_id]
+                if (len(rows) != len(expected) or {row.get("scenarioId") for row in rows} != set(expected)
+                        or any(row.get("route") != expected.get(row.get("scenarioId"))
+                               or (row.get("status") if key == "results" else
+                                   _safe_dict(row.get("classification")).get("status")) != "pass"
+                               or row.get("mountSelfTestsOnly") is not False for row in rows)):
+                    reason = "incomplete-or-failed-runtime-scenarios"
+                    break
+    else:
+        from main_computer import mcel_acceptance_runner as runner
+        try:
+            registry = runner.load_requirements_registry(repo)
+            if not _native_effect_contracts_pass(repo, registry, app_id, value):
+                reason = "incomplete-or-failed-acceptance-contracts"
+        except Exception:
+            reason = "acceptance-contract-validation-error"
+    return {"appId": app_id, "admitted": reason == "admitted", "reason": reason}
+
+
+def _native_operational_proofs(repo: Path, runtime: Any, acceptance: Any, *,
+                               runtime_metadata: Mapping[str, Any], acceptance_metadata: Mapping[str, Any],
+                               qualification_app: str | None = None) -> dict[str, Any]:
+    """Join current native mount/IR, actual served bytes and independent effects.
+
+    The first reviewed effect coverage is Calculator. Other apps require their
+    own existing effect witnesses to be reviewed before admission. No runtime
+    or acceptance result is synthesized here, and no production code is changed.
+    """
+    app_id = "calculator"
+    if qualification_app and qualification_app != app_id:
+        return {}
+    report: dict[str, Any] = {"schema": NATIVE_OPERATIONAL_SCHEMA, "appId": app_id,
+                              "status": "blocked", "nativeEffectsVerified": False}
+    result = {app_id: report}
+    if not _native_evidence_inputs_ready(runtime_metadata, acceptance_metadata, app_id=qualification_app):
+        report["reason"] = ("exact-fresh-application-runtime-and-acceptance-required" if qualification_app
+                            else "exact-fresh-canonical-runtime-and-acceptance-required")
+        return result
+    if not isinstance(runtime, Mapping) or not isinstance(acceptance, Mapping):
+        report["reason"] = "runtime-or-acceptance-report-unavailable"
+        return result
+    try:
+        from main_computer import flog_mcel_runtime_smoke as flog
+        from main_computer import mcel_acceptance_runner as runner
+        from main_computer.mcel_calculator_expanded_host import compile_expanded, render_expanded_page
+        from tools.mcel_calculator_functional_parity_frob import NATIVE_EFFECT_CASES
+        from tools.mcel_functional_auth import ORIGIN
+        from urllib.parse import urlsplit, parse_qs
+        ir = compile_expanded(repo)
+        intent_ids = sorted(i["id"] for i in ir["intents"])
+        if intent_ids != sorted(NATIVE_EFFECT_CASES):
+            report["reason"] = "native-intent-inventory-not-covered-by-effect-oracle"
+            return result
+        trials = [t for t in _safe_list(runtime.get("trials")) if _safe_dict(t).get("app") == app_id]
+        if len(trials) != 1:
+            report["reason"] = "unique-native-runtime-trial-required"
+            return result
+        trial = trials[0]
+        nav = _safe_dict(trial.get("childNavigation"))
+        source = _safe_dict(nav.get("documentSource"))
+        owner = _safe_dict(trial.get("nativeMount"))
+        diagnosis = _safe_dict(trial.get("diagnosis"))
+        native = _safe_dict(_safe_dict(diagnosis.get("measurements")).get("nativeSurface"))
+        html = render_expanded_page(repo, promoted=True).encode("utf-8")
+        expected_hash = _sha256_bytes(html)
+        report["documentSha256"] = {"expected": expected_hash, "observed": source.get("sha256")}
+        url = urlsplit(_safe_string(nav.get("url")))
+        origin = urlsplit(ORIGIN)
+        if not all((trial.get("scenarioId") == "calculator.default-load",
+                    trial.get("route") == "/applications/calculator",
+                    nav.get("scope") == "canonical-shell-child", nav.get("httpStatus") == 200,
+                    (url.scheme, url.netloc, url.path) == (origin.scheme, origin.netloc, "/applications/calculator"),
+                    parse_qs(url.query).get("mcel-shell-child") == ["1"],
+                    source.get("status") == "observed", source.get("sha256") == expected_hash,
+                    source.get("bytes") == len(html),
+                    owner.get("schema") == "mcel.operational-mount.v1", owner.get("appId") == app_id,
+                    owner.get("status") == "mounted", owner.get("rootCount") == 1,
+                    type(owner.get("generation")) is int and owner["generation"] > 0,
+                    isinstance(nav.get("documentTimeOrigin"), (int, float)) and nav["documentTimeOrigin"] > 0,
+                    owner.get("documentTimeOrigin") == nav.get("documentTimeOrigin"),
+                    native.get("schema") == "mcel.native-surface-evidence.v1", native.get("appId") == app_id,
+                    native.get("sourceIrHash") == ir["fingerprints"]["semantic"],
+                    native.get("surfaceId") == ir["surfaces"][0]["id"],
+                    native.get("composition") == owner.get("composition"),
+                    native.get("semanticErrors") == [], native.get("layoutErrors") == [],
+                    native.get("primaryCount") == 1,
+                    native.get("declaredNodeCount") == native.get("observedNodeCount") == len(ir["surfaces"][0]["nodes"]),
+                    native.get("declaredRegionCount") == native.get("observedRegionCount") > 0,
+                    trial.get("mountSelfTestsOnly") is False,
+                    _safe_dict(trial.get("classification")).get("status") == "pass",
+                    flog.classify_diagnosis(diagnosis, conformance_required=True,
+                                            required_layer_ids=flog.BASELINE_LAYER_IDS)["status"] == "pass")):
+            report["reason"] = "native-source-mount-or-diagnostic-proof-mismatch"
+            return result
+        registry = runner.load_requirements_registry(repo)
+        if not _native_effect_contracts_pass(repo, registry, app_id, acceptance,
+                                            "tests/test_mcel_calculator_functional_parity_frob.py"):
+            report["reason"] = "current-unfiltered-native-effect-acceptance-required"
+            return result
+        # Preserve the requirements authority: the obsolete eleven-intent
+        # declaration is not equivalent to seven native operations. Surface
+        # and native binding proof are recorded; full semantic readiness is
+        # withheld until the structured requirements have been reconciled.
+        declarations = sorted("intent:" + b.block_id.split(".intent.", 1)[1]
+                              for b in registry.blocks if b.app == app_id and b.block_type == "mcel-intent"
+                              and ".intent." in b.block_id)
+        contract_blocks = [b for b in runner.acceptance_contracts(registry) if b.app == app_id]
+        requirements_match = (declarations == intent_ids and not any(
+            "host-bound" in _safe_string(b.fields.get("target")) for b in contract_blocks))
+        count = len(intent_ids)
+        missing = sorted(set(declarations) - set(intent_ids))
+        report.update(status="admitted" if requirements_match else "requirements-reconciliation-required",
+                      reason="native-intent-and-effect-evidence-verified" if requirements_match else "structured-intent-authority-still-describes-retired-architecture",
+                      nativeEffectsVerified=True, intentIds=intent_ids, requiredIntentIds=declarations,
+                      missingRequirementIntentIds=missing, effectOracle="tests/test_mcel_calculator_functional_parity_frob.py::test_complete_canonical_browser_oracle",
+                      effectScope="isolated-native-dispatch-and-embedded-chat; provider-transport-mocked",
+                      readiness={"registryAdapterPresent": True,
+                                 "adapterId": app_id + "-native-operational-evidence",
+                                 "adapterKind": "source-bound-native-operational-proof",
+                                 "adapterVersion": NATIVE_OPERATIONAL_SCHEMA,
+                                 "runtimeCoreReady": True, "runtimeBindingCoverageAvailable": True,
+                                 "runtimeBindingAuditReady": True, "runtimeBindingReady": True,
+                                 "runtimeBoundIntentCount": count, "adapterLocalIntentCount": 0,
+                                 "unboundIntentCount": 0, "unboundIntentIds": [],
+                                 "executableIntentCount": count, "totalIntentCount": count,
+                                 "intentCoverageReady": requirements_match, "intentCoverageAuditReady": requirements_match,
+                                 "fullApplicationSemanticReady": requirements_match,
+                                 "semanticRuntimeReady": requirements_match,
+                                 "operationalSemanticRuntimeReady": requirements_match,
+                                 "semanticRuntimeScope": "native-intent-and-isolated-effect-evidence",
+                                 "missingApplicationSemantics": missing})
+    except Exception as exc:
+        # Report absence or mismatch; never promote from an incomplete audit.
+        report.update(status="blocked", nativeEffectsVerified=False,
+                      reason="native-operational-evidence-validation-error", errorClass=type(exc).__name__)
+        report.pop("readiness", None)
+    return result
+
+
 def run_truth_gate(
     *,
     repo: Path,
@@ -930,6 +1212,8 @@ def run_truth_gate(
     package_proofs: Mapping[str, Any] | None = None,
     browser_bindings: Mapping[str, Any] | None = None,
     host_bound_semantic_proofs: Mapping[str, Any] | None = None,
+    native_operational_proofs: Mapping[str, Any] | None = None,
+    app_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute the browser truth authority under a small Node VM bridge."""
 
@@ -951,14 +1235,19 @@ def run_truth_gate(
             "can be discovered automatically."
         )
 
+    def scoped(proofs: Mapping[str, Any] | None) -> dict[str, Any]:
+        return {key: value for key, value in (proofs or {}).items() if not app_id or key == app_id}
+
     payload = {
+        "appId": app_id,
         "coreScripts": [str(path.resolve()) for path in core_scripts],
         "adapterScripts": [str(path.resolve()) for path in adapter_scripts],
         "runtimeEvidence": runtime_evidence,
         "acceptanceEvidence": acceptance_evidence,
-        "packageProofs": dict(package_proofs or {}),
-        "hostBoundSemanticProofs": dict(host_bound_semantic_proofs or {}),
-        "browserBindings": dict(browser_bindings or {}),
+        "packageProofs": scoped(package_proofs),
+        "hostBoundSemanticProofs": scoped(host_bound_semantic_proofs),
+        "browserBindings": scoped(browser_bindings),
+        "nativeOperationalProofs": scoped(native_operational_proofs),
         "now": now,
         "maxEvidenceAgeMs": max(0, int(max_evidence_age_ms)),
     }
@@ -1048,6 +1337,7 @@ def app_enforcement(
     *,
     require_fresh_runtime: bool,
     require_acceptance: bool,
+    qualification: bool = False,
 ) -> dict[str, Any]:
     """Translate authoritative truth into CI reasons without rewriting findings."""
 
@@ -1111,6 +1401,13 @@ def app_enforcement(
             )
         )
 
+    if qualification and claims.get("semanticRuntimeProven") is not True:
+        reasons.append(_audit_reason(
+            "audit-application-semantic-runtime-not-proven",
+            "Application qualification requires complete semantic runtime and effects proof.",
+            category="required-evidence-gap", source="mcel-truth-audit-policy",
+            detail={"appId": app_id},
+        ))
     reasons.sort(key=lambda item: (item["code"], item["message"]))
     return {
         "status": "fail" if reasons else "pass",
@@ -1192,6 +1489,9 @@ def _count_values(values: Iterable[str]) -> dict[str, int]:
 
 
 def evidence_input_status(label: str, metadata: Mapping[str, Any]) -> str:
+    admission = _safe_dict(metadata.get("applicationAdmission"))
+    if admission:
+        return "application-exact" if admission.get("admitted") is True else "application-" + _safe_string(admission.get("reason"))
     binding = _safe_dict(metadata.get("repositoryBinding"))
     binding_status = _safe_string(binding.get("status")) or "absent"
     if binding_status == "mismatch":
@@ -1228,6 +1528,7 @@ def build_audit_report(
     require_acceptance: bool,
     require_repo_match: bool,
     max_evidence_age_hours: float,
+    app_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the repository audit envelope around the canonical truth snapshot."""
 
@@ -1235,12 +1536,15 @@ def build_audit_report(
         [dict(item) for item in _safe_list(truth_snapshot.get("apps")) if isinstance(item, Mapping)],
         key=lambda item: _safe_string(item.get("appId")),
     )
+    if app_id and [truth.get("appId") for truth in truth_apps] != [app_id]:
+        raise McelTruthAuditError("Application qualification requires exactly the selected truth record.")
     audit_apps: list[dict[str, Any]] = []
     for truth in truth_apps:
         enforcement = app_enforcement(
             truth,
             require_fresh_runtime=require_fresh_runtime,
             require_acceptance=require_acceptance,
+            qualification=bool(app_id),
         )
         findings = [item for item in _safe_list(truth.get("findings")) if isinstance(item, Mapping)]
         audit_apps.append(
@@ -1272,6 +1576,15 @@ def build_audit_report(
         scope_status = _safe_string(scope.get("status")) or "missing"
         required = require_fresh_runtime if label == "runtime" else require_acceptance
 
+        if app_id:
+            if not _evidence_input_ready(metadata, app_id=app_id):
+                evidence_audit_reasons.append(_audit_reason(
+                    f"audit-application-{label}-evidence-not-admitted",
+                    f"Selected application {label} evidence did not meet qualification requirements.",
+                    category="required-evidence-gap", source="mcel-truth-audit-policy",
+                    detail={"appId": app_id, **_safe_dict(metadata.get("applicationAdmission"))},
+                ))
+            continue
         if binding_status == "mismatch":
             evidence_audit_reasons.append(
                 _audit_reason(
@@ -1414,7 +1727,7 @@ def build_audit_report(
 
     summary = {
         "status": "fail" if check_failed else "pass",
-        "mode": "check" if check else "report-only",
+        "mode": "application-qualification" if app_id else ("check" if check else "report-only"),
         "appCount": len(audit_apps),
         "blockingAppCount": len(blocking_apps),
         "blockingReasonCount": app_reason_count + len(audit_level_reasons),
@@ -1445,11 +1758,12 @@ def build_audit_report(
     }
 
     return {
-        "schema": REPORT_SCHEMA,
-        "version": REPORT_VERSION,
+        "schema": APPLICATION_REPORT_SCHEMA if app_id else REPORT_SCHEMA,
+        "version": APPLICATION_REPORT_SCHEMA if app_id else REPORT_VERSION,
         "generatedAt": _safe_string(truth_snapshot.get("generatedAt")),
         "configuration": {
             "check": bool(check),
+            **({"qualificationAppId": app_id, "releaseCertificationEligible": False} if app_id else {}),
             "maxEvidenceAgeHours": float(max_evidence_age_hours),
             "requireFreshRuntime": bool(require_fresh_runtime),
             "requireAcceptance": bool(require_acceptance),
@@ -1483,7 +1797,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     apps = [item for item in _safe_list(report.get("apps")) if isinstance(item, Mapping)]
 
     lines = [
-        "# MCEL repository truth audit",
+        ("# MCEL application truth qualification — " + configuration["qualificationAppId"]
+         if configuration.get("qualificationAppId") else "# MCEL repository truth audit"),
         "",
         f"- Schema: `{_safe_string(report.get('schema'))}`",
         f"- Generated: `{_safe_string(report.get('generatedAt'))}`",
@@ -1518,6 +1833,19 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                 f"checked `{_safe_string(item.get('path'))}`"
             )
         )
+
+        if configuration.get("qualificationAppId"):
+            admission = _safe_dict(item.get("applicationAdmission"))
+            lines.append(f"  - Qualification admission: `{_safe_string(admission.get('reason'))}`")
+
+    native_proofs = _safe_dict(report.get("nativeOperationalProofs"))
+    if native_proofs:
+        lines.extend(["", "## Native operational evidence", ""])
+        for app_id, proof in sorted(native_proofs.items()):
+            lines.append(f"- {app_id}: `{proof.get('status')}` — `{proof.get('reason')}`")
+            missing = _safe_list(proof.get("missingRequirementIntentIds"))
+            if missing:
+                lines.append("  - Unreconciled requirements: " + ", ".join(f"`{item}`" for item in missing))
 
     lines.extend(
         [
@@ -1633,13 +1961,27 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "",
         ]
     )
+    if configuration.get("qualificationAppId"):
+        lines.extend([
+            "## Application qualification boundary", "",
+            "- Application qualification always enforces exact-source, fresh runtime and acceptance evidence,",
+            "  complete scenario and contract coverage, and proven semantic runtime for the selected app.",
+            "- This report cannot satisfy repository-wide release or portable promotion certification.", "",
+        ])
     return "\n".join(lines)
 
 
 def write_report_files(report: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
+    app_id = _safe_dict(report.get("configuration")).get("qualificationAppId")
+    if app_id:
+        output_dir = output_dir / "apps" / app_id
+    stem = "mcel-application-truth-audit" if app_id else "mcel-repository-truth-audit"
     output_dir.mkdir(parents=True, exist_ok=True)
-    json_path = output_dir / "mcel-repository-truth-audit.json"
-    markdown_path = output_dir / "mcel-repository-truth-audit.md"
+    json_path = output_dir / (stem + ".json")
+    markdown_path = output_dir / (stem + ".md")
+    if app_id and any(path.is_symlink() or (path.exists() and path.stat().st_nlink > 1)
+                      for path in (json_path, markdown_path)):
+        raise McelTruthAuditError("Application qualification cannot write linked report files.")
     json_path.write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -1655,6 +1997,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate and optionally enforce the repository-wide MCEL app truth audit."
     )
+    parser.add_argument("--app", help="Qualify one active canonical application; never certify a release.")
     parser.add_argument(
         "--runtime-evidence",
         type=Path,
@@ -1885,10 +2228,23 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         raise McelTruthAuditError("--max-evidence-age-hours must be non-negative.")
 
     release_gate = bool(getattr(args, "release_gate", False))
-    check = bool(args.check or release_gate)
-    require_fresh_runtime = bool(args.require_fresh_runtime or release_gate)
-    require_acceptance = bool(args.require_acceptance or release_gate)
-    require_repo_match = bool(getattr(args, "require_repo_match", False) or release_gate)
+    app_id = getattr(args, "app", None)
+    scenarios = []
+    if app_id is not None:
+        if (release_gate or getattr(args, "require_portable_certification", False)
+                or getattr(args, "require_portable_promotion", False) or getattr(args, "portable_certificate", None)):
+            raise McelTruthAuditError("--app cannot be combined with release or portable certification options.")
+        from main_computer.flog_mcel_runtime_smoke import build_scenarios
+        if not app_id:
+            raise McelTruthAuditError("--app requires an active canonical application ID.")
+        try:
+            scenarios = build_scenarios(repo, apps=[app_id])
+        except ValueError as exc:
+            raise McelTruthAuditError(str(exc)) from exc
+    check = bool(args.check or release_gate or app_id)
+    require_fresh_runtime = bool(args.require_fresh_runtime or release_gate or app_id)
+    require_acceptance = bool(args.require_acceptance or release_gate or app_id)
+    require_repo_match = bool(getattr(args, "require_repo_match", False) or release_gate or app_id)
     latest_runtime = bool(getattr(args, "latest_runtime_evidence", False))
     latest_acceptance = bool(getattr(args, "latest_acceptance_evidence", False))
 
@@ -1899,6 +2255,7 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         default_path=DEFAULT_RUNTIME_EVIDENCE,
         search_root=RUNTIME_EVIDENCE_SEARCH_ROOT,
         label="runtime",
+        app_id=app_id,
     )
     acceptance_path, acceptance_selection, acceptance_explicit = select_evidence_path(
         repo=repo,
@@ -1907,6 +2264,7 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         default_path=DEFAULT_ACCEPTANCE_EVIDENCE,
         search_root=ACCEPTANCE_EVIDENCE_SEARCH_ROOT,
         label="acceptance",
+        app_id=app_id,
     )
 
     runtime = load_evidence(
@@ -1945,11 +2303,18 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         max_age_hours=float(args.max_evidence_age_hours),
     )
 
-    eligible_runtime = truth_eligible_evidence(runtime, runtime_binding)
+    if app_id:
+        for evidence, metadata in ((runtime, runtime_metadata), (acceptance, acceptance_metadata)):
+            metadata["applicationAdmission"] = _application_evidence_admission(repo, evidence, metadata, app_id, scenarios)
+    eligible_runtime = truth_eligible_evidence(EvidenceInput(runtime.value, runtime_metadata), runtime_binding, app_id=app_id)
+    eligible_acceptance = truth_eligible_evidence(EvidenceInput(acceptance.value, acceptance_metadata), acceptance_binding, app_id=app_id)
+    native_proofs = _native_operational_proofs(repo, eligible_runtime, eligible_acceptance,
+        runtime_metadata=runtime_metadata, acceptance_metadata=acceptance_metadata, qualification_app=app_id)
     bridge = run_truth_gate(
         repo=repo,
         runtime_evidence=eligible_runtime,
-        acceptance_evidence=truth_eligible_evidence(acceptance, acceptance_binding),
+        acceptance_evidence=eligible_acceptance,
+        native_operational_proofs=native_proofs,
         package_proofs=_admitted_package_proofs(
             repo, repository_provenance=repository_provenance,
             now=now, max_age_hours=float(args.max_evidence_age_hours),
@@ -1959,24 +2324,18 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
                 repo, repository_provenance=repository_provenance,
                 now=now, max_age_hours=float(args.max_evidence_age_hours),
             )
-            if runtime_binding.get("status") == "exact"
-            and acceptance_binding.get("status") == "exact"
-            and _safe_dict(runtime_metadata.get("freshness")).get("status") == "fresh"
-            and _safe_dict(acceptance_metadata.get("freshness")).get("status") == "fresh"
-            and _safe_dict(runtime_metadata.get("evidenceScope")).get("status") == "canonical"
-            and _safe_dict(acceptance_metadata.get("evidenceScope")).get("status") == "canonical"
+            if _native_evidence_inputs_ready(runtime_metadata, acceptance_metadata, app_id=app_id)
             else {}
         ),
         browser_bindings=(
             _admitted_browser_bindings(eligible_runtime)
-            if runtime_binding.get("status") == "exact"
-            and _safe_dict(runtime_metadata.get("freshness")).get("status") == "fresh"
-            and _safe_dict(runtime_metadata.get("evidenceScope")).get("status") == "canonical"
+            if _evidence_input_ready(runtime_metadata, app_id=app_id)
             else {}
         ),
         now=now,
         max_evidence_age_ms=round(args.max_evidence_age_hours * 60 * 60 * 1000),
         node_executable=_safe_string(args.node) or None,
+        app_id=app_id,
     )
     report = build_audit_report(
         truth_snapshot=_safe_dict(bridge.get("truthSnapshot")),
@@ -1995,7 +2354,9 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         require_acceptance=require_acceptance,
         require_repo_match=require_repo_match,
         max_evidence_age_hours=float(args.max_evidence_age_hours),
+        app_id=app_id,
     )
+    report["nativeOperationalProofs"] = native_proofs
     report["configuration"]["releaseGate"] = release_gate
     if release_gate:
         unhealthy = sorted(app["appId"] for app in report["apps"]
@@ -2010,6 +2371,8 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
             ))
             report["summary"]["status"] = "fail"
             report["summary"]["blockingReasonCount"] += 1
+    if app_id:
+        return report
     portable_path=getattr(args,"portable_certificate",None) or DEFAULT_PORTABLE_CERTIFICATE
     report=apply_portable_certification(
         report,repo=repo,certificate_path=portable_path,
@@ -2023,7 +2386,9 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
 
 def _print_summary(report: Mapping[str, Any], paths: Mapping[str, str] | None) -> None:
     summary = _safe_dict(report.get("summary"))
-    print(REPORT_VERSION)
+    print(report.get("version", REPORT_VERSION))
+    if _safe_dict(report.get("configuration")).get("qualificationAppId"):
+        print(f"application: {report['configuration']['qualificationAppId']}")
     print(f"status: {summary.get('status', 'unknown')}")
     print(f"mode: {summary.get('mode', 'unknown')}")
     print(f"apps: {summary.get('appCount', 0)}")
@@ -2033,6 +2398,8 @@ def _print_summary(report: Mapping[str, Any], paths: Mapping[str, str] | None) -
     print(f"declared_level_counts: {summary.get('declaredLevelCounts', {})}")
     print(f"runtime_surface_proven: {summary.get('runtimeSurfaceProvenCount', 0)}")
     print(f"semantic_runtime_proven: {summary.get('semanticRuntimeProvenCount', 0)}")
+    for app_id, proof in sorted(_safe_dict(report.get("nativeOperationalProofs")).items()):
+        print(f"native_operational_evidence: {app_id} {proof.get('status')} {proof.get('reason')}")
     print(f"promotion_ready: {summary.get('promotionReadyAppIds', [])}")
     print(f"portable_active_releases: {summary.get('portableActivePromotionAppIds', [])}")
     print(f"evidence_bindings: {summary.get('evidenceBindingStatuses', {})}")

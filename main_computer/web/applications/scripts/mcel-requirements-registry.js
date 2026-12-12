@@ -6,11 +6,11 @@
   "app_comparison_seeds": {
     "calculator": {
       "app": "calculator",
-      "current_runtime_status": "fullApplicationSemanticReady",
+      "current_runtime_status": "native-paired-runtime",
       "declared_form_primitive_count": 6,
       "mutation_intent_count": 1,
       "prohibited_intent_count": 0,
-      "required_intent_count": 11,
+      "required_intent_count": 7,
       "required_region_count": 11,
       "required_use_case_count": 1,
       "requirements_contract_complete": true,
@@ -190,8 +190,8 @@
   "app_contracts": {
     "calculator": {
       "adapter_status_counts": {
-        "current_adapter_status:executable": 11,
-        "target_adapter_status:executable": 11
+        "current_adapter_status:executable": 7,
+        "target_adapter_status:executable": 7
       },
       "app": "calculator",
       "block_type_counts": {
@@ -199,14 +199,14 @@
         "mcel-app": 1,
         "mcel-finding": 3,
         "mcel-form-primitive": 6,
-        "mcel-intent": 11,
+        "mcel-intent": 7,
         "mcel-region": 11,
-        "mcel-requirement": 10,
+        "mcel-requirement": 12,
         "mcel-runtime-check": 3,
         "mcel-use-case": 1
       },
       "contract_complete": true,
-      "current_runtime_status": "fullApplicationSemanticReady",
+      "current_runtime_status": "native-paired-runtime",
       "dominant_object": "CalculationSession",
       "first_regions": [
         {
@@ -262,9 +262,9 @@
             "Model explanations and symbolic evaluations are derived evidence, not silent replacements for computed results."
           ],
           "source": {
-            "end_line": 153,
+            "end_line": 139,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 139
+            "start_line": 125
           },
           "status": "specified"
         },
@@ -283,9 +283,9 @@
             "Explanation actions must cite or preserve the deterministic result they explain."
           ],
           "source": {
-            "end_line": 169,
+            "end_line": 155,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 155
+            "start_line": 141
           },
           "status": "specified"
         },
@@ -304,9 +304,9 @@
             "Presents derived graph or helper evidence as part of the same calculation task."
           ],
           "source": {
-            "end_line": 185,
+            "end_line": 171,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 171
+            "start_line": 157
           },
           "status": "specified"
         },
@@ -325,9 +325,9 @@
             "Helps users compare values without changing the calculation subject."
           ],
           "source": {
-            "end_line": 201,
+            "end_line": 187,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 187
+            "start_line": 173
           },
           "status": "specified"
         },
@@ -346,9 +346,9 @@
             "Can be summarized compactly or expanded into findings when investigation is needed."
           ],
           "source": {
-            "end_line": 217,
+            "end_line": 203,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 203
+            "start_line": 189
           },
           "status": "specified"
         },
@@ -367,22 +367,22 @@
             "Ends when the helper action resolves, is dismissed, or is superseded by a new calculation action."
           ],
           "source": {
-            "end_line": 233,
+            "end_line": 219,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 219
+            "start_line": 205
           },
           "status": "specified"
         }
       ],
       "id": "calculator",
-      "intent_count": 11,
+      "intent_count": 7,
       "intent_risk_counts": {
         "local-state": 1,
-        "read-only": 10
+        "read-only": 6
       },
       "mutation_intent_count": 1,
       "open_finding_count": 2,
-      "planned_or_open_count": 47,
+      "planned_or_open_count": 45,
       "primary_user_goal": "Enter arithmetic expressions, inspect results, draw graphs, run explicit symbolic evaluations, and ask contextual questions without hidden filesystem, remote-sync, or command-execution side effects.",
       "prohibited_intent_count": 0,
       "region_count": 11,
@@ -414,15 +414,15 @@
         }
       ],
       "source": {
-        "end_line": 130,
+        "end_line": 116,
         "file": "pretty_docs/mcel-calculator-requirements.md",
-        "start_line": 98
+        "start_line": 87
       },
       "status": "specified",
       "status_counts": {
         "draft": 1,
         "open": 2,
-        "specified": 44,
+        "specified": 42,
         "verified": 1
       },
       "target_runtime_status": "full-application-semantic-runtime",
@@ -1848,8 +1848,8 @@
   "apps": [
     {
       "adapter_status_counts": {
-        "current_adapter_status:executable": 11,
-        "target_adapter_status:executable": 11
+        "current_adapter_status:executable": 7,
+        "target_adapter_status:executable": 7
       },
       "app": "calculator",
       "block_type_counts": {
@@ -1857,14 +1857,14 @@
         "mcel-app": 1,
         "mcel-finding": 3,
         "mcel-form-primitive": 6,
-        "mcel-intent": 11,
+        "mcel-intent": 7,
         "mcel-region": 11,
-        "mcel-requirement": 10,
+        "mcel-requirement": 12,
         "mcel-runtime-check": 3,
         "mcel-use-case": 1
       },
       "contract_complete": true,
-      "current_runtime_status": "fullApplicationSemanticReady",
+      "current_runtime_status": "native-paired-runtime",
       "dominant_object": "CalculationSession",
       "first_regions": [
         {
@@ -1920,9 +1920,9 @@
             "Model explanations and symbolic evaluations are derived evidence, not silent replacements for computed results."
           ],
           "source": {
-            "end_line": 153,
+            "end_line": 139,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 139
+            "start_line": 125
           },
           "status": "specified"
         },
@@ -1941,9 +1941,9 @@
             "Explanation actions must cite or preserve the deterministic result they explain."
           ],
           "source": {
-            "end_line": 169,
+            "end_line": 155,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 155
+            "start_line": 141
           },
           "status": "specified"
         },
@@ -1962,9 +1962,9 @@
             "Presents derived graph or helper evidence as part of the same calculation task."
           ],
           "source": {
-            "end_line": 185,
+            "end_line": 171,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 171
+            "start_line": 157
           },
           "status": "specified"
         },
@@ -1983,9 +1983,9 @@
             "Helps users compare values without changing the calculation subject."
           ],
           "source": {
-            "end_line": 201,
+            "end_line": 187,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 187
+            "start_line": 173
           },
           "status": "specified"
         },
@@ -2004,9 +2004,9 @@
             "Can be summarized compactly or expanded into findings when investigation is needed."
           ],
           "source": {
-            "end_line": 217,
+            "end_line": 203,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 203
+            "start_line": 189
           },
           "status": "specified"
         },
@@ -2025,22 +2025,22 @@
             "Ends when the helper action resolves, is dismissed, or is superseded by a new calculation action."
           ],
           "source": {
-            "end_line": 233,
+            "end_line": 219,
             "file": "pretty_docs/mcel-calculator-requirements.md",
-            "start_line": 219
+            "start_line": 205
           },
           "status": "specified"
         }
       ],
       "id": "calculator",
-      "intent_count": 11,
+      "intent_count": 7,
       "intent_risk_counts": {
         "local-state": 1,
-        "read-only": 10
+        "read-only": 6
       },
       "mutation_intent_count": 1,
       "open_finding_count": 2,
-      "planned_or_open_count": 47,
+      "planned_or_open_count": 45,
       "primary_user_goal": "Enter arithmetic expressions, inspect results, draw graphs, run explicit symbolic evaluations, and ask contextual questions without hidden filesystem, remote-sync, or command-execution side effects.",
       "prohibited_intent_count": 0,
       "region_count": 11,
@@ -2072,15 +2072,15 @@
         }
       ],
       "source": {
-        "end_line": 130,
+        "end_line": 116,
         "file": "pretty_docs/mcel-calculator-requirements.md",
-        "start_line": 98
+        "start_line": 87
       },
       "status": "specified",
       "status_counts": {
         "draft": 1,
         "open": 2,
-        "specified": 44,
+        "specified": 42,
         "verified": 1
       },
       "target_runtime_status": "full-application-semantic-runtime",
@@ -3553,9 +3553,9 @@
               "required_regions": [],
               "severity": "warning",
               "source": {
-                "end_line": 1132,
+                "end_line": 1320,
                 "file": "pretty_docs/mcel-calculator-requirements.md",
-                "start_line": 1109
+                "start_line": 1297
               },
               "source_binding": "calculator.binding.route-and-ui",
               "status": "specified",
@@ -3594,9 +3594,9 @@
               "required_regions": [],
               "severity": "critical",
               "source": {
-                "end_line": 1077,
+                "end_line": 1265,
                 "file": "pretty_docs/mcel-calculator-requirements.md",
-                "start_line": 1055
+                "start_line": 1243
               },
               "source_binding": "calculator.binding.route-and-ui",
               "status": "specified",
@@ -3666,9 +3666,9 @@
               ],
               "severity": "critical",
               "source": {
-                "end_line": 1107,
+                "end_line": 1295,
                 "file": "pretty_docs/mcel-calculator-requirements.md",
-                "start_line": 1079
+                "start_line": 1267
               },
               "source_binding": "calculator.binding.route-and-ui",
               "status": "specified",
@@ -4695,7 +4695,7 @@
       "worker"
     ],
     "app_counts": {
-      "calculator": 48,
+      "calculator": 46,
       "chat-console": 6,
       "code-editor": 46,
       "document": 6,
@@ -4717,10 +4717,10 @@
       "mcel-finding": 19,
       "mcel-form-primitive": 28,
       "mcel-grammar": 18,
-      "mcel-intent": 46,
+      "mcel-intent": 42,
       "mcel-layout-pattern": 1,
       "mcel-region": 41,
-      "mcel-requirement": 45,
+      "mcel-requirement": 47,
       "mcel-runtime-check": 15,
       "mcel-source-binding": 2,
       "mcel-test-binding": 2,
@@ -4731,7 +4731,7 @@
     "registry_version": "mcel-requirements-registry-v1",
     "repo_root": "/tmp/b4f/main_computer_test",
     "strict_schema_ready": true,
-    "total_blocks": 277,
+    "total_blocks": 275,
     "valid": true,
     "warning_count": 0
   },

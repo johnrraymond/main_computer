@@ -61,14 +61,19 @@ def assess(authority, truth, requirements):
             'scope':'current-source-registry-and-admitted-runtime-acceptance-evidence'}
 
 
-def audit(root: Path):
+def audit(root: Path, *, progress=None):
+    update = progress or (lambda message: None)
     from main_computer.mcel_application_authority import audit as authority_audit
     from main_computer.mcel_truth_audit import run_audit, parse_args
     from tools.mcel_requirements_registry import build_registry, build_lab_payload
     try:
+        update("canonical application authority")
         authority=authority_audit(root)
+        update("repository truth audit (existing evidence only)")
         truth=run_audit(parse_args(['--release-gate','--latest-runtime-evidence','--latest-acceptance-evidence','--no-write']),repo=root)
+        update("requirements registry")
         requirements=build_lab_payload(build_registry(root))
+        update("compose application release blockers")
         result=assess(authority,truth,requirements)
         # Stable evidence identities; do not include observation clock or raw
         # sensitive runtime payloads in an approval fingerprint.

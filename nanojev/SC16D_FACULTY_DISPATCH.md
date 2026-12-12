@@ -1,5 +1,7 @@
 # SC16D — Evidence-governed faculty dispatch
 
+> **Current disposition (2026-12-11):** The existing legacy-Wide opt-in does not authorize its use for new strategic integration. The typed exact-math dispatch and bounded family-specific shadow evidence remain distinct from deprecated generic Wide judgment. See [the binding deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). Historical findings and commands below are preserved for reproduction, not a recommendation to repeat them.
+
 ## Authority
 
 The forward `tools.nanojev_space_captain` launcher defaults to atomic mathematics. Fresh generic Wide arithmetic-mean experiments now require an explicit `--legacy-wide` flag with nonzero `--neural-influence`. Historical verification and historical runners are unchanged. No neural output is authorized to alter game actions by SC16D.

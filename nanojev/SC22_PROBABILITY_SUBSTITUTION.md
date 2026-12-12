@@ -1,5 +1,7 @@
 # SC22 — Probability-function substitution
 
+> **Current disposition (2026-12-11):** Base-geometric native transfer is deprecated; historical ridge substitution is retained as bounded evidence but deprecated as the foundation for contextual individual-shim integration. Exact probability functions remain retained. See [the binding deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). Historical findings and commands below are preserved for reproduction, not a recommendation to repeat them.
+
 ## Governing correction
 
 SC21 live frozen-Wide opening-turn run (`SC21-first-1`, operator-supplied console summary, 2026-12-10): 300 model calls, 150 paired comparisons, 150 abstentions, zero neural selection overrides. The three individual reference arms and mathematical trajectory arm each changed one decision. Nomination-math and nomination-wide each nominated six roots and selected one, but the Wide nomination comparisons all abstained. Identical turn totals do not establish identical actions or neural competence. Do not extend the generic Wide signed-preference tournament as the primary integration path. Preserve its historical sources and negative evidence.
@@ -57,3 +59,12 @@ The operator's next goal is correctly directed response to individually replacea
 ## SC22A live evidence and SC22B research continuation
 
 The live shim qualification completed 344 calls with zero exact historical training-prompt overlap. Learned component-probability feature shims were directionally correct on 24/28 informative L8/foldover rows and 7/8 unseen combinations, compared with explicit conditioning's 22/28 and 5/8. Only 4/20 individual learned responses and 2/10 main-effect signs were correct; no combined neutral rows were preserved (0/4). Held-out trajectory directions had zero informative coverage. These results establish preliminary compositional response, not superior strategic competence or cutover admission. See [SC22A](SC22A_DIRECTIONAL_SHIM_QUALIFICATION.md) for complete live disposition, and [SC22B](SC22B_CROSS_SPECIALIST_SHIM_BAKEOFF.md) for base/LoRA component, win probability, pairwise and trajectory expansion, exact references, label-free orthogonal contrast learning and separately reported native transfer. SC18 remains production authority.
+
+## SC22B live disposition and SC22C context-dependent application
+
+The completed SC22B cross-specialist smoke (2,408 live calls) did not generalize the SC22A composition success. Preserve the positive SC22A counts but record controlled learned array 84/200 central and 69/200 orthogonal, native 19/80 and 20/80. A fixed feature shift before a largely linear frozen ridge can impose essentially the same output differential across unlike circumstances. [SC22C](SC22C_CONTEXT_DEPENDENT_SHIMS.md) preserves the experimental probability slots and tests label-free multiplicative, context-conditioned additive and actual earlier-transformer-layer application, with exact context contrasts and opposite-direction checks. No generic Wide fallback, no calibrated enemy-intent claim, no native law or production cutover. Superior gameplay remains to be demonstrated.
+
+
+## SC23A — deterministic operator substitution (2026-12-11)
+
+See [SC23A deterministic inference architecture](SC23A_DETERMINISTIC_INFERENCE_ARCHITECTURE.md). Before any neural substitution, implement exact deterministic head contracts and qualify the resulting native game behavior. The preferred neutral witness preserves the SC18/SC20C objective (geometric-capability and faculty-trajectory contracts); the SC22 probability/trajectory/preference formulation remains a separate challenger because it changes strategic priorities. 76 regression tests pass, source-bound SC18 replay preserves 38 transitions and fresh neutral stable-base peace preserves 38 matched transitions. Probability challenger parity and a one-turn all-civilization personality witness do not qualify neural inference or superiority. Stable-base extended campaigns and personality qualification remain open. All deprecations and existing production authority remain binding.

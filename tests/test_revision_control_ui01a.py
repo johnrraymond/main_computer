@@ -83,8 +83,10 @@ def test_rendered_publication_working_unit():
         try:
             page.set_content(html, wait_until='load')
             page.evaluate("window.confirm=()=>true"); page.evaluate(FIXTURE)
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"revision-control","UI01A publication fixture",app_owner="fixture")
             def execute(name, args=None):
-                result = page.evaluate('([n,a])=>fixture.app.execute("intent:"+n,a)', [name, args or {}])
+                result = execute_intent(page,witness,name,args)
                 assert result['disposition'] in ('completed', 'selected'), result
             def read(name):
                 return page.evaluate('name=>fixture.app.readState("state:"+name)', name)

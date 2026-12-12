@@ -1403,16 +1403,36 @@ The first MCEL runtime FLOG is intentionally small and builds on the existing FL
 smoke convention in `main_computer/flog_*_smoke.py`:
 
 ```bash
-python main_computer/flog_mcel_runtime_smoke.py --base-url http://127.0.0.1:8765
+python -m main_computer.flog_mcel_runtime_smoke
 python main_computer/flog_mcel_runtime_smoke.py --app code-editor
 python main_computer/flog_mcel_runtime_smoke.py --emit-events
 ```
 
-FLOG v1 scenarios are default-load contract checks. Each scenario verifies that:
+FLOG v2 defaults to the authenticated development HTTPS gateway
+(`https://dev.main-computer.localhost:8875`). The existing functional authentication
+helper establishes and revokes a disposable browser session using the configured
+local proof; the known old loopback URL is translated by that same helper. No TLS
+exception or authentication bypass is used. An admission or revocation failure
+aborts the run without publishing a new report. HTTP non-success and unexpected
+navigation targets fail the scenario before diagnosis readiness is polled.
+The ordinary canonical application route serves the promoted parent shell. FLOG
+waits for that shell's selected application and observes the actual native iframe,
+including its original successful child navigation and effective viewport. All
+app diagnosis, adapter source attestation, supplemental probes and optional event
+emission run in that same child, not in the shell or a second top-level load.
+
+The default scenario inventory intersects conformance-required policies with the
+canonical route allowlist and the existing retirement predicate. Explicit requests
+for noncanonical or retired apps are refused; historical policies are not active
+runtime scenarios. Other explicit canonical app probes retain their existing policy.
+
+Default-load contract checks verify that:
 
 ```text
 - the app route loads
-- `window.MCEL.diagnose(appId)` is available
+- the selected app's mounted diagnostics widget provides an app-identified report
+- the legacy `window.MCEL.diagnose(appId)` report is retained where available
+- mount-self-test-only reports do not satisfy full runtime certification
 - active critical and warning findings are zero
 - the primary surface is usable
 - exactly one authoritative primary surface is present

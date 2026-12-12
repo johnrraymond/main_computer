@@ -136,8 +136,9 @@ def test_hub_choices_and_slh_target_are_separate_from_navigation_and_authorizati
             assert page.locator('input[name="hubUrl"]').input_value()=='https://configured.example:8899'
             # Radio choice persists without changing Worker runtime network session.
             # Invalid/unverified endpoints cannot reach the settings mutation.
-            invalid = page.evaluate('''async () => await window.__mcelWorker.app.execute(
-              'intent:save-slh-target',{hubUrl:'http://insecure.invalid'})''')
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"worker","Worker hub target refusal",app_owner="__mcelWorker")
+            invalid=execute_intent(page,witness,"save-slh-target",{"hubUrl":"http://insecure.invalid"})
             assert invalid['disposition'] != 'completed'
             assert len(page.evaluate('window.workerRequests.filter(r=>r.method==="POST")'))==1
             page.locator('input[name="hubUrl"]').fill('https://new-hub.example:8899')

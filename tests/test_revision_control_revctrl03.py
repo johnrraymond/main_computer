@@ -99,7 +99,8 @@ def host(setup):
 
 
 def execute(page,name,args=None):
-    result=page.evaluate('([name,args])=>window.__mcelWorkbench.app.execute("intent:"+name,args)',[name,args or {}]);assert result['disposition'] in ('completed','selected','transitioned'),(name,result);return result
+    from tools.mcel_test_intent_witness import execute_intent
+    result=execute_intent(page,page._revision_intent_witness,name,args);assert result['disposition'] in ('completed','selected','transitioned'),(name,result);return result
 
 def observe(page,state):return page.evaluate('name=>window.__mcelWorkbench.app.readState("state:"+name)',state)
 
@@ -113,6 +114,8 @@ def test_browser_preserves_only_selected_work(browser,host):
         page.add_init_script('window.__fixtureConfirm=false;window.confirm=()=>window.__fixtureConfirm;')
         page.goto(url+'/applications/revision-control/changes',wait_until='load')
         assert page.evaluate('window.__mcelAppMountReady'),page.locator('#mcel-workbench-status').inner_text()
+        from tools.mcel_test_intent_witness import install_intent_witness
+        page._revision_intent_witness=install_intent_witness(page,"revision-control","REVCTRL03 selected work")
         links=page.locator('[data-intent="intent:switch-view"][href]')
         assert links.count()==16, {'expected':16,'observed':links.count(),'status':page.locator('#mcel-workbench-status').inner_text()}
         assert {links.nth(i).get_attribute('href') for i in range(16)}==set(revision_control_navigation_routes().values())

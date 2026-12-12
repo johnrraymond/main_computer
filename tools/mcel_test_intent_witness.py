@@ -5,11 +5,12 @@ from uuid import uuid4
 # Shared isolated browser test transport: separate intent submission from receipt observation. Neither transport
 # call awaits the original dispatch evaluation across History API navigation.
 # The browser keeps the result of the one invocation under its unique token.
-_INTENT_WITNESS_SETUP = """([appId,identity]) => {
+_INTENT_WITNESS_SETUP = """([appId,identity,appOwner]) => {
     if (window.__fixtureIntentWitness) throw Error('INTENT_WITNESS_ALREADY_INSTALLED');
-    if (!window.__mcelWorkbench?.app) throw Error('INTENT_WITNESS_APP_MISSING');
+    const app = window[appOwner]?.app;
+    if (!app) throw Error('INTENT_WITNESS_APP_MISSING');
     window.__fixtureDocumentIdentity = identity;
-    const witness = window.__fixtureIntentWitness = {appId, invocations: [], operations: [], pending: new Map()};
+    const witness = window.__fixtureIntentWitness = {appId, appOwner, app, invocations: [], operations: [], pending: new Map()};
     document.addEventListener('mcel:parity-operation', event => {
         const {appId, intentId, phase, disposition} = event.detail;
         witness.operations.push({at: performance.now(), appId, intentId, phase, disposition});
@@ -20,7 +21,8 @@ _INTENT_WITNESS_EXECUTE = """([name,args,token,identity,timeOrigin]) => {
     if (window.__fixtureDocumentIdentity !== identity || performance.timeOrigin !== timeOrigin)
         throw Error('DOCUMENT_IDENTITY_CHANGED_BEFORE_DISPATCH');
     if (witness.pending.has(token)) throw Error('DUPLICATE_INTENT_TOKEN');
-    const app = window.__mcelWorkbench.app;
+    const app = window[witness.appOwner]?.app;
+    if (app !== witness.app) throw Error('INTENT_WITNESS_APP_CHANGED');
     const row = {token, intentId: 'intent:'+name, startedAt: performance.now(),
         callOffset: Array.isArray(window.calls) ? window.calls.length : null, lastReceiptSequence: app.receipts().at(-1)?.sequence ?? 0,
         operationOffset: witness.operations.length, promiseStatus: 'pending'};
@@ -48,7 +50,8 @@ _INTENT_WITNESS_OBSERVE = """async ([token,timeoutMs]) => {
         })]);
     } finally { clearTimeout(timer); }
     const receipt = row.receipt;
-    const app = window.__mcelWorkbench.app;
+    const app = window[witness.appOwner]?.app;
+    if (app !== witness.app) throw Error('INTENT_WITNESS_APP_CHANGED');
     return {identity: window.__fixtureDocumentIdentity, timeOrigin: performance.timeOrigin,
         row, matchingReceipts: app.receipts().filter(r => r.sequence === receipt?.sequence),
         matchingOperations: witness.operations.slice(row.operationOffset).filter(event =>
@@ -69,7 +72,7 @@ _INTENT_WITNESS_SNAPSHOT = """(() => ({
     timeOrigin: performance.timeOrigin, url: location.href,
     invocations: window.__fixtureIntentWitness?.invocations ?? null,
     operations: window.__fixtureIntentWitness?.operations ?? null,
-    receipts: window.__mcelWorkbench?.app?.receipts() ?? null,
+    receipts: window[window.__fixtureIntentWitness?.appOwner ?? "__mcelWorkbench"]?.app?.receipts() ?? null,
     requests: Array.isArray(window.calls) ? window.calls.map(([url, body], index) => ({
         index, url, path: body.path ?? null,
         pageCount: Array.isArray(body.pages) ? body.pages.length : null
@@ -138,10 +141,10 @@ def execute_intent(page, witness, name, args=None, *, success=None):
 
 
 
-def install_intent_witness(page, app_id, test_id):
+def install_intent_witness(page, app_id, test_id, *, app_owner="__mcelWorkbench"):
     """Install once on an already-mounted test page; no application changes."""
     identity = uuid4().hex
-    page.evaluate(_INTENT_WITNESS_SETUP, [app_id, identity])
+    page.evaluate(_INTENT_WITNESS_SETUP, [app_id, identity, app_owner])
     initial = page.evaluate('({identity:window.__fixtureDocumentIdentity,timeOrigin:performance.timeOrigin})')
     assert initial['identity'] == identity, initial
     return {'schema': f'mcel.{app_id}-intent-witness.v1', 'test': test_id,

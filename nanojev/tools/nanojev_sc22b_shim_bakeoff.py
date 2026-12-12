@@ -53,12 +53,12 @@ def controlled(seed):
     return {'view':{'weights':[r.randint(1,4) for _ in range(5)],'initial':{'capitals':1,'territory':6},'horizon':4},'candidates':{'0':candidate(True),'1':candidate(False)}}
 
 
-def build_blocks(mode,rows,n,source,native):
+def build_blocks(mode,rows,n,source,native,*,seed_offset=0):
     # Disjoint seed namespaces; no neural or game-outcome information used for selection.
     blocks=[]
     for partition,offset in [('calibration',62200000),('heldout',62300000)]:
         found=0
-        for seed in range(offset,offset+2000):
+        for seed in range(offset+seed_offset,offset+seed_offset+2000):
             d=controlled(seed);c=coverage(d,1,mode,rows)
             if not eligible(c) or not sum(c[g]['positive' if found%2==0 else 'negative'] for g in c):continue
             blocks.append(dict(id=Q.digest(d),data=d,index=1,cohort='controlled',partition=partition,seed=seed,coverage=c));found+=1
@@ -131,9 +131,9 @@ def learn(groups,method):
     z=np.mean(estimates,axis=0);need(np.isfinite(z).all(),'SC22B_SHARDS');return z
 
 
-def run(root,source=None,blocks=6,native=2,modes=MODES,both=False,half=False,tol=.002,reader=None):
-    rows=Q.design(half);arms=[(model,m) for m in modes for model in (('base','lora') if both else (DEFAULT[m],))];decks={m:build_blocks(m,rows,blocks,source,native) for m in modes}
-    root.mkdir(parents=True,exist_ok=False);Q.write(root/'plan.json',dict(schema='sc22b.shim-bakeoff.v1',design=rows,blocks=decks,arms=arms,identity=reader.identity if reader else None,tolerance=tol,productionAdmitted=False,sourceHashes={Path(__file__).name:Q.sha(__file__),Path(Q.__file__).name:Q.sha(Q.__file__),Path(S.__file__).name:Q.sha(S.__file__)}))
+def run(root,source=None,blocks=6,native=2,modes=MODES,both=False,half=False,tol=.002,reader=None,*,seed_offset=0):
+    rows=Q.design(half);arms=[(model,m) for m in modes for model in (('base','lora') if both else (DEFAULT[m],))];decks={m:build_blocks(m,rows,blocks,source,native,seed_offset=seed_offset) for m in modes}
+    root.mkdir(parents=True,exist_ok=False);Q.write(root/'plan.json',dict(schema='sc22b.shim-bakeoff.v1',seedOffset=seed_offset,design=rows,blocks=decks,arms=arms,identity=reader.identity if reader else None,tolerance=tol,productionAdmitted=False,sourceHashes={Path(__file__).name:Q.sha(__file__),Path(Q.__file__).name:Q.sha(Q.__file__),Path(S.__file__).name:Q.sha(S.__file__)}))
     reports=[];shards={};before=reader.calls if reader else 0;expected=0
     for model,mode in arms:
         key=model+'/'+mode;records={}

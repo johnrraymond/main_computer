@@ -169,6 +169,16 @@ PRESENTATION_RUNTIME_ASSETS = (
     "main_computer/web/applications/scripts/mcel-semantic-chrome-presentation-law.js",
     "main_computer/web/applications/scripts/mcel-mount-selftests.js",
     str(CONTROLLER_JS),
+    # The same truth evaluator and authorities used by the application shell.
+    "main_computer/web/applications/scripts/mcel-requirements-registry.js",
+    "main_computer/web/applications/scripts/mcel-domain-adapter-registry.js",
+    "main_computer/web/applications/scripts/mcel-epistemic-status.js",
+    "main_computer/web/applications/scripts/mcel-app-surface-registry.js",
+    "main_computer/web/applications/scripts/mcel-app-truth-gate.js",
+    "main_computer/web/applications/scripts/mcel-app-surface-conformance.js",
+    "main_computer/web/applications/scripts/mcel-surface-fit-contract.js",
+    "main_computer/web/applications/scripts/mcel-self-diagnosis.js",
+    "main_computer/web/applications/scripts/mcel-diagnostic-evidence.js",
 )
 ICON_RUNTIME_ASSETS = (
     "main_computer/web/applications/scripts/mcel-icon.js",

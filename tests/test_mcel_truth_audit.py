@@ -454,7 +454,7 @@ def test_real_repository_audit_loads_canonical_registries(tmp_path: Path) -> Non
     )
 
     assert completed.returncode == 0, completed.stderr
-    assert "apps: 21" in completed.stdout
+    assert "apps: 22" in completed.stdout
     assert "blocking_apps: 0" in completed.stdout
 
     report_path = tmp_path / "mcel-repository-truth-audit.json"
@@ -464,10 +464,10 @@ def test_real_repository_audit_loads_canonical_registries(tmp_path: Path) -> Non
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["schema"] == "mcel-repository-truth-audit-v1"
-    assert report["summary"]["appCount"] == 21
+    assert report["summary"]["appCount"] == 22
     assert report["summary"]["declaredLevelCounts"] == {
-        "legacy": 14,
-        "runtime-baseline": 1,
+        "legacy": 5,
+        "runtime-baseline": 11,
         "semantic-runtime": 6,
     }
     assert report["summary"]["promotionReadyAppIds"] == []
@@ -512,7 +512,7 @@ def test_check_can_require_fresh_runtime_without_calling_missing_evidence_broken
 
     assert completed.returncode == 1
     assert "status: fail" in completed.stdout
-    assert "blocking_apps: 7" in completed.stdout
+    assert "blocking_apps: 17" in completed.stdout
 
 
 def test_explicit_missing_evidence_is_an_operator_error(tmp_path: Path) -> None:
@@ -790,3 +790,150 @@ def test_partial_evidence_is_not_forwarded_to_truth_gate() -> None:
         evidence,
         {"status": "exact"},
     ) is None
+
+
+# RC05B10D7: reuse the existing native admission fixture and real truth bridge.
+# These are synthetic source-bound witnesses, not live acceptance certificates.
+from test_flog_mcel_runtime_smoke import native_admission_inputs  # noqa: F401,E402
+
+
+@pytest.fixture
+def scoped_reports(native_admission_inputs, tmp_path):
+    from copy import deepcopy
+    from main_computer import flog_mcel_runtime_smoke as flog, mcel_acceptance_runner as runner
+    _, _, _, runtime, acceptance, _ = deepcopy(native_admission_inputs)
+    trial = runtime['trials'][0]
+    trial['classification'] = flog.classify_diagnosis(
+        trial['diagnosis'], conformance_required=True, required_layer_ids=flog.BASELINE_LAYER_IDS)
+    scenarios = flog.build_scenarios(ROOT, apps=['calculator'])
+    runtime['results'] = [flog.trial_result_summary(trial)]
+    runtime['evidenceScope'] = flog.build_evidence_scope(scenarios=scenarios, selected_apps=['calculator'])
+    acceptance['evidenceScope'] = runner.build_evidence_scope(
+        selected_apps=['calculator'], covered_apps=['calculator'], all_apps=['calculator', 'worker'])
+    provenance = audit.build_repository_provenance(ROOT)
+    for report, schema in ((runtime, 'mcel-runtime-flog-report-v2'),
+                           (acceptance, 'mcel-acceptance-evidence-report-v1')):
+        report.update(schema=schema, repositoryProvenance=provenance, generatedAt='2026-12-11T00:00:00Z')
+    def write():
+        paths = [tmp_path / 'runtime.json', tmp_path / 'acceptance.json']
+        for path, report in zip(paths, (runtime, acceptance)):
+            path.write_text(json.dumps(report), encoding='utf-8')
+        return paths
+    return runtime, acceptance, write
+
+
+def scoped_args(paths, *extra):
+    return audit.parse_args(['--app', 'calculator', '--now', '2026-12-11T01:00:00Z',
+                             '--runtime-evidence', str(paths[0]), '--acceptance-evidence', str(paths[1]),
+                             *extra])
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='Node.js unavailable')
+def test_application_qualification_uses_real_native_oracle_and_truth_gate(scoped_reports, tmp_path):
+    runtime, acceptance, write = scoped_reports
+    # A canonical aggregate can have unrelated failures without blocking this app.
+    runtime['results'].append({'app': 'worker', 'status': 'fail'})
+    acceptance['results'].append({'appId': 'worker', 'status': 'fail', 'passed': False})
+    paths = write()
+    report = audit.run_audit(scoped_args(paths), repo=ROOT)
+    assert report['summary']['status'] == 'pass', (report['auditLevelReasons'], report['apps'], report['nativeOperationalProofs'])
+    assert report['schema'] == audit.APPLICATION_REPORT_SCHEMA
+    assert report['configuration']['check'] is True
+    assert report['configuration']['releaseCertificationEligible'] is False
+    assert report['truthSnapshot']['appIds'] == ['calculator']
+    assert report['summary']['semanticRuntimeProvenCount'] == 1
+    assert report['nativeOperationalProofs']['calculator']['status'] == 'admitted'
+    assert report['evidenceInputs']['runtime']['evidenceScope']['canonical'] is False
+    assert 'portableCertification' not in report
+    canonical = tmp_path / 'mcel-repository-truth-audit.json'
+    canonical.write_text('untouched', encoding='utf-8')
+    outputs = audit.write_report_files(report, tmp_path)
+    assert Path(outputs['json']) == tmp_path / 'apps/calculator/mcel-application-truth-audit.json'
+    assert canonical.read_text() == 'untouched'
+    # Same evidence is inadmissible to the existing release path.
+    release = audit.run_audit(audit.parse_args(['--release-gate', '--now', '2026-12-11T01:00:00Z',
+        '--runtime-evidence', str(paths[0]), '--acceptance-evidence', str(paths[1])]), repo=ROOT)
+    assert release['summary']['status'] == 'fail'
+    assert release['summary']['appCount'] == 22
+    assert release['nativeOperationalProofs']['calculator']['status'] == 'blocked'
+    codes = {reason['code'] for reason in release['auditLevelReasons']}
+    assert {'audit-runtime-evidence-partial-scope', 'audit-acceptance-evidence-partial-scope'} <= codes
+
+
+@pytest.mark.parametrize('defect,label,reason', [
+    ('wrong-app', 'runtime', 'application-not-covered'),
+    ('scenario', 'runtime', 'incomplete-scenario-scope'),
+    ('missing-trial', 'runtime', 'incomplete-or-failed-runtime-scenarios'),
+    ('duplicate-result', 'runtime', 'incomplete-or-failed-runtime-scenarios'),
+    ('failed-runtime', 'runtime', 'incomplete-or-failed-runtime-scenarios'),
+    ('mount-only', 'runtime', 'incomplete-or-failed-runtime-scenarios'),
+    ('stale', 'runtime', 'freshness-required'),
+    ('undated', 'runtime', 'freshness-required'),
+    ('stale', 'acceptance', 'freshness-required'),
+    ('undated', 'acceptance', 'freshness-required'),
+    ('mismatch', 'acceptance', 'repository-not-exact'),
+    ('missing-contract', 'acceptance', 'incomplete-or-failed-acceptance-contracts'),
+    ('skipped', 'acceptance', 'incomplete-or-failed-acceptance-contracts'),
+    ('failed-contract', 'acceptance', 'incomplete-or-failed-acceptance-contracts'),
+])
+def test_application_evidence_fails_closed(scoped_reports, defect, label, reason):
+    from main_computer import flog_mcel_runtime_smoke as flog
+    runtime, acceptance, write = scoped_reports
+    report = runtime if label == 'runtime' else acceptance
+    if defect == 'wrong-app': report['evidenceScope']['coveredApps'] = ['worker']
+    elif defect == 'scenario': report['evidenceScope']['coveredScenarioIds'] = []
+    elif defect == 'missing-trial': report['trials'] = []
+    elif defect == 'duplicate-result': report['results'].append(report['results'][0])
+    elif defect == 'failed-runtime': report['results'][0]['status'] = 'fail'
+    elif defect == 'mount-only': report['trials'][0]['mountSelfTestsOnly'] = True
+    elif defect == 'stale': report['generatedAt'] = '2026-11-01T00:00:00Z'
+    elif defect == 'undated': report.pop('generatedAt')
+    elif defect == 'mismatch': report['repositoryProvenance'] = {**report['repositoryProvenance'], 'fingerprint': '0'*64}
+    elif defect == 'missing-contract': report['results'][0]['contracts'].pop()
+    elif defect == 'skipped': report['results'][0]['contracts'][0]['stdout'] = '1 passed, 1 skipped in 1s'
+    elif defect == 'failed-contract': report['results'][0]['contracts'][0]['status'] = 'fail'
+    paths = write()
+    path = paths[0] if label == 'runtime' else paths[1]
+    evidence = audit.load_evidence(selected_path=path, selection='explicit', explicit=True,
+                                   fallback_display_path=path, repo=ROOT, label=label)
+    metadata = dict(evidence.metadata)
+    # Use actual source comparison; retain the original fixture provenance for the current source.
+    metadata['repositoryBinding'] = audit.evidence_binding(evidence, audit.build_repository_provenance(ROOT))
+    metadata['freshness'] = audit.evidence_freshness(metadata, now='2026-12-11T01:00:00Z', max_age_hours=168)
+    metadata['applicationAdmission'] = audit._application_evidence_admission(
+        ROOT, evidence, metadata, 'calculator', flog.build_scenarios(ROOT, apps=['calculator']))
+    assert metadata['applicationAdmission']['reason'] == reason
+    assert audit.truth_eligible_evidence(audit.EvidenceInput(evidence.value, metadata),
+                                       metadata['repositoryBinding'], app_id='calculator') is None
+
+
+def test_application_discovery_does_not_fall_back_to_older_pass(tmp_path):
+    def write(name, timestamp, *, covered, selected, canonical=False):
+        path = tmp_path / name
+        path.write_text(json.dumps({'schema': 'mcel-runtime-flog-report-v2', 'generatedAt': timestamp,
+            'evidenceScope': {'schema': 'mcel-evidence-scope-v1', 'kind': 'canonical' if canonical else 'app-scoped',
+                              'canonical': canonical, 'coveredApps': covered, 'selectedApps': selected}}))
+        return path
+    old = write('old.json', '2026-12-10T00:00:00Z', covered=['calculator'], selected=[], canonical=True)
+    newer = write('new.json', '2026-12-11T00:00:00Z', covered=[], selected=['calculator'])
+    write('unrelated.json', '2026-12-12T00:00:00Z', covered=['worker'], selected=['worker'])
+    assert audit.discover_latest_evidence_path(repo=tmp_path, search_root=tmp_path, label='runtime', app_id='calculator') == newer
+    assert audit.discover_latest_evidence_path(repo=tmp_path, search_root=tmp_path, label='runtime') == old
+
+
+@pytest.mark.parametrize('extra', ['--release-gate', '--require-portable-certification', '--require-portable-promotion'])
+def test_application_qualification_rejects_release_flags(extra):
+    with pytest.raises(audit.McelTruthAuditError, match='cannot be combined'):
+        audit.run_audit(audit.parse_args(['--app', 'calculator', extra]), repo=ROOT)
+
+
+@pytest.mark.parametrize('app_id', ['not-a-real-app', '../calculator'])
+def test_application_qualification_rejects_unknown_app(app_id):
+    with pytest.raises(audit.McelTruthAuditError, match='Noncanonical or retired'):
+        audit.run_audit(audit.parse_args(['--app', app_id]), repo=ROOT)
+
+
+def test_application_qualification_requires_semantic_proof():
+    result = audit.app_enforcement(fake_truth(), require_fresh_runtime=True, require_acceptance=True, qualification=True)
+    assert result['blocking'] is True
+    assert 'audit-application-semantic-runtime-not-proven' in result['reasonCodes']

@@ -236,7 +236,7 @@ def test_intent_blocks_use_canonical_risk_and_io_fields() -> None:
     blocks = registry.by_id()
 
     representative_risks = {
-        "calculator.intent.ask-model-expression": "read-only",
+        "calculator.intent.calculator-chat": "read-only",
         "code-editor.intent.run-code": "execution",
         "file-explorer.intent.delete-file": "prohibited",
     }

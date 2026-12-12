@@ -1,5 +1,7 @@
 # Gamer v1 — backbone research: current direction and operating guide
 
+> **Current disposition (2026-12-11):** The dated 0123 plan below is historical. Earlier broad relational extraction sweeps and historical adapter binding paths are not forward defaults; inspect subsequent full-dimensional recovery and addressing evidence before selecting a new method. See [the binding deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). Historical findings and commands below are preserved for reproduction, not a recommendation to repeat them.
+
 Record date: 2026-11-25 (Pacific). Completed research through G1/G2-0122; 0123 protocol delivered, operator result pending. Research only: no canonical promotion, no G3 unlock, no general semantic certification.
 
 Read this first. The [historical evidence ledger (0103–0114)](GAMER_V1_BACKBONE_RESEARCH_EVIDENCE_0103_0114.md) remains historical. The [new evidence ledger (0114–0123)](GAMER_V1_BACKBONE_RESEARCH_EVIDENCE_0114_0123.md) records measured results; the [retained assets register](GAMER_V1_BACKBONE_RESEARCH_RETAINED_ASSETS.md) identifies the saved research state. These documents supplement the stage contracts and release gates, not replace them.

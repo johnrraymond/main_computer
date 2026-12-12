@@ -1,5 +1,7 @@
 # SC21 — Neural strategic frontier (A–C combined)
 
+> **Current disposition (2026-12-11):** Generic frozen Wide strategic selection is deprecated; live SC21 yielded 150/150 abstentions and no overrides. Exact controls and lawful nomination infrastructure remain retained. See [the binding deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). Historical findings and commands below are preserved for reproduction, not a recommendation to repeat them.
+
 Status: experimental, not production admitted. Requires SC18 and SC20A/B/C. The native game laws, SC18 default and historical planner source identities are unchanged. This closes implementation of the experimental insertion paths; live neural and strategic qualification remain open.
 
 ## Purpose

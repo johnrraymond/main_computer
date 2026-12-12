@@ -1,0 +1,117 @@
+{
+  "status": "MOCK_PASS",
+  "schema": "sc23c.retained-bayes.v1",
+  "sources": {
+    "nanojev_sc08b_composition_trial.py": "544d13db0dba8f51adc732584ba30d5471725514b00b04bbebb32580cc45b92f",
+    "nanojev_sc08b_composition_diagnostic.py": "ad3b0e3350e5f87cdecca0f5e3d359f9d1cbf8c0cbb72e87962d0d884aa2864a",
+    "nanojev_sc08b_gs04b3d.py": "186bc235af456345c8df2aae8ca215493ec5a0e4dbc67ca555c6245c9728723d",
+    "strategic_composition.py": "fca02802acafe173827f84be7584d1f373dce8950628682188a841c255e40268",
+    "nanojev_sc08b_transform_trade.py": "45463ade0f8189782d02db89599cf20e86fc15e11675074c840516a0f3248822",
+    "sc08b_transform_trade.js": "0ab4722d289aa51f731bb27d9e90a412d232d6ed8ceebb7f857c874c6cfcc73c",
+    "sc08b_transform_game.js": "43e8b0ced1a84c0ecfd1f30058dc8759d7330f466f843d73c1713dc306f2f8ec",
+    "nanojev_sc08b_transform.py": "73d3930d6a62e406a1ff01c5d0e4e28d418a3f94e2cf35b3abc8fa32febf1a29",
+    "sc08b_smoke_game.js": "340d302bc1f41c76af6ca73d8509e61d6c3218d1e36165de7f2c50e25a71608a",
+    "nanojev_sc08b_smoke.py": "b7774ef75d5385f44fa1ad03ed407e1e0e0b89dc4bc0f24bd9e6d3d451ebd5fe",
+    "sc08b_gs04b3c.js": "a663a24b99b7aad1853579c9ff53e37a5588634e1fed15ff37055f0e54c04998",
+    "sc08b_gs04b3a.js": "fccbcb72aa74a002267784c285b7eee8358f6b239227916236b46c66cb1fe3ca",
+    "nanojev_sc08b_replay.py": "b16e93d8caa41cd0af328d5aa658bc235ec7f4336585b2a6ad893a2986a2fbff",
+    "sc08b_replay.js": "d823e2aac01204772cff6da8b6f9390ed8fa771dc9f4f335046f4ea19ab48792",
+    "nanojev_sc08b_screening.py": "c2b725eba3c595000fea9354b42d065554c93009d77bb47ec0d1fc135dbac72d",
+    "nanojev_sc08b_omission_trial.py": "fbe4aa76f32d1d69692d2cb88ff42b61a5e67c1dd1d2320a3661daeb0f23d51a",
+    "nanojev_sc08b_omission_screen.py": "eccc7fe994d85175c3a08ae3c96bbddeed961234d6cf9c264fdcbf19ac733a2c",
+    "sc08b_transform_screen.js": "0533dd30154d50019ad99f351e6a2c8272c5059f568297f8457dd615ad86eb0a",
+    "nanojev_sc10a_experiment.py": "2a760e966d28bc153629f9dcbd65206413f9df4598ed62e2deced9b04178c410",
+    "nanojev_sc08b_gs04b4.py": "37c5b8123c87c7609ac9afe09bf6ab37d9b665a0ebe025f62f9dfbe92b2711d3",
+    "nanojev_sc08b_gs04.py": "15f38280e1c5c4b8cd7f1a08e020b6eea85bb070c81de7d9c6c6e0c0bcc2a932",
+    "nanojev_sc08b_gs04b3d1.py": "63e46e6433116b1bf8d24d29a28eddff4f047a31197997b1987ea1d55d265e29",
+    "nanojev_sc08b_gs04a.py": "2b64aae4ffca11a6b346f467bfffef05391a126cbc16d7ee04b0c8ea3258db5b",
+    "nanojev_sc08b_gs04a2.py": "2280c781525af7638efc4cb1c449dfee05a6cab186ef4a844e90b0f0ef2a2e5c",
+    "nanojev_sc08b_gs04b3d2.py": "eed6f08c6f613e52c8783c84f10b6a9341d1884418ec3ca309f50fad3d4f315d",
+    "nanojev_sc11b_experiment.py": "5cd80976382224678ed5425e847ee25daf42b2951ee64eb064b8da43ee216d58",
+    "nanojev_sc14b_experiment.py": "7619a32fa32700e2797591f91ce1569e3b7468df9130c1f69a92e4ca45388749",
+    "sc13a_expanded_game.js": "5ba17209ed2dd8b2d382a0ea3b8a28b15d0a76d0af5d0d76bb09c4b1d377da67",
+    "sc14b_network_trade.js": "a044380e7024fd9f762efe590cf8a0cc7e1c8f2e1b92d47ead47eab07262ce0b",
+    "sc14b_network_flow.js": "6586f60d1a67a98606e0d4a8624de3618937fe918c50d7ec9961c44e7913bf01",
+    "nanojev_space_captain_planner.py": "23cbd0310542569948faefd91f002ceeecd1d4e5dc54f0fd7494fb5f79ad565a",
+    "space_captain_security.js": "09ce4b4a00534a91b5a1402f9ced4135046de60c64be17a2bd1369d2e09ee678",
+    "nanojev_sc20_closeout.py": "93dc2c3a72347177f6fb0aba8ef4fe029ce983cf555367290b36698c350aaa71",
+    "nanojev_sc17l_synthesis.py": "f772e2d8937fe6f05455c69e496595919c891a3980ee29c977c4d73ec7186e01",
+    "sc17l_synthesis.js": "5ebf80abd5724fd94ca07b4980223181a6617f922a1a8fa1dbf5f6f7ad63d5cc",
+    "sc17a_competitive_probe.js": "ebefe1153c1f603a50459228d3f4b025940d34cb0176928a896e790b12a3164c",
+    "sc17b_security_v2_probe.js": "979e4feb01260cd9ea8cbe5174b9c0b37cc724687158ef8148ce0a4c8c38fff4",
+    "sc17c_security_probe.js": "aaa8cc8b91e416fade2219ee67d2c87d05184ebecec3b8d5716664a3040ba3ba",
+    "sc17e_offense_probe.js": "6b90f4d0a5665ce41c009343657981f85712e21640f4d6a03e42350ab3d42136",
+    "sc17f_relative_probe.js": "4f7c6fff8490b064e130bf7bd5166970fb5a9d1e2c40202e6b347239a08e1a58",
+    "nanojev_sc23c_retained_bayes.py": "d54a4ebc1bd83a5f0e595d8937e24bfecbf1de13ab63dfd7b72cf099e889ee33",
+    "sc23c_relative_operands.js": "bae08bc4dedbcb45be8921f5b63d3d5042d21a1e92af0f4875569a48953f7224",
+    "nanojev_sc16d_faculty.py": "0b39a3b1f5dc1cd40218f40ca82021271e03686b6f9e4e73d3742a698d684acf",
+    "sc16d_faculty_policy.json": "946092d50bdaf30a70afba847d6bd5abc0561ea87eff2971cfeecdf57c189e12",
+    "nanojev_ai15_native.py": "59d97ba333f18a579390c7af95853220813e280195a12dd720402a39514309ed",
+    "nanojev_ai15.py": "e457ae10c0b61d9cc05da5bc19c0b3ffda57171b238cb2c49e9b264a2cd8296c"
+  },
+  "law": {
+    "lab.js": "8394a8db1bc76c2fac4a9b2bbdc0fd140f96d1cbe0b391a012545ee52881c741",
+    "planning.js": "c9f23adf758b319a933605c0fa244410501553a58d3fc5d98575448e70c59128",
+    "policy.js": "324b73128bbc74f0c1041e7cf6a1482190e1d0d850893a6e369e8f8ee799aca2",
+    "foundry/competitive_authority.js": "393299e7cce81655f97f1baae221b662f19c5c78041d1374b3073e29247f3ace",
+    "../../decision.js": "f74aae9c91f46f12d8685721d542f82509e74ba316302a50a84d36d2c90452f0"
+  },
+  "family": "bayes_posterior",
+  "productionAdmitted": false,
+  "mockReportSHA256": "4c435fb60bd27adba11fccd6ed6d14a8cfde7d9b8004e5d4e3e1d62283cb81e9",
+  "gates": {
+    "passGate": true,
+    "uniqueQueries": 152,
+    "informativeQueries": 151,
+    "valid": 152,
+    "mae": 0.0,
+    "maxError": 0.0,
+    "constantHalfMAE": 0.14496382651420778,
+    "informativePositions": 6,
+    "decisions": [
+      {
+        "actor": 2,
+        "turn": 0,
+        "reference": 2,
+        "selected": 2,
+        "valid": true
+      },
+      {
+        "actor": 8,
+        "turn": 0,
+        "reference": 10,
+        "selected": 10,
+        "valid": true
+      },
+      {
+        "actor": 14,
+        "turn": 0,
+        "reference": 2,
+        "selected": 2,
+        "valid": true
+      },
+      {
+        "actor": 2,
+        "turn": 1,
+        "reference": 16,
+        "selected": 16,
+        "valid": true
+      },
+      {
+        "actor": 8,
+        "turn": 1,
+        "reference": 13,
+        "selected": 13,
+        "valid": true
+      },
+      {
+        "actor": 14,
+        "turn": 1,
+        "reference": 2,
+        "selected": 2,
+        "valid": true
+      }
+    ]
+  },
+  "modelCalls": 0
+}

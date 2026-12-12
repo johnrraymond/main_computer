@@ -1,5 +1,7 @@
 # SC22A — Directional and composable probability shims
 
+> **Current disposition (2026-12-11):** Positive composition evidence is retained (24/28, 7/8), but SC22B/C failed generalization and contextual reversal. Fixed additive shims are deprecated for contextual individual control. See [the binding deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). Historical findings and commands below are preserved for reproduction, not a recommendation to repeat them.
+
 ## Governing objective
 
 SC22A is a smoke examination of controllable neural competence, not another scalar approximation bakeoff. Given a fixed native conditional forecast, intervene on an explicit objective shim and compare the *change* in the frozen specialist output with the independently calculated change in its probability reference. A constant .5 readout can have small absolute MAE, but cannot respond to an informative intervention. Absolute MAE and output bounds remain recorded; correctly directed responses are the primary examination. Superior competitive competence is a separate subsequent comparison against exact and constant controls, not implied by directional responsiveness.
@@ -86,3 +88,7 @@ Operator report `SC22A-first/summary.json`, supplied as `Pasted text(20261211-07
 | Repeat preserved | 2/2 | 2/2 |
 
 The 24/28 composition result includes 12/14 positive and 12/14 negative changes. Across the pooled single/array/unseen informative rows (not just the array), the learned path's reversed control was 9/56 and its shuffled control 24/56; constant-half 0/56. The original learned path itself was 35/56 on that same pooled set. Do not compare pooled controls to array-only denominators as though matched. Learned composition succeeds provisionally on this small sample, with weak single-axis control, poor strength response, and failed combined null preservation. The scale-null and repeat are automatic zero edits at the feature boundary, not independent demonstrations of semantic selectivity. The trajectory held-out reference was flat: no informative singles, array or unseen rows; learned trajectory preserved just 8/32 neutral array rows and 2/8 neutral unseen rows. Its directional competence is not established, and its spurious neutral responses are a negative finding. No production admission, independent-world or competitive superiority established. Preserve this positive composition evidence; do not interpret it as seven or five independently qualified faculties. See [SC22B](SC22B_CROSS_SPECIALIST_SHIM_BAKEOFF.md) for the expanded, label-free composition experiment.
+
+## Later transfer evidence
+
+Preserve the actual SC22A positive combination counts (24/28 array and 7/8 unseen) and negative individual/null counts. SC22B's wider live examination failed to establish reliable transfer, particularly strength sensitivity. [SC22C](SC22C_CONTEXT_DEPENDENT_SHIMS.md) records the later evidence, tests context-sensitive application rather than reinterpreting this narrow success, and retains SC18 production authority.

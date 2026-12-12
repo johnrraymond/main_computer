@@ -94,7 +94,9 @@ def test_history_browser_navigation():
             browser_api.expect(group).to_have_attribute('open','')
             group.locator('summary').first.click()
             browser_api.expect(source).to_be_hidden()
-            result = page.evaluate('window.__mcelWallet.app.execute("intent:background-refresh",{})')
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"wallet","Wallet history navigation",app_owner="__mcelWallet")
+            result=execute_intent(page,witness,"background-refresh")
             assert result['disposition'] == 'completed'
             browser_api.expect(source).to_be_hidden()
             group.locator('summary').first.click()
@@ -131,7 +133,7 @@ def test_history_browser_navigation():
                     review.click()
                     browser_api.expect(page.locator('[data-mcel-node="surface-node:wallet.transfer-review"]')).to_contain_text('REVIEWED')
                     form.locator('[data-field="amount"] input').fill('0.2')
-                    refused = page.evaluate('window.__mcelWallet.app.execute("intent:send-credits",{})')
+                    refused = execute_intent(page,witness,"send-credits")
                     assert refused['disposition'] != 'completed' 
                     # Native radios must filter both pickers and revoke the previous review.
                     hub = page.locator('[data-mcel-node="surface-node:wallet.transfer-hub-choice"]')
@@ -149,12 +151,12 @@ def test_history_browser_navigation():
                     browser_api.expect(page.locator('[data-mcel-node="surface-node:wallet.submit-transfer"] button')).to_be_disabled()
                     browser_api.expect(form.locator('[data-field="recipient"] input')).to_have_value('')
                     browser_api.expect(form.locator('[data-field="amount"] input')).to_have_value('')
-                    result = page.evaluate('(key)=>__mcelWallet.app.execute("intent:choose-recipient",{key})', 'user:dev:'+wallet)
+                    result = execute_intent(page,witness,"choose-recipient",{"key":"user:dev:"+wallet})
                     assert result['disposition'] != 'selected'
                     source_picker.select_option('user:mainnet:'+wallet)
                     recipient_picker.select_option('user:mainnet:'+wallet)
                     page.evaluate("""wallet=>{window.walletFixturePending={kind:'native',id:'pending-original',status:'SUBMISSION_OUTCOME_UNKNOWN',scope:{network:'dev',wallet},recipient:'0x'+'2'.repeat(40),amount_wei:'100000000000000000'}}""",wallet)
-                    result=page.evaluate('__mcelWallet.app.execute("intent:background-pending",{})')
+                    result=execute_intent(page,witness,"background-pending")
                     assert result['disposition']=='completed'
                     pending_before=page.evaluate('__mcelWallet.app.readState("state:pending-transfer")')
                     hub.locator('input[value=testnet]').check()
@@ -195,7 +197,7 @@ def test_history_browser_navigation():
             page.wait_for_function("()=>walletRequests.some(x=>x.body.operation==='history-export'&&x.body.filters?.network==='mainnet'&&x.body.filters?.search==='fixture')")
             history_hub.locator('input[value=all]').check()
             browser_api.expect(row).to_be_visible()
-            result = page.evaluate('window.__mcelWallet.app.execute("intent:background-refresh",{})')
+            result = execute_intent(page,witness,"background-refresh")
             assert result['disposition'] == 'completed'
             tabs.first.click()
             browser_api.expect(records).to_be_hidden()
@@ -260,7 +262,9 @@ def test_hub_preferences_restore_on_fresh_mount():
                 pw.expect(picker.locator(f'option[value="user:mainnet:{wallet}"]')).to_have_count(1)
                 assert all('mainnet' in label for label in picker.locator('option').all_text_contents()[1:])
                 pw.expect(picker).to_have_value('')
-            page.evaluate('__mcelWallet.app.execute("intent:background-refresh",{})')
+            from tools.mcel_test_intent_witness import install_intent_witness, execute_intent
+            witness=install_intent_witness(page,"wallet","Wallet preference remount",app_owner="__mcelWallet")
+            execute_intent(page,witness,"background-refresh")
             assert_financial('mainnet')
             view('history')
             pw.expect(page.locator('[data-mcel-node="surface-node:wallet.history-hub-choice"] input[value=testnet]')).to_be_checked()

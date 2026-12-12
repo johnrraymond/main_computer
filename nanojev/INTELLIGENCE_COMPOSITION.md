@@ -4,11 +4,13 @@ Research handbook — revision 4, 2026-12-10; SC16 faculty recovery and SC17 com
 
 Companion documents: [classification](INTELLIGENCE_CLASSIFICATION.md), [confidence matrix](INTELLIGENCE_CONFIDENCE_MATRIX.md), [qualification](INTELLIGENCE_QUALIFICATION.md).
 
+**Current selection authority:** [method admission and deprecation](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). SC18 remains the production default; the old Wide flow, probability-specialist substitution and SC22 feature/layer shims are historical experimental paths, not forward recommendations.
+
 ## 1. Governing architecture
 
 Composition is the disciplined application of existing faculties to a problem. It is not an assertion that a sum of scores constitutes intelligence. Separate observation, representation, prediction, opportunity recognition, valuation, learned judgment, eligibility and execution. The legal game authority is independent of the planner. Institution A's forecast of B's response neither grants A authority over B nor guarantees B will respond. Different civilizations may value the same transfer differently.
 
-Current executable flow (SC10A/SC11B):
+Historical executable flow (SC10A/SC11B; Wide use deprecated for new strategic integration):
 
 ```text
 Lawful observation + own permitted history
@@ -132,7 +134,7 @@ All rows use seed 62027015, six turns, 75/25 and original nomination. The hybrid
 | Mathematical research reference | 75-25 / v3 / influence 0 | SC09 |
 | Nomination challenger | 75-25 / uncovered-runway / influence 0 or 5 | SC09/SC10B mixed |
 | Hybrid rank control | 75-25 / v3 / influence 5 / rank | SC10B completed; retain for comparison |
-| Forward exploratory hybrid reference | 75-25 / v3 / influence 5 / wait-relative | SC11B live complete; provisional for exploration, not qualified for general deployment |
+| Historical exploratory hybrid reference | 75-25 / v3 / influence 5 / wait-relative | SC11B live complete; deprecated for new Wide integration |
 
 Use `tools.nanojev_sc11b_experiment` for historical two-civilization research. Select `--version`, `--composition`, `--screening`, `--neural-influence`, `--neural-scoring`, `--seed`, `--turns`, `--width`, `--root` explicitly; `--headless` or existing interactive/`--player` mode as required. The common runner does not introduce automatic per-institution assignment. Preserve historical source-bound runners and reports. No change to operational defaults, no universal architecture claim and no automatic adoption on the basis of this handbook.
 
@@ -175,3 +177,41 @@ The SC22 probability reformulation remains the native experimental composition; 
 ### SC22B — Composable learned-feature shim research
 
 SC22A's live component probability result (24/28 informative array responses and 7/8 unseen combinations) supports further development of feature-level composition, not independently qualified faculties. Central activation difference and L8/foldover contrast estimates are both examined, learned without oracle labels on disjoint calibration positions and added to held-out neutral features before the original ridge readout. [SC22B](SC22B_CROSS_SPECIALIST_SHIM_BAKEOFF.md) tests component, hypothesis-win probability, pairwise comparison and checkpoint trajectory separately with actual historical base/LoRA readouts; all exact probability/label functions retain historical semantics. Native game decisions are not changed by this smoke. Preserve the SC22 experimental mathematical slots, SC18 security/execution and existing production default. The intervention is feature-space addition, not direct backbone weight or transformer-layer modification, and neither opponent-event probabilities nor affix-specific individual shards have been qualified.
+
+### SC22C — Context-sensitive intervention boundary
+
+Fixed additive directions before the frozen mostly linear ridge have an essentially context-independent output effect in the unclipped region. [SC22C](SC22C_CONTEXT_DEPENDENT_SHIMS.md) now tests `h'=h⊙(1+s^T G)` and `h'=h+s^T D(h)` (calibration-only RBF contrast atlas), retaining both historical central and orthogonal learning and exact controls. A separate scoped earlier-layer intervention broadcasts a learned residual direction before later transformer evaluation, using the same neutral prompt and frozen head. These are distinct experimental application mechanisms, not changes to SC22's exact component/checkpoint probability definitions or SC18 security/native execution. Compare identical shim effects across contexts, especially opposite exact signs. No target-informed shim fitting, no new production weighting, no admission on test doubles.
+
+### SC22C closeout — forward selection
+
+The [live qualification](SC22C_CONTEXT_DEPENDENT_SHIMS.md#live-closeout-and-disposition) failed native contextual reversal for every learned mechanism. Do not extend or silently reuse the deprecated configurations. Keep the exact mathematical slots and existing production default; consult the later geometric recovery and typed addressing evidence before a new neural integration. No blanket deprecation of neural conditioning, probability or Taguchi design follows.
+
+
+## SC23A — deterministic operator substitution (2026-12-11)
+
+See [SC23A deterministic inference architecture](SC23A_DETERMINISTIC_INFERENCE_ARCHITECTURE.md). Before any neural substitution, implement exact deterministic head contracts and qualify the resulting native game behavior. The preferred neutral witness preserves the SC18/SC20C objective (geometric-capability and faculty-trajectory contracts); the SC22 probability/trajectory/preference formulation remains a separate challenger because it changes strategic priorities. 76 regression tests pass, source-bound SC18 replay preserves 38 transitions and fresh neutral stable-base peace preserves 38 matched transitions. Probability challenger parity and a one-turn all-civilization personality witness do not qualify neural inference or superiority. Stable-base extended campaigns and personality qualification remain open. All deprecations and existing production authority remain binding.
+
+### SC23B neutral real-inference gate
+
+See [SC23B](SC23B_NATIVE_INFERENCE_QUALIFICATION.md). The actual native candidate replaces only the two SC23A stable score slots after offline error and native selection gates. Fresh numerical heads are fit against deterministic contract labels; frozen decoder identity and all head weights are recorded before held-out prediction. No teacher output is passed into inference or corrected into the live score. Legal/security/forecast/remaining composition unchanged. Neutral actual competence is not established until the real-model run succeeds; do not infer personality capability from the interface or unit tests.
+
+## SC23C retained-head composition
+
+[SC23C](SC23C_RETAINED_BAYES_SUBSTITUTION.md) preserves the original relative-power objective by expressing each nonzero capability share as an equal-prior Bayesian posterior. The original narrow SC16D Bayesian route is the sole experimental inference substitution. Native two-turn deterministic parity established; retained-model live execution not yet verified. No training or personality intervention; SC23B fresh readouts retired.
+
+## SC23D — integrated personality qualification
+
+See [SC23D](SC23D_CIVILIZATION_PERSONALITY_SHIMS.md) for the single native run replacing the SC23C neutral-only entry. The unchanged retained Bayesian faculty is examined with original AI16 token-address interventions, independent calibration and held-out directional effects, L8 multi-site composition, and matched neutral and per-civilization gameplay. The mock defines a precise prior-odds perception effect; actual inference uses the original unchanged native prompt and selected existing token address, never a teacher adjustment. This is a research candidate, not admission or a revival of generic Wide/failed feature shims. No new head or fitting.
+
+### AI18 before further neural composition
+
+Retain the stable mathematical authority and SC23A deterministic inference/personality contracts. SC23D's real neutral Bayesian readout failed; do not advance through an invalid baseline. Use the [AI18 frozen inference audit](AI18_COMPREHENSIVE_INFERENCE_AUDIT.md) to compare actual retained techniques, including fixed/adaptive conditioning and old sealed shims, before adapting additional mathematical locations. Keep neutral competence, directional competence, cross-context response, and closed-loop competitive transfer separate. Neither separate-site L8 composition nor a frozen readout's successful scalar prediction certifies same-forward cross-head composition or general strategic intelligence.
+
+### AI18 whitelist constraint on composition (2026-12-11)
+
+Use the [faculty-scoped whitelist](AI18_FACULTY_WHITELIST.md) rather than the older recommendation for a full audit. 0122-A's object reconstruction is retained; its relation/graph binding and counterfactual outputs are excluded. A composed system must not pass those outputs into authoritative mathematical decisions on the strength of object F1. The stable deterministic mathematical base and exact reference mocks remain available. Qualify only existing retained inference contracts, first neutral then shim influence/composition, with fresh relevant cases. No new training or automatic fallback; do not select a blocked or blacklisted method.
+
+
+### AI18K — Current operator disposition (2026-12-11)
+
+See [binding faculty adjudication](AI18_FACULTY_WHITELIST.md#ai18k--operator-adjudication). Whitelist Taguchi/L8-selected multifactor conditioning within its demonstrated scope, not SC22 independent contextual shims. Graylist AI16 adaptive addressing and recovered native checkpoints 100/200/300/400 (400 blocked, no measured recovery denominator for the others). Blacklist the tested unconditioned native vocabulary mathematical/strategic substitution, not literal recognition or AI15 conditioned vocabulary. Earlier experimental authorizations for these entries are closed; no new inference, repair, fallback or production admission. Preserve existing integrated G1, AI15, fixed-address, Dual and other dispositions.

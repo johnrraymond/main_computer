@@ -761,6 +761,8 @@
     for (const key of [
       "visualIntegrityViolations",
       "layoutCollisions",
+      "contentFitViolations",
+      "nativeSurface",
       "overlays",
       "forbiddenRegions",
       "appSurfaceConformance",
@@ -873,8 +875,17 @@
       finding:c.appId+" "+c.phase+": "+c.failed.map(f=>f.law+" "+f.status+" ("+f.reason+")").join("; ")+
         (c.diagnostics.length?"; "+c.diagnostics.join("; "):""),recommendedNextProbe:"MCEL presentation Law bindings"}));
   }
-  function diagnose(appId) {
+  function diagnose(appId, fullNative=false) {
     const global = typeof window !== "undefined" ? window : globalThis;
+    if(fullNative){
+      const roots=[...getDocument().querySelectorAll("[data-mcel-semantic-operational]")]
+        .filter(el=>el.getAttribute("data-mcel-semantic-operational")===appId);
+      if(roots.length){
+        const report=global.MCELDiagnosticEvidence?.nativeReport?.(appId,roots[0]);
+        if(!report)throw Error("native-diagnostic-report-unavailable");
+        return report;
+      }
+    }
     if (semanticWidgets.has(appId)) {
       const evidence = global.MCELDiagnosticEvidence?.snapshot?.(appId);
       const findings = (evidence?.findings || []).map(item => ({
@@ -1049,7 +1060,7 @@
 
     let report;
     try {
-      report = diagnose(appId);
+      report = diagnose(appId, options.fullNative === true);
     } catch (error) {
       report = {
         schema: "mcel-self-diagnosis-report-v2",
@@ -1073,8 +1084,9 @@
       report = attachConformanceFallback(report);
     }
 
-    if(!semanticWidgets.has(appId)){
-      const snapshot=globalThis.McelMountSelfTests?.snapshot(appRoot(doc,appId));
+    if(!semanticWidgets.has(appId)||report.nativeSurfaceEvidence){
+      const nativeRoot=report.nativeSurfaceEvidence?[...doc.querySelectorAll("[data-mcel-semantic-operational]")].find(el=>el.getAttribute("data-mcel-semantic-operational")===appId):null;
+      const snapshot=globalThis.McelMountSelfTests?.snapshot(nativeRoot||appRoot(doc,appId));
       if(snapshot){const findings=mountTestFindings(snapshot);
         report={...report,findings:[...(report.findings||[]),...findings],
           diagnosticEvidence:{...report.diagnosticEvidence,mountSelfTests:snapshot},
@@ -1104,14 +1116,14 @@
     widget.__mcelDiagnosticsInactive = false;
     // The modern semantic diagnostic channel is clipboard-only: do not
     // automatically transmit geometry or plugin evidence to an endpoint.
-    if (!semanticWidgets.has(appId)) maybeEmitDiagnosticEvent(widget, report, counts, history);
+    if (!semanticWidgets.has(appId) && !report.nativeSurfaceEvidence && !lightWidgets.has(appId)) maybeEmitDiagnosticEvent(widget, report, counts, history);
     return {report, counts, history};
   }
 
   function bindWidgetClick(widget, appId, doc) {
     if (widget.__mcelDiagnosticsClickBound) return;
     widget.addEventListener("click", async () => {
-      const current = update(widget, {appId, skipHidden: false});
+      const current = update(widget, {appId, skipHidden: false, fullNative:true});
       const payload = compactPayload(current.report, current.counts, current.history || widget.__mcelDiagnosticsIssueHistory);
       const text = JSON.stringify(payload, null, 2);
       let copied = false;
@@ -1281,10 +1293,16 @@
     mountSelfTests,publishMountSelfTests,releaseMountSelfTests,
     refresh(appId = DEFAULT_APP_ID) {
       const light=lightWidgets.get(appId);
-      if(light?.widget.isConnected)return {counts:light.counts,report:light.report,history:light.history};
+      if(light?.widget.isConnected){
+        const root=light.widget.closest("[data-mcel-semantic-operational]");
+        if(!root)return {counts:light.counts,report:light.report,history:light.history};
+        const current=update(light.widget,{appId,skipHidden:false,fullNative:true});
+        light.report=current.report;light.counts=current.counts;light.history=current.history;
+        return current;
+      }
       const doc = getDocument();
       const widget = ensureWidget(doc, appId);
-      return widget ? update(widget, {appId, skipHidden: false}) : null;
+      return widget ? update(widget, {appId, skipHidden: false,fullNative:true}) : null;
     },
     refreshAll() {
       return Object.keys(APP_WIDGETS).map((appId) => this.refresh(appId)).filter(Boolean);

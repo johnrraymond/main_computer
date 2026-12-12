@@ -78,3 +78,17 @@ layers.  Static semantic/layout layers may be unavailable for a plain source
 file or a runtime-only app without making the whole app fail.  Semantic-runtime
 apps still require the semantic-surface and layout-grammar layers explicitly,
 so this policy does not weaken File Explorer, Document Editor, or Calculator conformance.
+
+## Native operational surface evidence
+
+An explicit diagnostic refresh of a mounted shared semantic operational runtime
+uses the validated declaration and the actual owned region/node bindings. It
+checks region hierarchy, workspace placement, primary ownership and measured
+geometry, and invokes the existing visual-fit probes and conformance evaluator.
+A mount-only receipt is not a full runtime report. Lightweight mount widgets
+retain their existing startup checks without adding a geometry polling loop;
+full evidence is collected on demand. FLOG reads the resulting native report
+rather than the legacy selector-based report in a native operational document.
+Missing, duplicated or detached source bindings fail conformance. This evidence
+does not replace operational acceptance or live source attestation, and other
+composers must supply their own equivalent binding evidence before certification.

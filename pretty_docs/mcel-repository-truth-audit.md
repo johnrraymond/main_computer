@@ -454,3 +454,97 @@ with `sourceAuthorityModified=false`. If a normal truth-gate policy already
 blocks an app, its portable promotion remains blocked even if its independent
 package proof passes. Missing or refused evidence becomes a blocking
 `audit-portable-certification-not-proven` finding when required.
+
+## RC05B10D4 — Native operational evidence admission
+
+The repository audit can join a canonical native mount witness with current
+canonical acceptance evidence. FLOG records the actual native child response
+SHA-256 and byte count and its document time origin, and inspects the existing
+mount owner without dispatching any intents. Admission compares that response
+against the current canonical renderer, the owner and diagnostic IR identity,
+and the unchanged five-layer conformance policy. A successful mount is not an
+operational proof. Both reports must be fresh, canonical and exactly bound to
+repository source. Every currently enforceable contract must have its exact
+current binding and complete passing execution; missing or filtered tests,
+skips, stale reports and source or mount mismatches are refused.
+
+Calculator is the first reviewed effect oracle. Its existing isolated browser
+oracle now requires actual completed receipts for six direct intents in addition
+to independent behavioral assertions. The seventh intent is delegated to the
+embedded Chat Console; its controller behavior is independently observed rather
+than represented as a direct dispatch. Provider transport remains mocked in this
+scope. The old eleven-intent structured requirements and host-bound acceptance
+clause are not silently translated into the seven-intent native inventory. The
+audit exposes `nativeOperationalProofs` and reports
+`requirements-reconciliation-required` until that authority is reconciled.
+Verified native binding evidence alone cannot claim complete semantic runtime.
+Other applications need their own reviewed effect coverage before admission.
+The existing JavaScript truth evaluator remains unchanged; the new readiness
+view is available only inside the repository audit's evidence bridge.
+
+## RC05B10D5 — Calculator requirements reconciliation
+
+The seven canonical native intents now constitute the active requirements
+inventory. The eleven former declarations remain historical, not active. Native
+keypad entry and clear, graph range reset/redraw and separate expression clear,
+all four model-help workflows and symbolic evaluation remain acceptance
+obligations. The existing 23-case browser oracle verifies these effects and
+rejects computation changes before explicit model handoff. The existing
+admission rule remains unchanged: stale source, missing or incomplete evidence,
+and retired intent declarations are blockers. This reconciliation is not a
+current-source release certificate; refresh canonical runtime and acceptance
+evidence before admission.
+
+## RC05B10D7 — Application-scoped truth qualification
+
+Qualify an active canonical application without rerunning the entire repository
+campaign:
+
+```powershell
+python -m main_computer.flog_mcel_runtime_smoke --app calculator
+python -m main_computer.mcel_acceptance_runner --app calculator --check
+python -m main_computer.mcel_truth_audit --app calculator
+```
+
+`--app` selects exactly one canonical, non-retired application. The auditor
+selects the newest applicable runtime and acceptance reports independently,
+unless the corresponding explicit evidence path is supplied. A newer failed or
+incomplete attempt is not replaced with an older passing report. An explicit
+path selects that report for reproducible evaluation; it does not bypass any
+admission check.
+
+Both inputs must carry the exact current repository fingerprint, fresh dated
+evidence, a recognized evidence schema and declared coverage of the application.
+Canonical evidence is also eligible; other applications' results do not govern
+the selected application's truth. Runtime evidence must contain exactly the
+current scenario inventory for that app, with matching routes, passing results
+and trials, and no mount-self-test-only substitute. Scenario-scoped evidence
+qualifies only if it covers the complete current app scenario inventory. Every
+currently enforceable acceptance contract must have its complete passing execution
+with its current binding and selectors; skipped, filtered or failed executions
+are refused. Non-enforceable declarations remain obligations, not proof.
+
+Application qualification always checks complete semantic runtime proof using
+`McelAppTruthGate.evaluateAppTruth()` and the existing proof validators. Native
+Calculator evidence still requires the reviewed seven-intent effect oracle,
+exact served document and mount/IR identity. Other native applications do not
+inherit Calculator's oracle. Authority-loading failures remain integrity
+blockers. No application code, registry, evidence producer or production
+presentation authority changes.
+
+The output schema is `mcel-application-truth-audit-v1`, with one truth record,
+`configuration.qualificationAppId`, `releaseCertificationEligible=false`, and
+per-input `applicationAdmission` diagnostics. Output files are isolated under
+`runtime/reports/mcel-truth-audit/apps/<app>/mcel-application-truth-audit.json`
+and the corresponding `.md`. `--output-dir` changes the parent directory, not
+this app-specific suffix. Exit 0 means qualified; 1 means evidence or truth
+requirements failed; 2 means an operator/audit error. `--no-write` suppresses
+artifact writing, not checks.
+
+`--app` is incompatible with release and portable certification/promotion
+options. Application qualification never performs repository portable
+certification or promotion. The original repository-wide report schema, paths,
+canonical evidence admission and `--release-gate` policy are unchanged; scoped
+reports remain inadmissible there. Fresh evidence must be generated after this
+source patch is applied. Synthetic regression witnesses test the admission
+mechanism, not the live installation.

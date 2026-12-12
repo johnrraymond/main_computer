@@ -1,5 +1,7 @@
 # NanoJev intelligence classification
 
+> **Current disposition (2026-12-11):** The taxonomy records capabilities and methods, not forward admission. Deprecated uses (including generic Wide and SC22 contextual shim mechanisms) are legacy evidence only. See [the binding deprecation policy](INTELLIGENCE_QUALIFICATION.md#0-method-admission-and-deprecation). Historical findings and commands below are preserved for reproduction, not a recommendation to repeat them.
+
 Research handbook — revision 4, 2026-12-10; SC16 faculty recovery and SC17 competitive mathematical qualification; earlier qualification ledger retained.
 
 ## Purpose and scope
