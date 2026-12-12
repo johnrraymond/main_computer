@@ -10,7 +10,7 @@ import re
 import zlib
 from pathlib import Path
 from deploy.coolify import remote_site_release as protocol
-from main_computer.web_studio_runtime import builder, record, composition_config, require
+from main_computer.web_studio_runtime import builder, record, composition_config, require, PACKAGED_RUNTIME, PACKAGED_PENDING
 
 NAMES = {'fastapi':'runtime-fastapi','node-express':'runtime-node','worker':'runtime-worker'}
 IMAGES = {'fastapi':'python:3.12-slim','node-express':'node:22-alpine','worker':'python:3.12-slim'}
@@ -84,14 +84,24 @@ LIMIT=1024*1024
 HOP={'connection','proxy-connection','keep-alive','transfer-encoding','te','trailer','upgrade','proxy-authenticate','proxy-authorization','host','content-length','expect'}
 def blocked(headers):
     return HOP | {v.strip().lower() for k,x in headers if k.lower()=='connection' for v in x.split(',')}
-def attach(app, composition, receipt):
+def attach(app, composition, receipt, *, ready_override=None, admitted=None):
     routes=[]
     for row in composition['runtimes']:
         for r in row['routes']:
             pattern='/'.join('[A-Za-z0-9_-][A-Za-z0-9_.-]*' if x.startswith('{') else re.escape(x) for x in r['path'].split('/'))
-            routes.append((r['method'],re.compile(pattern),row['service']))
+            request_limit=response_limit=LIMIT
+            if row['runtime']=='great-library':
+                if (row['service']!='runtime-great-library' or not r['path'].startswith('/api/v1/')
+                        or r['path'].startswith('/api/v1/operator/')
+                        or (r['method']!='GET' and (r['path'].startswith('/api/v1/culturecoin/') or r['path'].endswith('/offering')))):
+                    raise ValueError('Unadmitted Great Library gateway route')
+                if (r['method'],r['path'])==('POST','/api/v1/publications/{pid}/editions'):request_limit=12*LIMIT
+                if r['method']=='GET' and r['path'] in ('/api/v1/editions/{eid}/assets/{role}','/api/v1/editions/{eid}/content'):response_limit=8*LIMIT
+            routes.append((r['method'],re.compile(pattern),row['service'],request_limit,response_limit))
     expected={r['service']:{'receipt':receipt,'runtime':r['runtime'],'source_digest':r['source_digest']} for r in composition['runtimes']}
+    admitted = admitted or (lambda: app.read_remote_release() is not None)
     def ready(service):
+        if ready_override is not None:return ready_override(service)
         conn=http.client.HTTPConnection(service,8081,timeout=3)
         try:
             conn.request('GET','/ready');response=conn.getresponse();data=response.read(4097)
@@ -113,28 +123,30 @@ def attach(app, composition, receipt):
             parsed=urlsplit(self.path);path=parsed.path
             if parsed.scheme or parsed.netloc or parsed.fragment or not path.startswith('/') or any(ord(x)<32 for x in self.path):return self.error(400)
             if path=='/api/site/runtime-composition' and method=='GET':
-                if app.read_remote_release() is None:return self.error(503)
+                if not admitted():return self.error(503)
                 if not all(ready(service) for service in expected):return self.error(503)
                 return self._send_json({'receipt':receipt,'digest':composition['digest'],'runtimes':expected})
-            matches=[service for verb,pattern,service in routes if (method==verb or method=='HEAD' and verb=='GET') and pattern.fullmatch(path)]
+            matches=[(service,request_limit,response_limit) for verb,pattern,service,request_limit,response_limit in routes if (method==verb or method=='HEAD' and verb=='GET') and pattern.fullmatch(path)]
             if not matches:
+                if any(row['runtime']=='great-library' for row in composition['runtimes']) and (path=='/api/v1' or path.startswith('/api/v1/')):return self.error(404)
                 if method=='GET':return super().do_GET()
                 return self.error(404)
-            if len(matches)!=1 or app.read_remote_release() is None or not ready(matches[0]):return self.error(503)
+            if len(matches)!=1 or not admitted() or not ready(matches[0][0]):return self.error(503)
+            service,request_limit,response_limit=matches[0]
             if self.headers.get('Transfer-Encoding') or self.headers.get('Expect'):return self.error(400)
             lengths=self.headers.get_all('Content-Length',[])
             if len(lengths)>1 or lengths and (len(lengths[0])>10 or not lengths[0].isascii() or not lengths[0].isdigit()):return self.error(400)
             length=int(lengths[0]) if lengths else 0
-            if length>LIMIT:return self.error(413)
-            conn=http.client.HTTPConnection(matches[0],8080,timeout=10)
+            if length>request_limit:return self.error(413)
+            conn=http.client.HTTPConnection(service,8080,timeout=10)
             try:
                 self.connection.settimeout(10)
                 body=self.rfile.read(length) if length else None
                 if length and len(body)!=length:return self.error(400)
                 pairs=self.headers.items();skip=blocked(pairs)|{'forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto'}
                 headers={k:v for k,v in pairs if k.lower() not in skip}
-                conn.request(method,self.path,body=body,headers=headers);response=conn.getresponse();data=response.read(LIMIT+1)
-                if len(data)>LIMIT:return self.error(502)
+                conn.request(method,self.path,body=body,headers=headers);response=conn.getresponse();data=response.read(response_limit+1)
+                if len(data)>response_limit:return self.error(502)
                 pairs=response.getheaders();skip=blocked(pairs)
                 self.send_response(response.status)
                 for k,v in pairs:
@@ -157,6 +169,7 @@ def capture(project):
     if 'runtimes' not in raw:return None,{}
     rows=composition_config(raw)['runtimes']
     if not rows:return None,{}
+    require(not any(row['runtime']==PACKAGED_RUNTIME for row in rows), PACKAGED_PENDING)
     packages={};evidence=[];total=0;count=0
     for row in sorted(rows,key=lambda r:r['runtime']):
         kind=row['runtime'];suffix='.js' if kind=='node-express' else '.py'

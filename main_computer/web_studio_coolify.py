@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from deploy.coolify import remote_site_release as protocol
 from main_computer import web_studio_remote_release as remote
 from main_computer import web_studio_runtime_release as runtimes
+from main_computer import web_studio_glr_remote as glr_remote
 from main_computer.website_coolify_harness import registered_controller, inventory, select, verify_project, verify_server, environments
 from main_computer.website_coolify_harness import Coolify, UUID
 from main_computer.web_studio_runtime import require
@@ -68,7 +69,9 @@ app=importlib.util.module_from_spec(spec);spec.loader.exec_module(app)
 if bundle.get('runtime_release'):
     gateway={'__name__':'ws_runtime_gateway'}
     exec(compile(base64.b64decode(bundle['gateway']),'<runtime-gateway>','exec'),gateway)
-    gateway['attach'](app,bundle['runtime_release'],receipt)
+    if bundle['runtime_release'].get('packaged')=='great-library':
+        gateway['attach'](app,bundle['runtime_release'],receipt,ready_override=gateway['glr_ready'](bundle['runtime_release'],bundle['owner'],bundle.get('packaged_previous_deployment')))
+    else:gateway['attach'](app,bundle['runtime_release'],receipt)
 app.main()
 '''
 
@@ -157,7 +160,21 @@ def spec(root,target,files,owner,receipt,*,previous_spec=None):
     bundle={'site':target['site_slug'],'owner':owner,'receipt':receipt,'digest':target['artifact_digest'],'archive':b64(protocol.zip_bytes(files)),'worker':b64(worker)}
     runtime_release=target.get('runtime_release')
     runtime_services={}
-    if runtime_release:
+    packaged=glr_remote.is_packaged(target)
+    packaged_volumes=None
+    if packaged:
+        from main_computer.website_project_manifest import load_website_project
+        current,packages=glr_remote.capture(root,load_website_project(root,target['site_slug']))
+        require(current==runtime_release and not managed(target) and not target['cms_url'] and not target.get('runtime_topology') and not target.get('adoption'),'Packaged runtime release or topology changed')
+        password=secrets.token_hex(32) if previous_spec is None else previous_spec['services'][glr_remote.DB]['environment']['POSTGRES_PASSWORD']
+        runtime_services,packaged_volumes=glr_remote.services(current,packages,owner,password,label=LABEL,chunk=ARG_CHUNK,max_inline=MAX_INLINE)
+        if previous_spec is not None:
+            require(set(previous_spec)=={'services','volumes'} and set(previous_spec['services'])=={'web',*runtime_services} and all(previous_spec['services'][k]==v for k,v in runtime_services.items()) and previous_spec['volumes']==packaged_volumes,'Packaged runtime storage or credentials changed; review required')
+            require(target.get('packaged_previous_deployment'),'Prior packaged identity required')
+        bundle['runtime_release']=current
+        bundle['gateway']=b64((runtimes.GATEWAY+glr_remote.READY).encode())
+        bundle['packaged_previous_deployment']=target.get('packaged_previous_deployment')
+    elif runtime_release:
         from main_computer.website_project_manifest import load_website_project
         current,packages=runtimes.capture(load_website_project(root,target['site_slug']))
         require(current==runtime_release,'Private backend source or execution recipe changed')
@@ -168,7 +185,7 @@ def spec(root,target,files,owner,receipt,*,previous_spec=None):
     # binds this transition to verified receipts and the exact incumbent digest.
     transition=target.get('runtime_topology')
     before=set(transition['before']) if transition else set(runtime_services)
-    require(before<=set(runtimes.NAMES.values()),'Invalid prior runtime topology')
+    require(packaged or before<=set(runtimes.NAMES.values()),'Invalid prior runtime topology')
     if transition:
         require(set(transition['after'])==set(runtime_services),'Runtime transition differs from captured composition')
         require(previous_spec is not None and sha(previous_spec)==transition['previous_compose_digest'],'Runtime transition requires exact incumbent Compose')
@@ -188,7 +205,7 @@ def spec(root,target,files,owner,receipt,*,previous_spec=None):
             require(all(isinstance(env.get(k),str) and re.fullmatch(r'[a-f0-9]{64}',env[k]) for k in ('ADMIN_PASSWORD','SECRET')),'Managed CMS credentials unavailable')
             expected_cms,expected_volumes=cms_storage(owner,env['ADMIN_PASSWORD'],env['SECRET'])
             require(cms==expected_cms and volumes==expected_volumes,'Managed CMS configuration changed; storage review required')
-    else:
+    elif not packaged:
         require(previous_spec is None or set(previous_spec)=={'services'} and set(previous_spec['services'])==({'web'}|before),'Existing service topology cannot be changed by publication')
     packed=b64(zlib.compress(json.dumps(bundle,separators=(',',':')).encode(),9))
     command=['python','-B','-c',STARTUP,*[packed[i:i+ARG_CHUNK] for i in range(0,len(packed),ARG_CHUNK)]]
@@ -202,6 +219,7 @@ def spec(root,target,files,owner,receipt,*,previous_spec=None):
     result={'services':{'web':{'image':'python:3.12-slim','command':command,'environment':env,'expose':['8080'],'labels':{LABEL:owner},'restart':'unless-stopped','mem_limit':'384m','cpus':0.5,'cap_drop':['ALL'],'security_opt':['no-new-privileges:true']}}}
     result['services'].update(runtime_services)
     if cms is not None:result['services']['cms']=cms;result['volumes']=volumes
+    if packaged:result['volumes']=packaged_volumes;result['services']['web']['depends_on']={glr_remote.API:{'condition':'service_healthy'}}
     # Check the same encoding used for POST/PATCH, including JSON expansion,
     # before publication admission and again before the actual API mutation.
     compose_wire(result)
@@ -235,6 +253,8 @@ def _resource(client,target,observed):
     web=[x for x in apps if x.get('name')=='web']
     cms=[x for x in apps+dbs if x.get('name')=='cms']
     private=runtimes.names(target)
+    packaged=glr_remote.is_packaged(target)
+    if packaged:private=private|{glr_remote.DB}
     retired=set(target.get('runtime_topology',{}).get('retired',[]))
     require(retired<=set(runtimes.NAMES.values())-private,'Invalid retired runtime identities')
     components=apps+dbs
@@ -242,7 +262,7 @@ def _resource(client,target,observed):
     observed_names=[x.get('name') for x in components]
     require(all(isinstance(n,str) for n in observed_names) and len(set(observed_names))==len(observed_names),'Unexpected component inventory; no adoption')
     require(len(web)==1 and len(cms)==int(managed(target)) and expected<=set(observed_names)<=expected|retired,'Unexpected component inventory; no adoption')
-    require(not any(x.get('name') in private|retired for x in dbs),'Backend runtime must be an application component')
+    require(not any(x.get('name') in (private|retired)-({glr_remote.DB} if packaged else set()) for x in dbs),'Backend runtime must be an application component')
     require(all(not x.get('fqdn') for x in components if x.get('name') in private|retired),'Backend runtime must remain private')
     # Coolify may keep a component record after its service is removed from
     # Compose. Only a historically admitted, explicitly stopped record is safe.
@@ -338,7 +358,11 @@ def observed_spec(item):return sha(saved_spec(item))
 
 def target(root,project,config):
     config=validate(config)
-    runtime_release,_=runtimes.capture(project)
+    from main_computer import web_studio_glr_provision as packaged
+    if packaged.selected(project):
+        require(not config['cms_url'] and not managed(config),'Packaged runtime with CMS is not admitted')
+        runtime_release,_=glr_remote.capture(root,project)
+    else:runtime_release,_=runtimes.capture(project)
     client,binding=context(root,config)
     files,ev=remote.capture(root,project)
     require(not ev['blog_enabled'] or config['cms_url'] or managed(config),'Bind an existing HTTPS Directus service or explicitly select managed CMS before publishing Blog')
@@ -378,4 +402,6 @@ def verify(client,target,receipt):
         from main_computer.website_coolify_harness import safe_status
         retired=set(target.get('runtime_topology',{}).get('retired',[]))
         require(all(safe_status(x.get('status')).split(':')[0]=='running' for x in item['applications']+(item.get('databases') or []) if x.get('name') not in retired),'Managed runtime components not running')
+    if glr_remote.is_packaged(target):
+        receipt['packaged_runtime_verify']=glr_remote.verify_scope(target,receipt['remote_owner'],target.get('packaged_previous_deployment'))
     return item['uuid']

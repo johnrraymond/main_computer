@@ -987,6 +987,12 @@ def generated_compose_services(
     for site in registry.list_sites():
         if site_scope is not None and site.id not in site_scope:
             continue
+        if site_scope is None:
+            if (repo_root/'runtime/local-platform/glr'/site.id).exists():continue
+            try:
+                declaration=json.loads((repo_root/site.repo_relative_path/'builder.json').read_text(encoding='utf-8')).get('backend',{}).get('runtimes',[])
+                if any(isinstance(r,dict) and r.get('runtime')=='great-library' for r in declaration):continue
+            except (OSError,ValueError,TypeError,AttributeError):pass  # legacy static sites
         metadata = load_runtime_site_metadata(repo_root, site)
         manifest = load_runtime_site_manifest(repo_root, site)
         directus = (
@@ -1080,7 +1086,7 @@ def render_generated_site_compose(
         registry,
         register_missing=register_missing,
     )
-    return render_generated_websites_compose(
+    text = render_generated_websites_compose(
         repo_root,
         registry,
         site_ids={site.id},
@@ -1088,6 +1094,10 @@ def render_generated_site_compose(
         file_header=GENERATED_SITE_FILE_HEADER,
         project_name=site_compose_project_name(site.id),
     )
+    from main_computer import web_studio_glr_provision as packaged
+    if packaged.bound(repo_root,site.id):
+        return packaged.augment(repo_root,site.id,text)
+    return text
 
 
 def _write_generated_compose_file(path: Path, text: str) -> None:
@@ -1140,14 +1150,16 @@ def write_generated_site_compose(
     _write_generated_compose_file(path, text)
     services = generated_compose_services(repo_root, registry, site_ids={site.id})
     directus_services = generated_directus_services(repo_root, registry, site_ids={site.id})
+    from main_computer import web_studio_glr_provision as packaged
+    packaged_names=[packaged.read_state(repo_root,site.id)['service'],packaged.API,packaged.DB] if packaged.bound(repo_root,site.id) else None
     return {
         "ok": True,
         "path": str(path),
         "repo_relative_path": site_generated_compose_relative_path(repo_root, site.id, registry).as_posix(),
         "site_id": site.id,
         "registered": not was_registered,
-        "service_count": len(services) + len(directus_services),
-        "services": [service.service for service in directus_services] + [service.service for service in services],
+        "service_count": len(packaged_names) if packaged_names else len(services) + len(directus_services),
+        "services": packaged_names or [service.service for service in directus_services] + [service.service for service in services],
         "cms_services": [service.service for service in directus_services],
     }
 

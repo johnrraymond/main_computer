@@ -6,6 +6,9 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import getpass
+import warnings
+from urllib.parse import urlsplit
 from pathlib import Path
 import re
 import sys
@@ -25,6 +28,8 @@ from tools.mother.common.paths import MotherPaths
 from tools.mother.common.private_state import (
     install_verified_private_state,
     prepare_private_state_bootstrap,
+    prepare_private_state_successor,
+    replace_verified_private_state,
     read_private_state,
     reseal_private_state_reference,
 )
@@ -263,6 +268,116 @@ def _cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_register_coolify(args: argparse.Namespace) -> int:
+    """Enroll only a Coolify controller, through the existing Mother writer."""
+    from tools.mother.common.coolify_state import list_coolify_controllers, resolve_coolify_controller
+    from tools.fdb_control.common.privates import _resolve_token
+
+    if not re.fullmatch(r"coolify-[A-Za-z0-9_-]{1,119}", args.controller):
+        raise ValueError("invalid Coolify controller identifier")
+    paths = _paths(Path(args.runtime_state_root))
+    operation = _operation("register-coolify", operation_id=args.operation_id)
+    current = None
+    if paths.recovery_manifest.exists():
+        current = read_private_state(paths, operation=operation)
+        # Reject a malformed existing controller registry before any write.
+        list_coolify_controllers(current)
+        document = json.loads(current.canonical_object_bytes)
+    else:
+        if paths.root.exists() and any(p.is_file() for p in paths.root.rglob("*")):
+            raise ValueError("incomplete Mother private-state target already contains data")
+        document = {"kind": "main_computer.mother.private_state.v1", "schema_version": 1, "networks": {}}
+
+    placement = ("server_uuid", "project_uuid", "environment_uuid")
+    entry = {}
+    source_root = (Path(args.repo).expanduser() / DEFAULT_RUNTIME_STATE_ROOT
+                   if args.repo is not None else args.from_runtime_state_root)
+    if source_root is not None:
+        source = _paths(Path(source_root))
+        if source.root == paths.root:
+            raise ValueError("source and destination Mother registries must differ")
+        try:
+            verified = read_private_state(source, operation=operation)
+            controller = resolve_coolify_controller(verified, args.network, args.controller, require_token=False)
+            raw = json.loads(verified.canonical_object_bytes)["networks"][args.network]["coolify"]["controllers"][args.controller]
+            token, _ = _resolve_token(raw, "controller-enrollment", base_dir=source.identity_file.parent)
+            url = controller.base_url
+            entry.update({key: raw[key] for key in placement if raw.get(key)})
+            for key in ("server_name", "project_name", "project_name_hint", "environment_name"):
+                if isinstance(raw.get(key), str) and raw[key]:
+                    entry[key] = raw[key]
+        except Exception:
+            raise ValueError("source controller could not be resolved from verified Mother state") from None
+    else:
+        url = args.url.strip()
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                token = getpass.getpass("Coolify API token (hidden): ")
+        except (getpass.GetPassWarning, EOFError):
+            raise ValueError("a terminal with hidden token input is required") from None
+
+    # Use the same origin and bearer-token boundaries as website deployment.
+    try:
+        parsed = urlsplit(url)
+        parsed.port
+        valid = (parsed.scheme in ("http", "https") and parsed.hostname
+                 and parsed.path in ("", "/") and not parsed.username and not parsed.password
+                 and not parsed.query and not parsed.fragment
+                 and not any(c.isspace() or ord(c) < 32 for c in url))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("invalid Coolify API origin")
+    if not isinstance(token, str) or not 10 <= len(token) <= 4096 or any(c.isspace() or ord(c) < 32 for c in token):
+        raise ValueError("invalid Coolify API token")
+    entry.update(url=url.rstrip("/"), api_token=token, enabled=True, mutation_authority="observe-only")
+    for key in placement:
+        value = getattr(args, key) or entry.get(key)
+        if value is not None:
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,80}", value):
+                raise ValueError("invalid Coolify placement identifier: " + key)
+            entry[key] = value
+
+    network = document["networks"].setdefault(args.network, {})
+    if not isinstance(network, dict):
+        raise ValueError("existing Mother network is malformed")
+    coolify = network.setdefault("coolify", {"mutation_authority": "observe-only", "controllers": {}})
+    if not isinstance(coolify, dict) or coolify.get("mutation_authority") != "observe-only":
+        raise ValueError("existing Coolify authority is not observe-only")
+    controllers = coolify.get("controllers")
+    if not isinstance(controllers, dict):
+        raise ValueError("existing Coolify controller mapping is malformed")
+    existing = controllers.get(args.controller)
+    if args.controller in controllers:
+        if not isinstance(existing, dict) or any(existing.get(k) != v for k, v in entry.items()):
+            raise ValueError("different controller registration already exists; refusing replacement")
+        print("controller already registered; write performed: no")
+        return 0
+    controllers[args.controller] = entry
+    metadata = dict(updated_at=_utc_now(), updated_by_action_id=operation.operation_id, operation=operation)
+    if current is None:
+        closure = prepare_private_state_bootstrap(paths, document, **metadata)
+    else:
+        closure = prepare_private_state_successor(current, document, **metadata)
+    print(f"controller: {args.network}/{args.controller}")
+    print(f"planned generation: {closure.binding.generation}")
+    print("network access performed: no; secrets printed: 0")
+    if not args.write:
+        print("write performed: no (dry-run)")
+        return 0
+    if current is None:
+        install_verified_private_state(paths, closure, None, operation=operation)
+    else:
+        replace_verified_private_state(paths, closure, current.binding, operation=operation)
+    verified = read_private_state(paths, operation=operation)
+    if verified.binding != closure.binding:
+        raise RuntimeError("installed controller state did not verify")
+    resolve_coolify_controller(verified, args.network, args.controller)
+    print("MOTHER_COOLIFY_REGISTERED; stable read: passed; write performed: yes")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -274,6 +389,20 @@ def _parser() -> argparse.ArgumentParser:
     bootstrap.add_argument("--operation-id")
     bootstrap.add_argument("--write", action="store_true", help="perform the manifest-last installation")
     bootstrap.set_defaults(handler=_cmd_bootstrap)
+
+    register = subparsers.add_parser("register-coolify", help="enroll a controller without creating blockchain identities")
+    register.add_argument("--runtime-state-root", default=str(DEFAULT_RUNTIME_STATE_ROOT))
+    register.add_argument("--network", choices=("mainnet", "testnet", "test", "dev"), required=True)
+    register.add_argument("--controller", required=True)
+    origin = register.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--repo", help="source Main Computer checkout root; import the selected controller from runtime/state/mother")
+    origin.add_argument("--from-runtime-state-root", help="explicitly import only the selected controller from verified Mother state")
+    origin.add_argument("--url", help="Coolify origin; the token is prompted for without echo")
+    for key in ("server", "project", "environment"):
+        register.add_argument(f"--{key}-uuid")
+    register.add_argument("--operation-id")
+    register.add_argument("--write", action="store_true", help="commit through the Mother private-state writer")
+    register.set_defaults(handler=_cmd_register_coolify)
 
     validate = subparsers.add_parser("validate", help="verify committed Mother private state through the production reader")
     validate.add_argument("--runtime-state-root", default=str(DEFAULT_RUNTIME_STATE_ROOT))

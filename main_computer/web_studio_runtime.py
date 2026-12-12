@@ -14,6 +14,8 @@ from main_computer.sqlite_publish import default_sqlite_connection_config, sqlit
 
 Error = websites.WebsiteProjectError
 RUNTIMES = {'none', 'fastapi', 'node-express', 'worker'}
+PACKAGED_RUNTIME = 'great-library'
+PACKAGED_PENDING = 'Great Library packaged runtime provisioning is not admitted yet'
 PRODUCTS = {'api', 'forms', 'database', 'blog', 'auth', 'email', 'jobs', 'webhooks', 'ai', 'secrets', 'logs'}
 OPS = {'configure-backend': {'config'}, 'select-blog': set(), 'prepare-sqlite': set(),
        'bind-directus': {'mode', 'port'}, 'prepare-blog': set(), 'start-directus': set()}
@@ -85,9 +87,14 @@ def _overlap(a, b):
 def validate_composition(config):
     require(isinstance(config, dict) and set(config) == {'runtimes'}, 'Composition requires exactly runtimes')
     rows = config['runtimes']
-    require(isinstance(rows, list) and len(rows) <= len(RUNTIMES - {'none'}), 'Runtimes must be a bounded list')
+    require(isinstance(rows, list) and len(rows) <= len(RUNTIMES - {'none'}) + 1, 'Runtimes must be a bounded list')
     owners, entries, sources, routes = set(), set(), {}, []
     for row in rows:
+        if isinstance(row, dict) and row.get('runtime') == PACKAGED_RUNTIME:
+            require(set(row) == {'runtime'}, 'Packaged runtime accepts only its registered identity')
+            require(PACKAGED_RUNTIME not in owners, 'Select each executable runtime at most once; empty list means static')
+            owners.add(PACKAGED_RUNTIME)
+            continue
         _validate_runtime(row)
         runtime = row['runtime']
         require(runtime != 'none' and runtime not in owners, 'Select each executable runtime at most once; empty list means static')
@@ -117,6 +124,9 @@ def validate_composition(config):
             methods = {'GET', 'HEAD'} if route['method'] == 'GET' else {route['method']}
             require(not any(methods & prior_methods and _overlap(shape, prior_shape) for prior_methods, prior_shape in routes), 'Ambiguous or duplicate composition route ownership')
             routes.append((methods, shape))
+    if PACKAGED_RUNTIME in owners:
+        require(not any(len(shape) >= 2 and all(x is None or x == y for x,y in zip(shape[:2], ('api','v1')))
+                        for _,shape in routes), 'Great Library owns the reserved /api/v1 namespace')
     return config
 
 
@@ -135,8 +145,9 @@ def composition_config(raw):
 def runtime_composition(raw):
     if isinstance(raw, dict) and 'runtimes' in raw:
         config = composition_config(raw)
+        packaged = any(row['runtime'] == PACKAGED_RUNTIME for row in config['runtimes'])
         return {'format': 'composition', 'runtimes': config['runtimes'],
-                'execution': 'remote_admission_required' if config['runtimes'] else 'static',
+                'execution': 'packaged_provisioning_required' if packaged else ('remote_admission_required' if config['runtimes'] else 'static'),
                 'publication_blocked': bool(config['runtimes'])}
     # Existing sites are not rewritten; show the legacy choice as a projection.
     # An incomplete legacy declaration is not silently promoted to a new one.
@@ -160,12 +171,14 @@ def validate_builder_transition(previous, current):
         composition_config(new)
 
 
-def require_publishable_runtime(project):
+def require_publishable_runtime(project, *, allow_packaged=False):
     from main_computer import web_studio_glr_local as glr
     require(not glr.external(project),'Adopted Great Library cannot use the generic website publisher')
     raw = record(builder(project).get('backend'))
     if 'runtimes' in raw:
-        require(not composition_config(raw)['runtimes'], 'Backend runtime composition is configured but execution is not admitted by the existing website publisher')
+        rows=composition_config(raw)['runtimes']
+        if allow_packaged and rows==[{'runtime':PACKAGED_RUNTIME}]:return
+        require(not rows, 'Backend runtime composition is configured but execution is not admitted by the existing website publisher')
 
 
 def cms_connection(project):
@@ -215,14 +228,28 @@ def inspect_runtime(root, site):
     raw = builder(project).get('backend', DEFAULT_BACKEND)
     composition = runtime_composition(raw)
     config = composition_config(raw) if composition['format'] == 'composition' else raw
-    if composition['format']=='composition' and composition['runtimes']:
+    if composition['format']=='composition' and composition['runtimes'] and composition['execution'] != 'packaged_provisioning_required':
         from main_computer import web_studio_runtime_release as release
         try:
             evidence,_=release.capture(project)
             composition['publication_blocked']=not bool(evidence)
         except (OSError,ValueError):
             composition['execution']='source_required'
+    packaged = {}
+    if any(row['runtime'] == PACKAGED_RUNTIME for row in composition['runtimes']):
+        from main_computer import web_studio_glr_contract
+        packaged[PACKAGED_RUNTIME] = web_studio_glr_contract.inspect()
+        if composition['runtimes']==[{'runtime':PACKAGED_RUNTIME}] and packaged[PACKAGED_RUNTIME]['status']!='unavailable':
+            composition['execution']='packaged_local_remote_admitted'
+            composition['publication_blocked']=False
+        from main_computer import web_studio_glr_provision as provision
+        if provision.bound(root,site):
+            state=provision.read_state(root,site)
+            packaged[PACKAGED_RUNTIME]['local_binding']={'deployment_id':state['deployment_id'],'source_digest':state['digest'],'verified':False}
+    local_binding=record(record(packaged.get(PACKAGED_RUNTIME)).get('local_binding'))
     return {'site_id':site,'revision':revision,'config':config,
+            **({'local_lifecycle':{'state':'configured','adoption_only':False}} if local_binding.get('deployment_id') else {}),
+            'packaged_runtime_contracts':packaged,
             'configuration_only':True,'runtime_composition':composition,'runtime_plan':contract['blog_runtime_plan'],
             'studio_url':studio_address(project,contract['blog_runtime_plan'],connection),
             'dedicated_start_scope':dedicated_connection(site,connection),
@@ -276,6 +303,8 @@ def mutation(root, site, body):
     websites._require_website_revision(project, body['revision'])
     from main_computer import web_studio_glr_local as glr
     require(not glr.external(project),'Adopted Great Library runtime configuration is owned by its source repository')
+    from main_computer import web_studio_glr_provision as packaged
+    require(not packaged.bound(root,site) or operation=='configure-backend','Packaged runtime dependency topology is pinned; additional CMS not admitted')
     contract = blog.blog_install_assumptions(root, site)
     plan = contract['blog_runtime_plan']
     connection = cms_connection(project)

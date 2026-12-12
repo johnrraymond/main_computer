@@ -3337,6 +3337,8 @@ def archive_website_project(
     from main_computer import web_studio_glr_local as glr
     if glr.external(project):
         raise WebsiteProjectError("Adopted Great Library cannot be archived by the static website manager")
+    from main_computer import web_studio_glr_provision as packaged
+    if packaged.bound(repo_root,clean_id):raise WebsiteProjectError('Persistent packaged runtime requires explicit retirement review before archive')
     _require_website_revision(project, expected_revision)
     archive_dir = _archive_folder_for_site(repo_root, clean_id)
     archived_at = utc_now()
@@ -3537,7 +3539,11 @@ def save_website_project_files(
             previous_builder = json.loads(prior_builder) if prior_builder.strip() else {}
         except ValueError:
             previous_builder = {}  # existing invalid JSON may be repaired
-        validate_builder_transition(previous_builder, json.loads(builder_text) if builder_text.strip() else {})
+        next_builder=json.loads(builder_text) if builder_text.strip() else {}
+        validate_builder_transition(previous_builder,next_builder)
+        from main_computer import web_studio_glr_provision as packaged
+        if packaged.bound(repo_root,project.id) and next_builder.get('backend',{}).get('runtimes')!=packaged.ONLY:
+            raise WebsiteProjectError('Persistent packaged runtime topology requires explicit retirement review')
 
     html_for_detection = html_text if html_text is not None else _read_optional_text(project.path / "index.html")
     html_for_detection = ensure_page_runtime_script(html_for_detection)
@@ -4365,6 +4371,8 @@ def publish_website_remote_deploy(
     project = load_website_project(repo_root, site_id)
     if glr.external(project):
         raise WebsiteProjectError("Adopted Great Library remote publication is not admitted")
+    from main_computer import web_studio_glr_provision as packaged
+    if packaged.selected(project) or packaged.bound(repo_root,project.id):raise WebsiteProjectError('Packaged runtime remote publication is not admitted')
     plan = remote_publish_plan(repo_root, site_id, lane)
     site = project.to_dict(repo_root)
     command_result: dict[str, Any] = {
@@ -5821,10 +5829,19 @@ def publish_website(
     verify: bool = True,
     timeout_s: float = 600.0,
     strict_identity: bool = False,
+    packaged_runtime: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from main_computer.web_studio_runtime import require_publishable_runtime
-    require_publishable_runtime(load_website_project(repo_root, site_id))
+    from main_computer import web_studio_glr_provision as packaged
+    project=load_website_project(repo_root,site_id)
     requested_lane = normalize_publish_request_lane(lane, "local")
+    has_package=packaged.selected(project)
+    if packaged.bound(repo_root,project.id) and not has_package:raise WebsiteProjectError('Persistent packaged runtime requires retirement review')
+    require_publishable_runtime(project,allow_packaged=has_package and packaged_runtime is not None and strict_identity and not dry_run and requested_lane=='local')
+    if has_package:
+        if packaged.admission(repo_root,project,requested_lane)!=packaged_runtime:raise WebsiteProjectError('Packaged runtime changed after planning')
+        lane_data=lane_config(repo_root,project,'local')
+        packaged.prepare(repo_root,project,lane_data['service'],int(lane_data['port']),expected=packaged_runtime)
     if requested_lane in REMOTE_PUBLISH_LANE_NAMES:
         return publish_website_remote_deploy(
             repo_root,
@@ -5988,6 +6005,10 @@ def publish_website(
         except Exception:
             result["frontend_verified"] = False
         result["verified"] = result["verified"] and result["frontend_verified"]
+    if has_package and result.get('verified'):
+        try:result['packaged_runtime_verify']=packaged.verify(repo_root,project.id,bind=True)
+        except (OSError,ValueError):
+            result['verified']=False;result['ok']=False;result['verify_error']='Packaged runtime identity or readiness failed'
     if result.get("ok") and plan.get("cms_dependency_services"):
         cms_results = _verify_cms_dependencies(repo_root, site_id, min(timeout_s, 45.0))
         result["cms_verify"] = cms_results

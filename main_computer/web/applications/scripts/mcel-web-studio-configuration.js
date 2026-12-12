@@ -2,8 +2,8 @@
 /* Presentation binding over existing semantic forms and capability ports.
    Hidden wire controls are submitted fields, not a separate save path. */
 var McelWebStudioConfiguration=(()=>{
-  const kinds={fastapi:'fastapi',express:'node-express',worker:'worker'};
-  const labels={fastapi:'FastAPI',express:'Express',worker:'Worker'};
+  const kinds={fastapi:'fastapi',express:'node-express',worker:'worker',greatLibrary:'great-library'};
+  const labels={fastapi:'FastAPI',express:'Express',worker:'Worker',greatLibrary:'Great Library'};
   const caps=['api','forms','database','blog','auth','email','jobs','webhooks','ai','secrets','logs'];
   function mount({root,state,run,port,notice}){
     const form=id=>root.querySelector('form[data-intent="intent:'+id+'"]');
@@ -24,6 +24,17 @@ var McelWebStudioConfiguration=(()=>{
     const context=()=>{const s=state('source');return s?.site&&s.site===state('site')?s.site+'@'+s.revision:'';};
     function rowEditor(k,row){
       const group=node('fieldset','',{'data-ws-runtime':k});group.append(node('legend',labels[k]+' declaration'));
+      if(k==='greatLibrary'){
+        group.append(node('p','Packaged publication, catalogue, assets, identity, commerce and entitlements. Requires PostgreSQL and persistent asset and monetary fence storage. Local or remote publication provisions this runtime when selected alone. Saving selects the runtime only; mixed and development provisioning remain blocked.'));
+        const contract=port.configurationEvidence().packages?.['great-library'];
+        if(contract?.status==='described_not_provisioned'){
+          group.append(node('p','Runtime '+contract.runtime_version+' · '+contract.routes.length+' HTTP operations · '+contract.api_namespace+' · '+contract.database_image+' · production commerce locked.'));
+          const details=node('details');details.append(node('summary','API, configuration and transport contract'));
+          details.append(node('pre',JSON.stringify({configuration:contract.configuration,persistent_volumes:contract.persistent_volumes,routes:contract.routes},null,2)));
+          const schema=node('details');schema.append(node('summary','Full OpenAPI JSON'));const spec=node('textarea','',{'aria-label':'Great Library OpenAPI JSON','readonly':'readonly','rows':'12'});spec.value=JSON.stringify(contract.openapi,null,2);schema.append(spec);details.append(schema);group.append(details);
+        }else group.append(node('p',contract?.reason||'Save the runtime selection and inspect to load its package contract.'));
+        editor.append(group);return {group,value:()=>({runtime:kinds[k]})};
+      }
       const entry=input(group,labels[k]+' entry',k==='fastapi'?'backend/python/app.py':k==='express'?'backend/node/app.js':'backend/worker/job.py');
       const base=input(group,labels[k]+' base path',k==='fastapi'?'/api/python':k==='express'?'/api/node':'/api');
       entry.value=row?.entry||'';base.value=row?.base_path||'';

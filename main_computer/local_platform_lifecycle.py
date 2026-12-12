@@ -125,6 +125,14 @@ def _docker_command_for_action(
     tail: int = 200,
 ) -> list[str]:
     base = _docker_compose_base(repo_root, site_id, compose_scope)
+    from main_computer import web_studio_glr_provision as packaged
+    if packaged.bound(repo_root,site_id):
+        state=packaged.read_state(repo_root,site_id)
+        if compose_scope!=COMPOSE_SCOPE_SITE or service!=state['service']:
+            raise WebsiteDockerLifecycleError('Only the packaged local lane is admitted')
+        if action=='start':return [*base,'up','-d','--no-build',service]
+        if action=='stop':return [*base,'stop',service,packaged.API,packaged.DB]
+        if action=='publish':raise WebsiteDockerLifecycleError('Use Web Studio plan and publish for the packaged runtime')
     if action in {"start", "publish"}:
         return [*base, "up", "-d", "--build", service]
     if action == "stop":
@@ -287,7 +295,16 @@ def verify_site(
     timeout_s: float = 30.0,
 ) -> dict[str, Any]:
     plan = lifecycle_plan(repo_root, site_id, lane=lane, action="verify", compose_scope=compose_scope)
+    from main_computer import web_studio_glr_provision as packaged
+    project=load_website_project(repo_root,site_id)
+    if packaged.selected(project) and not packaged.bound(repo_root,plan.site_id):raise WebsiteDockerLifecycleError('Packaged runtime has not been provisioned')
     verify_result = _wait_for_status_url(plan.status_url, max(1.0, timeout_s))
+    if packaged.bound(repo_root,plan.site_id):
+        if plan.lane!='local' or plan.compose_scope!=COMPOSE_SCOPE_SITE:raise WebsiteDockerLifecycleError('Only the packaged local lane is admitted')
+        try:
+            witness=packaged.verify(repo_root,plan.site_id,timeout=min(timeout_s,30))
+            verify_result['packaged_runtime']=witness
+        except (OSError,ValueError):verify_result['ok']=False
     return {
         "ok": bool(verify_result.get("ok")),
         "action": "verify",
@@ -298,6 +315,7 @@ def verify_site(
         "verify_payload": verify_result.get("payload", {}),
         "verify_attempts": verify_result.get("attempts", 0),
         "verify_error": verify_result.get("error", ""),
+        **({'packaged_runtime':verify_result['packaged_runtime']} if 'packaged_runtime' in verify_result else {}),
     }
 
 
@@ -372,6 +390,17 @@ def website_docker_action(
     if action_name not in {"start", "stop", "publish", "logs"}:
         raise WebsiteDockerLifecycleError(f"Unsupported website Docker action: {action!r}")
 
+    from main_computer import web_studio_glr_provision as packaged
+    project=load_website_project(repo_root,site_id)
+    has_package=packaged.selected(project) or packaged.bound(repo_root,project.id)
+    if has_package:
+        if not packaged.bound(repo_root,project.id) or action_name=='publish' or clean_compose_scope!=COMPOSE_SCOPE_SITE or normalize_registry_lane(lane)!='prod':
+            raise WebsiteDockerLifecycleError('Use Web Studio confirmed local publication to provision the packaged runtime')
+        s=packaged.read_state(repo_root,project.id)
+        r=load_local_platform_registry(repo_root,create_if_missing=False).resolve(project.id,'prod')
+        if (r.service,r.port)!=(s['service'],s['port']):raise WebsiteDockerLifecycleError('Packaged placement changed')
+        if not s['deployment_id']:raise WebsiteDockerLifecycleError('Packaged deployment not verified; inspect before lifecycle operations')
+        packaged.check_ownership(repo_root,project.id,s['service'],s)
     _ensure_generated_compose(repo_root, site_id, compose_scope=clean_compose_scope)
     plan = lifecycle_plan(
         repo_root,
@@ -427,6 +456,9 @@ def website_docker_action(
         result["verified"] = False
     elif action_name == "start":
         result["started"] = True
+        if has_package:
+            observed=verify_site(repo_root,site_id,lane=lane,compose_scope=clean_compose_scope,timeout_s=min(timeout_s,45))
+            result.update(ok=observed['ok'],verified=observed['verified'],packaged_runtime=observed.get('packaged_runtime'))
     elif action_name == "stop":
         result["stopped"] = True
     elif action_name == "logs":

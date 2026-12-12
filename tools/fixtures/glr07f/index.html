@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Shelf — Great Library reference</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/script.js" defer></script>
+</head>
+<body>
+<header><p class="eyebrow">Great Library / reference website</p><h1>Open Shelf</h1><p>A small independent library. Discover, read and publish free text editions.</p></header>
+<main>
+<section aria-labelledby="catalogue-heading"><h2 id="catalogue-heading">Catalogue</h2>
+<form id="search-form"><label>Search publications <input id="query" maxlength="200"></label><button>Search</button></form>
+<p id="catalogue-status" role="status"></p><div id="catalogue"></div>
+</section>
+<section aria-labelledby="reader-heading"><h2 id="reader-heading">Reader</h2><h3 id="reader-title">Choose a publication</h3><p id="reader-status" role="status"></p><pre id="reader-content"></pre></section>
+<section aria-labelledby="author-heading"><h2 id="author-heading">Author desk</h2>
+<p>Free, plain-text editions only. Copy the deployment identity and network scope from the verified publishing receipt, not from an untrusted signature request. Your wallet signs two messages; no private key or payment is requested by this site.</p>
+<form id="author-form">
+<label>Expected deployment ID <input id="deployment" required></label>
+<label>Expected network scope <input id="scope" required></label>
+<label>Author name <input id="author" maxlength="160" required></label>
+<label>Title <input id="title" maxlength="300" required></label>
+<label>Description <textarea id="description" maxlength="8000"></textarea></label>
+<label>Collection <input id="collection" maxlength="200"></label>
+<label>Book text <textarea id="content" rows="9" required></textarea></label>
+<button id="publish">Sign and publish free edition</button>
+</form><p id="author-status" role="status"></p>
+</section>
+</main><footer>Reference implementation · Great Library API v1 · No financial operations</footer>
+</body></html>

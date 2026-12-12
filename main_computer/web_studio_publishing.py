@@ -106,6 +106,9 @@ def _assert_adoption_snapshot(client,target):
 def _runtime_topology(target, prior):
     """Bind a topology transition to verified history, never controller guesses."""
     if not prior:return target
+    from main_computer import web_studio_glr_remote as glr_remote
+    packaged=glr_remote.continuity(target,prior)
+    if packaged is not None:return packaged
     before=api.runtimes.names(prior[-1]['target']);after=api.runtimes.names(target)
     known=set().union(*(api.runtimes.names(row['target']) for row in prior))
     retired=known-after
@@ -117,8 +120,11 @@ def _runtime_topology(target, prior):
 
 
 def _scope(root, project, lane):
-    if lane != 'remote-prod':require_publishable_runtime(project)
-    else:api.runtimes.capture(project)  # Refuse missing private source before controller access.
+    from main_computer import web_studio_glr_provision as packaged
+    glr=packaged.admission(root,project,lane) if packaged.selected(project) else None
+    require(glr or not packaged.bound(root,project.id),'Persistent packaged runtime requires retirement review')
+    if lane != 'remote-prod':require_publishable_runtime(project,allow_packaged=bool(glr))
+    elif not glr:api.runtimes.capture(project)  # Refuse missing private source before controller access.
     c = cms_connection(project)
     require(not w._directus_reset_required(c) and c.get('mode') != 'overwrite_existing', 'Destructive CMS reset is not admitted')
     if lane == 'remote-prod':
@@ -165,7 +171,11 @@ def _scope(root, project, lane):
         verify_start_scope(root, project, c)
     from main_computer.local_platform_compose import _directus_required
     require(not (_directus_required(project.manifest) or w._blog_runtime_required(project)) or bool(c), 'Prepare Blog and dedicated CMS before publishing')
-    return {'lane':lane, 'service':row.service, 'port':row.port, 'url':w.client_reachable_url(row.url), 'status_url':w.client_reachable_url(row.status_url), 'compose_project':compose, 'cms_service':c.get('service_name',''), 'verification':'site identity and status, plus configured CMS checks'}
+    if glr:
+        state=packaged.read_state(root,project.id) if packaged.bound(root,project.id) else None
+        if state:require((state['service'],state['port'])==(row.service,row.port),'Packaged local placement changed')
+        packaged.check_ownership(root,project.id,row.service,state)
+    return ({'packaged_runtime':glr} if glr else {}) | {'lane':lane, 'service':row.service, 'port':row.port, 'url':w.client_reachable_url(row.url), 'status_url':w.client_reachable_url(row.status_url), 'compose_project':compose, 'cms_service':c.get('service_name',''), 'verification':'site identity and status, plus configured CMS checks'}
 
 
 def _fingerprint(root, project, target):
@@ -221,7 +231,7 @@ def _observe_remote(root,project,receipt,files=None):
         if files is not None:
             prior=_adoption_history([r for r in _remote_receipts(root,project.id) if r['receipt_id']!=receipt_id],target)
             previous=prior[-1] if prior else None
-            require(_runtime_topology({k:v for k,v in target.items() if k!='runtime_topology'},prior)==target,'Prior runtime topology changed after admission')
+            require(_runtime_topology({k:v for k,v in target.items() if k not in ('runtime_topology','packaged_previous_deployment')},prior)==target,'Prior runtime topology changed after admission')
             item=api.owned(client,previous['target'] if previous else target,owner,previous.get('resource_uuid') if previous else None)
             if previous:
                 require(item is not None and api.observed_spec(item)==previous['compose_digest'],'Prior managed Compose changed; no update admitted')
@@ -229,6 +239,9 @@ def _observe_remote(root,project,receipt,files=None):
                 require(previous['target'].get('environment_id')==target['environment_id'],'Coolify environment changed')
                 # Verify the old live release and preserve the exact admitted CMS/volumes.
                 require(remote.verify_public(previous['target'],previous['receipt_id']),'Previous runtime unavailable')
+                from main_computer import web_studio_glr_remote as glr_remote
+                if glr_remote.is_packaged(target):
+                    glr_remote.verify_scope(previous['target'],owner,target['packaged_previous_deployment'])
                 spec=api.spec(root,target,files,owner,receipt_id,previous_spec=api.saved_spec(item))
                 receipt.update(resource_uuid=item['uuid'],compose_digest=api.sha(spec),remote_intent='update')
                 _save_receipt(root,receipt)
@@ -380,7 +393,18 @@ def operation(root, site, body):
         require(op=='manage-local' and body['confirm'] is True, 'Adopted Great Library allows only confirmed local lifecycle; source and remote deployment remain separate')
         receipt=glr.manage(root,project,body['action'])
         return {'project':w.read_website_project_files(root,site),'receipt':receipt}
-    require(op!='manage-local','Only an adopted Great Library supports this lifecycle operation')
+    if op=='manage-local':
+        from main_computer import web_studio_glr_provision as packaged
+        from main_computer.local_platform_lifecycle import website_docker_action
+        require(body['confirm'] is True and body['action'] in ('start','stop','restart') and packaged.bound(root,site),'Confirmed packaged local lifecycle required')
+        actions=('stop','start') if body['action']=='restart' else (body['action'],)
+        result=None
+        for action in actions:
+            result=website_docker_action(root,action,site,lane='local',timeout_s=180)
+            require(result.get('ok') is True,'Packaged local lifecycle action failed')
+        receipt={'site_id':site,'operation':op,'lifecycle_action':body['action'],'verified':bool(result.get('verified')),'action':'packaged_local_'+body['action'],'receipt_id':uuid.uuid4().hex,'recorded_at':datetime.now(timezone.utc).isoformat()}
+        _save_receipt(root,receipt)
+        return {'project':w.read_website_project_files(root,site),'receipt':receipt}
     if op in ('review-adoption','adopt-resource'):
         require(isinstance(body['config'],str) and len(body['config'])<=16384,'Bounded adoption configuration required')
         config=api.validate(json.loads(body['config']))
@@ -465,7 +489,7 @@ def operation(root, site, body):
     # No draft payload, no implicit save, no dry-run. The plan is consumed even
     # if execution fails or its outcome is uncertain. Never auto-retry.
     try:
-        result=w.publish_website(root,site,lane=lane,dry_run=False,verify=True,timeout_s=600,strict_identity=True)
+        result=w.publish_website(root,site,lane=lane,dry_run=False,verify=True,timeout_s=600,strict_identity=True,**({'packaged_runtime':target['packaged_runtime']} if 'packaged_runtime' in target else {}))
     except Exception:
         # A timeout or exception after admission is an uncertain execution,
         # not permission to retry automatically. Record that outcome.
@@ -473,6 +497,9 @@ def operation(root, site, body):
     command_completed=result.get('returncode')==0 and not result.get('dry_run')
     ok=result.get('ok') is True and command_completed
     verified=ok and lane!='remote-prod' and result.get('verified') is True and not result.get('publish_metadata_error')
+    if verified and 'packaged_runtime' in target:
+        receipt['packaged_runtime_verify']=result.get('packaged_runtime_verify')
+        verified=bool(receipt['packaged_runtime_verify'] and receipt['packaged_runtime_verify'].get('verified'))
     receipt.update(command_completed=command_completed,verified=verified,
                    action='verified_local_runtime' if verified else 'transfer_completed_unverified' if ok and lane=='remote-prod' else 'deployment_outcome_uncertain' if result.get('uncertain') else 'deployment_not_verified',
                    state='finished',finished_at=datetime.now(timezone.utc).isoformat())
