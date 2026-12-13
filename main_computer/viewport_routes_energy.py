@@ -28,7 +28,7 @@ from main_computer.worker_live_session import _WorkerHubLiveSessionClient, _work
 _WORKER_SETTINGS_IO_LOCK = threading.RLock()
 
 
-DEFAULT_WORKER_LIVE_SESSION_LOCAL_AI_TIMEOUT_SECONDS = 300.0
+DEFAULT_WORKER_LIVE_SESSION_LOCAL_AI_TIMEOUT_SECONDS = 1800.0
 
 
 def _worker_live_offer_positive_int(value: Any) -> int | None:

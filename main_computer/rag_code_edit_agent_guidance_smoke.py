@@ -5432,7 +5432,7 @@ class AiGeneratedEditorCodeEditAgent(GeneratedEditorCodeEditAgent):
                 "required_response": {
                     "reviewer_id": reviewer_id,
                     "rejected_result_ids": [],
-                    "ranked_result_ids": ["Rank surviving worker result_id values from best to worst."],
+                    "ranked_result_ids": ["Rank every non-rejected worker result_id from best to worst; reject or rank every ID exactly once."],
                     "rationale": "brief reason",
                 },
             },
@@ -5552,8 +5552,8 @@ class AiGeneratedEditorCodeEditAgent(GeneratedEditorCodeEditAgent):
                     "payload_sha256": text_sha256(json_dumps(dict(payload))),
                     "metadata": dict(metadata),
                     "plan": plan,
-                    "ok": not failed,
-                    "failed_contracts": failed,
+                    "ok": not failed and payload.get("result_id") == result_id,
+                    "failed_contracts": failed + (["worker_identity_mismatch"] if payload.get("result_id") != result_id else []),
                 }
             )
         worker_ids = [str(record.get("result_id", "")) for record in worker_records]
@@ -5595,7 +5595,7 @@ class AiGeneratedEditorCodeEditAgent(GeneratedEditorCodeEditAgent):
         )
         selected_record = dict(report.get("selection", {}).get("selected_record", {}) if isinstance(report.get("selection"), Mapping) else {})
         selected_plan = dict(selected_record.get("plan", {}) if isinstance(selected_record.get("plan"), Mapping) else {})
-        if not selected_plan:
+        if not report.get("ok") or not selected_plan:
             raise SmokeFailure(f"Byzantine planning phase did not select a valid plan: {report.get('failed_contracts')!r}")
         selected_metadata = dict(selected_record.get("metadata", {}) if isinstance(selected_record.get("metadata"), Mapping) else {})
         selected_plan.update(
@@ -5661,8 +5661,8 @@ class AiGeneratedEditorCodeEditAgent(GeneratedEditorCodeEditAgent):
                     "payload_sha256": text_sha256(json_dumps(dict(payload))),
                     "metadata": dict(metadata),
                     "final_app_py_sha256": text_sha256(final_app_py) if final_app_py else "",
-                    "ok": not failed,
-                    "failed_contracts": failed,
+                    "ok": not failed and payload.get("result_id") == result_id,
+                    "failed_contracts": failed + (["worker_identity_mismatch"] if payload.get("result_id") != result_id else []),
                 }
             )
         worker_ids = [str(record.get("result_id", "")) for record in worker_records]
@@ -5705,7 +5705,7 @@ class AiGeneratedEditorCodeEditAgent(GeneratedEditorCodeEditAgent):
         selected_record = dict(report.get("selection", {}).get("selected_record", {}) if isinstance(report.get("selection"), Mapping) else {})
         selected_payload = dict(selected_record.get("payload", {}) if isinstance(selected_record.get("payload"), Mapping) else {})
         selected_metadata = dict(selected_record.get("metadata", {}) if isinstance(selected_record.get("metadata"), Mapping) else {})
-        if not bool(selected_record.get("ok")):
+        if not report.get("ok") or selected_record.get("ok") is not True:
             raise SmokeFailure(f"Byzantine {phase} phase did not select a valid editor payload: {report.get('failed_contracts')!r}")
         self.last_editor_byzantine = report
         self.editor_byzantine_history.append(report)
@@ -15173,7 +15173,7 @@ def real_agent_byzantine_review_user_prompt(
                 "goal_directive_sha256": str(goal_contract.get("directive_sha256", "")),
                 "rejected_result_ids": [],
                 "ranked_result_ids": [
-                    "Rank surviving worker result_id values from best to worst."
+                    "Rank every non-rejected worker result_id from best to worst; reject or rank every ID exactly once."
                 ],
                 "rationale": "brief reason",
             },
@@ -15349,26 +15349,28 @@ def validate_real_agent_byzantine_review(
     goal_contract: Mapping[str, Any],
 ) -> dict[str, Any]:
     known = set(worker_ids)
-    rejected: list[str] = []
-    ranked: list[str] = []
     errors: list[str] = []
-    try:
-        rejected = [str(item) for item in payload.get("rejected_result_ids", []) if str(item)]
-    except Exception as exc:
-        errors.append(f"rejected_result_ids: {exc}")
-    try:
-        ranked = [str(item) for item in payload.get("ranked_result_ids", []) if str(item)]
-    except Exception as exc:
-        errors.append(f"ranked_result_ids: {exc}")
+
+    def ids(field: str) -> list[str]:
+        value = payload.get(field)
+        if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
+            errors.append(f"{field}: expected list of nonempty string identities")
+            return []
+        return value[:]
+
+    rejected = ids("rejected_result_ids")
+    ranked = ids("ranked_result_ids")
     unknown = sorted((set(rejected) | set(ranked)) - known)
-    duplicate_ranked = len(ranked) != len(set(ranked))
-    duplicate_rejected = len(rejected) != len(set(rejected))
     contracts = {
         "real_agent_byzantine_review_known_result_ids_only": not unknown,
-        "real_agent_byzantine_review_ranked_unique": not duplicate_ranked,
-        "real_agent_byzantine_review_rejected_unique": not duplicate_rejected,
-        "real_agent_byzantine_review_prompt_bound_by_host": bool(text_sha256(real_prompt)),
-        "real_agent_byzantine_review_goal_bound_by_host": str(goal_contract.get("directive_sha256", "")) == text_sha256(real_prompt),
+        "real_agent_byzantine_review_ranked_unique": len(ranked) == len(set(ranked)),
+        "real_agent_byzantine_review_rejected_unique": len(rejected) == len(set(rejected)),
+        "real_agent_byzantine_review_complete_partition": bool(known) and set(rejected).isdisjoint(ranked) and set(rejected) | set(ranked) == known,
+        "real_agent_byzantine_review_worker_ids_unique": len(known) == len(worker_ids) and "" not in known,
+        "real_agent_byzantine_review_identity_bound": bool(reviewer_id) and payload.get("reviewer_id") == reviewer_id,
+        "real_agent_byzantine_review_rationale_present": isinstance(payload.get("rationale"), str) and bool(payload["rationale"].strip()),
+        "real_agent_byzantine_review_prompt_bound_by_host": bool(text_sha256(real_prompt)) and payload.get("prompt_sha256", text_sha256(real_prompt)) == text_sha256(real_prompt),
+        "real_agent_byzantine_review_goal_bound_by_host": str(goal_contract.get("directive_sha256", "")) == text_sha256(real_prompt) and payload.get("goal_directive_sha256", text_sha256(real_prompt)) == text_sha256(real_prompt),
     }
     failed = sorted(name for name, ok in contracts.items() if not ok)
     return {
@@ -15394,29 +15396,46 @@ def select_real_agent_byzantine_worker(
 ) -> dict[str, Any]:
     worker_by_id = {str(record.get("result_id", "")): dict(record) for record in worker_records}
     worker_ids = sorted(worker_by_id)
-    threshold = (len(review_records) // 2) + 1 if review_records else 1
+    threshold = (len(review_records) // 2) + 1
     rejection_votes = {result_id: 0 for result_id in worker_ids}
     rank_scores = {result_id: 0 for result_id in worker_ids}
     rank_mentions = {result_id: 0 for result_id in worker_ids}
+    reviewer_ids = [str(review.get("reviewer_id", "")) for review in review_records]
+    valid_reviews = []
     for review in review_records:
-        rejected = list(review.get("rejected_result_ids", []) or [])
+        reviewer_id = str(review.get("reviewer_id", ""))
+        if review.get("ok") is not True or not reviewer_id or reviewer_ids.count(reviewer_id) != 1:
+            continue
+        # Recheck the normalized ballot at the selection boundary.
+        rejected = review.get("rejected_result_ids")
+        ranked = review.get("ranked_result_ids")
+        if not isinstance(rejected, list) or not isinstance(ranked, list):
+            continue
+        if any(not isinstance(item, str) for item in rejected + ranked):
+            continue
+        if len(set(rejected + ranked)) != len(rejected + ranked) or set(rejected + ranked) != set(worker_ids):
+            continue
+        valid_reviews.append(review)
         for result_id in rejected:
-            if result_id in rejection_votes:
-                rejection_votes[result_id] += 1
-        ranked = [result_id for result_id in list(review.get("ranked_result_ids", []) or []) if result_id in rank_scores]
+            rejection_votes[result_id] += 1
         for offset, result_id in enumerate(ranked):
             rank_scores[result_id] += max(len(ranked) - offset, 1)
             rank_mentions[result_id] += 1
     majority_rejected = sorted(result_id for result_id, votes in rejection_votes.items() if votes >= threshold)
+    abstention_reason = ""
+    if len(worker_by_id) != len(worker_records) or "" in worker_by_id:
+        abstention_reason = "invalid_worker_identities"
+    elif len(valid_reviews) < threshold:
+        abstention_reason = "insufficient_valid_reviewers"
     survivors = [
         result_id
         for result_id in worker_ids
-        if result_id not in majority_rejected and bool(worker_by_id[result_id].get("ok"))
+        if not abstention_reason and result_id not in majority_rejected
+        and worker_by_id[result_id].get("ok") is True
+        and rank_mentions[result_id] >= threshold
     ]
-    if not survivors:
-        survivors = [result_id for result_id in worker_ids if result_id not in majority_rejected]
-    if not survivors:
-        survivors = worker_ids[:]
+    if not survivors and not abstention_reason:
+        abstention_reason = "no_admissible_candidate"
     expected_survivors = []
     if expected_endstate:
         expected_survivors = [
@@ -15443,9 +15462,12 @@ def select_real_agent_byzantine_worker(
             -rank_mentions.get(result_id, 0),
             text_sha256(f"{seed}:{result_id}"),
         ),
-    )[0]
+    )[0] if selection_pool else ""
     return {
         "threshold": threshold,
+        "valid_reviewer_count": len(valid_reviews),
+        "abstained": not bool(selected_result_id),
+        "abstention_reason": abstention_reason,
         "rejection_votes": rejection_votes,
         "rank_scores": rank_scores,
         "rank_mentions": rank_mentions,
@@ -15454,7 +15476,7 @@ def select_real_agent_byzantine_worker(
         "expected_endstate_survivor_result_ids": expected_survivors,
         "selection_seed_sha256": seed,
         "selected_result_id": selected_result_id,
-        "selected_record": worker_by_id[selected_result_id],
+        "selected_record": worker_by_id.get(selected_result_id, {}),
     }
 
 
@@ -15481,7 +15503,7 @@ def real_agent_prompt_byzantine_decision_payload(
             goal_contract=goal_contract,
             worker_index=index,
         )
-        result_id = str(payload.get("result_id", "") or f"worker-{index:03d}")
+        result_id = f"worker-{index:03d}"
         decision = validate_real_agent_prompt_decision(
             payload=payload,
             real_prompt=real_prompt,
@@ -15496,8 +15518,8 @@ def real_agent_prompt_byzantine_decision_payload(
                 "payload_sha256": text_sha256(json_dumps(payload)),
                 "metadata": metadata,
                 "decision": decision,
-                "ok": bool(decision.get("ok")),
-                "failed_contracts": list(decision.get("failed_contracts", []) or []),
+                "ok": decision.get("ok") is True and payload.get("result_id") == result_id,
+                "failed_contracts": list(decision.get("failed_contracts", []) or []) + (["worker_identity_mismatch"] if payload.get("result_id") != result_id else []),
             }
         )
     worker_ids = [str(record.get("result_id", "")) for record in worker_records]
@@ -15513,7 +15535,7 @@ def real_agent_prompt_byzantine_decision_payload(
             reviewer_index=index,
             worker_records=worker_records,
         )
-        reviewer_id = str(payload.get("reviewer_id", "") or f"reviewer-{index:03d}")
+        reviewer_id = f"reviewer-{index:03d}"
         review = validate_real_agent_byzantine_review(
             payload=payload,
             reviewer_id=reviewer_id,
@@ -16196,6 +16218,9 @@ def run_real_agent_prompt_smoke(args: argparse.Namespace) -> int:
             expected_changed_files=selector_expected_changed_files,
             goal_contract=goal_contract,
         )
+        if byzantine.get("ok") is not True:
+            atomic_write_json(report_path, {"ok": False, "status": "abstained", "byzantine": byzantine})
+            raise SmokeFailure("Byzantine action boundary abstained; no delegation authorized")
         decision_payload = dict(byzantine.get("selected_payload", {}) if isinstance(byzantine.get("selected_payload"), Mapping) else {})
         decision_metadata = dict(byzantine.get("selected_metadata", {}) if isinstance(byzantine.get("selected_metadata"), Mapping) else {})
         decision = dict(byzantine.get("selected_decision", {}) if isinstance(byzantine.get("selected_decision"), Mapping) else {})

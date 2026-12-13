@@ -73,6 +73,8 @@ def env(tmp_path,monkeypatch):
     for f in sorted(required):
         if not (root/f).exists():write(root/f,b'original\n')
     commit(root);svc=p.Preparation(root);calls=[]
+    # Isolate discovery from real GitHub. This fixture models an empty official repository.
+    monkeypatch.setattr(o.GitHubReleases,'latest_for_preparation',lambda self:None)
     monkeypatch.setattr(p,'certified_toolchain',lambda root,provision=False:dict(IMAGE))
     def launch(root,native,run_id):calls.append(native.name);emit(root,native,run_id)
     monkeypatch.setattr(p,'launch',launch)
@@ -92,29 +94,29 @@ def test_default_receiver_and_no_side_effects(env):
 
 def test_prepare_copy_no_commit_or_push_and_reuse(env):
     root,s,calls=env;manual(s);r=s.prepare()
-    assert calls==['seh','slh'] and r['status']=='PREPARED_NOT_PUBLISHED'
+    assert calls==['seh','stable-hub'] and r['status']=='PREPARED_NOT_PUBLISHED'
     assert s.repo==root.parent/'mc_binaries';assert git(s.repo,'remote','get-url','origin')==o.REMOTE+'.git'
     assert subprocess.run(['git','-C',str(s.repo),'rev-parse','--verify','HEAD'],capture_output=True).returncode!=0
-    folder=Path(r['directory']);assert {x.name for x in folder.iterdir()}=={'manifest.json','seh-linux-x86_64','slh-linux-x86_64','seh-verification.json','slh-verification.json'}
+    folder=Path(r['directory']);assert {x.name for x in folder.iterdir()}=={'manifest.json','seh-linux-x86_64','stable-hub-linux-x86_64','seh-verification.json','stable-hub-verification.json'}
     assert not (folder/'manifest.sig').exists();assert s.verify()['digest']==r['digest']
-    assert git(s.repo,'check-ignore',str(folder/'slh-linux-x86_64'))
-    assert s.inventory()['artifacts']['slh']['state']=='CURRENT'
-    second=s.prepare();assert second['digest']==r['digest'];assert second['actions']=={'seh':'REUSED_CURRENT','slh':'REUSED_CURRENT'} and calls==['seh','slh']
+    assert git(s.repo,'check-ignore',str(folder/'stable-hub-linux-x86_64'))
+    assert s.inventory()['artifacts']['stable-hub']['state']=='CURRENT'
+    second=s.prepare();assert second['digest']==r['digest'];assert second['actions']=={'seh':'REUSED_CURRENT','stable-hub':'REUSED_CURRENT'} and calls==['seh','stable-hub']
 
 
 def test_dirty_source_refused_then_commit_invalidates(env):
     root,s,calls=env;manual(s);r=s.prepare();write(root/'main_computer/stable_hub.py',b'new\n')
     with pytest.raises(RevisionError,match='Commit or resolve'):s.prepare()
-    assert json.loads((s.repo/'prepared.json').read_bytes())['digest']==r['digest'];assert calls==['seh','slh']
+    assert json.loads((s.repo/'prepared.json').read_bytes())['digest']==r['digest'];assert calls==['seh','stable-hub']
     commit(root)
     with pytest.raises(RevisionError,match='no longer matches'):s.verify()
-    q=s.prepare();assert q['digest']!=r['digest'] and calls==['seh','slh','seh','slh']
+    q=s.prepare();assert q['digest']!=r['digest'] and calls==['seh','stable-hub','seh','stable-hub']
 
 
 def test_unrelated_document_commit_preserves_verified_binaries(env):
     root,s,calls=env;manual(s);r=s.prepare();write(root/'README.md',b'docs\n');commit(root)
     assert s.verify()['digest']==r['digest']
-    q=s.prepare();assert q['digest']==r['digest'];assert calls==['seh','slh'];assert q['actions']=={'seh':'REUSED_CURRENT','slh':'REUSED_CURRENT'}
+    q=s.prepare();assert q['digest']==r['digest'];assert calls==['seh','stable-hub'];assert q['actions']=={'seh':'REUSED_CURRENT','stable-hub':'REUSED_CURRENT'}
     assert q['manifest']['artifacts']['seh']['source_revision']==r['manifest']['source_revision']
     assert q['manifest']['source_revision']==r['manifest']['source_revision']
     assert q['work']['binaries_copied']==0
@@ -124,12 +126,12 @@ def test_failed_second_build_preserves_previous_and_reuses_completed_first(env,m
     root,s,calls=env;manual(s);r=s.prepare();write(root/'main_computer/stable_hub.py',b'change\n');commit(root)
     original=p.launch
     def broken(root,native,run_id):
-        if native.name=='slh':p.refuse('PREPARATION_BUILD_FAILED','fixture failed')
+        if native.name=='stable-hub':p.refuse('PREPARATION_BUILD_FAILED','fixture failed')
         original(root,native,run_id)
     monkeypatch.setattr(p,'launch',broken)
     with pytest.raises(RevisionError,match='fixture failed'):s.prepare()
     assert json.loads((s.repo/'prepared.json').read_bytes())['digest']==r['digest']
-    monkeypatch.setattr(p,'launch',original);q=s.prepare();assert q['actions']=={'seh':'REUSED_CURRENT','slh':'BUILT'}
+    monkeypatch.setattr(p,'launch',original);q=s.prepare();assert q['actions']=={'seh':'REUSED_CURRENT','stable-hub':'BUILT'}
 
 
 def test_cache_tamper_refuses_freshness_and_rebuilds_only_affected(env):
@@ -137,14 +139,14 @@ def test_cache_tamper_refuses_freshness_and_rebuilds_only_affected(env):
     receipt=next((s.reports/'cache/seh').glob('*.json'));row=json.loads(receipt.read_bytes())
     write(s.reports/'campaigns'/row['run_id']/'law/native/actual_seh/program.bin',b'bad')
     with pytest.raises(RevisionError,match='Build evidence'):s.verify()
-    q=s.prepare();assert q['actions']=={'seh':'BUILT','slh':'REUSED_CURRENT'} and calls==['seh','slh','seh']
+    q=s.prepare();assert q['actions']=={'seh':'BUILT','stable-hub':'REUSED_CURRENT'} and calls==['seh','stable-hub','seh']
 
 
 def test_staged_tamper_detected(env):
-    root,s,calls=env;manual(s);r=s.prepare();write(Path(r['directory'])/'slh-verification.json',b'bad')
-    with pytest.raises(RevisionError,match='evidence bytes changed'):s.verify()
+    root,s,calls=env;manual(s);r=s.prepare();write(Path(r['directory'])/'stable-hub-verification.json',b'bad')
+    with pytest.raises(RevisionError,match='Verification evidence differs'):s.verify()
     fixed=s.prepare();assert fixed['digest']==r['digest'] and fixed['work']['campaigns_executed']==0
-    assert fixed['work']['restored']==['slh-verification.json'];assert s.verify()['digest']==r['digest']
+    assert fixed['work']['restored']==['stable-hub-verification.json'];assert s.verify()['digest']==r['digest']
 
 
 def test_wrong_destination_origin_refused_without_build(env):
@@ -172,15 +174,15 @@ def test_receiver_mode_change_during_build_never_stage(env,monkeypatch):
     root,s,calls=env;manual(s);original=p.launch
     def receiver(root,native,run_id):
         original(root,native,run_id)
-        if native.name=='slh':s.policy.set_auto(True)
+        if native.name=='stable-hub':s.policy.set_auto(True)
     monkeypatch.setattr(p,'launch',receiver)
     with pytest.raises(RevisionError,match='Disable Auto Update'):s.prepare()
     assert not (s.repo/'prepared.json').exists()
 
 
 def test_legacy_report_not_silently_adopted(env):
-    root,s,calls=env;manual(s);write(root/'runtime/reports/law-slh/run-old/report.json',{'status':'LAW_SLH_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN'})
-    row=s.inventory()['artifacts']['slh'];assert row['state']=='NEEDS_BUILD' and len(row['legacy_candidates'])==1
+    root,s,calls=env;manual(s);write(root/'runtime/reports/law-stable-hub/run-old/report.json',{'status':'LAW_STABLE_HUB_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN'})
+    row=s.inventory()['artifacts']['stable-hub'];assert row['state']=='NEEDS_BUILD' and len(row['legacy_candidates'])==1
 
 
 def test_legacy_publish_cannot_bypass_phase_boundary(env,monkeypatch):
@@ -205,7 +207,7 @@ def test_slh_evidence_not_just_status_label(env,monkeypatch):
     root,s,calls=env;manual(s);original=p.launch
     def bad(root,native,run_id):
         original(root,native,run_id)
-        if native.name=='slh':
+        if native.name=='stable-hub':
             path=root/'runtime/reports/python3_to_bend2_b03v6'/run_id/'report.json';row=json.loads(path.read_bytes());row['input_sha256']='0'*64;write(path,row)
     monkeypatch.setattr(p,'launch',bad)
     with pytest.raises(RevisionError,match='target source and full build differ'):s.prepare()
@@ -319,13 +321,13 @@ def test_unrelated_projects_do_not_block_or_rebuild(env):
     root,s,calls=env;manual(s);original=s.prepare()
     for path in UNRELATED:write(root/path,b'# unrelated\n')
     git(root,'add','--',UNRELATED[0])
-    state=s.inventory();assert all(row['state']=='CURRENT' for row in state['artifacts'].values())
+    state=s.inventory();assert all(row['state']=='CURRENT' for n,row in state['artifacts'].items() if n in p.NAMES)
     assert s.verify()['digest']==original['digest']
-    assert s.prepare()['actions']=={'seh':'REUSED_CURRENT','slh':'REUSED_CURRENT'}
-    assert calls==['seh','slh']
+    assert s.prepare()['actions']=={'seh':'REUSED_CURRENT','stable-hub':'REUSED_CURRENT'}
+    assert calls==['seh','stable-hub']
     commit(root)
-    assert s.prepare()['actions']=={'seh':'REUSED_CURRENT','slh':'REUSED_CURRENT'}
-    assert calls==['seh','slh']
+    assert s.prepare()['actions']=={'seh':'REUSED_CURRENT','stable-hub':'REUSED_CURRENT'}
+    assert calls==['seh','stable-hub']
 
 
 def test_only_actual_native_inputs_in_command(env):
@@ -391,7 +393,7 @@ def legacy_fixture(root,native,*,missing=None,image=None):
     write(dr/'report.json',{'module':native.law,'arguments':[],'image_id':image,'status':'COMMAND_PASS','production_promotion':False,
        'guest':{'module':native.law,'args':[],'image_id':image,'status':'COMMAND_EXITED','exit_code':0},
        'container_state':{'ExitCode':0,'OOMKilled':False}})
-    write(dr/'console.log',('LAW_'+native.name.upper()+' SUMMARY '+json.dumps({'report':'/workspace/'+report.relative_to(root).as_posix(),'status':native.good,'blockers':[]})+'\n').encode())
+    write(dr/'console.log',('LAW_'+native.name.upper().replace('-','_')+' SUMMARY '+json.dumps({'report':'/workspace/'+report.relative_to(root).as_posix(),'status':native.good,'blockers':[]})+'\n').encode())
     return report
 
 
@@ -399,9 +401,9 @@ def test_complete_legacy_adoption_no_build(env):
     root,s,calls=env;manual(s)
     for n in p.REGISTRY:legacy_fixture(root,n)
     state=s.inventory();assert state['planned_campaigns']==[]
-    assert all(x['state']=='ADOPTABLE' for x in state['artifacts'].values())
+    assert all(x['state']=='ADOPTABLE' for n,x in state['artifacts'].items() if n in p.NAMES)
     assert not s.repo.exists() and not calls and not (s.reports/'cache').exists()
-    q=s.prepare(no_build=True);assert q['actions']=={'seh':'ADOPTED_LEGACY','slh':'ADOPTED_LEGACY'}
+    q=s.prepare(no_build=True);assert q['actions']=={'seh':'ADOPTED_LEGACY','stable-hub':'ADOPTED_LEGACY'}
     assert q['work']['campaigns_executed']==0 and q['work']['binaries_copied']==2 and not calls
     assert s.verify()['digest']==q['digest']
     again=s.prepare(no_build=True);assert again['work']['campaigns_executed']==again['work']['binaries_copied']==0
@@ -430,7 +432,7 @@ def test_legacy_evidence_changed_after_adoption(env):
     s.prepare(no_build=True)
     binary=paths[0].parent/'native/actual_seh/program.bin';write(binary,elf('corrupt'))
     assert s.inventory()['artifacts']['seh']['state']=='NEEDS_BUILD'
-    assert s.inventory()['artifacts']['slh']['state']=='CURRENT'
+    assert s.inventory()['artifacts']['stable-hub']['state']=='CURRENT'
     with pytest.raises(RevisionError):s.prepare(no_build=True)
     assert not calls
 
@@ -450,9 +452,9 @@ def test_no_copy_repeat_and_missing_binary_repair(env,monkeypatch):
     pointer=s.repo/'prepared.json';timestamp=pointer.stat().st_mtime_ns
     same=s.prepare(no_build=True);assert same['work']['binaries_copied']==0 and not copies
     assert pointer.stat().st_mtime_ns==timestamp
-    (folder/'slh-linux-x86_64').unlink();restored=s.prepare(no_build=True)
-    assert restored['work']['copied']==['slh-linux-x86_64'] and len(copies)==1
-    assert calls==['seh','slh'] and restored['digest']==q['digest']
+    (folder/'stable-hub-linux-x86_64').unlink();restored=s.prepare(no_build=True)
+    assert restored['work']['copied']==['stable-hub-linux-x86_64'] and len(copies)==1
+    assert calls==['seh','stable-hub'] and restored['digest']==q['digest']
     (folder/'seh-linux-x86_64').write_bytes(b'corrupt');copies.clear()
     restored=s.prepare(no_build=True);assert restored['work']['restored']==['seh-linux-x86_64'] and len(copies)==1
     assert s.verify()['digest']==q['digest']
@@ -465,10 +467,10 @@ def test_target_exclusive_deployment_input_does_not_rebuild_other_service(env):
     write(f,f.read_bytes().replace(b'(".dockerignore",)',b'(".dockerignore", "deploy/hub-exclusive.txt")'))
     commit(root);first=s.prepare();state=s.inventory();assert state['planned_campaigns']==[]
     write(root/path,b'two');commit(root)
-    plan=s.inventory();assert plan['planned_campaigns']==['slh']
+    plan=s.inventory();assert plan['planned_campaigns']==['stable-hub']
     assert plan['artifacts']['seh']['state']=='CURRENT'
-    q=s.prepare();assert q['actions']=={'seh':'REUSED_CURRENT','slh':'BUILT'}
-    assert calls==['seh','slh','slh'] and q['digest']!=first['digest']
+    q=s.prepare();assert q['actions']=={'seh':'REUSED_CURRENT','stable-hub':'BUILT'}
+    assert calls==['seh','stable-hub','stable-hub'] and q['digest']!=first['digest']
 
 
 def test_shared_proof_import_keeps_both_targets_invalidated(env):
@@ -476,7 +478,7 @@ def test_shared_proof_import_keeps_both_targets_invalidated(env):
     path='main_computer/native_shared_proof_import.py';write(root/path,b'VALUE=1\n')
     write(root/'main_computer/stable_hub.py',b'from main_computer.native_shared_proof_import import VALUE\n')
     commit(root);s.prepare();write(root/path,b'VALUE=2\n');commit(root)
-    assert s.inventory()['planned_campaigns']==['seh','slh']
+    assert s.inventory()['planned_campaigns']==['seh','stable-hub']
 
 
 def test_legacy_compact_seh_summary_cannot_point_at_other_receipt(env):
@@ -502,13 +504,13 @@ def add_slh_nested_pin(root,report,path,value):
 def test_legacy_nested_slh_source_pins_recovered(env):
     root,s,calls=env;manual(s);path='tools/hub_control/common/deployment.py';report=legacy_fixture(root,p.REGISTRY[1],missing=path)
     add_slh_nested_pin(root,report,path,sha((root/path).read_bytes()))
-    result=s.inventory()['artifacts']['slh'];assert result['state']=='ADOPTABLE';assert not calls
+    result=s.inventory()['artifacts']['stable-hub'];assert result['state']=='ADOPTABLE';assert not calls
 
 
 def test_legacy_nested_stale_slh_pin_refused(env):
     root,s,calls=env;manual(s);path='tools/hub_control/common/deployment.py';report=legacy_fixture(root,p.REGISTRY[1],missing=path)
     add_slh_nested_pin(root,report,path,'0'*64)
-    result=s.inventory()['artifacts']['slh'];assert result['state']=='NEEDS_BUILD'
+    result=s.inventory()['artifacts']['stable-hub'];assert result['state']=='NEEDS_BUILD'
     assert result['legacy_candidates'][0]['code']=='PREPARATION_EVIDENCE_STALE';assert not calls
 
 
@@ -529,9 +531,9 @@ def test_audit_retained_identical_source_without_admission_or_build(env,monkeypa
         emissions.append(name);return write(folder/'program.bend',b'bend-source'),{'status':'SERVICE_ENTRY_EMITTED_NOT_CERTIFIED'}
     monkeypatch.setattr(a,'emit_current',emit)
     # The fixture lacks real component recipes; audit must not bless it.
-    result=s.audit_retained();r=result['artifacts']['slh'];assert result['status']=='RETAINED_AUDIT_COMPLETE'
+    result=s.audit_retained();r=result['artifacts']['stable-hub'];assert result['status']=='RETAINED_AUDIT_COMPLETE'
     assert r['admission']=='NOT_ADMITTED';assert r['candidates'][0]['emission']['status']=='BYTE_IDENTICAL'
-    assert r['candidates'][0]['components']['status']=='NOT_ESTABLISHED';assert emissions==['slh']
+    assert r['candidates'][0]['components']['status']=='NOT_ESTABLISHED';assert emissions==['stable-hub']
     assert not calls and not s.repo.exists() and not (s.reports/'cache').exists()
     assert result['native_compilation_executed'] is False and result['proof_gates_executed'] is False
 
@@ -547,16 +549,16 @@ def test_component_recipe_audit_checks_bytes_and_image(tmp_path,monkeypatch):
     from main_computer.revision_service import native_retained_audit as a
     from tools.python3_to_bend2 import b03v6_blocker_smoke as v6
     root=tmp_path;fullpath=root/'runtime/reports/example/report.json';folder=fullpath.parent/'full';source=write(root/'current.bend',b'program');d=folder/'part000'
-    program=write(d/'program.bend',b'part');asset=write(d/'native_scalar_effects.c',b'runtime');c=write(d/'program.c',b'c');obj=write(d/'part.o',b'object');driver=write(folder/'driver.c',b'driver');driver_obj=write(folder/'driver.o',b'driver object');binary=write(folder/'linked.bin',elf('slh'))
+    program=write(d/'program.bend',b'part');asset=write(d/'native_scalar_effects.c',b'runtime');c=write(d/'program.c',b'c');obj=write(d/'part.o',b'object');driver=write(folder/'driver.c',b'driver');driver_obj=write(folder/'driver.o',b'driver object');binary=write(folder/'linked.bin',elf('stable-hub'))
     part={'id':0,'source_sha256':sha(program.read_bytes()),'asset_sha256':{'native_scalar_effects.c':sha(asset.read_bytes())}}
     mf=write(folder/'manifest.json',{'parts':[part],'driver_sha256':sha(driver.read_bytes())})
     recipe={'part_id':0,'source_sha256':part['source_sha256'],'asset_sha256':part['asset_sha256'],'image_id':IMAGE['image_id'],'flags':['-std=c11','-O0','-fno-lto','-c'],'bend':'1'*64,'cc':'2'*64,'localizer':'3'*64}
     record={'status':'PASS','recipe':recipe,'c_sha256':sha(c.read_bytes()),'object':{'sha256':sha(obj.read_bytes())}}
     full={'stages':{'FULL_CLOSURE':{'manifest_sha256':sha(mf.read_bytes())},'FULL_BINARY':{'parts':{'0':record},'driver_object':{'sha256':sha(driver_obj.read_bytes())},'linked':{'sha256':sha(binary.read_bytes())}}}}
     observed=[];monkeypatch.setattr(v6,'verify_plan',lambda folder,code,manifest:observed.append(code))
-    assert a.check_slh_components(root,fullpath,full,source,IMAGE['image_id'])['parts_checked']==1
+    assert a.check_stable_hub_components(root,fullpath,full,source,IMAGE['image_id'])['parts_checked']==1
     assert observed==['program']
     write(obj,b'corrupt')
-    with pytest.raises(ValueError,match='component bytes differ'):a.check_slh_components(root,fullpath,full,source,IMAGE['image_id'])
+    with pytest.raises(ValueError,match='component bytes differ'):a.check_stable_hub_components(root,fullpath,full,source,IMAGE['image_id'])
     write(obj,b'object');recipe['image_id']='sha256:'+'f'*64
-    with pytest.raises(ValueError,match='component recipe differs'):a.check_slh_components(root,fullpath,full,source,IMAGE['image_id'])
+    with pytest.raises(ValueError,match='component recipe differs'):a.check_stable_hub_components(root,fullpath,full,source,IMAGE['image_id'])

@@ -32,14 +32,14 @@ from typing import Any, Iterable, Mapping, Sequence
 
 try:
     from .mcel_application_packages import build_application_package_catalog
-    from .mcel_evidence_provenance import build_repository_provenance
+    from .mcel_evidence_provenance import build_repository_provenance, compare_repository_provenance
     from .mcel_node_runtime import prepend_node_to_path, resolve_node_executable
 except ImportError:  # Direct script execution from the repository root.
     _REPOSITORY_IMPORT_ROOT = Path(__file__).resolve().parents[1]
     if str(_REPOSITORY_IMPORT_ROOT) not in sys.path:
         sys.path.insert(0, str(_REPOSITORY_IMPORT_ROOT))
     from main_computer.mcel_application_packages import build_application_package_catalog
-    from main_computer.mcel_evidence_provenance import build_repository_provenance
+    from main_computer.mcel_evidence_provenance import build_repository_provenance, compare_repository_provenance
     from main_computer.mcel_node_runtime import prepend_node_to_path, resolve_node_executable
 
 
@@ -61,6 +61,10 @@ PYTEST_SUMMARY_PATTERN = re.compile(
 
 class McelAcceptanceError(RuntimeError):
     """Raised when acceptance evidence cannot be produced truthfully."""
+
+
+class McelAcceptanceSourceChanged(McelAcceptanceError):
+    """A refresh cannot bind mixed-source executions to a canonical report."""
 
 
 @dataclass(frozen=True)
@@ -680,6 +684,11 @@ def run_pytest_binding(
         stdout = safe_string(exc.stdout)
         stderr = safe_string(exc.stderr)
         timed_out = True
+    except OSError as exc:
+        return_code = 126
+        stdout = ""
+        stderr = str(exc)
+        timed_out = False
 
     duration_ms = round((time.monotonic() - started) * 1000)
     summary = parse_pytest_summary(stdout)
@@ -732,15 +741,8 @@ def run_pytest_binding(
     }
 
 
-def contract_result(
-    *,
-    block: Any,
-    binding: Binding | None,
-    repo: Path,
-    extra_pytest_args: Sequence[str],
-    timeout_seconds: float,
-    execution_cache: dict[tuple[str, ...], dict[str, Any]],
-) -> dict[str, Any]:
+def contract_identity(block: Any, binding: Binding | None) -> dict[str, Any]:
+    """Current contract/binding identity, independent of execution results."""
     declaration_status = safe_string(block.status).lower()
     enforceable = declaration_status in ENFORCEABLE_STATUSES
     source = {
@@ -748,7 +750,7 @@ def contract_result(
         "startLine": block.start_line,
         "endLine": block.end_line,
     }
-    base = {
+    return {
         "contractId": block.block_id,
         "appId": safe_string(block.app),
         "declarationStatus": declaration_status,
@@ -765,6 +767,21 @@ def contract_result(
         "declaredSelectors": list(binding.declared_selectors) if binding else [],
         "notes": binding.notes if binding else "",
     }
+
+
+def contract_result(
+    *,
+    block: Any,
+    binding: Binding | None,
+    repo: Path,
+    extra_pytest_args: Sequence[str],
+    timeout_seconds: float,
+    execution_cache: dict[tuple[str, ...], dict[str, Any]],
+    prerequisite_reason: str = "",
+) -> dict[str, Any]:
+    base = contract_identity(block, binding)
+    enforceable = base["enforceable"]
+    declaration_status = base["declarationStatus"]
     if not enforceable:
         return {
             **base,
@@ -784,6 +801,9 @@ def contract_result(
             "testCount": 0,
         }
 
+    if prerequisite_reason:
+        return {**base, "status": "prerequisite-unavailable", "passed": False,
+                "executed": False, "reason": prerequisite_reason, "testCount": 0}
     key = binding.selectors
     execution = execution_cache.get(key)
     if execution is None:
@@ -870,6 +890,111 @@ def _progress_stage(label: str, *, enabled: bool):
         thread.join()
 
 
+# The currently registered hosted-core assertion consumes an independently
+# authorized mutable receipt. It is not a live workflow or model invocation.
+# Never reuse its prior pytest result across runs, including conjunctive bindings.
+HOSTED_CORE_SELECTOR = (
+    "tests/test_mcel_hosted_signal_cutover_acceptance.py::test_current_code_editor_hosted_core_evidence"
+)
+
+
+def consumes_hosted_receipt(binding: Binding | None) -> bool:
+    return binding is not None and HOSTED_CORE_SELECTOR in binding.selectors
+
+
+def hosted_prerequisite_reason(repo: Path) -> str:
+    """Check the existing hosted evidence consumer, never invoke its producer."""
+    try:
+        from tools import mcel_hosted_signal_cutover_acceptance as hosted
+    except ImportError:
+        return "Hosted evidence validator dependencies unavailable."
+    path = repo / hosted.DEFAULT
+    if not path.is_file():
+        return "Hosted Code Editor evidence missing; explicitly authorized hosted acceptance is required."
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        hosted.verify_code_editor_hosted_core_report(receipt, repo)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+        return f"Hosted Code Editor evidence not admitted ({type(exc).__name__}); explicitly authorized current evidence is required."
+    return ""
+
+
+def _fresh_timestamp(value: Any, now: str) -> bool:
+    from main_computer.mcel_truth_audit import DEFAULT_MAX_EVIDENCE_AGE_HOURS, evidence_freshness
+    try:
+        parsed = datetime.fromisoformat(safe_string(value).replace("Z", "+00:00"))
+        current = datetime.fromisoformat(now.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed > current:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return evidence_freshness({"present": True, "generatedAt": value}, now=now,
+                              max_age_hours=DEFAULT_MAX_EVIDENCE_AGE_HOURS)["fresh"] is True
+
+
+def _exact_provenance(prior: Any, current: Mapping[str, Any]) -> bool:
+    return (isinstance(prior, Mapping)
+            and compare_repository_provenance(prior, current)["exact"] is True
+            and all(prior.get(k) == current.get(k) for k in ("scope", "selectionMethod")))
+
+
+def reusable_contracts(prior: Any, *, contracts: Sequence[Any], bindings: Mapping[str, Binding],
+                       binding_metadata: Mapping[str, Any], provenance: Mapping[str, Any],
+                       now: str) -> dict[str, Mapping[str, Any]]:
+    """Reuse only exact, fresh, unfiltered canonical execution records.
+
+    App-scoped reports are deliberately not promoted. A malformed record does
+    not prevent independent valid records from being reused, but duplicate or
+    incomplete canonical inventory is never a cache authority.
+    """
+    apps = {safe_string(b.app) for b in contracts}
+    expected_scope = build_evidence_scope(selected_apps=(), covered_apps=apps, all_apps=apps)
+    if not (isinstance(prior, Mapping) and prior.get("schema") == REPORT_SCHEMA
+            and prior.get("version") == REPORT_VERSION
+            and prior.get("evidenceScope") == expected_scope
+            and prior.get("bindingCatalog") == binding_metadata
+            and _exact_provenance(prior.get("repositoryProvenance"), provenance)
+            and _fresh_timestamp(prior.get("generatedAt"), now)):
+        return {}
+    rows = prior.get("results")
+    if not isinstance(rows, list) or any(not isinstance(a, Mapping) for a in rows):
+        return {}
+    ids = [a.get("appId") for a in rows]
+    if any(not isinstance(x, str) for x in ids) or len(ids) != len(apps) or set(ids) != apps:
+        return {}
+    records = {}
+    for app in rows:
+        items = app.get("contracts")
+        expected = {b.block_id for b in contracts if b.app == app["appId"]}
+        if not isinstance(items, list) or any(not isinstance(r, Mapping) for r in items):
+            return {}
+        keys = [r.get("contractId") for r in items]
+        if (any(not isinstance(k, str) for k in keys) or len(keys) != len(expected)
+                or set(keys) != expected):
+            return {}
+        records.update(zip(keys, items))
+    valid = {}
+    for block in contracts:
+        binding = bindings.get(block.block_id)
+        if binding is None or consumes_hosted_receipt(binding):
+            continue
+        identity = contract_identity(block, binding)
+        record = records[block.block_id]
+        summary = parse_pytest_summary(safe_string(record.get("stdout")))
+        command = record.get("command")
+        if (identity["enforceable"] and all(record.get(k) == v for k, v in identity.items())
+                and record.get("status") == "pass" and record.get("passed") is True
+                and record.get("executed") is True and type(record.get("returnCode")) is int
+                and record["returnCode"] == 0 and isinstance(command, list)
+                and command[1:] == ["-m", "pytest", *binding.selectors, "-q", "--color=no"]
+                and summary.get("passed", 0) > 0 and record.get("testCount") == summary["passed"]
+                and record.get("summary") == summary
+                and not any(summary.get(k, 0) for k in ("failed", "errors", "skipped", "xfailed", "xpassed", "deselected"))
+                and all(_fresh_timestamp(record.get(k), now) for k in ("startedAt", "finishedAt"))):
+            valid[block.block_id] = record
+    return valid
+
+
 def build_report(
     *,
     repo: Path,
@@ -881,6 +1006,8 @@ def build_report(
     extra_pytest_args: Sequence[str],
     timeout_seconds: float,
     progress: bool = False,
+    refresh_provenance: Mapping[str, Any] | None = None,
+    prior_report: Any = None,
 ) -> dict[str, Any]:
     generated_at = utc_now_iso()
     grouped: dict[str, list[Any]] = defaultdict(list)
@@ -890,47 +1017,78 @@ def build_report(
             continue
         grouped[app_id].append(block)
 
+    refreshing = refresh_provenance is not None
+    if refreshing and (selected_apps or extra_pytest_args):
+        raise McelAcceptanceError("Canonical refresh must be unfiltered.")
+    reuse = reusable_contracts(prior_report, contracts=contracts, bindings=bindings,
+                              binding_metadata=binding_metadata, provenance=refresh_provenance,
+                              now=generated_at) if refreshing else {}
+    if reuse:
+        # A new report must not rejuvenate older executions. The canonical
+        # freshness clock conservatively retains the previous report's age.
+        generated_at = str(prior_report["generatedAt"])
     execution_cache: dict[tuple[str, ...], dict[str, Any]] = {}
-    results: list[dict[str, Any]] = []
     total_contracts = sum(len(blocks) for blocks in grouped.values())
     contract_index = 0
     if progress:
         _progress(f"PLAN apps={len(grouped)} contracts={total_contracts}")
-    for app_index, app_id in enumerate(sorted(grouped), start=1):
+    # Complete all isolated bindings before consuming separately authorized
+    # hosted evidence. Preserve ordinary runner ordering when not refreshing.
+    lanes = [(app, grouped[app]) for app in sorted(grouped)]
+    if refreshing:
+        lanes = [(app, [b for b in blocks if consumes_hosted_receipt(bindings.get(b.block_id)) == hosted])
+                 for hosted in (False, True) for app, blocks in lanes]
+        lanes = [(app, blocks) for app, blocks in lanes if blocks]
+    by_app: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    hosted_reason: str | None = None
+    for app_index, (app_id, blocks) in enumerate(lanes, start=1):
         app_started = time.monotonic()
-        app_label = f"APP {app_index}/{len(grouped)} {app_id}"
+        app_label = f"APP {app_index}/{len(lanes)} {app_id}"
         if progress:
-            _progress(f"{app_label} BEGIN contracts={len(grouped[app_id])}")
+            _progress(f"{app_label} BEGIN contracts={len(blocks)}")
         contract_results = []
-        for block in grouped[app_id]:
+        for block in blocks:
             contract_index += 1
             binding = bindings.get(block.block_id)
             enforceable = safe_string(block.status).lower() in ENFORCEABLE_STATUSES
+            prior = reuse.get(block.block_id)
             cached = enforceable and binding is not None and binding.selectors in execution_cache
+            prerequisite_reason = ""
+            if refreshing and consumes_hosted_receipt(binding):
+                if hosted_reason is None:
+                    hosted_reason = hosted_prerequisite_reason(repo)
+                prerequisite_reason = hosted_reason
             label = f"CONTRACT {contract_index}/{total_contracts} {block.block_id}"
             started = time.monotonic()
             if progress and enforceable and binding is not None:
                 _progress(
-                    f"{label} {'REUSE' if cached else 'PYTEST'} "
+                    f"{label} {'REUSE_PRIOR' if prior else 'REUSE' if cached else 'BLOCKED' if prerequisite_reason else 'PYTEST'} "
                     f"selectors={len(binding.selectors)} timeout={max(1.0, float(timeout_seconds)):g}s"
                 )
             with _progress_stage(label, enabled=progress):
-                result = contract_result(
+                result = dict(prior) if prior is not None else contract_result(
                     block=block,
                     binding=binding,
                     repo=repo,
                     extra_pytest_args=extra_pytest_args,
                     timeout_seconds=timeout_seconds,
                     execution_cache=execution_cache,
+                    prerequisite_reason=prerequisite_reason,
                 )
+            if refreshing and result.get("status") == "fail":
+                summary = result.get("summary", {})
+                if summary.get("skipped", 0) and not any(summary.get(k, 0) for k in
+                        ("failed", "errors", "xfailed", "xpassed", "deselected")):
+                    result = {**result, "status": "prerequisite-unavailable",
+                              "reason": "Required bound tests skipped; acceptance not established."}
             contract_results.append(result)
             if progress:
                 _progress(
                     f"{label} END status={result['status']} tests={result['testCount']} "
                     f"elapsed={time.monotonic() - started:.1f}s"
                 )
+        by_app[app_id].extend(contract_results)
         result = app_result(app_id, contract_results)
-        results.append(result)
         if progress:
             _progress(
                 f"{app_label} END status={result['status']} "
@@ -938,6 +1096,8 @@ def build_report(
                 f"elapsed={time.monotonic() - app_started:.1f}s"
             )
 
+    results = [app_result(app, sorted(rows, key=lambda r: r["contractId"]) if refreshing else rows)
+               for app, rows in sorted(by_app.items())]
     status = "pass" if all(item["passed"] for item in results) else "fail"
     app_status_counts = Counter(item["status"] for item in results)
     contract_status_counts = Counter(
@@ -949,6 +1109,8 @@ def build_report(
         provenance = build_repository_provenance(repo)
     if progress:
         _progress("SOURCE PROVENANCE END")
+    if refreshing and not _exact_provenance(refresh_provenance, provenance):
+        raise McelAcceptanceSourceChanged("SOURCE_CHANGED_DURING_ACCEPTANCE: canonical report not replaced")
     return {
         "schema": REPORT_SCHEMA,
         "version": REPORT_VERSION,
@@ -988,6 +1150,7 @@ def build_report(
             "notDueContractCount": sum(item["notDueContractCount"] for item in results),
             "contractStatusCounts": dict(sorted(contract_status_counts.items())),
             "pytestExecutionCount": len(execution_cache),
+            **({"reusedContractCount": len(reuse)} if refreshing else {}),
         },
         "results": results,
     }
@@ -1098,6 +1261,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--pytest-arg", action="append", default=[], help="Additional pytest argument; repeatable.")
     parser.add_argument("--timeout-seconds", type=float, default=900.0)
     parser.add_argument("--list-contracts", action="store_true")
+    parser.add_argument("--refresh", action="store_true", help="Refresh canonical acceptance; reuse exact fresh passing contracts.")
     parser.add_argument("--check", action="store_true", help="Exit nonzero when any app lacks passing acceptance proof.")
     parser.add_argument("--json", action="store_true", help="Print the complete report JSON.")
     return parser.parse_args(argv)
@@ -1107,6 +1271,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     repo = (args.repo_root or repo_root_from_script()).resolve()
     try:
+        if args.refresh and (args.app or args.pytest_arg or args.output_dir is not None
+                             or args.overwrite_canonical or args.list_contracts or args.bindings != DEFAULT_BINDINGS):
+            raise McelAcceptanceError("--refresh requires the default unfiltered canonical acceptance configuration.")
+        initial_provenance = None
+        prior_report = None
+        if not args.list_contracts:
+            with _progress_stage("SOURCE BASELINE", enabled=True):
+                initial_provenance = build_repository_provenance(repo)
+        if args.refresh:
+            try:
+                prior_report = json.loads((repo / DEFAULT_OUTPUT_DIR / "mcel-acceptance-report.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
         if not args.list_contracts:
             _progress("DISCOVERY BEGIN")
         registry = load_requirements_registry(repo)
@@ -1162,13 +1339,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             extra_pytest_args=tuple(args.pytest_arg),
             timeout_seconds=args.timeout_seconds,
             progress=True,
+            refresh_provenance=initial_provenance if args.refresh else None,
+            prior_report=prior_report,
         )
+        if not _exact_provenance(initial_provenance, report["repositoryProvenance"]):
+            raise McelAcceptanceSourceChanged("SOURCE_CHANGED_DURING_ACCEPTANCE: evidence report not replaced")
         _progress("REPORT WRITE BEGIN")
         json_path, markdown_path = write_report(report, output_dir, repo)
         _progress("REPORT WRITE END")
     except McelAcceptanceError as exc:
         print(f"mcel acceptance error: {exc}", file=sys.stderr)
-        return 2
+        return 3 if isinstance(exc, McelAcceptanceSourceChanged) else 2
 
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
@@ -1181,6 +1362,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"enforceable_contracts: {summary['enforceableContractCount']}")
         print(f"passed_contracts: {summary['passedContractCount']}")
         print(f"not_due_contracts: {summary['notDueContractCount']}")
+        if args.refresh:
+            print(f"reused_contracts: {summary['reusedContractCount']}")
+            print(f"pytest_executions: {summary['pytestExecutionCount']}")
         print(f"contract_status_counts: {summary['contractStatusCounts']}")
         print(f"json: {repo_display_path(json_path, repo)}")
         print(f"markdown: {repo_display_path(markdown_path, repo)}")

@@ -40,6 +40,7 @@ def test_build_steps_uses_read_only_health_and_focused_pytest() -> None:
         "simple",
         "--max-source-bytes",
         "123",
+        "--verbose",
     )
     assert steps[1].command[:3] == ("python", "-m", "pytest")
     assert "tests/test_prod_command_script.py" in steps[1].command
@@ -295,3 +296,30 @@ def test_main_can_write_release_report(monkeypatch, capsys, tmp_path) -> None:
     assert "Release report:" in output
     report_files = list((tmp_path / "reports").glob("rc-*.json"))
     assert len(report_files) == 1
+
+
+def test_preflight_reports_manifest_and_individual_stage_progress(tmp_path, monkeypatch):
+    preflight = load_release_diagnosis()
+    messages = []
+    def execute(step, *, cwd, timeout):
+        return preflight.StepResult(step.name, step.command, int(step.name == 'source-health'), '', '', 0.1)
+    monkeypatch.setattr(preflight, 'run_step', execute)
+    report = preflight.run_preflight(tmp_path, bind_source=True, progress=messages.append)
+    assert not report.ok and report.source_manifest_before_sha256
+    assert messages[0] == 'source manifest baseline BEGIN'
+    assert messages[1].startswith('source manifest baseline END')
+    assert messages[2] == 'source-health BEGIN'
+    assert messages[3].startswith('source-health FAIL')
+    assert messages[4] == 'release-critical-tests BEGIN'
+    assert messages[5].startswith('release-critical-tests PASS')
+
+
+def test_preflight_timeout_preserves_subprocess_bytes(monkeypatch, tmp_path):
+    import subprocess
+    preflight = load_release_diagnosis()
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], 1, output=b'out', stderr=b'err')
+    monkeypatch.setattr(preflight.subprocess, 'run', timeout)
+    result = preflight.run_step(preflight.PreflightStep('fixture', ('python',)), cwd=tmp_path, timeout=1)
+    assert result.returncode == 124 and result.stdout == 'out'
+    assert 'err' in result.stderr and 'Timed out' in result.stderr

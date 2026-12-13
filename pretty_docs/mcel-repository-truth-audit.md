@@ -47,11 +47,10 @@ mcel-acceptance-evidence-report-v1
 
 See `pretty_docs/mcel-acceptance-evidence.md` for binding and status rules.
 
-The complete release sequence is:
+The functional application release sequence is:
 
 ```bash
-python main_computer/flog_mcel_runtime_smoke.py
-python main_computer/mcel_acceptance_runner.py
+python -m main_computer.mcel_acceptance_runner --refresh --check
 python main_computer/mcel_truth_audit.py --release-gate
 ```
 
@@ -100,19 +99,25 @@ Run the release-grade gate against the canonical report paths:
 python main_computer/mcel_truth_audit.py --release-gate
 ```
 
-`--release-gate` is shorthand for:
+`--release-gate` enables the following functional policies:
 
 ```text
 --check
---require-fresh-runtime
 --require-acceptance
 --require-repo-match
 ```
 
-It does not select a newer app-scoped report over the canonical all-app
-artifacts. Use `--latest-runtime-evidence` or `--latest-acceptance-evidence`
-only when canonical discovery outside the conventional paths is intentional.
-Declared partial reports are excluded from latest-report discovery.
+It requires fresh exact-source canonical acceptance and validates each due
+contract's actual passing execution against its registered binding. It does
+not discover, read, or require FLOG reports; even a malformed or failing FLOG
+report cannot block release. The composite `runtimeSurfaceProven` and
+`semanticRuntimeProven` claims remain diagnostic and are not rewritten to PASS.
+Run `--check --require-fresh-runtime` or `--app` separately for runtime and
+architectural qualification. `--require-fresh-runtime` and explicit `--require-portable-promotion` cannot be
+combined with `--release-gate`; runtime selection flags are ignored in release
+mode. The independent portable certificate requirement is unchanged.
+`--latest-acceptance-evidence` remains available for intentional canonical
+discovery outside the conventional path; partial reports remain inadmissible.
 
 Reports are written to:
 
@@ -141,7 +146,7 @@ python main_computer/mcel_truth_audit.py --latest-acceptance-evidence
 
 Reports declaring `mcel-evidence-scope-v1` with `canonical: false` are skipped
 during this discovery. They remain usable as explicit diagnostic inputs, but
-they cannot satisfy the repository release gate.
+partial acceptance reports cannot satisfy the repository release gate; FLOG is not a release input.
 
 Explicit evidence paths and their corresponding `--latest-*` options are
 mutually exclusive.
@@ -385,8 +390,8 @@ A conservative repository gate that fails only on declared violations:
 python main_computer/mcel_truth_audit.py --check
 ```
 
-A release gate that discovers the latest evidence, requires freshness and
-acceptance, and binds both reports to the exact repository source state:
+A release gate that requires fresh canonical functional acceptance bound to
+the exact repository source state:
 
 ```bash
 python main_computer/mcel_truth_audit.py --release-gate
@@ -431,8 +436,8 @@ python main_computer/mcel_truth_audit.py --require-portable-certification --chec
 The certifier writes the canonical UTF-8 evidence at
 `runtime/reports/mcel-portable/mcel-portable-certification.json`.
 `--release-gate` also requires this independently verified portable certificate,
-in addition to its existing canonical runtime, acceptance, freshness, and
-repository matching policies. It is not sufficient for a proof to say
+in addition to its canonical acceptance, freshness, and repository matching
+policies. This independent portable proof is not a FLOG presentation report. It is not sufficient for a proof to say
 `passed=true`: the verifier regenerates the exact standalone packages, checks
 all asset digests, presentation manifests, current repository provenance,
 receipt hashes, bounded semantic fixtures, negative authorization checks and
@@ -544,7 +549,7 @@ artifact writing, not checks.
 `--app` is incompatible with release and portable certification/promotion
 options. Application qualification never performs repository portable
 certification or promotion. The original repository-wide report schema, paths,
-canonical evidence admission and `--release-gate` policy are unchanged; scoped
-reports remain inadmissible there. Fresh evidence must be generated after this
+canonical acceptance admission remains separate from scoped qualification;
+scoped reports remain inadmissible to `--release-gate`. Fresh evidence must be generated after this
 source patch is applied. Synthetic regression witnesses test the admission
 mechanism, not the live installation.

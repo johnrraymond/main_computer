@@ -86,3 +86,7 @@ primary_object: Observed process, service and schedule identities
 user_goal: Observe system resources and explicitly authorize bounded process, server and scheduling operations.
 acceptance: Separate process, connection, hardware and operations views; preserve observed identity and revision checks for authorized mutations; AI remains advisory.
 ```
+
+## Host telemetry freshness
+
+The Viewport starts a shared in-memory telemetry service before serving requests. Process inventory and server status refresh every 60 seconds, connection inventory every 120 seconds, and CPU and GPU independently every 30 seconds (intervals measured after collection completes). Monitoring requests filter the latest inventory without running OS collection commands. Schedules remain direct local storage reads. Each category reports its successful observation time, age, collection state and stale/unavailable status. Failed observations retain the last successful value. A cold start reports pending data until collectors complete. The browser reports the age of the selected monitoring view's displayed observation; its five-second read cadence does not trigger collection. Process and lifecycle mutation checks remain live and independent of monitoring snapshots.

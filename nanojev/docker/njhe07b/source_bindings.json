@@ -1,0 +1,16 @@
+{
+  "tools/nanojev_he_qwen_compiler.py": "a82fc8da64529b1e5f95f542a4787f1b5e6ba91bfd6844100513b6f51430ad82",
+  "docker/njhe05/encrypted.py": "5f15055b805b600301e285031ed73c43a8d28f9aafe3a0afde639ce7d3b9360f",
+  "docker/njhe05d/probe_scale.py": "c65b969a0b73c1bd60442dd514460e1f4cd0fe43c80a6a627bf927130cce4bae",
+  "docker/njhe05e/block_algebra.py": "05f7f8c90901af4096c2655796a63ed19d69c5b5631589de73f293f2a92f2c9d",
+  "docker/njhe05e/block_math.py": "64ace9235d819031400b75fb29c56be34da092cfffd729f011c424f27551cdea",
+  "docker/njhe05e2/attention_math.py": "8040a2c6632a46e7e5e3bd77869203779adf16e407870547c10b0130c3195ae9",
+  "docker/njhe05e4/speed_math.py": "9353efda6626a5a7fb93d69ef7bfebf3cbc00b67b3dc9f7c2beab42d364e028e",
+  "docker/njhe05e11c1/global_algebra.py": "5e23ff6a698a91cce722eca6b2d827c248120d0c14684187efa671b84f18a831",
+  "docker/njhe05e11c1/planner.py": "9b22fa962772b9c772adfd7d9f5333b0b559b95a7ff6263abb74c2dd5fcd8101",
+  "docker/njhe05e11c2/joint_algebra.py": "730d197598711b5d37f8a08fa3ca5b80390c490242749b8fad98d1d30f17ed97",
+  "docker/njhe05e11c2/joint_math.py": "6b99ff9423d873583b241fdd03f62962c37eda0cb9bd4b33b978ef9f61e7e73f",
+  "docker/njhe06/probe_head.py": "5f06820bb4df2a88a1a6c1961f46f751d4d10816a73c23e8319757ff2cdcbade",
+  "docker/njhe06/head_math.py": "a5f74442a4a9b6f3245ddf919a5b58eef7c082ac34fd575240a47529706ce171",
+  "docker/njhe06a/battery_probe.py": "765f7ead96a59b8848155ae773068373b85d4c82d701249cb120c8f1bb9aa913"
+}

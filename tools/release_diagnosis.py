@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 
 DEFAULT_MAX_SOURCE_BYTES = 1_000_000
@@ -163,6 +163,7 @@ def build_steps(
                     "simple",
                     "--max-source-bytes",
                     str(max_source_bytes),
+                    "--verbose",
                 ),
             )
         )
@@ -216,8 +217,8 @@ def run_step(step: PreflightStep, *, cwd: Path, timeout: int = DEFAULT_COMMAND_T
             name=step.name,
             command=step.command,
             returncode=124,
-            stdout=exc.stdout or "",
-            stderr=(exc.stderr or "") + f"\nTimed out after {timeout} seconds.",
+            stdout=exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout or "",
+            stderr=(exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr or "") + f"\nTimed out after {timeout} seconds.",
             elapsed_s=round(time.perf_counter() - started, 4),
         )
     except OSError as exc:
@@ -240,6 +241,7 @@ def run_preflight(
     max_source_bytes: int = DEFAULT_MAX_SOURCE_BYTES,
     timeout: int = DEFAULT_COMMAND_TIMEOUT_SECONDS,
     bind_source: bool = False,
+    progress: Callable[[str], None] | None = None,
 ) -> PreflightReport:
     started = time.perf_counter()
     root = repo_root_from_args(repo_root)
@@ -250,8 +252,20 @@ def run_preflight(
         include_executor=include_executor,
         max_source_bytes=max_source_bytes,
     )
-    before = source_manifest_digest(build_source_manifest(root)) if bind_source else None
-    results = tuple(run_step(step, cwd=root, timeout=timeout) for step in steps)
+    update = progress or (lambda message: None)
+    before = None
+    if bind_source:
+        update("source manifest baseline BEGIN")
+        manifest_started = time.perf_counter()
+        before = source_manifest_digest(build_source_manifest(root))
+        update(f"source manifest baseline END elapsed={time.perf_counter()-manifest_started:.1f}s")
+    completed = []
+    for step in steps:
+        update(f"{step.name} BEGIN")
+        result = run_step(step, cwd=root, timeout=timeout)
+        completed.append(result)
+        update(f"{step.name} {'PASS' if result.ok else 'FAIL'} elapsed={result.elapsed_s:.1f}s")
+    results = tuple(completed)
     ok = bool(results) and all(result.ok for result in results)
     return PreflightReport(
         ok=ok,
@@ -576,11 +590,15 @@ def main(argv: list[str] | None = None) -> int:
         max_source_bytes=args.max_source_bytes,
         timeout=args.timeout,
         bind_source=args.write_report,
+        progress=lambda message: print(f"RELEASE_PREFLIGHT {message}", file=sys.stderr, flush=True),
     )
 
     report_path: Path | None = None
     if args.write_report:
+        print("RELEASE_PREFLIGHT final source manifest and report BEGIN", file=sys.stderr, flush=True)
+        started = time.perf_counter()
         report_path = write_release_evidence_report(root, report, report_dir=args.report_dir)
+        print(f"RELEASE_PREFLIGHT final source manifest and report END elapsed={time.perf_counter()-started:.1f}s", file=sys.stderr, flush=True)
 
     if args.json:
         payload = report_to_json(report)

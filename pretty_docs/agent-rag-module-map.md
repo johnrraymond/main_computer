@@ -55,6 +55,19 @@ No Graphify-specific smoke or A/B script remains in this snapshot, and no mounte
 | Aider | `aider_agent.py`, `viewport_routes_aider.py`, `aider_web_context.py` |
 | ECC workflow | `main_computer/ecc_workflow.py`, `tools/ecc_workflow.py` |
 
+### December 12 reconciliation: long-running paid work
+
+| Module | Observed role / status |
+| --- | --- |
+| `main_computer/agent_shape_smoke.py` | Operator/reference: single-job agent shape with next-task proposals; no continuous mission loop |
+| `main_computer/exp_fdb_agent_control.py`, `main_computer/exp_fdb_agent_runtime.py` | Experimental detached container supervisor; not production recovery authority |
+| `main_computer/rag_code_edit_agent_guidance_smoke.py` | Reference recovery and consensus; selected CLI use does not establish general agent service |
+| `main_computer/slh/public_requests.py` | SLH public admission policy and durable requester identity/session lookup; agent binding not established |
+| `main_computer/stable_hub_temporal.py`, `main_computer/stable_hub_temporal_workflow.py` | Existing accepted-session lifecycle, not mission planning |
+| `main_computer/task_manager.py` | Process/server lifecycle controls and scheduling; agent mission projection proposed |
+
+Relevant existing test sources: `tests/test_agent_shape_smoke.py`, `tests/test_exp_fdb_agent_control.py`, `tests/test_rag_code_edit_agent_guidance_smoke.py`, `tests/test_slh_public_request_gateway.py`, `tests/test_requester_spend_enforcement.py`, `tests/test_stable_hub_temporal_captain_patch3.py`, `tests/test_task_manager.py`. The agent-shape transport test uses `FakeMicroAgentTransport`; it is not evidence of actual paid execution. These selectors were inspected, not executed in LRA01. See [runtime and recovery](agent-runtime-and-recovery.md) for the proposed consolidation.
+
 ## Context, multimodal, and transport experiments
 
 ```text
@@ -96,9 +109,40 @@ tests/test_text_console_operator_action_rag_smoke_clean.py
 
 Versioned RAG-assisted-thinking modules and older smoke variants are not automatically dead code. V4 imports and reuses earlier seams. Remove or relabel them only after import and test evidence proves they are no longer required.
 
+## LRA02D–J ownership update (December 12, 2026 snapshot + LRA01 + LRA02ABC)
+
+| Implementation | Ownership and status |
+| --- | --- |
+| `main_computer/ai/rag/agent_bastion.py` | New narrow Ring 0 adapter: approved source disclosure, dispatch binding, quarantine, deterministic fact admission and verified projection. Isolated tested; not mounted into the production requester. |
+| `main_computer/ai/rag/artifacts.py` | Existing repository-target containment helper reused by Bastion. |
+| `main_computer/rag_trust_contract_chat.py` | Existing literal evidence contract reused; not a semantic truth engine. |
+| `main_computer/rag_code_edit_agent_guidance_smoke.py` | LRA02ABC fail-closed reference adjudication; not the production mutation authority. |
+| `main_computer/agent_shape_smoke.py` | Structural diagnostic evaluator; no Bastion admission, payment or autonomous follow-up authority. |
+| `main_computer/slh/public_requests.py` | Unchanged production paid-request authority; integration and financial reconciliation pending. |
+| `tests/test_lra02_bastion_admission.py` | Isolated adversarial and positive admission regression suite. |
+
+`agent-quarantine.sqlite3` retains bounded raw responses and request/packet bindings. `agent-knowledge.sqlite3` contains only typed facts and their originating request identity. Both reside in the trusted service state directory outside the public snapshot. SQLite separation is logical, not process isolation; only the trusted agent should have access. Do not index the quarantine. No additional financial ledger or general-purpose agent framework is introduced.
+
 ## Provenance
 
 - Source snapshot: `main_computer_test-20260731-105403.zip`
 - Evidence status: source-inspected documentation.
 - Model-backed verification: not run for documentation generation.
 - Authority rule: mounted implementation and focused tests override this guide when they disagree.
+
+## LRA03 — Engineering workload ownership
+
+`main_computer/ai/rag/engineering_workload.py` defines the versioned host policy, finite input grammar, reviewed source identity and pure model-result counterexample verifier. `main_computer/ai/rag/agent_bastion.py` owns packet binding, outbound disclosure, quarantine and atomic verified admission for this kind as for source facts. `tests/test_lra03_engineering_workload.py` exercises real reviewed-source witnesses, revision drift, malformed and hostile payloads, replay and all-or-nothing admission. No new queue, storage authority, execution sandbox, requester or deployment path is introduced.
+
+## LRA03B — Requester trace workload ownership
+
+- `main_computer/ai/rag/requester_workload.py`: bounded event grammar, independent lab oracle, synthetic transport, reviewed gateway replay; no production effects.
+- `main_computer/ai/rag/agent_bastion.py`: existing dispatch binding, quarantine, and atomic admission; explicit allowlist now includes the requester workload alongside LRA03.
+- `tools/lra03b_workload_benchmark.py`: offline candidate comparison and report generation; no requester or model credentials.
+- `tests/test_lra03b_requester_workload.py`: gateway traces, disabled network, hostile inputs, source drift, injected duplicate-dispatch regression, and benchmark report contract.
+
+Production financial authority remains `slh/public_requests.py` and Stable Hub. Lab receipts are not evidence of settlement, public network readiness, or real Worker earnings. No new runtime scheduler, ledger, production sandbox or release acceptance authority is created.
+
+### LRA03C local intelligence qualification
+
+`tools/lra03c_ai_discovery.py` orchestrates explicit loopback `OllamaProvider.chat()` calls with the existing requester workload packet, durable Bastion dispatch/admission and LRA03B benchmark. `tests/test_lra03c_ai_discovery.py` exercises the provider seam without network access, including mixed-batch atomic rejection, malformed and hostile output, positive fault-injected witness admission, duplicate suppression, unavailable provider and unreviewed-source refusal. `agent_bastion.py` remains the only protected knowledge admission authority; diagnostic replay results in the comparison report are not operational knowledge. No new provider, verifier, scheduler or financial authority is added.

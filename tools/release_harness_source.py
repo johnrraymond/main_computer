@@ -81,7 +81,8 @@ def _check_identity(before, after, relative, stage, *, cross_api=False):
 
 
 def scan(root, *, progress=print, max_bytes=MAX_BYTES, max_files=MAX_FILES,
-         max_dirs=MAX_DIRS, time_limit=TIME_LIMIT, progress_interval=2):
+         max_dirs=MAX_DIRS, time_limit=TIME_LIMIT, progress_interval=2,
+         include_file_digests=False):
     root=Path(root).resolve(strict=True)
     start=time.monotonic(); last=start; rows=[]; total=0; dirs=0; excluded=0; outside_root=[]
     def tick(path, *, force=False):
@@ -142,7 +143,8 @@ def scan(root, *, progress=print, max_bytes=MAX_BYTES, max_files=MAX_FILES,
     manifest={'file_count':len(rows),'total_bytes':total,'files':rows}
     return {'policy':POLICY,'digest':source_manifest_digest(manifest),'file_count':len(rows),'total_bytes':total,
             'directory_count':dirs,'pruned_count':excluded,'excluded_components':sorted(ROOT_EXCLUSIONS),
-            'source_roots':sorted(SOURCE_ROOTS),'outside_root_entries':sorted(outside_root)}
+            'source_roots':sorted(SOURCE_ROOTS),'outside_root_entries':sorted(outside_root),
+            **({'file_digests':{row['path']:row['sha256'] for row in rows}} if include_file_digests else {})}
 
 
 def child(output):

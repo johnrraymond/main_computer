@@ -8,7 +8,10 @@ Certification mode: see pretty_docs/release-acceptance-0.1.0.md.
 
 Legacy reports are scoped historical observations, not candidate attestations.
 A reviewer binds redacted evidence to the exact candidate via review.json.
-This command never invokes a test, deploys, signs, spends, tags or publishes.
+Certification selectively refreshes missing or rejected proofs using the
+existing isolated and read-only receipt producers. --report-only disables execution.
+Testnet readiness signing requires explicit authorization. No paid work,
+resident restart, deployment, tagging or publication is automatic.
 
 Run --version 0.1.0 first. --write-review-template creates a separate template
 with discovered evidence references and hashes prefilled, never PASS marks.
@@ -29,6 +32,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import os
 import threading
@@ -123,7 +127,7 @@ SPECS = {
  ('source-preflight','candidate-source','Existing release diagnosis passes on candidate source; package preflight alone is not functional certification.', ['python -m tools.release_diagnosis --write-report'],['source-preflight']),
  ('clean-install','candidate-package-windows','Exact package hash/version, clean supported Windows installation, dependencies, startup/stop and supported configuration.',[],[]),
  ('upgrade-rollback','candidate-package-windows','Upgrade and rollback rehearse preservation of wallet, identity, pending work and durable ledger.',[],[])],
- 'APPLICATIONS': [('authority-and-truth','candidate-current-application-evidence','All canonical advertised applications reconcile with authoritative routes, strict requirements and fresh candidate-bound runtime/acceptance evidence.', ['python -m main_computer.mcel_truth_audit --release-gate --latest-runtime-evidence --latest-acceptance-evidence'],[])],
+ 'APPLICATIONS': [('authority-and-truth','candidate-current-application-evidence','All canonical advertised applications reconcile with authoritative routes, strict requirements and fresh candidate-bound functional acceptance evidence.', ['python -m main_computer.mcel_truth_audit --release-gate'],[])],
  'CRITICAL': [('defect-review','candidate-release-review','No unresolved critical defects; P1 advertised functions verified or explicitly disabled/out of scope with owner and disposition.',[],[])],
 }
 
@@ -223,6 +227,89 @@ def source_identity(root):
         return {'commit':None,'clean':False,'reason':'GIT_SOURCE_IDENTITY_UNAVAILABLE'}
 
 
+def certification_source_snapshot(root, *, progress=None):
+    """Bounded working-source guard, not a portable-package manifest.
+
+    Package preflight and exact ZIP validation retain their own full manifest
+    checks. Do not walk the entire checkout just to diagnose source drift.
+    """
+    from tools.release_harness_source import scan
+    from main_computer.mcel_evidence_provenance import build_repository_provenance
+    update = progress or (lambda message: None)
+    started = time.monotonic()
+    update('capture Git source identity')
+    identity = source_identity(root)
+    update(f'Git source identity elapsed={time.monotonic()-started:.1f}s')
+    try:
+        started = time.monotonic()
+        update('capture MCEL source fingerprint')
+        mcel = build_repository_provenance(root, include_file_digests=True)
+        update(f"MCEL source files={mcel['fileCount']} bytes={mcel['totalBytes']} elapsed={time.monotonic()-started:.1f}s")
+        started = time.monotonic()
+        update('capture bounded release-harness source fingerprint (not package manifest)')
+        harness = scan(root, progress=update, include_file_digests=True)
+        update(f"Release-harness source files={harness['file_count']} bytes={harness['total_bytes']} elapsed={time.monotonic()-started:.1f}s")
+        return {'identity': identity, 'harness_fingerprint': harness['digest'],
+                'harness_scope': harness['policy'], 'harness_files': harness['file_digests'],
+                'mcel_fingerprint': mcel['fingerprint'], 'mcel_scope': mcel['scope'],
+                'mcel_files': mcel['fileDigests']}
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        update(f'source snapshot unavailable: {type(exc).__name__}: {exc}')
+        return {'identity': identity, 'error_class': type(exc).__name__, 'error_reason': str(exc)}
+
+
+def certification_source_stability(before, after, candidate_source):
+    """Compare sampled source states, not timestamps or dirty-entry counts."""
+    def public(snapshot):
+        return {k: v for k, v in snapshot.items() if k not in ('harness_files', 'mcel_files')}
+    result = {'before': public(before), 'after': public(after), 'changed_paths': []}
+    if 'error_class' in before or 'error_class' in after:
+        return {**result, 'status': 'UNVERIFIED', 'reason': 'SOURCE_STABILITY_UNVERIFIED'}
+    paths = set()
+    for field in ('harness_files', 'mcel_files'):
+        old, new = before[field], after[field]
+        paths.update(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+    result['changed_paths'] = sorted(paths)
+    identities = [before['identity'], candidate_source, after['identity']]
+    identity_changed = any((i.get('commit'), i.get('clean')) !=
+                           (identities[0].get('commit'), identities[0].get('clean'))
+                           for i in identities[1:])
+    result['git_identity_changed'] = identity_changed
+    changed = bool(paths or identity_changed or any(before[k] != after[k] for k in
+                   ('harness_fingerprint', 'harness_scope', 'mcel_fingerprint', 'mcel_scope')))
+    return {**result, 'status': 'CHANGED' if changed else 'STABLE',
+            'reason': 'SOURCE_CHANGED_DURING_CERTIFICATION' if changed else 'SOURCE_SNAPSHOTS_MATCH'}
+
+
+def mark_source_invalidated_proofs(report, stability, update):
+    """Classify source-invalidated tests without admitting a blocked receipt."""
+    changed = set(stability['changed_paths'])
+    execution = report.get('proof_revalidation_execution', {})
+    # A producer can observe a change which is reverted before the final
+    # snapshot. Its validated blocked receipt is still source-drift evidence.
+    affected = [key for key, row in execution.items()
+                if row['status'] == 'SOURCE_INVALIDATED' and row.get('reason') == 'SOURCE_CHANGED_DURING_RUN']
+    for key in affected:
+        changed.update(execution[key]['invalidating_paths'])
+    if affected:
+        stability['changed_paths'] = sorted(changed)
+        if stability['status'] == 'STABLE':
+            stability.update(status='CHANGED', reason='SOURCE_CHANGED_DURING_CERTIFICATION')
+    for key, row in execution.items():
+        if row['status'] not in ('RECEIPT_NOT_ADMITTED', 'REUSE_NO_LONGER_ADMITTED'):
+            continue
+        original = report['historical_but_not_current'].get(key, {})
+        comparison = original.get('source_scope_comparison', {})
+        invalidated = sorted(changed.intersection(comparison.get('blocking_paths', ())))
+        if invalidated:
+            row.update(status='SOURCE_INVALIDATED', reason='SOURCE_CHANGED_DURING_CERTIFICATION',
+                       invalidating_paths=invalidated)
+            affected.append(key)
+            update(f'proof {key} SOURCE_INVALIDATED paths={",".join(invalidated)}')
+    stability['source_invalidated_proofs'] = sorted(affected)
+    return set(affected)
+
+
 def candidate(root, source, review):
     """Candidate identity includes exact package and reviewed deployed identities."""
     try:
@@ -320,6 +407,8 @@ def historical(root, *, include_release=True, progress=None):
     from tools.fa04_seh_acceptance import LIFECYCLE, REMOTE, valid_lifecycle as valid_seh_lifecycle, valid_remote
     load('fa04-seh-lifecycle', LIFECYCLE, valid_seh_lifecycle)
     load('fa04-remote-ui', REMOTE, valid_remote)
+    if 'fa04-remote-ui' in found:
+        found['fa04-remote-ui']['current_scope_verified'] = valid_remote(obj(root/REMOTE), require_current_scope=True)
 
     # Revalidate source reports directly using the existing R06 validator; do
     # not trust its aggregate PASS string or call its optional live runner.
@@ -361,7 +450,7 @@ def historical(root, *, include_release=True, progress=None):
                     check(timedelta(minutes=-60)<=verified_at-start<=timedelta(minutes=35),'BROWSER_EVIDENCE_TIME_MISMATCH')
                     verified, why=live.verify_evidence(detail,gate,require_canonical=True,historical=True)
                     check(verified,why)
-                    found['browser-'+gate]={'path':browser_path.as_posix(),'sha256':sha(root/browser_path),'detail_path':detail_path.as_posix(),'detail_sha256':sha(root/detail_path),'disposition':'HISTORICAL_SCOPED_ONLY','source_fingerprint':browser['source_fingerprint'],'matches_current_source':matches_current,'source_provenance':'CURRENT_SOURCE' if matches_current else 'ORIGINAL_RUN_HASH_ONLY','verified_at':detail['verifiedAt']}
+                    found['browser-'+gate]={'path':browser_path.as_posix(),'sha256':sha(root/browser_path),'detail_path':detail_path.as_posix(),'detail_sha256':sha(root/detail_path),'disposition':'HISTORICAL_SCOPED_ONLY','source_fingerprint':browser['source_fingerprint'],'matches_current_source':matches_current,'source_provenance':'CURRENT_SOURCE' if matches_current else 'ORIGINAL_RUN_HASH_ONLY','verified_at':detail['verifiedAt'], 'fresh':live.verify_evidence(detail,gate,require_canonical=True)[0]}
                     # One actual browser run may witness several functional
                     # criteria; retain the genuine work-cycle gate identity.
                     if gate == 'work-cycle' and detail.get('marketplaceCampaign') == 'FA05-v1':
@@ -391,9 +480,23 @@ def historical(root, *, include_release=True, progress=None):
         break
     update("source preflight receipt discovery")
     from tools.release_certification_checks import valid_preflight
+    from tools.release_diagnosis import build_source_manifest
+    current_manifest = None
+    historical_preflight = None
     for path in sorted((root/'release_reports').glob('*.json'),key=lambda x:x.stat().st_mtime_ns,reverse=True) if include_release else ():
         load('source-preflight',path.relative_to(root),lambda r:valid_preflight(r,root))
-        if 'source-preflight' in found: break
+        if 'source-preflight' in found:
+            if current_manifest is None:
+                current_manifest = build_source_manifest(root)
+            matched = obj(path).get('source_manifest') == current_manifest
+            found['source-preflight']['matches_current_source'] = matched
+            if matched:
+                break
+            if historical_preflight is None:
+                historical_preflight = found['source-preflight']
+            found.pop('source-preflight')
+    if 'source-preflight' not in found and historical_preflight is not None:
+        found['source-preflight'] = historical_preflight
     # Certification and functional modes use the same substantive proof families.
     from tools.chain_hub_functional_acceptance import BASE as FA01_BASE, valid_proof
     for key, suite in (('public-mainnet','live'),('public-testnet','live'),
@@ -526,6 +629,8 @@ def reviewed(root, c, record, scope, criterion, *, subgate, found):
             check(by_path.get(Path(prior['path']).as_posix())==prior['sha256'],'REQUIRED_SCOPED_PROOF_NOT_LINKED')
             if prior.get('detail_path'):
                 check(by_path.get(Path(prior['detail_path']).as_posix())==prior.get('detail_sha256'),'REQUIRED_SCOPED_DETAIL_NOT_LINKED')
+            check(prior.get('fresh') is not False, 'EVIDENCE_STALE')
+            check(prior.get('current_scope_verified') is not False, 'CURRENT_SCOPE_UNVERIFIED')
             if prior.get('matches_current_source') is False:
                 check(prior.get('source_provenance')=='SCOPED_SOURCE_EQUIVALENT' and prior.get('source_scope_comparison',{}).get('equivalent') is True, 'CANDIDATE_PROVENANCE_UNVERIFIED')
         if subgate=='CRITICAL/defect-review':
@@ -559,7 +664,185 @@ def reviewed(root, c, record, scope, criterion, *, subgate, found):
             **({'p1_exceptions':[{k:e[k] for k in ('area','owner','reason','restriction','disposition','p0_unaffected')} for e in record['p1_exceptions']]} if subgate=='CRITICAL/defect-review' and status=='PASS' else {})}
 
 
-def evaluate(root, review, *, approve=None, reviewer=None, source=None, observations=None, progress=False):
+def resolve_alternative_proofs(found):
+    # The stronger FA02 recovery witness satisfies the original crash criterion.
+    from tools.release_proof_provenance import needs_refresh
+    if 'fa02-owner-death' in found and needs_refresh(found.get('crash')) and not needs_refresh(found['fa02-owner-death']):
+        return {**found, 'crash': found['fa02-owner-death']}
+    return found
+
+
+# Producers have their own per-operation timeouts; this is an outer circuit
+# breaker, not a retry policy. A timeout never grants receipt admission.
+REFRESH_TIMEOUT_SECONDS = 7200
+
+
+# These producers already emit structured test outcomes even when the
+# before/after source guard blocks the receipt. Never infer PASS from stdout.
+_ISOLATED_REFRESH_LANES = {'fa06-requester-isolated': 'requester',
+                           'fa07-pinky-policy': 'pinky', 'fa07-org-maintenance': 'maintenance'}
+
+
+def isolated_refresh_receipt(root, key):
+    lane = _ISOLATED_REFRESH_LANES.get(key)
+    if lane is None:
+        return None
+    from tools.fa06_fa08_acceptance import BASE
+    path = root / BASE / (lane + '.json')
+    try:
+        return sha(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+
+
+def isolated_source_invalidation(root, key, prior_digest):
+    """Recognize only a newly written, otherwise passing blocked suite receipt."""
+    lane = _ISOLATED_REFRESH_LANES.get(key)
+    if lane is None or prior_digest is False:
+        return None
+    from tools import fa06_fa08_acceptance as fa
+    from tools.fa12_evidence_scope import valid_manifest
+    path = root / fa.BASE / (lane + '.json')
+    try:
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == prior_digest:
+            return None
+        receipt = json.loads(raw)
+        before = receipt.get('source_manifest')
+        after = receipt.get('source_fingerprint_after')
+        paths = receipt.get('changed_paths_during_run')
+        if not (receipt.get('schema') == fa.SCHEMA and receipt.get('lane') == lane
+                and receipt.get('status') == 'BLOCKED'
+                and receipt.get('scope') == 'isolated-no-public-spending'
+                and receipt.get('platform') == os.name
+                and receipt.get('receipt_blocker') == 'SOURCE_CHANGED_DURING_RUN'
+                and valid_manifest(before)
+                and receipt.get('source_fingerprint') == fa.manifest_fingerprint(before)
+                and isinstance(after, str) and HEX.fullmatch(after)
+                and after != receipt['source_fingerprint']
+                and isinstance(paths, list) and paths and all(isinstance(path, str) for path in paths)
+                and valid_manifest(dict.fromkeys(paths, '0'*64))
+                and fa.cases_valid(receipt.get('tests'), lane, os.name)):
+            return None
+        return {'status': 'SOURCE_INVALIDATED', 'reason': 'SOURCE_CHANGED_DURING_RUN',
+                'invalidating_paths': sorted(set(paths)), 'execution_tests_passed': True}
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+
+
+def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signing=False, progress=False):
+    """Execute only trusted proof-specific producers, then rediscover evidence.
+
+    Gate command suggestions and receipt contents are never executable inputs.
+    Producer exit codes are necessary but not sufficient: historical() still
+    owns proof admission. No candidate review or historical receipt is rewritten
+    by this orchestrator.
+    """
+    from tools.release_proof_provenance import (SAFE_REFRESH, TESTNET_READINESS_REFRESH,
+                                                AUTHORIZATION_REQUIRED, needs_refresh)
+    found = resolve_alternative_proofs(found)
+    required = {key for keys in REQUIRED_PROOFS.values() for key in keys}
+    commands = dict(SAFE_REFRESH)
+    readiness = 'fa07-testnet-readiness'
+    if authorize_testnet_org_signing:
+        commands[readiness] = TESTNET_READINESS_REFRESH
+    rows = {}
+    groups = {}
+    with progress_phase('SELECTIVE REVALIDATION', progress) as update:
+        for key in sorted(required):
+            if not needs_refresh(found.get(key)):
+                rows[key] = {'status': 'REUSED', 'applicability': (
+                    'CURRENT_SOURCE_OR_EQUIVALENT' if found[key].get('matches_current_source') is True
+                    or found[key].get('source_scope_comparison', {}).get('equivalent') is True
+                    else 'HISTORICAL_ONLY_CANDIDATE_BINDING_REQUIRED')}
+            elif key in commands:
+                groups.setdefault(tuple(commands[key]), []).append(key)
+            else:
+                rows[key] = {'status': 'AUTHORIZATION_REQUIRED' if key in AUTHORIZATION_REQUIRED else 'NO_AUTOMATIC_PRODUCER'}
+                if key in AUTHORIZATION_REQUIRED:
+                    rows[key]['authorization'] = AUTHORIZATION_REQUIRED[key]
+                if key in found:
+                    rows[key]['historical_only'] = True
+                update(f"proof {key} {rows[key]['status']}")
+        update(f"commands={len(groups)} reused={sum(row['status']=='REUSED' for row in rows.values())}")
+        for index, (command, keys) in enumerate(groups.items(), 1):
+            update(f"command {index}/{len(groups)} proofs={','.join(keys)} BEGIN {' '.join(command)}")
+            started = time.monotonic()
+            result = {'command': list(command)}
+            prior_receipts = {key: isolated_refresh_receipt(root, key) for key in keys}
+            try:
+                # Same interpreter/venv, unbuffered child output, no shell.
+                proc = subprocess.run([sys.executable, '-u', *command[1:]], cwd=root, check=False, timeout=REFRESH_TIMEOUT_SECONDS)
+                result.update(exit_code=proc.returncode, status='PENDING_ADMISSION' if proc.returncode == 0 else 'EXECUTION_FAILED')
+            except subprocess.TimeoutExpired:
+                result.update(status='EXECUTION_FAILED', error_class='TimeoutExpired', reason='PRODUCER_TIMEOUT_NO_RETRY')
+            except OSError as exc:
+                result.update(status='EXECUTION_FAILED', error_class=type(exc).__name__)
+            result['elapsed_seconds'] = round(time.monotonic()-started, 3)
+            for key in keys:
+                rows[key] = dict(result)
+                if result.get('exit_code') == 2:
+                    invalidation = isolated_source_invalidation(root, key, prior_receipts[key])
+                    if invalidation:
+                        rows[key].update(invalidation)
+            command_status = ','.join(sorted({rows[key]['status'] for key in keys}))
+            update(f"command {index}/{len(groups)} {command_status} elapsed={result['elapsed_seconds']:.1f}s")
+        if groups:
+            update('rediscover and validate resulting receipts')
+            found, rejected = historical(root, **({'progress': update} if progress else {}))
+            # A failing producer must not be reported as a successful refresh,
+            # even if an apparently admissible receipt exists after execution.
+            found, rejected = dict(resolve_alternative_proofs(found)), list(rejected)
+            for key, row in rows.items():
+                if row['status'] == 'REUSED' and needs_refresh(found.get(key)):
+                    row['status'] = 'REUSE_NO_LONGER_ADMITTED'
+                    row.pop('applicability', None)
+                    update(f'proof {key} REUSE_NO_LONGER_ADMITTED')
+                if row['status'] == 'PENDING_ADMISSION':
+                    row['status'] = 'ADMITTED' if not needs_refresh(found.get(key)) else 'RECEIPT_NOT_ADMITTED'
+                if row['status'] in ('EXECUTION_FAILED', 'RECEIPT_NOT_ADMITTED', 'SOURCE_INVALIDATED'):
+                    found.pop(key, None)
+                if row['status'] in ('EXECUTION_FAILED', 'RECEIPT_NOT_ADMITTED', 'SOURCE_INVALIDATED'):
+                    if not any(bad.get('key') == key for bad in rejected):
+                        rejected.append({'key': key, 'reason': row['status']})
+                if 'command' in row:
+                    update(f"proof {key} {row['status']}")
+        update(f"admitted={sum(row['status']=='ADMITTED' for row in rows.values())} "
+               f"execution_failed={sum(row['status']=='EXECUTION_FAILED' for row in rows.values())} "
+               f"receipt_not_admitted={sum(row['status']=='RECEIPT_NOT_ADMITTED' for row in rows.values())} "
+               f"source_invalidated={sum(row['status']=='SOURCE_INVALIDATED' for row in rows.values())}")
+    return found, rejected, rows
+
+
+def evaluate(root, review, *, approve=None, reviewer=None, source=None, observations=None, progress=False,
+             revalidate=False, authorize_testnet_org_signing=False):
+    # Explicit injected observations and approval decisions must remain pure.
+    if revalidate and (observations is not None or approve is not None or source is not None):
+        raise ValueError('REVALIDATION_REQUIRES_LIVE_DISCOVERY_WITHOUT_APPROVAL')
+    # Guard executing certification and live approval. Pure injected reducer
+    # calls and report-only discovery retain their existing behavior.
+    guard_source = revalidate or (approve is not None and observations is None and source is None)
+    before = None
+    if guard_source:
+        with progress_phase('SOURCE STABILITY BASELINE', progress) as update:
+            before = certification_source_snapshot(root, progress=update)
+            update('snapshot unavailable' if 'error_class' in before else 'snapshot captured')
+    with progress_phase('HISTORICAL EVIDENCE', progress) as update:
+        found,rejected=observations if observations is not None else historical(root, **({'progress': update} if progress else {}))
+        update(f"admitted={len(found)} rejected={len(rejected)}")
+    refresh = None
+    if revalidate:
+        found, rejected, refresh = refresh_missing_proofs(root, found, rejected,
+            authorize_testnet_org_signing=authorize_testnet_org_signing, progress=progress)
+    application_refresh = None
+    if revalidate and 'APPLICATIONS' in SPECS:
+        from tools.release_application_gate import refresh_acceptance
+        with progress_phase('APPLICATION ACCEPTANCE REFRESH', progress) as update:
+            application_refresh = refresh_acceptance(root, progress=update)
+            update(f"status={application_refresh['status']}")
+    # Resolve candidate identity after refresh, not against a pre-test checkout.
     with progress_phase('SOURCE IDENTITY', progress) as update:
         source=source if source is not None else source_identity(root)
         update(f"clean={source.get('clean') is True}")
@@ -567,16 +850,25 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
         update('verify source, package and deployment identities')
         c=candidate(root,source,review)
         update(f"status={c['status']} reason={c.get('reason', 'VERIFIED')}")
-    with progress_phase('HISTORICAL EVIDENCE', progress) as update:
-        found,rejected=observations if observations is not None else historical(root, **({'progress': update} if progress else {}))
-        update(f"admitted={len(found)} rejected={len(rejected)}")
-    if 'fa02-owner-death' in found and 'crash' not in found:
-        found={**found,'crash':found['fa02-owner-death']}
-    report={'schema':SCHEMA,'version':VERSION,'generated_at':now(),'source':source,'candidate':c,'gates':{},'historical_evidence':found,'rejected_historical_reports':rejected,'limitations':['Historical proof never automatically becomes candidate proof.','Candidate reviews are operator attestations, not independently verified runtime signatures.','No test, deployment, payment, release tag or package publication is executed.','Full candidate fingerprint changes conservatively invalidate reviews. No automatic scope exemptions.','RC01A validates portable source ZIP bytes and observed deployment identities, not installed package or deployed binary equivalence.','Clean install, upgrade/rollback and critical defect review fail closed until substantive certification validators are implemented.']}
+    # Do not resurrect a failed refresh via an alternative after admission.
+    if not revalidate:
+        found=resolve_alternative_proofs(found)
+    report={'schema':SCHEMA,'version':VERSION,'generated_at':now(),'source':source,'candidate':c,'gates':{},'historical_evidence':found,'rejected_historical_reports':rejected,'limitations':['Historical proof never automatically becomes candidate proof.','Candidate reviews are operator attestations, not independently verified runtime signatures.','No test, deployment, payment, release tag or package publication is executed.' if not revalidate else 'Only approved proof-specific refresh producers execute; no automatic payment, deployment, resident restart, release tag or publication.','Full candidate fingerprint changes conservatively invalidate reviews. No automatic scope exemptions.','RC01A validates portable source ZIP bytes and observed deployment identities, not installed package or deployed binary equivalence.','Clean install, upgrade/rollback and critical defect review fail closed until substantive certification validators are implemented.']}
+    if refresh is not None:
+        report['proof_revalidation_execution'] = refresh
+    if application_refresh is not None:
+        report['application_acceptance_refresh'] = application_refresh
     from tools.release_application_gate import audit as application_audit
     with progress_phase('APPLICATION AUTHORITIES', progress) as update:
         application = application_audit(root, **({'progress': update} if progress else {})) if 'APPLICATIONS' in SPECS else None
         if application is not None:
+            # The truth audit remains the admission authority; a failed refresh
+            # must not be concealed by an older report that happens to pass.
+            if application_refresh is not None and application_refresh['status'] != 'PASS':
+                application = dict(application)
+                application['blockers'] = [*application.get('blockers', []),
+                    {'code': 'APPLICATION_ACCEPTANCE_REFRESH_' + application_refresh['status']}]
+                application.update(status='BLOCKED', reason='APPLICATION_ACCEPTANCE_INCOMPLETE')
             update(f"status={application['status']} blockers={len(application.get('blockers', []))} reason={application.get('reason', '')}")
     reviews=review.get('subgates',{})
     known={g+'/'+n for g,specs in SPECS.items() for n,*_ in specs}
@@ -615,17 +907,6 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
             status='FAIL' if 'FAIL' in statuses else 'PASS' if all(s=='PASS' for s in statuses) else 'BLOCKED' if 'BLOCKED' in statuses or 'PASS' in statuses else 'NOT_RUN'
             report['gates'][gate]={'title':TITLES[gate],'status':status,'subgates':rows}
             update(f"gate {gate} {status} candidate={sum(v['status']=='PASS' for v in rows.values())}/{len(rows)}")
-    mandatory={k:v for k,v in report['gates'].items() if k.startswith('P0-')}
-    report['p0_passed']=sum(v['status']=='PASS' for v in mandatory.values()); report['p0_total']=len(mandatory)
-    ready=review_valid and c['status']=='PASS' and all(v['status']=='PASS' for v in report['gates'].values())
-    # Include every review hash and reference in approval challenge; changing
-    # evidence/decisions invalidates approval, even at identical source commit.
-    decision=digest({'candidate':c,'gates':report['gates']})
-    report['decision_fingerprint']=decision
-    approved=bool(ready and approve==decision and isinstance(reviewer,str) and reviewer.strip())
-    report['approval']={'status':'PASS' if approved else 'NOT_RUN','reviewer':reviewer if approved else None,'decision_fingerprint':decision if approved else None}
-    report['status']='GO' if approved else 'NO_GO'
-    report['next_action']=({'reason':'CANDIDATE_MANIFEST_REQUIRED','action':'Bind clean source, exact package and reviewed deployment identities in review.json.'} if c['status']!='PASS' else next(({'gate':g,'subgate':n,'reason':r.get('reason',r['status']),'criterion':r['criterion'],'existing_commands':r['existing_commands']} for g,v in report['gates'].items() for n,r in v['subgates'].items() if r['status']!='PASS'),{'reason':'APPROVAL_REQUIRED' if not approved else 'ALL_GATES_ACCEPTED','action':'Explicitly approve this exact decision fingerprint; no automatic publication.' if not approved else 'Release authority may tag and publish the accepted package.'}))
     # Also surface the next operational proof even when candidate packaging is not yet ready.
     with progress_phase('DEPLOYMENT OBSERVATIONS', progress) as update:
         report['deployment_observation_candidates']={}
@@ -645,6 +926,64 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
         update(f"historical valid but not current={len(stale)}; build revalidation plan")
         report['historical_but_not_current'] = stale
         report['proof_revalidation_plan'] = proof_plan(found, rejected, stale, REQUIRED_PROOFS)
+    if guard_source:
+        with progress_phase('SOURCE STABILITY FINAL', progress) as update:
+            update('compare source against certification baseline')
+            stability = certification_source_stability(before, certification_source_snapshot(root, progress=update), source)
+            # The working-source guard intentionally omits package-only inputs.
+            # Only a technically complete candidate needs an exact final package
+            # recheck, using the existing candidate validator, before approval.
+            if (stability['status'] == 'STABLE' and review_valid and c['status'] == 'PASS'
+                    and all(g['status'] == 'PASS' for g in report['gates'].values())):
+                started = time.monotonic()
+                update('reverify exact candidate package and deployment identities before approval')
+                final_candidate = candidate(root, stability['after']['identity'], review)
+                same = (final_candidate['status'] == 'PASS'
+                        and final_candidate['fingerprint'] == c['fingerprint'])
+                stability['final_candidate_recheck'] = {'status': 'PASS' if same else 'BLOCKED',
+                    'reason': final_candidate.get('reason') or ('EXACT_CANDIDATE_MATCH' if same else 'CANDIDATE_FINGERPRINT_CHANGED')}
+                update(f"final candidate recheck {stability['final_candidate_recheck']['status']} elapsed={time.monotonic()-started:.1f}s")
+                if not same:
+                    stability.update(status='UNVERIFIED', reason='CANDIDATE_REVALIDATION_FAILED')
+            report['source_stability'] = stability
+            affected = mark_source_invalidated_proofs(report, stability, update)
+            update(f"status={stability['status']} reason={stability['reason']} changed_paths={len(stability['changed_paths'])}")
+            for path in stability['changed_paths']:
+                update(f'changed source {path}')
+            if stability['status'] != 'STABLE':
+                # Nothing observed on a mixed source tree can approve a single
+                # candidate. Preserve evidence and genuine failed test results.
+                c = {'status': 'BLOCKED', 'reason': stability['reason'],
+                     'prior_status': c['status'], 'prior_reason': c.get('reason')}
+                report['candidate'] = c
+                for gate in report['gates'].values():
+                    for row in gate['subgates'].values():
+                        missing = set(row['missing_proof_keys'])
+                        invalidated = sorted(missing & affected)
+                        if invalidated:
+                            row['source_invalidated_proof_keys'] = invalidated
+                            if missing <= affected and row.get('reason') == 'SCOPED_REPORT_NOT_VERIFIED':
+                                row['reason'] = stability['reason']
+                        if row['status'] == 'PASS':
+                            row.update(status='BLOCKED', reason=stability['reason'], prior_status='PASS')
+                    if gate['status'] == 'PASS':
+                        gate.update(status='BLOCKED', prior_status='PASS')
+    mandatory={k:v for k,v in report['gates'].items() if k.startswith('P0-')}
+    report['p0_passed']=sum(v['status']=='PASS' for v in mandatory.values()); report['p0_total']=len(mandatory)
+    ready=review_valid and c['status']=='PASS' and all(v['status']=='PASS' for v in report['gates'].values())
+    # Include every review hash and reference in approval challenge; changing
+    # evidence/decisions invalidates approval, even at identical source commit.
+    decision=digest({'candidate':c,'gates':report['gates']})
+    report['decision_fingerprint']=decision
+    approved=bool(ready and approve==decision and isinstance(reviewer,str) and reviewer.strip())
+    report['approval']={'status':'PASS' if approved else 'NOT_RUN','reviewer':reviewer if approved else None,'decision_fingerprint':decision if approved else None}
+    report['status']='GO' if approved else 'NO_GO'
+    report['next_action']=({'reason':'CANDIDATE_MANIFEST_REQUIRED','action':'Bind clean source, exact package and reviewed deployment identities in review.json.'} if c['status']!='PASS' else next(({'gate':g,'subgate':n,'reason':r.get('reason',r['status']),'criterion':r['criterion'],'existing_commands':r['existing_commands']} for g,v in report['gates'].items() for n,r in v['subgates'].items() if r['status']!='PASS'),{'reason':'APPROVAL_REQUIRED' if not approved else 'ALL_GATES_ACCEPTED','action':'Explicitly approve this exact decision fingerprint; no automatic publication.' if not approved else 'Release authority may tag and publish the accepted package.'}))
+    if guard_source and report['source_stability']['status'] != 'STABLE':
+        report['next_action'] = {'reason': report['source_stability']['reason'],
+                                 'action': ('Resolve the final candidate recheck failure and rerun certification.'
+                                            if report['source_stability']['reason'] == 'CANDIDATE_REVALIDATION_FAILED'
+                                            else 'Stabilize source and rerun certification; reuse still-admissible evidence.')}
     report['next_evidence_gap']=next(({'gate':g,'subgate':n,'criterion':r['criterion'],'existing_commands':r['existing_commands']} for g,v in report['gates'].items() for n,r in v['subgates'].items() if r['missing_proof_keys'] and r['status']!='PASS'),None)
     return report
 
@@ -765,8 +1104,7 @@ FUNCTIONAL_COMMANDS = {
 def evaluate_functional(root, *, observations=None):
     """Inventory functional assertions only. No candidate, review or package input."""
     found,rejected=observations if observations is not None else historical(root,include_release=False)
-    if 'fa02-owner-death' in found and 'crash' not in found:
-        found={**found,'crash':found['fa02-owner-death']}
+    found=resolve_alternative_proofs(found)
     gates={}; gaps=[]
     rejected_keys={r.get('key') for r in rejected}
     rejected_keys.update(k for r in rejected for k in ('R03A','R03B','R03C','R04','R05') if str(r.get('reason','')).startswith(k+'_'))
@@ -875,14 +1213,16 @@ def template(report,review=None):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',choices=(VERSION,),required=True)
-    parser.add_argument('--certify',action='store_true',help='Separate exact-candidate release certification mode.')
-    parser.add_argument('--review',type=Path,default=BASE/'review.json',help='Optional candidate-bound operator evidence review; default is read-only discovery.')
+    parser.add_argument('--certify',action='store_true',help='Exact-candidate certification; automatically refresh eligible missing or rejected proofs.')
+    parser.add_argument('--report-only',action='store_true',help='Inspect existing certification evidence without executing tests.')
+    parser.add_argument('--authorize-testnet-org-signing',action='store_true',help='Permit the existing separate Testnet readiness producer to issue/revoke disposable authorization, without payment.')
+    parser.add_argument('--review',type=Path,default=BASE/'review.json',help='Optional candidate-bound operator evidence review; default review.json is never overwritten.')
     parser.add_argument('--write-review-template',action='store_true',help='Write review.template.json, never overwrite the operator review.')
     parser.add_argument('--approve-release',metavar='DECISION_SHA256',help='Explicit approval of the exact fully passing decision fingerprint.')
     parser.add_argument('--reviewer',help='Release authority approving the decision.')
     args=parser.parse_args(argv)
     if not args.certify:
-        if args.write_review_template or args.approve_release or args.reviewer or args.review!=BASE/'review.json':
+        if args.write_review_template or args.approve_release or args.reviewer or args.report_only or args.authorize_testnet_org_signing or args.review!=BASE/'review.json':
             parser.error('candidate review options require --certify')
         report=evaluate_functional(ROOT)
         path=ROOT/BASE/'functional.json'
@@ -897,6 +1237,9 @@ def main(argv=None):
         print('FUNCTIONAL_ACCEPTANCE',report['status'],f"p0={report['p0_passed']}/{report['p0_total']}",f"subgates={report['subgates_passed']}/{report['subgates_total']}",f'report={path}')
         return 0 if report['status']=='PASS_FUNCTIONAL_ACCEPTANCE' else 1
     if bool(args.approve_release)!=bool(args.reviewer): parser.error('approval fingerprint and reviewer must be provided together')
+    revalidate = not (args.report_only or args.approve_release or args.write_review_template)
+    if args.authorize_testnet_org_signing and not revalidate:
+        parser.error('Testnet signing authorization requires executing certification (not report-only, template or approval)')
     review_path=ROOT/args.review
     with progress_phase('READ REVIEW', True) as update:
         try:
@@ -904,7 +1247,8 @@ def main(argv=None):
             update('review loaded' if review else 'no populated review')
         except (OSError,ValueError):
             review={}; print('RELEASE_ACCEPTANCE REVIEW_INVALID',flush=True)
-    report=evaluate(ROOT,review,approve=args.approve_release,reviewer=args.reviewer,progress=True)
+    report=evaluate(ROOT,review,approve=args.approve_release,reviewer=args.reviewer,progress=True,
+                    revalidate=revalidate,authorize_testnet_org_signing=args.authorize_testnet_org_signing)
     path=ROOT/BASE/'report.json'
     with progress_phase('WRITE REPORT', True) as update:
         write_json(path,report)

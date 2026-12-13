@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class CoolifyScopeTests(unittest.TestCase):
     def test_deployed_scope_and_generated_initializers(self):
-        hub, seh, site = discover(ROOT)
+        hub, seh, local_slh, site = discover(ROOT)
         self.assertIn('main_computer/stable_hub.py', hub.modules)
         self.assertIn('main_computer/stable_hub_worker_sessions.py', hub.modules)
         self.assertIn('fdb', hub.external)
@@ -29,7 +29,7 @@ class CoolifyScopeTests(unittest.TestCase):
         self.assertIn('deploy/local-platform/site-server/app.py', site.modules)
 
     def test_missing_deployment_inputs_are_reported(self):
-        hub, _, _ = discover(ROOT)
+        hub, _, _, _ = discover(ROOT)
         for rel in ('Dockerfile.hub.stable', 'run-stable-hub.py'):
             self.assertEqual(rel in hub.missing, not (ROOT / rel).is_file())
 

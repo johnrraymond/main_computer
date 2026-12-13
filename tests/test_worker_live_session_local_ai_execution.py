@@ -441,7 +441,28 @@ def test_worker_live_session_child_applies_provider_output_limits(tmp_path, monk
 
     assert payload["response"]["content"] == "bounded worker result"
     assert payload["response"]["metadata"]["options"]["num_predict"] == 64
+    assert payload["response"]["metadata"]["options"]["num_ctx"] == 16384
     assert payload["response"]["metadata"]["think"] is False
+
+
+def test_worker_ollama_defaults_preserve_explicit_options(tmp_path):
+    from types import SimpleNamespace
+    from main_computer.chat_ai_subprocess import _apply_worker_live_session_provider_overrides
+
+    provider = SimpleNamespace(name="ollama", options=None, think=None)
+    log_file = str(tmp_path / "worker-defaults.log")
+    _apply_worker_live_session_provider_overrides(provider, {}, log_file=log_file, run_id="defaults")
+    assert provider.options == {"num_predict": 8192, "num_ctx": 16384}
+
+    provider.options = {"num_ctx": 4096, "num_predict": 512}
+    _apply_worker_live_session_provider_overrides(provider, {}, log_file=log_file, run_id="configured")
+    assert provider.options == {"num_predict": 512, "num_ctx": 4096}
+
+    _apply_worker_live_session_provider_overrides(
+        provider, {"provider_options": {"num_predict": 12000, "num_ctx": 32768}},
+        log_file=log_file, run_id="explicit",
+    )
+    assert provider.options == {"num_predict": 12000, "num_ctx": 32768}
 
 
 
@@ -757,7 +778,7 @@ def test_worker_live_session_default_local_ai_timeout_is_generous(monkeypatch: p
         work_executor=lambda offer: {"status": "success"},
     )
 
-    assert client._work_offer_timeout_seconds({"type": "hub.work.offer", "work": {}}) == 300.0
+    assert client._work_offer_timeout_seconds({"type": "hub.work.offer", "work": {}}) == 1800.0
     assert client._work_offer_timeout_seconds(
         {
             "type": "hub.work.offer",

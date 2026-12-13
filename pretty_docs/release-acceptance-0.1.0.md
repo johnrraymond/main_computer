@@ -122,6 +122,26 @@ The Worker must be exclusively reserved for each job, removed from public availa
 
 **Evidence reconciliation:** A completed FA09 Reserve payment or resident purchase is a historical scoped financial event, like the earlier R03/R05 evidence. Retain the original report, source hash, exact receipt, ledger deltas and cleanup observations. Revalidate the full semantic receipt before admitting it to functional inventory; if its source hash differs, explicitly label it original-run-only and do not claim equivalence to current source or deployment. Never re-stamp an old report or repeat a payment merely because a broad aggregate hash changed. Current-source isolated and browser proofs still require matching fingerprints; browser evidence retains its 60-minute window. Candidate review and package certification remain separate and require actual candidate/deployment binding.
 
+**Selective proof revalidation:** `python -m tools.release_acceptance --version 0.1.0 --certify` reuses admissible evidence and invokes missing, rejected or explicitly stale proof-specific producers from the existing allowlist: native Worker/Requester, isolated requester/Pinky/ORG maintenance, public read-only chain and Hub verification, isolated quorum and network isolation, isolated accounting recovery, isolated SEH lifecycle, local secure gateway and Worker identity, isolated ORG passthrough and resident read-only preflight, and source preflight. Alternative crash proof is resolved before execution; identical commands run once per certification invocation. Source preflight must match the current source manifest. Historical receipts without current applicability metadata remain historical evidence, not candidate proof. Successful commands must still pass existing receipt validators. A producer has an outer execution limit and no automatic retry after failure or timeout. Separate Testnet readiness refresh requires `--authorize-testnet-org-signing`, authorizing only disposable Testnet MSK issuance/revocation, not payment, resident changes or other campaigns. Missing or stale proofs without a safe producer remain blockers. Use `--certify --report-only` for inspection; the default functional inventory, review-template generation and explicit approval remain non-executing. The certification report records outcomes under `proof_revalidation_execution`. This does not relax candidate binding, canonical application evidence, package validation or reviewer approval.
+
+**Application acceptance refresh:** Executing certification invokes the existing
+`main_computer.mcel_acceptance_runner --refresh --check` before application truth
+and candidate assessment. The report records `application_acceptance_refresh`.
+The existing canonical writer's path is used consistently for executing
+certification, report-only and approval, and canonical acceptance must remain
+fresh and exact-source. Independent deterministic contracts run even if hosted
+receipt prerequisites are missing; no hosted mutation or live AI is invoked.
+App-scoped evidence is not relabeled. Source drift blocks report replacement,
+and an incomplete/blocked refresh cannot be hidden by a previously passing
+report. FLOG presentation diagnostics are excluded from release certification,
+including report discovery, surface/semantic maturity predicates and approval
+identity. They remain independently executable. Functional acceptance, active
+route and requirements authority, independent portable proof, unenrolled
+application reconciliation, package and deployment qualification remain
+release obligations. See [acceptance evidence](mcel-acceptance-evidence.md).
+
+Preflight prints each source-manifest and verification stage as it begins and ends; failed source-health output includes exact paths and syntax diagnostics. The source-size threshold is advisory: oversized maintained source files are reported as warnings with their paths and byte counts, not release blockers. Existing source selection and blocking syntax checks remain enforced, including maintained source that is Git-ignored but eligible for the release manifest; installed third-party node_modules are excluded from source-health inspection. The full source manifest remains required for candidate preflight. A fresh isolated-suite receipt that proves all required tests passed but records source changes during execution is `SOURCE_INVALIDATED`, not a functional test failure; it is never admitted as current proof. Genuine test failure or an unchanged/invalid blocked receipt remains `EXECUTION_FAILED`.
+
 ### P0-12 — Organizational economy and Pinky Promise settlement
 
 **Pass conditions:** ORG marketplace earnings belong to the organization wallet; private authorized computation creates the obligation only when qualifying service successfully completes. No obligation for failed, canceled or duplicate requests or mere public earning. Verify exactly-once obligation and sweep accounting, reserve transfer and durable reconciliation, insufficient-credit behavior, and policy disable/enable behavior. The current authoritative policy must agree with the configured production assessment; do not assume a disposable fixture amount is the production price. Private prompts/results must remain private.

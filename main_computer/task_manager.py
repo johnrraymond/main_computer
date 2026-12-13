@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from main_computer.system_telemetry import SystemTelemetry
 from main_computer.heartbeat import HEARTBEAT_PID_FILENAME, HeartbeatConfig, ensure_heartbeat_service, status_payload
 
 try:
@@ -80,6 +81,73 @@ class TaskManagerService:
         self.heartbeat_port = (self.port + 1 if isolated_server_executor is not None else
                                (_env_int("MAIN_COMPUTER_HEARTBEAT_PORT") or self.port + 1))
 
+        self.telemetry: SystemTelemetry | None = None
+
+    def start_telemetry(self) -> None:
+        if self.telemetry is None:
+            self.telemetry = SystemTelemetry({
+                "processes": (60, self._collect_process_inventory),
+                "connections": (120, self._collect_connection_inventory),
+                "cpu": (30, self._collect_cpu),
+                "gpu": (30, self._collect_gpu),
+                "server": (60, self._collect_server),
+            })
+        self.telemetry.start()
+
+    def stop_telemetry(self) -> None:
+        if self.telemetry is not None:
+            self.telemetry.stop()
+
+    def _collect_process_inventory(self):
+        diagnostic = {}
+        rows = self._process_rows(query="", limit=sys.maxsize, include_all=True, diagnostic=diagnostic)
+        if diagnostic.get("status") != "ok":
+            raise RuntimeError("process inventory unavailable")
+        return rows, diagnostic
+
+    def _collect_connection_inventory(self):
+        return self._connection_rows(relevant_pids=set(), limit=sys.maxsize, include_all=True, strict=True)
+
+    def _collect_cpu(self):
+        value = self._cpu_summary()
+        if not value.get("available") or value.get("overall_percent") is None:
+            raise RuntimeError("CPU telemetry unavailable")
+        return value
+
+    def _collect_gpu(self):
+        value = self._gpu_summary()
+        if not value.get("available"):
+            raise RuntimeError("GPU telemetry unavailable")
+        return value
+
+    def _collect_server(self):
+        values, _ = self.telemetry.read()
+        processes = (values["processes"] or ([], {}))[0]
+        return self._server_summary(processes=processes, connections=values["connections"] or [])
+
+    def _cached_monitoring(self, *, query, limit, include_all, include_connections):
+        values, freshness = self.telemetry.read()
+        inventory, diagnostic = values["processes"] or ([], {"status": "source-unavailable"})
+        q = str(query or "").strip().lower()
+        processes = [row for row in inventory
+                     if (not q or q in row["name"].lower() or q in row["cmdline"].lower() or q in str(row["pid"]))
+                     and (include_all or row.get("is_main_computer") or self.repo_root.name.lower() in row["cmdline"].lower())]
+        matching_count = len(processes)
+        processes = processes[:limit]
+        relevant_pids = {row["pid"] for row in processes if row.get("is_main_computer")}
+        connections = [row for row in (values["connections"] or [])
+                       if include_all or row.get("pid") in relevant_pids or str(row.get("local", "")).endswith(f":{self.port}")][:limit] if include_connections else []
+        cpu = values["cpu"] or {"available": False, "overall_percent": None, "per_core": []}
+        gpu = values["gpu"] or {"available": False, "overall_percent": None, "devices": []}
+        times = [freshness[k]["collected_at"] for k in ("cpu", "gpu") if freshness[k]["collected_at"]]
+        hardware = {"updated_at": min(times) if times else None, "cpu": cpu, "gpu": gpu,
+                    "summary": self._hardware_summary_text(cpu=cpu, gpu=gpu)}
+        producer = {**diagnostic, "matchingCount": matching_count, "servedCount": len(processes),
+                    "boundedByFilter": not include_all or bool(q)}
+        if freshness["processes"]["status"] != "current":
+            producer["status"] = "source-unavailable"
+        return processes, connections, values["server"] or {"running": None, "port": self.port}, hardware, producer, freshness
+
     def capabilities(self) -> dict[str, Any]:
         return {
             "process_listing": psutil is not None,
@@ -102,13 +170,21 @@ class TaskManagerService:
     ) -> dict[str, Any]:
         limit = max(5, min(100, int(limit)))
         producer_diagnostic: dict[str, Any] | None = {} if process_diagnostics else None
-        processes = self._process_rows(query=query, limit=limit, include_all=include_all,
-                                       diagnostic=producer_diagnostic)
-        relevant_pids = {row["pid"] for row in processes if row.get("is_main_computer")}
-        connections = self._connection_rows(relevant_pids=relevant_pids, limit=limit, include_all=include_all) if include_connections else []
-        server = self._server_summary(processes=processes, connections=connections)
+        freshness = None
+        if self.telemetry is not None:
+            processes, connections, server, hardware, producer, freshness = self._cached_monitoring(
+                query=query, limit=limit, include_all=include_all, include_connections=include_connections)
+            if producer_diagnostic is not None:
+                producer_diagnostic.update(producer)
+        else:
+            # Standalone service consumers retain their explicit live observation contract.
+            processes = self._process_rows(query=query, limit=limit, include_all=include_all,
+                                           diagnostic=producer_diagnostic)
+            relevant_pids = {row["pid"] for row in processes if row.get("is_main_computer")}
+            connections = self._connection_rows(relevant_pids=relevant_pids, limit=limit, include_all=include_all) if include_connections else []
+            server = self._server_summary(processes=processes, connections=connections)
+            hardware = self._hardware_snapshot()
         schedules = self._schedules_with_revisions(self._read_schedules())
-        hardware = self._hardware_snapshot()
         overview = {
             "main_computer_process_count": sum(1 for row in processes if row.get("is_main_computer")),
             "process_count": len(processes),
@@ -133,6 +209,8 @@ class TaskManagerService:
         }
         # Opt-in diagnostics only. Do not change the default response shape. A
         # failed CIM command must not masquerade as an authoritative empty OS.
+        if freshness is not None:
+            result["freshness"] = freshness
         if producer_diagnostic is not None:
             result["_mcel_task_process_producer"] = producer_diagnostic
         return result
@@ -154,7 +232,7 @@ class TaskManagerService:
             return {
                 "ok": True,
                 "action": action,
-                "message": "Server status refreshed.",
+                "message": "Latest observed server status." if self.telemetry is not None else "Server status refreshed.",
                 "server": snapshot["server"],
                 "snapshot": snapshot,
             }
@@ -659,15 +737,19 @@ class TaskManagerService:
                               boundedByFilter=not include_all or bool(query_text))
         return rows[:limit]
 
-    def _connection_rows(self, *, relevant_pids: set[int], limit: int, include_all: bool) -> list[dict[str, Any]]:
+    def _connection_rows(self, *, relevant_pids: set[int], limit: int, include_all: bool, strict: bool = False) -> list[dict[str, Any]]:
         if psutil is None:
             if sys.platform == "win32":
-                return self._powershell_connection_rows(relevant_pids=relevant_pids, limit=limit, include_all=include_all)
+                return self._powershell_connection_rows(relevant_pids=relevant_pids, limit=limit, include_all=include_all, strict=strict)
+            if strict:
+                raise RuntimeError("connection inventory unavailable")
             return []
         rows: list[dict[str, Any]] = []
         try:
             connections = psutil.net_connections(kind="inet")
         except Exception:
+            if strict:
+                raise
             return []
         for conn in connections:
             pid = getattr(conn, "pid", None)
@@ -945,10 +1027,12 @@ class TaskManagerService:
             diagnostic['boundedByFilter'] = not include_all or bool(query_text)
         return rows[:limit]
 
-    def _powershell_connection_rows(self, *, relevant_pids: set[int], limit: int, include_all: bool) -> list[dict[str, Any]]:
-        data = self._run_powershell_json(
-            "$ErrorActionPreference = 'SilentlyContinue'; $items = Get-NetTCPConnection | Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, State, OwningProcess; $items | ConvertTo-Json -Depth 3 -Compress"
-        )
+    def _powershell_connection_rows(self, *, relevant_pids: set[int], limit: int, include_all: bool, strict: bool = False) -> list[dict[str, Any]]:
+        script = "$ErrorActionPreference = 'Stop'; $items = @(Get-NetTCPConnection | Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, State, OwningProcess); ConvertTo-Json -InputObject $items -Depth 3 -Compress"
+        diagnostic = {} if strict else None
+        data = self._run_powershell_json(script, diagnostic=diagnostic) if strict else self._run_powershell_json(script)
+        if strict and (diagnostic.get("status") != "ok" or not isinstance(data, (list, dict))):
+            raise RuntimeError("connection inventory unavailable")
         rows: list[dict[str, Any]] = []
         items = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
         for item in items:

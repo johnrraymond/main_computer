@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 from main_computer.credit_units import credit_decimal_text_to_wei
 
-DEFAULT_WORKER_LIVE_SESSION_LOCAL_AI_TIMEOUT_SECONDS = 300.0
+DEFAULT_WORKER_LIVE_SESSION_LOCAL_AI_TIMEOUT_SECONDS = 1800.0
 
 
 def _worker_runtime_public_redacted(value: Any) -> Any:

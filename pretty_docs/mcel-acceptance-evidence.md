@@ -43,6 +43,34 @@ contract is not proven:
 python main_computer/mcel_acceptance_runner.py --check
 ```
 
+Refresh the existing canonical report (also invoked automatically by executing
+`tools.release_acceptance --certify`):
+
+```bash
+python -m main_computer.mcel_acceptance_runner --refresh --check
+```
+
+Refresh discovers the same central and package-local contracts and uses the same
+report writer. It reuses only exact-source, fresh, unfiltered passing contract
+records from the canonical report with the current complete inventory and binding
+catalog. The original execution timestamps and the prior report's freshness clock
+are retained; app-scoped reports are not promoted to canonical evidence. Missing,
+failed, stale, or mismatched records are executed with their complete registered
+selectors. Failed or unavailable contracts do not prevent independent isolated
+contracts from running. The report records the number of reused contracts and
+actual pytest executions. A skipped required test remains unproven.
+
+The current bindings use isolated deterministic checks (including mocked AI
+behavior) and the separately authorized Code Editor hosted-core receipt consumer.
+The latter is checked after isolated work, is never reused across refreshes, and
+is reported as `prerequisite-unavailable` if its existing validator cannot admit
+the receipt. No live model, hosted mutation, paid work or deployment workflow is
+launched by the refresh. Existing live authorization boundaries are unchanged.
+`--refresh` cannot be combined with app filters, alternative binding catalogs,
+pytest filters or alternate output paths. Every executing CLI run checks source
+provenance before and after; source drift returns exit code 3 and leaves the
+previous report unchanged. This is not a substitute for candidate certification.
+
 Run one app without replacing the canonical all-app report:
 
 ```bash

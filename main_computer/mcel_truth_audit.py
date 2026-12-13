@@ -18,10 +18,10 @@ Typical usage from the repository root::
 
 ``--check`` fails on truth-gate findings explicitly marked blocking. Missing or
 stale proof remains visible but non-blocking unless opt-in evidence policies
-are enabled. ``--release-gate`` discovers the latest runtime and acceptance
-canonical reports, requires fresh proof, and binds evidence to the exact
-repository source fingerprint. App/scenario-scoped reports remain diagnostic
-inputs and cannot silently replace repository-wide proof.
+are enabled. ``--release-gate`` requires fresh canonical functional acceptance
+bound to the exact repository source fingerprint. FLOG is excluded from that
+decision. App/scenario-scoped reports remain diagnostic inputs and cannot
+silently replace repository-wide proof.
 """
 
 from __future__ import annotations
@@ -47,7 +47,10 @@ try:
         extract_repository_provenance,
     )
 except ImportError:  # Direct script execution from the repository root.
-    from mcel_evidence_provenance import (
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from main_computer.mcel_evidence_provenance import (
         build_repository_provenance,
         compare_repository_provenance,
         extract_repository_provenance,
@@ -986,7 +989,8 @@ def _native_evidence_inputs_ready(runtime: Mapping[str, Any], acceptance: Mappin
 
 
 def _native_effect_contracts_pass(repo: Path, registry: Any, app_id: str,
-                                  acceptance: Mapping[str, Any], oracle_selector: str | None = None) -> bool:
+                                  acceptance: Mapping[str, Any], oracle_selector: str | None = None, *,
+                                  bindings: Mapping[str, Any] | None = None) -> bool:
     """Independently check the existing runner's exact contract execution records.
 
     A generic app-level pass is not an effect witness. Every currently due
@@ -995,7 +999,8 @@ def _native_effect_contracts_pass(repo: Path, registry: Any, app_id: str,
     Filtered, skipped, xfailed or merely declared tests cannot qualify.
     """
     from main_computer import mcel_acceptance_runner as runner
-    bindings, _ = runner.load_bindings(runner.DEFAULT_BINDINGS, repo)
+    if bindings is None:
+        bindings, _ = runner.load_bindings(runner.DEFAULT_BINDINGS, repo)
     blocks = [b for b in runner.acceptance_contracts(registry) if b.app == app_id]
     due = {b.block_id: b for b in blocks if b.status in runner.ENFORCEABLE_STATUSES}
     apps = [a for a in _safe_list(acceptance.get("results")) if _safe_dict(a).get("appId") == app_id]
@@ -1489,6 +1494,8 @@ def _count_values(values: Iterable[str]) -> dict[str, int]:
 
 
 def evidence_input_status(label: str, metadata: Mapping[str, Any]) -> str:
+    if metadata.get("selection") == "release-excluded":
+        return "not-required-for-release"
     admission = _safe_dict(metadata.get("applicationAdmission"))
     if admission:
         return "application-exact" if admission.get("admitted") is True else "application-" + _safe_string(admission.get("reason"))
@@ -1954,7 +1961,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "- Missing acceptance proof is reported separately. Use `--require-acceptance` to make it an explicit CI requirement.",
             "- Evidence carrying a different repository fingerprint is rejected and cannot prove app truth.",
             "- Use `--require-repo-match` to reject otherwise unbound legacy evidence.",
-            "- `--release-gate` selects the canonical report paths and enables check, freshness, acceptance, and exact-repository policies together; `--latest-*` discovery ignores declared partial reports.",
+            "- `--release-gate` requires fresh exact-source canonical functional acceptance, not FLOG or composite semantic-runtime maturity. Run FLOG diagnostics and explicit runtime qualification separately.",
             "- `--release-gate` also requires exact repository-bound portable proof for Calculator and Code Editor.",
             "- Portable-package certification is a separate bounded-fixture claim; it never changes app authoring or production authority.",
             "- Promotion readiness is advisory and never mutates the app-surface registry.",
@@ -2066,8 +2073,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--release-gate",
         action="store_true",
         help=(
-            "Release-grade shorthand: enable --check and require canonical fresh runtime, "
-            "canonical acceptance, and exact repository matching."
+            "Release-grade functional gate: require fresh canonical acceptance and exact "
+            "repository matching. FLOG runtime diagnostics are excluded."
         ),
     )
     parser.add_argument(
@@ -2222,6 +2229,19 @@ def apply_active_portable_promotion(report: dict[str, Any], *, repo: Path,
         report["summary"]["blockingReasonCount"]+=1
     return report
 
+def release_truth_snapshot(snapshot: Mapping[str, Any], retired: frozenset[str]) -> dict[str, Any]:
+    """Exclude production-retired identities before deriving release enforcement.
+
+    Preserve every remaining truth row and recompute snapshot counts. The
+    diagnostic snapshot and all source/evidence admission rules are unchanged.
+    """
+    apps = [app for app in snapshot["apps"] if app["appId"] not in retired]
+    return {**snapshot, "apps": apps, "appIds": [app["appId"] for app in apps],
+            "appCount": len(apps),
+            "statusCounts": _count_values(app["overallStatus"] for app in apps),
+            "findingCounts": _count_values(code for app in apps for code in app["findingCodes"])}
+
+
 def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str, Any]:
     repo = (repo or repo_root_from_script()).resolve()
     if args.max_evidence_age_hours < 0:
@@ -2242,21 +2262,28 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         except ValueError as exc:
             raise McelTruthAuditError(str(exc)) from exc
     check = bool(args.check or release_gate or app_id)
-    require_fresh_runtime = bool(args.require_fresh_runtime or release_gate or app_id)
+    if release_gate and (args.require_fresh_runtime or getattr(args, "require_portable_promotion", False)):
+        raise McelTruthAuditError("Run explicit runtime qualification or portable promotion separately from --release-gate; FLOG is not release evidence.")
+    require_fresh_runtime = bool(args.require_fresh_runtime or app_id)
     require_acceptance = bool(args.require_acceptance or release_gate or app_id)
     require_repo_match = bool(getattr(args, "require_repo_match", False) or release_gate or app_id)
     latest_runtime = bool(getattr(args, "latest_runtime_evidence", False))
     latest_acceptance = bool(getattr(args, "latest_acceptance_evidence", False))
 
-    runtime_path, runtime_selection, runtime_explicit = select_evidence_path(
-        repo=repo,
-        requested_path=args.runtime_evidence,
-        use_latest=latest_runtime,
-        default_path=DEFAULT_RUNTIME_EVIDENCE,
-        search_root=RUNTIME_EVIDENCE_SEARCH_ROOT,
-        label="runtime",
-        app_id=app_id,
-    )
+    # Do not discover or parse FLOG in release mode. Diagnostic evidence
+    # cannot influence release decisions, even if corrupt or explicitly selected.
+    if release_gate:
+        runtime_path, runtime_selection, runtime_explicit = None, "release-excluded", False
+    else:
+        runtime_path, runtime_selection, runtime_explicit = select_evidence_path(
+            repo=repo,
+            requested_path=args.runtime_evidence,
+            use_latest=latest_runtime,
+            default_path=DEFAULT_RUNTIME_EVIDENCE,
+            search_root=RUNTIME_EVIDENCE_SEARCH_ROOT,
+            label="runtime",
+            app_id=app_id,
+        )
     acceptance_path, acceptance_selection, acceptance_explicit = select_evidence_path(
         repo=repo,
         requested_path=args.acceptance_evidence,
@@ -2308,8 +2335,9 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
             metadata["applicationAdmission"] = _application_evidence_admission(repo, evidence, metadata, app_id, scenarios)
     eligible_runtime = truth_eligible_evidence(EvidenceInput(runtime.value, runtime_metadata), runtime_binding, app_id=app_id)
     eligible_acceptance = truth_eligible_evidence(EvidenceInput(acceptance.value, acceptance_metadata), acceptance_binding, app_id=app_id)
-    native_proofs = _native_operational_proofs(repo, eligible_runtime, eligible_acceptance,
-        runtime_metadata=runtime_metadata, acceptance_metadata=acceptance_metadata, qualification_app=app_id)
+    native_proofs = ({} if release_gate else _native_operational_proofs(
+        repo, eligible_runtime, eligible_acceptance, runtime_metadata=runtime_metadata,
+        acceptance_metadata=acceptance_metadata, qualification_app=app_id))
     bridge = run_truth_gate(
         repo=repo,
         runtime_evidence=eligible_runtime,
@@ -2337,8 +2365,13 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         node_executable=_safe_string(args.node) or None,
         app_id=app_id,
     )
+    snapshot = _safe_dict(bridge.get("truthSnapshot"))
+    if release_gate:
+        from main_computer.mcel_application_authority import retired_application_ids
+        retired = retired_application_ids()
+        snapshot = release_truth_snapshot(snapshot, retired)
     report = build_audit_report(
-        truth_snapshot=_safe_dict(bridge.get("truthSnapshot")),
+        truth_snapshot=snapshot,
         loader_diagnostics=[
             item
             for item in _safe_list(bridge.get("loaderDiagnostics"))
@@ -2359,18 +2392,43 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
     report["nativeOperationalProofs"] = native_proofs
     report["configuration"]["releaseGate"] = release_gate
     if release_gate:
-        unhealthy = sorted(app["appId"] for app in report["apps"]
-                           if app["declaredLevel"] == "semantic-runtime"
-                           and app["claims"].get("semanticRuntimeProven") is not True)
-        if unhealthy:
+        report["retiredApplications"] = sorted(retired)
+        report["configuration"]["releaseRuntimePolicy"] = "flog-excluded"
+        # Reuse the selected-app contract validator, not a new proof format.
+        from main_computer import mcel_acceptance_runner as runner
+        registry = runner.load_requirements_registry(repo)
+        contracts = runner.acceptance_contracts(registry)
+        enrolled = {block.app for block in contracts}
+        expected_scope = runner.build_evidence_scope(
+            selected_apps=(), covered_apps=enrolled, all_apps=enrolled)
+        value = acceptance.value
+        if (not _evidence_input_ready(acceptance_metadata)
+                or not _matches_evidence_schema(value, label="acceptance")
+                or not isinstance(value, Mapping)
+                or value.get("evidenceScope") != expected_scope):
             report["auditLevelReasons"].append(_audit_reason(
-                "audit-enrolled-semantic-runtime-not-proven",
-                "Enrolled semantic-runtime applications are not all independently proven.",
+                "audit-release-acceptance-not-admitted",
+                "Release requires fresh, exact-source, complete canonical acceptance evidence.",
                 category="required-evidence-gap", source="mcel-truth-audit-policy",
-                detail={"appIds": unhealthy},
             ))
+        else:
+            bindings, _ = runner.load_bindings(runner.DEFAULT_BINDINGS, repo)
+            due_apps = sorted({block.app for block in contracts
+                               if block.status in runner.ENFORCEABLE_STATUSES} - retired)
+            unhealthy = [app for app in due_apps if not _native_effect_contracts_pass(
+                repo, registry, app, value, bindings=bindings)]
+            if unhealthy:
+                report["auditLevelReasons"].append(_audit_reason(
+                    "audit-release-acceptance-contracts-not-proven",
+                    "Enrolled functional acceptance contracts lack complete passing executions.",
+                    category="required-evidence-gap", source="mcel-truth-audit-policy",
+                    detail={"appIds": unhealthy},
+                ))
+        report["summary"]["blockingReasonCount"] = (
+            sum(app["enforcement"]["reasonCount"] for app in report["apps"])
+            + len(report["auditLevelReasons"]))
+        if report["auditLevelReasons"]:
             report["summary"]["status"] = "fail"
-            report["summary"]["blockingReasonCount"] += 1
     if app_id:
         return report
     portable_path=getattr(args,"portable_certificate",None) or DEFAULT_PORTABLE_CERTIFICATE

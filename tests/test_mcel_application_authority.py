@@ -122,6 +122,31 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(self.report()['status'], 'PASS')
         self.assertIsNone(self.report()['applications'][0]['package'])
 
+    def test_release_scope_excludes_only_production_retired_identities(self):
+        self.registry['apps'].append({'id': 'git-tools', 'route': '/applications/git-tools', 'mount': 'legacy'})
+        self.routes['routes'].add('git-tools')
+        self.truth.extend([{'appId': 'git-tools', 'surface': {}},
+                           {'appId': 'website-builder', 'surface': {}}])
+        self.bindings['website-builder'] = ['historical.acceptance']
+        self.assertEqual(self.report()['status'], 'FAIL')
+        scoped = reconcile(self.registry, self.routes, self.packages, self.truth,
+                           self.bindings, release_scope=True)
+        self.assertEqual(scoped['status'], 'PASS')
+        self.assertEqual(scoped['retiredApplications'], ['git-tools', 'website-builder'])
+        self.assertEqual(scoped['rawCanonicalCount'], 3)
+        self.assertEqual(scoped['canonicalCount'], 2)
+        self.assertEqual(scoped['truthInventoryCount'], 2)
+        self.assertEqual([a['appId'] for a in scoped['applications']], ['demo', 'old'])
+        self.truth.append({'appId': 'orphan', 'surface': {}})
+        self.routes['legacy'].remove('old')
+        scoped = reconcile(self.registry, self.routes, self.packages, self.truth,
+                           self.bindings, release_scope=True)
+        self.assertEqual(scoped['status'], 'FAIL')
+        self.assertIn(('ORPHAN_TRUTH_IDENTITY', 'orphan'),
+                      [(f['code'], f['appId']) for f in scoped['findings']])
+        self.assertIn(('ROUTE_IMPLEMENTATION_UNRESOLVED', 'old'),
+                      [(f['code'], f['appId']) for f in scoped['findings']])
+
     def test_stale_truth_identity(self):
         self.truth.append({'appId': 'orphan', 'surface': {}})
         self.assert_finding('ORPHAN_TRUTH_IDENTITY', 'orphan')

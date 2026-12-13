@@ -34,10 +34,11 @@ def native_fixture(monkeypatch):
         def call(self,op,state,actor):return deck[actor][2]
         def close(self):pass
     def planner(w,model):return deck[w.actor][:2]
-    def campaign(folder,scenario,seed,turns,width,policy,*,planner,scorer=None):
+    def campaign(folder,scenario,seed,turns,width,policy,*,planner,scorer=None,on_commit=None,on_timing=None,before_action=None):
         folder.mkdir();(folder/'initial.json').write_text(json.dumps(initial));calls=0;records=[];ticks=[];overrides=0
         for t in range(turns):
             for actor in [(i+t)%18 for i in range(18)]:
+                if before_action:before_action(actor,t)
                 extra=None;key='opponent';math_key=None
                 if actor<6:
                     v,d=planner(SimpleNamespace(actor=actor,state=initial),None);inc=max(range(len(d['scores'])),key=d['scores'].__getitem__);math_key=v['keys'][inc];key=math_key
@@ -50,7 +51,9 @@ def native_fixture(monkeypatch):
                         assert all(scores[i]==d['scores'][i] for i in range(len(scores)) if i not in d['eligibleFinalists'])
                         key=v['keys'][winner];overrides+=winner!=inc
                 records.append(dict(kind='action',actor=actor,key=key,capitalHeld=True,detail=dict(experimental=extra,mathWinner=math_key)))
+                if on_commit:on_commit(initial,records[-1],len(records),actor if actor<6 else 0)
             tick=dict(totals=totals,stateHash=f'hash-{t}',invariants=True);ticks.append(tick);records.append(dict(kind='tick',capitalHeld=True,summary=tick))
+            if on_commit:on_commit(initial,records[-1],len(records),0)
         (folder/'records.jsonl').write_text('\n'.join(json.dumps(r) for r in records),encoding='utf-8')
         return dict(status='COMPLETE',replayTransitions=19*turns,modelCalls=calls,turns=turns,ticks=ticks,final=totals[0],finalRivals=totals[1:],overrides=overrides,continuousCapital=True,capitalLossCheckpoints=0)
     monkeypatch.setattr(T.G,'Game',Game);monkeypatch.setattr(T.X,'planner_for',lambda arm:planner);monkeypatch.setattr(T.G,'campaign',campaign)

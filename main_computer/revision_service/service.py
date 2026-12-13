@@ -227,7 +227,7 @@ class Git:
                 'branch': decode(branch.strip()).removeprefix('refs/heads/') if branch_rc == 0 else None,
                 'head_state': 'unborn' if rc else 'detached' if branch_rc else 'attached'}
 
-    def changes(self, root, *, ignored=False):
+    def changes(self, root, *, ignored=False, summaries=True):
         self.require(root)
         args = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=all']
         if ignored:
@@ -257,6 +257,9 @@ class Git:
                              'index_status': '.', 'worktree_status': '?' if kind == b'?' else '!'})
             else:
                 fail('UNKNOWN_STATUS_RECORD', 'Git returned an unsupported status record.', 422)
+        if not summaries:
+            return {'state_token': hashlib.sha256(raw).hexdigest(), 'headers': headers, 'changes': rows,
+                    'submodule_worktrees_inspected': False, 'atomic_snapshot': False, 'diff_summaries_included': False}
         # Diff summaries use typed, non-executable Git machinery. Untracked
         # file bytes are deliberately not read; classify tracked diffs only.
         summaries = {}
@@ -484,6 +487,9 @@ class RevisionService:
             result = self.git.changes(root, ignored=ignored)
         elif kind == 'identity':
             result = self.git.identity(root)
+        elif kind in ('advice','incoming-advice'):
+            from .advisory import advise
+            result = advise(root, intent='review' if kind=='advice' else 'incorporate_incoming', git=self.git)
         else:
             raise AssertionError(kind)
         return {'project': project, 'observed_at': time.time(), **result}

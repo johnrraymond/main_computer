@@ -65,6 +65,88 @@ class ProjectHealthCheckTests(unittest.TestCase):
         self.assertEqual(syntax_check.status, "fail")
         self.assertFalse(pycache.exists())
 
+    def test_simple_stage_checks_encoded_python_and_warns_on_oversized_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            make_repo(repo)
+            (repo / "main_computer" / "bom.py").write_bytes(b"\xef\xbb\xbfVALUE = 1\n")
+            (repo / "main_computer" / "latin.py").write_bytes(b"# coding: latin-1\nVALUE = '\xe9'\n")
+            (repo / "main_computer" / "oversized.js").write_text("x" * 1001, encoding="utf-8")
+            generated = repo / "main_computer" / "runtime"
+            generated.mkdir()
+            (generated / "not_source.py").write_text("def broken(:\n", encoding="utf-8")
+            report = health.run_health(repo, stage="simple", max_source_bytes=1000)
+            size, syntax = report.checks
+            self.assertTrue(report.ok)
+            self.assertEqual(size.status, "warn")
+            self.assertEqual(size.detail["oversized"], [{"path": "main_computer/oversized.js", "bytes": 1001}])
+            self.assertEqual(syntax.status, "pass")
+            self.assertEqual(syntax.detail["failures"], [])
+
+    def test_size_warning_does_not_fail_cli_and_is_retained_in_reports(self) -> None:
+        import json
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            make_repo(repo)
+            large = repo / "main_computer" / "large.js"
+            large.write_text("x" * 1001, encoding="utf-8")
+            args = ["--repo-root", str(repo), "--stage", "simple", "--max-source-bytes", "1000"]
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(health.main([*args, "--verbose"]), 0)
+            self.assertIn("PASS: project health", stream.getvalue())
+            self.assertIn("[WARN] source-file-sizes:", stream.getvalue())
+            self.assertIn("main_computer/large.js (1001 B)", stream.getvalue())
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(health.main([*args, "--json"]), 0)
+            report = json.loads(stream.getvalue())
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["checks"][0]["status"], "warn")
+            self.assertEqual(report["checks"][0]["detail"]["oversized"],
+                             [{"path": "main_computer/large.js", "bytes": 1001}])
+            (repo / "main_computer" / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(health.main([*args, "--json"]), 1)
+            report = json.loads(stream.getvalue())
+            self.assertFalse(report["ok"])
+            self.assertEqual([check["status"] for check in report["checks"]], ["warn", "fail"])
+
+    def test_installed_node_modules_are_not_first_party_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            make_repo(repo)
+            dependencies = repo / "tools" / "worker_browser_acceptance" / "node_modules"
+            nested = dependencies / "playwright" / "node_modules" / "playwright-core"
+            nested.mkdir(parents=True)
+            (nested / "bundle.js").write_text("x" * 1001, encoding="utf-8")
+            (dependencies / "legacy.py").write_text("print 'legacy'\n", encoding="utf-8")
+            (nested / "cached.pyc").write_bytes(b"dependency cache")
+            first_party = dependencies.parent / "node_modules_helper.py"
+            first_party.write_text("print 'invalid first-party syntax'\n" + "#" * 1001, encoding="utf-8")
+
+            report = health.run_health(repo, stage="simple", max_source_bytes=1000)
+            size, syntax = report.checks
+            self.assertFalse(report.ok)
+            self.assertEqual(size.status, "warn")
+            self.assertEqual(syntax.status, "fail")
+            self.assertEqual([row["path"] for row in size.detail["oversized"]],
+                             ["tools/worker_browser_acceptance/node_modules_helper.py"])
+            self.assertEqual([row["path"] for row in syntax.detail["failures"]],
+                             ["tools/worker_browser_acceptance/node_modules_helper.py"])
+            self.assertFalse(any("/node_modules/" in row["path"] for row in size.detail["files"]))
+            self.assertEqual(health.check_source_tree_pollution(repo).status, "pass")
+
+    def test_simple_stage_uses_one_inventory(self) -> None:
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            make_repo(repo)
+            with patch.object(health, "iter_source_files", wraps=health.iter_source_files) as inventory:
+                self.assertTrue(health.run_health(repo, stage="simple").ok)
+                self.assertEqual(inventory.call_count, 1)
+
     def test_cleanliness_stage_detects_hard_pollution(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir)
@@ -103,7 +185,7 @@ class ProjectHealthCheckTests(unittest.TestCase):
             checks=[
                 health.HealthCheck(
                     name="source-file-sizes",
-                    status="fail",
+                    status="warn",
                     summary="2 source files checked; 1 oversized above 10 B.",
                     detail={
                         "files": [{"path": "main_computer/small.py", "bytes": 5}],
@@ -125,7 +207,7 @@ class ProjectHealthCheckTests(unittest.TestCase):
             health.print_text_report(report)
 
         output = stream.getvalue()
-        self.assertIn("[FAIL] source-file-sizes:", output)
+        self.assertIn("[WARN] source-file-sizes:", output)
         self.assertIn("[FAIL] source-tree-pollution:", output)
         self.assertIn("Run again with --verbose", output)
         self.assertNotIn("main_computer/big.py", output)
@@ -141,7 +223,7 @@ class ProjectHealthCheckTests(unittest.TestCase):
             checks=[
                 health.HealthCheck(
                     name="source-file-sizes",
-                    status="fail",
+                    status="warn",
                     summary="2 source files checked; 1 oversized above 10 B.",
                     detail={
                         "files": [{"path": "main_computer/small.py", "bytes": 5}],

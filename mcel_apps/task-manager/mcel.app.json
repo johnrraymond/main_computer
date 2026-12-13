@@ -1,7 +1,7 @@
 {
   "schema": "mcel.application-package.v1",
   "appId": "task-manager",
-  "title": "Semantic Task Manager",
+  "title": "Task Manager",
   "template": {
     "id": "mcel.canonical-application-template",
     "version": "2.0.0"

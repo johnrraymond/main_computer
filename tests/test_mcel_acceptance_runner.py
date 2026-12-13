@@ -715,3 +715,181 @@ def test_progress_does_not_change_real_pytest_timeout(tmp_path, monkeypatch, cap
     assert result["status"] == "execution-error"
     assert result["returnCode"] == 124
     assert result["reason"] == "pytest timed out"
+
+
+@pytest.fixture
+def canonical_refresh_fixture(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from main_computer.mcel_evidence_provenance import build_repository_provenance
+
+    source = tmp_path / 'main_computer' / 'example.py'
+    source.parent.mkdir()
+    source.write_text('value = 1\n', encoding='utf-8')
+    blocks = [FakeBlock('demo.acceptance.one', 'demo', 'specified', {}),
+              FakeBlock('other.acceptance.two', 'other', 'specified', {})]
+    bindings = {b.block_id: replace(binding(b.block_id), app_id=b.app,
+                                    binding_id=b.block_id + '.binding',
+                                    selectors=(f'tests/test_{b.app}.py',)) for b in blocks}
+    calls = []
+    failing = set()
+
+    def execute(*, binding, **kwargs):
+        calls.append(binding.contract_id)
+        status = 'fail' if binding.contract_id in failing else 'pass'
+        timestamp = runner.utc_now_iso()
+        return {'status': status, 'passed': status == 'pass', 'testCount': 1,
+                'stdout': ('1 passed' if status == 'pass' else '1 failed') + ' in 0.01s\n',
+                'summary': {'passed' if status == 'pass' else 'failed': 1},
+                'command': [sys.executable, '-m', 'pytest', *binding.selectors, '-q', '--color=no'],
+                'returnCode': 0 if status == 'pass' else 1,
+                'startedAt': timestamp, 'finishedAt': timestamp, 'durationMs': 10}
+
+    monkeypatch.setattr(runner, 'run_pytest_binding', execute)
+    kwargs = dict(repo=tmp_path, registry=SimpleNamespace(summary=lambda: {}, valid=True, strict_schema_ready=True),
+                  contracts=blocks, bindings=bindings, binding_metadata={'schema': 'fixture'}, selected_apps=set(),
+                  extra_pytest_args=(), timeout_seconds=1)
+    provenance = build_repository_provenance(tmp_path)
+    return kwargs, provenance, calls, failing, source
+
+
+def test_canonical_refresh_reuses_passing_contract_and_reruns_failure(canonical_refresh_fixture):
+    kwargs, provenance, calls, failing, _ = canonical_refresh_fixture
+    failing.add('other.acceptance.two')
+    prior = runner.build_report(**kwargs, refresh_provenance=provenance)
+    assert prior['status'] == 'fail' and prior['summary']['pytestExecutionCount'] == 2
+    assert prior['summary']['reusedContractCount'] == 0
+    failing.clear(); calls.clear()
+    refreshed = runner.build_report(**kwargs, refresh_provenance=provenance, prior_report=prior)
+    assert refreshed['status'] == 'pass'
+    assert calls == ['other.acceptance.two']
+    assert refreshed['summary']['reusedContractCount'] == 1
+    assert refreshed['generatedAt'] == prior['generatedAt']
+    assert refreshed['results'][0] == prior['results'][0]
+    calls.clear()
+    again = runner.build_report(**kwargs, refresh_provenance=provenance, prior_report=refreshed)
+    assert not calls and again['summary']['pytestExecutionCount'] == 0
+    assert again['summary']['reusedContractCount'] == 2
+    assert again['generatedAt'] == prior['generatedAt']
+
+
+@pytest.mark.parametrize('defect', ['source', 'stale', 'partial', 'catalog', 'filtered', 'duplicate', 'skip', 'old_execution'])
+def test_canonical_refresh_never_reuses_invalid_evidence(canonical_refresh_fixture, defect):
+    kwargs, provenance, calls, _, source = canonical_refresh_fixture
+    prior = runner.build_report(**kwargs, refresh_provenance=provenance)
+    record = prior['results'][0]['contracts'][0]
+    all_invalid = defect in {'source', 'stale', 'partial', 'catalog', 'duplicate'}
+    if defect == 'source':
+        source.write_text('value = 2\n', encoding='utf-8')
+        provenance = runner.build_repository_provenance(kwargs['repo'])
+    elif defect == 'stale':
+        prior['generatedAt'] = '2000-01-01T00:00:00Z'
+    elif defect == 'partial':
+        prior['evidenceScope']['canonical'] = False
+    elif defect == 'catalog':
+        prior['bindingCatalog'] = {'schema': 'different'}
+    elif defect == 'duplicate':
+        prior['results'][0]['contracts'].append(dict(record))
+    elif defect == 'filtered':
+        record['command'].insert(-1, '-k=one')
+    elif defect == 'old_execution':
+        record['startedAt'] = '2000-01-01T00:00:00Z'
+    elif defect == 'skip':
+        record['stdout'] = '1 passed, 1 skipped in 0.01s\n'
+        record['summary'] = {'passed': 1, 'skipped': 1}
+    calls.clear()
+    result = runner.build_report(**kwargs, refresh_provenance=provenance, prior_report=prior)
+    assert result['status'] == 'pass'
+    assert calls == (['demo.acceptance.one', 'other.acceptance.two'] if all_invalid else ['demo.acceptance.one'])
+
+
+def test_canonical_refresh_preserves_independent_isolated_results_when_hosted_absent(canonical_refresh_fixture, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    kwargs, provenance, calls, _, _ = canonical_refresh_fixture
+    hosted = FakeBlock('demo.acceptance.hosted', 'demo', 'specified', {})
+    kwargs['contracts'].insert(0, hosted)
+    kwargs['bindings'][hosted.block_id] = replace(binding(hosted.block_id), selectors=(runner.HOSTED_CORE_SELECTOR,))
+    # The hosted receipt path is a mutable input, not a live producer.
+    import tools
+    fake = SimpleNamespace(DEFAULT=Path('runtime/reports/hosted.json'))
+    monkeypatch.setattr(tools, 'mcel_hosted_signal_cutover_acceptance', fake, raising=False)
+    result = runner.build_report(**kwargs, refresh_provenance=provenance)
+    assert calls == ['demo.acceptance.one', 'other.acceptance.two']
+    assert result['status'] == 'fail' and result['evidenceScope']['canonical'] is True
+    row = next(r for r in result['results'][0]['contracts'] if r['contractId'] == hosted.block_id)
+    assert row['status'] == 'prerequisite-unavailable' and row['executed'] is False
+    assert result['results'][1]['status'] == 'pass'
+
+
+def test_canonical_refresh_refuses_source_drift(canonical_refresh_fixture, monkeypatch):
+    kwargs, provenance, _, _, source = canonical_refresh_fixture
+    original = runner.run_pytest_binding
+    def changed(**kw):
+        result = original(**kw)
+        source.write_text('value = 2\n', encoding='utf-8')
+        return result
+    monkeypatch.setattr(runner, 'run_pytest_binding', changed)
+    with pytest.raises(runner.McelAcceptanceSourceChanged, match='SOURCE_CHANGED_DURING_ACCEPTANCE'):
+        runner.build_report(**kwargs, refresh_provenance=provenance)
+
+
+@pytest.mark.parametrize('args', [['--app', 'calculator'], ['--pytest-arg=-k=test'], ['--overwrite-canonical'], ['--list-contracts']])
+def test_refresh_cli_rejects_partial_or_filtered_execution(args):
+    assert runner.main(['--refresh', *args]) == 2
+
+
+@pytest.mark.parametrize('admitted', [True, False])
+def test_hosted_receipt_is_revalidated_and_never_reused(canonical_refresh_fixture, monkeypatch, admitted):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    import tools
+    kwargs, provenance, calls, _, _ = canonical_refresh_fixture
+    hosted = FakeBlock('demo.acceptance.hosted', 'demo', 'specified', {})
+    kwargs['contracts'].insert(0, hosted)
+    kwargs['bindings'][hosted.block_id] = replace(binding(hosted.block_id), selectors=(runner.HOSTED_CORE_SELECTOR,))
+    path = Path('runtime/reports/hosted.json')
+    (kwargs['repo'] / path).parent.mkdir(parents=True)
+    (kwargs['repo'] / path).write_text('{}', encoding='utf-8')
+    validations = []
+    def verify(receipt, repo):
+        validations.append(receipt)
+        if not admitted:
+            raise ValueError('HOSTED_EDITOR_CORE_SOURCE_DRIFT')
+    fake = SimpleNamespace(DEFAULT=path, verify_code_editor_hosted_core_report=verify)
+    monkeypatch.setattr(tools, 'mcel_hosted_signal_cutover_acceptance', fake, raising=False)
+    report = runner.build_report(**kwargs, refresh_provenance=provenance)
+    assert calls == ['demo.acceptance.one', 'other.acceptance.two'] + ([hosted.block_id] if admitted else [])
+    assert report['status'] == ('pass' if admitted else 'fail')
+    calls.clear()
+    second = runner.build_report(**kwargs, refresh_provenance=provenance, prior_report=report)
+    assert calls == ([hosted.block_id] if admitted else [])
+    assert second['summary']['reusedContractCount'] == 2
+    assert validations == [{}, {}]
+
+
+def test_refresh_cli_keeps_prior_report_on_source_drift(canonical_refresh_fixture, monkeypatch):
+    kwargs, _, calls, _, source = canonical_refresh_fixture
+    root = kwargs['repo']
+    blocks, bindings = kwargs['contracts'], kwargs['bindings']
+    monkeypatch.setattr(runner, 'load_requirements_registry', lambda repo: kwargs['registry'])
+    monkeypatch.setattr(runner, 'acceptance_contracts', lambda registry: blocks)
+    monkeypatch.setattr(runner, 'load_bindings', lambda path, repo: (bindings, {}))
+    monkeypatch.setattr(runner, 'load_package_acceptance', lambda repo: ([], {}, {}))
+    args = ['--repo-root', str(root), '--refresh', '--check']
+    assert runner.main(args) == 0
+    path = root / runner.DEFAULT_OUTPUT_DIR / 'mcel-acceptance-report.json'
+    first = json.loads(path.read_text(encoding='utf-8'))
+    assert first['evidenceScope']['canonical'] is True
+    calls.clear()
+    assert runner.main(args) == 0 and not calls
+    before = path.read_bytes()
+    source.write_text('value = 2\n', encoding='utf-8')
+    original = runner.run_pytest_binding
+    def changed(**kw):
+        result = original(**kw)
+        source.write_text('value = 3\n', encoding='utf-8')
+        return result
+    monkeypatch.setattr(runner, 'run_pytest_binding', changed)
+    assert runner.main(args) == 3
+    assert path.read_bytes() == before

@@ -118,24 +118,38 @@ def replay(initial,records):
         state=result['state'];B.validate_state(state)
     return state
 
-def campaign(out,scenario,seed,turns,width,policy,read=None,*,planner=None,scorer=None):
+def campaign(out,scenario,seed,turns,width,policy,read=None,*,planner=None,scorer=None,on_commit=None,on_timing=None,before_action=None):
     # Research hooks share the native campaign and replay loop, not production.
     if planner is None and scorer is None:
         assert policy in POLICIES and ((read is None)==(policy=='math'))
     elif read is not None:
         raise ValueError('EXPERIMENTAL_HOOKS_REQUIRE_SEPARATE_READOUT')
-    out.mkdir(parents=True,exist_ok=False);g=Game();started=time.monotonic();records=[];ticks=[];changes=0;queries=0;held=True;loss_steps=0;spec=spec_for(seed,turns,width)
+    out.mkdir(parents=True,exist_ok=False)
+    clock=time.perf_counter_ns if on_timing is not None else lambda:0
+    origin=clock();g=Game();started=time.monotonic();records=[];ticks=[];changes=0;queries=0;held=True;loss_steps=0
+    def timing(kind,**fields):
+        if on_timing is not None:on_timing(dict(kind=kind,sinceStartNs=clock()-origin,**fields))
     try:
+        spec=spec_for(seed,turns,width)
         s=g.call('start',seed=seed,scenario=scenario);initial=s;caps={p:[n['id'] for n in s['systems'] if n['owner']==p and n['kind']=='capital'] for p in range(3)}
         B.S.write(out/'initial.json',s)
+        timing('initial',elapsedNs=clock()-origin)
         with (out/'records.jsonl').open('w',encoding='utf-8') as f:
-            def record(r):records.append(r);f.write(encoded(r)+'\n');f.flush()
+            observer_actor=0
+            def record(r):
+                records.append(r);f.write(encoded(r)+'\n');f.flush()
+                if on_commit is not None:on_commit(s,r,len(records),observer_actor)
             for t in range(turns):
+                round_start=clock()
                 for actor in [(i+t)%18 for i in range(18)]:
+                    if before_action is not None:before_action(actor,t)
+                    action_start=clock();queries_before=queries;planning_ns=0;scoring_ns=0
                     detail=None
                     if actor//6==0:
+                        observer_actor=actor
                         world=SimpleNamespace(variant='current',state=s,actor=actor,initial_capitals=caps,spec=spec)
                         view,d=(planner or P.infer)(world,None)
+                        planning_ns=clock()-action_start;score_start=clock()
                         keys=view['keys'];scores=list(d['scores']);inc=max(range(len(keys)),key=scores.__getitem__);winner=inc;rows=[]
                         extra=None
                         if scorer is not None:
@@ -157,14 +171,25 @@ def campaign(out,scenario,seed,turns,width,policy,read=None,*,planner=None,score
                         selected=keys[winner];detail={'mathWinner':keys[inc],'mathScores':d['scores'],'eligible':d.get('eligibleFinalists',[0]),'securityEligible':d.get('securityEligible'),'observationHash':d.get('observationHash'),'interrogations':rows}
                         if extra is not None:detail['experimental']=extra
                         if planner is not None:detail['plannerExperiment']=d.get('plannerExperiment')
+                        scoring_ns=clock()-score_start
                     else:
                         view=B.game('current','legal',state=s,actor=actor);keys=view['keys'];selected=opponent(g,s,actor,scenario,t,view['orders']);scores=[float(k==selected) for k in keys]
+                        planning_ns=clock()-action_start
                     assert selected in keys
+                    decision_end=clock()
                     result=B.game('current','apply',state=s,actor=actor,key=selected,keys=keys,scores=scores,stateHash=view['stateHash']);s=result['state'];B.validate_state(s)
                     now=all(s['systems'][i]['owner']==0 for i in caps[0]);held=held and now;loss_steps+=not now
+                    commit_end=clock()
                     record({'kind':'action','actor':actor,'key':selected,'keys':keys,'scores':scores,'receipt':result['receipt'],'capitalHeld':now,'detail':detail})
-                result=B.game('current','tick',state=s);s=result['state'];B.validate_state(s);ticks.append(result['summary']);now=all(s['systems'][i]['owner']==0 for i in caps[0]);held=held and now;loss_steps+=not now;record({'kind':'tick','summary':result['summary'],'capitalHeld':now});print('SC19E',scenario,seed,policy,t+1,ticks[-1]['totals'][0],flush=True)
-        assert replay(initial,records)==s
+                    end=clock()
+                    timing('action',round=t+1,step=len(records),actor=actor,polity=actor//6,key=selected,
+                           policyPath=('subject-planner' if actor//6==0 else 'native-opponent'),
+                           elapsedNs=end-action_start,decisionNs=decision_end-action_start,planningNs=planning_ns,
+                           scoringNs=scoring_ns,commitNs=commit_end-decision_end,recordNs=end-commit_end,modelCalls=queries-queries_before)
+                tick_start=clock()
+                result=B.game('current','tick',state=s);s=result['state'];B.validate_state(s);ticks.append(result['summary']);now=all(s['systems'][i]['owner']==0 for i in caps[0]);held=held and now;loss_steps+=not now;record({'kind':'tick','summary':result['summary'],'capitalHeld':now});timing('tick',round=t+1,step=len(records),elapsedNs=clock()-tick_start);timing('round',round=t+1,elapsedNs=clock()-round_start);print('SC19E',scenario,seed,policy,t+1,ticks[-1]['totals'][0],flush=True)
+        replay_start=clock();assert replay(initial,records)==s
+        timing('replay',elapsedNs=clock()-replay_start,transitions=len(records))
         report={'status':'COMPLETE','scenario':scenario,'seed':seed,'turns':turns,'width':width,'policy':policy,'continuousCapital':held,'capitalLossCheckpoints':loss_steps,'modelCalls':queries,'overrides':changes,'replayTransitions':len(records),'ticks':ticks,'final':ticks[-1]['totals'][0],'worldMetrics':ticks[-1]['metrics'],'finalRivals':ticks[-1]['totals'][1:],'finalState':s,'wallSeconds':time.monotonic()-started}
         B.S.write(out/'report.json',report);return report
     finally:g.close()

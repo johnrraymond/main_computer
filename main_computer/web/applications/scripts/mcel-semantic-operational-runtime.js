@@ -4639,7 +4639,8 @@
       return eligible.length===1?eligible[0]:null;
     }
     function installMonitorRefresh(){
-      if(!selectedMonitorIntent())return;
+      const taskFreshness=ir.application.appId==="task-manager"&&typeof port.taskFreshnessText==="function";
+      if(!selectedMonitorIntent()&&!taskFreshness)return;
       const controls=elt("div",{"data-mcel-auto-refresh":"","role":"group","aria-label":"Automatic monitoring refresh"});
       const button=elt("button",{type:"button","data-mcel-refresh-toggle":"","aria-pressed":"true"},"Pause automatic refresh");
       const status=elt("span",{"role":"status","data-mcel-refresh-status":""},"Refresh every 5 seconds when visible");
@@ -4649,13 +4650,21 @@
         button.textContent=refreshEnabled?"Pause automatic refresh":"Resume automatic refresh";
         status.textContent=refreshEnabled?"Refresh every 5 seconds when visible":"Automatic refresh paused";
       }));
+      const age=taskFreshness?elt("span",{"data-mcel-task-freshness":""},"Snapshot: awaiting observation"):null;
+      const showAge=()=>{
+        if(!age)return;
+        const intent=selectedMonitorIntent();
+        age.textContent=intent?port.taskFreshnessText(intent.id):"";
+      };
       controls.append(button,status);
+      if(age)controls.append(age);
       // Automatic monitoring is a navigation-side capability, not a new
       // full-width header that consumes workspace height.
       const rail=expert && root.querySelector('[data-mcel-zone="navigator"]');
       if(rail)rail.append(controls);
       else root.prepend(controls);
       const pollMonitor=async()=>{
+        if(!disposed)showAge();
         if(disposed||!refreshEnabled||refreshBusy||document.visibilityState==="hidden")return;
         const intent=selectedMonitorIntent();if(!intent)return;
         refreshBusy=true;
@@ -4677,7 +4686,7 @@
           shadowDOMSource('monitor-settlement-status',()=>{
             status.textContent="Last refresh: "+result.disposition;
           },pollRevision);
-        }finally{refreshBusy=false;}
+        }finally{refreshBusy=false;if(!disposed)showAge();}
       };
       refreshTimer=global.setInterval?.(pollMonitor,taskRefreshPeriodMs);
       // An authored monitoring view should show its initial snapshot

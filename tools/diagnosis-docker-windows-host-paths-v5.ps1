@@ -7,7 +7,7 @@
 # python -c with quoted Python source.
 #
 # Run from the repository root:
-#   powershell -ExecutionPolicy Bypass -File .\diagnosis-docker-windows-host-paths-v5.ps1
+#   powershell -ExecutionPolicy Bypass -File .\tools\diagnosis-docker-windows-host-paths-v5.ps1
 
 param(
     [string]$RepoRoot = (Get-Location).Path,

@@ -7,61 +7,69 @@ from types import SimpleNamespace
 
 import pytest
 from tools.native_managed import run, guest
+from main_computer.revision_service.binaries import raw_manifest
+from main_computer.revision_service import official_binaries as o
 
 
 def fixture_pair(tmp_path, monkeypatch):
     folder=tmp_path/'release';folder.mkdir()
     h=bytearray(20);h[:6]=b'\x7fELF\x02\x01';h[16:18]=(2).to_bytes(2,'little');h[18:20]=(62).to_bytes(2,'little')
     assets={}; artifacts={}
-    for service in ('seh','slh'):
+    for service in ('seh','stable-hub'):
         binary=folder/(service+'-linux-x86_64');binary.write_bytes(h+service.encode())
         evidence=folder/(service+'-verification.json');evidence.write_bytes(b'{}')
         assets[binary.name]=run.fingerprint(binary);assets[evidence.name]=run.fingerprint(evidence)
         size,sha=assets[binary.name];evsize,evsha=assets[evidence.name]
-        artifacts[service]={'source_revision':run.SOURCE,'blob_sha256':sha,'size':size,'platform':'linux-x86_64','evidence_sha256':evsha,'evidence_size':evsize,'admission':'scoped-native-testing-only'}
-    m=folder/'manifest.json';m.write_text(json.dumps({'schema':'mc.revision.official-binaries.v2','repository':run.REPOSITORY,'channel':'safe-mode','tag':run.TAG,'sequence':1,'artifacts':artifacts}))
-    assets[m.name]=run.fingerprint(m);monkeypatch.setattr(run,'ASSETS',assets)
-    monkeypatch.setattr(run,'DIGEST',assets[m.name][1]);return folder,assets
+        artifacts[service]={'entry':o.SERVICE_ENTRIES[service],'source_revision':('a' if service=='seh' else 'b')*40,'blob_sha256':sha,'size':size,'platform':'linux-x86_64','evidence_sha256':evsha,'evidence_size':evsize,'admission':'scoped-native-testing-only'}
+    m=folder/'manifest.json';m.write_bytes(raw_manifest({'schema':'mc.revision.official-binaries.v3','repository':run.REPOSITORY,'channel':'safe-mode','tag':'safe-27','sequence':27,'artifacts':artifacts}))
+    assets[m.name]=run.fingerprint(m)
+    return folder,run.selection_from_manifest(m.read_bytes(),assets[m.name][1])
 
 
 def test_pair_pins_every_asset_and_elf(tmp_path,monkeypatch):
-    folder,assets=fixture_pair(tmp_path,monkeypatch)
-    assert set(run.verify_pair(folder))==set(assets)
-    (folder/'slh-linux-x86_64').write_bytes(b'not an ELF')
-    with pytest.raises(RuntimeError,match='asset mismatch'):run.verify_pair(folder)
+    folder,selection=fixture_pair(tmp_path,monkeypatch);assets=selection.assets
+    assert set(run.verify_pair(folder,selection))==set(assets)
+    (folder/'stable-hub-linux-x86_64').write_bytes(b'not an ELF')
+    with pytest.raises(RuntimeError,match='asset mismatch'):run.verify_pair(folder,selection)
 
 
 def test_wrong_arch_refused_even_when_hash_matches(tmp_path,monkeypatch):
-    folder,assets=fixture_pair(tmp_path,monkeypatch)
-    p=folder/'seh-linux-x86_64';data=bytearray(p.read_bytes());data[18:20]=(183).to_bytes(2,'little');p.write_bytes(data);assets[p.name]=run.fingerprint(p)
-    with pytest.raises(RuntimeError,match='Linux x86-64'):run.verify_pair(folder)
+    folder,selection=fixture_pair(tmp_path,monkeypatch);assets=selection.assets
+    p=folder/'seh-linux-x86_64';data=bytearray(p.read_bytes());data[18:20]=(183).to_bytes(2,'little');p.write_bytes(data)
+    m=json.loads((folder/'manifest.json').read_bytes());size,digest=run.fingerprint(p)
+    m['artifacts']['seh'].update(size=size,blob_sha256=digest)
+    raw=raw_manifest(m);(folder/'manifest.json').write_bytes(raw)
+    selection=run.selection_from_manifest(raw,run.fingerprint(folder/'manifest.json')[1])
+    with pytest.raises(RuntimeError,match='Linux x86-64'):run.verify_pair(folder,selection)
 
 
-def test_remote_latest_pin_before_fetch():
+def test_remote_latest_pin_before_fetch(tmp_path,monkeypatch):
+    _,selection=fixture_pair(tmp_path,monkeypatch)
     class Remote:
         def latest(self):return 'safe-2'
         def get(self,*args):pytest.fail('unreviewed release fetched')
-    r=run.PinnedRemote(Remote())
-    with pytest.raises(RuntimeError,match='expected pinned'):r.latest()
+    r=run.PinnedRemote(Remote(),selection)
+    assert r.latest()==selection.tag
+    with pytest.raises(RuntimeError,match='Unexpected'):r.get('safe-2','manifest.json',tmp_path/'x',65536)
     assert not r.fetches
 
 
 def test_receiver_remote_rejects_unknown_or_corrupt(tmp_path,monkeypatch):
-    folder,assets=fixture_pair(tmp_path,monkeypatch)
+    folder,selection=fixture_pair(tmp_path,monkeypatch);assets=selection.assets
     class Remote:
         def get(self,tag,name,path,maxsize):Path(path).write_bytes(b'corrupt')
-    remote=run.PinnedRemote(Remote())
-    with pytest.raises(RuntimeError,match='Unexpected'):remote.get(run.TAG,'manifest.sig',tmp_path/'x',64)
-    with pytest.raises(RuntimeError,match='Pinned download mismatch'):remote.get(run.TAG,'manifest.json',tmp_path/'x',65536)
+    remote=run.PinnedRemote(Remote(),selection)
+    with pytest.raises(RuntimeError,match='Unexpected'):remote.get(selection.tag,'manifest.sig',tmp_path/'x',64)
+    with pytest.raises(RuntimeError,match='Pinned download mismatch'):remote.get(selection.tag,'manifest.json',tmp_path/'x',65536)
     assert remote.fetches==['manifest.json']
 
 
 def test_receiver_uses_incumbent_v2_in_disposable_state(tmp_path,monkeypatch):
     from main_computer.revision_service import official_binaries as o
     from main_computer.revision_service.service import RevisionError
-    folder,assets=fixture_pair(tmp_path,monkeypatch);calls=[];active={}
+    folder,selection=fixture_pair(tmp_path,monkeypatch);assets=selection.assets;calls=[];active={}
     class Remote:
-        def latest(self):return run.TAG
+        def latest(self):return selection.tag
         def get(self,tag,name,path,maximum):Path(path).write_bytes((folder/name).read_bytes())
     class Service:
         def __init__(self,root,remote):self.root=root;self.remote=remote;root.mkdir(parents=True,exist_ok=True);calls.append(root)
@@ -70,16 +78,16 @@ def test_receiver_uses_incumbent_v2_in_disposable_state(tmp_path,monkeypatch):
         def pull_latest(self,automatic):
             assert automatic is True;self.remote.latest()
             for name in (['manifest.json'] if active.get(self.root) else assets):
-                self.remote.get(run.TAG,name,self.root/'temporary',assets[name][0])
-            active[self.root]=run.DIGEST;return self.status()
+                self.remote.get(selection.tag,name,self.root/'temporary',assets[name][0])
+            active[self.root]=selection.digest;return self.status()
         def safe_mode(self):
             try:self.remote.latest()
             except RevisionError as exc:
                 assert exc.code=='OFFICIAL_REMOTE_UNAVAILABLE';return {**self.status(),'offline':True}
             pytest.fail('Expected outage')
-    monkeypatch.setattr(o,'SCHEMA','mc.revision.official-binaries.v2');monkeypatch.setattr(o,'FILES',tuple(assets));monkeypatch.setattr(o,'GitHubReleases',Remote);monkeypatch.setattr(o,'OfficialBinaries',Service)
+    monkeypatch.setattr(o,'SCHEMA','mc.revision.official-binaries.v3');monkeypatch.setattr(o,'FILES',tuple(assets));monkeypatch.setattr(o,'GitHubReleases',Remote);monkeypatch.setattr(o,'OfficialBinaries',Service)
     report={};cache=tmp_path/'lab'/'receiver-state'
-    assert run.receive(cache,report)==folder
+    assert run.receive(cache,report,selection)==folder
     assert report['status']=='PASS' and report['fresh_cache'] and report['offline_cache_reuse'] and report['interrupted_first_install_refused']
     assert set(report['first_downloads'])==set(assets) and report['repeat_downloads']==['manifest.json']
     assert all(p.is_relative_to(tmp_path/'lab') for p in calls) and len(set(calls))==2
@@ -88,8 +96,9 @@ def test_receiver_uses_incumbent_v2_in_disposable_state(tmp_path,monkeypatch):
 
 def test_signed_v1_refused_before_receiver_access(tmp_path,monkeypatch):
     from main_computer.revision_service import official_binaries as o
+    _,selection=fixture_pair(tmp_path,monkeypatch)
     monkeypatch.setattr(o,'SCHEMA','mc.revision.official-binaries.v1')
-    with pytest.raises(RuntimeError,match='not BIN03B3-compatible'):run.receive(tmp_path,{})
+    with pytest.raises(RuntimeError,match='not BIN03B3-compatible'):run.receive(tmp_path,{},selection)
 
 
 def test_stage_only_approved_git_revision_and_peer_text(tmp_path,monkeypatch):
@@ -232,7 +241,7 @@ def test_native_slh_failure_trace_scoped_and_reported(tmp_path,monkeypatch,capsy
     monkeypatch.setattr(guest,'WORK',tmp_path)
     monkeypatch.setattr(guest,'REPORT',{'processes':[],'gates':{}})
     monkeypatch.setenv('UNRELATED_HOST_SECRET','never-forward')
-    env=guest.native_slh_env()
+    env=guest.native_stable_hub_env()
     assert env==dict(guest.clean_env(),PY3_SERVICE_FAILURE_TRACE='1',PY3_SERVICE_EXCEPTION_TRACE='1')
     assert 'PY3_SERVICE_FAILURE_TRACE' not in guest.clean_env()
     assert 'UNRELATED_HOST_SECRET' not in env
@@ -260,7 +269,7 @@ def test_native_slh_launch_argv_matches_python_service_contract():
     parser=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='_build_parser')
     namespace={'argparse':argparse}
     exec(compile(ast.Module(body=[parser],type_ignores=[]),'<stable-hub-parser>','exec'),namespace)
-    argv=guest.native_slh_argv('/work/slh-linux-x86_64','/work/topology.json','smoke-hub1',8870)
-    assert argv==['/work/slh-linux-x86_64','--topology','/work/topology.json','--hub-id','smoke-hub1','--bind-host','127.0.0.1','--bind-port','8870']
+    argv=guest.native_stable_hub_argv('/work/stable-hub-linux-x86_64','/work/topology.json','smoke-hub1',8870)
+    assert argv==['/work/stable-hub-linux-x86_64','--topology','/work/topology.json','--hub-id','smoke-hub1','--bind-host','127.0.0.1','--bind-port','8870']
     args=namespace['_build_parser']().parse_args(argv[1:])
     assert vars(args)=={'topology':'/work/topology.json','hub_id':'smoke-hub1','bind_host':'127.0.0.1','bind_port':8870,'print_identity':False}

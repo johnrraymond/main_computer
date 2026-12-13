@@ -68,7 +68,7 @@ def inputs(lane):
         require(fingerprint(p)[1]==digest,'Source or peer input mismatch '+rel)
     for name,expected in data['release_assets'].items():
         require(fingerprint(RELEASE/name)==expected,'Published asset mismatch '+name)
-    names=['seh','slh'] if lane=='combined' else [lane]
+    names=['seh','stable-hub'] if lane=='combined' else [lane]
     targets={}
     for service in names:
         name=service+'-linux-x86_64';target=WORK/name
@@ -86,14 +86,14 @@ def clean_env():
             'LD_LIBRARY_PATH':'/usr/lib','FDB_API_VERSION':'740'}
 
 
-def native_slh_argv(binary, topology, hub_id, port):
+def native_stable_hub_argv(binary, topology, hub_id, port):
     # The native argparse primitive reads /proc/self/cmdline, not Bend's
     # filtered argv. Runtime switches are not Stable Hub application flags.
     return [str(binary),'--topology',str(topology),'--hub-id',hub_id,
             '--bind-host','127.0.0.1','--bind-port',str(port)]
 
 
-def native_slh_env():
+def native_stable_hub_env():
     env=clean_env()
     # Existing compiler runtime diagnostics; no changes to the ELF, limits,
     # or collector policy. Do not enable for peers or other services.
@@ -268,7 +268,7 @@ class Owned:
     def start(self):
         log('START',self.name);seq=len(REPORT['processes']);name=f'{self.name}-{seq}'
         self.files=[(OUT/(name+'.stdout.log')).open('wb'),(OUT/(name+'.stderr.log')).open('wb')]
-        if self.expected is not None and self.expected.name=='slh-linux-x86_64' and REPORT.get('diagnostic_profile')==MSK_DIAGNOSTIC:
+        if self.expected is not None and self.expected.name=='stable-hub-linux-x86_64' and REPORT.get('diagnostic_profile')==MSK_DIAGNOSTIC:
             self.cwd=WORK/'native-traces'/name;self.cwd.mkdir(parents=True,exist_ok=False)
         try:self.p=subprocess.Popen(self.args,cwd=self.cwd,env=self.env,stdout=self.files[0],stderr=self.files[1])
         except BaseException:
@@ -401,12 +401,12 @@ def combined_transport(seh_binary, stable_proc, stable_port, stable_id):
             require(conn.recv(timeout=8)==response,'Native SEH response bytes differ')
             relay.attest();stable_proc.attest()
         oracle.eventually(port,False,relay.p)
-        return {'request_bytes':len(request),'response_bytes':len(response),'opaque_roundtrip':True,'stable_hub_id':stable_id,'seh_sha256':relay.row['native_executable_sha256'],'slh_sha256':stable_proc.row['native_executable_sha256'],'scope':'NATIVE_PAIR_OPAQUE_HTTP_WITH_INDEPENDENT_AUTHENTICATED_PEER_NOT_ORG_TLS'}
+        return {'request_bytes':len(request),'response_bytes':len(response),'opaque_roundtrip':True,'stable_hub_id':stable_id,'seh_sha256':relay.row['native_executable_sha256'],'stable_hub_sha256':stable_proc.row['native_executable_sha256'],'scope':'NATIVE_PAIR_OPAQUE_HTTP_WITH_INDEPENDENT_AUTHENTICATED_PEER_NOT_ORG_TLS'}
     finally:relay.stop()
 
 
-def slh(binary, seh_binary=None):
-    # The published SLH entry is stable_hub.py, not the organization TLS server.
+def stable_hub(binary, seh_binary=None):
+    # This lane is the remote Stable Hub entry, not the local SLH.
     # Source peer clients are taken from the exact approved revision.
     sys.path.insert(0,str(INPUT/'source'))
     from tools.stable_hub_lab import run_lab as oracle
@@ -422,7 +422,7 @@ def slh(binary, seh_binary=None):
     require(len(ids)==3 and raw['entry_urls']==[f'http://127.0.0.1:{p}' for p in ports] and all(h['hub_url']==h['public_url']==f'http://127.0.0.1:{p}' for h,p in zip(raw['hubs'],ports)),'Unexpected nonloopback or changed hub layout')
     topology.write_text(json.dumps(raw,indent=2)+'\n',encoding='utf8');shutil.copyfile(topology,OUT/'topology.json')
     fdb=None;hubs=[];msk={}
-    gates=['SLH_REAL_FDB','SLH_NATIVE_START','SLH_CROSS_HUB_MSK','SLH_CONCURRENT_HTTP','SLH_WORKER_SESSION','SLH_HUB_RESTART_PERSISTENCE','SLH_FDB_RESTART_PERSISTENCE']
+    gates=['STABLE_HUB_REAL_FDB','STABLE_HUB_NATIVE_START','STABLE_HUB_CROSS_HUB_MSK','STABLE_HUB_CONCURRENT_HTTP','STABLE_HUB_WORKER_SESSION','STABLE_HUB_HUB_RESTART_PERSISTENCE','STABLE_HUB_FDB_RESTART_PERSISTENCE']
     def init_db():
         nonlocal fdb
         fdb=fdb_start(cluster,True)
@@ -431,7 +431,7 @@ def slh(binary, seh_binary=None):
         client.api_version(740);db=client.open(str(cluster));db[b'bin05-isolated-witness']=b'foundationdb-real';require(db[b'bin05-isolated-witness']==b'foundationdb-real','FDB read/write witness failed')
         return {'api_version':740,'real_transaction':True,'storage':'single ssd'}
     def start_one(i):
-        proc=Owned(ids[i],native_slh_argv(binary,topology,ids[i],ports[i]),env=native_slh_env(),expected=binary).start()
+        proc=Owned(ids[i],native_stable_hub_argv(binary,topology,ids[i],ports[i]),env=native_stable_hub_env(),expected=binary).start()
         hubs.append(proc);return wait_hub(proc,ports[i],ids[i],raw['cluster_id'])
     def start_all():return [start_one(i) for i in range(3)]
     def timed_peer(fn):
@@ -503,11 +503,11 @@ def slh(binary, seh_binary=None):
 
 
 def main():
-    lane=sys.argv[1];require(lane in ('seh','slh','combined'),'Unknown lane');REPORT['lane']=lane;save()
+    lane=sys.argv[1];require(lane in ('seh','stable-hub','combined'),'Unknown lane');REPORT['lane']=lane;save()
     try:
         targets=inputs(lane);REPORT['executable_sha256']={name:fingerprint(p)[1] for name,p in targets.items()};save()
         if lane=='seh':seh(targets['seh'])
-        else:slh(targets['slh'],targets.get('seh'))
+        else:stable_hub(targets['stable-hub'],targets.get('seh'))
         REPORT['status']='PASS' if REPORT['gates'] and all(x['status']=='PASS' for x in REPORT['gates'].values()) else 'FAIL'
     except BaseException as exc:
         REPORT['status']='FAIL';REPORT['diagnostic']=f'{type(exc).__name__}: {exc}';REPORT['traceback']=traceback.format_exc()[-12000:];log(REPORT['diagnostic'])

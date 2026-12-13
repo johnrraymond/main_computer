@@ -71,9 +71,19 @@ Keep these claims separate:
 
 Passing an earlier layer does not prove a later one.
 
+## Read-only institutional agent — LRA02D–J
+
+The first Bastion interface deliberately has no shell, generated editor, repository mutation, candidate import or deployment operation. It parses approved source with `ast.parse` but does not execute it. Its only persistent outputs are quarantined responses and host-derived typed source facts. Source or document references must not become executable instructions. Neither a consensus result nor passing source-fact verification grants artifact promotion authority.
+
+The historical generated-editor and code-import verification paths remain out of scope for this service. Future executable candidate support requires a separately qualified capability-restricted environment; static AST screening or a temporary worktree alone is insufficient. This patch does not qualify a sandbox or alter those experimental execution paths.
+
 ## Provenance
 
 - Source snapshot: `main_computer_test-20260730-145547.zip`
 - Evidence status: source-inspected documentation.
 - Model-backed verification: not run for documentation generation.
 - Authority rule: mounted implementation and focused tests override this guide when they disagree.
+
+## Hostile candidate execution — institutional-agent release restriction
+
+Static AST checks, restricted Python built-ins, `exec`, a subprocess, and a temporary worktree are not independently hardened isolation boundaries. The reference generated-editor and verification harnesses are not authorized execution environments for arbitrary hostile Worker code. The first institutional Engineering Agent is restricted to read-only, nonexecutable findings; do not route external candidate code into the host interpreter or verification subprocess. Before expanding that scope, qualify a separate capability-restricted execution environment and its actual invocation boundary. This restriction is a release design requirement, not evidence that the production agent or isolation is already implemented.

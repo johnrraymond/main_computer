@@ -154,3 +154,29 @@ def test_partial_preflight_not_certification(tmp_path,monkeypatch,health,tests):
     put(tmp_path,'release_reports/partial.json',row)
     found,_=r.historical(tmp_path)
     assert 'source-preflight' not in found
+
+
+def test_preflight_discovery_distinguishes_historical_and_current_source(tmp_path, monkeypatch):
+    from tools.release_proof_provenance import needs_refresh
+    source(tmp_path)
+    monkeypatch.setattr(d, 'run_step', lambda step, **kw: d.StepResult(step.name, step.command, 0, '', '', 0.01))
+    old = d.build_release_evidence(tmp_path, d.run_preflight(tmp_path, bind_source=True))
+    old_ref = put(tmp_path, 'release_reports/old.json', old)
+    found, _ = r.historical(tmp_path)
+    assert found['source-preflight']['matches_current_source'] is True
+    assert not needs_refresh(found['source-preflight'])
+    (tmp_path/'pyproject.toml').write_text('[project]\nversion="0.1.0"\n# changed\n')
+    found, _ = r.historical(tmp_path)
+    assert found['source-preflight']['sha256'] == old_ref['sha256']
+    assert needs_refresh(found['source-preflight'])
+    current = d.build_release_evidence(tmp_path, d.run_preflight(tmp_path, bind_source=True))
+    new_ref = put(tmp_path, 'release_reports/current.json', current)
+    # Even a more recently copied historical report must not shadow exact proof.
+    import os
+    new_path = tmp_path/'release_reports/current.json'
+    old_path = tmp_path/'release_reports/old.json'
+    latest = new_path.stat().st_mtime + 10
+    os.utime(old_path, (latest, latest))
+    found, _ = r.historical(tmp_path)
+    assert found['source-preflight']['sha256'] == new_ref['sha256']
+    assert found['source-preflight']['matches_current_source'] is True

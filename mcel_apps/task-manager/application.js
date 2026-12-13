@@ -1,6 +1,6 @@
 "use strict";
 const mcel=require("@mcel/app");
-module.exports=mcel.defineApp({id:"task-manager",title:"Semantic Task Manager"},dsl=>{
+module.exports=mcel.defineApp({id:"task-manager",title:"Task Manager"},dsl=>{
   const text=dsl.field.text(),num=dsl.field.integer();
   const rows=dsl.field.list(dsl.field.record({processKey:text,pid:num,name:text,status:text,memory:text,
     createdAt:text,commandPreview:text,commandLine:text,memoryRss:num,memoryAvailable:dsl.field.boolean(),

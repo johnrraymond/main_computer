@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -328,29 +329,46 @@ class ExportMainComputerTestTests(unittest.TestCase):
         self.assertTrue((webgl_root / "assets").exists())
         self.assertTrue((webgl_root / "scripts").exists())
         self.assertTrue((webgl_root / "data").exists())
-        webgl_project = (webgl_root / "project.json").read_text(encoding="utf-8")
-        self.assertIn("WebGL Demo", webgl_project)
-        self.assertIn("hero-sprite", webgl_project)
-        self.assertIn("sprite-actor", webgl_project)
-        self.assertIn("particle-emitter", webgl_project)
-        self.assertIn('"particleCount": 97', webgl_project)
-        self.assertIn('"particleMultiplier": 2', webgl_project)
-        self.assertIn('"effectMultiplier": 2', webgl_project)
-        self.assertIn('"moveSpeed": 3.15', webgl_project)
-        self.assertIn("left-click", webgl_project)
-        self.assertIn("movementBounds", webgl_project)
-        self.assertIn("spriteRig", webgl_project)
-        self.assertIn("parentId", webgl_project)
-        self.assertIn("spell-swirl", webgl_project)
-        self.assertIn("spell-bolt", webgl_project)
-        self.assertIn("impact-burst", webgl_project)
-        self.assertIn("nova-ring", webgl_project)
-        self.assertIn("starfall", webgl_project)
-        self.assertIn("Arcstorm Finale", webgl_project)
-        self.assertIn("phase-4-finale-showcase", webgl_project)
-        self.assertNotIn("mesh-actor", webgl_project)
-        self.assertNotIn("player-capsule", webgl_project)
-        self.assertNotIn("hero-mesh", webgl_project)
+        project = json.loads((webgl_root / "project.json").read_text(encoding="utf-8"))
+        self.assertEqual(project["id"], "webgl-demo")
+        self.assertEqual(project["name"], "WebGL Demo")
+        scene = next(scene for scene in project["scenes"] if scene["id"] == project["activeSceneId"])
+        objects = {obj["id"]: obj for obj in scene["objects"]}
+        self.assertEqual(len(objects), len(scene["objects"]))
+        self.assertEqual(scene["metadata"]["projection"], "shuttle-3d")
+        self.assertEqual(scene["metadata"]["controls"]["mode"], "first-person")
+        player = objects["hero-sprite"]
+        self.assertEqual(player["type"], "sprite-actor")
+        self.assertTrue(player["props"]["spawn"])
+        self.assertTrue(player["props"]["firstPerson"])
+        self.assertTrue(player["props"]["spriteRig"]["layers"])
+        for object_id, kind in {
+            "forward-viewer": "shuttle-window",
+            "lookaround-camera": "shuttle3d-camera",
+            "viewport-starfield": "shuttle3d-starfield",
+            "mother-ship": "shuttle3d-mother-ship",
+            "alien-raider": "shuttle3d-alien-ship",
+            "player-phaser": "shuttle3d-phaser",
+            "boarding-transporter": "shuttle3d-transporter",
+            "player-health-hud": "shuttle3d-health-hud",
+        }.items():
+            self.assertEqual(objects[object_id]["type"], kind)
+        stars = objects["viewport-starfield"]["props"]
+        self.assertEqual(stars["distribution"], "camera-centered-sphere")
+        self.assertTrue(stars["fixedDistanceFromCamera"])
+        self.assertGreater(stars["placeholderCount"], 0)
+        self.assertGreater(objects["player-phaser"]["props"]["damage"], 0)
+        self.assertIn("pointer-click", objects["player-phaser"]["props"]["fireControls"])
+        self.assertGreater(objects["boarding-transporter"]["props"]["maxAlive"], 0)
+        particles = [obj for obj in objects.values() if obj["type"] == "particle-emitter"]
+        self.assertTrue(particles)
+        self.assertTrue(any(obj.get("parentId") for obj in particles))
+        for particle in particles:
+            self.assertGreater(particle["props"]["particleCount"], 0)
+            if particle.get("parentId"):
+                self.assertIn(particle["parentId"], objects)
+        self.assertFalse(any(obj["type"] == "mesh-actor" for obj in objects.values()))
+        self.assertFalse({"player-capsule", "hero-mesh"} & objects.keys())
 
 
 if __name__ == "__main__":

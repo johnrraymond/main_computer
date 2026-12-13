@@ -72,6 +72,11 @@ class RouterTests(unittest.TestCase):
 
         self.assertEqual(config.model, "gemma4:26b")
 
+    def test_config_default_ollama_timeout(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(MainComputerConfig.from_env().ollama_timeout_s, 1800.0)
+        self.assertEqual(MainComputerConfig(workspace=Path.cwd()).ollama_timeout_s, 1800.0)
+
     def test_config_reads_ollama_timeout_from_env(self) -> None:
         with patch.dict("os.environ", {"MAIN_COMPUTER_OLLAMA_TIMEOUT_S": "600"}, clear=True):
             config = MainComputerConfig.from_env()

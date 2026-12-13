@@ -1,0 +1,22 @@
+# NJHE08A1 — actual game smoke private-ingress pilot
+
+Scope: prior passed NJHE08A wire report, its exact SC26A combined decision receipts and canonical packed token18 payload (token count, arm mask, label token IDs, all packed IDs). Select the smallest complete recorded input by original UTF-8 bytes, tie by pair/input identity. All three candidates receive that identical full input. This is a bounded liveness screen (one of the 1,590 inputs in the observed report), not a campaign-wide performance claim. No synthetic cryptographic benchmark, native inference, new game, production modification, or independent head fixture.
+
+Run from nanojev:
+
+```powershell
+docker\njhe08a1\run.ps1 -Python $py
+```
+
+`-Technique aes|hera|rubato` runs only one candidate. `-PlanOnly` validates the retained actual fixture and writes its identity without running Docker. `-WireReport` selects an explicit passed NJHE08A receipt. `-Timeout` sets per-candidate total wall-clock cap (default 1800 seconds; includes image download and build). `-AesRevision` and `-RtfRevision` optionally fix upstream to full git commit hashes. Default discovery clones upstream HEAD and records its exact revision and dependency-lock hash; no source substitution. Requires Docker Desktop Linux containers, network access for upstream and dependencies, and 12 GiB host free-space guard. Each container has a 12 GiB RAM / four CPU cap, no GPU. Unique containers are removed on timeout; no prune, host modifications or deletion of prior reports. The temporary staging area contains only generated pilot data and keys and is cleaned after each candidate. Logs, source bindings and timing receipts remain under `runtime/reports/nanojev-he/NJHE08A1`.
+
+## Candidate boundaries
+
+- AES: `https://github.com/fhe-benchmarking/transciphering` submission binaries, AES-128 CTR, one full block-padded token payload. Client generates secret/evaluation/encrypted symmetric-key material; worker cwd gets the public/evaluation keys, encrypted key, IV and encrypted payload only. Actual AES homomorphic conversion produces TFHE LWE bits. The client verifier decrypts and decodes all bytes including padding. No upstream miniworkload. Setup serialized bytes measured. Worker time includes loading evaluation keys and conversion, not a warmed persistent service.
+- HERA128f and Rubato128S: `https://github.com/KAIST-CryptLab/RtF-Transciphering`, actual upstream FV keystream evaluation and half-bootstrap to CKKS. One real slot per canonical payload byte, centered byte/256 encoding, active residues with one repeated public-zero padding nonce/residue and seed; one full actual payload, never a truncated sample. Requester produces binary frame; evaluator reconstructs only masked residues and computes encrypted keystream; final requester verifier demands every byte be exact and maximum absolute error < 1/512. All evaluation including keystream generation is charged to worker time. Repeated public-zero padding, nonce construction, and use of upstream approximate schemes are experimental adapter choices and require cryptographic review. Setup byte count may remain unavailable or an estimate if upstream does not expose serialization length.
+
+## Gates
+
+`PASS_PAYLOAD_RECOVERY_ONLY` means the actual compact request passed the ingress-only 10x check and all recovered bytes matched. `REJECT_INGRESS_SIZE` is a bandwidth rejection; `FAIL_BYTE_RECOVERY` is a numerical failure; `BLOCKED_*` means unavailable execution (not evidence the technique is mathematically inferior). Container peak RAM includes build and setup where obtainable. Output ciphertext size is internal, not the game response. No candidate is admitted as complete private ingress. The report intentionally leaves actual response bytes, full recurring traffic, encrypted token-to-embedding lookup, Cerium conversion, authenticated protocol, key reuse and security audit unresolved. Both adapters use same-container lab verification; this is not a proven requester/worker trust boundary. Do not use real confidential inputs or make production claims. The comparison cannot declare a winner for full game inference until those gates pass. No expansion to 1,590 requests until a complete private conversion path is justified.
+
+Local checks: Python harness tests with mocked execution only, shell syntax checks and Go formatting. Upstream sources were not available to build in the authoring environment; live upstream build and cryptographic execution remain unverified.

@@ -5,13 +5,18 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import statistics
+import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from tools import nanojev_sc25b_temporal_smoke as S
+from tools import nanojev_sc25_precheck_cache as PC
 
 A, G, X, H, Q = S.A, S.G, S.X, S.H, S.Q
 ROOT = S.ROOT.parent / 'SC25-game-smoke'
+PRECHECK_CACHE = S.ROOT.parent / 'SC25-precheck-cache'
 
 
 def phase_at(turn, turns):
@@ -29,19 +34,22 @@ def supported_cases(view, detail, observation, limit):
     return (supported[:limit] if limit else supported), len(cases)-len(supported), len(supported)
 
 
-def run_arm(reader, root, initial, seed, scenario, turns, row, arm, pair_limit, *, decision_policy=None):
+def run_arm(reader, root, initial, seed, scenario, turns, row, arm, pair_limit, *, decision_policy=None, observe=None, math_only=False, on_commit=None, on_timing=None, sampler_factory=None, before_action=None, phase_route=None):
     A.need(decision_policy is not None or arm in ('plus','minus','neutral'), 'INVALID_ARM')
-    root.mkdir(); sampler=S.Sampler(reader,root); start=reader.calls
+    A.need(not math_only or decision_policy is not None,'MATH_ONLY_POLICY_REQUIRED')
+    A.need(phase_route is None or (len(phase_route)==turns and all(p in S.PHASES for p in phase_route)), 'INVALID_EXPLICIT_PHASE_ROUTE')
+    root.mkdir(); sampler=None if math_only else (sampler_factory or S.Sampler)(reader,root); start=reader.calls
     receipts=[]; planner=X.planner_for('relative'); game=G.Game()
     def planning(w, model):
-        view,d=planner(w,model)
+        if not receipts: A.need(w.state==initial,'MATCHED_INITIAL_DRIFT')
         obs=game.call('view',state=w.state,actor=w.actor)
         A.need(obs['actor']['id']==w.actor,'OBSERVATION_ACTOR_DRIFT')
-        if not receipts: A.need(w.state==initial,'MATCHED_INITIAL_DRIFT')
+        if observe is not None: observe(obs, 'PLANNING', w.state)
+        view,d=planner(w,model)
         return view,dict(d,sc25View=view,sc25Observation=obs)
     def scorer(d,caps,actor):
         before=reader.calls; scores=list(d['scores']); inc=max(range(len(scores)),key=scores.__getitem__)
-        turn=len(receipts)//6; phase=phase_at(turn,turns)
+        turn=len(receipts)//6; phase=phase_at(turn,turns) if phase_route is None else phase_route[turn]
         eligible=list(d.get('eligibleFinalists',[0])); safe=d.get('securityEligible')
         if decision_policy is None:
             cases,unsupported,total=supported_cases(d['sc25View'],d,d['sc25Observation'],pair_limit)
@@ -73,11 +81,16 @@ def run_arm(reader, root, initial, seed, scenario, turns, row, arm, pair_limit, 
         print('SC25 GAME',arm,turn+1,phase,receipt['role'],'pairs',len(pairs),'math',inc,'selected',winner,'calls',reader.calls,flush=True)
         return scores,extra,reader.calls-before
     try:
-        result=G.campaign(root/'game',scenario,seed,turns,4,'calibrated-'+arm,planner=planning,scorer=scorer)
+        def committed(state,receipt,step,actor):
+            on_commit(game.call('view',state=state,actor=actor),state,receipt,step)
+        result=G.campaign(root/'game',scenario,seed,turns,4,'calibrated-'+arm,planner=planning,scorer=scorer,**({'on_commit':committed} if on_commit is not None else {}),**({'on_timing':on_timing} if on_timing is not None else {}),**({'before_action':before_action} if before_action is not None else {}))
+        if observe is not None and 'finalState' in result:
+            observe(game.call('view',state=result['finalState'],actor=0), 'FINALIZING', result['finalState'])
     finally: game.close()
     A.need(len(receipts)==turns*6 and result['replayTransitions']==turns*19,'GAME_COVERAGE_DRIFT')
-    A.need((sampler.pairs>0 or decision_policy is not None) and result['modelCalls']==reader.calls-start==90*sampler.pairs+(2 if sampler.pairs else 0),'GAME_CALL_ACCOUNTING')
-    restoration=sampler.restore()
+    pair_count=sampler.pairs if sampler is not None else 0
+    A.need((pair_count>0 or decision_policy is not None) and result['modelCalls']==reader.calls-start==90*pair_count+(2 if pair_count else 0),'GAME_CALL_ACCOUNTING')
+    restoration=sampler.restore() if sampler is not None else []
     A.need(reader.calls-start==result['modelCalls']+len(restoration),'RESTORATION_CALL_ACCOUNTING')
     return dict(name=arm,row=row,game={k:v for k,v in result.items() if k!='finalState'},
                 decisions=receipts,restoration=restoration,modelCalls=reader.calls-start,replay=f'{arm}/game/records.jsonl')
@@ -104,47 +117,98 @@ def summarize(run, base, targets):
         capitalLossCheckpoints=game['capitalLossCheckpoints'])
 
 
-def execute(args,root,plan, *, campaign_runner=None, summary_fn=None, final_check=None, source_modules=()):
+def execute(args,root,plan, *, campaign_runner=None, summary_fn=None, final_check=None, source_modules=(), interactive_initial=None, neural_required=True, progress=None, timing_factory=None, publish_replay=True, prepared_callback=None):
     report=dict(status='RUNNING',plan=plan,trainingSteps=0,productionAdmitted=False,qualification=False,whitelistModified=False,runs=[],modelCalls=0)
     H.save(root/'plan.json',plan); H.save(root/'report.json',report); reader=None
     def save():
         if reader is not None: report['modelCalls']=reader.calls
         H.save(root/'report.json',report)
+    def stage(name):
+        if progress is not None: progress(name)
     try:
+        A.need(neural_required or (interactive_initial is not None and campaign_runner is not None),'MODEL_BYPASS_REQUIRES_INTERACTIVE_POLICY')
         report['nativeLaw']=S.B.S.law_hashes();report['mathematicalSources']=X.P.source_hashes()|X.source_hashes()
-        report['runnerSources']={Path(m.__file__).name:S.C.sha(Path(m.__file__)) for m in (S,A,S.D,S.C,H,X,G,Q,*source_modules)}|{Path(__file__).name:S.C.sha(Path(__file__))}
-        print('SC25 GAME PRECHECK math',flush=True)
-        control=G.campaign(root/'precheck-math',args.scenario,args.seed,3,4,'math',planner=X.planner_for('relative'))
-        A.need(control['modelCalls']==0 and control['replayTransitions']==57,'PRECHECK_CONTROL_DRIFT')
-        initial=json.loads((root/'precheck-math/initial.json').read_text(encoding='utf-8'))
-        reader=A.load_reader(args);report['identity']=reader.identity;save()
-        extras=S.extra_rows(plan['dials'],20.);matrix=S.validate_design(S.design())
-        pre=S.native_run(reader,root/'precheck-20x',args.seed,args.scenario,extras[2],matrix,initial,supplemental=extras)
-        report['precheck']=dict(status='PASS' if S.precheck_pass(pre,control) else 'FAIL',gain=20,modelCalls=pre['modelCalls'],replay='precheck-20x/game/records.jsonl',final=pre['game']['final'])
-        save();print('SC25 GAME PRECHECK',report['precheck']['status'],flush=True)
-        A.need(report['precheck']['status']=='PASS','PRECHECK_FAILED')
-        calibration=Q.calibrate(pre,plan['dials'],composed=plan['targetsPP'],tolerance=args.calibration_tolerance_pp)
-        report['calibration']=calibration;save()
-        A.need(calibration['status']=='PASS','CALIBRATION_TARGET_UNVERIFIED')
-        row=S.configured_row(36,20.,plan['dials'],'Calibrated game');row['phaseGains']=calibration['phaseGains'];report['configuredRow']=row
-        print('SC25 GAME CALIBRATED',row['phaseGains'],flush=True)
-        # Full-duration mathematical baseline uses identical horizon/seed.
-        base=G.campaign(root/'math',args.scenario,args.seed,args.turns,4,'math',planner=X.planner_for('relative'))
-        A.need(base['modelCalls']==0 and base['replayTransitions']==19*args.turns,'MATH_CONTROL_DRIFT')
-        A.need(json.loads((root/'math/initial.json').read_text(encoding='utf-8'))==initial,'MATH_INITIAL_DRIFT')
-        report['math']={k:v for k,v in base.items() if k!='finalState'};save()
+        report['runnerSources']={Path(m.__file__).name:S.C.sha(Path(m.__file__)) for m in (S,A,S.D,S.C,H,X,G,Q,PC,*source_modules)}|{Path(__file__).name:S.C.sha(Path(__file__))}
+        if neural_required:
+            stage('LOADING_MODEL')
+            reader=A.load_reader(args);report['identity']=reader.identity;save()
+            extras=S.extra_rows(plan['dials'],20.);matrix=S.validate_design(S.design())
+            sources=tuple(Path(m.__file__).name for m in (S,A,S.D,S.C,H,X,G,PC))
+            # Model admission is still mandatory. Cache failure must not bypass
+            # either the live precheck or the requested-target inversion.
+            try:
+                identity=PC.binding(args,plan,report,reader,source_names=sources,
+                    reference_row=extras[2],design=matrix,supplemental=extras)
+            except (OSError,ValueError,RuntimeError,AttributeError,KeyError,TypeError,ImportError,subprocess.SubprocessError) as exc:
+                identity=None;report['precheckCacheIdentityError']=f'{type(exc).__name__}: {exc}'
+            def produce():
+                print('SC25 GAME PRECHECK math',flush=True)
+                control=G.campaign(root/'precheck-math',args.scenario,args.seed,3,4,'math',planner=X.planner_for('relative'))
+                A.need(control['modelCalls']==0 and control['replayTransitions']==57,'PRECHECK_CONTROL_DRIFT')
+                initial=json.loads((root/'precheck-math/initial.json').read_text(encoding='utf-8'))
+                pre=S.native_run(reader,root/'precheck-20x',args.seed,args.scenario,extras[2],matrix,initial,supplemental=extras)
+                return pre,control,initial
+            stage('PRECHECK')
+            pre,control,initial,precheck_calls,cache=PC.get_or_run(PRECHECK_CACHE,identity,root,reader,produce,S.precheck_pass,
+                refresh=os.environ.get('NANOJEV_SC25_PRECHECK_REFRESH')=='1')
+            report['precheck']=dict(status='PASS' if S.precheck_pass(pre,control) else 'FAIL',gain=20,modelCalls=precheck_calls,
+                evidenceModelCalls=pre['modelCalls'],cache=cache,replay='precheck-20x/game/records.jsonl',final=pre['game']['final'])
+            print('SC25 GAME PRECHECK CACHE',cache['status'],cache.get('reason',''),'calls',precheck_calls,flush=True)
+            save();print('SC25 GAME PRECHECK',report['precheck']['status'],flush=True)
+            A.need(report['precheck']['status']=='PASS','PRECHECK_FAILED')
+            stage('CALIBRATING')
+            calibration=Q.calibrate(pre,plan['dials'],composed=plan['targetsPP'],tolerance=args.calibration_tolerance_pp)
+            report['calibration']=calibration;save()
+            A.need(calibration['status']=='PASS','CALIBRATION_TARGET_UNVERIFIED')
+            row=S.configured_row(36,20.,plan['dials'],'Calibrated game');row['phaseGains']=calibration['phaseGains'];report['configuredRow']=row
+            print('SC25 GAME CALIBRATED',row['phaseGains'],flush=True)
+        else:
+            reader=SimpleNamespace(calls=0,identity=None)
+            initial=interactive_initial; precheck_calls=0
+            report['identity']=None
+            report['precheck']=dict(status='NOT_REQUIRED',modelCalls=0,cache={'status':'NOT_REQUIRED'},reason='No enabled neural decision stage')
+            report['calibration']=dict(status='NOT_REQUIRED',reason='No enabled neural decision stage')
+            row=S.configured_row(36,20.,plan['dials'],'Mathematics only')
+            row['phaseGains']=dict.fromkeys(plan['targetsPP'],0.)
+            report['configuredRow']=row;save()
+        if interactive_initial is not None:
+            A.need(initial==interactive_initial,'PREVIEW_INITIAL_DRIFT')
+            report['initialPreviewSHA256']=PC.digest(initial);save()
+        if prepared_callback is not None:
+            A.need(neural_required and interactive_initial is None,'PREPARE_ONLY_REQUIRES_NEURAL_RESEARCH')
+            prepared_callback(reader,initial,row,report)
+            report['status']='PRECHECK_READY';save()
+            return 0
+        # Interactive play comes before comparison; automated research is unchanged.
+        def matched_control():
+            stage('COMPARING' if interactive_initial is not None else 'MATCHED_CONTROL')
+            base=G.campaign(root/'math',args.scenario,args.seed,args.turns,4,'math',planner=X.planner_for('relative'),**({'on_timing':timing_factory('math')} if timing_factory is not None else {}))
+            A.need(base['modelCalls']==0 and base['replayTransitions']==19*args.turns,'MATH_CONTROL_DRIFT')
+            A.need(json.loads((root/'math/initial.json').read_text(encoding='utf-8'))==initial,'MATH_INITIAL_DRIFT')
+            report['math']={k:v for k,v in base.items() if k!='finalState'};save()
+            return base
+        base=matched_control() if interactive_initial is None else None
+        stage('ADVANCING')
         for arm in args.arms:
             r=(campaign_runner or run_arm)(reader,root/arm,initial,args.seed,args.scenario,args.turns,row,arm,args.pairs_per_decision)
-            r['summary']=(summary_fn or summarize)(r,base,plan['targetsPP']);report['runs'].append(r);save()
-            print('SC25 GAME ARM COMPLETE',arm,r['summary']['phases'],flush=True)
-        A.need(reader.calls==pre['modelCalls']+sum(r['modelCalls'] for r in report['runs']),'TOTAL_CALL_ACCOUNTING')
+            if base is not None:
+                r['summary']=(summary_fn or summarize)(r,base,plan['targetsPP'])
+                print('SC25 GAME ARM COMPLETE',arm,r['summary']['phases'],flush=True)
+            report['runs'].append(r);save()
+        if base is None:
+            base=matched_control()
+            for r in report['runs']:
+                r['summary']=(summary_fn or summarize)(r,base,plan['targetsPP'])
+                print('SC25 GAME ARM COMPLETE',r['name'],r['summary']['phases'],flush=True)
+            save()
+        A.need(reader.calls==precheck_calls+sum(r['modelCalls'] for r in report['runs']),'TOTAL_CALL_ACCOUNTING')
         if final_check is not None: report['smokeChecks']=final_check(report)
         report['status']='SIMULATION_COMPLETE'
     except Exception as e:
         report.update(status='PARTIAL_BLOCKED' if report.get('precheck') or report.get('math') else 'BLOCKED',error=f'{type(e).__name__}: {e}')
         print('SC25 GAME BLOCKER',report['error'],flush=True)
     save()
-    if 'math' in report:
+    if publish_replay and 'math' in report:
         from tools.nanojev_sc25_game_replay import publish
         try:publish(root,report)
         except Exception as e:

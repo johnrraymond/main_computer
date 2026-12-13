@@ -2,6 +2,14 @@
 
 **Publication update:** BIN03B1 supersedes the historical signing design in this document. Use [Official GitHub publication](revctrl-bin03b-signed-publication.md) for the current keyless, verified-preparation-only workflow. Independent checksum authority is deferred.
 
+**BIN06 closure (2026-12-12):** The current operator procedure is
+[Official GitHub publication](revctrl-bin03b-signed-publication.md#prepare-and-publish--current-operating-procedure).
+The later retained/published-origin, automatic selection, approval and draft
+reconciliation sections below supersede historical BIN03A-only examples and
+state names. `safe-2` preparation and repeated verification passed with zero
+build/proof stages; repeated preparation copied zero binaries. The distribution
+campaign is closed for scoped native testing. See [live acceptance](revctrl-bin04-bin05-managed-native-acceptance.md#bin06-closure--safe-2-live-acceptance).
+
 ## Boundary
 
 Main Computer source remains in `main_computer`. The official binary origin is now `https://github.com/johnrraymond/mc_binaries`, and the local distribution checkout is the sibling `../mc_binaries/`. No GitHub repository creation, commit, push, tag, signing, release upload, Gitea synchronization or service startup is performed by this phase. The old BIN02 direct publish operation is deliberately disabled until BIN03B can authorize publication of this exact prepared revision. Receiver Auto Update remains on by default; preparation requires the operator to turn it off explicitly. No publishing credential or signing key is needed for preparation.
@@ -143,3 +151,165 @@ python -m tools.native_distribution prepare --no-build
 Neither preparation nor verification signs, commits, pushes or publishes the executable repository. The command still respects receiver mode. BIN03B owns publication.
 
 Local tests exercise actual Git, stage receipt identities, console seal, output tampering, stage failure/resume, proof-only and independent service invalidation, SLH retention guard, explicit fallback authorization, unchanged preparation, old receipt contracts, and distribution regression fixtures. Expensive native/proof Docker stages are simulated for these tests; the current publisher's real proof/native execution and actual retained binary adoption remain live acceptance requirements.
+
+
+## BIN06D/E — Independent artifact selection
+
+The existing preparation authority now resolves each executable independently.
+Omitting selections uses the common discovery planner shared by inventory and
+preparation. Its precedence is: a verified current ordinary cache or enrolled
+local retained admission (multiple distinct eligible origins require explicit
+selection), then adoptable legacy evidence, then previously verified published
+selections for the current inputs, then the latest complete official release.
+A historical admission whose recorded source/toolchain identity differs is
+not a candidate. A current invalid admission or ambiguous current origin
+blocks rather than falling back. A confirmed source mismatch in the latest
+published candidate makes it ineligible; other remote verification failures
+block. A first-build empty official repository must be confirmed by a
+successful empty release listing, not inferred from a 404. The existing
+incremental build policy handles genuinely missing artifacts when building is
+permitted. Peer-bound evidence cannot trigger a speculative build of its
+missing exact peer. The planner does not search arbitrary older release tags;
+select a historical tag explicitly if the latest release is incompatible.
+
+Ordinary operation is `inventory`, `prepare --no-build`, `verify` using
+`python -m tools.native_distribution`. No operator-supplied hashes or receipt
+paths are required once the artifacts have been admitted. `--slh-build` and
+`--seh-build` explicitly select the ordinary build/cache policy for either
+service, including first release or offline builds (both flags bypass official
+discovery). These do not force recompilation of valid ordinary cache entries.
+
+`--slh-admission` and `--seh-admission` select an exact validated local receipt
+under `runtime/reports`; `--slh-release` and `--seh-release` select a published
+Safe Mode tag. Optional corresponding `--slh-release-digest` and
+`--seh-release-digest` pins identify the expected official manifest SHA-256.
+These options apply to `inventory` and `prepare`; use `--no-build` for a purely
+retained/published pair. A failed explicit selection never falls back to a
+different artifact or a native build. The old historical-report existence guard
+is removed; ordinary releases do not require deleting research evidence.
+
+Each origin uses the same existing prepared directory, manifest and publication
+verification path. Ordinary build keys are unchanged. Selected retained or
+published keys additionally bind the exact receipt or official manifest digest,
+executable digest, source revision, current target fingerprint and toolchain
+identity. The existing cache records the origin, and `verify` resolves that
+exact cache entry; it does not choose the latest artifact for the same source.
+A current ordinary build-cache receipt is itself selectable for either service.
+Special retained-qualification schemas must have an explicitly enrolled trusted
+validator; the ELF07F adapter is the only special production validator in this
+patch. Arbitrary receipt JSON is not admission. Future qualification adapters
+can use the same interface without changes to staging or publication.
+
+For published reuse, the existing official GitHub reader verifies the specified
+release manifest and downloads only the selected executable and verification
+evidence when the local release cache is missing or damaged. The verification
+bytes and original source revision are preserved. The historical source commit
+must exist locally, its deployment input declarations and discovered service
+Git tree inputs must match current committed source, and the current native
+input envelope must still be clean and bound to the prepared manifest. This is
+not a claim of identical historical checkout bytes, compiler versions or
+universal dynamic dependency coverage. Verification rechecks the official remote
+manifest against the pinned digest each time; no offline trust in a freely
+editable cache manifest is granted. Inventory can retrieve verified official assets into the existing release
+cache, but cannot alter receiver activation, admission receipts, build
+cache receipts or the prepared pointer, and never provisions or compiles.
+Its console output summarizes the selected origins and planned campaigns;
+full fingerprints and historical diagnostics remain in the operation report.
+
+A retained qualification may constrain its tested peer's identity. Such a
+constraint is checked before preparing the pair and again during verification,
+including when recognized retained evidence is reused from an official release.
+Mixed origins without a paired qualification claim are not newly pair-certified
+by preparation. Native compilation/provisioning, source commits, release
+metadata commits, publication and production promotion remain distinct. With
+both artifacts explicitly selected from admitted or published origins, there
+is no toolchain provisioning; `--no-build`
+additionally refuses any missing ordinary campaign. The incumbent certified
+local toolchain and current input snapshot remain prerequisites.
+
+The ELF07F + safe-1 SEH procedure in `docs/py2bend/bin06c-retained-slh-admission.md` records the historical admission. For ordinary future releases use the current operator procedure linked above.
+
+### Source publication recovery
+
+`publisher-check` and `publish` use the same existing source-origin verifier.
+There is no preliminary manual Git audit. When a required source commit or
+observed remote HEAD is unavailable locally, the verifier prints
+`BIN03B_GIT_CORRECTIVE_COMMAND` (a fetch of the observed official default
+branch) and `BIN03B_RETRY_COMMAND`. Copy the entire corrective command in
+PowerShell, then the retry command. A retry of `publish` preserves its reviewed
+approval. A fetch may not recover a commit that is absent from the official
+history; an unresolved commit still blocks publication.
+
+When a required revision is locally available but unpublished, the verifier
+suggests a normal fast-forward push only if the exact required commit can be
+pushed and every outgoing commit is a required revision in the reviewed plan.
+Every changed path must be within the existing native-source envelope. This
+conservative policy intentionally blocks intermediate commits not named by the
+plan, even when they might be related. A later local branch tip, unrelated
+worktree changes, merges, divergent history and changes outside the enrolled
+scope are not automatically published. The suggested command checks the origin
+URLs, observed default branch and HEAD again immediately before pushing the
+exact commit refspec. It never requests force or changes the checked-out branch.
+Ordinary Git fast-forward enforcement still applies; publication preflight
+rechecks source provenance after recovery. If no safe recovery is established,
+the failure identifies the blocker rather than issuing a speculative push.
+
+These are operator commands, not automatically executed Git writes. No change
+to the executable preparation manifest, release approval, metadata staging or
+receiver protocol is involved.
+
+### Automatic sequence and preflight approval (BIN06F2)
+
+The ordinary CLI does not require manually transferring a sequence or digest:
+
+```powershell
+python -m tools.revision_official_binaries stage-prepared --admit-scoped-testing
+# Execute the generated metadata commit/push command.
+# Return to the Main Computer checkout.
+python -m tools.revision_official_binaries publisher-check
+python -m tools.revision_official_binaries publish
+```
+
+Automatic sequence allocation observes the official binary repository's main
+branch, release and tag inventory, local metadata directories and tags, and
+receiver high-water mark. It refuses if the local metadata checkout does not
+include the observed official main, or if a different preparation is already
+staged and unpublished. An existing staged pointer for the same preparation
+is reused unless a higher sequence exists. Allocation is not a reservation;
+incumbent commit, preflight and tag-reservation checks still apply. Explicit
+`--sequence` remains available for exceptional operations.
+
+Successful `publisher-check` stores the exact reviewed plan and approval
+locally in the existing native-distribution publication report directory.
+It performs no remote writes. Plain CLI `publish` is the operator's explicit
+authorization to publish that plan, not a request to automatically approve
+whatever is currently staged. A failed new preflight invalidates the saved
+receipt. Missing, malformed or stale receipts refuse publication. Publication
+revalidates the prepared artifacts, staged metadata, commit, remote provenance
+and remote release state, retaining the existing interruption journal. A plain
+retry can resume the same approved plan without copying a checksum. The
+explicit digest option and HTTP/browser explicit approval contract remain
+unchanged. A preflight run before this patch must be repeated once to save the
+new receipt. Scope acknowledgement, manual mode and production-promotion
+boundaries remain unchanged.
+
+### Draft creation reconciliation (BIN06F3)
+
+A successful draft creation response supplies a release ID. Retain the ID in
+ the existing publication journal before the next remote inspection. If the
+ authenticated list does not yet show the reviewed tag, query the exact release
+ ID and verify its tag, publication marker, and reserved metadata commit. A
+ different ID or marker is a conflict; never overwrite, retag, or delete.
+
+`publisher-check` reports remote release state, reserved tag presence, and
+ asset count. A previous `CREATE_DRAFT` operation with an uncertain outcome
+ must be reconciled before another draft creation is permitted. Older journals
+ may lack a release ID: in that case the authenticated list must expose the
+ matching reviewed draft. If it does not, refuse with
+ `BINARY_PUBLICATION_DRAFT_UNRESOLVED` and retain the previous journal. Do not
+ restage or allocate another sequence to bypass the uncertainty.
+
+Run `publisher-check` and, only after successful reconciliation, `publish`.
+ Both commands manage release IDs and approval identities internally.
+ Simulated remote and local Git regression coverage does not prove live
+ GitHub draft visibility or publication.

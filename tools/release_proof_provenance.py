@@ -15,13 +15,65 @@ CORE = {
     'fa07-org-maintenance': 'maintenance',
     'fa07-testnet-readiness': 'testnet-readiness',
 }
+# Each command is an inspected existing producer, not a gate's suggested command.
+_FA01_LIVE = ['python', '-m', 'tools.chain_hub_functional_acceptance', '--suite', 'live']
+_FA02_RECOVERY = ['python', '-m', 'tools.fa02_financial_acceptance', '--suite', 'recovery']
 SAFE_REFRESH = {
+    **dict.fromkeys(('fa01-public-mainnet', 'fa01-public-testnet', 'fa01-topology-finality', 'fa01-all-hubs'), _FA01_LIVE),
+    **dict.fromkeys(('crash', 'fa02-durability'), _FA02_RECOVERY),
+    'chain-mainnet': ['python', '-m', 'scripts.smoke_hub_network_client', '--network', 'mainnet', '--skip-level4'],
+    'chain-testnet': ['python', '-m', 'scripts.smoke_hub_network_client', '--network', 'testnet', '--skip-level4'],
+    'fa01-quorum': ['python', '-m', 'tools.chain_hub_functional_acceptance', '--suite', 'quorum'],
+    'fa01-isolation': ['python', '-m', 'tools.chain_hub_functional_acceptance', '--suite', 'isolation'],
+    'fa04-seh-lifecycle': ['python', '-m', 'tools.fa04_seh_acceptance', '--suite', 'lifecycle'],
+    'secure-gateway': ['python', '-m', 'tools.mcel_secure_functional_smoke'],
+    'passthrough': ['python', '-m', 'tools.slh_seh_lab.org_msk_passthrough'],
+    'resident': ['python', '-m', 'tools.slh_seh_lab.org_msk_passthrough', '--resident'],
+    'worker-identity': ['python', '-m', 'tools.mcel_worker_identity_live_acceptance'],
+    'source-preflight': ['python', '-m', 'tools.release_diagnosis', '--write-report', '--timeout', '900'],
     'fa10b-native-worker': ['python', '-m', 'tools.fa10b_native_worker'],
     'fa11-native-requester': ['python', '-m', 'tools.fa11_native_requester'],
     'fa06-requester-isolated': ['python', '-c', "from tools.fa06_fa08_acceptance import run_isolated; raise SystemExit(0 if run_isolated('requester') else 2)"],
     'fa07-pinky-policy': ['python', '-c', "from tools.fa06_fa08_acceptance import run_isolated; raise SystemExit(0 if run_isolated('pinky') else 2)"],
     'fa07-org-maintenance': ['python', '-c', "from tools.fa06_fa08_acceptance import run_isolated; raise SystemExit(0 if run_isolated('maintenance') else 2)"],
 }
+
+# Not part of SAFE_REFRESH: this invokes the existing Testnet-only signing
+# producer only when the certification caller explicitly authorizes signing.
+TESTNET_READINESS_REFRESH = ['python', '-c', "from tools.fa06_fa08_acceptance import run_readiness; raise SystemExit(0 if run_readiness() else 2)"]
+
+
+# These existing lanes explicitly require separate operator authorization. Do
+# not infer permission from --certify or from an historical PASS receipt.
+AUTHORIZATION_REQUIRED = {
+    'fa07-testnet-readiness': '--authorize-testnet-org-signing',
+    'fa04-remote-ui': 'disposable enrollment',
+    'approval': 'disposable enrollment',
+    'auth-persistence': 'Main Computer restart',
+    'slh-resident-authority': 'resident mutations',
+    'slh-resident-lifecycle': 'resident restart',
+    'restart': 'resident restart',
+    'R03A': 'paid work', 'R03C': 'paid work', 'R04': 'paid work', 'R05': 'settlement',
+    'fa02-failed-work': 'Testnet work', 'fa02-cancelled-offer': 'Testnet work',
+    'fa02-testnet-settlement': 'Testnet settlement', 'fa09-reserve-sweep': 'reserve sweep',
+    'fa09-resident-requester': 'paid requester work',
+    'browser-requester-enforcement': 'separate browser acceptance',
+    'browser-work-cycle': 'paid browser work', 'fa05-wallet-msk': 'paid browser campaign',
+    'fa05-offer-registration': 'paid browser campaign',
+}
+
+
+def needs_refresh(item):
+    """Use established applicability/freshness checks, never invent a TTL.
+
+    Historical reports without current-source metadata are not candidate proof,
+    but replaying an unbound producer cannot manufacture that metadata either.
+    """
+    if item is None or item.get('fresh') is False or item.get('current_scope_verified') is False:
+        return True
+    return item.get('matches_current_source') is False and not (
+        item.get('source_provenance') == 'SCOPED_SOURCE_EQUIVALENT'
+        and item.get('source_scope_comparison', {}).get('equivalent') is True)
 
 
 def core_original_valid(key, row):
@@ -89,9 +141,8 @@ def historic_core(root, rejected):
 def proof_plan(found, rejected, stale, requirements):
     """Per-proof invalidation, deduplicated across all consuming criteria.
 
-    The only automatic actions proposed are known isolated/no-payment guard
-    suites. Signing, deployment, browser work and ledger operations never
-    become automatic commands. Unknown provenance remains explicitly open.
+    Automatic actions are limited to inspected read-only and isolated producers.
+    Signing requires its existing explicit opt-in. Unknown provenance remains open.
     """
     keys = sorted({k for proof in requirements.values() for k in proof})
     out = {}
@@ -100,7 +151,7 @@ def proof_plan(found, rejected, stale, requirements):
         consumers = sorted(k for k,v in requirements.items() if key in v)
         if not item:
             state = 'EVIDENCE_MISSING_OR_INVALID'
-        elif key in stale:
+        elif key in stale or needs_refresh(item):
             state = 'HISTORICAL_VALID_CURRENT_SCOPE_UNVERIFIED'
         elif item.get('matches_current_source') is True:
             state = 'SOURCE_MATCH_DEPLOYMENT_BINDING_REQUIRED'
@@ -114,9 +165,12 @@ def proof_plan(found, rejected, stale, requirements):
         if item:
             row.update(evidence={'path':item.get('path'),'sha256':item.get('sha256')},
                        blocking_paths=item.get('source_scope_comparison',{}).get('blocking_paths',[]))
-        if key in stale or not item:
+        if key in stale or needs_refresh(item):
             if key in SAFE_REFRESH:
                 row['isolated_refresh_command'] = SAFE_REFRESH[key]
+            elif key in AUTHORIZATION_REQUIRED:
+                row['authorization_required'] = AUTHORIZATION_REQUIRED[key]
+                row['action'] = 'Separate operator authorization and existing producer required; no automatic replay.'
             elif key in CORE:
                 row['action']='Review exact dependencies; isolated policy/maintenance or separately authorized nonpayment readiness only.'
         if key.startswith(('browser-','fa05-','fa09-','R03','R04','R05')):
