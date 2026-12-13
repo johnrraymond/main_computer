@@ -66,7 +66,7 @@ FULL_GATES={'FLOW_CODEC_NATIVE':'PASS','SCHEDULER_NATIVE':'PASS','CONCURRENT_MAI
     'ACTUAL_BINARY_ENTRY_GUARD':'PASS'}
 
 
-def full_slh(root,v9path,emission,image,*,historical_law=None,old_pins=None,current_inputs=None):
+def full_stable_hub(root,v9path,emission,image,*,historical_law=None,old_pins=None,current_inputs=None):
     """Validate the exact retained build, without executing a compiler/linker.
 
     The incumbent verifier regenerates every partition/runtime recipe from the
@@ -77,12 +77,12 @@ def full_slh(root,v9path,emission,image,*,historical_law=None,old_pins=None,curr
     v9path=p.report_path(root,v9path);v9=p.json_read(v9path)
     inc.require(v9.get('status')==FULL_STATUS and v9.get('blockers')==[] and v9.get('production_promotion') is False,'Retained V9 full build was not successful.')
     target=p.report_path(root,v9['target_run']);emitted=p.json_read(target/'report.json');entry=emitted['actual_entry']
-    inc.require(emitted.get('status')=='SERVICE_ENTRY_EMITTED_NOT_CERTIFIED' and emitted.get('source_integrity')=='PASS' and entry.get('profile')=='STABLE_HUB_WITHOUT_TEMPORAL' and entry.get('entry_abi')=='service-none-return-v1','Retained SLH emission profile differs.')
+    inc.require(emitted.get('status')=='SERVICE_ENTRY_EMITTED_NOT_CERTIFIED' and emitted.get('source_integrity')=='PASS' and entry.get('profile')=='STABLE_HUB_WITHOUT_TEMPORAL' and entry.get('entry_abi')=='service-none-return-v1','Retained Stable Hub emission profile differs.')
     if historical_law is not None:
         law=p.json_read(historical_law);n=law['stages']['native']
-        inc.require(law.get('status')=='LAW_SLH_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN' and law.get('source_integrity')=='PASS' and law.get('production_promotion') is False and law.get('blockers')==[] and n.get('status')==FULL_STATUS and n.get('exit')==0 and n.get('details')==v9 and law['stages']['current_source']==emitted,'Retained law/native receipt disagreement.')
+        inc.require(law.get('status')=='LAW_STABLE_HUB_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN' and law.get('source_integrity')=='PASS' and law.get('production_promotion') is False and law.get('blockers')==[] and n.get('status')==FULL_STATUS and n.get('exit')==0 and n.get('details')==v9 and law['stages']['current_source']==emitted,'Retained law/native receipt disagreement.')
     old=target/'actual_hub/program.bend';compare=audit.compare_emission(emission,old,entry['bend_sha256'])
-    inc.require(compare['status']=='BYTE_IDENTICAL' and v9['target_source_sha256']==entry['bend_sha256'],'EMITTED_SOURCE_CHANGED: retained SLH executable inputs differ.')
+    inc.require(compare['status']=='BYTE_IDENTICAL' and v9['target_source_sha256']==entry['bend_sha256'],'EMITTED_SOURCE_CHANGED: retained Stable Hub executable inputs differ.')
     fullpath=p.report_path(root,v9['full_build_report']);full=p.json_read(fullpath);stages=full['stages']
     inc.require(full.get('status')==FULL_STATUS and full.get('source_integrity')=='PASS' and full.get('production_promotion') is False and full.get('blockers')==[] and full.get('input_sha256')==entry['bend_sha256'] and full.get('source_sha256')==entry['source_sha256'],'Retained full-build receipt differs from emitted source.')
     for name,wanted in FULL_GATES.items():inc.require(stages.get(name,{}).get('status')==wanted,'Retained full-build gate did not pass: '+name)
@@ -90,7 +90,7 @@ def full_slh(root,v9path,emission,image,*,historical_law=None,old_pins=None,curr
     inc.require(stages['FDB_CALLBACK_NATIVE'].get('fixture_sha256')==fingerprint(root/fdb.SDK_FIXTURE)[1],'Retained SDK fixture changed.')
     folder=fullpath.parent/'full';binary=folder/'linked.bin';row=stages['FULL_BINARY'];guard=stages['ACTUAL_BINARY_ENTRY_GUARD']
     inc.require(p.report_path(root,row['linked']['file'])==binary and guard.get('binary_sha256')==row['linked']['sha256'] and guard.get('scope')=='ACTUAL_SERVICE_ENTRY_TEMPORAL_EXCLUSION_NEGATIVE_ONLY','Retained actual entry guard differs.')
-    component=audit.check_slh_components(root,fullpath,full,emission,image)
+    component=audit.check_stable_hub_components(root,fullpath,full,emission,image)
     # The source-only host audit already checks retained recipes; the guest
     # independently compares actual certified-image compiler executables.
     tools={'bend':fingerprint(Path(shutil.which('bend')).resolve())[1],
@@ -111,29 +111,29 @@ def full_slh(root,v9path,emission,image,*,historical_law=None,old_pins=None,curr
     return outputs,{'emission':compare,'components':component,'native_compilation_executed':False,'link_executed':False,'native_acceptance':'RETAINED_SAME_IMAGE_SCOPED_GATES'}
 
 
-def retained_slh(root,emission,r):
+def retained_stable_hub(root,emission,r):
     inc,p,_,fingerprint=_api();image=r['toolchain']['image_id'];errors=[]
-    native=p.REGISTRY[1];reports=root/'runtime/reports'
+    native=next(n for n in p.REGISTRY if n.name=='stable-hub');reports=root/'runtime/reports'
     # Reuse an earlier successful incremental full build too. Historical source
     # equality is determined by bytes/recipes, not by its old Git HEAD.
     for path in sorted((reports/'native-distribution/stage-runs').glob('*/*/stage.json'),reverse=True):
         try:
             req=p.json_read(path.parent/'request.json');old=req['recipe']
-            if old.get('stage')!='slh_build' or old.get('toolchain')!=r['toolchain']:continue
+            if old.get('stage')!='stable-hub_build' or old.get('toolchain')!=r['toolchain']:continue
             ref=inc.make_ref(root,old,path.parent.name);hit=inc.inspect_stage(root,ref,old)
-            outputs,detail=full_slh(root,hit['files']['v9_report'],emission,image,old_pins={k:v['sha256'] for k,v in old['inputs'].items()},current_inputs=r['inputs'])
+            outputs,detail=full_stable_hub(root,hit['files']['v9_report'],emission,image,old_pins={k:v['sha256'] for k,v in old['inputs'].items()},current_inputs=r['inputs'])
             outputs.update(prior_stage_receipt=path,prior_stage_request=path.parent/'request.json',prior_stage_docker=p.report_path(root,ref['docker']['path']))
             return outputs,detail
         except (OSError,ValueError,TypeError,KeyError,p.RevisionError) as exc:errors.append({'candidate':str(path),'reason':str(exc)})
-    for lawpath in sorted((reports/'law-slh').glob('run-*/report.json'),key=lambda q:q.stat().st_mtime,reverse=True):
+    for lawpath in sorted((reports/'law-stable-hub').glob('run-*/report.json'),key=lambda q:q.stat().st_mtime,reverse=True):
         try:
             law=p.json_read(lawpath);docker_hash=p.legacy_docker_receipt(root,native,lawpath,image)
-            n=law['stages']['native'];outputs,detail=full_slh(root,n['report_path'],emission,image,historical_law=lawpath,old_pins=law['input_sha256'],current_inputs=r['inputs'])
+            n=law['stages']['native'];outputs,detail=full_stable_hub(root,n['report_path'],emission,image,historical_law=lawpath,old_pins=law['input_sha256'],current_inputs=r['inputs'])
             matches=[q for q in (reports/'py2bend_docker').glob('run-*/report.json') if fingerprint(q)[1]==docker_hash]
             inc.require(len(matches)==1,'Historical Docker receipt unavailable or ambiguous.')
             outputs['historical_docker']=matches[0];return outputs,detail
         except (OSError,ValueError,TypeError,KeyError,p.RevisionError) as exc:errors.append({'candidate':str(lawpath),'reason':str(exc)})
-    raise ValueError('No equivalent retained SLH native build; '+json.dumps(errors[-15:],ensure_ascii=True))
+    raise ValueError('No equivalent retained Stable Hub native build; '+json.dumps(errors[-15:],ensure_ascii=True))
 
 
 def execute(root,folder,r):
@@ -158,32 +158,32 @@ def execute(root,folder,r):
         inc.require(row.get('source_integrity')=='PASS' and row.get('production_promotion') is False and entry.get('status')=='SERVICE_ENTRY_NATIVE_BUILT_NOT_CERTIFIED' and entry.get('binary_sha256')==fingerprint(binary)[1] and entry.get('bend_sha256')==fingerprint(payload/'actual_seh/program.bend')[1],'SEH native receipt/binary mismatch.')
         check_source_pins(root,r,row['deployment_namespace']['original_sha256'])
         files={'report':payload/'report.json','binary':binary,'emission':payload/'actual_seh/program.bend'};detail={'native_compilation_executed':True,'link_executed':True}
-    elif stage=='slh_new_laws':
-        from . import law_slh
-        row=law_slh.new_laws(root,payload,False,600);files={'report':payload/'report.json'}
-    elif stage=='slh_source_laws':
+    elif stage=='stable-hub_new_laws':
+        from . import law_stable_hub
+        row=law_stable_hub.new_laws(root,payload,False,600);files={'report':payload/'report.json'}
+    elif stage=='stable-hub_source_laws':
         from . import b03_acceptance as b03
-        row=b03.run(root,payload,proof_args());inc.require(row.get('stages',{}).get('source_integrity',{}).get('status')=='PASS' and row.get('stages',{}).get('reference_tests',{}).get('status')=='PYTHON_REFERENCE_PASS','SLH proof/source integrity failed.');files={'report':payload/'report.json'}
-    elif stage=='slh_emission':
+        row=b03.run(root,payload,proof_args());inc.require(row.get('stages',{}).get('source_integrity',{}).get('status')=='PASS' and row.get('stages',{}).get('reference_tests',{}).get('status')=='PYTHON_REFERENCE_PASS','Stable Hub proof/source integrity failed.');files={'report':payload/'report.json'}
+    elif stage=='stable-hub_emission':
         from . import b03d_compile
         # The incumbent native builder accepts only its canonical B03D directory.
         target=root/'runtime/reports/python3_to_bend2_b03d'/('distribution-'+folder.name)
-        row=b03d_compile.run(root,target,source_only=True,without_temporal=True,timeout=600);inc.require(row.get('source_integrity')=='PASS','SLH source-only emission integrity failed.')
+        row=b03d_compile.run(root,target,source_only=True,without_temporal=True,timeout=600);inc.require(row.get('source_integrity')=='PASS','Stable Hub source-only emission integrity failed.')
         check_source_pins(root,r,row['actual_entry']['source_sha256'])
-        inc.require(fingerprint(target/'actual_hub/program.bend')[1]==row['actual_entry']['bend_sha256'],'Current SLH emitted source differs from receipt.')
+        inc.require(fingerprint(target/'actual_hub/program.bend')[1]==row['actual_entry']['bend_sha256'],'Current Stable Hub emitted source differs from receipt.')
         files={'report':target/'report.json','emission':target/'actual_hub/program.bend'};detail={'native_compilation_executed':False,'link_executed':False}
-    elif stage in ('slh_retain','slh_build'):
-        expected={'slh_emission'}|(set(inc.SLH_PROOFS) if stage=='slh_build' else set());inc.require(set(r['dependencies'])==expected,'Incomplete SLH build dependencies.')
+    elif stage in ('stable-hub_retain','stable-hub_build'):
+        expected={'stable-hub_emission'}|(set(inc.STABLE_HUB_PROOFS) if stage=='stable-hub_build' else set());inc.require(set(r['dependencies'])==expected,'Incomplete Stable Hub build dependencies.')
         deps={name:inc.inspect_stage(root,ref) for name,ref in r['dependencies'].items()}
-        inc.require(all(hit['recipe']['stage']==name and hit['recipe']['toolchain']==r['toolchain'] for name,hit in deps.items()),'SLH prerequisite stage differs.')
-        emission=deps['slh_emission']['files']['emission']
-        if stage=='slh_retain':files,detail=retained_slh(root,emission,r)
+        inc.require(all(hit['recipe']['stage']==name and hit['recipe']['toolchain']==r['toolchain'] for name,hit in deps.items()),'Stable Hub prerequisite stage differs.')
+        emission=deps['stable-hub_emission']['files']['emission']
+        if stage=='stable-hub_retain':files,detail=retained_stable_hub(root,emission,r)
         else:
-            from . import law_slh, b03v9_certify_and_build as v9
-            target=deps['slh_emission']['files']['report'].parent
-            code=v9.guest(SimpleNamespace(run=str(root/law_slh.HISTORICAL),resume=None,target_run=str(target),components=3,part_seconds=600,validation_seconds=3600,budget_gib=16,max_declarations=2400,validate_only=False))
-            inc.require(code==0,'Incumbent SLH native build did not pass.')
-            files,detail=full_slh(root,v9.ACTIVE,emission,r['toolchain']['image_id']);detail.update(native_compilation_executed=True,link_executed=True,native_acceptance='CURRENT_SCOPED_GATES')
+            from . import law_stable_hub, b03v9_certify_and_build as v9
+            target=deps['stable-hub_emission']['files']['report'].parent
+            code=v9.guest(SimpleNamespace(run=str(root/law_stable_hub.HISTORICAL),resume=None,target_run=str(target),components=3,part_seconds=600,validation_seconds=3600,budget_gib=16,max_declarations=2400,validate_only=False))
+            inc.require(code==0,'Incumbent Stable Hub native build did not pass.')
+            files,detail=full_stable_hub(root,v9.ACTIVE,emission,r['toolchain']['image_id']);detail.update(native_compilation_executed=True,link_executed=True,native_acceptance='CURRENT_SCOPED_GATES')
         row=p.json_read(files['report'])
     else:raise ValueError('Unknown stage')
     inc.require(row.get('status')==r['expected'],'Expected '+r['expected']+'; observed '+str(row.get('status')))
@@ -203,7 +203,7 @@ def main(argv=None):
         inc.verify_inputs(ROOT,r);observed,outputs,detail=execute(ROOT,folder,r);inc.verify_inputs(ROOT,r)
         inc.require(fingerprint(request_path)[1]==request_hash,'Stage request changed during execution.')
         proof_outputs=[]
-        if r['stage'] in (*inc.SLH_PROOFS,'seh_new_laws','seh_current'):
+        if r['stage'] in (*inc.STABLE_HUB_PROOFS,'seh_new_laws','seh_current'):
             # Hash retained proof/model inputs and verdicts in the stage's own
             # work tree; volatile resource logs are diagnostic, not authority.
             for path in sorted((folder/'payload').rglob('*')):

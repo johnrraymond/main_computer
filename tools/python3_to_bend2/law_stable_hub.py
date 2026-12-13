@@ -17,7 +17,7 @@ from .docker_guest import atomic_json
 
 ROOT=e.ROOT
 LEDGER=e.LEDGER
-MODEL=Path(__file__).with_name('SLHGoverningLaws.lean')
+MODEL=Path(__file__).with_name('StableHubGoverningLaws.lean')
 # Previous completed source is an emitter reference only. The new target is
 # generated from the checked current source, never from this retained input.
 HISTORICAL='runtime/reports/python3_to_bend2_b03d/1796367500673411743-3a5980ca'
@@ -113,34 +113,34 @@ def new_laws(root,folder,source_only,timeout):
     folder.mkdir(parents=True,exist_ok=False)
     rows,controls=witnesses(root)
     model=folder/MODEL.name;model.write_bytes(MODEL.read_bytes())
-    names=['SLHGoverningLaws.'+n for n in re.findall(r'^theorem (\w+)',model.read_text(),re.M)]
+    names=['StableHubGoverningLaws.'+n for n in re.findall(r'^theorem (\w+)',model.read_text(),re.M)]
     text,wn=e.witness_book({'financial_intention':rows},controls);w=folder/'Witnesses.lean';w.write_text(text,encoding='utf8')
     ok=all(x['matches'] for x in rows) and all(x['status']=='COUNTEREXAMPLE_OBSERVED' for x in controls.values())
     r={'status':'FAILED','observations':rows,'mutations':controls,'source_sha256':e.sha((root/LEDGER).read_bytes()),'theorems':names,'obligations':OBLIGATIONS,'production_promotion':False}
     for x in rows:
-        if not x['matches']:print('LAW_SLH VIOLATION',json.dumps(x),flush=True)
+        if not x['matches']:print('LAW_STABLE_HUB VIOLATION',json.dumps(x),flush=True)
     for k,c in controls.items():
-        if c['status']!='COUNTEREXAMPLE_OBSERVED':print('LAW_SLH MUTANT_SURVIVED',k,flush=True)
+        if c['status']!='COUNTEREXAMPLE_OBSERVED':print('LAW_STABLE_HUB MUTANT_SURVIVED',k,flush=True)
     if not source_only:
         for k,p,ns in [('model_kernel',model,names),('witness_kernel',w,wn)]:
             r[k]=e.kernel(p,ns,timeout);ok &= r[k]['status']=='KERNEL_OK'
-            if r[k]['status']!='KERNEL_OK':print('LAW_SLH KERNEL_FAILURE',k,p.with_suffix('.stdout.txt').read_text(),p.with_suffix('.stderr.txt').read_text(),flush=True)
+            if r[k]['status']!='KERNEL_OK':print('LAW_STABLE_HUB KERNEL_FAILURE',k,p.with_suffix('.stdout.txt').read_text(),p.with_suffix('.stderr.txt').read_text(),flush=True)
     r['status']=('SOURCE_ONLY_PREPARED' if source_only else 'SCOPED_LAWS_PASS') if ok else 'FAILED'
-    atomic_json(folder/'report.json',r);print('LAW_SLH NEW_LAWS',json.dumps({'status':r['status'],'observations':len(rows),'detected_mutants':sum(c['status']=='COUNTEREXAMPLE_OBSERVED' for c in controls.values()),'theorems':len(names),'report':str(folder/'report.json')}),flush=True);return r
+    atomic_json(folder/'report.json',r);print('LAW_STABLE_HUB NEW_LAWS',json.dumps({'status':r['status'],'observations':len(rows),'detected_mutants':sum(c['status']=='COUNTEREXAMPLE_OBSERVED' for c in controls.values()),'theorems':len(names),'report':str(folder/'report.json')}),flush=True);return r
 
 def run(root,folder,args):
     from . import b03d_compile, proof_stable_hub, b03_acceptance, b03v9_certify_and_build as v9
     root=Path(root).resolve();folder.mkdir(parents=True,exist_ok=False)
-    r={'schema':'py2bend.law-slh.v1','status':'INCOMPLETE','production_promotion':False,'law_sufficiency':'NOT_ESTABLISHED','whole_service_proof':'NOT_ESTABLISHED','obligations':OBLIGATIONS,'stages':{},'blockers':[]}
+    r={'schema':'py2bend.law-stable-hub.v1','service':'stable-hub','entry':'main_computer/stable_hub.py','status':'INCOMPLETE','production_promotion':False,'law_sufficiency':'NOT_ESTABLISHED','whole_service_proof':'NOT_ESTABLISHED','obligations':OBLIGATIONS,'stages':{},'blockers':[]}
     def save():atomic_json(folder/'report.json',r)
     def stage(name,expected,fn):
-        print('LAW_SLH BEGIN',name,flush=True)
+        print('LAW_STABLE_HUB BEGIN',name,flush=True)
         try:row=fn()
         except Exception as exc:row={'status':'ERROR','diagnostic':str(exc),'traceback':traceback.format_exc()}
         r['stages'][name]=row
         if row.get('status')!=expected:
-            r['blockers'].append(name);print('LAW_SLH BLOCKER',json.dumps({'stage':name,'expected':expected,'observed':row.get('status'),'diagnostic':row.get('diagnostic'),'detail':row.get('traceback'),'report':str(folder/'report.json')}),flush=True)
-        save();print('LAW_SLH END',name,row.get('status'),flush=True);return row
+            r['blockers'].append(name);print('LAW_STABLE_HUB BLOCKER',json.dumps({'stage':name,'expected':expected,'observed':row.get('status'),'diagnostic':row.get('diagnostic'),'detail':row.get('traceback'),'report':str(folder/'report.json')}),flush=True)
+        save();print('LAW_STABLE_HUB END',name,row.get('status'),flush=True);return row
     # Source proof inventory also validates the changed, reviewed context pins.
     def inventory():
         _,_,_,meta=proof_stable_hub.inventory(root);return {'status':'PASS','proof_provenance':meta,'adversarial_census':adv.inventory(root)}
@@ -156,7 +156,7 @@ def run(root,folder,args):
             stage('source_laws','B03_SCOPED_SOURCE_LAWS_VERIFIED' if not args.source_only else 'B03_INCOMPLETE',lambda:b03_acceptance.run(root,folder/'source_laws',proof_args))
             stage('adversarial','SOURCE_ONLY_PREPARED' if args.source_only else 'LEAN_ADVERSARIAL_LAWS_SCOPED_OK',lambda:adv.run(root,folder/'adversarial',args.source_only,args.timeout))
         else:
-            target=root/'runtime/reports/python3_to_bend2_b03d'/('law-slh-'+uuid.uuid4().hex[:16])
+            target=root/'runtime/reports/python3_to_bend2_b03d'/('law-stable-hub-'+uuid.uuid4().hex[:16])
             stage('current_source','SERVICE_ENTRY_EMITTED_NOT_CERTIFIED',lambda:b03d_compile.run(root,target,source_only=True,without_temporal=True,timeout=args.timeout))
             if not r['blockers']:
                 def native():
@@ -169,9 +169,9 @@ def run(root,folder,args):
     drift=[rel for rel,sha in before.items() if not (root/rel).is_file() or e.sha((root/rel).read_bytes())!=sha]
     r['source_integrity']='FAIL' if drift else 'PASS'
     if drift:r['blockers'].append('source_integrity');r['drift']=drift
-    r['status']='BLOCKED' if r['blockers'] else ('SOURCE_ONLY_PREPARED' if args.source_only else 'LAW_SLH_NEW_LAWS_PASS' if args.new_laws_only else 'LAW_SLH_SCOPED_PROOFS_PASS' if args.proof_only else 'LAW_SLH_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN')
+    r['status']='BLOCKED' if r['blockers'] else ('SOURCE_ONLY_PREPARED' if args.source_only else 'LAW_STABLE_HUB_NEW_LAWS_PASS' if args.new_laws_only else 'LAW_STABLE_HUB_SCOPED_PROOFS_PASS' if args.proof_only else 'LAW_STABLE_HUB_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN')
     r['not_executed']=[x for x in ('source_laws','adversarial','current_source','native') if x not in r['stages']];save()
-    print('LAW_SLH SUMMARY',json.dumps({'status':r['status'],'blockers':r['blockers'],'not_executed':r['not_executed'],'report':str(folder/'report.json')}),flush=True);return r
+    print('LAW_STABLE_HUB SUMMARY',json.dumps({'status':r['status'],'blockers':r['blockers'],'not_executed':r['not_executed'],'report':str(folder/'report.json')}),flush=True);return r
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--timeout',type=int,default=600);p.add_argument('--new-laws-only',action='store_true');p.add_argument('--proof-only',action='store_true');p.add_argument('--source-only',action='store_true');p.add_argument('--partition-strategy',choices=('baseline','static','profile'),default='static');p.add_argument('--partition-profile',type=Path);a=p.parse_args(argv)
@@ -180,7 +180,7 @@ def main(argv=None):
     if a.timeout<=0:p.error('positive timeout required')
     if not a.source_only and not (sys.platform=='linux' and os.environ.get('PY2BEND_EXECUTION_BACKEND')=='docker-v1'):
         from . import docker_toolchain
-        return docker_toolchain.main(['--memory','20g','--cpus','2','run','module','law_slh',*(sys.argv[1:] if argv is None else argv)])
-    folder=ROOT/'runtime/reports/law-slh'/('run-'+uuid.uuid4().hex[:16]);r=run(ROOT,folder,a)
+        return docker_toolchain.main(['--memory','20g','--cpus','2','run','module','law_stable_hub',*(sys.argv[1:] if argv is None else argv)])
+    folder=ROOT/'runtime/reports/law-stable-hub'/('run-'+uuid.uuid4().hex[:16]);r=run(ROOT,folder,a)
     return 0 if not r['blockers'] and not a.source_only else 2
 if __name__=='__main__':raise SystemExit(main())

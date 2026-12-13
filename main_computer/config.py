@@ -119,7 +119,7 @@ class MainComputerConfig:
     ollama_base_url: str = "http://localhost:11434"
     nanojev_base_url: str = "http://127.0.0.1:9765"
     nanojev_timeout_s: float = 600.0
-    ollama_timeout_s: float = 600.0
+    ollama_timeout_s: float = 1800.0
     ollama_think: bool | str | None = DEFAULT_OLLAMA_THINK
     openai_base_url: str | None = None
     ollama_debug_passcode: str | None = None
@@ -219,9 +219,9 @@ class MainComputerConfig:
             else:
                 model = DEFAULT_OLLAMA_MODEL
         try:
-            ollama_timeout_s = float(os.environ.get("MAIN_COMPUTER_OLLAMA_TIMEOUT_S", "600"))
+            ollama_timeout_s = float(os.environ.get("MAIN_COMPUTER_OLLAMA_TIMEOUT_S", "1800"))
         except ValueError:
-            ollama_timeout_s = 600.0
+            ollama_timeout_s = 1800.0
         try:
             executor_timeout_s = float(os.environ.get("MAIN_COMPUTER_EXECUTOR_TIMEOUT_S", "120"))
         except ValueError:

@@ -159,7 +159,8 @@ def discover(root: Path) -> tuple[Service, ...]:
     site_copies = tuple(sorted(p.relative_to(root).as_posix() for p in
                                (root / 'runtime/websites').glob('*/.main-computer/runtime/app.py')))
     site = closure('website_server_local_or_remote_if_used', (), (SITE_BUILD, SITE_ENTRY, *site_copies))
-    return hub, seh, site
+    local_slh = closure('slh', ('main_computer.slh.organization_service',), ())
+    return hub, seh, local_slh, site
 
 
 # Actual top-level functions, extracted verbatim from deployment source.

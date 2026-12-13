@@ -1,6 +1,6 @@
 import Lean
 set_option autoImplicit false
-namespace SLHGoverningLaws
+namespace StableHubGoverningLaws
 
 -- Authoritative, immutable request identity; values are exact integer credit wei.
 structure Intent where
@@ -134,23 +134,23 @@ theorem foreign_account_inert (ledger : Nat → Int) (owner other : Nat) (delta 
 
 theorem owner_exact (ledger : Nat → Int) (owner : Nat) (delta : Int) : change ledger owner delta owner = ledger owner + delta := by simp [change]
 
-#print axioms SLHGoverningLaws.replay_exact
-#print axioms SLHGoverningLaws.wallet_conflict
-#print axioms SLHGoverningLaws.run_conflict
-#print axioms SLHGoverningLaws.partition_conflict
-#print axioms SLHGoverningLaws.maximum_conflict
-#print axioms SLHGoverningLaws.foreign_intention_inert
-#print axioms SLHGoverningLaws.step_identity
-#print axioms SLHGoverningLaws.released_inert
-#print axioms SLHGoverningLaws.settled_inert
-#print axioms SLHGoverningLaws.history_identity
-#print axioms SLHGoverningLaws.history_released
-#print axioms SLHGoverningLaws.history_settled
-#print axioms SLHGoverningLaws.value_exact
-#print axioms SLHGoverningLaws.history_value
-#print axioms SLHGoverningLaws.claim_replay_exact
-#print axioms SLHGoverningLaws.claim_conflict
-#print axioms SLHGoverningLaws.select_all_conflict
-#print axioms SLHGoverningLaws.foreign_account_inert
-#print axioms SLHGoverningLaws.owner_exact
-end SLHGoverningLaws
+#print axioms StableHubGoverningLaws.replay_exact
+#print axioms StableHubGoverningLaws.wallet_conflict
+#print axioms StableHubGoverningLaws.run_conflict
+#print axioms StableHubGoverningLaws.partition_conflict
+#print axioms StableHubGoverningLaws.maximum_conflict
+#print axioms StableHubGoverningLaws.foreign_intention_inert
+#print axioms StableHubGoverningLaws.step_identity
+#print axioms StableHubGoverningLaws.released_inert
+#print axioms StableHubGoverningLaws.settled_inert
+#print axioms StableHubGoverningLaws.history_identity
+#print axioms StableHubGoverningLaws.history_released
+#print axioms StableHubGoverningLaws.history_settled
+#print axioms StableHubGoverningLaws.value_exact
+#print axioms StableHubGoverningLaws.history_value
+#print axioms StableHubGoverningLaws.claim_replay_exact
+#print axioms StableHubGoverningLaws.claim_conflict
+#print axioms StableHubGoverningLaws.select_all_conflict
+#print axioms StableHubGoverningLaws.foreign_account_inert
+#print axioms StableHubGoverningLaws.owner_exact
+end StableHubGoverningLaws

@@ -12,6 +12,7 @@ mathics = ["Mathics3==10.0.0"]
 
 [project.scripts]
 main-computer = "main_computer.cli:main"
+antigit = "main_computer.antigit_cli:main"
 
 [tool.setuptools.packages.find]
 include = ["main_computer*", "tools", "tools.mother", "tools.mother.common"]
