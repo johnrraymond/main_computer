@@ -15,7 +15,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('command',choices=('inventory','audit-retained','admit-stable-hub','prepare','verify'));p.add_argument('--no-build',action='store_true',help='Prepare only from verified retained artifacts; never compile or provision');p.add_argument('--allow-stable-hub-rebuild',action='store_true',help='Explicitly authorize a Stable Hub full-build campaign only if retained ELF equivalence is refused')
+    p.add_argument('command',choices=('inventory','audit-retained','admit-stable-hub','prepare','verify','compile'));p.add_argument('target',nargs='?',choices=('all','slh','stable-hub','seh'));p.add_argument('--no-build',action='store_true',help='Prepare only from verified retained artifacts; never compile or provision');p.add_argument('--allow-stable-hub-rebuild',action='store_true',help='Explicitly authorize a Stable Hub full-build campaign only if retained ELF equivalence is refused')
     for name in ('stable-hub','seh'):
         group=p.add_mutually_exclusive_group()
         group.add_argument('--'+name+'-admission');group.add_argument('--'+name+'-release');group.add_argument('--'+name+'-build',action='store_true',help='Select ordinary build/cache policy for this service instead of automatic retained/published discovery')
@@ -30,7 +30,9 @@ def main(argv=None):
         if receipt:selections[name]={'origin':'retained','receipt':receipt}
         if tag:selections[name]={'origin':'published','tag':tag,**({'manifest_sha256':digest} if digest else {})}
     if selections and a.command not in ('inventory','prepare'):p.error('Artifact selection applies only to inventory and prepare')
-    if (a.no_build or a.allow_stable_hub_rebuild) and a.command!='prepare':p.error('Build options apply only to prepare')
+    if a.target and a.command!='compile':p.error('Target applies only to compile')
+    if a.no_build and a.command!='prepare':p.error('--no-build applies only to prepare')
+    if a.allow_stable_hub_rebuild and a.command not in ('prepare','compile'):p.error('Rebuild option applies only to prepare or compile')
     if a.no_build and a.allow_stable_hub_rebuild:p.error('Conflicting build options')
     folder=ROOT/'runtime/reports/native-distribution/operations'/('run-'+uuid.uuid4().hex)
     folder.mkdir(parents=True,exist_ok=False);path=folder/'report.json'
@@ -40,11 +42,14 @@ def main(argv=None):
     try:
         options={'no_build':True} if a.no_build else {'allow_stable_hub_rebuild':True} if a.allow_stable_hub_rebuild else {}
         if selections:options['selections']=selections
+        if a.command=='compile':options['target']=a.target or 'all'
         result=getattr(Preparation(ROOT),a.command.replace('-','_'))(**options)
-        code=2 if result['status']=='TOOLCHAIN_NOT_READY' else 0
+        code=2 if result['status'] in ('TOOLCHAIN_NOT_READY','BLOCKED') else 0
     except KeyboardInterrupt:result={'status':'CANCELLED','message':'Interrupted by operator.'}
     except RevisionError as exc:
         result={'status':'BLOCKED',**exc.payload()}
+        if exc.code=='PREPARATION_NATIVE_TARGET_REQUIRED':
+            result['next_actions']=[{'label':'Attempt actual local SLH compilation','commands':['python -m tools.native_distribution compile slh']},{'label':'Attempt all three service targets','commands':['python -m tools.native_distribution compile all']},{'label':'Inspect available artifacts and outstanding qualification','commands':['python -m tools.native_distribution inventory']}]
         command=result.get('commit_push_command')
         if command:
             from tools.hub_control.common.deployment import _powershell_single_quote
@@ -68,10 +73,10 @@ def main(argv=None):
         print('\nBIN03A_GIT_COMMIT_PUSH_COMMAND:',file=sys.stderr,flush=True)
         print(command,file=sys.stderr,flush=True)
     elif a.command=='inventory' and result.get('status')=='INVENTORIED':
-        summary={k:result[k] for k in ('command','status','planned_campaigns','report')}
+        summary={k:result[k] for k in ('command','status','planned_campaigns','planned_compiler_attempts','qualification_pending','report')}
         summary['artifacts']={}
         for name,row in result['artifacts'].items():
-            item={k:row[k] for k in ('state','entry','deployment','action','size','discovery_notes') if k in row}
+            item={k:row[k] for k in ('state','entry','deployment','action','size','discovery_notes','compile_command') if k in row}
             if row.get('selection',{}).get('origin')=='published':item['release']=row['selection']['tag']
             item['historical_candidates']=len(row.get('legacy_candidates',[]))
             summary['artifacts'][name]=item

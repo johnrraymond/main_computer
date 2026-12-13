@@ -121,7 +121,7 @@ def test_empty_remote_is_not_inferred_from_404(monkeypatch):
     import contextlib,io
     remote=o.GitHubReleases()
     def missing():o.fail('OFFICIAL_RELEASE_NOT_FOUND','fixture 404',409)
-    monkeypatch.setattr(remote,'latest',missing)
+    monkeypatch.setattr(remote,'_latest_metadata',missing)
     @contextlib.contextmanager
     def listing(url):yield io.BytesIO(b'[]')
     monkeypatch.setattr(remote,'open',listing)

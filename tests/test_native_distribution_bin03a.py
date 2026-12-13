@@ -62,6 +62,10 @@ def emit(root,native,run_id):
 
 @pytest.fixture
 def env(tmp_path,monkeypatch):
+    # Isolate the previously qualified two-target mechanics. SID02 tests restore
+    # the real mandatory SLH gate and exercise its refusal independently.
+    monkeypatch.setattr(p,'UNIMPLEMENTED',())
+    monkeypatch.setattr(o,'UNIMPLEMENTED',())
     root=tmp_path/'main_computer';root.mkdir();git(root,'init','-b','main');git(root,'config','user.email','fixture@example.invalid');git(root,'config','user.name','Fixture')
     write(root/'.gitignore',b'runtime/reports/\nruntime/revision-service/\n')
     # Minimal real deployment and proof declarations, not a mocked scope.

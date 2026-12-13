@@ -47,6 +47,7 @@ def action(label, *commands):
 
 def preparation_options():
     return [action('Inspect available executables and planned builds', PREP_CLI+'inventory'),
+            action('Attempt the actual local organization SLH compiler', PREP_CLI+'compile slh'),
             action('Check the existing preparation without changing it', PREP_CLI+'verify'),
             action('Prepare using qualified executables only; never compile', PREP_CLI+'prepare --no-build'),
             action('Prepare and allow required compilation', PREP_CLI+'prepare'),
@@ -61,8 +62,8 @@ class PublicationRecovery(RevisionError):
         if o.UNIMPLEMENTED:
             self.details['missing_native_targets'] = list(o.UNIMPLEMENTED)
             self.details['native_target_note'] = ('The commands operate on currently registered targets only. '
-                'A complete three-service release requires the missing native targets to be implemented; '
-                'these commands cannot supply that implementation.')
+                'A complete three-service release requires the missing native targets to be qualified; '
+                'compile slh attempts the real entry but does not admit unqualified output.')
 
     def payload(self):
         return {**super().payload(), **self.details}
@@ -411,6 +412,8 @@ class Publication:
     def manual(self): self.prep.manual()
 
     def verify_preparation(self):
+        if o.UNIMPLEMENTED:
+            blocked('BINARY_PUBLICATION_NATIVE_TARGET_REQUIRED','Complete release requires qualified native targets: '+', '.join(o.UNIMPLEMENTED),preparation_options())
         try:
             return self.prep.verify()
         except FileNotFoundError:

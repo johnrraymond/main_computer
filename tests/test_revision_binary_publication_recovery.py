@@ -26,7 +26,9 @@ def test_obsolete_pointer_gives_choices_then_restage(publisher,monkeypatch):
     pub.publisher_check();pub.publish();obsolete(pub)
     previous=list(remote.effects)
     original=(pub.repo/'releases/safe-2/manifest.json').read_bytes()
-    with pytest.raises(RevisionError) as err:pub.publish()
+    with monkeypatch.context() as ctx:
+        ctx.setattr(b.o,'UNIMPLEMENTED',('slh',))
+        with pytest.raises(RevisionError) as err:pub.publish()
     assert err.value.code=='BINARY_PUBLICATION_POINTER_REFUSED'
     assert {b.PREP_CLI+'inventory',b.PREP_CLI+'verify',b.PREP_CLI+'prepare --no-build',b.PREP_CLI+'prepare',b.STAGE_COMMAND}<=set(commands(err.value))
     assert err.value.payload()['missing_native_targets']==['slh']

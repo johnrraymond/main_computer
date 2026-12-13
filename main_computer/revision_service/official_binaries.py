@@ -66,19 +66,31 @@ class GitHubReleases:
             fail('OFFICIAL_REMOTE_UNAVAILABLE' if code in (429,500,502,503,504) else 'OFFICIAL_REMOTE_REFUSED',f'Official repository HTTP {code}.',503 if code in (429,500,502,503,504) else 409)
         except (OSError, TimeoutError) as e:
             fail('OFFICIAL_REMOTE_UNAVAILABLE',f'Official repository connection failed ({type(e).__name__}).',503)
-    def latest(self):
+    def _latest_metadata(self):
         with self.open(API+'/releases/latest') as r: raw=r.read(MAX_META+1)
         try:
             if len(raw)>MAX_META:raise ValueError()
-            m=json.loads(raw); tag=m['tag_name']
-            if m['draft'] or m['prerelease'] or not TAG.fullmatch(tag):raise ValueError()
-            if not set(FILES)<= {x['name'] for x in m['assets'] if x['state']=='uploaded'}:raise ValueError()
-        except (ValueError,TypeError,KeyError,AttributeError):fail('OFFICIAL_RELEASE_INVALID','Expected a complete published Safe Mode release.',409)
+            m=json.loads(raw);tag=m['tag_name']
+            if m['draft'] is not False or m['prerelease'] is not False or not TAG.fullmatch(tag):raise ValueError()
+            assets=m['assets']
+            if not isinstance(assets,list) or any(not isinstance(x,dict) or not isinstance(x.get('name'),str) or not isinstance(x.get('state'),str) for x in assets):raise ValueError()
+            return tag,{x['name'] for x in assets if x['state']=='uploaded'}
+        except (ValueError,TypeError,KeyError,AttributeError):fail('OFFICIAL_RELEASE_INVALID','Expected valid published Safe Mode release metadata.',409)
+
+    def latest(self):
+        tag,assets=self._latest_metadata()
+        if not set(FILES)<=assets:fail('OFFICIAL_RELEASE_INVALID','Expected a complete published Safe Mode release.',409)
         return tag
+
     def latest_for_preparation(self):
-        # A 404 alone might mean that the repository is inaccessible. Only a
-        # successful empty release listing authorizes the first-build path.
-        try:return self.latest()
+        # A readable published Safe Mode release lacking current assets is not
+        # a reuse candidate. This does not relax receiver admission or allow
+        # connection errors to masquerade as missing binaries.
+        try:
+            tag,assets=self._latest_metadata()
+            if not set(FILES)<=assets:
+                fail('OFFICIAL_RELEASE_INCOMPATIBLE',f'{tag} lacks current service assets; no automatic reuse.',409)
+            return tag
         except RevisionError as exc:
             if exc.code!='OFFICIAL_RELEASE_NOT_FOUND':raise
         with self.open(API+'/releases?per_page=1') as r:raw=r.read(MAX_META+1)
