@@ -20,7 +20,7 @@ Typical usage from the repository root::
 stale proof remains visible but non-blocking unless opt-in evidence policies
 are enabled. ``--release-gate`` requires fresh canonical functional acceptance
 bound to the exact repository source fingerprint. FLOG is excluded from that
-decision. App/scenario-scoped reports remain diagnostic inputs and cannot
+decision. Standalone portable promotion is separately qualified. App/scenario-scoped reports remain diagnostic inputs and cannot
 silently replace repository-wide proof.
 """
 
@@ -1000,7 +1000,7 @@ def _native_effect_contracts_pass(repo: Path, registry: Any, app_id: str,
     """
     from main_computer import mcel_acceptance_runner as runner
     if bindings is None:
-        bindings, _ = runner.load_bindings(runner.DEFAULT_BINDINGS, repo)
+        _, bindings, _ = runner.discover_acceptance_sources(repo, registry)
     blocks = [b for b in runner.acceptance_contracts(registry) if b.app == app_id]
     due = {b.block_id: b for b in blocks if b.status in runner.ENFORCEABLE_STATUSES}
     apps = [a for a in _safe_list(acceptance.get("results")) if _safe_dict(a).get("appId") == app_id]
@@ -1962,7 +1962,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "- Evidence carrying a different repository fingerprint is rejected and cannot prove app truth.",
             "- Use `--require-repo-match` to reject otherwise unbound legacy evidence.",
             "- `--release-gate` requires fresh exact-source canonical functional acceptance, not FLOG or composite semantic-runtime maturity. Run FLOG diagnostics and explicit runtime qualification separately.",
-            "- `--release-gate` also requires exact repository-bound portable proof for Calculator and Code Editor.",
+            "- Standalone Calculator and Code Editor portable proof is a separate opt-in certification; it does not gate host release.",
             "- Portable-package certification is a separate bounded-fixture claim; it never changes app authoring or production authority.",
             "- Promotion readiness is advisory and never mutates the app-surface registry.",
             "",
@@ -2074,7 +2074,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "Release-grade functional gate: require fresh canonical acceptance and exact "
-            "repository matching. FLOG runtime diagnostics are excluded."
+            "repository matching. FLOG and standalone portable promotion are excluded."
         ),
     )
     parser.add_argument(
@@ -2262,8 +2262,10 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
         except ValueError as exc:
             raise McelTruthAuditError(str(exc)) from exc
     check = bool(args.check or release_gate or app_id)
-    if release_gate and (args.require_fresh_runtime or getattr(args, "require_portable_promotion", False)):
-        raise McelTruthAuditError("Run explicit runtime qualification or portable promotion separately from --release-gate; FLOG is not release evidence.")
+    if release_gate and (args.require_fresh_runtime or getattr(args, "require_portable_promotion", False)
+                         or getattr(args, "require_portable_certification", False)
+                         or getattr(args, "portable_certificate", None)):
+        raise McelTruthAuditError("Run explicit runtime qualification or portable certification/promotion separately from --release-gate; neither is host release evidence.")
     require_fresh_runtime = bool(args.require_fresh_runtime or app_id)
     require_acceptance = bool(args.require_acceptance or release_gate or app_id)
     require_repo_match = bool(getattr(args, "require_repo_match", False) or release_gate or app_id)
@@ -2412,7 +2414,7 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
                 category="required-evidence-gap", source="mcel-truth-audit-policy",
             ))
         else:
-            bindings, _ = runner.load_bindings(runner.DEFAULT_BINDINGS, repo)
+            _, bindings, _ = runner.discover_acceptance_sources(repo, registry)
             due_apps = sorted({block.app for block in contracts
                                if block.status in runner.ENFORCEABLE_STATUSES} - retired)
             unhealthy = [app for app in due_apps if not _native_effect_contracts_pass(
@@ -2431,10 +2433,20 @@ def run_audit(args: argparse.Namespace, *, repo: Path | None = None) -> dict[str
             report["summary"]["status"] = "fail"
     if app_id:
         return report
+    if release_gate:
+        # Standalone portable products have a separate proof/promotion policy.
+        # Do not even load or verify their receipts in host certification.
+        report["configuration"]["requirePortableCertification"] = False
+        report["configuration"]["requirePortablePromotion"] = False
+        report["summary"]["portableCertificationStatus"] = "not-required-for-release"
+        report["summary"]["portableActivePromotionStatus"] = "not-required-for-release"
+        report["summary"]["portablePromotionEligibleAppIds"] = []
+        report["summary"]["portableActivePromotionAppIds"] = []
+        return report
     portable_path=getattr(args,"portable_certificate",None) or DEFAULT_PORTABLE_CERTIFICATE
     report=apply_portable_certification(
         report,repo=repo,certificate_path=portable_path,
-        required=bool(getattr(args,"require_portable_certification",False) or release_gate),
+        required=bool(getattr(args,"require_portable_certification",False)),
         now=now,max_evidence_age_hours=float(args.max_evidence_age_hours),
     )
     report=apply_active_portable_promotion(report,repo=repo,
@@ -2459,6 +2471,7 @@ def _print_summary(report: Mapping[str, Any], paths: Mapping[str, str] | None) -
     for app_id, proof in sorted(_safe_dict(report.get("nativeOperationalProofs")).items()):
         print(f"native_operational_evidence: {app_id} {proof.get('status')} {proof.get('reason')}")
     print(f"promotion_ready: {summary.get('promotionReadyAppIds', [])}")
+    print(f"portable_certification: {summary.get('portableCertificationStatus', 'not-evaluated')}")
     print(f"portable_active_releases: {summary.get('portableActivePromotionAppIds', [])}")
     print(f"evidence_bindings: {summary.get('evidenceBindingStatuses', {})}")
     print(f"evidence_statuses: {summary.get('evidenceInputStatuses', {})}")

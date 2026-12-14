@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from .service import Git, RevisionError, fail
+from .preservation import classify
 
 MAX_TEXT_BYTES = 128 * 1024
 MAX_TEXT_LINES = 2000
@@ -144,13 +145,18 @@ def advise(root, *, intent='review', git=None):
     head=git.state(root)
     status=git.changes(root,summaries=False)
     rows=status['changes'];headers=status['headers']
-    untracked=[{'path':r['path'],'path_hex':r['path_hex'],'recommendation':'review_for_selected_commit_or_shelf','classification':'intent_not_inferred'} for r in rows if r['kind']=='untracked']
+    candidates=[{'path':r['path'],'path_hex':r['path_hex']} for r in rows if r['kind']=='untracked']
+    tracked=git.run(root,'ls-files','--cached','-z',output_limit=16*1024*1024)[1].split(b'\0') if candidates else []
+    untracked,groups,counts=classify(candidates,(p for p in tracked if p),(bytes.fromhex(r['path_hex']) for r in rows if r['kind'] in ('ordinary','rename_or_copy')))
     conflicts=[r['path'] for r in rows if r['kind']=='unmerged']
     staged=[r['path'] for r in rows if r['kind'] not in ('ignored','untracked','unmerged') and r['index_status']!='.']
     unstaged=[r['path'] for r in rows if r['kind'] not in ('ignored','untracked','unmerged') and r['worktree_status']!='.']
     actions=[]
     if conflicts: actions.append('resolve_existing_conflicts')
     if untracked: actions.append('review_untracked_for_preservation')
+    if counts.get('include_candidate'): actions.append('review_selected_add_candidates')
+    if counts.get('shelf_candidate'): actions.append('review_shelf_candidates')
+    if counts.get('private_review'): actions.append('review_private_preservation_without_staging')
     if staged or unstaged: actions.append('review_selected_work_before_commit_or_shelf')
     incoming=None
     if intent=='incorporate_incoming':
@@ -165,4 +171,4 @@ def advise(root, *, intent='review', git=None):
             elif a: actions.append('review_publication')
         else: actions.append('upstream_not_established')
     if not actions: actions=['no_outstanding_action_observed']
-    return {'schema':'revision-advice-v1','intent':intent,'head':head,'state_token':status['state_token'],'untracked':untracked,'staged':staged,'unstaged':unstaged,'conflicts':conflicts,'actions':actions,'incoming':incoming,'remote_freshness':'cached_only_not_contacted','atomic_snapshot':False,'production_write_requested':False,'pocket_created':False,'approval':False,'limitations':['ignored_content_not_enumerated','no_semantic_file_classification','no_live_remote_observation','no_native_merge_equivalence','rename_attributes_and_submodule_behavior_unqualified','no_rebase_or_push_analysis','observations_not_atomic']}
+    return {'schema':'revision-advice-v1','intent':intent,'head':head,'state_token':status['state_token'],'untracked':untracked,'preservation_groups':groups,'preservation_counts':counts,'staged':staged,'unstaged':unstaged,'conflicts':conflicts,'actions':actions,'incoming':incoming,'remote_freshness':'cached_only_not_contacted','atomic_snapshot':False,'production_write_requested':False,'pocket_created':False,'approval':False,'limitations':['ignored_content_not_enumerated','topology_and_filename_heuristics_not_content_review','no_live_remote_observation','no_native_merge_equivalence','rename_attributes_and_submodule_behavior_unqualified','no_rebase_or_push_analysis','observations_not_atomic']}

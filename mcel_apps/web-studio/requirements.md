@@ -110,3 +110,70 @@ WS-R01–R15 and WB-A01–A35 remain governing. Actual GrapesJS, live Directus, 
 | semantic-runtime | Full canonical mounting, real operational receipts, recovery and all applicable WB-A gates; no adapter-readiness shortcut. |
 
 The existing WS acceptance ledger owns these gates. Retirement does not waive any of them.
+
+## Release registry projection (F3D)
+
+The existing WS-R01–R15 and WB-A01–A35 ledgers remain governing; this projection enrolls the successor identity and its already-declared five contracts without claiming comprehensive live parity.
+
+```mcel-app
+id: web-studio
+title: Web Studio
+status: specified
+current_runtime_status: paired-source-compiled
+target_runtime_status: semantic-runtime-proven
+dominant_object: Selected website and saved revision
+primary_user_goal: Author, preview and explicitly publish a selected website while preserving source and runtime authority.
+current_sources:
+  - mcel_apps/web-studio/application.js
+verification: Existing five scoped isolated acceptance contracts; see pretty_docs/web-studio/requirements.md and acceptance ledger for remaining obligations.
+```
+
+```mcel-use-case
+id: web-studio.use-case.author-preview-publish
+app: web-studio
+status: specified
+type: website-authoring
+primary_object: Selected website and saved revision
+user_goal: Discover, edit, preview, save and deliberately publish the selected website.
+acceptance: WS-R01–R05, WS-R09–R10; existing website-project-model, save-preview-revision-boundaries and publishing-lanes contracts.
+```
+
+```mcel-region
+id: web-studio.region.workspace
+app: web-studio
+status: specified
+region: Website authoring workspace
+role: primary-workspace
+responsibility: Preserve selected site identity, design and source editing, preview, runtime configuration and publication evidence.
+```
+
+```mcel-requirement
+id: web-studio.requirement.revision-publication-boundary
+app: web-studio
+status: specified
+type: safety
+aspect: authority
+object: Selected website and saved revision
+requirement: Keep save, preview, deployment planning, confirmed deployment and repository mutation distinct; refuse stale revisions and foreign site scope.
+acceptance: WS-R02–R05, WS-R09–R10, WS-R15; preserve author-owned artifacts and require actual target-bound publication receipts.
+```
+
+```mcel-intent
+id: web-studio.intent.save-reviewed-site
+app: web-studio
+status: specified
+intent: Save reviewed website changes
+risk: local-file-mutation
+requires: Exact site identity and current saved revision, reviewed changes and explicit Save.
+produces: Revision-checked save outcome without implicit deployment or repository mutation.
+```
+
+```mcel-finding
+id: web-studio.finding.release-evidence-scope
+app: web-studio
+status: open
+aspect: evidence
+severity: info
+problem: Isolated successor contracts do not certify all actual-engine authoring, live runtime, publication, authenticated navigation and hosted cutover obligations in the existing ledgers.
+desired_behavior: Preserve independent operational evidence requirements and do not infer live success from isolated acceptance.
+```

@@ -687,15 +687,15 @@ class Compiler:
             if isinstance(n,ast.Expr) and isinstance(n.value,ast.Constant) and type(n.value.value) is str or isinstance(n,ast.Pass):continue
             if isinstance(n,ast.ImportFrom) and n.module=='__future__' and not n.level and all(a.name=='annotations' and not a.asname for a in n.names):continue
             if isinstance(n,(ast.Import,ast.ImportFrom)):
-                if isinstance(n,ast.Import):rows=[(a.name,None,a.asname or a.name.split('.')[0]) for a in n.names]
+                if isinstance(n,ast.Import):rows=[(a.name,None,a.asname or a.name.split('.')[0],a.asname is None and '.' in a.name) for a in n.names]
                 else:
                     base=n.module or ''
                     if n.level:
                         pkg=mod.name if mod.path.endswith('/__init__.py') else mod.name.rpartition('.')[0];parts=pkg.split('.') if pkg else []
                         if n.level>len(parts):self.fail(n,'relative import escapes package',mod)
                         base='.'.join(parts[:len(parts)-n.level+1]+([base] if base else []))
-                    rows=[(base,a.name,a.asname or a.name) for a in n.names]
-                for module,member,name in rows:
+                    rows=[(base,a.name,a.asname or a.name,False) for a in n.names]
+                for module,member,name,unaliased_dotted in rows:
                     local=self.local_module(module,mod,n)
                     if local:
                         if member is None:
@@ -732,7 +732,16 @@ class Compiler:
                         if module not in FOREIGN_IMPORTS or member and FOREIGN_IMPORTS[module] is not None and member not in FOREIGN_IMPORTS[module]:self.fail(n,'native foreign binding unavailable: '+module+('.'+member if member else ''),mod)
                         if module=='decimal':self.stateful_decimal=True;self.integer_runtime=True
                         if module=='typing' and not future:self.fail(n,'typing import needs postponed annotations',mod)
-                        binding=('foreign',module,member)
+                        if unaliased_dotted:
+                            # Python binds the root package, not the leaf module.
+                            # Only explicitly imported, reviewed children are linked.
+                            # Repeated sibling imports extend the same static namespace.
+                            previous=mod.imports.get(name)
+                            if previous and previous[:2]==('foreign_namespace',name):
+                                mod.imports[name]=('foreign_namespace',name,tuple(sorted(set(previous[2])|{module})))
+                                continue
+                            binding=('foreign_namespace',name,(module,))
+                        else:binding=('foreign',module,member)
                     mod.imports[name]=self.bind(mod,name,binding,n)
                 continue
             if isinstance(n,ast.FunctionDef):
@@ -1122,6 +1131,12 @@ class Compiler:
             if n.id in BUILTINS and n.id not in sc.module.bindings:return ('builtin',n.id)
         if isinstance(n,ast.Attribute):
             ref=self.lookup_binding(n.value,sc)
+            if ref and ref[0]=='foreign_namespace':
+                child=ref[1]+'.'+n.attr
+                if any(path.startswith(child+'.') for path in ref[2]):return ('foreign_namespace',child,ref[2])
+                if child in ref[2]:return ('foreign',child,None)
+                if ref[1] in ref[2] and FOREIGN_IMPORTS[ref[1]] is not None and n.attr in FOREIGN_IMPORTS[ref[1]]:return ('foreign',ref[1],n.attr)
+                self.fail(n,'unlinked foreign package member: '+child,sc.module)
             if ref and ref[0]=='foreign' and FOREIGN_IMPORTS[ref[1]] is not None:
                 member=(ref[2]+'.' if ref[2] else '')+n.attr
                 if member in FOREIGN_IMPORTS[ref[1]]:return ('foreign',ref[1],member)
@@ -1733,14 +1748,17 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         exprs=[self.websocket_callback(x,sc,1) if i==handler_i else self.websocket_callback(x,sc,2) if i==http_i else self.expr(x,sc) for i,x in enumerate(nodes)]
         return self.fn('String',['frame'],self.evals([self.call(x,'frame') for x in exprs],'String',['frame'],lambda v:[self.raw('ws_listen_extended',[v[order[i]] for i in (1,2,5,0,3,6,7,8,9)])]))
     def has_url_domain(self):
-        return any(b[:2]==("foreign","urllib.request") for m in self.modules.values() for b in m.imports.values())
+        return self.has_foreign_domain("urllib.request")
+
+    def has_foreign_domain(self, module):
+        return any(b[:2]==("foreign",module) or b[0]=="foreign_namespace" and module in b[2] for m in self.modules.values() for b in m.imports.values())
 
     def has_fdb_domain(self):
         if not hasattr(self,'_fdb_domain'):
-            self._fdb_domain=any(b[:2]==('foreign','fdb') for m in self.modules.values() for b in m.imports.values()) or any(isinstance(x,ast.Import) and any(a.name=='fdb' for a in x.names) for m in self.modules.values() for x in ast.walk(m.tree))
+            self._fdb_domain=self.has_foreign_domain('fdb') or any(isinstance(x,ast.Import) and any(a.name=='fdb' for a in x.names) for m in self.modules.values() for x in ast.walk(m.tree))
         return self._fdb_domain
     def has_websocket_domain(self):
-        return self.ws_runtime or any(b[:2]==('foreign','websockets.sync.server') for m in self.modules.values() for b in m.imports.values()) or any(isinstance(x,ast.ImportFrom) and x.module=='websockets.sync.server' for m in self.modules.values() for x in ast.walk(m.tree))
+        return self.ws_runtime or self.has_foreign_domain('websockets.sync.server') or any(isinstance(x,ast.ImportFrom) and x.module=='websockets.sync.server' for m in self.modules.values() for x in ast.walk(m.tree))
 
     def entry_listener_gc_safe(self,n,sc):
         """Prove a narrowly scoped idle root boundary, not general live GC.

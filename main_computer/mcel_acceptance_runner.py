@@ -585,6 +585,19 @@ def combine_acceptance_sources(
     return contracts, bindings, metadata
 
 
+def discover_acceptance_sources(repo: Path, registry: Any, bindings_path: Path = DEFAULT_BINDINGS):
+    """One discovery path for execution and independent evidence admission."""
+    central, central_meta = load_bindings(bindings_path, repo)
+    _, package, package_meta = load_package_acceptance(repo)
+    contracts, bindings, metadata = combine_acceptance_sources(
+        contracts=acceptance_contracts(registry), central_bindings=central,
+        central_metadata=central_meta, package_bindings=package,
+        package_metadata=package_meta,
+    )
+    validate_bindings(contracts, bindings)
+    return contracts, bindings, metadata
+
+
 def validate_bindings(contracts: Sequence[Any], bindings: Mapping[str, Binding]) -> None:
     by_id = {block.block_id: block for block in contracts}
     unknown = sorted(set(bindings) - set(by_id))
@@ -902,6 +915,18 @@ def consumes_hosted_receipt(binding: Binding | None) -> bool:
     return binding is not None and HOSTED_CORE_SELECTOR in binding.selectors
 
 
+HOSTED_EDITOR_ISOLATED_COMMAND = (
+    "python -m tools.mcel_code_editor_full_functional_acceptance --mode isolated --profile full --signals integrated"
+)
+HOSTED_EDITOR_PREFLIGHT_COMMAND = (
+    "python -m tools.mcel_hosted_signal_cutover_acceptance --app code-editor --preflight-only"
+)
+HOSTED_EDITOR_ACCEPTANCE_COMMAND = (
+    "python -m tools.mcel_hosted_signal_cutover_acceptance --app code-editor "
+    "--allow-editor-read-history --authorize-disposable-writes"
+)
+
+
 def hosted_prerequisite_reason(repo: Path) -> str:
     """Check the existing hosted evidence consumer, never invoke its producer."""
     try:
@@ -915,7 +940,13 @@ def hosted_prerequisite_reason(repo: Path) -> str:
         receipt = json.loads(path.read_text(encoding="utf-8"))
         hosted.verify_code_editor_hosted_core_report(receipt, repo)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
-        return f"Hosted Code Editor evidence not admitted ({type(exc).__name__}); explicitly authorized current evidence is required."
+        # Only emit reviewed reason codes, never arbitrary receipt contents.
+        code = str(exc).split(":", 1)[0] if isinstance(exc, ValueError) else ""
+        known = {"HOSTED_REPORT_SCHEMA_MISMATCH", "HOSTED_EVIDENCE_HARNESS_MISMATCH",
+                 "HOSTED_EDITOR_CORE_INCOMPLETE", "HOSTED_EDITOR_CORE_SOURCE_DRIFT",
+                 "HOSTED_EDITOR_CORE_ISOLATED_CERT_DRIFT"}
+        reason = code if code in known else type(exc).__name__
+        return f"Hosted Code Editor evidence not admitted ({reason}); explicitly authorized current evidence is required."
     return ""
 
 
@@ -1287,17 +1318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.list_contracts:
             _progress("DISCOVERY BEGIN")
         registry = load_requirements_registry(repo)
-        contracts = acceptance_contracts(registry)
-        central_bindings, central_binding_metadata = load_bindings(args.bindings, repo)
-        _package_contracts, package_bindings, package_binding_metadata = load_package_acceptance(repo)
-        contracts, bindings, binding_metadata = combine_acceptance_sources(
-            contracts=contracts,
-            central_bindings=central_bindings,
-            central_metadata=central_binding_metadata,
-            package_bindings=package_bindings,
-            package_metadata=package_binding_metadata,
-        )
-        validate_bindings(contracts, bindings)
+        contracts, bindings, binding_metadata = discover_acceptance_sources(repo, registry, args.bindings)
         selected_apps = {safe_string(value) for value in args.app if safe_string(value)}
         known_apps = {safe_string(block.app) for block in contracts}
         unknown_apps = sorted(selected_apps - known_apps)
@@ -1368,8 +1389,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"contract_status_counts: {summary['contractStatusCounts']}")
         print(f"json: {repo_display_path(json_path, repo)}")
         print(f"markdown: {repo_display_path(markdown_path, repo)}")
+        hosted_blocked = False
         for item in report["results"]:
             print(f"  {item['status']}: {item['appId']}")
+            for record in item.get("contracts", []):
+                if record.get("status") == "prerequisite-unavailable":
+                    print(f"    {record['contractId']}: {record.get('reason', '')}")
+                    hosted_blocked |= HOSTED_CORE_SELECTOR in record.get("selectors", [])
+        if hosted_blocked:
+            print("Code Editor hosted evidence: use the running current-source Main Computer.")
+            print("  Refresh isolated certificate if absent/stale: " + HOSTED_EDITOR_ISOLATED_COMMAND)
+            print("  Check served source first: " + HOSTED_EDITOR_PREFLIGHT_COMMAND)
+            print("  Only with explicit authorization for read history and disposable writes: " + HOSTED_EDITOR_ACCEPTANCE_COMMAND)
+            print("  Then refresh canonical acceptance; do not overwrite it with an app-scoped report.")
 
     return 1 if args.check and report["status"] != "pass" else 0
 

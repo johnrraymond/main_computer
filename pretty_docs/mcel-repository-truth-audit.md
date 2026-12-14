@@ -115,7 +115,7 @@ report cannot block release. The composite `runtimeSurfaceProven` and
 Run `--check --require-fresh-runtime` or `--app` separately for runtime and
 architectural qualification. `--require-fresh-runtime` and explicit `--require-portable-promotion` cannot be
 combined with `--release-gate`; runtime selection flags are ignored in release
-mode. The independent portable certificate requirement is unchanged.
+mode. F3D separates standalone portable certification/promotion from host release; use `--require-portable-certification` or `--require-portable-promotion` separately. The release package/install gate is unchanged.
 `--latest-acceptance-evidence` remains available for intentional canonical
 discovery outside the conventional path; partial reports remain inadmissible.
 
@@ -435,9 +435,9 @@ python main_computer/mcel_truth_audit.py --require-portable-certification --chec
 
 The certifier writes the canonical UTF-8 evidence at
 `runtime/reports/mcel-portable/mcel-portable-certification.json`.
-`--release-gate` also requires this independently verified portable certificate,
-in addition to its canonical acceptance, freshness, and repository matching
-policies. This independent portable proof is not a FLOG presentation report. It is not sufficient for a proof to say
+Standalone portable certification requires this independently verified certificate.
+F3D excludes it from ordinary host `--release-gate`; explicit portable certification and promotion retain their evidence requirements.
+This independent portable proof is not a FLOG presentation report. It is not sufficient for a proof to say
 `passed=true`: the verifier regenerates the exact standalone packages, checks
 all asset digests, presentation manifests, current repository provenance,
 receipt hashes, bounded semantic fixtures, negative authorization checks and
@@ -553,3 +553,27 @@ canonical acceptance admission remains separate from scoped qualification;
 scoped reports remain inadmissible to `--release-gate`. Fresh evidence must be generated after this
 source patch is applied. Synthetic regression witnesses test the admission
 mechanism, not the live installation.
+
+## F3D: acceptance authority reconciliation
+
+Revision Control and Web Studio enroll their existing package-declared requirements
+and four/five acceptance contracts in the generated browser registry. Their existing
+requirement ledgers and unresolved live evidence obligations remain governing.
+The truth audit uses the same combined central and package binding discovery as
+the acceptance runner; no aggregate PASS can substitute for current contract executions.
+
+The two Code Editor hosted-dependent contracts consume the same separately
+authorized receipt. With current-source Main Computer running, refresh the existing
+isolated certificate if needed, then preflight served source before executing the
+existing hosted harness.
+
+```powershell
+python -m tools.mcel_code_editor_full_functional_acceptance --mode isolated --profile full --signals integrated
+python -m tools.mcel_hosted_signal_cutover_acceptance --app code-editor --preflight-only
+python -m tools.mcel_hosted_signal_cutover_acceptance --app code-editor --allow-editor-read-history --authorize-disposable-writes
+```
+
+The last command requires explicit authorization for read-history effects and
+disposable fixture writes; it never authorizes production cutover or live providers.
+Do not proceed after failed preflight. Canonical refresh consumes the resulting receipt
+without invoking this workflow automatically. Refresh once source is stable.

@@ -893,3 +893,20 @@ def test_refresh_cli_keeps_prior_report_on_source_drift(canonical_refresh_fixtur
     monkeypatch.setattr(runner, 'run_pytest_binding', changed)
     assert runner.main(args) == 3
     assert path.read_bytes() == before
+
+
+def test_hosted_prerequisite_reports_reviewed_reason_code(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import tools
+    path = Path("runtime/reports/hosted.json")
+    (tmp_path / path).parent.mkdir(parents=True)
+    (tmp_path / path).write_text("{}", encoding="utf-8")
+    def verify(receipt, repo):
+        raise ValueError("HOSTED_EDITOR_CORE_INCOMPLETE:untrusted-detail")
+    monkeypatch.setattr(tools, "mcel_hosted_signal_cutover_acceptance", SimpleNamespace(
+        DEFAULT=path, verify_code_editor_hosted_core_report=verify), raising=False)
+    reason = runner.hosted_prerequisite_reason(tmp_path)
+    assert "HOSTED_EDITOR_CORE_INCOMPLETE" in reason
+    assert "untrusted-detail" not in reason
+    assert "--preflight-only" in runner.HOSTED_EDITOR_PREFLIGHT_COMMAND
+    assert "--authorize-disposable-writes" in runner.HOSTED_EDITOR_ACCEPTANCE_COMMAND

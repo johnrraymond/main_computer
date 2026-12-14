@@ -985,6 +985,7 @@ def test_release_flog_independent_functional_acceptance(tmp_path, monkeypatch, f
     binding = runner.Binding('demo.binding', 'demo', block.block_id, 'pytest', ('tests/test_demo.py',), '')
     monkeypatch.setattr(runner, 'load_requirements_registry', lambda repo: SimpleNamespace(blocks=[block]))
     monkeypatch.setattr(runner, 'load_bindings', lambda *args: ({block.block_id: binding}, {}))
+    monkeypatch.setattr(runner, 'load_package_acceptance', lambda *args: ([], {}, {}))
     provenance = {'schema': 'mcel-repository-provenance-v3', 'algorithm': 'sha256-source-path-content-v2',
                   'fingerprint': 'a'*64, 'scope': 'snapshot-mcel-authority-v3', 'selectionMethod': 'snapshot-source-roots'}
     monkeypatch.setattr(audit, 'build_repository_provenance', lambda repo: provenance)
@@ -996,8 +997,10 @@ def test_release_flog_independent_functional_acceptance(tmp_path, monkeypatch, f
                 acceptance_present=kwargs['acceptance_evidence'] is not None)),
                 'loaderDiagnostics': [], 'authorities': {}, 'sourceInventory': {}}
     monkeypatch.setattr(audit, 'run_truth_gate', bridge)
-    monkeypatch.setattr(audit, 'apply_portable_certification', lambda report, **kwargs: report)
-    monkeypatch.setattr(audit, 'apply_active_portable_promotion', lambda report, **kwargs: report)
+    def forbidden_portable(*args, **kwargs):
+        pytest.fail('Host release must not invoke standalone portable certification or promotion')
+    monkeypatch.setattr(audit, 'apply_portable_certification', forbidden_portable)
+    monkeypatch.setattr(audit, 'apply_active_portable_promotion', forbidden_portable)
     receipt = {**runner.contract_identity(block, binding), 'executed': True, 'passed': True,
                'status': 'pass', 'returnCode': 0, 'command': ['python', '-m', 'pytest', *binding.selectors, '-q', '--color=no'],
                'stdout': '1 passed in 0.10s', 'summary': {'passed': 1}, 'testCount': 1}
@@ -1019,6 +1022,8 @@ def test_release_flog_independent_functional_acceptance(tmp_path, monkeypatch, f
     report = audit.run_audit(args, repo=tmp_path)
     assert report['summary']['status'] == 'pass', report['auditLevelReasons']
     assert report['summary']['evidenceInputStatuses']['runtime'] == 'not-required-for-release'
+    assert report['summary']['portableCertificationStatus'] == 'not-required-for-release'
+    assert report['configuration']['requirePortableCertification'] is False
     assert report['summary']['runtimeSurfaceProvenCount'] == 0
     assert report['summary']['semanticRuntimeProvenCount'] == 0
     authority = {'status':'PASS','canonicalCount':1,'retiredApplications':report['retiredApplications'],
@@ -1053,7 +1058,41 @@ def test_release_flog_independent_functional_acceptance(tmp_path, monkeypatch, f
         assert gate.assess(authority, report, requirements)['status'] == 'BLOCKED'
 
 
-@pytest.mark.parametrize('extra', ['--require-fresh-runtime', '--require-portable-promotion'])
+@pytest.mark.parametrize('extra', ['--require-fresh-runtime', '--require-portable-promotion', '--require-portable-certification'])
 def test_release_and_explicit_runtime_qualification_are_separate(extra):
     with pytest.raises(audit.McelTruthAuditError, match='separately from --release-gate'):
         audit.run_audit(audit.parse_args(['--release-gate', extra]), repo=ROOT)
+
+
+@pytest.mark.parametrize("app_id", ["email", "slh", "wallet", "worker", "revision-control", "web-studio"])
+def test_release_admits_both_package_and_central_contract_records(app_id):
+    # Synthetic execution records test the verifier only, never become receipts.
+    from main_computer import mcel_acceptance_runner as runner
+    registry = runner.load_requirements_registry(ROOT)
+    blocks, bindings, _ = runner.discover_acceptance_sources(ROOT, registry)
+    records = []
+    for block in blocks:
+        if block.app != app_id:
+            continue
+        binding = bindings[block.block_id]
+        records.append({**runner.contract_identity(block, binding),
+                        "executed": True, "passed": True, "status": "pass",
+                        "returnCode": 0, "command": ["python", "-m", "pytest", *binding.selectors, "-q", "--color=no"],
+                        "stdout": "1 passed in 0.10s", "summary": {"passed": 1}, "testCount": 1})
+    assert records
+    if app_id in {"email", "slh", "wallet", "worker"}:
+        assert any(record["bindingSource"] == "package" for record in records)
+    report = {"results": [{"appId": app_id, "status": "pass", "passed": True, "contracts": records}]}
+    assert audit._native_effect_contracts_pass(ROOT, registry, app_id, report)
+    records[0]["bindingSourcePath"] = "incorrect-source"
+    assert not audit._native_effect_contracts_pass(ROOT, registry, app_id, report)
+
+
+def test_successors_have_truth_acceptance_counts():
+    result = audit.run_truth_gate(repo=ROOT, runtime_evidence=None, acceptance_evidence=None,
+                                  now="2026-12-13T00:00:00Z", max_evidence_age_ms=0)
+    by_app = {row["appId"]: row for row in result["truthSnapshot"]["apps"]}
+    for app_id, expected in (("revision-control", 4), ("web-studio", 5)):
+        assert by_app[app_id]["requirements"]["acceptanceContractCount"] == expected
+        assert by_app[app_id]["requirements"]["contractComplete"] is True
+        assert by_app[app_id]["claims"]["acceptanceProven"] is False

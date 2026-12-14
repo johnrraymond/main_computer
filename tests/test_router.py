@@ -59,26 +59,27 @@ class RouterTests(unittest.TestCase):
         self.assertTrue(any(path.endswith("TODO.md") for path in evidence_paths))
         self.assertTrue(any(path.endswith("viewport.py") for path in evidence_paths))
 
+    # Isolate application settings without depending on Windows home variables.
     def test_config_defaults_to_pinned_ollama_model(self) -> None:
-        with patch.dict("os.environ", {}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd())}, clear=True):
             config = MainComputerConfig.from_env()
 
         self.assertEqual(DEFAULT_OLLAMA_MODEL, "gemma4:26b-a4b-it-q4_K_M")
         self.assertEqual(config.model, DEFAULT_OLLAMA_MODEL)
 
     def test_config_preserves_explicit_model_override(self) -> None:
-        with patch.dict("os.environ", {"MAIN_COMPUTER_MODEL": "gemma4:26b"}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd()), "MAIN_COMPUTER_MODEL": "gemma4:26b"}, clear=True):
             config = MainComputerConfig.from_env()
 
         self.assertEqual(config.model, "gemma4:26b")
 
     def test_config_default_ollama_timeout(self) -> None:
-        with patch.dict("os.environ", {}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd())}, clear=True):
             self.assertEqual(MainComputerConfig.from_env().ollama_timeout_s, 1800.0)
         self.assertEqual(MainComputerConfig(workspace=Path.cwd()).ollama_timeout_s, 1800.0)
 
     def test_config_reads_ollama_timeout_from_env(self) -> None:
-        with patch.dict("os.environ", {"MAIN_COMPUTER_OLLAMA_TIMEOUT_S": "600"}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd()), "MAIN_COMPUTER_OLLAMA_TIMEOUT_S": "600"}, clear=True):
             config = MainComputerConfig.from_env()
 
         self.assertEqual(config.ollama_timeout_s, 600.0)
@@ -109,7 +110,7 @@ class RouterTests(unittest.TestCase):
                 self.assertEqual(config.ollama_think, expected)
 
     def test_config_defaults_ollama_think_to_false(self) -> None:
-        with patch.dict("os.environ", {}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd())}, clear=True):
             config = MainComputerConfig.from_env()
 
         self.assertIs(config.ollama_think, False)
@@ -121,7 +122,7 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(config.patch_level, "0.1.1-test")
 
     def test_config_reads_rag_docker_kill_switch_from_env(self) -> None:
-        with patch.dict("os.environ", {"MAIN_COMPUTER_RAG_DOCKER_ENABLED": "0"}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd()), "MAIN_COMPUTER_RAG_DOCKER_ENABLED": "0"}, clear=True):
             config = MainComputerConfig.from_env()
 
         self.assertFalse(config.rag_docker_enabled)
@@ -142,7 +143,7 @@ class RouterTests(unittest.TestCase):
         self.assertIs(getattr(computer.provider, "think"), False)
 
     def test_config_reads_hub_insecure_dev_network_opt_in_from_env(self) -> None:
-        with patch.dict("os.environ", {"MAIN_COMPUTER_HUB_ALLOW_INSECURE_DEV_NETWORK": "1"}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd()), "MAIN_COMPUTER_HUB_ALLOW_INSECURE_DEV_NETWORK": "1"}, clear=True):
             config = MainComputerConfig.from_env()
 
         self.assertTrue(config.hub_allow_insecure_dev_network)

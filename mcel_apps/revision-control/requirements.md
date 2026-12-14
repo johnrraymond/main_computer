@@ -225,3 +225,71 @@ The existing canonical-isolated contract carries the semantic readiness mount/se
 | recovery | Backend unavailable and missing-remote recovery, failed refresh, durable cancellation and advanced command refusal remain R20/R24 witnesses. |
 
 Do not infer complete parity from passing isolated successor contracts. Missing implementation or evidence is an outstanding obligation, not a retirement exemption.
+
+## Release registry projection (F3D)
+
+The existing R01–R24 and A01–A24 ledgers remain governing; these structured summaries enroll the successor identity and its already-declared four contracts, not a claim of comprehensive live parity.
+
+```mcel-app
+id: revision-control
+title: Revision Control
+status: specified
+current_runtime_status: paired-source-compiled
+target_runtime_status: semantic-runtime-proven
+dominant_object: Selected repository and reviewed revision
+primary_user_goal: Inspect, review, commit and publish explicitly selected work through the singular revision authority.
+current_sources:
+  - mcel_apps/revision-control/application.js
+  - main_computer/viewport_routes_revision.py
+verification: Existing four scoped isolated acceptance contracts; see pretty_docs/revision-control/requirements.md and acceptance ledger for remaining obligations.
+```
+
+```mcel-use-case
+id: revision-control.use-case.review-selected-work
+app: revision-control
+status: specified
+type: revision-management
+primary_object: Selected repository and exact reviewed changes
+user_goal: Inspect, review, commit and explicitly publish selected work without including unrelated changes.
+acceptance: R02–R07, R11–R14, R19–R24; existing file-triage, governed-publication and recovery contracts.
+```
+
+```mcel-region
+id: revision-control.region.workspace
+app: revision-control
+status: specified
+region: Repository-scoped revision workspace
+role: primary-workspace
+responsibility: Expose project identity, selected changes, review, publication and operation evidence independently.
+```
+
+```mcel-requirement
+id: revision-control.requirement.review-boundary
+app: revision-control
+status: specified
+type: safety
+aspect: authority
+object: Reviewed revision and destination
+requirement: Read-only inspection and planning must not commit or publish; approved operations bind the exact repository, selection, revision and destination.
+acceptance: R03–R04, R11–R14, R19–R20; preserve unrelated state, reject stale approvals and reconcile unknown remote outcomes without replay.
+```
+
+```mcel-intent
+id: revision-control.intent.commit-reviewed-selection
+app: revision-control
+status: specified
+intent: Commit explicitly reviewed selection
+risk: local-repository-mutation
+requires: Current repository identity, exact selected paths, reviewed plan and explicit approval.
+produces: Scoped commit outcome, resulting revision identity and remaining state.
+```
+
+```mcel-finding
+id: revision-control.finding.release-evidence-scope
+app: revision-control
+status: open
+aspect: evidence
+severity: info
+problem: Isolated successor contracts do not certify all live remote publication, mirror, installed transport, security parity or recovery obligations in the existing ledgers.
+desired_behavior: Retain those obligations and admit only evidence that actually establishes the relevant scope.
+```

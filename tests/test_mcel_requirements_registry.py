@@ -34,7 +34,7 @@ RUNTIME_DIAGNOSTIC_APPS = {
 
 EXPECTED_APP_CONTRACTS = RUNTIME_DIAGNOSTIC_APPS | {
     "chat-console", "document", "email", "onlyoffice", "slh",
-    "task-manager", "terminal", "wallet", "worker",
+    "task-manager", "terminal", "wallet", "worker", "revision-control", "web-studio",
 }
 
 
@@ -260,10 +260,11 @@ def test_registry_groups_blocks_by_app_contract() -> None:
     registry = build_registry(ROOT)
     by_app = registry.by_app()
 
-    assert set(by_app) == EXPECTED_APP_CONTRACTS | {"revision-control", "web-studio"}
+    assert set(by_app) == EXPECTED_APP_CONTRACTS
     for app_id, expected_count in (("revision-control", 4), ("web-studio", 5)):
-        assert len(by_app[app_id]) == expected_count
-        assert all(block.block_type == "mcel-acceptance" for block in by_app[app_id])
+        assert sum(block.block_type == "mcel-acceptance" for block in by_app[app_id]) == expected_count
+        assert sum(block.block_type == "mcel-app" for block in by_app[app_id]) == 1
+        assert any(block.block_type == "mcel-finding" and block.status == "open" for block in by_app[app_id])
 
     for app_id in RUNTIME_DIAGNOSTIC_APPS:
         block_types = Counter(block.block_type for block in by_app[app_id])

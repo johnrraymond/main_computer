@@ -11,6 +11,7 @@ def main(argv,command):
     p=argparse.ArgumentParser(prog='antigit' if command=='inspect' else 'antigit '+command,description='Read-only Revision Control advice; no repository copy or execution.')
     p.add_argument('--source',type=Path)
     p.add_argument('--json',action='store_true')
+    p.add_argument('--verbose',action='store_true',help='Show individual untracked file classifications.')
     a=p.parse_args(argv)
     root=(a.source or Path.cwd()).resolve()
     if a.source is None:
@@ -23,7 +24,20 @@ def main(argv,command):
     else:
         print('AntiGit — Revision Control advice')
         print('Branch:',result['head']['branch'],'| untracked:',len(result['untracked']),'| staged:',len(result['staged']),'| unstaged:',len(result['unstaged']))
-        for row in result['untracked']: print('UNTRACKED:',repr(row['path']),'- review for selected commit or shelf')
+        labels={'include_candidate':'LIKELY ADD','shelf_candidate':'LIKELY SHELF','private_review':'PRIVATE REVIEW'}
+        for kind in labels:
+            groups=[g for g in result['preservation_groups'] if g['classification']==kind]
+            if not groups: continue
+            print('\n'+labels[kind]+':',sum(g['count'] for g in groups),'files')
+            for g in groups:
+                print('  '+g['directory'], '('+str(g['count'])+' files)', '- '+', '.join(g['evidence']))
+                if not a.verbose:
+                    for name in g['sample']: print('    '+repr(name))
+                    if g['count']>len(g['sample']): print('    ... '+str(g['count']-len(g['sample']))+' more')
+            if a.verbose:
+                for row in result['untracked']:
+                    if row['classification']==kind: print('  '+repr(row['path']),'- '+', '.join(row['evidence']))
+        if result['untracked']: print('\nCandidates are not approvals. --verbose or --json shows every path; review before adding or shelving.')
         for name in result['conflicts']: print('EXISTING CONFLICT:',repr(name))
         if result['incoming']:
             incoming=result['incoming'];print('Cached upstream relationship:',incoming['relationship'])

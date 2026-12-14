@@ -164,17 +164,19 @@ def select(d,inc,phase,turn,sampler,row,limit,mode,targets):
 def jsonline(f,x):f.write(json.dumps(x,separators=(',',':'),allow_nan=False)+'\n')
 
 
-def run_world(folder,level,args,initial,reader,lock,row,targets,*,profile=None,sampler_factory=None,selector=None):
+def run_world(folder,level,args,initial,reader,lock,row,targets,*,profile=None,sampler_factory=None,selector=None,surface=None):
     folder.mkdir();precision_name,mode,scales=profile if profile is not None else LEVELS[level];g=Resident();sampler=(sampler_factory or Sampler)(reader,folder,precision_name,scales,lock) if mode else None
     s=initial;caps=[n['id'] for n in s['systems'] if n['owner']==0 and n['kind']=='capital'];records=[];states=[];held=True;loss=0;planning=0.;reasoning=0.;native=0.;overrides=0
     spec=G.spec_for(args.seed,args.turns,4) if level!='script' else None
     start=time.perf_counter()
     try:
         A.need(g.call('start',seed=args.seed,scenario=args.scenario)==initial,'SC27J_INITIAL_DRIFT')
+        if surface is not None:surface.start(initial)
         with (folder/'trajectory.jsonl').open('w',encoding='utf-8') as f:
             for t in range(args.turns):
                 for actor in [(i+t)%18 for i in range(18)]:
                     st=time.perf_counter();view=g.call('legal',state=s,actor=actor);keys=view['keys'];native+=time.perf_counter()-st
+                    allowed=keys
                     if actor<6 and level!='script':
                         st=time.perf_counter();d=plan(g,s,actor,caps,spec,view);planning+=time.perf_counter()-st
                         scores=list(d['scores']);inc=max(range(len(keys)),key=scores.__getitem__);win=inc
@@ -184,20 +186,28 @@ def run_world(folder,level,args,initial,reader,lock,row,targets,*,profile=None,s
                         safe=d.get('securityEligible');A.need(win in d['eligibleFinalists'] and (safe is None or win in safe),'SC27J_SELECTION_AUTHORITY')
                         if win!=inc:scores[win]=max(scores)+1.;overrides+=1
                         key=keys[win]
+                        allowed=[keys[i] for i in d['eligibleFinalists'] if safe is None or i in safe]
                     else:
                         st=time.perf_counter()
                         # Scripted subject is explicitly a cheap defensive policy,
                         # NOT a substitute for the qualified mathematical planner.
                         key=G.key(g.call('opponent',state=s,actor=actor,mode='defense',target=None)) if actor<6 else G.opponent(g,s,actor,args.scenario,t,view['orders'])
                         A.need(key in keys,'SC27J_SCRIPT_ILLEGAL');scores=[float(k==key) for k in keys];native+=time.perf_counter()-st
+                    proposed=key
+                    if surface is not None:
+                        key=surface.review(s,actor,view,key,allowed,lambda:g.call('view',state=s,actor=actor))
+                        A.need(key in allowed,'SC28A_CAPTAIN_AUTHORITY')
+                        if key!=proposed:scores[keys.index(key)]=max(scores)+1.
                     st=time.perf_counter();res=g.call('apply',state=s,actor=actor,key=key,keys=keys,scores=scores,stateHash=view['stateHash']);s=res['state'];G.B.validate_state(s);native+=time.perf_counter()-st
                     record=dict(kind='action',actor=actor,key=key,receipt=res['receipt'],keys=keys,scores=scores)
                     now=all(s['systems'][i]['owner']==0 for i in caps);held&=now;loss+=not now
                     records.append(record);states.append(s);jsonline(f,dict(record,state=s,capitalHeld=now))
+                    if surface is not None:surface.committed(record,s,view=view,proposed=proposed)
                 st=time.perf_counter();res=g.call('tick',state=s);s=res['state'];G.B.validate_state(s);native+=time.perf_counter()-st
                 A.need(res['summary'].get('invariants') is True,'SC27J_TICK_INVARIANTS')
                 now=all(s['systems'][i]['owner']==0 for i in caps);held&=now;loss+=not now
                 record=dict(kind='tick',summary=res['summary']);records.append(record);states.append(s);jsonline(f,dict(record,state=s,capitalHeld=now));f.flush()
+                if surface is not None:surface.committed(record,s)
                 print('SC27J ROUND',folder.name,level,t+1,'calls',sampler.calls if sampler else 0,'seconds',round(time.perf_counter()-start,3),flush=True)
         elapsed=time.perf_counter()-start
         # Replay is untimed as gameplay, but explicitly measured; resident native law.
@@ -214,6 +224,7 @@ def run_world(folder,level,args,initial,reader,lock,row,targets,*,profile=None,s
         if sampler:
             A.need(sampler.calls==getattr(sampler,'requests_per_pair',18*len(scales))*sampler.pairs,'SC27J_WORLD_ACCOUNTING')
             if hasattr(sampler,'diagnostics'):metrics.update(sampler.diagnostics())
+        if surface is not None:metrics['captainSurface']=surface.finish()
         H.save(folder/'report.json',metrics);return metrics,records,states
     finally:g.close()
 
