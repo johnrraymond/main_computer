@@ -82,7 +82,7 @@ def _check_identity(before, after, relative, stage, *, cross_api=False):
 
 def scan(root, *, progress=print, max_bytes=MAX_BYTES, max_files=MAX_FILES,
          max_dirs=MAX_DIRS, time_limit=TIME_LIMIT, progress_interval=2,
-         include_file_digests=False):
+         include_file_digests=False, include_path=None):
     root=Path(root).resolve(strict=True)
     start=time.monotonic(); last=start; rows=[]; total=0; dirs=0; excluded=0; outside_root=[]
     def tick(path, *, force=False):
@@ -116,6 +116,8 @@ def scan(root, *, progress=print, max_bytes=MAX_BYTES, max_files=MAX_FILES,
                 outside_root.append(relative.as_posix()); excluded+=1; continue
             if (name in MANIFEST_EXCLUDED_FILE_NAMES or path.suffix.lower() in MANIFEST_EXCLUDED_FILE_SUFFIXES
                     or is_manifest_excluded_path(relative)):
+                excluded+=1; continue
+            if include_path is not None and not include_path(relative):
                 excluded+=1; continue
             if len(rows)>=max_files: raise ValueError('SOURCE_FILE_LIMIT')
             st=_safe_stat(path)

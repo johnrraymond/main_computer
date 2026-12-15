@@ -1,0 +1,30 @@
+# NJHE10H — Intelligence extraction bakeoff
+
+NJHE10 measured a 248 ms encrypted scorer, but its original teacher gave 50% screen accuracy and zero mirrored-pair accuracy. Teacher sign agreement was therefore not an intelligence qualification. This research-only campaign replaces teacher-agreement-first selection with absolute decision utility, paired consistency, independent confirmation and random-model controls. It does not change AI18 admission, any production game authority or the established HE10 circuit implementation.
+
+## Run
+
+From the Main Computer repository root, in the NanoJev Python environment:
+
+```powershell
+python -u nanojev/docker/njhe10h/host.py --fixture
+python -u nanojev/docker/njhe10h/host.py
+```
+
+The live command requires the existing NJHE09E/NJHE10 scripts, the pinned cached Qwen3-0.6B checkpoint, CUDA (or `--device cpu`) and, for qualified finalists only, the existing `nanojev-njhe03-openfhe:1.5.1-ubuntu24.04` Docker image. `--clear-only` suppresses Docker; `--cases 8` is a smaller pilot; default 16 cases per family per seed, 4 families, both presentations. A larger `--cases 32` is available for stronger evidence and more host RAM. `--batch 2` reduces peak device memory. No model export or checkpoint download; no neural weight updates. The diagnostic coefficients are fitted in float64; the original checkpoint is loaded using the existing inference dtype. Synthetic qualification is not live qualification.
+
+## Cohorts and selection
+
+Seven new disjoint deck seeds: 62028600–601 for diagnostic probe fitting, 602–603 for separate translation fitting, 604 for screening, 605–606 for independent confirmation. Mirrored examples always remain together. The deck generator prevents repeated task instances across seeds. Capture is batched and resident in host memory, including confirmation features, but only probe/distill/screen indices are used in fitting and selection. Confirmation metrics are evaluated after `frozen-selection.json` is written; neither final results nor HE measurements change the selection. Native greedy non-thinking responses (eight generated tokens) are preserved for audit. Invalid output counts as a tie/failure. No chain-of-thought generation is implied.
+
+The shared standard-prompt forward pass captures 29 hidden-state positions (embedding through final state), with last, mean, position-weighted mean and half-context contrast. A separate forward pass reproduces NJHE10's Choice: suffix and its exact input embedding boundary. Native logit margins, mirrored bias cancellation and short generated choices are tested. The diagnostic probe grid samples PCA ranks 16–1024 (actual rank capped by calibration data), spectral projection on the frozen sampled weight basis every four layers, and adaptive adjacent/distributed layer combinations with quadratic/cubic corrections. All probes are supervised mathematical diagnostics, **not** evidence by themselves of pretrained reasoning and not newly admitted neural faculties. An architecture-matched randomly initialized model competes using the same probe grid, including adaptive configurations. Direct embedding fitting, paired shuffled labels and exact deck answers are controls. Exact effective-rank matches are used where possible; otherwise the best random screen probe is the comparison. Native mirrored scoring requires both inputs; a translated one-input surrogate can learn from that offline paired target.
+
+The provisional selection gate is 55% mirrored-pair accuracy and five percentage points above the random comparator on screening, with the same floor on both confirmation seeds for extracted and translated candidates, confirmed random-comparator gain for the extractor, and at least 80% translator sign agreement. Thresholds are adjustable research parameters, not statistically proven sufficiency. Chance for independent random binary choices on both orientations is 25%, not 50%; a constant position preference scores zero paired accuracy. Corrected paired scoring enforces antisymmetry and is reported separately. Matched direct-control performance is reported separately: an advantage over a random-model probe alone does not prove the source teacher is preferable to direct task fitting.
+
+## Translation
+
+Up to six screen-qualified signals compete in the existing executable HE10 surrogate families (66 non-control, non-layer-fusion configurations each). The output is a single scoring circuit from the existing public embedding boundary, not a cleartext contextual transformer hidden inside the requester. Translation fits only the separate distillation cohort. Target scaling uses distillation variance only. Report actual coefficient counts, packed circuit operations, behavioral duplicates, exact artifact duplicates, absolute and paired accuracy, and agreement with the extracted signal. Cost and accuracy determine a frozen finalist list. On confirmed candidates only, reuse existing `he.py` for measured CKKS evaluation (128-bit classical parameters, two repeats, mirrored pairs across families and confirmation seeds). Record HE timing and numerical errors separately from intelligence. No closed-loop game or deployment qualification follows.
+
+## Reporting and remaining coverage
+
+`runtime/reports/nanojev-he/NJHE10H/run-*/report.json`, deck, native generation receipts, frozen selection, shortlisted coefficients and optional HE requests/results. No hidden-state/weight dumps are written. This first extraction campaign does not capture attention tensors, implement independently rewritten full-network weights, test alternative ciphertext layouts, or retain hidden targets for HE10 layer fusion. PCA rank is limited by samples, and existing translation budget ceilings are not guaranteed to realize every proposed scale. Existing AI18/SC16D retained faculty artifacts are not silently substituted: they require matching faculty contracts and independently held-out receipts before a comparison is valid. The current deck is four mathematical comparison families, not the complete Space Captain intelligence domain. These gaps are reported, not declared failures. No automatic production admission.

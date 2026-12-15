@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import shutil
+import time
 from main_computer.mcel_space_captain_play import Session, Host
 
 def functional(folder,chromium=None,*,transport="direct"):
@@ -93,6 +94,32 @@ def functional(folder,chromium=None,*,transport="direct"):
     (folder/'functional.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8');return result
 
 
+def wait_for_revision(page, revision, timeout, *, page_errors=None, progress_reader=None):
+    """Wait for a successful command OR stop on a terminal UI/host error.
+
+    The overall budget permits slow sequential institutional decisions. An
+    explicit error must never consume the remainder of that budget.
+    """
+    deadline=time.monotonic()+timeout
+    last_progress=None
+    while True:
+        if page_errors:
+            raise RuntimeError('Browser error: '+str(page_errors[-1]))
+        status=page.locator('[data-play-status]').evaluate("e=>({revision:Number(e.dataset.revision),busy:e.dataset.busy==='true',failed:e.dataset.failed==='true',error:e.dataset.error||'',text:e.textContent})")
+        if status['error'] or status['failed']:
+            raise RuntimeError('Game command failed: '+(status['error'] or status['text']))
+        if status['revision']==revision and not status['busy']:return
+        if status['revision']>revision:raise RuntimeError('Unexpected committed revision: '+str(status['revision']))
+        if progress_reader is not None:
+            # In-process host owns the snapshot; don't open its published file
+            # while the command thread is attempting atomic replacement.
+            current=progress_reader()
+            if current is not None and current!=last_progress:
+                print('MCEL INTELLIGENT PLAY PROGRESS',current,flush=True);last_progress=current
+        if time.monotonic()>=deadline:raise TimeoutError(f'Game command timed out: {status}; last progress: {last_progress}')
+        page.wait_for_timeout(500)
+
+
 def functional_advisers(folder,chromium=None,*,mode='math',python=None,reference=None,timeout=300,transport='direct'):
     """Exercise actual planner-backed decisions through the browser, not test policy injection."""
     from playwright.sync_api import sync_playwright
@@ -133,7 +160,7 @@ def functional_advisers(folder,chromium=None,*,mode='math',python=None,reference
                 checks['shortlistSelection']=page.get_by_label('Replacement order').input_value()==choice and 'conditional forecast' in page.locator('[data-alternative-forecast]').inner_text()
                 page.get_by_role('button',name='Replace with selected order',exact=True).click()
                 print('MCEL INTELLIGENT PLAY TEST delegating remaining institutions',flush=True)
-                page.wait_for_function('Number(document.querySelector("[data-play-status]").dataset.revision)===19&&!document.querySelector("[data-play-status]").textContent.includes("Executing")',timeout=timeout*20000+30000)
+                wait_for_revision(page,19,timeout*20+30,page_errors=errors,progress_reader=lambda:session.progress)
                 page.evaluate('Promise.race([window.__scApp.settled(),new Promise((_,reject)=>setTimeout(()=>reject(Error("MCEL state timeout")),15000))])')
                 end=session.snapshot();player_vetoes=[v for v in session.surface.vetoes if v['polity']==session.polity];checks['veto']=len(player_vetoes)==1 and player_vetoes[0]['substituteKey']==choice
                 checks['complete']=end['complete'] and end['revision']==19
@@ -153,6 +180,11 @@ def functional_advisers(folder,chromium=None,*,mode='math',python=None,reference
                 checks['nativeReplay']=session.verify()==19
                 checks['completedCommandsDisabled']=page.get_by_role('button',name='Delegate rest of round').is_disabled()
                 page.screenshot(path=str(folder/'intelligent-complete.png'),full_page=True);screens.append('intelligent-complete.png');page.close()
+            except Exception:
+                try:
+                    page.screenshot(path=str(folder/'intelligent-failure.png'),full_page=True,timeout=5000);screens.append('intelligent-failure.png')
+                except Exception:pass
+                raise
             finally:browser.close()
     except Exception as exc:errors.append(f'{type(exc).__name__}: {exc}')
     finally:
@@ -160,5 +192,5 @@ def functional_advisers(folder,chromium=None,*,mode='math',python=None,reference
             if host:host.close()
             elif session:session.close()
         except Exception as exc:errors.append(f'Close: {exc}')
-    result=dict(schema='mcel.space-captain.intelligent-functional.v1',status='PASS' if checks and all(checks.values()) and not errors else 'FAIL',transport=transport,adviserMode=mode,checks=checks,errors=errors,screenshots=screens)
+    result=dict(schema='mcel.space-captain.intelligent-functional.v1',status='PASS' if checks and all(checks.values()) and not errors else 'FAIL',transport=transport,adviserMode=mode,checks=checks,errors=errors,screenshots=screens,failure=session.failure if session else None,lastProgress=session.progress if session else None,telemetryErrors=session.telemetry_errors if session else None,lastTelemetryError=session.last_telemetry_error if session else None)
     (folder/'functional.json').write_text(json.dumps(result,indent=2),encoding='utf-8');return result

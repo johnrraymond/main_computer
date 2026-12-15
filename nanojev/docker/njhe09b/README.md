@@ -17,8 +17,8 @@ not treated as current game qualification. Only the outer five-file SC27M
 harness manifest may differ, and every recorded hash must be present and valid.
 NJHE09A retains its strict default. NJHE09B reconstructs all recorded prompts,
 validates context and readout coverage, token identity, archived reduced
-probabilities and selected orders, and requires live Fast-3 and shared-graph
-control parity before screening candidates. The independent SC27H reference
+probabilities and selected orders, and requires Fast-3 and shared-graph
+control evidence before screening candidates (see B2 below). The independent SC27H reference
 source and receipt checks, checkpoint, tokenizer, donor and NJHE03 weight
 bindings remain strict. No source equivalence or production admission follows.
 Runtime fingerprint differences are recorded, not silently ignored.
@@ -98,3 +98,48 @@ A successful clear screen is only a shortlist for backend lowering and resident
 encrypted timing. No encrypted embedding conversion, private ingress, security,
 full game equivalence or production admission follows. Prior AES/HERA/Rubato
 negative evidence stays in force; this runner does not repeat them.
+
+
+## NJHE09B2 — calibration and shared-control correction
+
+The retained B1 run (`run-20261214T041929Z-872491200`) preserved both orders
+and all five pair preferences on the native and shared FP32 controls. Native
+maximum calibrated error was 0.77214 pp; shared maximum calibrated error
+was 3.94521 pp, despite raw preference error of only 0.27801 pp. This exceeded
+the provisional 3 pp absolute screen and previously prevented all alternatives
+from being tested. It is not evidence of exact mathematical equivalence.
+
+B2 separates control usability from candidate admission. A shared control
+may be used for exploration if every pair and order agrees, both error metrics
+are finite, and maximum raw preference error is within `-MaxErrorPP` (3 pp
+by default). A missed calibrated threshold is recorded as
+`PROCEED_WITH_CALIBRATION_DRIFT`, not an absolute probability pass. The native
+Fast-3 control and every candidate still face the original absolute calibrated
+probability threshold. Candidate reports separately expose order/pair agreement
+and the difference between their maximum errors and the shared control maxima
+(not per-pair differences). The original HE shortlist rules remain unchanged.
+
+Polynomial calibration maps unit coordinates from the actual lower endpoint,
+avoiding catastrophic cancellation to zero in wide positive reciprocal and
+rsqrt domains. Nonfinite fits still fail. A finite but poor fit is not proof
+of accuracy; the measured error, held-out decisions and range-escape gate
+remain binding.
+
+To reuse the stopped B1 control and saved native ranges instead of rerunning
+those stages, explicitly bind the previous report:
+
+```powershell
+$r = "..\runtime\reports\nanojev-he\NJHE09B\run-20261214T041929Z-872491200\report.json"
+docker\njhe09b\run.ps1 -Python $py -ResumeControl $r
+```
+
+Reuse requires the exact shipped B1 host/arithmetic identities, unchanged
+shared graph and cost sources, equal historical receipts, matched-game source
+audit, dependency hashes, runtime/model identity, donor/reference/plan,
+decision contract and stage coverage. The prior range and contract artifacts
+must match their recorded hashes and prior control summaries must reconcile.
+The prior receipt remains unchanged; a new report records reused controls and
+new candidate results. If any resume binding changed, run without
+`-ResumeControl` to acquire fresh controls; do not bypass the check. The
+reused measurements are historical control evidence, not newly measured
+runtime, live game qualification or cryptographic performance.

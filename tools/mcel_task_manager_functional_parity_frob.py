@@ -220,10 +220,12 @@ def browser_comparison(repo:Path, *, observer=None, promoted=False)->dict:
         page.evaluate(FIXTURE_JS)
         page.set_content(render_semantic_page('task-manager',repo,promoted=promoted))
         status=page.locator('#mcel-workbench-status').inner_text()
+        # The Task Manager host uses the same public readiness label in both
+        # candidate and promoted modes. Keep the witness exact, not permissive.
+        expected_status='Task Manager ready'
         _scenario(cases,'notebook','semantic-candidate-mount',
-                  'Semantic application ready' if promoted else 'Semantic candidate ready',
-                  status,status==('Semantic application ready' if promoted else 'Semantic candidate ready'))
-        if status!=('Semantic application ready' if promoted else 'Semantic candidate ready'):return {'status':'INCOMPLETE','cases':cases,'pageErrors':errors,'backend':backend}
+                  expected_status,status,status==expected_status)
+        if status!=expected_status:return {'status':'INCOMPLETE','cases':cases,'pageErrors':errors,'backend':backend}
         if observer: observer(page, 'mounted')
         _scenario(cases,'authority','no-implicit-mutation',0,len(page.evaluate('window.__taskEffects')),
                   not page.evaluate('window.__taskEffects.length'))

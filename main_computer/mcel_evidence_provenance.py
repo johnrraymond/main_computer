@@ -136,7 +136,10 @@ def _relative_posix(path: Path, repo: Path) -> PurePosixPath:
 
 
 def _is_under(relative: PurePosixPath, prefix: PurePosixPath) -> bool:
-    return relative == prefix or prefix in relative.parents
+    # All callers use PurePosixPath; compare complete components instead of
+    # constructing every ancestor for each prefix test.
+    parts = prefix.parts
+    return relative.parts[:len(parts)] == parts
 
 
 def _has_excluded_directory(relative: PurePosixPath) -> bool:

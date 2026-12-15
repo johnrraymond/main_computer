@@ -49,7 +49,7 @@ def test_canonical_task_manager_enrolled_without_claiming_proof():
 def test_canonical_page_retains_all_deep_links():
     for view, route in (('server-processes','server-processes'),('all-processes','all-processes'),('connections','connections'),('cpu-gpu','hardware'),('operations','operations')):
         html = render_semantic_page('task-manager',ROOT,promoted=True,initial_view=view)
-        assert 'Semantic application ready' in html
+        assert 'Task Manager ready' in html
         assert '/applications/task-manager/'+route in html
         assert 'const initialView='+json.dumps(view) in html
         assert 'id="task-manager-app"' not in html

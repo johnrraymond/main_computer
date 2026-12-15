@@ -125,9 +125,9 @@ SPECS = {
  ('work-cycle','live-testnet-browser','Current canonical browser build using MetaMask executes bounded actual supported model work with verified delivery, restoration and cleanup.',[FA05],['R03B','browser-work-cycle','fa05-wallet-msk','fa05-offer-registration'])],
  'PACKAGE': [
  ('source-preflight','candidate-source','Existing release diagnosis passes on candidate source; package preflight alone is not functional certification.', ['python -m tools.release_diagnosis --write-report'],['source-preflight']),
- ('clean-install','candidate-package-windows','Exact package hash/version, clean supported Windows installation, dependencies, startup/stop and supported configuration.',[],[]),
- ('upgrade-rollback','candidate-package-windows','Upgrade and rollback rehearse preservation of wallet, identity, pending work and durable ledger.',[],[])],
- 'APPLICATIONS': [('authority-and-truth','candidate-current-application-evidence','All canonical advertised applications reconcile with authoritative routes, strict requirements and fresh candidate-bound functional acceptance evidence.', ['python -m main_computer.mcel_truth_audit --release-gate'],[])],
+ ('clean-install','candidate-package-windows','Exact package hash/version, clean supported Windows installation, dependencies, startup/stop and supported configuration.',['python -m tools.install_recovery_smoke --release-fixtures'],['install-release-fixtures']),
+ ('upgrade-rollback','candidate-package-windows','Upgrade and rollback rehearse preservation of wallet, identity, pending work and durable ledger.',['python -m tools.install_recovery_smoke --release-fixtures'],['install-release-fixtures'])],
+ 'APPLICATIONS': [('authority-and-truth','candidate-current-application-evidence','All canonical advertised applications reconcile with authoritative routes; MCEL applications require strict requirements and fresh candidate-bound functional acceptance evidence. The seven explicitly authorized 0.1.0 non-MCEL surfaces may defer MCEL enrollment only.', ['python -m main_computer.mcel_truth_audit --release-gate'],[])],
  'CRITICAL': [('defect-review','candidate-release-review','No unresolved critical defects; P1 advertised functions verified or explicitly disabled/out of scope with owner and disposition.',[],[])],
 }
 
@@ -497,6 +497,19 @@ def historical(root, *, include_release=True, progress=None):
             found.pop('source-preflight')
     if 'source-preflight' not in found and historical_preflight is not None:
         found['source-preflight'] = historical_preflight
+    if include_release:
+        from tools.install_recovery_smoke import RELEASE_BASE
+        from tools.release_certification_checks import installation_fixture_proof
+        paths = sorted((root/RELEASE_BASE).glob('*/report.json'),
+                       key=lambda path:path.stat().st_mtime_ns, reverse=True)
+        if paths:
+            path = paths[0]  # A failed latest run cannot be hidden by older PASS.
+            update('installation release fixture receipt discovery')
+            try:
+                found['install-release-fixtures'] = installation_fixture_proof(root,path)
+            except Exception as exc:
+                rejected.append({'key':'install-release-fixtures','path':path.relative_to(root).as_posix(),
+                                 'reason':'SCOPED_REPORT_NOT_VERIFIED','detail_reason':str(exc) if isinstance(exc,ValueError) else type(exc).__name__})
     # Certification and functional modes use the same substantive proof families.
     from tools.chain_hub_functional_acceptance import BASE as FA01_BASE, valid_proof
     for key, suite in (('public-mainnet','live'),('public-testnet','live'),
@@ -590,10 +603,126 @@ CERTIFICATION_ADDITIONAL_PROOFS = {
     'P0-01/public-mainnet': ('chain-mainnet',),
     'P0-01/public-testnet': ('chain-testnet',),
     'PACKAGE/source-preflight': ('source-preflight',),
+    'PACKAGE/clean-install': ('install-release-fixtures',),
+    'PACKAGE/upgrade-rollback': ('install-release-fixtures',),
 }
 
 
-def reviewed(root, c, record, scope, criterion, *, subgate, found):
+# Section 4 of the existing release policy, not a new requirements registry.
+# Each area must be reviewed against the actual admitted candidate gate rows.
+P1_REVIEW_GATES = {
+    'wallet': ('APPLICATIONS/authority-and-truth', 'P0-03/testnet-paid',
+               'P0-03/testnet-settlement', 'P0-03/mainnet-canary',
+               'P0-10/wallet-msk', 'P0-11/enforcement', 'P0-15/wallet-msk'),
+    'application-shell-and-workflows': ('APPLICATIONS/authority-and-truth',
+                                        'P0-05/gateway', 'P0-05/persistence'),
+    'installation-and-operator-experience': ('PACKAGE/source-preflight',
+                                              'PACKAGE/clean-install', 'PACKAGE/upgrade-rollback'),
+}
+
+
+def critical_review_context(root, gates):
+    """Read the existing findings authority and the actual candidate results.
+
+    No new tests, defect database, or blanket scope waiver. The entire gate
+    snapshot (including proof hashes and review hashes) is bound to the review.
+    """
+    from tools.mcel_requirements_registry import build_registry
+    rows = {g+'/'+n: row for g, gate in gates.items() if g != 'CRITICAL'
+            for n, row in gate['subgates'].items()}
+    refs = {}
+    for row in rows.values():
+        if row['status'] != 'PASS':
+            continue
+        for ref in row.get('evidence', []) + list(row.get('evidence_inputs', {}).values()):
+            if ref.get('path') and ref.get('sha256'):
+                refs[ref['path']] = ref['sha256']
+    context = {'schema': 'main-computer.critical-review-context.v1',
+               'gate_results_sha256': digest(rows),
+               'gate_statuses': {k: v['status'] for k, v in sorted(rows.items())},
+               'admitted_references': [{'path': k, 'sha256': v} for k, v in sorted(refs.items())],
+               'p1_required_gates': {k: list(v) for k, v in P1_REVIEW_GATES.items()}}
+    try:
+        registry = build_registry(root)
+        findings = {b.block_id: {'app': b.app, 'status': b.status,
+                    'severity': b.fields.get('severity'), 'problem': b.fields.get('problem'),
+                    'source': b.source_file, 'finding_sha256': digest(b.to_dict())}
+                    for b in registry.blocks if b.block_type == 'mcel-finding'}
+        context.update(registry_valid=registry.valid and registry.strict_schema_ready,
+                       findings=dict(sorted(findings.items())))
+    except Exception as exc:
+        context.update(registry_valid=False, findings={}, registry_error=type(exc).__name__)
+    context['context_sha256'] = digest(context)
+    return context
+
+
+def validate_critical_review(record, context, evidence):
+    """Require substantive current evidence plus explicit human defect review.
+
+    A gate PASS is evidence only for its own criterion. The reviewer remains
+    responsible for the actual advertised workflow coverage and known defects
+    outside the requirements registry; no inference of universal safety.
+    """
+    check(isinstance(context, dict), 'CRITICAL_REVIEW_CONTEXT_REQUIRED')
+    check(record.get('critical_context_sha256') == context['context_sha256'],
+          'CRITICAL_REVIEW_CONTEXT_CHANGED')
+    check(context['registry_valid'], 'CRITICAL_FINDINGS_REGISTRY_UNVERIFIED')
+    statuses = context['gate_statuses']
+    expected = {g+'/'+n for g, specs in SPECS.items() if g != 'CRITICAL' for n, *_ in specs}
+    check(bool(expected) and set(statuses) == expected and all(s == 'PASS' for s in statuses.values()),
+          'CRITICAL_DEPENDENT_GATES_NOT_PASSED')
+    # The current policy has no machine-verified P1 restriction driver. Do not
+    # treat a reviewer declaration or an MCEL enrollment dispensation as proof
+    # that a shipped capability is disabled or outside the advertised scope.
+    check(record['p1_exceptions'] == [], 'P1_RESTRICTION_NOT_VERIFIED')
+    check(any(ref in context['admitted_references'] for ref in evidence),
+          'CRITICAL_ADMITTED_EVIDENCE_REQUIRED')
+    def disposition(row):
+        return (isinstance(row, dict) and all(isinstance(row.get(k), str) and row[k].strip()
+                for k in ('owner', 'reason')) and row.get('p0_unaffected') is True)
+    p1 = record.get('p1_reviews')
+    check(isinstance(p1, dict) and set(p1) == set(P1_REVIEW_GATES), 'P1_REVIEW_COVERAGE_REQUIRED')
+    for area, required in P1_REVIEW_GATES.items():
+        row = p1[area]
+        check(disposition(row) and row.get('status') == 'verified'
+              and row.get('gate_ids') == list(required)
+              and all(statuses.get(k) == 'PASS' for k in required), 'P1_REVIEW_NOT_VERIFIED')
+    open_findings = {k: v for k, v in context['findings'].items()
+                     if v['status'] not in ('verified', 'deprecated')}
+    check(not any(v['severity'] == 'critical' for v in open_findings.values()),
+          'UNRESOLVED_REGISTRY_CRITICAL_DEFECTS')
+    dispositions = record.get('finding_dispositions')
+    check(isinstance(dispositions, dict) and set(dispositions) == set(open_findings),
+          'CRITICAL_FINDING_COVERAGE_REQUIRED')
+    for key, finding in open_findings.items():
+        row = dispositions[key]
+        check(finding['severity'] in ('high', 'medium', 'low', 'info', 'warning')
+              and disposition(row) and row.get('disposition') in ('resolved', 'noncritical')
+              and row.get('finding_sha256') == finding['finding_sha256']
+              and isinstance(row.get('gate_ids'), list) and row['gate_ids']
+              and 'APPLICATIONS/authority-and-truth' in row['gate_ids']
+              and all(isinstance(k, str) and statuses.get(k) == 'PASS' for k in row['gate_ids']),
+              'CRITICAL_FINDING_DISPOSITION_UNVERIFIED')
+    additional = record.get('additional_findings')
+    check(isinstance(additional, dict) and not (set(additional) & set(context['findings'])),
+          'ADDITIONAL_FINDING_REVIEW_REQUIRED')
+    for key, row in additional.items():
+        check(isinstance(key, str) and key.strip() and disposition(row)
+              and row.get('severity') in ('high', 'medium', 'low', 'info', 'warning', 'critical')
+              and isinstance(row.get('problem'), str) and row['problem'].strip()
+              and row.get('disposition') in ('resolved', 'noncritical')
+              and (row['severity'] != 'critical' or row['disposition'] == 'resolved')
+              and isinstance(row.get('gate_ids'), list) and row['gate_ids']
+              and all(isinstance(k, str) and statuses.get(k) == 'PASS' for k in row['gate_ids']),
+              'ADDITIONAL_FINDING_DISPOSITION_UNVERIFIED')
+    return {'critical_context_sha256': context['context_sha256'],
+            'reviewed_additional_findings': sorted(additional),
+            'reviewed_findings': sorted(dispositions), 'reviewed_p1_areas': sorted(p1),
+            'known_defects_reviewed': True,
+            'limitation': 'Operator review of known findings and advertised scope; not an independent guarantee of absence of unknown defects.'}
+
+
+def reviewed(root, c, record, scope, criterion, *, subgate, found, critical_context=None):
     """Validate reviewer evidence envelope, not an arbitrary source PASS label.
 
     Reviewer is responsible for semantic sufficiency and deployment provenance.
@@ -611,6 +740,7 @@ def reviewed(root, c, record, scope, criterion, *, subgate, found):
     start,end=timestamp(record['started_at']),timestamp(record['ended_at'])
     check(start<=end<=datetime.now(timezone.utc),'INVALID_EVIDENCE_TIME')
     check(all(isinstance(record[k],str) and record[k].strip() for k in ('command','environment','network','authorized_effects','observed_effects')),'EXECUTION_METADATA_REQUIRED')
+    critical_result = {}
     if status=='PASS':
         if 'mainnet' in scope and 'testnet' in scope:
             check(record['network']=='mainnet+testnet','WRONG_EVIDENCE_NETWORK')
@@ -637,10 +767,12 @@ def reviewed(root, c, record, scope, criterion, *, subgate, found):
             check(record.get('unresolved_critical_defects')==[],'UNRESOLVED_CRITICAL_DEFECTS')
             exceptions=record.get('p1_exceptions')
             check(isinstance(exceptions,list) and all(isinstance(e,dict) and all(isinstance(e.get(k),str) and e[k].strip() for k in ('area','owner','reason','restriction')) and e.get('disposition') in ('disabled','experimental','outside_scope') and e.get('p0_unaffected') is True for e in exceptions),'P1_EXCEPTION_DISPOSITION_REQUIRED')
-        if subgate in ('PACKAGE/clean-install','PACKAGE/upgrade-rollback','CRITICAL/defect-review'):
-            # These requirements had no substantive receipt validator. Do not
-            # authorize shipment on a reviewer assertion and unrelated bytes.
-            raise ValueError('SUBSTANTIVE_CERTIFICATION_VALIDATOR_REQUIRED')
+        if subgate in ('PACKAGE/clean-install','PACKAGE/upgrade-rollback'):
+            # Even a source-bound Windows fixture PASS cannot prove exact
+            # Setup.exe installation, startup/stop or native upgrade/rollback.
+            raise ValueError('EXACT_INSTALLED_CANDIDATE_EVIDENCE_REQUIRED')
+        if subgate=='CRITICAL/defect-review':
+            critical_result = validate_critical_review(record, critical_context, evidence)
         if subgate=='PACKAGE/source-preflight':
             from tools.release_diagnosis import build_source_manifest
             from tools.release_certification_checks import valid_preflight
@@ -659,7 +791,7 @@ def reviewed(root, c, record, scope, criterion, *, subgate, found):
             check(report.get('schema')==live.SCHEMA and report.get('source_fingerprint')==live.fingerprint() and report.get('target')==live.DEFAULT_URL and report.get('network')=='testnet' and report.get('gates',{}).get(gate,{}).get('status')=='PASS' and live.verify_evidence(detail,gate,require_canonical=True)[0],'BROWSER_EVIDENCE_STALE_OR_INVALID')
             if subgate!='P0-15/requester-policy':
                 check(live.verify_marketplace_campaign(detail),'FA05_CAMPAIGN_POSTCONDITIONS_UNVERIFIED')
-    return {'status':status,'disposition':'CANDIDATE_REVIEWED_EVIDENCE','evidence':evidence,'review_record_sha256':digest(record),
+    return {'status':status,'disposition':'CANDIDATE_REVIEWED_EVIDENCE','evidence':evidence,'review_record_sha256':digest(record), **critical_result,
             'review':{k:record.get(k) for k in ('reviewer','started_at','ended_at','command','environment','network','authorized_effects','observed_effects','exit_code','assertions_verified','candidate_binding_verified','cleanup')},
             **({'p1_exceptions':[{k:e[k] for k in ('area','owner','reason','restriction','disposition','p0_unaffected')} for e in record['p1_exceptions']]} if subgate=='CRITICAL/defect-review' and status=='PASS' else {})}
 
@@ -853,7 +985,7 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     # Do not resurrect a failed refresh via an alternative after admission.
     if not revalidate:
         found=resolve_alternative_proofs(found)
-    report={'schema':SCHEMA,'version':VERSION,'generated_at':now(),'source':source,'candidate':c,'gates':{},'historical_evidence':found,'rejected_historical_reports':rejected,'limitations':['Historical proof never automatically becomes candidate proof.','Candidate reviews are operator attestations, not independently verified runtime signatures.','No test, deployment, payment, release tag or package publication is executed.' if not revalidate else 'Only approved proof-specific refresh producers execute; no automatic payment, deployment, resident restart, release tag or publication.','Full candidate fingerprint changes conservatively invalidate reviews. No automatic scope exemptions.','RC01A validates portable source ZIP bytes and observed deployment identities, not installed package or deployed binary equivalence.','Clean install, upgrade/rollback and critical defect review fail closed until substantive certification validators are implemented.']}
+    report={'schema':SCHEMA,'version':VERSION,'generated_at':now(),'source':source,'candidate':c,'gates':{},'historical_evidence':found,'rejected_historical_reports':rejected,'limitations':['Historical proof never automatically becomes candidate proof.','Candidate reviews are operator attestations, not independently verified runtime signatures.','No test, deployment, payment, release tag or package publication is executed.' if not revalidate else 'Only approved proof-specific refresh producers execute; no automatic payment, deployment, resident restart, release tag or publication.','Full candidate fingerprint changes conservatively invalidate reviews. No automatic scope exemptions.','RC01A validates portable source ZIP bytes and observed deployment identities, not installed package or deployed binary equivalence.','Installation fixture evidence is source-bound only; clean install and upgrade/rollback still require exact installed candidate evidence. Critical review binds admitted gates and known findings; unverified P1 restrictions remain blocked.']}
     if refresh is not None:
         report['proof_revalidation_execution'] = refresh
     if application_refresh is not None:
@@ -879,7 +1011,12 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     rejected_keys={r.get('key') for r in rejected}
     rejected_keys.update(k for r in rejected for k in ('R03A','R03B','R03C','R04','R05') if str(r.get('reason','')).startswith(k+'_'))
     with progress_phase('SUBGATE REVIEW', progress) as update:
-        for gate_index, (gate, specs) in enumerate(SPECS.items(), 1):
+        ordered_specs = sorted(SPECS.items(), key=lambda item: item[0] == 'CRITICAL')
+        for gate_index, (gate, specs) in enumerate(ordered_specs, 1):
+            critical_context = None
+            if gate == 'CRITICAL':
+                critical_context = critical_review_context(root, report['gates'])
+                report['critical_review_context'] = critical_context
             update(f"gate {gate_index}/{len(SPECS)} {gate} BEGIN")
             rows={}
             for name,scope,criterion,commands,keys in specs:
@@ -894,7 +1031,7 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
                 if ident!='APPLICATIONS/authority-and-truth' and ident in reviews and (not isinstance(reviews[ident],dict) or reviews[ident].get('status')!='NOT_RUN'):
                     try:
                         check(review.get('schema')==REVIEW_SCHEMA,'WRONG_REVIEW_SCHEMA')
-                        row.update(reviewed(root,c,reviews[ident],scope,criterion,subgate=ident,found=found)); row.pop('reason',None)
+                        row.update(reviewed(root,c,reviews[ident],scope,criterion,subgate=ident,found=found,critical_context=critical_context)); row.pop('reason',None)
                     except Exception as exc:
                         row.update(status='BLOCKED',reason=str(exc) if isinstance(exc,ValueError) and str(exc).isupper() else 'REVIEW_RECORD_INVALID')
                 if ident=='APPLICATIONS/authority-and-truth':
@@ -1198,7 +1335,19 @@ def template(report,review=None):
     result= {'schema':REVIEW_SCHEMA,'candidate':{'version':VERSION,'commit':report['source'].get('commit'),'package':{'path':'','sha256':''},'deployments':{n:{'identity':'','evidence':{'path':'','sha256':''}} for n in DEPLOYMENTS}},'subgates':{g+'/'+n:{'candidate_fingerprint':report['candidate'].get('fingerprint'),'scope':r['scope'],'criterion_sha256':r['criterion_sha256'],'status':'NOT_RUN','reviewer':'','evidence':suggested_refs(report,r),'started_at':'','ended_at':'','command':'','environment':'','network':'','authorized_effects':'','observed_effects':'','exit_code':None,'assertions_verified':False,'candidate_binding_verified':False,'cleanup':'NOT_RUN'} for g,v in report['gates'].items() for n,r in v['subgates'].items()}}
     result['candidate']['deployments'].update(report.get('deployment_observation_candidates',{}))
     if 'CRITICAL/defect-review' in result['subgates']:
-        result['subgates']['CRITICAL/defect-review'].update(unresolved_critical_defects=None,p1_exceptions=[])
+        context = report.get('critical_review_context', {})
+        result['subgates']['CRITICAL/defect-review'].update(
+            unresolved_critical_defects=None, p1_exceptions=[], additional_findings=None,
+            critical_context_sha256=context.get('context_sha256'),
+            evidence=context.get('admitted_references', []),
+            p1_reviews={k: {'status': 'NOT_RUN', 'owner': '', 'reason': '',
+                            'p0_unaffected': False, 'gate_ids': list(v)}
+                        for k, v in P1_REVIEW_GATES.items()},
+            finding_dispositions={k: {'disposition': 'NOT_RUN', 'owner': '', 'reason': '',
+                                      'p0_unaffected': False, 'finding_sha256': v['finding_sha256'],
+                                      'gate_ids': ['APPLICATIONS/authority-and-truth']}
+                                  for k, v in context.get('findings', {}).items()
+                                  if v['status'] not in ('verified', 'deprecated')})
     if review and report['candidate']['status']=='PASS':
         result['candidate']=review['candidate']
         # Preserve already validated reviews; unresolved entries remain NOT_RUN.

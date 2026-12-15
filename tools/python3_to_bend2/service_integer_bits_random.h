@@ -49,6 +49,52 @@ static inline SORef so_integer_bits(const char *op,SOValue *x,SOValue *y){
 #define SO_MT_M 397u
 typedef struct {uint32_t mt[SO_MT_N];unsigned index;int system;} SORandom;
 static inline int so_entropy(void *out,size_t n){size_t pos=0;while(pos<n){ssize_t got=getrandom((unsigned char*)out+pos,n-pos,0);if(got<0&&errno==EINTR)continue;if(got<=0)return 0;pos+=(size_t)got;}return 1;}
+/* UUIDv4 uses the same operating-system entropy as SystemRandom, never
+ * the seeded MT generator. Store the immutable value as 32 lowercase hex
+ * digits in a distinct object kind (not a Python string). */
+/* Uniform rejection sampling over the existing bounded exact-int domain. */
+static inline SORef so_secure_randbelow(SOValue *n){
+    if(!so_integer(n))return so_err("TypeError","randbelow requires integer bound");
+    if(n->kind==PY3_SOBJ_BIGINT?n->text[0]=='-':n->num<=0)return so_err("ValueError","Upper bound must be positive");
+    uint32_t bound[SO_BIT_WORDS],sample[SO_BIT_WORDS];if(!so_bits_load(n,bound,1))return 0;
+    unsigned bits=SO_BIT_WIDTH;while(bits&&!so_bits_get(bound,bits-1))bits--;
+    if(!bits)return so_err("ValueError","Upper bound must be positive");
+    size_t words=(bits+31)/32;int less;
+    do{memset(sample,0,sizeof sample);if(!so_entropy(sample,words*sizeof(*sample)))return so_err("OSError","OS entropy unavailable");
+        if(bits%32)sample[words-1]&=(UINT32_C(1)<<(bits%32))-1;
+        less=0;for(size_t i=words;i--;){if(sample[i]!=bound[i]){less=sample[i]<bound[i];break;}}
+    }while(!less);
+    return so_bits_result(sample);
+}
+static inline SORef so_secure_choice(SOValue *seq){
+    if(!seq)return so_err("TypeError","choice requires sequence");size_t n;
+    if(seq->kind==PY3_SOBJ_LIST||seq->kind==PY3_SOBJ_TUPLE)n=seq->count;
+    else if(seq->kind==PY3_SOBJ_STR)n=strlen(seq->text);
+    else if(seq->kind==PY3_SOBJ_BYTES)n=(size_t)seq->num;
+    else return so_err("TypeError","choice requires native sequence");
+    if(!n)return so_err("IndexError","Cannot choose from an empty sequence");
+    SORef index=so_secure_randbelow(so_get(so_num(PY3_SOBJ_INT,(long long)n)));SOValue *v=so_get(index);
+    if(!v||v->kind==PY3_SOBJ_ERROR)return index;
+    return seq->kind==PY3_SOBJ_BYTES?so_num(PY3_SOBJ_INT,(unsigned char)seq->text[v->num]):so_index(seq,index);
+}
+static inline SORef so_uuid4(void){
+    unsigned char bytes[16];char hex[33];static const char digits[]="0123456789abcdef";
+    if(!so_entropy(bytes,sizeof bytes))return so_err("OSError","OS entropy unavailable");
+    bytes[6]=(unsigned char)((bytes[6]&0x0f)|0x40);
+    bytes[8]=(unsigned char)((bytes[8]&0x3f)|0x80);
+    for(size_t i=0;i<sizeof bytes;i++){hex[2*i]=digits[bytes[i]>>4];hex[2*i+1]=digits[bytes[i]&15];}
+    hex[32]=0;return so_text(PY3_SOBJ_UUID,hex);
+}
+static inline SORef so_uuid_attr(SOValue *v,const char *name){
+    if(!strcmp(name,"hex"))return so_text(PY3_SOBJ_STR,v->text);
+    if(!strcmp(name,"version"))return so_num(PY3_SOBJ_INT,4);
+    if(!strcmp(name,"variant"))return so_text(PY3_SOBJ_STR,"specified in RFC 4122");
+    if(!strcmp(name,"bytes")){
+        unsigned char bytes[16];for(size_t i=0;i<sizeof bytes;i++)bytes[i]=(unsigned char)(so_hex(v->text[2*i])*16+so_hex(v->text[2*i+1]));
+        return so_bytes_new(bytes,sizeof bytes);
+    }
+    return so_err("AttributeError","UUID attribute outside native domain");
+}
 static inline void so_mt_init(SORandom *r,const uint32_t *key,size_t n){
     uint32_t *mt=r->mt;mt[0]=19650218u;
     for(unsigned i=1;i<SO_MT_N;i++)mt[i]=1812433253u*(mt[i-1]^(mt[i-1]>>30))+i;

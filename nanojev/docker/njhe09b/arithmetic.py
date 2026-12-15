@@ -58,20 +58,30 @@ def interval(a,b,positive=False):
     pad=max((b-a)*.1,1e-4);return a-pad,b+pad
 
 def fit(fn,a,b,cap=15,tol=.03):
-    """Chebyshev interpolation, NOT certified minimax. Degree selection is
-    fixed from calibration only. Report sampled error even when target missed."""
-    if not math.isfinite(a+b) or not a<b:raise ValueError('POLY_DOMAIN')
+    """Chebyshev interpolation, NOT certified minimax. Map from the lower
+    endpoint to avoid cancellation to zero on wide positive domains. Degree
+    selection is calibration-only; an unmet local target is not a pass."""
+    width=b-a
+    if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(width) and width>0):raise ValueError('POLY_DOMAIN')
     f={'rsqrt':lambda x:1/np.sqrt(x),'silu':lambda x:x/(1+np.exp(-np.clip(x,-700,700))),
        'exp_half':lambda x:np.exp(x/2),'reciprocal':lambda x:1/x}[fn]
-    if fn in ('rsqrt','reciprocal') and a<=0:raise ValueError('POLY_POSITIVE_DOMAIN')
-    t=np.unique(np.r_[np.linspace(-1,1,2049),np.cos(np.linspace(0,np.pi,1025))]);x=(a+b)/2+(b-a)/2*t;y=f(x)
-    if fn in ('rsqrt','reciprocal'):
-        xx=np.geomspace(a,b,2049);x=np.unique(np.r_[x,xx]);t=(2*x-a-b)/(b-a);y=f(x)
-    for d in sorted(set([d for d in (1,3,7,15,31) if d<=cap]+[cap])):
-        c=chebinterpolate(lambda z:f((a+b)/2+(b-a)/2*z),d)
-        den=np.maximum(abs(y),.1 if fn=='silu' else (1e-6 if fn=='exp_half' else 1e-30))
-        err=float(np.max(abs(chebval(t,c)-y)/den))
-        if err<=tol:break
+    positive=fn in ('rsqrt','reciprocal')
+    if positive and a<=0:raise ValueError('POLY_POSITIVE_DOMAIN')
+    def from_unit(t):
+        # (a+b)/2+(b-a)/2*t can round x(-1) to zero even if a>0.
+        return np.clip(a+width*((np.asarray(t)+1)*.5),a,b)
+    try:
+        with np.errstate(divide='raise',invalid='raise',over='raise',under='ignore'):
+            t=np.unique(np.r_[np.linspace(-1,1,2049),np.cos(np.linspace(0,np.pi,1025))]);x=from_unit(t)
+            if positive:
+                x=np.unique(np.r_[x,np.geomspace(a,b,2049),a,b]);t=2*((x-a)/width)-1
+            y=f(x)
+            for d in sorted(set([d for d in (1,3,7,15,31) if d<=cap]+[cap])):
+                c=chebinterpolate(lambda z:f(from_unit(z)),d)
+                den=np.maximum(abs(y),.1 if fn=='silu' else (1e-6 if fn=='exp_half' else 1e-30))
+                err=float(np.max(abs(chebval(t,c)-y)/den))
+                if err<=tol:break
+    except FloatingPointError as e:raise ValueError('NONFINITE_POLYNOMIAL:'+fn) from e
     if not np.isfinite(c).all() or not math.isfinite(err):raise ValueError('NONFINITE_POLYNOMIAL')
     return dict(function=fn,lo=a,hi=b,degree=d,coefficients=c.tolist(),sampled_local_error=err,local_target_met=err<=tol)
 

@@ -58,3 +58,59 @@ def test_quadratic_causal_rows(n):
 def test_runtime_diff_and_gate():
     assert H.runtime_differences({'a':{'x':1,'y':2}},{'a':{'x':1,'y':3}})=={'a.y':{'recorded':2,'current':3}}
     x=dict(stage_agreement=True,pair_agreement=2,pairs=2,max_probability_error_pp=2.9);assert H.accepted(x,3) and not H.accepted(x,2)
+
+@pytest.mark.parametrize('fn',['reciprocal','rsqrt'])
+def test_positive_domain_endpoint_cancellation(fn):
+    # Previous midpoint mapping mapped this strictly positive lower endpoint
+    # to zero. Poor approximation is a measured failure, not a NaN or warning.
+    with np.errstate(all='raise'):
+        p=Q.fit(fn,1e-24,1.,15)
+    assert math.isfinite(p['sampled_local_error'])
+    assert p['sampled_local_error']>0.03 and not p['local_target_met']
+    assert all(math.isfinite(x) for x in p['coefficients'])
+
+@pytest.mark.parametrize('bounds',[(0.,1.),(-1.,1.),(float('nan'),1.),(1.,1.)])
+def test_invalid_reciprocal_still_rejected(bounds):
+    with pytest.raises(ValueError):Q.fit('reciprocal',*bounds)
+
+def test_b1_shared_control_drift_not_a_candidate_pass():
+    x=dict(stage_agreement=True,pair_agreement=5,pairs=5,max_probability_error_pp=3.945209301554764,max_raw_preference_error_pp=.2780129453611335)
+    assert not H.accepted(x,3.)
+    assert H.shared_control_gate(x,3.)==dict(usable_for_exploration=True,absolute_probability_gate_passed=False,raw_preference_limit_pp=3.,status='PROCEED_WITH_CALIBRATION_DRIFT')
+    for changes in (dict(stage_agreement=False),dict(pair_agreement=4),dict(pairs=0,pair_agreement=0),dict(max_raw_preference_error_pp=3.1),dict(max_raw_preference_error_pp=float('nan')),dict(max_probability_error_pp=float('inf'))):
+        assert not H.shared_control_gate(dict(x,**changes),3.)['usable_for_exploration']
+
+def resume_fixture(tmp_path):
+    import json
+    r=tmp_path/'report.json'
+    current={k:'same-'+k for k in H.RESUME_BINDINGS}
+    current['heldout_stages']=[dict(stage='strategic',turn=0,actor=0),dict(stage='execution',turn=0,actor=1)]
+    current['sources']=dict(graph_py='unused',**{'graph.py':'graph','cost.py':'cost'})
+    p=tmp_path/'decision-contract.json';p.write_text('{}');current['decision_contract_sha256']=H.A.sha(p)
+    q=tmp_path/'ranges.json';q.write_text('{"x": [0.1, 2]}')
+    stages=[dict(**v,stage_agreement=True,pair_agreements=1,pairs=1,max_probability_error_pp=.77,max_raw_preference_error_pp=.29) for v in current['heldout_stages']]
+    native=H.summarize(stages,14.6);base=H.summarize([dict(v,max_probability_error_pp=3.945,max_raw_preference_error_pp=.278) for v in stages],132.65)
+    old=dict(current,schema='nanojev.he09b.fast3.arithmetic.v1',status='BLOCKED',error='ValueError: SHARED_GRAPH_CONTROL_DRIFT',candidates=[],ranges_sha256=H.A.sha(q),fast3_control=native,shared_graph_control=base)
+    old['sources']={**H.B1_CONTROL_SOURCES,'graph.py':'graph','cost.py':'cost'}
+    r.write_text(json.dumps(old));return r,current,old
+
+def test_resume_reuses_bound_control(tmp_path):
+    r,current,old=resume_fixture(tmp_path)
+    got,ranges=H.reuse_control(r,current,3.)
+    assert got==old and ranges=={'x':[.1,2]}
+
+@pytest.mark.parametrize('key',H.RESUME_BINDINGS)
+def test_resume_rejects_binding_changes(tmp_path,key):
+    r,current,_=resume_fixture(tmp_path);current[key]='changed'
+    with pytest.raises(ValueError,match='RESUME_BINDING_DRIFT:'+key):H.reuse_control(r,current,3.)
+
+def test_resume_rejects_tampered_ranges(tmp_path):
+    r,current,_=resume_fixture(tmp_path);(tmp_path/'ranges.json').write_text('{}')
+    with pytest.raises(ValueError,match='RESUME_ARTIFACT_DRIFT:ranges.json'):H.reuse_control(r,current,3.)
+
+def test_resume_rejects_changed_source_and_summary(tmp_path):
+    import json
+    r,current,old=resume_fixture(tmp_path);old['sources']['arithmetic.py']='unknown';r.write_text(json.dumps(old))
+    with pytest.raises(ValueError,match='RESUME_CONTROL_SOURCE_DRIFT'):H.reuse_control(r,current,3.)
+    old['sources']['arithmetic.py']=H.B1_CONTROL_SOURCES['arithmetic.py'];old['shared_graph_control']['max_probability_error_pp']=0.;r.write_text(json.dumps(old))
+    with pytest.raises(ValueError,match='RESUME_CONTROL_SUMMARY_DRIFT'):H.reuse_control(r,current,3.)

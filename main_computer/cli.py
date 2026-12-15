@@ -1443,7 +1443,7 @@ def cmd_project(args: argparse.Namespace) -> int:
 
 
 def cmd_providers(args: argparse.Namespace) -> int:
-    print("ollama | default | local HTTP API | model default: gemma4:26b-a4b-it-q4_K_M")
+    print("ollama | default | local HTTP API | model default: qwen4:35b-a3b-q4_K_M")
     print("openai | optional | OpenAI Python SDK | requires OPENAI_API_KEY")
     print("nanojev | local | CLEF native solution provider (structured, not chat)")
     print("hub | remote | Main Computer hub broker | set MAIN_COMPUTER_HUB_URL or --hub-url")

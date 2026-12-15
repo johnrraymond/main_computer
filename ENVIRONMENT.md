@@ -5,7 +5,8 @@ This folder is the test install of `main_computer`.
 Default runtime:
 
 - provider: `ollama`
-- model: `gemma4:26b-a4b-it-q4_K_M`
+- model: `qwen4:35b-a3b-q4_K_M` (local inference default)
+- previous model: `gemma4:26b-a4b-it-q4_K_M` remains selectable via `MAIN_COMPUTER_MODEL` or an explicit model argument; neither model is removed or downloaded by configuration
 - workspace: `$env:USERPROFILE\dsl` on Windows, or the value of `MAIN_COMPUTER_WORKSPACE`
 - optional debug passcode: `MAIN_COMPUTER_OLLAMA_DEBUG_PASSCODE`
 

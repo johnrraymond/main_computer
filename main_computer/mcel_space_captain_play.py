@@ -7,9 +7,12 @@ import queue
 import secrets
 import sys
 import math
+import os
+import tempfile
 import subprocess
 import threading
 import time
+import traceback
 import webbrowser
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -82,6 +85,32 @@ def key(order):
 
 class Rejected(ValueError): pass
 
+# Windows readers/scanners can briefly deny rename/delete sharing. Never
+# truncate the published file or retry unrelated I/O errors.
+_REPLACE_DELAYS = (0.025, 0.05, 0.1, 0.2, 0.4, 0.4)
+
+def atomic_json(path, value):
+    payload=json.dumps(value,indent=2,allow_nan=False)+'\n'
+    temp=None
+    try:
+        # A unique sibling avoids collisions; close before Windows rename.
+        with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=path.parent,
+                                         prefix=path.name+'.',suffix='.tmp',delete=False) as stream:
+            temp=Path(stream.name)
+            stream.write(payload)
+        for attempt in range(len(_REPLACE_DELAYS)+1):
+            try:
+                os.replace(temp,path)
+                break
+            except OSError as exc:
+                if getattr(exc,'winerror',None) not in (5,32,33) or attempt==len(_REPLACE_DELAYS):raise
+                time.sleep(_REPLACE_DELAYS[attempt])
+    finally:
+        if temp is not None:
+            try:temp.unlink(missing_ok=True)
+            except OSError:pass # Do not mask the publication error with cleanup.
+
+
 # Immediate native counterfactuals, not long-horizon predictions or model advice.
 def immediate_effects(before, after):
     changes=[]
@@ -112,7 +141,7 @@ def immediate_effects(before, after):
 class Session:
     def __init__(self, folder, seed=62028417, polity=0, turns=30, *, adviser_mode="script", adviser_python=None, reference=None, adviser_timeout=300):
         self.folder=folder; folder.mkdir(parents=True, exist_ok=False)
-        self.seed=seed; self.polity=polity; self.turns=turns; self.native=Native(); self.failed=False; self.closed=False; self.records=[]; self.pending=None; self.adviser=None; self.adviser_mode=adviser_mode; self.current_advice=None; self.advice_count=0; self.model_calls=0; self.advice_by_polity={}; self.calls_by_polity={}; self.captain_reviews=[]
+        self.seed=seed; self.polity=polity; self.turns=turns; self.native=Native(); self.failed=False; self.closed=False; self.records=[]; self.pending=None; self.adviser=None; self.adviser_mode=adviser_mode; self.current_advice=None; self.advice_count=0; self.model_calls=0; self.advice_by_polity={}; self.calls_by_polity={}; self.captain_reviews=[]; self.failure=None; self.progress=None; self.telemetry_errors=0; self.last_telemetry_error=None
         try:
             self.initial=self.native.call('start',seed=seed,scenario='directed'); self.state=deepcopy(self.initial)
             surface=load_surface(); self.map=surface.project(self.initial)
@@ -131,20 +160,42 @@ class Session:
             self.surface.start(self.state,captain_metadata=metadata)
             self.advance_to_decision(); self.checkpoint()
         except BaseException as exc:
-            self.failed=True
-            self.write('report.json',dict(schema='mcel.space-captain.play.v1',status='BLOCKED',engine=adviser_mode,seed=seed,playerPolity=polity,transitions=len(self.records),error=f'{type(exc).__name__}: {exc}',productionAdmitted=False))
+            self.capture_failure(exc)
+            self.write('report.json',dict(schema='mcel.space-captain.play.v1',status='BLOCKED',engine=adviser_mode,seed=seed,playerPolity=polity,transitions=len(self.records),error=self.failure['error'],failure=self.failure,productionAdmitted=False,telemetryErrors=self.telemetry_errors,lastTelemetryError=self.last_telemetry_error))
             if self.adviser:self.adviser.close()
             self.native.close(); raise
     def write(self,name,value):
-        path=self.folder/name; temp=path.with_suffix(path.suffix+'.tmp'); temp.write_text(json.dumps(value,indent=2,allow_nan=False)+'\n',encoding='utf-8'); temp.replace(path)
+        atomic_json(self.folder/name,value)
+    def diagnostic_write(self,name,value):
+        # Diagnostics cannot alter the outcome of a native command. Required
+        # game journals and report.json still use strict writes.
+        try:self.write(name,value)
+        except OSError as exc:
+            self.telemetry_errors+=1
+            self.last_telemetry_error=dict(file=name,error=f'{type(exc).__name__}: {exc}')
+            print('MCEL PLAY TELEMETRY WARNING',json.dumps(self.last_telemetry_error,ensure_ascii=True),flush=True)
+    def mark_progress(self, stage, actor=None, state_hash=None):
+        progress=dict(stage=stage,revision=len(self.records),turn=self.state['t'],actor=actor,stateHash=state_hash)
+        if actor is not None:
+            a=self.state['actors'][actor];progress.update(polity=a['p'],polityName=self.state['polities'][a['p']]['name'],role=a['role'])
+        self.progress=progress # Publish the completed snapshot once; never mutate it.
+        self.diagnostic_write('progress.json',progress)
+    def capture_failure(self,exc):
+        self.failed=True; self.pending=None
+        self.failure=dict(error=f'{type(exc).__name__}: {exc}',traceback=traceback.format_exc(),progress=self.progress,revision=len(self.records))
+        print('MCEL PLAY FAILED',json.dumps(self.failure,ensure_ascii=True),flush=True)
+        self.diagnostic_write('failure.json',self.failure)
     def actor(self):
         return (len(self.state['acted'])+self.state['t'])%len(self.state['actors'])
     def proposal(self,actor):
+        self.mark_progress('legal',actor)
         view=self.native.call('legal',state=self.state,actor=actor)
         p=self.state['actors'][actor]['p']; self.current_advice=None
         if self.adviser:
             print('MCEL ADVISER PLAN',self.state['t']+1,self.state['polities'][p]['name'],self.state['actors'][actor]['role'],self.adviser_mode,flush=True)
+            self.mark_progress('adviser',actor,view['stateHash'])
             d=self.adviser.call('advise',state=self.state,actor=actor,expected={'keys':view['keys'],'stateHash':view['stateHash']})
+            self.mark_progress('adviser-validation',actor,view['stateHash'])
             if d['keys']!=view['keys'] or d['stateHash']!=view['stateHash'] or d['proposed'] not in d['eligible'] or d['proposed'] not in view['keys'] or len(d['scores'])!=len(view['keys']) or not all(math.isfinite(x) for x in d['scores']):raise RuntimeError('Adviser result authority drift')
             if d['securityEligible'] is not None and d['proposed'] not in d['securityEligible']:raise RuntimeError('Adviser security authority drift')
             self.current_advice=d;self.advice_count+=1;self.model_calls+=d['modelCalls']
@@ -156,6 +207,7 @@ class Session:
         if proposed not in view['keys']: raise RuntimeError('Native policy returned illegal order')
         return view,proposed
     def commit(self,actor,view,proposed,chosen):
+        self.mark_progress('commit',actor,view['stateHash'])
         advice=self.current_advice
         if advice:
             if advice['stateHash']!=view['stateHash'] or advice['proposed']!=proposed:raise RuntimeError('Stale adviser at commit')
@@ -172,6 +224,7 @@ class Session:
         self.pending=None
         while self.state['t']<self.turns:
             if len(self.state['acted'])==len(self.state['actors']):
+                self.mark_progress('tick')
                 result=self.native.call('tick',state=self.state)
                 if result['summary'].get('invariants') is not True: raise RuntimeError('Tick invariants failed')
                 self.state=result['state']; record=dict(kind='tick',summary=result['summary']); self.surface.committed(record,self.state); self.record(record); continue
@@ -181,6 +234,7 @@ class Session:
             chosen=proposed
             review=self.current_advice.get('captainReview') if self.current_advice else None
             if review is not None:
+                self.mark_progress('captain-review',actor,view['stateHash'])
                 if p==self.polity or review['polity']!=p or review['actor']!=actor or review['turn']!=self.state['t'] or review['stateHash']!=view['stateHash'] or review['proposedKey']!=proposed or c['lastVetoTurn']==self.state['t']:
                     raise RuntimeError('NPC captain review authority drift')
                 chosen=review['chosenKey'];d=self.current_advice
@@ -190,7 +244,7 @@ class Session:
                 self.captain_reviews.append(review)
             self.commit(actor,view,proposed,chosen)
     def snapshot(self,after=-1):
-        p=self.pending; c=self.surface.captains[self.polity]
+        p=None if self.failed else self.pending; c=self.surface.captains[self.polity]
         if p and p['advice'] is None:
             view=p['view']; previews=[]
             for k,o in zip(view['keys'],view['orders']):
@@ -202,7 +256,7 @@ class Session:
         planning=p.get('planning') if p else None
         decision=None if not p else dict(actor=p['actor'],role=p['role'],objective=self.state['actors'][p['actor']]['objective'],proposed=p['proposed'],orders=p['advice'],adviceSource=planning['source'] if planning else 'scripted native institution',planning=planning,previewScope='immediate order only; no round tick or rival response')
         agenda=[dict(id=a['id'],role=a['role'],objective=a['objective'],acted=a['id'] in self.state['acted']) for a in self.state['actors'] if a['p']==self.polity]
-        return dict(revision=len(self.records),frames=self.surface.frames[after+1:],round=self.state['t'],polity=self.polity,polityName=self.state['polities'][self.polity]['name'],captain=c,decision=decision,agenda=agenda,adviserMode=self.adviser_mode,rivalMode=self.adviser_mode,npcCaptainMode='individual-preference' if self.adviser else 'abstain',complete=self.state['t']>=self.turns,failed=self.failed)
+        return dict(revision=len(self.records),frames=self.surface.frames[after+1:],round=self.state['t'],polity=self.polity,polityName=self.state['polities'][self.polity]['name'],captain=c,decision=decision,agenda=agenda,adviserMode=self.adviser_mode,rivalMode=self.adviser_mode,npcCaptainMode='individual-preference' if self.adviser else 'abstain',complete=self.state['t']>=self.turns,failed=self.failed,failure=self.failure)
     def command(self,body):
         if self.failed or self.closed: raise Rejected('Session unavailable')
         if type(body.get('revision')) is not int or body['revision']!=len(self.records): raise Rejected('Stale game revision; refresh')
@@ -218,8 +272,9 @@ class Session:
             self.commit(actor,view,proposed,chosen)
             self.advance_to_decision(skip_turn=turn if action=='advance' else None); self.checkpoint()
             return self.snapshot(before)
-        except BaseException:
-            self.failed=True; self.checkpoint(); raise
+        except BaseException as exc:
+            self.capture_failure(exc)
+            self.checkpoint(); raise
     def verify(self):
         g=Native(); state=deepcopy(self.initial); captain_used=set(); npc_events=[]
         try:
@@ -247,7 +302,7 @@ class Session:
         finally:g.close()
     def checkpoint(self,verified=None):
         self.surface.finish()
-        self.write('report.json',dict(schema='mcel.space-captain.play.v1',status='FAILED' if self.failed else 'CLOSED' if self.closed else 'PLAYING',seed=self.seed,playerPolity=self.polity,turn=self.state['t'],transitions=len(self.records),vetoes=len(self.surface.vetoes),replayVerifiedTransitions=verified,engine=self.adviser_mode,adviserDecisions=self.advice_count,modelCalls=self.model_calls,adviserIdentity=self.adviser.identity if self.adviser else None,rivalPolicies=self.adviser_mode,adviserDecisionsByPolity=self.advice_by_polity,modelCallsByPolity=self.calls_by_polity,npcCaptainMode='individual-preference' if self.adviser else 'abstain',npcCaptainReviews=len(self.captain_reviews),npcCaptainVetoes=sum(v['polity']!=self.polity for v in self.surface.vetoes),realTimeCaptainAI=False,productionAdmitted=False,omniscient=True))
+        self.write('report.json',dict(schema='mcel.space-captain.play.v1',status='FAILED' if self.failed else 'CLOSED' if self.closed else 'PLAYING',seed=self.seed,playerPolity=self.polity,turn=self.state['t'],transitions=len(self.records),vetoes=len(self.surface.vetoes),replayVerifiedTransitions=verified,engine=self.adviser_mode,adviserDecisions=self.advice_count,modelCalls=self.model_calls,adviserIdentity=self.adviser.identity if self.adviser else None,rivalPolicies=self.adviser_mode,adviserDecisionsByPolity=self.advice_by_polity,modelCallsByPolity=self.calls_by_polity,npcCaptainMode='individual-preference' if self.adviser else 'abstain',npcCaptainReviews=len(self.captain_reviews),npcCaptainVetoes=sum(v['polity']!=self.polity for v in self.surface.vetoes),realTimeCaptainAI=False,productionAdmitted=False,omniscient=True,failure=self.failure,turnLimit=self.turns,telemetryErrors=self.telemetry_errors,lastTelemetryError=self.last_telemetry_error))
     def close(self):
         if self.closed:return
         self.closed=True
@@ -289,8 +344,11 @@ class Host:
                     if not isinstance(body,dict):raise Rejected('Invalid request body')
                     with outer.lock: result=outer.session.command(body)
                     self.send(200,result)
-                except (Rejected,ValueError) as e:self.send(409,{'error':str(e)})
-                except Exception as e:self.send(500,{'error':str(e)})
+                except Rejected as e:self.send(409,{'error':str(e)})
+                except (ValueError,TypeError) as e:
+                    if outer.session.failed:self.send(500,{'error':str(e),'failure':outer.session.failure})
+                    else:self.send(409,{'error':str(e)})
+                except Exception as e:self.send(500,{'error':str(e),'failure':outer.session.failure})
         self.server=ThreadingHTTPServer(('127.0.0.1',0),Handler);self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start();self.url=f'http://127.0.0.1:{self.server.server_port}/'
     def close(self):
         self.server.shutdown();self.server.server_close();self.thread.join();

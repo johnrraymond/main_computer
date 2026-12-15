@@ -1,8 +1,27 @@
 from __future__ import annotations
 
+import stat as stat_module
+
 from main_computer.viewport_state import *  # noqa: F401,F403
 from main_computer.mcel_navigation_contract import file_resource_handler
 from main_computer.editor_repository import resolve_editor_target, repository_path
+
+def _native_windows_drive_candidates() -> dict[str, Path]:
+    """Enumerate assigned drive letters without probing unassigned volumes."""
+    import ctypes
+
+    get_drives = ctypes.WinDLL("kernel32", use_last_error=True).GetLogicalDrives
+    get_drives.argtypes = []
+    get_drives.restype = ctypes.c_uint32
+    mask = get_drives()
+    if not mask:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return {
+        f"drive-{letter.lower()}": Path(f"{letter}:/")
+        for bit, letter in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        if mask & (1 << bit)
+    }
+
 
 class ViewportFileExplorerRoutesMixin:
     def _handle_file_explorer_roots(self) -> None:
@@ -19,17 +38,17 @@ class ViewportFileExplorerRoutesMixin:
         try:
             body = self._read_json()
             root_id = str(body.get("root_id", "") or "")
-            directory = self._file_explorer_resolve(root_id, str(body.get("relative_path", "") or ""), must_exist=True)
+            root = self._file_explorer_root_path(root_id)
+            directory = self._file_explorer_resolve(root_id, str(body.get("relative_path", "") or ""), must_exist=True, root=root)
             if not directory.is_dir():
                 raise ValueError("Selected path is not a directory.")
             entries: list[dict[str, Any]] = []
             for child in directory.iterdir():
                 try:
-                    entries.append(self._file_explorer_entry_payload(child, root_id))
+                    entries.append(self._file_explorer_entry_payload(child, root_id, root=root))
                 except OSError:
                     continue
             entries.sort(key=lambda item: (0 if item["kind"] == "directory" else 1, str(item["name"]).lower()))
-            root = self._file_explorer_root_path(root_id)
             relative_path = directory.relative_to(root).as_posix() if directory != root else ""
             self.server.signal("api-file-explorer-list", root_id=root_id, path=relative_path, count=len(entries))
             self._send_json({"ok": True, "root_id": root_id, "relative_path": relative_path, "entries": entries, "count": len(entries), "read_only": True})
@@ -63,12 +82,13 @@ class ViewportFileExplorerRoutesMixin:
         try:
             body = self._read_json()
             root_id = str(body.get("root_id", "") or "")
-            path = self._file_explorer_resolve(root_id, str(body.get("relative_path", "") or ""), must_exist=True)
-            payload = self._file_explorer_entry_payload(path, root_id)
-            if path.is_dir():
+            root = self._file_explorer_root_path(root_id)
+            path = self._file_explorer_resolve(root_id, str(body.get("relative_path", "") or ""), must_exist=True, root=root)
+            metadata = path.stat()
+            payload = self._file_explorer_entry_payload(path, root_id, root=root, metadata=metadata)
+            if stat_module.S_ISDIR(metadata.st_mode):
                 raise ValueError("Directories cannot be read.")
-            stat = path.stat()
-            if stat.st_size > 512 * 1024:
+            if metadata.st_size > 512 * 1024:
                 self._send_json({"ok": True, "readable": False, "reason": "file too large for preview", "entry": payload, "read_only": True})
                 return
             data = path.read_bytes()
@@ -76,7 +96,7 @@ class ViewportFileExplorerRoutesMixin:
                 self._send_json({"ok": True, "readable": False, "reason": "binary file preview is disabled", "entry": payload, "read_only": True})
                 return
             content = data.decode("utf-8", errors="replace")
-            self.server.signal("api-file-explorer-read", root_id=root_id, path=payload["relative_path"], bytes=stat.st_size)
+            self.server.signal("api-file-explorer-read", root_id=root_id, path=payload["relative_path"], bytes=metadata.st_size)
             self._send_json({"ok": True, "readable": True, "entry": payload, "content": content, "encoding": "utf-8", "read_only": True})
         except Exception as exc:
             self.server.signal("api-file-explorer-error", route="read", error=exc)
@@ -88,7 +108,8 @@ class ViewportFileExplorerRoutesMixin:
             root_id = str(body.get("root_id", "") or "")
             query = str(body.get("query", "") or "").strip().lower()
             limit = max(1, min(int(body.get("limit", 50) or 50), 200))
-            start = self._file_explorer_resolve(root_id, str(body.get("relative_path", "") or ""), must_exist=True)
+            root = self._file_explorer_root_path(root_id)
+            start = self._file_explorer_resolve(root_id, str(body.get("relative_path", "") or ""), must_exist=True, root=root)
             if not start.is_dir():
                 raise ValueError("Search path must be a directory.")
             if not query:
@@ -104,10 +125,10 @@ class ViewportFileExplorerRoutesMixin:
                 for dirname in dirnames:
                     try:
                         child = current / dirname
-                        child.stat()
+                        metadata = child.stat()
                         kept_dirnames.append(dirname)
                         if query in dirname.lower() and len(results) < limit:
-                            results.append(self._file_explorer_entry_payload(child, root_id))
+                            results.append(self._file_explorer_entry_payload(child, root_id, root=root, metadata=metadata))
                     except OSError:
                         continue
                 dirnames[:] = kept_dirnames
@@ -117,7 +138,7 @@ class ViewportFileExplorerRoutesMixin:
                     if query not in filename.lower():
                         continue
                     try:
-                        results.append(self._file_explorer_entry_payload(current / filename, root_id))
+                        results.append(self._file_explorer_entry_payload(current / filename, root_id, root=root))
                     except OSError:
                         continue
                 if len(results) >= limit:
@@ -134,7 +155,7 @@ class ViewportFileExplorerRoutesMixin:
         self.server.signal("api-path-mounts", enabled=resolver.enabled, count=len(resolver.mounts))
         self._send_json(resolver.status())
 
-    def _file_explorer_root_candidates(self) -> dict[str, Path]:
+    def _file_explorer_fixed_roots(self) -> dict[str, Path]:
         candidates: dict[str, Path] = {
             "workspace": self.server.config.workspace,
             "debug-root": self.server.debug_root,
@@ -147,15 +168,17 @@ class ViewportFileExplorerRoutesMixin:
             candidates["debug-root-parent"] = self.server.debug_root.parent
 
         resolver = self.server.mounted_windows_path_resolver
+        if not resolver.enabled and os.name != "nt":
+            candidates["filesystem-root"] = Path("/")
+        return candidates
+
+    def _file_explorer_root_candidates(self) -> dict[str, Path]:
+        candidates = self._file_explorer_fixed_roots()
+        resolver = self.server.mounted_windows_path_resolver
         if resolver.enabled:
             candidates.update(resolver.root_candidates(available_only=True))
         elif os.name == "nt":
-            for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-                drive = Path(f"{letter}:/")
-                if drive.exists():
-                    candidates[f"drive-{letter.lower()}"] = drive
-        else:
-            candidates["filesystem-root"] = Path("/")
+            candidates.update(_native_windows_drive_candidates())
         return candidates
 
     def _file_explorer_roots(self) -> list[dict[str, Any]]:
@@ -164,7 +187,7 @@ class ViewportFileExplorerRoutesMixin:
         for root_id, path in self._file_explorer_root_candidates().items():
             try:
                 resolved = path.resolve()
-                if resolved in seen or not resolved.exists() or not resolved.is_dir():
+                if resolved in seen or not resolved.is_dir():
                     continue
                 seen.add(resolved)
                 mounted_metadata = self._file_explorer_mounted_root_metadata(root_id)
@@ -185,20 +208,27 @@ class ViewportFileExplorerRoutesMixin:
         resolver = self.server.mounted_windows_path_resolver
         if resolver.enabled and resolver.is_mounted_root(root_id):
             return resolver.resolve(root_id, "", must_exist=True)
-        candidates = self._file_explorer_root_candidates()
-        if root_id not in candidates:
+        candidates = self._file_explorer_fixed_roots()
+        if root_id in candidates:
+            selected = candidates[root_id]
+        elif (not resolver.enabled and os.name == "nt" and
+              len(root_id) == 7 and root_id.startswith("drive-") and root_id[-1] in "abcdefghijklmnopqrstuvwxyz"):
+            # Validate only the requested drive; never inventory unrelated volumes.
+            selected = Path(f"{root_id[-1].upper()}:/")
+        else:
             raise ValueError("Unknown file explorer root.")
-        root = candidates[root_id].resolve()
-        if not root.exists() or not root.is_dir():
+        root = selected.resolve()
+        if not root.is_dir():
             raise ValueError("File explorer root is unavailable.")
         return root
 
-    def _file_explorer_resolve(self, root_id: str, relative_path: str, must_exist: bool = True) -> Path:
+    def _file_explorer_resolve(self, root_id: str, relative_path: str, must_exist: bool = True, *, root: Path | None = None) -> Path:
         resolver = self.server.mounted_windows_path_resolver
         if resolver.enabled and resolver.is_mounted_root(root_id):
             return resolver.resolve(root_id, relative_path, must_exist=must_exist)
 
-        root = self._file_explorer_root_path(root_id)
+        if root is None:
+            root = self._file_explorer_root_path(root_id)
         raw_path = str(relative_path or "").replace("\\", "/").strip("/")
         parts = [part for part in raw_path.split("/") if part and part != "."]
         if any(part == ".." for part in parts):
@@ -212,15 +242,19 @@ class ViewportFileExplorerRoutesMixin:
             raise ValueError("Path not found.")
         return candidate
 
-    def _file_explorer_entry_payload(self, path: Path, root_id: str) -> dict[str, Any]:
-        relative_path = self._file_explorer_relative_path(path, root_id)
-        try:
-            stat = path.stat()
-        except OSError:
-            stat = None
-        kind = "directory" if path.is_dir() else "symlink" if path.is_symlink() else "file" if path.is_file() else "other"
+    def _file_explorer_entry_payload(self, path: Path, root_id: str, *, root: Path | None = None,
+                                     metadata: os.stat_result | None = None) -> dict[str, Any]:
+        relative_path = self._file_explorer_relative_path(path, root_id, root=root)
+        if metadata is None:
+            try:
+                metadata = path.stat()
+            except OSError:
+                pass
+        is_file = metadata is not None and stat_module.S_ISREG(metadata.st_mode)
+        kind = ("directory" if metadata is not None and stat_module.S_ISDIR(metadata.st_mode)
+                else "symlink" if path.is_symlink() else "file" if is_file else "other")
         category, suggested_app = self._file_explorer_category(path, relative_path, kind)
-        main_purview = self._file_explorer_is_main_computer_purview(path) or category in {"code", "text", "spreadsheet", "game", "asset"}
+        main_purview = category in {"code", "text", "spreadsheet", "game", "asset"} or self._file_explorer_is_main_computer_purview(path)
         mounted_metadata = self._file_explorer_mounted_root_metadata(root_id)
         if mounted_metadata:
             path_display = self.server.mounted_windows_path_resolver.display_path(root_id, relative_path)
@@ -232,35 +266,37 @@ class ViewportFileExplorerRoutesMixin:
             "path_display": path_display,
             "relative_path": relative_path,
             "extension": path.suffix.lower(),
-            "bytes": stat.st_size if stat and path.is_file() else 0,
-            "mtime": stat.st_mtime if stat else 0.0,
+            "bytes": metadata.st_size if is_file else 0,
+            "mtime": metadata.st_mtime if metadata is not None else 0.0,
             "category": category,
             "main_computer_purview": main_purview,
             "suggested_app": suggested_app,
             "mounted_windows_drive": bool(mounted_metadata),
         }
 
-    def _file_explorer_relative_path(self, path: Path, root_id: str) -> str:
+    def _file_explorer_relative_path(self, path: Path, root_id: str, *, root: Path | None = None) -> str:
         resolver = self.server.mounted_windows_path_resolver
-        if resolver.enabled and resolver.is_mounted_root(root_id):
-            return resolver.relative_path(root_id, path)
-        root = self._file_explorer_root_path(root_id)
+        mounted = resolver.enabled and resolver.is_mounted_root(root_id)
+        if root is None:
+            root = self._file_explorer_root_path(root_id)
         try:
             return path.relative_to(root).as_posix()
         except ValueError:
             try:
                 return path.resolve().relative_to(root).as_posix()
-            except ValueError:
+            except ValueError as exc:
+                if mounted:
+                    raise ValueError("Path escapes selected root.") from exc
                 return path.name
 
     def _file_explorer_mounted_root_metadata(self, root_id: str) -> dict[str, Any]:
         resolver = self.server.mounted_windows_path_resolver
         if not (resolver.enabled and resolver.is_mounted_root(root_id)):
             return {}
-        for root in resolver.roots(available_only=False):
-            if root["id"] == root_id:
-                return root
-        return {}
+        # Display metadata is already configured. Do not run the resolver's
+        # drive-wide status/writability probes for a read-only browser entry.
+        display_root = resolver.display_path(root_id)
+        return {"label": display_root[:2], "path_display": display_root}
 
     def _file_explorer_category(self, path: Path, relative_path: str, kind: str) -> tuple[str, str | None]:
         normalized = relative_path.replace("\\", "/").lower()

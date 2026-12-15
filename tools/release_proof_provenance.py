@@ -30,6 +30,7 @@ SAFE_REFRESH = {
     'passthrough': ['python', '-m', 'tools.slh_seh_lab.org_msk_passthrough'],
     'resident': ['python', '-m', 'tools.slh_seh_lab.org_msk_passthrough', '--resident'],
     'worker-identity': ['python', '-m', 'tools.mcel_worker_identity_live_acceptance'],
+    'install-release-fixtures': ['python', '-m', 'tools.install_recovery_smoke', '--release-fixtures'],
     'source-preflight': ['python', '-m', 'tools.release_diagnosis', '--write-report', '--timeout', '900'],
     'fa10b-native-worker': ['python', '-m', 'tools.fa10b_native_worker'],
     'fa11-native-requester': ['python', '-m', 'tools.fa11_native_requester'],

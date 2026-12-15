@@ -180,17 +180,22 @@ class SelectedRevisions:
         return self.s.git.run(root, *args, **kw)[1]
 
     def check_repo(self, root, *, incumbent_hooks=False, inventory_limit=None):
+        state, _, _ = self._inspect_repo(root, incumbent_hooks=incumbent_hooks, inventory_limit=inventory_limit)
+        return state
+
+    def _inspect_repo(self, root, *, incumbent_hooks=False, inventory_limit=None):
         gd=root/'.git'
         verify_direct_metadata(root)
-        self.s.git.require(root)
+        # Bind the shared configuration observation to actual bytes. Reject
+        # drift while the admission, hook and index checks are in progress.
+        before_config = file_bytes(gd / 'config', MAX_INDEX)
+        keys = self.s.git._require_config_names(root)
         for name in ('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply','sequencer','BISECT_START','index.lock','shallow'):
             if (gd / name).exists():
                 fail('REPOSITORY_BUSY', 'Repository has an unfinished operation or unsupported history.', 409)
         # Selected commits execute the incumbent hook; publication only admits
         # that known pre-commit hook (it does not create a commit).
-        incumbent_hook.discover(self.s,root,admit=incumbent_hooks)
-        raw = self.git(root, 'config', '--local', '--no-includes', '--name-only', '--null', '--list')
-        keys = [k.lower() for k in raw.split(b'\0') if k]
+        hook_policy = incumbent_hook.discover(self.s,root,admit=incumbent_hooks)
         if any(k in (b'core.splitindex', b'core.sparsecheckout', b'index.sparse', b'commit.gpgsign', b'core.attributesfile') or k.startswith((b'author.',b'committer.')) or k.startswith(b'extensions.') and k != b'extensions.objectformat' for k in keys):
             fail('UNSUPPORTED_COMMIT_CONFIG', 'Repository requires configuration support not available in B2.', 422)
         rc, auto = self.s.git.run(root, 'config', '--local', '--bool', '--get', 'core.autocrlf', allow=(0,1))
@@ -201,18 +206,18 @@ class SelectedRevisions:
         flags = self.git(root, 'ls-files', '-v', '-z', output_limit=inventory_limit)
         if any(x[:1] != b'H' for x in flags.split(b'\0') if x):
             fail('UNSUPPORTED_INDEX', 'Special or conflicted index entries are not supported.', 422)
-        state = self.s.git.state(root)
+        state = self.s.git._state_after_require(root)
         if state['head_state'] not in ('attached','unborn'):
             fail('DETACHED_HEAD', 'Select an attached branch before preserving work.', 409)
-        return state
+        if file_bytes(gd / 'config', MAX_INDEX) != before_config:
+            fail('STALE_PLAN', 'Repository configuration changed during admission.', 412)
+        return state, hook_policy, before_config
 
     def snapshot(self, root, paths, source, revision=None, *, allow_unchanged=False):
         deadline=time.monotonic()+20
-        state = self.check_repo(root,incumbent_hooks=True)
-        hook_policy = incumbent_hook.discover(self.s,root,admit=True)
+        state, hook_policy, before_config = self._inspect_repo(root,incumbent_hooks=True)
         gd = root / '.git'
         before_index = file_bytes(gd / 'index', MAX_INDEX)
-        before_config = file_bytes(gd / 'config', MAX_INDEX)
         objfmt = self.git(root, 'rev-parse', '--show-object-format').strip().decode('ascii')
         if objfmt not in ('sha1','sha256'):
             fail('UNSUPPORTED_OBJECT_FORMAT', 'Unsupported Git object format.', 422)
@@ -227,6 +232,7 @@ class SelectedRevisions:
             if not state['head_oid'] or self.s.git.run(root,'merge-base','--is-ancestor',revision,state['head_oid'],allow=(0,1))[0]:
                 fail('REVERSE_CONFLICT','Selected revision is not an ancestor of the current branch.',409)
         selected, content = [], {}
+        filemode = None  # local to this snapshot, never shared across phases
         total = 0
         staged_changes = set(self.git(root,'diff','--cached','--name-only','--ita-invisible-in-index','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=all','-z','--').split(b'\0')) if source=='index' else set()
         existing_keys = {k.decode('utf-8',errors='replace').casefold():k for k in set(index)|set(tree)}
@@ -283,8 +289,10 @@ class SelectedRevisions:
                     total += len(data)
                     mode = (staged or base or ('100644',''))[0]
                     if os.name != 'nt':
-                        rc, setting = self.s.git.run(root,'config','--local','--bool','--get','core.filemode',allow=(0,1))
-                        if rc or setting.strip() == b'true':
+                        if filemode is None:
+                            rc, setting = self.s.git.run(root,'config','--local','--bool','--get','core.filemode',allow=(0,1))
+                            filemode = bool(rc or setting.strip() == b'true')
+                        if filemode:
                             mode = '100755' if path.stat().st_mode & stat.S_IXUSR else '100644'
                     oid = hashlib.new(objfmt, b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
                     entry = (mode,oid)

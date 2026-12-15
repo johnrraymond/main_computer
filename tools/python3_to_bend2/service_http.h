@@ -4,6 +4,7 @@
  */
 #ifndef PY3_SERVICE_HTTP_H
 #define PY3_SERVICE_HTTP_H
+#include <poll.h>
 #define SO_HTTP_HEADER_MAX 65536u
 #define SO_HTTP_BODY_MAX (2u*1024u*1024u)
 #define SO_HTTP_CONN_MAX 320u
@@ -18,7 +19,7 @@ struct SOHTTP {
     size_t remaining, response_length, response_sent, out_count,out_cap,out_off;
     unsigned char *out;
     int read_active,write_active;
-    int deferred_admission,raw_read_active,raw_send_active;
+    int deferred_admission,raw_read_active,raw_send_active,raw_client,connect_pending;
     long long raw_read_due,raw_send_due;
     size_t raw_send_off;
     SORef raw_send_ref;
@@ -33,7 +34,7 @@ static inline const char *so_http_reason(unsigned code){switch(code){case 100:re
 static inline int so_http_token_char(unsigned char c){return isalnum(c)||strchr("!#$%&'*+-.^_`|~",c)!=NULL;}
 static inline int so_http_decimal(const char *s,size_t cap,size_t *n){if(!*s)return 0;size_t k=0;for(;*s;s++){unsigned d=(unsigned)(*s-'0');if(d>9||k>cap/10||(k==cap/10&&d>cap%10))return 0;k=k*10+d;}*n=k;return 1;}
 static inline int so_http_append(SOHTTP *h,const void *p,size_t n){if(n>SO_HTTP_HEADER_MAX-h->out_count||!so_ws_grow(&h->out,&h->out_cap,h->out_count+n,SO_HTTP_HEADER_MAX))return 0;memcpy(h->out+h->out_count,p,n);h->out_count+=n;return 1;}
-static inline int so_http_send(SOWire *w,const void *data,size_t n,size_t *off){if(w->fd<0)return -1;if(*off==n)return 1;ssize_t k=send(w->fd,(const unsigned char *)data+*off,n-*off,MSG_DONTWAIT|MSG_NOSIGNAL);if(k<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))return 0;if(k<=0)return -1;*off+=(size_t)k;return *off==n;}
+static inline int so_http_send(SOWire *w,const void *data,size_t n,size_t *off){if(w->fd<0)return -1;if(*off==n)return 1;ssize_t k=w->tls?so_tls_socket_io(w->tls,2,(unsigned char *)data+*off,n-*off):send(w->fd,(const unsigned char *)data+*off,n-*off,MSG_DONTWAIT|MSG_NOSIGNAL);if(k<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))return 0;if(k<=0)return -1;*off+=(size_t)k;return *off==n;}
 static inline void so_http_reject(SOWire *w,unsigned status){char buf[180];int n=snprintf(buf,sizeof buf,"HTTP/1.1 %u %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",status,so_http_reason(status));if(w->fd>=0&&n>0&&(size_t)n<sizeof buf){size_t off=0;(void)so_http_send(w,buf,(size_t)n,&off);shutdown(w->fd,SHUT_WR);}so_ws_close_fd(w);}
 static inline void so_http_counts(SORef owner,const char *peer,unsigned *total,unsigned *headers,unsigned *peers){*total=*headers=*peers=0;for(size_t i=0;i<SO_MAX_OBJECTS;i++){SOValue *v=so_values[i];SOWire *w=so_ws_wire(v);if(!w||w->listener||w->fd<0||!w->http||w->http->owner!=owner)continue;(*total)++;if(!w->http->phase)(*headers)++;if(peer&&!strcmp(peer,w->http->peer))(*peers)++;}}
 static inline SORef so_http_listen(SORef *a,size_t n){
@@ -115,10 +116,10 @@ static inline void so_http_queue_handoff(SORef wrapper){
 }
 static inline SORef so_http_raw_recv(SOWire *w,SORef size,int *pending){
     SOHTTP *h=w->http;long long count;if(!so_http_integer(size,0,65536,&count))return so_err("ValueError","raw recv size outside reviewed bound");
-    if(w->fd<0)return so_err("OSError","socket closed");if(!count)return so_bytes_new("",0);
-    if(h->phase||!h->linked||!h->deferred_admission)return so_err("RuntimeError","raw recv requires deferred admission ownership");
+    if(w->fd<0)return so_err("OSError","socket closed");if(w->tls&&(!w->tls_handshake||(w->tls_inspect&&!w->tls_observed)))return so_err("SSLError","TLS peer inspection required before data");if(!count)return so_bytes_new("",0);
+    if(!h->raw_client&&(h->phase||!h->linked||!h->deferred_admission))return so_err("RuntimeError","raw recv requires deferred admission ownership");
     long long now=so_ws_clock();if(!h->raw_read_active){h->raw_read_active=1;h->raw_read_due=h->timeout_ms<0?-1:now+h->timeout_ms;}
-    unsigned char buf[65536];ssize_t k=recv(w->fd,buf,(size_t)count,MSG_DONTWAIT);
+    unsigned char buf[65536];ssize_t k=w->tls?so_tls_socket_io(w->tls,1,buf,(size_t)count):recv(w->fd,buf,(size_t)count,MSG_DONTWAIT);
     if(k>=0){h->raw_read_active=0;return so_bytes_new(buf,(size_t)k);}
     int e=errno;if(e==EINTR){h->raw_read_active=0;return so_err("InterruptedError","recv interrupted");}
     if(e!=EAGAIN&&e!=EWOULDBLOCK){h->raw_read_active=0;return so_err("OSError","recv failed");}
@@ -128,7 +129,8 @@ static inline SORef so_http_raw_recv(SOWire *w,SORef size,int *pending){
 }
 static inline SORef so_http_raw_sendall(SOWire *w,SOValue *data,int *pending){
     SOHTTP *h=w->http;if(w->fd<0)return so_err("OSError","socket closed");
-    if(!h->linked||h->phase||!h->deferred_admission)return so_err("RuntimeError","raw send requires deferred admission ownership");
+    if(w->tls&&(!w->tls_handshake||(w->tls_inspect&&!w->tls_observed)))return so_err("SSLError","TLS peer inspection required before data");
+    if(!h->raw_client&&(!h->linked||h->phase||!h->deferred_admission))return so_err("RuntimeError","raw send requires deferred admission ownership");
     if(!data||data->kind!=PY3_SOBJ_BYTES||data->num>65536)return so_err("TypeError","raw send requires bounded immutable bytes");
     long long now=so_ws_clock();if(!h->raw_send_active){h->raw_send_active=1;h->raw_send_off=0;h->raw_send_ref=data->identity;h->raw_send_due=h->timeout_ms<0?-1:now+h->timeout_ms;}
     if(h->raw_send_ref!=data->identity)return so_err("RuntimeError","concurrent sendall not admitted");
@@ -174,8 +176,51 @@ static inline SORef so_http_header_object_dispatch(const char *cmd,SORef *a,size
     SORef fallback=n==3?a[2]:so_new(PY3_SOBJ_NONE);
     return fallback?so_http_headers(rows,name,fallback,all):0;
 }
+/* Numeric IPv4 TCP clients use the shared SOWire ownership, bounded raw
+ * send/recv and scheduler polling. No DNS, proxy, or TLS downgrade. */
+static inline int so_tcp_timeout(SOValue *v,long long *out,int allow_none){
+    if(allow_none&&v&&v->kind==PY3_SOBJ_NONE){*out=-1;return 1;}
+    double r,im;if(!so_real_parts(v,&r,&im)||im||!isfinite(r)||r<0||r>120)return 0;
+    *out=(long long)ceil(r*1000);return 1;
+}
+static inline SORef so_tcp_start(SOValue *address,SOValue *timeout){
+    long long ms,port;if(!address||address->kind!=PY3_SOBJ_TUPLE||address->count!=2||!so_tcp_timeout(timeout,&ms,0)||!ms||!so_http_integer(address->items[1].v,1,65535,&port))return so_err("ValueError","TCP requires (IPv4 host, port) and explicit timeout in (0,120]");
+    SOValue *host=so_get(address->items[0].v);struct sockaddr_in peer={.sin_family=AF_INET,.sin_port=htons((unsigned short)port)};
+    if(!so_is_text(host))return so_err("TypeError","TCP host must be text");
+    if(!strcmp(host->text,"localhost"))peer.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    else if(inet_pton(AF_INET,host->text,&peer.sin_addr)!=1)return so_err("ValueError","DNS and IPv6 not admitted by native TCP client");
+    unsigned live=0;for(size_t i=0;i<SO_MAX_OBJECTS;i++){SOValue *v=so_values[i];if(v&&v->kind==PY3_SOBJ_TCP_SOCKET){SOWire *w=so_ws_wire(v);if(w&&w->fd>=0)live++;}}if(live>=32)return so_err("OSError","outbound TCP capacity exhausted");
+    int fd=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);if(fd<0)return so_err("OSError","socket creation failed");
+    int rc=connect(fd,(struct sockaddr*)&peer,sizeof peer);if(rc<0&&errno!=EINPROGRESS&&errno!=EINTR){int e=errno;close(fd);return so_err(e==ECONNREFUSED?"ConnectionRefusedError":"OSError","TCP connect failed");}
+    SORef ref=so_ws_handle(fd,0,65536,(unsigned)port);SOValue *v=so_get(ref);SOWire *w=so_ws_wire(v);if(!w)return ref;
+    v->kind=PY3_SOBJ_TCP_SOCKET;w->outbound=1;so_ws_live--;w->http=so_http_new();if(!w->http){so_ws_close_fd(w);return so_err("OSError","TCP socket state allocation failed");}
+    w->http->raw_client=1;w->http->connect_pending=rc<0;w->http->timeout_ms=ms;w->deadline=so_ws_clock()+ms;return ref;
+}
+static inline SORef so_tcp_dispatch(const char *cmd,SORef *a,size_t n,int *handled,int *pending){
+    *handled=1;*pending=0;SOValue *x=n?so_get(a[0]):NULL,*y=n>1?so_get(a[1]):NULL;int tcp=x&&x->kind==PY3_SOBJ_TCP_SOCKET;
+    if(!strcmp(cmd,"tcp_is")&&n==1)return so_num(PY3_SOBJ_BOOL,tcp);
+    if(!strcmp(cmd,"tcp_start")&&n==2)return so_tcp_start(x,y);
+    if(strncmp(cmd,"tcp_",4)){*handled=0;return 0;}
+    SOWire *w=tcp?so_ws_wire(x):NULL;SOHTTP *h=w?w->http:NULL;
+    if(tcp&&!w&&!strcmp(cmd,"tcp_close")&&n==1)return so_http_nil();
+    if(!h||!h->raw_client)return so_err("TypeError","TCP socket required");
+    if(w->tls_response_pending)return so_err("RuntimeError","HTTP response owns the socket until begin completes");
+    if(!strcmp(cmd,"tcp_close")&&n==1){so_ws_close_fd(w);h->raw_send_active=h->raw_read_active=h->connect_pending=0;h->raw_send_ref=0;return so_http_nil();}
+    if(!strcmp(cmd,"tcp_connect_poll")&&n==1){if(w->fd<0)return so_err("OSError","socket closed");if(!h->connect_pending)return a[0];
+        struct pollfd p={.fd=w->fd,.events=POLLOUT};int rc=poll(&p,1,0);if(rc>0){int e=0;socklen_t len=sizeof e;if(getsockopt(w->fd,SOL_SOCKET,SO_ERROR,&e,&len)<0)e=errno;if(e){so_ws_close_fd(w);return so_err(e==ECONNREFUSED?"ConnectionRefusedError":"OSError","TCP connect failed");}h->connect_pending=0;return a[0];}
+        if(rc<0&&errno!=EINTR){so_ws_close_fd(w);return so_err("OSError","TCP connect poll failed");}if(so_ws_clock()>=w->deadline){so_ws_close_fd(w);return so_err("TimeoutError","TCP connect timed out");}*pending=1;return 0;}
+    if(h->connect_pending)return so_err("RuntimeError","TCP connection is pending");
+    if(!strcmp(cmd,"tcp_settimeout")&&n==2){long long ms;if(!so_tcp_timeout(y,&ms,1))return so_err("ValueError","TCP timeout outside reviewed domain");h->timeout_ms=ms;return so_http_nil();}
+    if(!strcmp(cmd,"tcp_gettimeout")&&n==1)return h->timeout_ms<0?so_http_nil():so_real_new(PY3_SOBJ_FLOAT,h->timeout_ms/1000.0,0);
+    if(!strcmp(cmd,"tcp_sendall_poll")&&n==2)return so_http_raw_sendall(w,y,pending);
+    if(!strcmp(cmd,"tcp_recv_poll")&&n==2)return so_http_raw_recv(w,a[1],pending);
+    if(!strcmp(cmd,"tcp_shutdown")&&n==2){long long how;if(!so_http_integer(a[1],0,2,&how))return so_err("ValueError","invalid shutdown direction");if(w->fd<0||shutdown(w->fd,(int)how))return so_err("OSError","TCP shutdown failed");return so_http_nil();}
+    if(!strcmp(cmd,"tcp_getsockname")&&n==1){struct sockaddr_in local;socklen_t len=sizeof local;char addr[INET_ADDRSTRLEN];if(w->fd<0||getsockname(w->fd,(struct sockaddr*)&local,&len)||!inet_ntop(AF_INET,&local.sin_addr,addr,sizeof addr))return so_err("OSError","TCP address unavailable");SORef r=so_new(PY3_SOBJ_TUPLE);SOValue *t=so_get(r);return t&&so_add(t,0,so_text(PY3_SOBJ_STR,addr))&&so_add(t,0,so_num(PY3_SOBJ_INT,ntohs(local.sin_port)))?r:0;}
+    return so_err("AttributeError","unknown TCP operation");
+}
 static inline SORef so_http_dispatch(const char *cmd,SORef *a,size_t n,int *handled,int *pending){
     *handled=1;*pending=0;SOValue *x=n?so_get(a[0]):NULL,*y=n>1?so_get(a[1]):NULL,*z=n>2?so_get(a[2]):NULL;SOWire *w=so_ws_wire(x);SOHTTP *h=w?w->http:NULL;
+    if(x&&x->kind==PY3_SOBJ_TCP_SOCKET){*handled=0;return 0;}
     #define HTTP(s) (!strcmp(cmd,s))
     if(HTTP("http_listen"))return so_http_listen(a,n);
     if(HTTP("http_linked_listen")){
@@ -183,6 +228,14 @@ static inline SORef so_http_dispatch(const char *cmd,SORef *a,size_t n,int *hand
         SORef args[11]={a[0],a[1],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11]};
         SORef r=so_http_listen(args,11);SOValue *server=so_get(r);SOWire *wire=so_ws_wire(server);
         if(wire){wire->http->linked=1;server->items[0].v=a[2];}return r;
+    }
+    if(HTTP("http_date")&&n==0){
+        static const char *days[]={"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
+        static const char *months[]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
+        time_t now=time(NULL);struct tm tm;char date[64];
+        if(now==(time_t)-1||!gmtime_r(&now,&tm)||tm.tm_wday<0||tm.tm_wday>6||tm.tm_mon<0||tm.tm_mon>11)return so_err("OSError","UTC clock unavailable");
+        int count=snprintf(date,sizeof date,"%s, %02d %s %04d %02d:%02d:%02d GMT",days[tm.tm_wday],tm.tm_mday,months[tm.tm_mon],tm.tm_year+1900,tm.tm_hour,tm.tm_min,tm.tm_sec);
+        return count>0&&(size_t)count<sizeof date?so_text(PY3_SOBJ_STR,date):0;
     }
     if(HTTP("http_linked_mode")&&n==1)return so_num(PY3_SOBJ_BOOL,h&&h->linked);
     if(HTTP("http_mode")&&n==1)return so_num(PY3_SOBJ_BOOL,h!=NULL);

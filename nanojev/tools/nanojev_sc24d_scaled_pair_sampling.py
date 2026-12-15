@@ -91,7 +91,7 @@ def extract_context(c, record, view, calc, obs):
         kind = order['k']
         if kind == 'grant':
             # Observation actor array can contain only friendly institutions.
-            recipient = next(a for a in obs['actors'] if a['id'] == order['j'])
+            recipient = C.observed_actor(obs, order['j'])
             key = str(recipient['id']); fixed['recipients'][key] = pick(recipient, ('role','objective'))
             loyalty = recipient.get('loyalty')
             C.need(loyalty is None or numeric(loyalty) and loyalty <= 100, 'INVALID_LOYALTY')

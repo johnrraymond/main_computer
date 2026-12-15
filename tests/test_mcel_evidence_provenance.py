@@ -247,3 +247,40 @@ def test_optional_source_digest_inventory_preserves_canonical_fingerprint(tmp_pa
     assert {k: v for k, v in with_digest.items() if k != "fileDigests"} == ordinary
     assert set(with_digest["fileDigests"]) == {"main_computer/operation.py"}
     assert "fileDigests" not in ordinary
+
+
+def test_fast_prefix_comparison_preserves_original_path_semantics() -> None:
+    prefixes = (*provenance._EXCLUDED_PREFIXES, *provenance._MCEL_AUTHORITY_ROOTS,
+                PurePosixPath('.'), PurePosixPath('/'), PurePosixPath('..'))
+    for prefix in prefixes:
+        for relative in (prefix, prefix / 'child', prefix / 'a' / 'b',
+                         PurePosixPath(str(prefix) + '-other'),
+                         PurePosixPath(str(prefix).upper()), prefix.parent,
+                         PurePosixPath('unrelated') / prefix):
+            assert provenance._is_under(relative, prefix) == (
+                relative == prefix or prefix in relative.parents)
+
+
+def test_fast_prefix_comparison_preserves_complete_fingerprint(tmp_path, monkeypatch) -> None:
+    for name in ('main_computer/host.py', 'main_computer/.venv/hidden.py',
+                 'main_computer_extra/not_authority.py', 'runtime/websites/site/index.html',
+                 'runtime/reports/report.json', 'tools/mcel_verify.py', 'tools/other.py',
+                 'tests/test_mcel_new.py', 'tests/test_mother_new.py', 'pyproject.toml'):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name, encoding='utf-8')
+    fast = provenance._is_under
+    for git_mode in (False, True):
+        if git_mode:
+            import shutil
+            import subprocess
+            if not shutil.which('git'):
+                break
+            subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+            subprocess.run(['git', '-C', str(tmp_path), 'add', 'main_computer/host.py'], check=True)
+        monkeypatch.setattr(provenance, '_is_under', fast)
+        actual = provenance.build_repository_provenance(tmp_path, include_file_digests=True)
+        monkeypatch.setattr(provenance, '_is_under', lambda path, prefix: path == prefix or prefix in path.parents)
+        expected = provenance.build_repository_provenance(tmp_path, include_file_digests=True)
+        assert actual == expected
+        assert actual['scope'] == (provenance.GIT_SCOPE if git_mode else provenance.SNAPSHOT_SCOPE)

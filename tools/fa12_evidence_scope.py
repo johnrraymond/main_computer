@@ -17,6 +17,15 @@ UNRELATED_APP_LEAVES = frozenset({
     'main_computer/mcel_onlyoffice_application.py',
 })
 
+# The native Worker/Requester and isolated accounting/signer producers do
+# not call the application acceptance orchestrator or repository truth audit.
+# Their source changes are certification-only, not financial proof changes.
+# Do not exempt addition/removal or changes to shared application authority.
+CERTIFICATION_ONLY_LEAVES = frozenset({
+    'main_computer/mcel_acceptance_runner.py',
+    'main_computer/mcel_truth_audit.py',
+})
+
 # Exact acceptance-only revision transitions; filled by packaging, never a
 # wildcard exemption for future test or validator edits.
 TRANSITIONS = {'tools/fa06_fa08_acceptance.py': ('151834dabab3d68f3fab4de82301dc3755f326551eb65f4abf99727063bd159d', '60197507928d7dce8ce6335188ae7c4d7cf0c9b19c2fc4a6152cda260dd61320'), 'tools/fa10b_native_worker.py': ('9c2f5c538d9f50960d8d016ec6e4208fd7fa5ed7038bd998721a4b1697648402', '0f39020f37d2e4b3a2493b89f52b80da1caaa86d0a6edface56c19fe6ffa9fd0'), 'tools/fa11_native_requester.py': ('8f686d894be4310e66fe93bd678eb2277dbd0149fb1934a86f64c5291f384887', '28f54869df2d785f826f7632d8a549cad74e2c4a1b4f5ef12e906f3cf95ba45f')}
@@ -60,6 +69,8 @@ def comparison(old, current):
     for k in changed:
         if k in UNRELATED_APP_LEAVES:
             exempt[k]='UNRELATED_APPLICATION_LEAF'
+        elif k in CERTIFICATION_ONLY_LEAVES and k in old and k in current:
+            exempt[k]='UNRELATED_CERTIFICATION_CONSUMER_REVISION'
         elif k in TRANSITIONS and (old.get(k),current.get(k))==TRANSITIONS[k]:
             exempt[k]='EXACT_ACCEPTANCE_VALIDATOR_REVISION'
         elif k in REVIEWED_APPLICATION_TRANSITIONS and (old.get(k),current.get(k))==REVIEWED_APPLICATION_TRANSITIONS[k]:

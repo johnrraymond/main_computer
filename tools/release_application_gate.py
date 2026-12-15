@@ -8,12 +8,44 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def assess(authority, truth, requirements):
+# Operator-authorized 0.1.0 policy, not a general exemption for legacy apps.
+# Keep these identities in the canonical inventory and preserve all authority,
+# route, security, package and repository-wide evidence checks.
+NON_MCEL_DISPENSATIONS_010 = frozenset({
+    'ai-control', 'astrometric', 'conductor', 'webgl',
+    'browser', 'desktop', 'game-editor',
+})
+
+
+def non_mcel_dispensation(app_id, app):
+    """Only source-observed non-MCEL surfaces may use this disposition.
+
+    Once a semantic route, required conformance or functional acceptance
+    enrollment appears, enforce the ordinary MCEL release policy instead.
+    A rollback of a semantic route does not restore the dispensation.
+    """
+    if app_id not in NON_MCEL_DISPENSATIONS_010:
+        return False
+    route = app.get('routeEvidence') or {}
+    surface = app.get('surface') or {}
+    package = app.get('package') or {}
+    return (
+        app.get('declaredMount') == ('overview' if app_id == 'desktop' else 'legacy')
+        and route.get('legacyOrOverviewObserved') is True
+        and 'target' not in route
+        and (not surface or (surface.get('registryState') == 'legacy'
+                             and surface.get('conformanceRequired') is False))
+        and not app.get('acceptanceBindings')
+        and not package.get('acceptanceBindings')
+    )
+
+
+def assess(authority, truth, requirements, release_version='0.1.0'):
     """Conservative composition of independently collected authorities.
 
-    All canonical advertised identities must be in the truth inventory and
-    have proof. A package-only candidate is not advertised. Legacy/unregistered
-    canonical routes are blockers, not silently excluded.
+    All canonical advertised identities retain authority and route checks.
+    Only the seven operator-authorized non-MCEL surfaces may defer MCEL
+    enrollment; unregistered routes and unrelated legacy apps still block.
     """
     blockers = []
     static_apps = authority['applications']
@@ -40,8 +72,22 @@ def assess(authority, truth, requirements):
     if requirements.get('strict_schema_ready') is not True or requirements.get('valid') is not True:
         blockers.append({'code':'REQUIREMENTS_REGISTRY_NOT_STRICT_READY'})
     by_app = requirements.get('app_contracts',{})
+    dispensations = []
     for app_id, app in sorted(apps.items()):
         entry = observed.get(app_id)
+        if release_version == '0.1.0' and non_mcel_dispensation(app_id, app):
+            dispensations.append({
+                'appId': app_id, 'releaseVersion': '0.1.0',
+                'status': 'MCEL_MIGRATION_PENDING',
+                'scope': 'mcel-enrollment-only',
+                'functional_acceptance_proven_by_dispensation': False,
+                'authority_and_general_release_requirements_retained': True,
+            })
+            # A dispensation is not an override of an existing blocking
+            # truth finding. Global truth/registry integrity checks also stay.
+            if entry is not None and entry.get('enforcement',{}).get('blocking') is not False:
+                blockers.append({'code':'APPLICATION_TRUTH_BLOCKED','appId':app_id})
+            continue
         if not entry:
             blockers.append({'code':'CANONICAL_APPLICATION_MISSING_TRUTH','appId':app_id}); continue
         if entry.get('enforcement',{}).get('blocking') is not False:
@@ -60,6 +106,7 @@ def assess(authority, truth, requirements):
     return {'status':'PASS' if not blockers else 'BLOCKED','reason':'APPLICATION_AUTHORITIES_VERIFIED' if not blockers else 'APPLICATION_ACCEPTANCE_INCOMPLETE',
             'canonical_applications':sorted(apps),'truth_applications':sorted(observed),
             'retired_applications':retired,
+            'non_mcel_dispensations':dispensations,
             'blockers':blockers,'requirements_summary':requirements.get('summary',{}),
             'scope':'current-source-registry-and-admitted-functional-acceptance-evidence'}
 
@@ -101,7 +148,8 @@ def audit(root: Path, *, progress=None):
         update("requirements registry")
         requirements=build_lab_payload(build_registry(root))
         update("compose application release blockers")
-        result=assess(authority,truth,requirements)
+        from tools.release_acceptance import VERSION
+        result=assess(authority,truth,requirements,VERSION)
         acceptance = truth.get('evidenceInputs', {}).get('acceptance', {})
         # Freshness applies to acceptance. Keep the exact
         # original age for reused executions; approval cannot bypass expiry.

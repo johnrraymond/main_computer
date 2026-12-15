@@ -130,6 +130,139 @@ def test_critical_review_requires_no_critical_defects(case):
     assert get(run(case),ident)['reason']=='P1_EXCEPTION_DISPOSITION_REQUIRED'
 
 
+
+@pytest.fixture
+def critical_case(case, monkeypatch):
+    root, review, evidence = case
+    from types import SimpleNamespace
+    from main_computer import mcel_application_packages
+    monkeypatch.setattr(mcel_application_packages, "build_application_package_catalog",
+                        lambda root: SimpleNamespace(ok=True, invalid_count=0, errors=[], packages=[]))
+    # Real registry parser and source finding, with synthetic already-admitted
+    # gate rows. These tests are reducer tests, never product evidence.
+    path = root/'pretty_docs'/'mcel-review-findings.md'
+    path.write_text('''```mcel-finding
+id: calculator.finding.fixture
+app: calculator
+status: open
+aspect: layout
+severity: low
+problem: Fixture layout gap
+desired_behavior: Improved layout
+```
+''', encoding='utf-8')
+    package = root/review['candidate']['package']['path']
+    with zipfile.ZipFile(package, 'a') as archive:
+        archive.write(path, path.relative_to(root).as_posix())
+    review['candidate']['package']['sha256'] = r.sha(package)
+    gates = {}
+    for ident in sorted(g+'/'+n for g, specs in r.SPECS.items() if g != 'CRITICAL' for n, *_ in specs):
+        gate, name = ident.split('/')
+        gates.setdefault(gate, {'subgates': {}})['subgates'][name] = {
+            'status': 'PASS', 'evidence': [evidence], 'review_record_sha256': 'a'*64}
+    context = r.critical_review_context(root, gates)
+    assert context['registry_valid'] and set(context['findings']) == {'calculator.finding.fixture'}
+    row = record(case, 'CRITICAL/defect-review',
+                 critical_context_sha256=context['context_sha256'], additional_findings={},
+                 p1_reviews={k: {'status': 'verified', 'owner': 'fixture reviewer',
+                                 'reason': 'Reviewed actual advertised scope against fixture results',
+                                 'p0_unaffected': True, 'gate_ids': list(v)}
+                             for k, v in r.P1_REVIEW_GATES.items()},
+                 finding_dispositions={'calculator.finding.fixture': {
+                     'disposition': 'noncritical', 'owner': 'fixture reviewer',
+                     'reason': 'Layout improvement is not an advertised functional defect',
+                     'p0_unaffected': True, 'gate_ids': ['APPLICATIONS/authority-and-truth'],
+                     'finding_sha256': context['findings']['calculator.finding.fixture']['finding_sha256']}})
+    return case, gates, context, row, path
+
+
+def validate_critical_fixture(data, *, context=None):
+    case, gates, original, row, _ = data
+    root, review, _ = case
+    # Candidate validity has independent tests; keep its original binding
+    # fixed when testing changes to the review context itself.
+    return r.reviewed(root, {'status': 'PASS', 'fingerprint': row['candidate_fingerprint']}, row,
+                      row['scope'], r.SPECS['CRITICAL'][0][2],
+                      subgate='CRITICAL/defect-review', found={},
+                      critical_context=context if context is not None else original)
+
+
+def test_critical_review_positive_with_actual_admitted_gate_context(critical_case):
+    result = validate_critical_fixture(critical_case)
+    assert result['status'] == 'PASS'
+    assert result['reviewed_findings'] == ['calculator.finding.fixture']
+    assert set(result['reviewed_p1_areas']) == set(r.P1_REVIEW_GATES)
+    assert result['known_defects_reviewed'] is True
+
+
+@pytest.mark.parametrize('change,reason', [
+    ('missing-finding', 'CRITICAL_FINDING_COVERAGE_REQUIRED'),
+    ('unknown-finding', 'CRITICAL_FINDING_COVERAGE_REQUIRED'),
+    ('wrong-finding-hash', 'CRITICAL_FINDING_DISPOSITION_UNVERIFIED'),
+    ('wrong-finding-gate', 'CRITICAL_FINDING_DISPOSITION_UNVERIFIED'),
+    ('missing-p1', 'P1_REVIEW_COVERAGE_REQUIRED'),
+    ('wrong-p1-gates', 'P1_REVIEW_NOT_VERIFIED'),
+    ('unsafe-p1', 'P1_REVIEW_NOT_VERIFIED'),
+    ('restriction', 'P1_RESTRICTION_NOT_VERIFIED'),
+    ('unrelated-evidence', 'CRITICAL_ADMITTED_EVIDENCE_REQUIRED'),
+    ('missing-additional-review', 'ADDITIONAL_FINDING_REVIEW_REQUIRED'),
+    ('additional-critical', 'ADDITIONAL_FINDING_DISPOSITION_UNVERIFIED'),
+])
+def test_critical_review_refuses_incomplete_or_unverified_dispositions(critical_case, change, reason):
+    case, _, _, row, _ = critical_case
+    findings = row['finding_dispositions']
+    finding = findings['calculator.finding.fixture']
+    if change == 'missing-finding': findings.clear()
+    elif change == 'unknown-finding': findings['unknown'] = dict(finding)
+    elif change == 'wrong-finding-hash': finding['finding_sha256'] = 'f'*64
+    elif change == 'wrong-finding-gate': finding['gate_ids'] = ['P0-05/gateway']
+    elif change == 'missing-p1': row['p1_reviews'].pop('wallet')
+    elif change == 'wrong-p1-gates': row['p1_reviews']['wallet']['gate_ids'] = ['P0-05/gateway']
+    elif change == 'unsafe-p1': row['p1_reviews']['wallet']['p0_unaffected'] = False
+    elif change == 'restriction': row['p1_exceptions'] = [{'area': 'wallet', 'owner': 'fixture',
+        'reason': 'unverified', 'restriction': 'disable', 'disposition': 'disabled', 'p0_unaffected': True}]
+    elif change == 'unrelated-evidence': row['evidence'] = [put(case[0], 'runtime/reports/unrelated.json', {'status': 'PASS'})]
+    elif change == 'missing-additional-review': row.pop('additional_findings')
+    elif change == 'additional-critical': row['additional_findings'] = {'operator-observed': {
+        'severity': 'critical', 'problem': 'Unresolved accounting issue', 'owner': 'fixture',
+        'reason': 'Not fixed', 'disposition': 'noncritical', 'p0_unaffected': True,
+        'gate_ids': ['P0-03/testnet-paid']}}
+    with pytest.raises(ValueError, match=reason): validate_critical_fixture(critical_case)
+
+
+def test_critical_review_invalidated_by_changed_gate_evidence(critical_case):
+    case, gates, _, row, _ = critical_case
+    gates['P0-05']['subgates']['gateway']['review_record_sha256'] = 'b'*64
+    context = r.critical_review_context(case[0], gates)
+    with pytest.raises(ValueError, match='CRITICAL_REVIEW_CONTEXT_CHANGED'):
+        validate_critical_fixture(critical_case, context=context)
+    gates['P0-05']['subgates']['gateway']['status'] = 'FAIL'
+    context = r.critical_review_context(case[0], gates)
+    row['critical_context_sha256'] = context['context_sha256']
+    with pytest.raises(ValueError, match='CRITICAL_DEPENDENT_GATES_NOT_PASSED'):
+        validate_critical_fixture(critical_case, context=context)
+
+
+def test_critical_registry_finding_cannot_be_hidden_by_empty_defect_list(critical_case):
+    case, gates, _, row, path = critical_case
+    path.write_text(path.read_text().replace('severity: low', 'severity: critical'), encoding='utf-8')
+    context = r.critical_review_context(case[0], gates)
+    with pytest.raises(ValueError, match='CRITICAL_REVIEW_CONTEXT_CHANGED'):
+        validate_critical_fixture(critical_case, context=context)
+    row['critical_context_sha256'] = context['context_sha256']
+    with pytest.raises(ValueError, match='UNRESOLVED_REGISTRY_CRITICAL_DEFECTS'):
+        validate_critical_fixture(critical_case, context=context)
+
+
+def test_critical_template_prefills_findings_without_disposition(critical_case):
+    case, _, _, _, _ = critical_case
+    out = run(case)
+    row = r.template(out)['subgates']['CRITICAL/defect-review']
+    assert row['status'] == 'NOT_RUN' and row['unresolved_critical_defects'] is None
+    assert row['critical_context_sha256'] == out['critical_review_context']['context_sha256']
+    assert row['finding_dispositions']['calculator.finding.fixture']['disposition'] == 'NOT_RUN'
+    assert all(v['status'] == 'NOT_RUN' for v in row['p1_reviews'].values())
+
 def test_approval_exact_decision_and_no_package_bypass(case,monkeypatch):
     # Narrow fixture inventory tests the decision reducer, not production coverage.
     monkeypatch.setattr(r,'SPECS',{'P0-01':[r.SPECS['P0-01'][-1]],'PACKAGE':[r.SPECS['PACKAGE'][1]],'CRITICAL':r.SPECS['CRITICAL']})
@@ -140,7 +273,7 @@ def test_approval_exact_decision_and_no_package_bypass(case,monkeypatch):
     out=run(case); assert out['status']=='NO_GO'
     assert run(case,approve='0'*64,reviewer='operator')['status']=='NO_GO'
     assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
-    assert get(out,'PACKAGE/clean-install')['reason']=='SUBSTANTIVE_CERTIFICATION_VALIDATOR_REQUIRED'
+    assert get(out,'PACKAGE/clean-install')['reason']=='REQUIRED_SCOPED_PROOF_MISSING'
     record(case,'PACKAGE/clean-install',observed_effects='changed observations')
     assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
 
@@ -315,9 +448,9 @@ def test_all_forty_certificate_criteria_reject_generic_review(case,ident):
 
 
 @pytest.mark.parametrize('ident',['PACKAGE/clean-install','PACKAGE/upgrade-rollback','CRITICAL/defect-review'])
-def test_unimplemented_certificate_validators_fail_closed(case,ident):
+def test_generic_certificate_reviews_fail_closed(case,ident):
     record(case,ident)
-    assert get(run(case),ident)['reason']=='SUBSTANTIVE_CERTIFICATION_VALIDATOR_REQUIRED'
+    assert get(run(case),ident)['reason']==('CRITICAL_REVIEW_CONTEXT_CHANGED' if ident.startswith('CRITICAL/') else 'REQUIRED_SCOPED_PROOF_MISSING')
 
 
 def test_certification_requires_linked_detail_not_just_summary(case):
@@ -954,3 +1087,119 @@ def test_application_refresh_calls_only_existing_runner(tmp_path, monkeypatch, c
     result = app_gate.refresh_acceptance(tmp_path)
     assert result['status'] == status and result['exit_code'] == code
     assert ('summary' in result) is (code in (0, 1))
+
+
+@pytest.mark.parametrize('ident',['PACKAGE/clean-install','PACKAGE/upgrade-rollback'])
+def test_installation_fixtures_cannot_certify_installed_candidate(case,ident):
+    root,_,summary=case
+    detail=put(root,'runtime/reports/fixture-detail.json',{'status':'PASS'})
+    proof={**summary,'detail_path':detail['path'],'detail_sha256':detail['sha256'],
+           'matches_current_source':True,'scope':'disposable-windows-installation-fixtures'}
+    obs=({'install-release-fixtures':proof},[])
+    record(case,ident,evidence=[summary,detail])
+    assert get(run(case,observations=obs),ident)['reason']=='EXACT_INSTALLED_CANDIDATE_EVIDENCE_REQUIRED'
+    proof['matches_current_source']=False
+    assert get(run(case,observations=obs),ident)['reason']=='CANDIDATE_PROVENANCE_UNVERIFIED'
+
+
+# F3F2: explicit operator policy. No fabricated acceptance receipts.
+def _dispensation_fixture():
+    from tools.release_application_gate import NON_MCEL_DISPENSATIONS_010
+    apps = [{'appId': app, 'declaredMount': 'overview' if app == 'desktop' else 'legacy',
+             'routeEvidence': {'legacyOrOverviewObserved': True},
+             'surface': {'registryState': 'legacy', 'conformanceRequired': False}
+             if app in {'ai-control', 'astrometric', 'conductor', 'webgl'} else None,
+             'acceptanceBindings': []} for app in sorted(NON_MCEL_DISPENSATIONS_010)]
+    apps.append({'appId': 'worker', 'declaredMount': 'semantic',
+                 'routeEvidence': {'active': True}, 'acceptanceBindings': ['worker.binding']})
+    rows = [
+        {'appId': a['appId'], 'enforcement': {'blocking': False},
+         'claims': {'acceptanceProven': a['appId'] == 'worker'}}
+        for a in apps if a['appId'] in {'ai-control', 'astrometric', 'conductor', 'webgl', 'worker'}]
+    authority = {'status': 'PASS', 'applications': apps, 'canonicalCount': len(apps)}
+    truth = {'apps': rows, 'summary': {'status': 'pass', 'blockingAppCount': 0},
+             'configuration': {**dict.fromkeys(('releaseGate', 'check', 'requireAcceptance',
+                 'requireRepositoryMatch'), True), 'releaseRuntimePolicy': 'flog-excluded',
+                 'requireFreshRuntime': False}}
+    requirements = {'valid': True, 'strict_schema_ready': True,
+                    'app_contracts': {'worker': {'contract_complete': True}}}
+    return authority, truth, requirements
+
+
+def test_release_010_seven_non_mcel_dispensations_preserve_inventory():
+    from tools.release_application_gate import assess
+    authority, truth, requirements = _dispensation_fixture()
+    result = assess(authority, truth, requirements)
+    assert result['status'] == 'PASS'
+    assert result['canonical_applications'] == sorted(a['appId'] for a in authority['applications'])
+    assert {d['appId'] for d in result['non_mcel_dispensations']} == {
+        'ai-control', 'astrometric', 'conductor', 'webgl', 'browser', 'desktop', 'game-editor'}
+    for row in result['non_mcel_dispensations']:
+        assert row['releaseVersion'] == '0.1.0'
+        assert row['status'] == 'MCEL_MIGRATION_PENDING'
+        assert row['functional_acceptance_proven_by_dispensation'] is False
+        assert row['authority_and_general_release_requirements_retained'] is True
+    assert result['retired_applications'] == []
+
+
+@pytest.mark.parametrize('change', ['semantic', 'rollback', 'conformance', 'binding', 'package-binding', 'unresolved-route'])
+def test_release_dispensation_expires_or_refuses_changed_authority(change):
+    from tools.release_application_gate import assess
+    authority, truth, requirements = _dispensation_fixture()
+    app = next(a for a in authority['applications'] if a['appId'] == 'conductor')
+    if change == 'semantic':
+        app.update(declaredMount='semantic', routeEvidence={'active': True, 'target': 'conductor'})
+    elif change == 'rollback':
+        app['routeEvidence'].update(target='conductor', active=False)
+    elif change == 'conformance':
+        app['surface']['conformanceRequired'] = True
+    elif change == 'binding':
+        app['acceptanceBindings'] = ['conductor.binding']
+    elif change == 'package-binding':
+        app['package'] = {'acceptanceBindings': ['conductor.binding']}
+    else:
+        app['routeEvidence']['legacyOrOverviewObserved'] = False
+    result = assess(authority, truth, requirements)
+    assert result['status'] == 'BLOCKED'
+    assert 'conductor' not in {d['appId'] for d in result['non_mcel_dispensations']}
+    assert {'code': 'APPLICATION_ACCEPTANCE_NOT_PROVEN', 'appId': 'conductor'} in result['blockers']
+
+
+@pytest.mark.parametrize('defect,code', [
+    ('authority', 'APPLICATION_AUTHORITY_FAILED'),
+    ('truth', 'MCEL_TRUTH_GATE_FAILED'),
+    ('dispensated-truth', 'APPLICATION_TRUTH_BLOCKED'),
+    ('registry', 'REQUIREMENTS_REGISTRY_NOT_STRICT_READY'),
+    ('worker', 'APPLICATION_ACCEPTANCE_NOT_PROVEN'),
+    ('unknown-app', 'CANONICAL_APPLICATION_MISSING_TRUTH'),
+    ('space-captain', 'CANONICAL_APPLICATION_MISSING_TRUTH'),
+])
+def test_release_dispensation_does_not_waive_other_failures(defect, code):
+    from tools.release_application_gate import assess
+    authority, truth, requirements = _dispensation_fixture()
+    if defect == 'authority':
+        authority.update(status='FAIL', findingCounts={'error': 1})
+    elif defect == 'truth':
+        truth['auditLevelReasons'] = [{'code': 'audit-evidence-repository-mismatch'}]
+    elif defect == 'dispensated-truth':
+        next(a for a in truth['apps'] if a['appId'] == 'conductor')['enforcement']['blocking'] = True
+        truth['summary'].update(status='fail', blockingAppCount=1)
+    elif defect == 'registry':
+        requirements['strict_schema_ready'] = False
+    elif defect == 'worker':
+        next(a for a in truth['apps'] if a['appId'] == 'worker')['claims']['acceptanceProven'] = False
+    else:
+        authority['applications'].append({'appId': defect, 'declaredMount': 'legacy',
+                                          'routeEvidence': {'legacyOrOverviewObserved': True}})
+        authority['canonicalCount'] += 1
+    result = assess(authority, truth, requirements)
+    assert result['status'] == 'BLOCKED'
+    assert code in {b['code'] for b in result['blockers']}
+    assert len(result['non_mcel_dispensations']) == 7
+
+
+def test_non_mcel_dispensations_do_not_carry_to_another_release():
+    from tools.release_application_gate import assess
+    result = assess(*_dispensation_fixture(), release_version='0.2.0')
+    assert result['status'] == 'BLOCKED'
+    assert result['non_mcel_dispensations'] == []

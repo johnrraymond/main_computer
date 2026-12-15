@@ -42,8 +42,14 @@ def wait(s,op,timeout=30):
     pytest.fail('operation did not settle: '+str(data))
 
 
-def test_exact_selected_commit_preserves_unrelated_staging_and_bytes(setup):
+def test_exact_selected_commit_preserves_unrelated_staging_and_bytes(setup,monkeypatch):
     s,a,pid,_=fixture(setup)
+    calls=[]
+    run=s.git.run
+    def observed(root,*args,**kwargs):
+        calls.append(args)
+        return run(root,*args,**kwargs)
+    monkeypatch.setattr(s.git,'run',observed)
     (a/'old.txt').write_bytes(b'unrelated staged\n'); git(a,'add','old.txt')
     (a/'old.txt').write_bytes(b'unrelated later\n')
     (a/'both.txt').write_bytes(b'selected stage\n'); git(a,'add','both.txt')
@@ -57,6 +63,16 @@ def test_exact_selected_commit_preserves_unrelated_staging_and_bytes(setup):
     op,key=start(s,p); result=wait(s,op)
     assert result['state']=='succeeded',result
     assert result['receipt']['verified'] and not result['receipt']['pushed']
+    # Keep all nine independent HEAD/branch observations, but do not repeat
+    # the local config inventory or hook discovery within a single snapshot.
+    assert calls.count(('rev-parse','--verify','HEAD')) == 9
+    assert calls.count(('symbolic-ref','--quiet','HEAD')) == 9
+    assert calls.count(('config','--local','--no-includes','--name-only','--null','--list')) <= 12
+    assert calls.count(('config','-z','--path','--get','core.hooksPath')) == 4
+    assert not any(args[:2] == ('config','--global') for args in calls)
+    assert calls.count(('config','--local','--bool','--get','core.filemode')) <= 3
+    assert len(calls) <= 95, calls
+
     assert git(a,'show','HEAD:both.txt')==b'selected worktree\n'
     assert git(a,'show','HEAD:new file.bin')==b'\0\xff\r\n'
     assert git(a,'show','HEAD:old.txt')==b'original\n'
@@ -295,3 +311,20 @@ def test_intent_to_add_is_not_staged_content(setup):
     assert b'future.txt' not in git(a,'ls-tree','--name-only','HEAD').splitlines()
     assert b'future.txt' in git(a,'diff','--name-only','--ita-invisible-in-index').splitlines()
     assert b'future.txt' not in git(a,'diff','--cached','--name-only','--ita-invisible-in-index').splitlines()
+
+
+def test_configuration_drift_during_shared_admission_refused(setup,monkeypatch):
+    s,a,pid,_=fixture(setup)
+    (a/'both.txt').write_bytes(b'new')
+    head=git(a,'rev-parse','HEAD'); index=(a/'.git/index').read_bytes()
+    run=s.git.run
+    def observed(root,*args,**kwargs):
+        result=run(root,*args,**kwargs)
+        if args == ('config','--local','--no-includes','--name-only','--null','--list'):
+            git(a,'config','user.name','Changed During Admission')
+        return result
+    monkeypatch.setattr(s.git,'run',observed)
+    with pytest.raises(RevisionError) as exc:
+        plan(s,pid,['both.txt'])
+    assert exc.value.code=='STALE_PLAN'
+    assert git(a,'rev-parse','HEAD')==head and (a/'.git/index').read_bytes()==index

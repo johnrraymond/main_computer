@@ -58,18 +58,19 @@ function spatialReadouts(svg,entities,metrics,occupied,bounds){
  const fields=new Set();for(const m of metrics){assert(typeof m.field==='string'&&!fields.has(m.field)&&Object.hasOwn(ICONS,m.symbol)&&typeof m.label==='string'&&/^#[0-9a-f]{6}$/i.test(m.color),'spatial metric metadata');fields.add(m.field);}
  const used=[...occupied], layer=make('g',{'data-spatial-instruments':'true','pointer-events':'none','aria-hidden':'true'});
  const overlap=(a,b)=>Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));
- for(const {id,x,y,r,values} of entities){
-  for(const m of metrics)assert(Number.isSafeInteger(values[m.field])&&values[m.field]>=0,'spatial value '+m.field);
+ for(const {id,x,y,r,values,fields:entityFields} of entities){
+  const visibleMetrics=entityFields===undefined?metrics:metrics.filter(m=>entityFields.includes(m.field));if(!visibleMetrics.length)continue;
+  for(const m of visibleMetrics)assert(Number.isSafeInteger(values[m.field])&&values[m.field]>=0,'spatial value '+m.field);
   // Search local free space without moving any native map elements. Prefer two rows.
   let best=null;const consider=(px,py,w,h,cols,cellWidths)=>{const b=[px,py,w,h],outside=Math.max(0,bounds[0]-px)+Math.max(0,bounds[1]-py)+Math.max(0,px+w-bounds[2])+Math.max(0,py+h-bounds[3]);const collisions=used.reduce((a,u)=>a+overlap(b,u),0);const dx=Math.max(px-x,0,x-px-w),dy=Math.max(py-y,0,y-py-h);const score=outside*100000+collisions*10000+Math.hypot(dx,dy)+Math.hypot(px+w/2-x,py+h/2-y)*.15+(cols===4?0:cols===2?5:20);if(!best||score<best.score)best={b,score,cols,cellWidths};};
-  for(const cols of [4,2,8]){const rows=Math.ceil(metrics.length/cols),cellWidths=Array.from({length:cols},(_,c)=>Math.max(0,...metrics.filter((_,i)=>i%cols===c).map(m=>12+String(values[m.field]).length*5.6))+3),w=cellWidths.reduce((a,b)=>a+b,0),h=rows*12;
+  for(const cols of [4,2,8]){const rows=Math.ceil(visibleMetrics.length/cols),cellWidths=Array.from({length:cols},(_,c)=>Math.max(0,...visibleMetrics.filter((_,i)=>i%cols===c).map(m=>12+String(values[m.field]).length*5.6))+3),w=cellWidths.reduce((a,b)=>a+b,0),h=rows*12;
    for(let dy=-150;dy<=150;dy+=8)for(let dx=-170;dx<=170;dx+=8)consider(x+dx-w/2,y+dy-h/2,w,h,cols,cellWidths);
   }
   const {b,cols,cellWidths}=best;used.push(b);const cluster=make('g',{'data-system-readout':id,transform:`translate(${b[0]} ${b[1]})`},undefined,layer);
   // A short, subdued association line is part of the annotation, not a native route.
   const nx=Math.max(b[0],Math.min(x,b[0]+b[2])),ny=Math.max(b[1],Math.min(y,b[1]+b[3])),dx=nx-x,dy=ny-y,length=Math.hypot(dx,dy);
   if(length>r){const start=r-5;make('line',{x1:x+dx/length*start-b[0],y1:y+dy/length*start-b[1],x2:nx-b[0],y2:ny-b[1],stroke:'#7b91a5','stroke-width':.65,'stroke-opacity':.5,'data-readout-leader':id},undefined,cluster);}
-  metrics.forEach((m,i)=>{const value=values[m.field],cx=cellWidths.slice(0,i%cols).reduce((a,b)=>a+b,0),cy=Math.floor(i/cols)*12;const pair=make('g',{'data-map-metric':m.field,'data-value':value,transform:`translate(${cx} ${cy})`},undefined,cluster);make('path',{d:ICONS[m.symbol],transform:'translate(0 1) scale(.375)',fill:'none',stroke:m.color,'stroke-width':2.6,'stroke-linecap':'round','stroke-linejoin':'round'},undefined,pair);make('text',{x:11,y:9,fill:'#e1edf7','font-size':9.5,'font-family':'inherit','font-weight':600,'paint-order':'stroke',stroke:'#0b1421','stroke-width':1.8,'stroke-linejoin':'round'},String(value),pair);});
+  visibleMetrics.forEach((m,i)=>{const value=values[m.field],cx=cellWidths.slice(0,i%cols).reduce((a,b)=>a+b,0),cy=Math.floor(i/cols)*12;const pair=make('g',{'data-map-metric':m.field,'data-value':value,transform:`translate(${cx} ${cy})`},undefined,cluster);make('path',{d:ICONS[m.symbol],transform:'translate(0 1) scale(.375)',fill:'none',stroke:m.color,'stroke-width':2.6,'stroke-linecap':'round','stroke-linejoin':'round'},undefined,pair);make('text',{x:11,y:9,fill:'#e1edf7','font-size':9.5,'font-family':'inherit','font-weight':600,'paint-order':'stroke',stroke:'#0b1421','stroke-width':1.8,'stroke-linejoin':'round'},String(value),pair);});
  }
  return layer;
 }

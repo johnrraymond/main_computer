@@ -57,14 +57,16 @@ def normalize(tree, path, *, preserve_single_inheritance=False):
             math_aliases.add(canonical)
     if math_aliases:
         parents={c:p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
-        # Only the helper with the integer-only implementation is admitted
-        # here; the others need additional type/arity contracts.
+        # Leave other admitted math calls to the native object ABI.
+        retained=set(); factorial=False
         for n in ast.walk(tree):
             if isinstance(n,ast.Name) and n.id in math_aliases:
                 p=parents.get(n);q=parents.get(p)
-                if not (isinstance(n.ctx,ast.Load) and isinstance(p,ast.Attribute) and p.value is n and p.attr=='factorial' and isinstance(q,ast.Call) and q.func is p and len(q.args)==1 and not q.keywords):fail(n,'math binding outside closed factorial calls')
+                if not (isinstance(n.ctx,ast.Load) and isinstance(p,ast.Attribute) and p.value is n and p.attr in {'factorial','ceil','floor','isfinite','fsum'} and isinstance(q,ast.Call) and q.func is p and len(q.args)==1 and not q.keywords):fail(n,'math binding outside reviewed math calls')
+                if p.attr=='factorial':factorial=True
+                else:retained.add(n.id)
             if isinstance(n,ast.arg) and n.arg in math_aliases or isinstance(n,(ast.FunctionDef,ast.ClassDef)) and n.name in math_aliases:fail(n,'math binding shadowed')
-        if any(n.startswith('__py11_math_') for n in names()):fail(tree,'reserved math helper name')
+        if factorial and any(n.startswith('__py11_math_') for n in names()):fail(tree,'reserved math helper name')
         # Extract the shared helper through its original owner; do not run
         # the legacy import pass over unrelated production imports.
         sample=ast.parse('import math\ndef probe(n):return math.factorial(n)')
@@ -74,18 +76,18 @@ def normalize(tree, path, *, preserve_single_inheritance=False):
         class MathCalls(ast.NodeTransformer):
             def visit_Call(self,n):
                 n=self.generic_visit(n)
-                if isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name) and n.func.value.id in math_aliases:
+                if isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name) and n.func.value.id in math_aliases and n.func.attr=='factorial':
                     n.func=ast.Name(id=helper.name,ctx=ast.Load())
                 return n
         tree=MathCalls().visit(tree)
         body=[]
         for n in tree.body:
             if isinstance(n,ast.Import):
-                n.names=[a for a in n.names if a.name!='math']
+                n.names=[a for a in n.names if a.name!='math' or (a.asname or a.name) in retained]
                 if not n.names:continue
             body.append(n)
         # Preserve leading future imports and source declaration order.
-        tree.body=body+[helper]
+        tree.body=body+([helper] if factorial else [])
 
     # Share the existing lexical-cell and finite suspended-cursor lowerers.
     # Guard their closed subsets before transforming; in particular, the

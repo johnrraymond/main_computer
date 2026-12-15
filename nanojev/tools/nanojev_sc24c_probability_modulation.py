@@ -64,6 +64,18 @@ def sample(initial,records):
             cases.append(dict(id=f'C{idx:03}',recordIndex=idx,cohort=cohort,turn=turn,actor=r['actor'],role=a['role'],objective=a['objective'],xIndex=x,yIndex=y,x=keys[x],y=keys[y],xScore=scores[x],yScore=scores[y],mathGap=gap,mathProbabilityX=p,eligibleCount=len(e),recordSHA256=H.digest(r)))
     return cases
 
+def observed_actor(observation, actor_id):
+    """Resolve a global actor ID inside the observation's local actor list.
+
+    Native observations expose only the observing polity's institutions.
+    Array position is not actor identity. Never consult hidden world state.
+    """
+    need(type(actor_id) is int and actor_id >= 0, f'OBSERVED_ACTOR_ID_INVALID {actor_id!r}')
+    matches = [a for a in observation['actors'] if type(a.get('id')) is int and a['id'] == actor_id]
+    need(len(matches) == 1, f'OBSERVED_ACTOR_ID_MATCHES id={actor_id} count={len(matches)}')
+    return matches[0]
+
+
 def describe(order,observation):
     kind=order['k'];need(kind in ACTIONS,'UNKNOWN_ACTION_MEANING '+kind)
     # Preserve exact native order and the action's known effect. IDs are not
@@ -76,7 +88,7 @@ def describe(order,observation):
             relevant.append({k:n.get(k) for k in ('id','owner','kind','capacity','stock','fleet','population','damage','project','observedAt','verified','blockaded')})
     institutions=[]
     if kind=='grant':
-        a=observation['actors'][order['j']]
+        a=observed_actor(observation, order['j'])
         institutions.append({k:a.get(k) for k in ('id','role','objective','credits','loyalty')})
     return dict(order=order,meaning=ACTIONS[kind],observedSystems=relevant,observedInstitutions=institutions)
 

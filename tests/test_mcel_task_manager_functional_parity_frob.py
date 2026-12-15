@@ -67,6 +67,23 @@ def test_browser_isolated_boundaries_and_required_witnesses():
     assert report['httpTransport'].startswith('in-memory-')
 
 
+def test_browser_rejects_incorrect_readiness_label(monkeypatch):
+    render=frob.render_semantic_page
+    def wrong_label(*args, **kwargs):
+        html=render(*args, **kwargs)
+        changed=html.replace('status.textContent="Task Manager ready"',
+                             'status.textContent="Task Manager not ready"')
+        assert changed!=html
+        return changed
+    monkeypatch.setattr(frob,'render_semantic_page',wrong_label)
+    report=frob.browser_comparison(frob.ROOT)
+    assert report['status']=='INCOMPLETE'
+    mount=report['cases'][0]
+    assert mount['id']=='semantic-candidate-mount'
+    assert mount['observed']=='Task Manager not ready'
+    assert mount['status']=='MISMATCH'
+
+
 def test_browser_rejects_missing_process_birth(monkeypatch):
     # Changing the fixture's observed identity must not produce the original
     # successful process-action evidence; we do not weaken the oracle instead.

@@ -90,8 +90,21 @@ def browser_acceptance(page_path,folder,data,chromium=None):
     return {'checks':checks,'pageErrors':errors,'screenshots':screens,'status':'PASS' if all(checks.values()) and not errors else 'FAIL'}
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true');p.add_argument('--source-report',type=Path);p.add_argument('--turns',type=int,default=3);p.add_argument('--engine',choices=('script','fast-3'),default='script');p.add_argument('--chromium',type=Path);p.add_argument('--nanojev-python',type=Path);p.add_argument('--open',action='store_true');p.add_argument('--browser-timeout',type=int,default=180);p.add_argument('--acceptance-worker',type=Path,help=argparse.SUPPRESS);p.add_argument('--play',action='store_true');p.add_argument('--play-test',action='store_true');p.add_argument('--play-test-transport',choices=('direct','bridge'),default='direct',help='Explicit test-only HTTP bridge if direct browser is blocked');p.add_argument('--seed',type=int,default=62028417);p.add_argument('--polity',type=int,choices=(0,1,2),default=0);p.add_argument('--play-turns',type=int,choices=range(1,31),default=30);p.add_argument('--advisers',choices=('script','math','fast-3'));p.add_argument('--adviser-reference',type=Path);p.add_argument('--adviser-timeout',type=int,default=300);a=p.parse_args(argv)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true');p.add_argument('--origins',action='store_true',help='Replay an early-game mathematical exploration pilot');p.add_argument('--clocks',type=int,default=16,help='Origins campaign clock steps');p.add_argument('--origins-policy',choices=('math','fixture'),default='math',help='Mathematical development or historical mechanics control');p.add_argument('--source-report',type=Path);p.add_argument('--turns',type=int,default=3);p.add_argument('--engine',choices=('script','fast-3'),default='script');p.add_argument('--chromium',type=Path);p.add_argument('--nanojev-python',type=Path);p.add_argument('--open',action='store_true');p.add_argument('--browser-timeout',type=int,default=180);p.add_argument('--acceptance-worker',type=Path,help=argparse.SUPPRESS);p.add_argument('--play',action='store_true');p.add_argument('--play-test',action='store_true');p.add_argument('--play-test-transport',choices=('direct','bridge'),default='direct',help='Explicit test-only HTTP bridge if direct browser is blocked');p.add_argument('--seed',type=int,default=62028417);p.add_argument('--polity',type=int,choices=(0,1,2),default=0);p.add_argument('--play-turns',type=int,choices=range(1,31),default=30);p.add_argument('--advisers',choices=('script','math','fast-3'));p.add_argument('--adviser-reference',type=Path);p.add_argument('--adviser-timeout',type=int,default=300);a=p.parse_args(argv)
     if a.adviser_timeout<1:p.error('Adviser timeout must be positive')
+    if a.clocks<1:p.error('Origins clocks must be positive')
+    from main_computer.mcel_space_captain_origins_replay import SCHEMAS, read_origins_replay
+    origin_source=False
+    if a.source_report and a.source_report.is_file():
+        origin_source=json.loads(a.source_report.read_text(encoding='utf-8')).get('schema') in SCHEMAS
+    if a.origins or origin_source:
+        if a.play or a.play_test:p.error('Origins is currently a read-only replay, not live MCEL play')
+        from tools.mcel_space_captain_origins_replay import run, browser_acceptance as origins_acceptance
+        if a.acceptance_worker:
+            job=a.acceptance_worker;folder=job.parent;data=read_origins_replay(a.source_report);browser=origins_acceptance(folder/'space-captain.html',folder,data,a.chromium);job.write_text(json.dumps(browser,indent=2),encoding='utf-8');return 0
+        if not a.run:p.error('Use --run --origins or --run --source-report <origins report.json>')
+        if a.engine!='script' or a.advisers not in (None,'math'):p.error('Origins replay supports mathematics only; no neural adviser admission')
+        return run(a)
     if a.play or a.play_test:
         from main_computer.mcel_space_captain_play import run_play
         return run_play(a)

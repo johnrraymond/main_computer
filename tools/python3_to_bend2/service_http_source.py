@@ -13,6 +13,7 @@ WIRE_MODULE = '_py3_http_wire'
 WIRE = {
     'listen': (11, 'http_listen'), 'serve': (1, 'serve'),
     'address': (1, 'ws_sockname'), 'shutdown': (1, 'http_shutdown'),
+    'date': (0, 'http_date'),
     'header_get': (3, 'http_header_get'), 'header_all': (3, 'http_header_all'),
     'read': (2, 'http_read_poll'), 'write': (2, 'http_write_poll'),
     'response': (3, 'http_response'), 'response_header': (3, 'http_response_header'),

@@ -2146,6 +2146,14 @@ Function ContainerRuntimePage
   ${NSD_CreateRadioButton} 0 76u 100% 12u "Podman"
   Pop $ContainerRuntimeRadioPodman
 
+  ${If} $ExistingSlotAtSelection == "1"
+    ${If} $InstallAction == "upgrade"
+    ${OrIf} $InstallAction == "fresh"
+      ${NSD_CreateLabel} 0 100u 100% 24u "Setup will stop this installation after you confirm."
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+
   ${If} $ContainerRuntimeArg == "docker"
     ${NSD_Check} $ContainerRuntimeRadioDocker
   ${ElseIf} $ContainerRuntimeArg == "podman"

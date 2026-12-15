@@ -10,7 +10,7 @@ const sha=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex')
 const schedule=s=>Array.from({length:ACTORS},(_,j)=>(j+s.t)%ACTORS);
 function validate(s){
  assert.equal(s.polities.length,POLITIES,'SC13A_POLITIES');assert.equal(s.actors.length,ACTORS,'SC13A_ACTORS');assert.equal(s.systems.length,SYSTEMS,'SC13A_SYSTEMS');
- assert(s.polities.every((p,i)=>p.id===i)&&s.actors.every((a,i)=>a.id===i&&a.p===Math.floor(i/6))&&s.systems.every((n,i)=>n.id===i&&Number.isInteger(n.owner)&&n.owner>=0&&n.owner<POLITIES),'SC13A_ID_DRIFT');
+ assert(s.polities.every((p,i)=>p.id===i)&&s.actors.every((a,i)=>a.id===i&&a.p===Math.floor(i/6))&&s.systems.every((n,i)=>n.id===i&&Number.isInteger(n.owner)&&n.owner>=(s.origins?-1:0)&&n.owner<POLITIES),'SC13A_ID_DRIFT');
  assert(KINDS.every(k=>s.systems.filter(n=>n.kind===k).length===3),'SC13A_RESOURCE_DRIFT');
  assert(s.links.every(l=>Number.isInteger(l.a)&&Number.isInteger(l.b)&&l.a>=0&&l.b<SYSTEMS&&l.a<l.b&&l.capacity>0),'SC13A_LINK_DRIFT');
  assert.equal(new Set(s.links.map(l=>L.pair(l.a,l.b))).size,s.links.length,'SC13A_DUPLICATE_LANE');

@@ -64,14 +64,16 @@ class RouterTests(unittest.TestCase):
         with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd())}, clear=True):
             config = MainComputerConfig.from_env()
 
-        self.assertEqual(DEFAULT_OLLAMA_MODEL, "gemma4:26b-a4b-it-q4_K_M")
+        self.assertEqual(DEFAULT_OLLAMA_MODEL, "qwen4:35b-a3b-q4_K_M")
         self.assertEqual(config.model, DEFAULT_OLLAMA_MODEL)
+        self.assertEqual(OllamaProvider().model, DEFAULT_OLLAMA_MODEL)
 
     def test_config_preserves_explicit_model_override(self) -> None:
-        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd()), "MAIN_COMPUTER_MODEL": "gemma4:26b"}, clear=True):
+        with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd()), "MAIN_COMPUTER_MODEL": "gemma4:26b-a4b-it-q4_K_M"}, clear=True):
             config = MainComputerConfig.from_env()
 
-        self.assertEqual(config.model, "gemma4:26b")
+        self.assertEqual(config.model, "gemma4:26b-a4b-it-q4_K_M")
+        self.assertEqual(OllamaProvider(model="gemma4:26b-a4b-it-q4_K_M").model, "gemma4:26b-a4b-it-q4_K_M")
 
     def test_config_default_ollama_timeout(self) -> None:
         with patch.dict("os.environ", {"MAIN_COMPUTER_WORKSPACE": str(Path.cwd())}, clear=True):

@@ -58,7 +58,7 @@ def native_store(tmp_path):
     cc=shutil.which('cc')
     if not cc or __import__('os').name!='posix':pytest.skip('POSIX C compiler required')
     h=ROOT/'tools/python3_to_bend2';src=tmp_path/'probe.c';so=tmp_path/'probe.so'
-    src.write_text('#include <sys/socket.h>\n'+'\n'.join('#include "'+str(h/n)+'"' for n in ('bakeoff_primitives.h','native_scalar_runtime.h','service_objects.h'))+'\n#ifndef SO_ERROR\n#error socket macro must survive native runtime inclusion\n#endif\nint probe(const char *c,const char *p,char **o,size_t *n){return py3_service_objects(c,strlen(c),p,strlen(p),o,n);}\nvoid release_result(void *p){free(p);}\nint test_send_buffer(const char *ref,int size){SORef r;if(!so_ref(ref,&r))return 0;SOWire *w=so_ws_wire(so_get(r));return w&&setsockopt(w->fd,SOL_SOCKET,SO_SNDBUF,&size,sizeof size)==0;}\n')
+    src.write_text('#include <sys/socket.h>\n'+'\n'.join('#include "'+str(h/n)+'"' for n in ('bakeoff_primitives.h','native_scalar_runtime.h','service_objects.h'))+'\n#ifndef SO_ERROR\n#error socket macro must survive native runtime inclusion\n#endif\nint probe(const char *c,const char *p,char **o,size_t *n){return py3_service_objects(c,strlen(c),p,strlen(p),o,n);}\nvoid release_result(void *p){free(p);}\nvoid *test_tls_context(const char *ref){SORef r;if(!so_ref(ref,&r))return NULL;SOValue *v=so_get(r);return v&&v->kind==PY3_SOBJ_TLS_CONTEXT?v->tls_ctx:NULL;}\nint test_send_buffer(const char *ref,int size){SORef r;if(!so_ref(ref,&r))return 0;SOWire *w=so_ws_wire(so_get(r));return w&&setsockopt(w->fd,SOL_SOCKET,SO_SNDBUF,&size,sizeof size)==0;}\n')
     subprocess.run([cc,'-std=gnu11','-shared','-fPIC','-O2','-pthread',str(src),'-ldl','-o',str(so)],check=True,capture_output=True)
     lib=ctypes.CDLL(str(so));lib.probe.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.POINTER(ctypes.c_void_p),ctypes.POINTER(ctypes.c_size_t)];lib.release_result.argtypes=[ctypes.c_void_p]
     def call(cmd,payload=''):
@@ -67,6 +67,8 @@ def native_store(tmp_path):
         finally:lib.release_result(out)
     lib.test_send_buffer.argtypes=[ctypes.c_char_p,ctypes.c_int]
     call.set_send_buffer=lambda ref,size: bool(lib.test_send_buffer(ref.encode(),size))
+    lib.test_tls_context.argtypes=[ctypes.c_char_p];lib.test_tls_context.restype=ctypes.c_void_p
+    call.tls_context=lambda ref: lib.test_tls_context(ref.encode())
     return call
 
 
