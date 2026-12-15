@@ -88,15 +88,20 @@
     return data.entries.filter(x=>x.kind==='dir'&&typeof x.path==='string'&&!x.path.includes('/')&&safeFile(r.repo,x.path)).map(x=>({repo:r.repo==='.'?x.path:r.repo+'/'+x.path,name:x.name||x.path}));
   }
   async function revisionProject(repository){
-    // Read-only lookup in the singular revision registry. A directory does
-    // not become a registered revision project merely by being opened here.
-    const windows=/^[A-Za-z]:[\\/]/.test(repository.directory);
+    // Re-observe server-proven Git ownership on demand. Editor directory
+    // identity is not Git authority and cannot substitute for it.
+    const response=await global.fetch('/api/applications/editor/repository/resolve',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo:repository.repo})});
+    const resolved=await response.json();
+    if(!response.ok||resolved.ok!==true||resolved.repository?.scope!==repository.scope||resolved.repository?.directory!==repository.directory)throw Error('Editor workspace changed');
+    const owner=resolved.git_owner;
+    if(owner?.supported!==true||typeof owner.repository!=='string'||!owner.repository)return null;
+    const windows=/^[A-Za-z]:[\\/]/.test(owner.repository);
     const normalize=p=>windows?p.replaceAll('\\','/').toLowerCase():p;
     let after='';const cursors=new Set(),matches=[];
     for(let i=0;i<100;i++){
       const response=await global.fetch('/api/revision/projects?'+new URLSearchParams({limit:'40',...(after?{after}:{})}),{credentials:'same-origin'});
       const data=await response.json();if(!response.ok||data.ok!==true||!Array.isArray(data.projects))throw Error('Revision registry unavailable');
-      for(const project of data.projects)if(typeof project.path==='string'&&normalize(project.path)===normalize(repository.directory)&&/^[a-f0-9]{32}$/.test(project.id))matches.push(project);
+      for(const project of data.projects)if(typeof project.path==='string'&&normalize(project.path)===normalize(owner.repository)&&/^[a-f0-9]{32}$/.test(project.id))matches.push(project);
       if(!data.next_cursor){if(matches.length>1)throw Error('Ambiguous revision project');return matches[0]||null;}
       if(!/^[a-f0-9]{32}$/.test(data.next_cursor)||cursors.has(data.next_cursor))throw Error('Invalid revision registry cursor');cursors.add(data.next_cursor);after=data.next_cursor;
     }throw Error('Revision registry lookup incomplete');

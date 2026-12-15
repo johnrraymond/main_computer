@@ -8,6 +8,8 @@ import hashlib
 import os
 from pathlib import Path
 
+from main_computer.revision_service.service import Git
+
 
 def repository_path(value: object, *, allow_root: bool = True) -> bool:
     return isinstance(value, str) and (value == "." and allow_root or (
@@ -71,14 +73,11 @@ def resolve_editor_target(workspace: Path, target: Path) -> tuple[EditorReposito
     if path.is_dir():
         directory, file = path, None
     elif path.is_file():
-        directory = root
-        for parent in path.parents:
-            if parent == root:
-                break
-            marker = parent / ".git"
-            if not marker.is_symlink() and (marker.is_dir() or marker.is_file()):
-                directory = parent
-                break
+        # A directory can be edited even when Git cannot prove ownership.
+        # Preserve the nearest boundary as an editor workspace, but never
+        # silently attribute it to an enclosing Git repository.
+        owner = Git().discover_owner(path, ceiling=root)
+        directory = owner.boundary or root
         file = path.relative_to(directory).as_posix()
         if not repository_path(file, allow_root=False):
             raise ValueError("File cannot be represented by a portable editor address.")

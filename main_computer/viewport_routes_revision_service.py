@@ -183,7 +183,7 @@ def dispatch(service, method, path, query, body=None):
         # The historical planner performs the exact website-bound admission.
         # No other installation intent bypasses the original guard.
         if not (body.get('kind')=='restore_historical_file' and 'site' in query_fields(query,('site',))):
-            authorize_intent(service,body['project_id'],body.get('kind'))
+            authorize_intent(service,body['project_id'],body.get('kind'),remote=body.get('remote'),destination=body.get('destination'))
     from main_computer.revision_service.editor_bridge import dispatch_editor
     editor_result = dispatch_editor(service, method, parts, query, body)
     if editor_result is not None:
@@ -197,6 +197,10 @@ def dispatch(service, method, path, query, body=None):
     if remote_result is not None:
         return remote_result
     if method == 'GET':
+        if parts == ['website-observation']:
+            from main_computer.revision_service.website_scope import observe
+            q=query_fields(query,('site','revision'))
+            return 200, {'ok':True, **observe(service,q.get('site'),q.get('revision'))}
         if parts == ['website-scope']:
             from main_computer.revision_service.website_scope import resolve
             q=query_fields(query,('site','project','revision'))

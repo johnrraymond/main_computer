@@ -58,7 +58,10 @@ class HistoricalOperations:
                  'evidence':evidence,'expires_at':time.time()+TTL,'push':False,**params}
         digest=sha(canonical(payload).encode())
         with self.a.db(write=True) as db:
-            self.a.project(db,pid,version)
+            root=self.a.project(db,pid,version)
+            from .cutover import authorize_plan, installation_descendant
+            if root in self.s.production_paths and installation_descendant(self.s.main_root,root):
+                authorize_plan(self.s,root,payload)
             db.execute('INSERT INTO revision_plans VALUES (?,?,?,?)',(payload['id'],pid,digest,canonical(payload)))
         return {**payload,'digest':digest}
 

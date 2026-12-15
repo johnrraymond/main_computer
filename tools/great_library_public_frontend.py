@@ -179,9 +179,10 @@ def main(argv=None):
     def save():
         (directory / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     try:
-        external = REPO.parent / 'Backend-Frontend'
+        from tools.great_library_source import source_checkout
+        external, runtime = check('source-checkout', lambda: source_checkout(REPO))
+        report['source_checkout'] = str(external)
         frontend = external / 'react-frontend'
-        runtime = external / 'great-library-runtime'
         start = frontend / 'node_modules/react-scripts/scripts/start.js'
         node = shutil.which('node')
         smoke.require(node and start.is_file(), 'Install compatible Node and frontend dependencies first (npm install --legacy-peer-deps in react-frontend)')

@@ -17,7 +17,7 @@ def dispatch_remote(service,method,parts,query,body):
         if group_result is not None:return group_result
         if parts==['remote-capabilities'] and method=='GET':
             query_fields(query)
-            return 200,{'ok':True,'version':'0.5.0','tranche':'REVCTRL-02D','intents':list(INTENTS),'features':['gitea.health','gitea.lifecycle.read','remote.binding','remote.status','remote.repository','remote.inventory','publication.policy.retired','remotes.discovery','publication.preflight.github_origin','publication.push.github_origin','publication.preflight.local_gitea','publication.push.local_gitea','publication.push.all'],'production_writes':bool(service.production_paths),'production_target_requires_pinned_private_gitea':True,'trusted_checkout_github_origin_supported':True,'trusted_checkout_local_gitea_public_supported':True,'mirroring_writes':False}
+            return 200,{'ok':True,'version':'0.5.0','tranche':'REVCTRL-02D','intents':list(INTENTS),'features':['gitea.health','gitea.lifecycle.read','remote.binding','remote.status','remote.repository','remote.inventory','publication.policy.retired','remotes.discovery','publication.preflight.github_origin','publication.push.github_origin','publication.preflight.local_gitea','publication.push.local_gitea','publication.push.all'],'production_writes':bool(service.production_paths),'production_target_requires_pinned_private_gitea':True,'trusted_checkout_github_origin_supported':True,'explicit_website_origin_supported':True,'trusted_checkout_local_gitea_public_supported':True,'mirroring_writes':False}
         if parts in (['gitea'],['gitea','lifecycle']) and method=='GET':
             query_fields(query)
             if parts==['gitea']:

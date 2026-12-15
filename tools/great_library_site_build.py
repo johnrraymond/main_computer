@@ -46,9 +46,15 @@ def build(root: Path, deployment: str):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--deployment", required=True)
-    p.add_argument("--source-root", type=Path, default=Path(__file__).resolve().parents[2] / "Backend-Frontend")
+    p.add_argument("--source-root", type=Path, help="Explicit independent Great Library source checkout; defaults to the registered runtime's repository")
     args = p.parse_args()
-    build(args.source_root.resolve(), args.deployment)
+    from tools.great_library_source import source_checkout
+    try:
+        checkout, _ = source_checkout(Path(__file__).resolve().parents[1], source_root=args.source_root)
+    except (ValueError, OSError) as exc:
+        p.error(str(exc))
+    print(f"GLR06F source checkout {checkout}", flush=True)
+    build(checkout, args.deployment)
 
 
 if __name__ == "__main__":

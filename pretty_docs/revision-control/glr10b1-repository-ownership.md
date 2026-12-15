@@ -1,0 +1,9 @@
+# GLR10B1 — Shared repository ownership
+
+Revision Service owns the read-only Git repository identity capability. `Git.discover_owner(target, ceiling=...)` finds the nearest candidate boundary within an explicit caller workspace, then uses the existing `Git.probe()` validation. `RevisionService.resolve_owner()` applies the configured service read scope. The result separates the observed boundary from a supported repository and reports a repository-relative path. Unsupported, indirect and malformed nearest boundaries never fall through to the parent.
+
+Web Studio's existing website scope uses the service resolver and retains registration, website revision and versioned-file checks. File Explorer's editor handoff uses the same discovery implementation. Code Editor preserves its independent directory workspace identity and exposes separately observed Git ownership on explicit address resolution. Revision navigation re-observes that ownership and matches the proven root to the existing registry. No registry match is manufactured for an unproven boundary. Ordinary non-Git editor directories remain valid. A nested unsupported boundary can still be opened as an editor workspace, not a proven revision authority.
+
+Discovery does not register repositories, grant write authority, authorize publication, change Git configuration or perform remote operations. Production admission and trusted publication remain separate GLR10B2/B3 work. Runtime package admission and GLR10A's local registration remain unchanged. GLR09 remains halted.
+
+Qualification: real disposable native and independent repositories; unsupported nearest boundary; unregistered owner refusal; scope ceiling; unchanged Git index/config/HEAD; existing WS07 and editor route regressions. Windows integration acceptance remains required.

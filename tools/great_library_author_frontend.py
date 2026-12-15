@@ -169,7 +169,9 @@ def main(argv=None):
             report['checks'][name]={'status':'FAIL','reason':str(exc)};print(f'{PREFIX} {name} FAIL {exc}',flush=True);save();raise
         report['checks'][name]={'status':'PASS'};print(f'{PREFIX} {name} PASS',flush=True);save();return result
     try:
-        external=REPO.parent/'Backend-Frontend'; runtime=external/'great-library-runtime'
+        from tools.great_library_source import source_checkout
+        external,runtime=check('source-checkout',lambda:source_checkout(REPO))
+        report['source_checkout']=str(external)
         roots={'public':external/'react-frontend','author':external/'react-dashboard-main'}
         for name,root in roots.items(): smoke.require((root/'node_modules/react-scripts/scripts/start.js').is_file(),f'Install dependencies in {root} first')
         if args.browser:

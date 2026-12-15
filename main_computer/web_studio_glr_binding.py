@@ -4,6 +4,8 @@ No automatic discovery, Git checkout, package execution or per-site path overrid
 The existing package capture and deployment admission retain source-digest authority.
 """
 import json
+import os
+import subprocess
 import yaml
 from pathlib import Path
 from main_computer.website_mutation_authority import authority, atomic_bytes, linked
@@ -20,6 +22,35 @@ def _binding_path(root):
     return path
 
 
+def _nested_checkout(root, path):
+    """Admit only a package inside an independently owned, ignored website checkout."""
+    parts = path.relative_to(root).parts
+    if (len(parts) != 4 or parts[:2] != ('runtime', 'websites')
+            or parts[3] != 'great-library-runtime'):
+        raise ValueError('Nested package must be in an independent website checkout')
+    checkout = path.parent
+    if not (checkout / '.git').is_dir() or linked(checkout / '.git'):
+        raise ValueError('Nested website checkout requires its own Git directory')
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
+    env['GIT_OPTIONAL_LOCKS'] = '0'
+    def run(directory, *args):
+        try:
+            return subprocess.run(['git', '-C', str(directory), *args], env=env,
+                                  capture_output=True, timeout=15, check=True).stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError('Nested website Git ownership could not be verified') from exc
+    for directory in (root, checkout):
+        actual = Path(os.fsdecode(run(directory, 'rev-parse', '--show-toplevel').strip())).resolve()
+        common = Path(os.fsdecode(run(directory, 'rev-parse', '--git-common-dir').strip()))
+        common = (directory / common).resolve()
+        if actual != directory or common != (directory / '.git').resolve():
+            raise ValueError('Nested website requires independent Git authority')
+    relative = checkout.relative_to(root).as_posix()
+    if run(root, 'ls-files', '-z', '--', relative):
+        raise ValueError('Nested website is tracked by Main Computer')
+    run(root, 'check-ignore', '--quiet', '--', relative + '/')
+
+
 def _external(root, value):
     if not isinstance(value, str) or not value or len(value) > 4096 or any(ord(c) < 32 for c in value):
         raise ValueError('Absolute local Great Library package directory required')
@@ -32,8 +63,10 @@ def _external(root, value):
     if path.resolve() != path or any(linked(p) for p in (path, *path.parents)):
         raise ValueError('Indirect Great Library package directory refused')
     root = Path(root).resolve()
-    if path == root or root in path.parents or path in root.parents:
-        raise ValueError('Great Library package must be external to Main Computer')
+    if path == root or path in root.parents:
+        raise ValueError('Great Library package must be independently owned')
+    if root in path.parents:
+        _nested_checkout(root, path)
     return path
 
 

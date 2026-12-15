@@ -40,7 +40,8 @@ class RemoteOperations:
     def transport(self,target=None,root=None):
         if target and target['kind']=='github-origin':
             from .origin_publication import OriginTransport
-            return OriginTransport(root,target)
+            from .cutover import installation_descendant
+            return OriginTransport(root,target,service=self.s) if root in self.s.production_paths and installation_descendant(self.s.main_root,root) else OriginTransport(root,target)
         if target and target.get('configured_checkout_gitea'):
             from .local_gitea_publication import transport
             return transport(target)
@@ -80,10 +81,18 @@ class RemoteOperations:
             fail('PUBLICATION_POLICY_RETIRED','Use the incumbent repository security controls; no Revision Control content policy.',410)
     @staticmethod
     def public_policy(policy): return dict(policy)
-    def context(self,pid,version=None,write=False):
+    def context(self,pid,version=None,write=False,*,kind=None,params=None):
         with self.a.db(write=True) as db:
             row,root=self.s.record(db,pid)
-            if write: root=self.a.project(db,pid,version)
+            if write:
+                root=self.a.project(db,pid,version)
+                from .cutover import installation_descendant
+                if root in self.s.production_paths and installation_descendant(self.s.main_root,root):
+                    from .publication_preflight import website_origin_grant
+                    grant=website_origin_grant(self.s,root)
+                    if (kind!='publish_revision' or not isinstance(params,dict) or params.get('remote')!='origin'
+                            or grant is None or params.get('destination')!=grant):
+                        fail('REMOTE_WRITE_SCOPE_DENIED','Only exact individually granted website origin publication is admitted.',403)
             binding,policy=self.config(db,pid)
         return root,binding,policy
     def target(self,binding,write=False,root=None,pid=None):
@@ -120,7 +129,7 @@ class RemoteOperations:
         return target['kind']=='github-origin' or target.get('configured_checkout_gitea') is True
     def evidence(self,pid,version,kind,params,*,allow_current=False):
         with stage('planner.repository_admission'):
-            root,binding,policy=self.context(pid,version,write=True)
+            root,binding,policy=self.context(pid,version,write=True,kind=kind,params=params)
             self.a.check_repo(root,incumbent_hooks=True) # publication does not create a commit; refuse unknown hooks
         if kind=='publish_revision' and params.get('remote') in ('origin','local-gitea'):
             with stage('planner.configured_target'):
@@ -204,7 +213,8 @@ class RemoteOperations:
                      'effects':{'working_files_written':False,'index_changed':False,'remote_mutation':kind!='fetch_remote_revision','automatic_integration':False}}
             d=digest(payload)
             with stage('planner.persist_plan'), self.a.db(write=True) as db:
-                self.a.project(db,pid,version);binding,policy=self.config(db,pid)
+                root=self.a.project(db,pid,version);binding,policy=self.config(db,pid)
+                if self.configured(e['target']) and self.configured_target(root,params)!=e['target']:fail('STALE_PLAN','Configured destination changed.',412)
                 if binding!=e['binding'] or digest(policy)!=e['policy_digest']:fail('STALE_PLAN','Remote binding or security policy changed.',412)
                 db.execute('INSERT INTO revision_plans VALUES(?,?,?,?)',(payload['id'],pid,d,canonical(payload)))
             return {**payload,'digest':d}

@@ -2,20 +2,18 @@
 from __future__ import annotations
 import base64
 from main_computer.revision_remote import GitRemote, refuse
-from .publication_preflight import CheckoutGit, origin_target, trusted, effective_identity
+from .publication_preflight import CheckoutGit, origin_target, trusted, effective_identity, admitted_origin
 from .service import fail
 
 
 def resolve_origin(service, root, destination):
-    if not trusted(service, root):
-        fail('REMOTE_WRITE_SCOPE_DENIED', 'GitHub origin publication is restricted to the admitted user checkout.', 403)
-    actual = origin_target(CheckoutGit(), root)
+    actual = admitted_origin(service,root,CheckoutGit())
     if destination != actual:
         fail('STALE_DESTINATION', 'Configured origin differs from the approved destination.', 412)
     return {'alias':'origin','kind':'github-origin','url':'https://'+actual+'.git','destination':actual}
 
 
-def github_credential(root, target):
+def github_credential(root, target, *, repository_scope=False):
     """Resolve an incumbent HTTPS credential for an already admitted checkout.
 
     Callers must enforce checkout scope before calling. Never return helper
@@ -25,7 +23,8 @@ def github_credential(root, target):
     destination=origin_target(git,root)
     if (target['destination']!=destination or target['url']!='https://'+destination+'.git'):
         fail('STALE_DESTINATION','Origin changed before credential acquisition.',412)
-    rc,raw=git.run(root,'credential','fill',stdin_data=('url='+target['url']+'\n\n').encode(),allow=tuple(range(256)),output_limit=16384)
+    args=('-c','credential.useHttpPath=true','credential','fill') if repository_scope else ('credential','fill')
+    rc,raw=git.run(root,*args,stdin_data=('url='+target['url']+'\n\n').encode(),allow=tuple(range(256)),output_limit=16384)
     if rc: refuse('CREDENTIAL_REQUIRED','Existing GitHub credential helper did not return a credential.',403)
     fields={}
     for line in raw.splitlines():
@@ -40,12 +39,21 @@ def github_credential(root, target):
 
 
 class OriginTransport(GitRemote):
-    def __init__(self, root, target):
-        super().__init__(); self.root=root; self.target=target; self._authorization=None
+    def __init__(self, root, target, *, service=None):
+        super().__init__(); self.root=root; self.target=target; self._authorization=None; self.service=service
 
     def authorization(self):
+        # Existing binary/incumbent callers remain unchanged. Website transport
+        # revalidates its grant before each authenticated request.
+        if self.service is not None and resolve_origin(self.service,self.root,self.target['destination'])!=self.target:
+            refuse('REMOTE_NOT_AUTHORIZED','Origin authorization changed.',403)
         if self._authorization is None:
-            username,password=github_credential(self.root,self.target)
+            if self.service is not None:
+                username,password=github_credential(self.root,self.target,repository_scope=True)
+                if resolve_origin(self.service,self.root,self.target['destination'])!=self.target:
+                    refuse('REMOTE_NOT_AUTHORIZED','Origin authorization changed during credential lookup.',403)
+            else:
+                username,password=github_credential(self.root,self.target)
             self._authorization='Basic '+base64.b64encode(username+b':'+password).decode('ascii')
         return self._authorization
 

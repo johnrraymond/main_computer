@@ -17,6 +17,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 
 
 class RevisionError(Exception):
@@ -49,6 +50,50 @@ def decode(raw):
 
 def path_fields(raw):
     return {'path': decode(raw), 'path_hex': raw.hex()}
+
+
+def _entry_present(path):
+    # A broken link or malformed marker is a boundary, not permission to
+    # continue into the parent checkout. Permission errors propagate.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _indirect(path):
+    try:
+        return path.is_symlink() or bool(getattr(path.lstat(), 'st_file_attributes', 0) & 0x400)
+    except FileNotFoundError:
+        return False
+
+
+def _nearest_boundary(directory, ceiling=None):
+    for candidate in (directory, *directory.parents):
+        if ceiling is not None and not within(candidate, (ceiling,)):
+            break
+        if _entry_present(candidate / '.git') or ((candidate / 'HEAD').is_file() and (candidate / 'objects').is_dir()):
+            return candidate
+    return None
+
+
+@dataclass(frozen=True)
+class RepositoryOwnership:
+    boundary: Path | None
+    relative_path: str | None
+    kind: str
+    supported: bool
+
+    @property
+    def repository(self):
+        return self.boundary if self.supported else None
+
+    def public(self):
+        return {'boundary': str(self.boundary) if self.boundary is not None else None,
+                'repository': str(self.repository) if self.repository is not None else None,
+                'relative_path': self.relative_path, 'kind': self.kind,
+                'supported': self.supported}
 
 
 class Git:
@@ -174,14 +219,15 @@ class Git:
         if not root.is_dir():
             return {**result, 'kind': 'missing_directory'}
         marker = root / '.git'
-        if marker.is_symlink() or marker.is_file():
+        if _indirect(marker) or marker.is_file():
             return {**result, 'kind': 'linked_or_indirect_metadata', 'supported': False}
         if not marker.is_dir():
             if (root / 'HEAD').is_file() and (root / 'objects').is_dir():
                 return {**result, 'kind': 'bare_repository', 'supported': False}
-            for parent in root.parents:
-                if (parent / '.git').exists() or (parent / '.git').is_symlink() or ((parent / 'HEAD').is_file() and (parent / 'objects').is_dir()):
-                    return {**result, 'kind': 'inside_parent_repository', 'supported': False}
+            if _entry_present(marker):
+                return {**result, 'kind': 'broken_or_untrusted_metadata', 'supported': False}
+            if root.parent != root and _nearest_boundary(root.parent) is not None:
+                return {**result, 'kind': 'inside_parent_repository', 'supported': False}
             return result
         if not self.executable:
             return {**result, 'kind': 'git_unavailable'}
@@ -190,7 +236,7 @@ class Git:
         # metadata are not silently treated as an independent repository.
         for name in ('config', 'HEAD', 'index', 'objects', 'refs', 'commondir', 'objects/info/alternates'):
             candidate = marker / name
-            if candidate.is_symlink() or (name in ('commondir', 'objects/info/alternates') and candidate.exists()):
+            if _indirect(candidate) or (name in ('commondir', 'objects/info/alternates') and _entry_present(candidate)):
                 return {**result, 'kind': 'indirect_metadata', 'supported': False}
         try:
             _, keys = self.run(root, 'config', '--local', '--no-includes', '--name-only', '--null', '--list')
@@ -205,6 +251,63 @@ class Git:
                 return {**result, 'kind': 'broken_or_untrusted_metadata', 'supported': False}
             raise
         return {**result, 'kind': 'repository', 'supported': True, 'git_dir': str(marker)}
+
+    def discover_owner(self, target, *, ceiling):
+        """Read-only ownership of an existing local file or directory.
+
+        Stop at the nearest marker even if it is unsupported. The caller
+        supplies its existing allowed workspace boundary; no registry, write
+        grant or remote is consulted. A marker alone is not proven ownership.
+        """
+        target, ceiling = Path(target), Path(ceiling)
+        if (not target.is_absolute() or not ceiling.is_absolute()
+                or str(target).startswith(('\\', '//')) or str(ceiling).startswith(('\\', '//'))):
+            fail('INVALID_PATH', 'Absolute local ownership paths required.')
+        try:
+            target = target.resolve(strict=True)
+            ceiling = ceiling.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            fail('INVALID_PATH', 'Ownership path could not be resolved.')
+        if not ceiling.is_dir() or not within(target, (ceiling,)):
+            fail('SCOPE_DENIED', 'Target is outside the ownership workspace.', 403)
+        if not (target.is_file() or target.is_dir()):
+            fail('INVALID_PATH', 'Ownership target must be a file or directory.')
+        directory = target if target.is_dir() else target.parent
+        boundary = _nearest_boundary(directory, ceiling)
+        if boundary is None:
+            return RepositoryOwnership(None, None, 'not_repository', False)
+        evidence = self.probe(boundary)
+        prefix = '' if target == boundary else target.relative_to(boundary).as_posix()
+        return RepositoryOwnership(boundary, prefix, evidence['kind'], bool(evidence.get('supported')))
+
+    def contained_boundary(self, target):
+        """Find any repository boundary that a directory move would carry.
+
+        Unlike ownership discovery this is a conservative filesystem-only
+        observation: even malformed, bare or unsupported Git metadata blocks
+        relocation. Do not probe or execute Git in each descendant. Refuse
+        indirect directories and incomplete scans rather than follow them.
+        """
+        target = Path(target)
+        if (not target.is_absolute() or str(target).startswith(('\\', '//'))
+                or not target.is_dir() or target.resolve() != target
+                or any(_indirect(p) for p in (target, *target.parents))):
+            fail('INVALID_PATH', 'Direct local relocation directory required.')
+        def scan_error(exc):
+            raise exc
+        try:
+            for directory, dirs, _ in os.walk(target, topdown=True, followlinks=False, onerror=scan_error):
+                directory = Path(directory)
+                if _indirect(directory):
+                    fail('INDIRECT_RELOCATION_PATH', 'Indirect directory in relocation tree.', 403)
+                boundary = _nearest_boundary(directory, directory)
+                if boundary is not None:
+                    return boundary
+                if any(_indirect(directory / name) for name in dirs):
+                    fail('INDIRECT_RELOCATION_PATH', 'Indirect directory in relocation tree.', 403)
+        except OSError as exc:
+            fail('RELOCATION_SCAN_FAILED', 'Cannot establish complete repository boundaries.', 403)
+        return None
 
     def require(self, root):
         probe = self.probe(root)
@@ -227,7 +330,7 @@ class Git:
                 'branch': decode(branch.strip()).removeprefix('refs/heads/') if branch_rc == 0 else None,
                 'head_state': 'unborn' if rc else 'detached' if branch_rc else 'attached'}
 
-    def changes(self, root, *, ignored=False):
+    def changes(self, root, *, ignored=False, include_summaries=True):
         self.require(root)
         args = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=all']
         if ignored:
@@ -257,6 +360,13 @@ class Git:
                              'index_status': '.', 'worktree_status': '?' if kind == b'?' else '!'})
             else:
                 fail('UNKNOWN_STATUS_RECORD', 'Git returned an unsupported status record.', 422)
+        if not include_summaries:
+            # Readout consumers need only the same parsed Git status records.
+            # Avoid scanning unrelated tracked diffs merely to count entries.
+            return {'state_token': hashlib.sha256(raw).hexdigest(), 'headers': headers,
+                    'changes': rows, 'submodule_worktrees_inspected': False,
+                    'binary_classification': 'not_observed', 'atomic_snapshot': False,
+                    'diff_summary_rename_detection': False}
         # Diff summaries use typed, non-executable Git machinery. Untracked
         # file bytes are deliberately not read; classify tracked diffs only.
         summaries = {}
@@ -330,7 +440,13 @@ class RevisionService:
         self.main_root = Path(main_root).resolve() if main_root is not None else None
         # The running installation is not necessarily the user source checkout.
         self.checkout_root = Path(checkout_root).resolve() if checkout_root is not None else self.main_root
+        production_paths = tuple(production_paths)
         self.production_paths = tuple(Path(p).resolve() for p in production_paths)
+        from .cutover import installation_descendant, independent_website
+        for raw, p in zip(production_paths,self.production_paths):
+            if installation_descendant(self.main_root,p):
+                if Path(raw)!=p: fail('INVALID_PRODUCTION_SCOPE','Exact direct website path required.',503)
+                independent_website(self.main_root,p,self.git)
         if any(not within(p,self.roots) or within(p,(self.state_root,)) for p in self.production_paths):
             fail('INVALID_PRODUCTION_SCOPE','Production project outside authorized roots.',503)
 
@@ -361,6 +477,12 @@ class RevisionService:
             return {'state': 'registered', 'project': self.public(self.record(db, pid)[0])}
 
     def writable(self,root):
+        from .cutover import installation_descendant, independent_website
+        if root in self.production_paths and installation_descendant(self.main_root,root):
+            try:
+                return independent_website(self.main_root,root,self.git)
+            except RevisionError:
+                return False
         return root in self.production_paths or (within(root,self.write_roots) and root not in self.write_roots)
 
     def boundary(self, value):
@@ -374,6 +496,17 @@ class RevisionService:
         if not within(path, self.roots) or within(path, (self.state_root,)):
             fail('SCOPE_DENIED', 'Path is outside authorized repository roots.', 403)
         return path
+
+    def resolve_owner(self, value):
+        """Apply the service's read scope to canonical Git ownership."""
+        target = self.boundary(value)
+        ceiling = min((root for root in self.roots if within(target, (root,))),
+                      key=lambda root: len(root.parts))
+        owner = self.git.discover_owner(target, ceiling=ceiling)
+        if owner.boundary is not None:
+            if self.boundary(str(owner.boundary)) != owner.boundary:
+                fail('BOUNDARY_CHANGED', 'Repository boundary changed.', 409)
+        return owner
 
     @contextmanager
     def db(self, *, write=False):
@@ -451,7 +584,9 @@ class RevisionService:
                     fail('PROJECT_ALREADY_REGISTERED', 'Path is already registered under another name.', 409)
                 return self.public(row), False
             pid = uuid.uuid4().hex
-            db.execute('INSERT INTO projects VALUES (?,?,?,?,?,?,?,?)', (pid,str(root),key,name,1,0,0,time.time()))
+            from .cutover import installation_descendant
+            locked = int(root in self.production_paths and installation_descendant(self.main_root,root))
+            db.execute('INSERT INTO projects VALUES (?,?,?,?,?,?,?,?)', (pid,str(root),key,name,1,locked,0,time.time()))
             return self.public(self.record(db,pid)[0]), True
 
     def get(self, pid):

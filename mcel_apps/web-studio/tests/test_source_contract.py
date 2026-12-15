@@ -7,4 +7,4 @@ def test_foundation_has_only_project_authority():
     ir=compile_web_studio(ROOT)
     assert ir['application']['appId']=='web-studio'
     assert {c['id'] for c in ir['capabilities']} == {'capability:project-reader','capability:project-writer'}
-    assert len(ir['intents']) == 35 and len(ir['effects']) == 34
+    assert len(ir['intents']) == 37 and len(ir['effects']) == 36

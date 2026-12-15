@@ -80,18 +80,19 @@ def test_workspace_metadata_view_and_recent_root_isolation():
 
 def test_graphical_repository_listing_and_revision_registry_are_read_only():
     node_test(r'''
-    const w=McelCodeEditorWorkspace,info={repo:'one',scope:'a'.repeat(64),directory:'C:/work/one'},requests=[];
+    const w=McelCodeEditorWorkspace,info={repo:'one',scope:'a'.repeat(64),directory:'C:/work/one/src'},requests=[];let supported=true;
     global.fetch=async(url,opts)=>{
       requests.push([url,opts.method||'GET',opts.body]);const reply=d=>({ok:true,json:async()=>d});
-      if(url.endsWith('/repository/resolve'))return reply({ok:true,repository:info,workspace_scope:'c'.repeat(64)});
+      if(url.endsWith('/repository/resolve'))return reply({ok:true,repository:info,workspace_scope:'c'.repeat(64),git_owner:{supported,repository:supported?'C:/work/one':null}});
       if(url.endsWith('/editor/files'))return reply({repository:info,path:'',entries:[{kind:'dir',path:'src',name:'Source'},{kind:'file',path:'file.js'},{kind:'dir',path:'../outside'},{kind:'dir',path:'a/b'}]});
       if(url.startsWith('/api/revision/projects?'))return reply({ok:true,projects:[{id:'b'.repeat(32),path:'C:\\work\\two'},{id:'a'.repeat(32),path:'C:\\WORK\\one',name:'One'}],next_cursor:null});
       throw Error('Unexpected request '+url);
     };
     assert.deepEqual(await w.repositoryDirectories('one'),[{repo:'one/src',name:'Source'}]);
     assert.equal((await w.revisionProject(info)).id,'a'.repeat(32));
-    assert.equal(await w.revisionProject({...info,directory:'C:/work/missing'}),null);
-    assert.deepEqual(requests.map(r=>r[1]),['POST','POST','GET','GET']);
+    supported=false;assert.equal(await w.revisionProject(info),null);
+    await assert.rejects(()=>w.revisionProject({...info,directory:'C:/work/missing'}),/workspace changed/);
+    assert.deepEqual(requests.map(r=>r[1]),['POST','POST','POST','GET','POST','POST']);
     assert.equal(JSON.parse(requests[1][2]).repo_scope,'one');
     ''', NAV, WORKSPACE)
 

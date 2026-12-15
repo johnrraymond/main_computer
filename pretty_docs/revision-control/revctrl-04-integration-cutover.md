@@ -49,3 +49,8 @@ The control-panel Gitea observation now uses ExistingGitea directly. Hard retire
 ## Local acceptance scope
 
 New real isolated Git tests cover mixed document/workbook saved history, stale checkpoint rejection, production exact path and running-installation protection, private pinned remote identity, migration and hard route retirement. Shared JS adapter test verifies multi-chunk bytes, tamper rejection, confirmation and stale-token rejection. Native editor package compilation and host rendering are checked. Installed Windows TLS, scheduler and real authenticated Gitea fixture have not been executed here. Browser rerun was blocked in the local environment (execution context destroyed; alternative stable-origin navigation explicitly blocked by administrator). Keep the Windows REVCTRL-03 browser regression in acceptance; do not waive it. Existing editor browser geometry has not been recertified here.
+
+
+GLR10B2 extends exact local production admission to independently owned website repositories under the installation, with separate local metadata and publication constraints. See [Independent website production admission](glr10b2-independent-website-admission.md).
+
+GLR10B3 extends the incumbent origin-publication machinery to individually granted independent website repositories without transferring Main Computer trust. See [Independent website origin publication](glr10b3-independent-origin-publication.md).

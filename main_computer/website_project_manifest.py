@@ -3339,6 +3339,19 @@ def archive_website_project(
         raise WebsiteProjectError("Adopted Great Library cannot be archived by the static website manager")
     from main_computer import web_studio_glr_provision as packaged
     if packaged.bound(repo_root,clean_id):raise WebsiteProjectError('Persistent packaged runtime requires explicit retirement review before archive')
+    # Static archive moves the entire directory, not merely website artifacts.
+    # Protect every contained Git boundary, including unsupported metadata,
+    # without changing ordinary native website archive behavior.
+    from main_computer.revision_service.service import Git, RevisionError
+    expected = Path(repo_root).resolve() / 'runtime' / 'websites' / clean_id
+    if project.path != expected:
+        raise WebsiteProjectError('Indirect website archive path refused')
+    try:
+        boundary = Git().contained_boundary(expected)
+    except RevisionError as exc:
+        raise WebsiteProjectError(f'Website archive repository inspection refused: {exc}') from exc
+    if boundary is not None:
+        raise WebsiteProjectError('Independent repository boundary cannot be archived by the static website manager; manage it through Revision Control.')
     _require_website_revision(project, expected_revision)
     archive_dir = _archive_folder_for_site(repo_root, clean_id)
     archived_at = utc_now()

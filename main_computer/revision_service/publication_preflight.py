@@ -4,6 +4,8 @@ No remote configuration, commit, push execution, or legacy application dependenc
 from __future__ import annotations
 
 import re
+import json
+import os
 import threading
 from urllib.parse import urlsplit
 
@@ -72,7 +74,56 @@ def descriptor(value):
 
 
 def trusted(service,root):
-    return root == service.checkout_root and root in service.production_paths
+    from .cutover import installation_descendant
+    return (root == service.checkout_root and root in service.production_paths
+            and not installation_descendant(service.main_root,root))
+
+
+def website_origin_grant(service,root):
+    """Exact host-controlled website/origin pair, independent of checkout trust."""
+    from .cutover import installation_descendant
+    if not installation_descendant(service.main_root,root) or root not in service.production_paths:
+        return None
+    raw=os.environ.get('MAIN_COMPUTER_REVISION_WEBSITE_ORIGINS','{}')
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError('duplicate project')
+            result[key]=value
+        return result
+    try:
+        if len(raw)>131072: raise ValueError('oversized map')
+        grants=json.loads(raw,object_pairs_hook=unique)
+        if not isinstance(grants,dict) or len(grants)>32: raise ValueError('invalid map')
+        from pathlib import Path
+        for path,destination in grants.items():
+            if (not Path(path).is_absolute() or str(Path(path))!=path or not isinstance(destination,str)
+                    or github_destination('https://'+destination)!=destination):
+                raise ValueError('invalid pair')
+    except (ValueError,TypeError):
+        fail('INVALID_WEBSITE_ORIGINS','Expected bounded exact project to canonical GitHub origin map.',503)
+    destination=grants.get(str(root))
+    # Recheck live host policy even for a worker holding an earlier service instance.
+    live=os.environ.get('MAIN_COMPUTER_REVISION_PRODUCTION_PROJECTS','').split(os.pathsep)
+    if destination and str(root) in live and service.writable(root):
+        return destination
+    return None
+
+
+def origin_admitted(service,root):
+    return trusted(service,root) or website_origin_grant(service,root) is not None
+
+
+def admitted_origin(service,root,git):
+    if trusted(service,root):
+        return origin_target(git,root)
+    granted=website_origin_grant(service,root)
+    if granted is None:
+        fail('REMOTE_WRITE_SCOPE_DENIED','Origin publication requires an explicitly admitted repository and destination.',403)
+    actual=origin_target(git,root)
+    if actual!=granted:
+        fail('ORIGIN_DESTINATION_REFUSED','Configured origin differs from the exact website origin grant.',403)
+    return actual
 
 
 def context(service,pid):
@@ -80,7 +131,7 @@ def context(service,pid):
         row,root=service.record(db,pid)
         project=service.public(row)
     service.git.require(root)
-    return project,root,CheckoutGit() if trusted(service,root) else service.git
+    return project,root,CheckoutGit() if origin_admitted(service,root) else service.git
 
 
 def lines(git,root,*args):
@@ -138,12 +189,13 @@ def discover(service,pid):
         fail('REMOTE_INVENTORY_UNSUPPORTED','Expected up to 32 ordinary named remotes.',422)
     remotes=[]
     admitted=trusted(service,root)
+    origin_allowed=origin_admitted(service,root)
     for name in names:
         fetch=urls(git,root,name);push=urls(git,root,name,True)
         eligible=False;reason='PREFLIGHT_NOT_IMPLEMENTED_FOR_REMOTE'
-        if name=='origin' and admitted:
+        if name=='origin' and origin_allowed:
             from .service import RevisionError
-            try: origin_target(git,root);eligible=True;reason=None
+            try: admitted_origin(service,root,git);eligible=True;reason=None
             except RevisionError as exc:reason=exc.code
         if name=='local-gitea' and admitted:
             from .local_gitea_publication import configured_target
@@ -172,13 +224,14 @@ def discover(service,pid):
             'effective_identity':effective_identity(git,root) if admitted else None,
             'local_commit_identity_configured':local_ready,'local_commit_identity_required':not admitted,
             'network_contacted':False,'configured_origin_push_enabled':any(r['name']=='origin' and r['preflight_supported'] for r in remotes),
-            'credential_scope':'trusted_user_checkout' if admitted else 'isolated_observation'}
+            'credential_scope':'trusted_user_checkout' if admitted else 'explicit_website_origin' if origin_allowed else 'isolated_observation'}
 
 
 def preflight(service,pid,body):
     project,root,git=context(service,pid)
-    if not trusted(service,root):
-        fail('PREFLIGHT_SCOPE_DENIED','Existing user credentials are restricted to the admitted Main Computer checkout.',403)
+    incumbent=trusted(service,root)
+    if not incumbent and (body['remote']!='origin' or not origin_admitted(service,root)):
+        fail('PREFLIGHT_SCOPE_DENIED','Existing user credentials require an admitted checkout or exact website origin grant.',403)
     if project['archived']:
         fail('PREFLIGHT_SCOPE_DENIED','Archived repositories cannot contact a publication destination.',403)
     if type(body['expected_version']) is not int or body['expected_version']!=project['version']:
@@ -195,7 +248,7 @@ def preflight(service,pid,body):
     if body['remote']=='local-gitea':
         from .local_gitea_publication import resolve,transport,verify_repository
         target=resolve(service,root,body['destination']);destination=target['destination']
-    else:destination=origin_target(git,root)
+    else:destination=admitted_origin(service,root,git)
     if body['destination']!=destination:
         fail('STALE_DESTINATION','Origin destination differs from the observed destination.',412)
     if not NETWORK_SLOTS.acquire(blocking=False):
@@ -207,6 +260,19 @@ def preflight(service,pid,body):
                 t.exact(scratch,revision,fmt)
                 rc,_=t.run(scratch,'push','--dry-run','--no-verify','--no-follow-tags','--recurse-submodules=no','--porcelain',target['url'],revision+':'+ref,target=target,allow=tuple(range(256)),timeout=60)
             if verify_repository(t,target)!=(account,repo):fail('STALE_PREFLIGHT','Gitea repository changed during preflight.',412)
+        elif not incumbent:
+            # Use the same isolated transport as publication, not local push
+            # hooks, refspecs or HTTP configuration of the website checkout.
+            from .origin_publication import resolve_origin, OriginTransport
+            from .remote_ops import translated
+            target=resolve_origin(service,root,destination)
+            with translated():
+                t=OriginTransport(root,target,service=service)
+                with t.scratch(root,service.state_root) as (scratch,fmt):
+                    t.exact(scratch,revision,fmt)
+                    rc,_=t.run(scratch,'push','--dry-run','--no-verify','--no-signed','--no-follow-tags',
+                               '--recurse-submodules=no','--porcelain',target['url'],revision+':'+ref,
+                               target=target,allow=tuple(range(256)),timeout=60)
         else:
             git.TIMEOUT=60
             rc,_=git.run(root,'push','--dry-run','--no-verify','--no-signed','--no-follow-tags',
@@ -217,8 +283,8 @@ def preflight(service,pid,body):
     # A successful observation cannot be reused as write authorization. Reject
     # a changed project, HEAD or effective destination during the observation.
     current,newroot,checkgit=context(service,pid)
-    if (newroot!=root or current['version']!=project['version'] or not trusted(service,root)
-            or service.git.state(root)!=head or (resolve(service,root,destination)!=target if body['remote']=='local-gitea' else origin_target(checkgit,root)!=destination)):
+    if (newroot!=root or current['version']!=project['version'] or current['archived'] or not origin_admitted(service,root)
+            or service.git.state(root)!=head or (resolve(service,root,destination)!=target if body['remote']=='local-gitea' else admitted_origin(service,root,checkgit)!=destination)):
         fail('STALE_PREFLIGHT','Repository or destination changed during preflight.',412)
     return {'project_id':pid,'project_version':project['version'],'remote':body['remote'],
             **({'remote_repository_id':repo['id'],'gitea_account':account,'private':repo['private']} if body['remote']=='local-gitea' else {}),

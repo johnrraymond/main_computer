@@ -318,7 +318,10 @@ class SelectedRevisions:
             payload['changeset']={'id':changeset['id'],'version':changeset['version']}
         digest = sha(canonical(payload).encode())
         with self.db(write=True) as db:
-            self.project(db,pid,expected_version)
+            root=self.project(db,pid,expected_version)
+            from .cutover import authorize_plan, installation_descendant
+            if root in self.s.production_paths and installation_descendant(self.s.main_root,root):
+                authorize_plan(self.s,root,payload)
             self.check_changeset(db,payload)
             db.execute('INSERT INTO revision_plans VALUES (?,?,?,?)',(payload['id'],pid,digest,canonical(payload)))
         return {**payload,'digest':digest}

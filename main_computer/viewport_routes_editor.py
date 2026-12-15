@@ -18,6 +18,7 @@ from main_computer.mcel_project_edit_transaction import (
 )
 from main_computer.mcel_editor_save_stall_probe import observe_save
 from main_computer.editor_repository import request_repository, resolve_repository
+from main_computer.revision_service.service import Git
 from main_computer.viewport_state import *  # noqa: F401,F403
 
 
@@ -35,7 +36,10 @@ class ViewportEditorRoutesMixin:
         try:
             body = self._read_json()
             scope = resolve_repository(self.server.config.workspace, body.get("repo"))
-            self._send_json({"ok": True, "repository": scope.public(), "workspace_scope": scope.workspace_scope})
+            # Keep editor persistence identity separate from proven Git ownership.
+            ownership = Git().discover_owner(scope.path, ceiling=self.server.config.workspace)
+            self._send_json({"ok": True, "repository": scope.public(), "workspace_scope": scope.workspace_scope,
+                             "git_owner": ownership.public()})
         except Exception as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
