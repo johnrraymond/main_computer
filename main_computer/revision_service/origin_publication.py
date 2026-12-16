@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 from main_computer.revision_remote import GitRemote, refuse
 from .publication_preflight import CheckoutGit, origin_target, trusted, effective_identity, admitted_origin
-from .service import fail
+from .service import decode, fail
 
 
 def resolve_origin(service, root, destination):
@@ -80,8 +80,14 @@ def commit_identity(service,root):
             name,email=a['name'],a['email']
         else: fail('IDENTITY_REQUIRED','Configure matching effective author and committer identities.',422)
     else:
-        identity=service.git.identity(root)['identity']
-        name,email=identity['user.name']['local'],identity['user.email']['local']
+        # Isolated commits deliberately require local identity. Do not read
+        # global identity values that this policy cannot use.
+        service.git.require(root)
+        values=[]
+        for key in ('user.name','user.email'):
+            rc, raw=service.git.run(root,'config','--local','--no-includes','--get',key,allow=(0,1))
+            values.append(decode(raw.rstrip(b'\r\n')) if not rc else None)
+        name,email=values
     if not name or not email or '@' not in email or any(c in name+email for c in '\r\n<>') or any(c.isspace() for c in email):
         fail('IDENTITY_REQUIRED','Configure a valid commit identity.',422)
     return name,email

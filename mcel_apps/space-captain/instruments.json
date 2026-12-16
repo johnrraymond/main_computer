@@ -1,0 +1,132 @@
+{
+  "schema": "mcel.semantic-instruments.v1",
+  "collection": "surface-node:space-captain.civilization-list",
+  "identity": {
+    "key": "id",
+    "label": "title",
+    "color": "color"
+  },
+  "previous": "hasPrevious",
+  "metrics": [
+    {
+      "field": "territory",
+      "label": "Territory",
+      "unit": "systems",
+      "encoding": "count",
+      "symbol": "orbit",
+      "domain": "shared",
+      "description": "Owned star systems",
+      "delta": "territoryDelta"
+    },
+    {
+      "field": "fleet",
+      "label": "Fleet strength",
+      "unit": "strength",
+      "encoding": "magnitude",
+      "symbol": "fleet",
+      "domain": "shared",
+      "description": "Aggregate native fleet strength, not individual ships",
+      "delta": "fleetDelta"
+    },
+    {
+      "field": "technology",
+      "label": "Technology",
+      "unit": "level",
+      "encoding": "level",
+      "symbol": "research",
+      "domain": "shared",
+      "description": "Native technology level; no assumed maximum",
+      "delta": "technologyDelta"
+    },
+    {
+      "field": "capacity",
+      "label": "Production capacity",
+      "unit": "capacity",
+      "encoding": "magnitude",
+      "symbol": "industry",
+      "domain": "shared",
+      "description": "Installed capacity, not actual production",
+      "delta": "capacityDelta"
+    },
+    {
+      "field": "legitimacy",
+      "label": "Legitimacy",
+      "unit": "points",
+      "encoding": "bounded",
+      "symbol": "shield",
+      "domain": 100,
+      "description": "Institutional legitimacy on the native 0\u2013100 scale",
+      "delta": "legitimacyDelta"
+    },
+    {
+      "field": "unrest",
+      "label": "Unrest",
+      "unit": "points",
+      "encoding": "bounded",
+      "symbol": "unrest",
+      "domain": 100,
+      "description": "Internal unrest on the native 0\u2013100 scale; higher is more unrest",
+      "delta": "unrestDelta"
+    },
+    {
+      "field": "energy",
+      "label": "Energy reserves",
+      "unit": "units",
+      "encoding": "magnitude",
+      "symbol": "energy",
+      "domain": "shared",
+      "description": "Stored energy, not production or endurance",
+      "delta": "energyDelta"
+    }
+  ],
+  "mapGlyphs": [
+    {
+      "field": "fleet",
+      "label": "Fleet strength",
+      "symbol": "fleet",
+      "color": "#9ed2f9"
+    },
+    {
+      "field": "population",
+      "label": "Population",
+      "symbol": "population",
+      "color": "#c9d6e4"
+    },
+    {
+      "field": "capacity",
+      "label": "Capacity",
+      "symbol": "industry",
+      "color": "#a7b8cb"
+    },
+    {
+      "field": "ore",
+      "label": "Ore",
+      "symbol": "ore",
+      "color": "#d6b191"
+    },
+    {
+      "field": "energy",
+      "label": "Energy",
+      "symbol": "energy",
+      "color": "#f4d078"
+    },
+    {
+      "field": "food",
+      "label": "Food",
+      "symbol": "food",
+      "color": "#8ed2a2"
+    },
+    {
+      "field": "parts",
+      "label": "Parts",
+      "symbol": "parts",
+      "color": "#91bce7"
+    },
+    {
+      "field": "equipment",
+      "label": "Equipment",
+      "symbol": "equipment",
+      "color": "#c6a7f0"
+    }
+  ]
+}

@@ -122,6 +122,26 @@ The Worker must be exclusively reserved for each job, removed from public availa
 
 **Evidence reconciliation:** A completed FA09 Reserve payment or resident purchase is a historical scoped financial event, like the earlier R03/R05 evidence. Retain the original report, source hash, exact receipt, ledger deltas and cleanup observations. Revalidate the full semantic receipt before admitting it to functional inventory; if its source hash differs, explicitly label it original-run-only and do not claim equivalence to current source or deployment. Never re-stamp an old report or repeat a payment merely because a broad aggregate hash changed. Current-source isolated and browser proofs still require matching fingerprints; browser evidence retains its 60-minute window. Candidate review and package certification remain separate and require actual candidate/deployment binding.
 
+**Selective proof revalidation:** `python -m tools.release_acceptance --version 0.1.0 --certify` reuses admissible evidence and invokes missing, rejected or explicitly stale proof-specific producers from the existing allowlist: native Worker/Requester, isolated requester/Pinky/ORG maintenance, public read-only chain and Hub verification, isolated quorum and network isolation, isolated accounting recovery, isolated SEH lifecycle, local secure gateway and Worker identity, isolated ORG passthrough and resident read-only preflight, and source preflight. Alternative crash proof is resolved before execution; identical commands run once per certification invocation. Source preflight must match the current source manifest. Historical receipts without current applicability metadata remain historical evidence, not candidate proof. Successful commands must still pass existing receipt validators. A producer has an outer execution limit and no automatic retry after failure or timeout. Separate Testnet readiness refresh requires `--authorize-testnet-org-signing`, authorizing only disposable Testnet MSK issuance/revocation, not payment, resident changes or other campaigns. Missing or stale proofs without a safe producer remain blockers. Use `--certify --report-only` for inspection; the default functional inventory, review-template generation and explicit approval remain non-executing. The certification report records outcomes under `proof_revalidation_execution`. This does not relax candidate binding, canonical application evidence, package validation or reviewer approval.
+
+**Application acceptance refresh:** Executing certification invokes the existing
+`main_computer.mcel_acceptance_runner --refresh --check` before application truth
+and candidate assessment. The report records `application_acceptance_refresh`.
+The existing canonical writer's path is used consistently for executing
+certification, report-only and approval, and canonical acceptance must remain
+fresh and exact-source. Independent deterministic contracts run even if hosted
+receipt prerequisites are missing; no hosted mutation or live AI is invoked.
+App-scoped evidence is not relabeled. Source drift blocks report replacement,
+and an incomplete/blocked refresh cannot be hidden by a previously passing
+report. FLOG presentation diagnostics are excluded from release certification,
+including report discovery, surface/semantic maturity predicates and approval
+identity. They remain independently executable. Functional acceptance, active
+route and requirements authority, independent portable proof, unenrolled
+application reconciliation, package and deployment qualification remain
+release obligations. See [acceptance evidence](mcel-acceptance-evidence.md).
+
+Preflight prints each source-manifest and verification stage as it begins and ends; failed source-health output includes exact paths and syntax diagnostics. The source-size threshold is advisory: oversized maintained source files are reported as warnings with their paths and byte counts, not release blockers. Existing source selection and blocking syntax checks remain enforced, including maintained source that is Git-ignored but eligible for the release manifest; installed third-party node_modules are excluded from source-health inspection. The full source manifest remains required for candidate preflight. A fresh isolated-suite receipt that proves all required tests passed but records source changes during execution is `SOURCE_INVALIDATED`, not a functional test failure; it is never admitted as current proof. Genuine test failure or an unchanged/invalid blocked receipt remains `EXECUTION_FAILED`.
+
 ### P0-12 — Organizational economy and Pinky Promise settlement
 
 **Pass conditions:** ORG marketplace earnings belong to the organization wallet; private authorized computation creates the obligation only when qualifying service successfully completes. No obligation for failed, canceled or duplicate requests or mere public earning. Verify exactly-once obligation and sweep accounting, reserve transfer and durable reconciliation, insufficient-credit behavior, and policy disable/enable behavior. The current authoritative policy must agree with the configured production assessment; do not assume a disposable fixture amount is the production price. Private prompts/results must remain private.
@@ -244,11 +264,11 @@ The latest supplied RC05A2 audit (`runtime/reports/rc05a/113a8f7d33244b2fab20d83
 | RC04 installer | Scoped receipts PASS, clean install and lifecycle observed | Substantive candidate-bound receipt validators and exact artifact binding; no routine repeat |
 | Application certification | Blocked in the existing machine gate | Repair existing requirements/acceptance integration; resolve advertised scope and canonical identities; reconcile receipts and prove genuinely missing required workflows |
 | Security and resilience | Isolated real TLS and component receipts located | Check applicability and live domain evidence; close only required missing recovery and bounded integrated workload proofs |
-| Critical-defect review | Substantive validator unimplemented in supplied source | Evidence-backed defect disposition, P1 exceptions and fail-closed decision |
+| Critical-defect review | Candidate gate and known-findings validator implemented | Complete candidate-bound operator review; unsupported P1 restrictions remain blocked |
 | Web Studio / Revision Control | Separate active replacement campaigns | Verify their final existing receipts and incumbent retirement; do not duplicate campaigns |
 | Final release | NOT YET CERTIFIED | Candidate freeze, package verification, evidence binding, decision, explicit approval, publication and post-release verification |
 
-The MCEL V1 four-app architectural qualification is a separate product target, not an additional 0.1.0 release gate. The existing release application gate remains mandatory. A canonical route is currently treated as advertised by that machine gate; do not silently exclude an active route or waive proof. Reconcile the actual advertised release inventory with the P1/P2 policy in section 4; any restriction requires explicit operator disposition and proof that P0 is unaffected. Missing evidence, malformed requirements, or a registration mismatch are not by themselves evidence of an operational defect. See the [release patch plan](release-acceptance-0.1.0-patch-plan.md) for the only active release work queue.
+The MCEL V1 four-app architectural qualification is a separate product target, not an additional 0.1.0 release gate. The existing release application gate remains mandatory. A canonical route is treated as advertised by that machine gate; do not silently exclude an active route or waive proof. For 0.1.0 the operator explicitly grants AI Control, Astrometric, Conductor, WebGL, Browser, Desktop and Game Editor a non-MCEL enrollment dispensation while their migration is pending. These remain canonical advertised surfaces, not retired applications or certified MCEL applications. Only missing MCEL truth/requirements/acceptance enrollment is deferred; existing blocking truth findings, global registry integrity, source and route authority, security, installation, functional release obligations and critical-defect review remain mandatory. The dispensation ceases when source evidence shows semantic routing, required MCEL conformance or acceptance enrollment; semantic rollback does not restore it. No other application or release version inherits this policy. Space Captain remains a separate unresolved disposition, not included in this exemption. Reconcile the actual advertised release inventory with the P1/P2 policy in section 4; any restriction requires explicit operator disposition and proof that P0 is unaffected. Missing evidence, malformed requirements, or a registration mismatch are not by themselves evidence of an operational defect. See the [release patch plan](release-acceptance-0.1.0-patch-plan.md) for the only active release work queue.
 
 ## 7. Release evidence, packaging and final approval
 
@@ -287,3 +307,58 @@ This document is based on the November 23 repository snapshot `main_computer_tes
 
 
 **Revision 6 (November 25):** Based on `main_computer_test-20261125-153007.zip`, subsequent targeted patches and operator-posted acceptance results. See E-001C/E-002C, E-001D and E-004A. Earlier blocked public preflight observations are historical, not current blockers. No new live tests were executed while recording this revision.
+
+
+### F3E1 — Installation source evidence versus executable certification
+
+`python -m tools.install_recovery_smoke --release-fixtures` runs the existing
+recovery (including all migration cases) and installed-readiness/NSIS integration
+suites on Windows against disposable fixtures. It does not install or replace a
+live slot. The producer records before/after bounded harness source digests,
+exact selectors, Windows platform, and the hash of its JUnit XML in
+`runtime/reports/install-release-fixtures/<run>/report.json`. No old unbound
+report is upgraded to a source-bound result. A failed latest run, incomplete or
+skipped suite, changed source or modified XML cannot certify the fixture scope.
+
+`--certify` discovers/reuses this evidence when current, or runs the same
+producer once for both package criteria when missing or stale; report-only and
+approval remain non-executing. This is a prerequisite, not sufficient evidence
+for either package criterion. The exact candidate artifact is currently a source
+ZIP; it does not bind a Setup.exe. Clean install and native upgrade/rollback
+remain blocked pending exact executable/installed lifecycle validation, even
+when all fixtures pass. The critical-defect-review gate requires a separate candidate-bound review.
+
+
+### F3F1 — Proof-specific installation fixture scope
+
+The disposable installation fixture producer records a versioned per-file
+manifest of its source inputs and binds both execution endpoints to that
+manifest's digest. It includes the selected tests, test support, all production
+runtime, installer and bootstrap inputs, shared configuration and unclassified
+sources in the existing bounded harness inventory. Nonselected top-level test
+modules and the explicitly named certification-only readers and release review
+records are excluded. A direct new import from a selected test into an excluded
+module blocks the snapshot pending scope review. This is an audited fixture
+scope, not a generic dependency resolver or an installed executable witness.
+Relevant additions, removals, or edits invalidate the fixture result; the
+revalidation plan reports the exact affected paths. The original JUnit and
+coverage requirements remain unchanged. Legacy reports containing only the
+full-harness digest remain historical when that digest differs; no scoped
+manifest can be retroactively inferred from the digest.
+
+The existing FA12 comparison also recognizes modifications to the application
+acceptance runner and truth-audit readers as certification-only changes for the
+isolated financial/native guard proofs. It does not excuse additions/deletions,
+changes to shared application authority, or changes to any other unclassified
+path. Canonical application evidence, source preflight, the full certification
+stability guard, deployment identities, exact candidate artifacts and final
+approval retain their original requirements. No financial operation is replayed
+or approved by a scoped equivalence decision.
+
+### F3F3 — Critical-defect review
+
+The existing `--certify --report-only --write-review-template` command includes the current critical-review context and a NOT_RUN review entry. It performs no tests or financial operations. `report.json` includes `critical_review_context`: the exact non-critical gate-result digest (including admitted evidence and reviewed decisions), existing central/package requirements findings and their individual hashes, and the three P1 areas from §4 with their required gate IDs. No new defect database is maintained.
+
+Complete this review only after the other mandatory criteria pass on the exact candidate. Use the template's `critical_context_sha256`, actual admitted evidence references and existing reviewer metadata. All open registry findings require an explicit `finding_dispositions` entry with the supplied finding hash, owner, reason, `resolved` or `noncritical` disposition, relevant passed gate IDs (including application authority), and confirmation that P0 is unaffected. Verified/deprecated findings remain visible; unresolved registry critical findings block regardless of review assertions. An open finding's reviewed disposition does not rewrite the source registry. Record other known findings in `additional_findings` (mapping of stable finding IDs to severity, problem, disposition, owner, reason, relevant passed gate IDs and `p0_unaffected`); use an empty object only after checking there are none. `unresolved_critical_defects` must explicitly be empty for PASS.
+
+Each `p1_reviews` area requires `status: verified`, owner, reason covering the actual advertised workflows, the specified gate IDs and `p0_unaffected: true`. The operator must inspect the referenced evidence and any additional required scoped evidence; gate PASS alone does not establish every advertised operation. The current release policy authorizes MCEL enrollment dispensations, not arbitrary feature restrictions. Nonempty `p1_exceptions` remain blocked until an actual restriction and P0 noninterference are established through a substantive verifier. The validator requires current, exact gate results and at least one linked admitted evidence reference; changing the candidate, relevant decisions or finding inventory invalidates the review. Existing final explicit approval remains separate. This is a structured review of known defects, not an independent test oracle or proof that unknown defects do not exist.

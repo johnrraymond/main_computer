@@ -27,7 +27,8 @@ class Remote:
         self.refs.append({'ref':'refs/tags/'+tag,'object':{'type':'commit','sha':commit}});self.effects.append(('claim',tag))
         self.interrupt('claim')
     def create(self,tag,commit,body):
-        self.rows.append({'id':len(self.rows)+1,'tag_name':tag,'draft':True,'prerelease':False,'body':body,'target_commitish':commit});self.effects.append(('create',tag));self.interrupt('create')
+        self.rows.append({'id':len(self.rows)+1,'tag_name':tag,'draft':True,'prerelease':False,'body':body,'target_commitish':commit});self.effects.append(('create',tag));self.interrupt('create');return dict(self.rows[-1])
+    def release(self,id):return dict(next(r for r in self.rows if r['id']==id))
     def assets(self,id):
         return [{'name':name,'size':len(blob),'digest':'sha256:'+sha(blob),'state':'uploaded'} for (rid,name),blob in self.objects.items() if rid==id]
     def upload(self,release_id,path):
@@ -55,7 +56,7 @@ class Remote:
 def publisher(env,tmp_path,monkeypatch):
     root,prep,calls=env;manual(prep);keyfile=None
     git(root,'remote','add','origin',o.SOURCE_REMOTE+'.git')
-    first=prep.prepare();assert calls==['seh','slh'];calls.clear()
+    first=prep.prepare();assert calls==['seh','stable-hub'];calls.clear()
     git(prep.repo,'config','user.name','Fixture');git(prep.repo,'config','user.email','fixture@example.invalid')
     remote=Remote();pub=b.Publication(root,policy=prep.policy,remote=remote)
     return pub,remote,keyfile,calls,first
@@ -82,7 +83,7 @@ def test_verified_pair_publish_and_real_receiver(publisher,tmp_path):
     repeat=pub.prep.prepare(no_build=True);assert repeat['digest']==first['digest'] and repeat['work']['binaries_copied']==0 and not calls
 
 
-@pytest.mark.parametrize('step',['claim','create','upload:manifest.json','upload:slh-linux-x86_64','finish'])
+@pytest.mark.parametrize('step',['claim','create','upload:manifest.json','upload:stable-hub-linux-x86_64','finish'])
 def test_interruption_reconciles_without_overwrite(publisher,step):
     pub,remote,key,calls,_=publisher;review=stage_commit(pub,key);remote.fail_after=step
     with pytest.raises(RevisionError,match='uncertain remote outcome'):pub.publish(review['approval'])
@@ -133,7 +134,7 @@ def test_conflicting_remote_asset_never_clobbered(publisher):
 
 def test_auto_update_switch_during_upload_prevents_finalization(publisher):
     pub,remote,key,calls,_=publisher;review=stage_commit(pub,key)
-    remote.on_upload=lambda n:pub.policy.set_auto(True) if n=='slh-linux-x86_64' else None
+    remote.on_upload=lambda n:pub.policy.set_auto(True) if n=='stable-hub-linux-x86_64' else None
     with pytest.raises(RevisionError,match='Disable Auto Update'):pub.publish(review['approval'])
     assert remote.rows[0]['draft'] and not any(x[0]=='finish' for x in remote.effects) and not calls
 
@@ -183,7 +184,7 @@ def test_incumbent_source_remote_provenance(publisher,monkeypatch):
         def run(self,repo,*args,**kw):
             if args[0]=='ls-remote':
                 assert args[-1]=='HEAD' and kw['target']['url']==o.SOURCE_REMOTE+'.git'
-                return 0,(observed[0]+'\tHEAD\n').encode()
+                return 0,('ref: refs/heads/main\tHEAD\n'+observed[0]+'\tHEAD\n').encode()
             return super().run(repo,*args,**kw)
     monkeypatch.setattr(origin,'OriginTransport',FixtureTransport)
     b.verify_source_origin(pub.root,plan)
@@ -287,11 +288,11 @@ def test_incumbent_credential_and_direct_https(publisher,monkeypatch):
     plan,paths,_=pub.local()
     with client.session():
         client.claim('safe-1',plan['metadata_commit'])
-        client.upload(17,paths['slh-linux-x86_64'])
+        client.upload(17,paths['stable-hub-linux-x86_64'])
         with pytest.raises(RevisionError,match='Unadmitted'):client.request('evil.invalid','/'+client.base)
     assert observed==[(pub.repo,{'alias':'origin','kind':'github-origin','url':o.REMOTE+'.git','destination':'github.com/'+o.REPOSITORY})]
     assert http[0][:3]==('api.github.com','POST','/repos/'+o.REPOSITORY+'/git/refs')
-    assert http[1]==('uploads.github.com','POST','/repos/'+o.REPOSITORY+'/releases/17/assets?name=slh-linux-x86_64',paths['slh-linux-x86_64'].read_bytes(),str(paths['slh-linux-x86_64'].stat().st_size))
+    assert http[1]==('uploads.github.com','POST','/repos/'+o.REPOSITORY+'/releases/17/assets?name=stable-hub-linux-x86_64',paths['stable-hub-linux-x86_64'].read_bytes(),str(paths['stable-hub-linux-x86_64'].stat().st_size))
     assert client._token is None and not calls
 
 

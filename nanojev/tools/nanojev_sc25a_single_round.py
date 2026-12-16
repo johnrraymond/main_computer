@@ -107,7 +107,7 @@ def extended_context(c,view,obs,paths):
         if kind=='offer':
             fixed['diplomacy']={k:obs.get(k) for k in ('pacts','offers')};fixed['legitimacy']=polity.get('legitimacy')
         if kind=='grant':
-            recipient=next(a for a in obs['actors'] if a['id']==o['j']);key=str(recipient['id']);fixed['recipients'][key]=D.pick(recipient,('role','objective'))
+            recipient=C.observed_actor(obs,o['j']);key=str(recipient['id']);fixed['recipients'][key]=D.pick(recipient,('role','objective'))
             loyalty=recipient.get('loyalty');add(f'recipient.{key}.loyaltyDeficit',None if loyalty is None else 100-loyalty,100)
         if kind in ('wait','offer','grant','research','reform'):continue
         if kind=='cancel-route':

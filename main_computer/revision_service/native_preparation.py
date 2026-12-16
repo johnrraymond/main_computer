@@ -1,6 +1,6 @@
 """BIN03A: host-side compile-to-copy authority; never commit, push, sign or publish.
 
-The native scope follows the incumbent SEH/SLH deployment discovery and
+The native scope follows the incumbent SEH/Stable Hub deployment discovery and
 explicit compiler/proof inputs. The law/ELF pipelines remain the proof authority.
 """
 from __future__ import annotations
@@ -17,11 +17,11 @@ import uuid
 from dataclasses import dataclass
 
 from .binaries import atomic_write, fingerprint, raw_manifest, sha, verify_blob
-from .official_binaries import OfficialBinaries, REPOSITORY, REMOTE, PLATFORM, MAX_ASSET, MAX_EVIDENCE
+from .official_binaries import OfficialBinaries, REPOSITORY, REMOTE, PLATFORM, MAX_ASSET, MAX_EVIDENCE, SERVICE_ENTRIES, SERVICE_DEPLOYMENTS, NAMES, UNIMPLEMENTED, verify_evidence_identity
 from .service import RevisionError, fail
 
 # These exact files are explanatory records, not inputs to the enrolled
-# LAW-SEH/LAW-SLH campaigns. Do NOT exclude proof examples, JSON baselines,
+# LAW-SEH/Stable Hub campaigns. Do NOT exclude proof examples, JSON baselines,
 # or arbitrary future Markdown files by extension.
 INERT_DOCUMENTS = frozenset('tools/python3_to_bend2/'+p for p in (
     'ADVERSARIAL_LAWS.md','B03H-closure-audit.txt','EFFECT_LAWS.md','EXPORT.md',
@@ -29,8 +29,8 @@ INERT_DOCUMENTS = frozenset('tools/python3_to_bend2/'+p for p in (
     'proof_examples/README.md','proof_examples/foundations/README.md',
     'proof_examples/operational_semantics.md'))
 
-SCHEMA = 'mc.revision.binary-preparation.v1'
-RECEIPT = 'mc.native-distribution.build.v1'
+SCHEMA = 'mc.revision.binary-preparation.v2'
+RECEIPT = 'mc.native-distribution.build.v2'
 RUN_ID = re.compile(r'[0-9a-f]{32}\Z')
 DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 OID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
@@ -149,9 +149,19 @@ class Native:
     entry: str
 
 REGISTRY = (
-    Native('seh','law_seh','LAW_SEH_SCOPED_PASS_SUFFICIENCY_OPEN','8g','4','main_computer/seh/relay.py'),
-    Native('slh','law_slh','LAW_SLH_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN','20g','2','main_computer/stable_hub.py'),
+    Native('seh','law_seh','LAW_SEH_SCOPED_PASS_SUFFICIENCY_OPEN','8g','4',SERVICE_ENTRIES['seh']),
+    Native('stable-hub','law_stable_hub','LAW_STABLE_HUB_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN','20g','2',SERVICE_ENTRIES['stable-hub']),
 )
+
+
+def require_native_target(native):
+    # An unknown or unsupported service may not fall through to the Hub path.
+    if native not in REGISTRY or native.entry != SERVICE_ENTRIES.get(native.name):
+        refuse('NATIVE_SERVICE_TARGET_UNIMPLEMENTED','No verified native build authority for the requested service entry.')
+
+
+if tuple(n.name for n in REGISTRY) != NAMES:
+    raise RuntimeError('Compiler and distribution service authorities differ.')
 
 
 def refuse(code, detail):
@@ -308,8 +318,9 @@ def target_snapshot(snapshot,inputs):
     return {**snapshot,'input_sha256':sha(raw_manifest(inputs)), 'input_count':len(inputs)}
 
 def build_key(native,snapshot,toolchain):
+    require_native_target(native)
     return sha(raw_manifest({'schema':RECEIPT,'name':native.name,'law':native.law,
-          'platform':PLATFORM,'profile':'without-temporal' if native.name=='slh' else 'isolated-seh',
+          'platform':PLATFORM,'profile':'without-temporal' if native.name=='stable-hub' else 'isolated-seh',
           'memory':native.memory,'cpus':native.cpus,'input_sha256':snapshot['input_sha256'],**toolchain}))
 
 
@@ -325,6 +336,7 @@ def check_pins(root,pins,tracked):
 
 
 def campaign_artifact(root,native,run_id,expected_image):
+    require_native_target(native)
     if not RUN_ID.fullmatch(run_id):refuse('PREPARATION_EVIDENCE_REFUSED','Invalid run identity.')
     work=Path(root)/'runtime/reports/native-distribution/campaigns'/run_id
     campaign=json_read(report_path(root,work/'campaign.json'))
@@ -339,6 +351,7 @@ def campaign_artifact(root,native,run_id,expected_image):
 
 
 def law_artifact(root,native,lawpath,expected_image,*,coverage=None):
+    require_native_target(native)
     lawpath=report_path(root,lawpath);law=json_read(lawpath);work=lawpath.parent
     if (law.get('status')!=native.good or law.get('source_integrity')!='PASS'
             or law.get('production_promotion') is not False or law.get('blockers')!=[]):
@@ -374,22 +387,24 @@ def law_artifact(root,native,lawpath,expected_image,*,coverage=None):
             refuse('PREPARATION_EVIDENCE_REFUSED','SEH embedded native receipt differs.')
         entry=row['stages']['actual_seh_service_entry']
         if entry.get('status')!='SERVICE_ENTRY_NATIVE_BUILT_NOT_CERTIFIED' or entry.get('binary_file')!='program.bin':refuse('PREPARATION_EVIDENCE_REFUSED','SEH service ELF absent.')
+        if native.entry not in row['deployment_namespace']['original_sha256']:refuse('PREPARATION_SERVICE_IDENTITY_MISMATCH','SEH entry absent from deployment evidence.')
         pins(row['deployment_namespace']['original_sha256'])
         binary=report_path(root,work/'native/actual_seh/program.bin');expected=entry['binary_sha256']
         public_stages={'actual_seh_service_entry':{'status':entry['status'],'binary_sha256':expected}}
     else:
         n=law['stages']['native'];detail=n['details'];good='FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED'
         if n.get('status')!=good or n.get('exit')!=0 or detail.get('status')!=good or detail.get('blockers')!=[]:
-            refuse('PREPARATION_EVIDENCE_REFUSED','SLH full current-source ELF acceptance did not pass.')
+            refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub full current-source ELF acceptance did not pass.')
         v9path=report_path(root,n['report_path']);v9=json_read(v9path)
-        if v9!=detail:refuse('PREPARATION_EVIDENCE_REFUSED','SLH compiler receipt drift.')
+        if v9!=detail:refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub compiler receipt drift.')
         nativepath=report_path(root,v9['full_build_report']);row=json_read(nativepath)
         if row.get('status')!=good or row.get('source_integrity')!='PASS' or row.get('production_promotion') is not False or row.get('blockers')!=[]:
-            refuse('PREPARATION_EVIDENCE_REFUSED','SLH full build receipt is not admitted.')
+            refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub full build receipt is not admitted.')
         target=report_path(root,v9['target_run']);emitted=json_read(target/'report.json');entry=emitted['actual_entry']
-        if law['stages'].get('current_source')!=emitted:refuse('PREPARATION_EVIDENCE_REFUSED','SLH law report and current-source emission receipt differ.')
+        if law['stages'].get('current_source')!=emitted:refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub law report and current-source emission receipt differ.')
         if emitted.get('status')!='SERVICE_ENTRY_EMITTED_NOT_CERTIFIED' or emitted.get('source_integrity')!='PASS' or entry.get('profile')!='STABLE_HUB_WITHOUT_TEMPORAL' or entry.get('entry_abi')!='service-none-return-v1':
-            refuse('PREPARATION_EVIDENCE_REFUSED','SLH current-source emission profile invalid.')
+            refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub current-source emission profile invalid.')
+        if native.entry not in entry.get('source_sha256',{}):refuse('PREPARATION_SERVICE_IDENTITY_MISMATCH','Stable Hub entry absent from emitted-source evidence.')
         pins(entry.get('source_sha256'))
         if coverage is not None:
             # B03V6 re-runs the source-law and adversarial gates. The former
@@ -413,18 +428,18 @@ def law_artifact(root,native,lawpath,expected_image,*,coverage=None):
                 from tools.python3_to_bend2.b03_native_bindings import SDK_FIXTURE
                 pins({SDK_FIXTURE:fdb['fixture_sha256']})
         if (entry.get('bend_sha256')!=v9.get('target_source_sha256') or row.get('input_sha256')!=entry['bend_sha256'] or row.get('source_sha256')!=entry['source_sha256'] or fingerprint(target/'actual_hub/program.bend')[1]!=entry['bend_sha256']):
-            refuse('PREPARATION_EVIDENCE_REFUSED','SLH target source and full build differ.')
+            refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub target source and full build differ.')
         full=row['stages']['FULL_BINARY'];linked=full['linked'];guard=row['stages']['ACTUAL_BINARY_ENTRY_GUARD']
         if full.get('status')!='COMPLETE_ELF_BUILT_NOT_CERTIFIED' or guard.get('status')!='PASS' or guard.get('binary_sha256')!=linked['sha256']:
-            refuse('PREPARATION_EVIDENCE_REFUSED','SLH executable entry guard failed.')
+            refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub executable entry guard failed.')
         binary=report_path(root,nativepath.parent/'full/linked.bin');expected=linked['sha256']
-        if report_path(root,linked['file'])!=binary:refuse('PREPARATION_EVIDENCE_REFUSED','SLH linked ELF path mismatch.')
+        if report_path(root,linked['file'])!=binary:refuse('PREPARATION_EVIDENCE_REFUSED','Stable Hub linked ELF path mismatch.')
         public_stages={'FULL_BINARY':{'status':full['status'],'linked':{'sha256':expected}},'ACTUAL_BINARY_ENTRY_GUARD':{'status':'PASS','scope':guard.get('scope')}}
     size,digest=fingerprint(binary)
     if not 0<size<=MAX_ASSET or digest!=expected:refuse('PREPARATION_EVIDENCE_MISMATCH','Native ELF differs from receipt or exceeds release size limit.')
     verify_blob(binary,{'size':size,'blob_sha256':digest,'platform':PLATFORM})
     # Share only whitelisted receipt fields; raw reports may contain paths/logs.
-    public={'schema':'mc.native-distribution.evidence.v1','name':native.name,'status':row['status'],
+    public={'schema':'mc.native-distribution.evidence.v1','name':native.name,'entry':native.entry,'status':row['status'],
         'production_promotion':False,'admission':'scoped-native-testing-only','law_status':law['status'],
         'law_report_sha256':fingerprint(lawpath)[1],'native_report_sha256':fingerprint(nativepath)[1],
         'image_id':expected_image,'stages':public_stages,'blob_sha256':digest,'size':size}
@@ -432,9 +447,16 @@ def law_artifact(root,native,lawpath,expected_image,*,coverage=None):
 
 
 def asset_record(row,evidence):
-    raw=raw_manifest({**evidence,'source_revision':row['source_revision'],'input_sha256':row['input_sha256'],
+    if row.get('origin')=='published':
+        return {**row['published_record'],'build_key':row['build_key']},evidence
+    if row.get('origin')=='retained':
+        raw=raw_manifest({**evidence,'source_revision':row['source_revision'],
+            'input_sha256':row['input_sha256'],'build_key':row['build_key']})
+    else:raw=raw_manifest({**evidence,'source_revision':row['source_revision'],'input_sha256':row['input_sha256'],
         'build_key':row['build_key'],'docker_report_sha256':row['docker_report_sha256']})
-    record={'source_revision':row['source_revision'],'build_key':row['build_key'],'blob_sha256':evidence['blob_sha256'],
+    if row['name'] not in NAMES or evidence.get('name')!=row['name'] or evidence.get('entry')!=SERVICE_ENTRIES[row['name']]:
+        refuse('PREPARATION_SERVICE_IDENTITY_MISMATCH','Artifact evidence names a different service entry.')
+    record={'entry':evidence['entry'],'source_revision':row['source_revision'],'build_key':row['build_key'],'blob_sha256':evidence['blob_sha256'],
         'size':evidence['size'],'platform':PLATFORM,'evidence_sha256':sha(raw),'evidence_size':len(raw),
         'admission':'scoped-native-testing-only'}
     return record,raw
@@ -473,7 +495,7 @@ def legacy_docker_receipt(root,native,lawpath,image):
             if (g.get('module')!=native.law or g.get('args')!=[] or g.get('image_id')!=image or g.get('status')!='COMMAND_EXITED'
                     or g.get('exit_code')!=0 or state.get('ExitCode')!=0 or state.get('OOMKilled') is not False):continue
             # Stream console, no loading multi-GB compiler logs into memory.
-            prefix='LAW_'+native.name.upper()+' SUMMARY '
+            prefix='LAW_'+native.name.upper().replace('-','_')+' SUMMARY '
             with (p.parent/'console.log').open(encoding='utf-8',errors='replace') as f:
                 found=False
                 for line in f:
@@ -510,9 +532,10 @@ def legacy_artifact(root,native,lawpath,inputs,toolchain):
     return binary,{**evidence,'provenance':'retained-law-and-docker-source-equivalence'},docker_hash
 
 
-def launch(root,native,run_id,*,allow_slh_rebuild=False):
+def launch(root,native,run_id,*,allow_stable_hub_rebuild=False):
+    require_native_target(native)
     from .native_incremental import complete
-    return complete(root,native,run_id,allow_slh_rebuild=allow_slh_rebuild)
+    return complete(root,native,run_id,allow_stable_hub_rebuild=allow_stable_hub_rebuild)
 
 
 @contextlib.contextmanager
@@ -571,6 +594,119 @@ class Preparation:
             return row,binary,evidence
         except (OSError,ValueError,KeyError,TypeError,RevisionError):return None
 
+    def selected_artifact(self,native,snapshot,inputs,toolchain,selection,*,global_snapshot):
+        """Resolve explicitly selected inputs. Never fall back to a build.
+
+        The resolver is shared by inventory, preparation and publication verify.
+        Only enrolled validators can turn a local receipt into artifact evidence.
+        """
+        require_native_target(native)
+        origin=selection.get('origin')
+        if origin=='published':
+            if set(selection)-{'origin','tag','manifest_sha256'}:refuse('PREPARATION_SELECTION_REFUSED','Invalid published selection.')
+            digest,record,binary,evidence=self.policy.verified_artifact(selection['tag'],native.name,expected_digest=selection.get('manifest_sha256'))
+            selection={'origin':origin,'tag':selection['tag'],'manifest_sha256':digest}
+            self.published_source(native,record['source_revision'])
+            revision=record['source_revision'];extra={'published_record':record}
+        elif origin=='retained':
+            if set(selection)-{'origin','receipt','receipt_sha256'}:refuse('PREPARATION_SELECTION_REFUSED','Invalid retained selection.')
+            path=report_path(self.root,selection['receipt']);before=fingerprint(path)[1]
+            if selection.get('receipt_sha256',before)!=before:refuse('PREPARATION_SELECTION_REFUSED','Selected admission receipt changed.')
+            saved=json_read(path)
+            if saved.get('schema')==RECEIPT:
+                # Ordinary admitted cache receipts can also be explicitly selected.
+                key=build_key(native,snapshot,toolchain)
+                hit=self.cached(native,snapshot,toolchain,inputs)
+                if path!=self.cache(native,key) or not hit or hit[0]!=saved or fingerprint(path)[1]!=before:
+                    refuse('PREPARATION_SELECTION_REFUSED','Selected build receipt is not the verified current cache entry.')
+                return hit
+            validators=self.retained_validators()
+            validator=validators.get(saved.get('schema'))
+            if validator is None:refuse('PREPARATION_SELECTION_REFUSED','No enrolled validator for retained receipt schema.')
+            revision,binary,evidence=validator(self.root,native,global_snapshot,inputs,toolchain,path)
+            if fingerprint(path)[1]!=before:refuse('PREPARATION_SELECTION_REFUSED','Admission changed during verification.')
+            if evidence.get('name')!=native.name or evidence.get('entry')!=native.entry or evidence.get('admission')!='scoped-native-testing-only' or evidence.get('production_promotion') is not False or evidence.get('admission_receipt_sha256')!=before:
+                refuse('PREPARATION_SELECTION_REFUSED','Admission validator returned invalid artifact identity.')
+            selection={'origin':origin,'receipt':path.relative_to(self.root).as_posix(),'receipt_sha256':before}
+            record={'size':evidence['size'],'blob_sha256':evidence['blob_sha256'],'platform':PLATFORM};extra={'evidence':evidence}
+        else:refuse('PREPARATION_SELECTION_REFUSED','Unknown artifact origin.')
+        if not OID.fullmatch(revision) or git(self.root,'--no-replace-objects','cat-file','-t',revision,check=False).stdout.strip()!=b'commit':
+            refuse('PREPARATION_SELECTION_REFUSED','Selected artifact source revision missing.')
+        verify_blob(binary,record)
+        key=sha(raw_manifest({'schema':RECEIPT,'name':native.name,'selection':selection,'input_sha256':snapshot['input_sha256'],'toolchain':toolchain,'source_revision':revision,'blob_sha256':record['blob_sha256']}))
+        row={'schema':RECEIPT,'name':native.name,'origin':origin,'selection':selection,'build_key':key,'input_sha256':snapshot['input_sha256'],'source_revision':revision,'toolchain':toolchain,**extra}
+        return row,binary,evidence
+
+    @staticmethod
+    def retained_validators():
+        from .native_stable_hub_admission import artifact
+        return {'mc.native-distribution.retained-stable-hub-admission.v1':artifact}
+
+    def published_source(self,native,revision):
+        """Check committed service/deployment inputs, not historical compiler equivalence.
+
+        Historical release evidence stays unchanged. Compiler/proof additions
+        are not a reason to relabel its original executable as a fresh build.
+        """
+        from tools.python3_to_bend2 import coolify
+        import ast
+        require_native_target(native)
+        name={'stable-hub':'stable_hub','seh':'seh'}[native.name]
+        service=next(s for s in coolify.discover(self.root) if s.name==name)
+        contract,settings=(coolify.HUB_CONTRACT,('HUB_GIT_ENTRY_MODULES','HUB_GIT_STATIC_PATHS')) if name=='stable_hub' else (coolify.SEH_CONTRACT,('SEH_ENTRY_MODULES','SOURCES'))
+        old=git(self.root,'--no-replace-objects','show',revision+':'+contract,check=False)
+        if old.returncode:refuse('PREPARATION_PUBLISHED_SOURCE_CHANGED','Original deployment contract unavailable: '+contract)
+        tree=ast.parse(old.stdout,filename=contract)
+        values={t.id:ast.literal_eval(stmt.value) for stmt in tree.body if isinstance(stmt,ast.Assign) for t in stmt.targets if isinstance(t,ast.Name) and t.id in settings}
+        if any(values.get(k)!=coolify.literal_setting(self.root,contract,k) for k in settings):
+            refuse('PREPARATION_PUBLISHED_SOURCE_CHANGED','Historical deployment input declarations differ: '+native.name)
+        paths=set(service.modules)|set(service.required)|set(service.missing)
+        if native.name=='stable-hub':paths.update(x for x in SCOPE if x.startswith('main_computer/config/') or x=='pyproject.toml')
+        # Scope is the existing discovered deployment closure. A Git tree
+        # comparison is not a claim about historical checkout line endings.
+        changed=git(self.root,'--no-replace-objects','diff','--no-ext-diff','--no-renames','--name-only','-z',revision,'HEAD','--',*(':(literal)'+x for x in sorted(paths))).split(b'\0')
+        if any(changed):refuse('PREPARATION_PUBLISHED_SOURCE_CHANGED','Published '+native.name+' service/deployment inputs differ: '+', '.join(os.fsdecode(x) for x in changed if x))
+
+    def exact_cached(self,native,snapshot,inputs,toolchain,key,*,global_snapshot):
+        if not isinstance(key,str) or not DIGEST.fullmatch(key):refuse('PREPARATION_STALE','Invalid prepared cache identity.')
+        if key==build_key(native,snapshot,toolchain):return self.cached(native,snapshot,toolchain,inputs)
+        try:row=json_read(self.cache(native,key))
+        except FileNotFoundError:refuse('PREPARATION_STALE','Selected artifact cache entry missing.')
+        if row.get('origin') not in ('retained','published'):refuse('PREPARATION_STALE','Unknown prepared cache origin.')
+        hit=self.selected_artifact(native,snapshot,inputs,toolchain,row['selection'],global_snapshot=global_snapshot)
+        if row!=hit[0] or row['build_key']!=key:refuse('PREPARATION_STALE','Selected artifact cache evidence differs.')
+        return hit
+
+    @staticmethod
+    def check_pair(hits):
+        # A qualification receipt may constrain its tested counterpart. Do not
+        # silently substitute a different peer and claim the same pair proof.
+        for name,(row,_,evidence) in hits.items():
+            if row.get('origin')=='published':
+                # Our retained evidence format may carry a paired constraint
+                # forward through publication. Older evidence stays opaque.
+                try:public=json.loads(evidence)
+                except (ValueError,UnicodeError):public=None
+                if isinstance(public,dict) and public.get('schema')=='mc.native-distribution.retained-evidence.v1':
+                    record=row['published_record']
+                    if public.get('name')!=name or any(public.get(k)!=record[k] for k in ('size','blob_sha256','source_revision','admission')) or public.get('production_promotion') is not False:
+                        refuse('PREPARATION_PAIR_REFUSED','Published retained evidence identity differs.')
+                    evidence=public
+            peer=evidence.get('qualified_peer') if isinstance(evidence,dict) else None
+            if peer:
+                other=hits.get(peer['name'])
+                if peer['name']==name or not other:refuse('PREPARATION_PAIR_REFUSED','Qualified peer unavailable.')
+                record=asset_record(other[0],other[2])[0]
+                if (record['size'],record['blob_sha256'])!=(peer['size'],peer['blob_sha256']):
+                    refuse('PREPARATION_PAIR_REFUSED','Selected peer differs from the paired qualification receipt.')
+
+    @staticmethod
+    def check_selections(selections):
+        if isinstance(selections,dict) and set(selections)&set(UNIMPLEMENTED):
+            refuse('NATIVE_SERVICE_TARGET_UNIMPLEMENTED','Local organization SLH has no qualified native build pipeline.')
+        if not isinstance(selections,dict) or set(selections)-{n.name for n in REGISTRY} or any(not isinstance(v,dict) for v in selections.values()):
+            refuse('PREPARATION_SELECTION_REFUSED','Invalid executable selections.')
+
     def candidates(self,native,snapshot,inputs,toolchain):
         diagnostics=[];adoptable=None
         legacy=sorted((self.root/'runtime/reports'/('law-'+native.name)).glob('run-*/report.json'),key=lambda p:p.stat().st_mtime,reverse=True)
@@ -589,23 +725,152 @@ class Preparation:
                 diagnostics.append({'report':rel,'status':'NOT_ADOPTABLE','code':getattr(exc,'code',type(exc).__name__),'reason':str(exc),**({'missing_fingerprints':exc.missing,'executable_equivalence':'NOT_YET_ASSESSED'} if isinstance(exc,LegacyCoverageIncomplete) else {})})
         return adoptable,diagnostics
 
-    def inventory(self):
+    def admission_paths(self,native):
+        # Qualification adapters own these admission receipts. Research reports
+        # are never discovery inputs. Additional adapters can expose receipts
+        # here without changing the preparation/publication pipeline.
+        return [self.reports/('retained-'+native.name)/'admission.json']
+
+    def cached_origins(self,native,target,toolchain):
+        """Discover previously selected origins for this exact input snapshot."""
+        ordinary=build_key(native,target,toolchain)
+        for path in sorted(self.cache(native,ordinary).parent.glob('*.json')):
+            if path.stem==ordinary or not DIGEST.fullmatch(path.stem):continue
+            if path.is_symlink():refuse('PREPARATION_SELECTION_REFUSED','Redirected artifact cache receipt.')
+            row=json_read(path)
+            if row.get('origin') not in ('retained','published'):continue
+            if row.get('input_sha256')!=target['input_sha256'] or row.get('toolchain')!=toolchain:continue
+            if row.get('schema')!=RECEIPT or row.get('name')!=native.name or row.get('build_key')!=path.stem:
+                refuse('PREPARATION_SELECTION_REFUSED','Invalid current artifact cache receipt: '+native.name)
+            yield row
+
+    @staticmethod
+    def unique_choice(native,hits):
+        # Identical origin keys (e.g. discovered admission plus its cached
+        # selection) are one candidate. Do not use mtime or hash sort as policy.
+        choices={hit[0]['build_key']:hit for hit in hits}
+        if len(choices)>1:
+            refuse('PREPARATION_SELECTION_AMBIGUOUS','Multiple qualified '+native.name+' artifacts; select one explicitly using the existing admission or release options.')
+        return next(iter(choices.values()),None)
+
+    def plan_artifacts(self,snapshot,targets,toolchain,selections):
+        """Shared discovery for inventory and preparation; never builds.
+
+        Explicit selection wins. Otherwise prefer verified current local
+        artifacts, then a previously verified published selection for the same
+        inputs, then the latest official release. Only absence or a demonstrated
+        source mismatch allows the ordinary build path; verification errors do not.
+        """
+        plans={};actions={};details={};published={}
+        for native in REGISTRY:
+            name=native.name;inputs=targets[name];target=target_snapshot(snapshot,inputs)
+            def selected(selection):
+                return self.selected_artifact(native,target,inputs,toolchain,selection,global_snapshot=snapshot)
+            details[name]={'legacy_candidates':[],'discovery_notes':[]}
+            if selections.get(name,{}).get('origin')=='build':
+                if selections[name]!={'origin':'build'}:refuse('PREPARATION_SELECTION_REFUSED','Invalid ordinary build selection.')
+                hit=self.cached(native,target,toolchain,inputs)
+                if hit:actions[name]='REUSED_CURRENT'
+                else:
+                    hit,details[name]['legacy_candidates']=self.candidates(native,target,inputs,toolchain)
+                    if hit:actions[name]='ADOPTED_LEGACY'
+                plans[name]=hit;continue
+            if name in selections:
+                hit=selected(selections[name]);plans[name]=hit
+                actions[name]='REUSED_PUBLISHED' if hit[0].get('origin')=='published' else 'REUSED_RETAINED_ADMISSION'
+                continue
+            origins=list(self.cached_origins(native,target,toolchain))
+            local=[];ordinary=self.cached(native,target,toolchain,inputs)
+            if ordinary:local.append(ordinary)
+            seen=set()
+            for path in self.admission_paths(native):
+                if not path.exists() and not path.is_symlink():continue
+                if path.is_symlink():refuse('PREPARATION_SELECTION_REFUSED','Redirected admission receipt.')
+                saved=json_read(path)
+                if saved.get('schema') not in self.retained_validators():
+                    refuse('PREPARATION_SELECTION_REFUSED','No enrolled validator for discovered admission receipt.')
+                if 'input_sha256' not in saved or 'toolchain' not in saved:
+                    refuse('PREPARATION_SELECTION_REFUSED','Discovered admission lacks source/toolchain identity.')
+                if saved['input_sha256']!=snapshot['input_sha256'] or saved['toolchain']!=toolchain:
+                    details[name]['discovery_notes'].append('Historical admission does not match current inputs/toolchain.');continue
+                hit=selected({'origin':'retained','receipt':path.relative_to(self.root).as_posix()})
+                local.append(hit);seen.add(hit[0]['build_key'])
+            for row in origins:
+                if row['origin']!='retained' or row['build_key'] in seen:continue
+                local.append(self.exact_cached(native,target,inputs,toolchain,row['build_key'],global_snapshot=snapshot))
+            hit=self.unique_choice(native,local)
+            if hit:
+                plans[name]=hit;actions[name]='REUSED_RETAINED_ADMISSION' if hit[0].get('origin')=='retained' else 'REUSED_CURRENT';continue
+            hit,diagnostics=self.candidates(native,target,inputs,toolchain)
+            details[name]['legacy_candidates']=diagnostics
+            if hit:plans[name]=hit;actions[name]='ADOPTED_LEGACY';continue
+            published[name]=[row for row in origins if row['origin']=='published']
+            plans[name]=None
+        # Resolve missing services only. A previously selected official release
+        # is pinned by its existing cache receipt, not by an operator checksum.
+        latest=None;looked_up=False;latest_note=None
+        for native in REGISTRY:
+            name=native.name
+            if plans[name] is not None or selections.get(name,{}).get('origin')=='build':continue
+            inputs=targets[name];target=target_snapshot(snapshot,inputs)
+            hits=[self.exact_cached(native,target,inputs,toolchain,row['build_key'],global_snapshot=snapshot) for row in published[name]]
+            hit=self.unique_choice(native,hits)
+            if not hit:
+                if not looked_up:
+                    remote=self.policy.remote
+                    lookup=getattr(remote,'latest_for_preparation',remote.latest)
+                    looked_up=True
+                    try:tag=lookup()
+                    except RevisionError as exc:
+                        if exc.code!='OFFICIAL_RELEASE_INCOMPATIBLE':raise
+                        tag=None;latest_note=str(exc)
+                    if tag is not None:
+                        try:latest=(tag,*self.policy.release_manifest(tag)[:2])
+                        except RevisionError as exc:
+                            if exc.code!='OFFICIAL_MANIFEST_REJECTED':raise
+                            latest_note=f'{tag}: {exc}; no automatic reuse.'
+                if latest_note:details[name]['discovery_notes'].append(latest_note)
+                if latest:
+                    tag,digest,manifest=latest
+                    try:self.published_source(native,manifest['artifacts'][name]['source_revision'])
+                    except RevisionError as exc:
+                        if exc.code!='PREPARATION_PUBLISHED_SOURCE_CHANGED':raise
+                        details[name]['discovery_notes'].append(str(exc))
+                    else:
+                        hit=self.selected_artifact(native,target,inputs,toolchain,{'origin':'published','tag':tag,'manifest_sha256':digest},global_snapshot=snapshot)
+            if hit:plans[name]=hit;actions[name]='REUSED_PUBLISHED'
+        # A retained peer requirement cannot be satisfied by speculatively
+        # compiling an unknown new binary. Refuse before any build starts.
+        self.check_pair({name:hit for name,hit in plans.items() if hit is not None})
+        if source_snapshot(self.root)!=snapshot or certified_toolchain(self.root)!=toolchain:
+            refuse('PREPARATION_SOURCE_CHANGED','Source/toolchain changed during artifact discovery.')
+        return plans,actions,details
+
+    def inventory(self,*,selections=None):
+        selections={} if selections is None else selections;self.check_selections(selections)
         snapshot,targets=source_snapshot(self.root,details=True)
         try:toolchain=certified_toolchain(self.root)
         except Exception as exc:
-            return {'status':'TOOLCHAIN_NOT_READY',**snapshot,'detail':str(exc),'artifacts':{n.name:'NEEDS_TOOLCHAIN' for n in REGISTRY}}
+            return {'status':'TOOLCHAIN_NOT_READY',**snapshot,'detail':str(exc),'artifacts':{**{n.name:'NEEDS_TOOLCHAIN' for n in REGISTRY},**{name:'NATIVE_TARGET_NOT_IMPLEMENTED' for name in UNIMPLEMENTED}}}
+        plans,actions,details=self.plan_artifacts(snapshot,targets,toolchain,selections)
         artifacts={}
         for n in REGISTRY:
-            inputs=targets[n.name];target=target_snapshot(snapshot,inputs)
-            hit=self.cached(n,target,toolchain,inputs)
-            candidate,diagnostics=(None,[]) if hit else self.candidates(n,target,inputs,toolchain)
-            row=hit or candidate
-            artifacts[n.name]={'state':'CURRENT' if hit else 'ADOPTABLE' if candidate else 'NEEDS_BUILD',
-                'legacy_candidates':diagnostics,'input_count':len(inputs),'input_sha256':target['input_sha256'],
-                'build_key':build_key(n,target,toolchain)}
-            if row:artifacts[n.name].update(source_revision=row[0]['source_revision'],blob_sha256=row[2]['blob_sha256'])
+            name=n.name;inputs=targets[name];target=target_snapshot(snapshot,inputs);hit=plans[name];action=actions.get(name)
+            state={'REUSED_CURRENT':'CURRENT','ADOPTED_LEGACY':'ADOPTABLE','REUSED_PUBLISHED':'SELECTED_VERIFIED','REUSED_RETAINED_ADMISSION':'SELECTED_VERIFIED'}.get(action,'NEEDS_BUILD')
+            artifacts[name]={'state':state,'entry':n.entry,'deployment':SERVICE_DEPLOYMENTS[name],**details[name],'input_count':len(inputs),'input_sha256':target['input_sha256'],'build_key':build_key(n,target,toolchain)}
+            if hit:
+                rec,_=asset_record(hit[0],hit[2]);artifacts[name].update(rec,action=action)
+                if 'selection' in hit[0]:artifacts[name]['selection']=hit[0]['selection']
+        for name in UNIMPLEMENTED:
+            artifacts[name]={'state':'NATIVE_TARGET_NOT_IMPLEMENTED','entry':SERVICE_ENTRIES[name],'deployment':SERVICE_DEPLOYMENTS[name], 'compile_command':'python -m tools.native_distribution compile '+name, 'discovery_notes':['Native compiler attempt available; service qualification and release admission not implemented.']}
         return {'status':'INVENTORIED',**snapshot,'toolchain':toolchain,'artifacts':artifacts,'destination':str(self.repo),
-                'planned_campaigns':[n for n,r in artifacts.items() if r['state']=='NEEDS_BUILD']}
+                'planned_campaigns':[n for n,r in artifacts.items() if r['state']=='NEEDS_BUILD'],
+                'planned_compiler_attempts':[n for n,r in artifacts.items() if r['state'] in ('NEEDS_BUILD','NATIVE_TARGET_NOT_IMPLEMENTED')],
+                'qualification_pending':list(UNIMPLEMENTED)}
+
+    def admit_stable_hub(self):
+        from .native_stable_hub_admission import admit
+        return admit(self)
 
     def audit_retained(self):
         # Separate non-compiling diagnostic operation. No cache receipts or
@@ -625,7 +890,7 @@ class Preparation:
             git(self.repo,'remote','add','origin',REMOTE+'.git')
             # Payloads are release assets, not ordinary Git objects. Keep only
             # metadata tracked in the second phase. No git add/commit here.
-            (self.repo/'.gitignore').write_text('/prepared/*/seh-linux-x86_64\n/prepared/*/slh-linux-x86_64\n/.prepare-*\n',encoding='utf-8')
+            (self.repo/'.gitignore').write_text('/prepared/*/seh-linux-x86_64\n/prepared/*/stable-hub-linux-x86_64\n/.prepare-*\n',encoding='utf-8')
         if Path(os.fsdecode(git(self.repo,'rev-parse','--show-toplevel').strip())).resolve()!=self.repo:
             refuse('PREPARATION_REPO_REFUSED','Sibling is not an independent Git root.')
         for args in (('remote','get-url','--all','origin'),('remote','get-url','--push','--all','origin')):
@@ -645,10 +910,11 @@ class Preparation:
             row=m['artifacts'][n.name];binary=folder/(n.name+'-linux-x86_64');evidence=folder/(n.name+'-verification.json')
             if binary.is_symlink() or evidence.is_symlink():refuse('PREPARATION_PATH_REFUSED','Prepared asset is a symlink.')
             verify_blob(binary,row)
-            if fingerprint(evidence)!=(row['evidence_size'],row['evidence_sha256']):refuse('PREPARATION_EVIDENCE_MISMATCH','Prepared evidence bytes changed.')
+            verify_evidence_identity(n.name,row,evidence)
         return m,folder
 
     def verify(self):
+        if UNIMPLEMENTED:refuse('PREPARATION_NATIVE_TARGET_REQUIRED','Complete release requires qualified native targets: '+', '.join(UNIMPLEMENTED))
         self.check_repo();pointer=self.repo/'prepared.json'
         if pointer.is_symlink():refuse('PREPARATION_POINTER_REFUSED','Prepared pointer is a symlink.')
         marker=json_read(pointer,65536)
@@ -657,58 +923,114 @@ class Preparation:
         snapshot,targets=source_snapshot(self.root,details=True);toolchain=certified_toolchain(self.root)
         if set(m)!={'schema','repository','channel','admission','source_revision','input_sha256','input_count','toolchain','artifacts'} or m.get('channel')!='safe-mode' or m.get('admission')!='scoped-native-testing-only' or any(m.get(k)!=snapshot[k] for k in ('input_sha256','input_count')) or not OID.fullmatch(m.get('source_revision','')) or git(self.root,'cat-file','-t',m['source_revision'],check=False).stdout.strip()!=b'commit' or m.get('toolchain')!=toolchain:
             refuse('PREPARATION_STALE','Prepared distribution no longer matches current source and toolchain.')
+        hits={}
         for native in REGISTRY:
-            inputs=targets[native.name];hit=self.cached(native,target_snapshot(snapshot,inputs),toolchain,inputs);row=m['artifacts'][native.name]
+            inputs=targets[native.name];row=m['artifacts'][native.name];hit=self.exact_cached(native,target_snapshot(snapshot,inputs),inputs,toolchain,row['build_key'],global_snapshot=snapshot)
             if not hit or row!=asset_record(hit[0],hit[2])[0]:
                 refuse('PREPARATION_STALE','Build evidence is no longer current: '+native.name)
+            hits[native.name]=hit
+        self.check_pair(hits)
+        if source_snapshot(self.root)!=snapshot or certified_toolchain(self.root)!=toolchain:refuse('PREPARATION_SOURCE_CHANGED','Source/toolchain changed during verification.')
         return {'status':'PREPARED_NOT_PUBLISHED','digest':marker['digest'],'directory':str(folder),'manifest':m}
 
-    def prepare(self, *, no_build=False, allow_slh_rebuild=False):
+    def build_target(self,native,snapshot,targets,toolchain,plans,actions,stage_work,*,allow_stable_hub_rebuild=False):
+        self.manual();inputs=targets[native.name];target=target_snapshot(snapshot,inputs);hit=plans[native.name]
+        if hit and actions[native.name] in ('ADOPTED_LEGACY','REUSED_PUBLISHED','REUSED_RETAINED_ADMISSION'):
+            if source_snapshot(self.root)!=snapshot:refuse('PREPARATION_SOURCE_CHANGED','Source changed during adoption.')
+            cache=self.cache(native,hit[0]['build_key']);raw=raw_manifest(hit[0])
+            if not cache.is_file() or cache.read_bytes()!=raw:atomic_write(cache,raw)
+        if not hit:
+            run_id=uuid.uuid4().hex
+            if allow_stable_hub_rebuild:launch(self.root,native,run_id,allow_stable_hub_rebuild=True)
+            else:launch(self.root,native,run_id)
+            campaign=json_read(self.reports/'campaigns'/run_id/'campaign.json')
+            if campaign.get('schema')=='mc.native-distribution.incremental.v1':
+                from .native_incremental import validate_campaign
+                binary,evidence,docker_hash=validate_campaign(self.root,native,run_id,toolchain['image_id'],expected_toolchain=toolchain)
+            else:
+                binary,evidence=campaign_artifact(self.root,native,run_id,toolchain['image_id'])
+                docker_hash=docker_receipt(self.root,native,run_id,toolchain['image_id'])
+            if source_snapshot(self.root)!=snapshot or certified_toolchain(self.root)!=toolchain:
+                refuse('PREPARATION_SOURCE_CHANGED','Source or toolchain changed during build; no staging.')
+            key=build_key(native,target,toolchain);row={'schema':RECEIPT,'name':native.name,'build_key':key,
+                'input_sha256':target['input_sha256'],'source_revision':snapshot['source_revision'],
+                'toolchain':toolchain,'run_id':run_id,'evidence':evidence,'docker_report_sha256':docker_hash}
+            atomic_write(self.cache(native,key),raw_manifest(row));hit=(row,binary,evidence)
+            actions[native.name]='RETAINED_ELF_ADMITTED' if evidence.get('native_stage')=='stable-hub_retain' else 'BUILT'
+            if campaign.get('schema')=='mc.native-distribution.incremental.v1':stage_work[native.name]=campaign['actions']
+        print('BIN03A',native.name,actions[native.name],flush=True)
+        return hit
+
+    def compile_slh(self):
+        """Attempt the real local entry, without claiming Linux is its deployment ABI."""
+        from tools.python3_to_bend2 import b03d_compile, docker_toolchain as dt
+        from types import SimpleNamespace
+        folder=self.reports/'slh-compile'/uuid.uuid4().hex
+        # The same current B03D object/effect compiler runs on the host. Stop at a real
+        # source blocker before provisioning an expensive native container.
+        entry=SERVICE_ENTRIES['slh']
+        result=b03d_compile.run(self.root,folder,source_only=True,service_name='slh')
+        row={'entry':entry,'report':str(folder/'report.json'),'qualification':'NOT_ESTABLISHED','deployment_platform':'NOT_ESTABLISHED'}
+        if result['status']!='SERVICE_ENTRY_EMITTED_NOT_CERTIFIED':
+            return {**row,'status':'COMPILER_BLOCKED','detail':result.get('actual_entry',{}).get('diagnostic',result['status'])}
+        # Diagnostic Linux ELF only; no release admission, Python fallback,
+        # local Windows deployment, or service startup is implied.
+        rc=dt.run(self.root,SimpleNamespace(docker='docker',image=dt.IMAGE,memory='20g',cpus=2,pids=1024,target='module',arguments=['b03d_compile','--service','slh','--native']))
+        return {**row,'status':'NATIVE_BUILD_UNQUALIFIED' if rc==0 else 'COMPILER_BLOCKED','native_exit':rc,'diagnostic_platform':'linux-x86_64'}
+
+    def compile(self,target='all',*,allow_stable_hub_rebuild=False):
+        """Attempt all requested canonical targets; never stage a release."""
+        if target not in ('all',*SERVICE_ENTRIES):refuse('PREPARATION_SELECTION_REFUSED','Unknown compile target.')
+        requested=tuple(SERVICE_ENTRIES) if target=='all' else (target,)
+        results={};actions={};work={}
         self.manual()
         with preparation_lock(self.root):
-            self.manual();snapshot,targets=source_snapshot(self.root,details=True)
-            toolchain=certified_toolchain(self.root,provision=not no_build)
+            self.manual()
+            if 'slh' in requested:
+                results['slh']=self.compile_slh()
+                print('BIN03A SLH',json.dumps(results['slh']),flush=True)
+            # Use the existing verified reuse, cache and campaign authority
+            # for the admitted services. Never stage the resulting subset.
+            names=[n for n in REGISTRY if n.name in requested]
+            if names:
+                snapshot,targets=source_snapshot(self.root,details=True)
+                toolchain=certified_toolchain(self.root,provision=True)
+                plans,actions,_=self.plan_artifacts(snapshot,targets,toolchain,{})
+                for native in names:
+                    try:
+                        hit=self.build_target(native,snapshot,targets,toolchain,plans,actions,work,allow_stable_hub_rebuild=allow_stable_hub_rebuild)
+                        results[native.name]={'entry':native.entry,'status':actions[native.name],'evidence':hit[2]}
+                    except (RevisionError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                        results[native.name]={'entry':native.entry,'status':'COMPILER_BLOCKED','detail':str(exc)}
+        ok=all(row['status'] not in ('COMPILER_BLOCKED','NATIVE_BUILD_UNQUALIFIED') for row in results.values())
+        return {'status':'COMPILED_REQUESTED_TARGETS' if ok else 'BLOCKED','ok':ok,'artifacts':results,'requested':list(requested)}
+
+    def prepare(self, *, no_build=False, allow_stable_hub_rebuild=False, selections=None):
+        selections={} if selections is None else selections;self.check_selections(selections)
+        self.manual()
+        with preparation_lock(self.root):
+            self.manual()
+            if UNIMPLEMENTED:
+                if no_build:refuse('PREPARATION_NATIVE_TARGET_REQUIRED','No-build preparation refused; missing qualified native targets: '+', '.join(UNIMPLEMENTED)+'. Run python -m tools.native_distribution compile slh to diagnose.')
+                row=self.compile_slh()
+                refuse('PREPARATION_NATIVE_TARGET_REQUIRED','Complete release requires qualified local SLH. '+row['status']+': '+str(row.get('detail','Qualification not implemented.'))+'; report: '+row['report'])
+            snapshot,targets=source_snapshot(self.root,details=True)
+            toolchain=certified_toolchain(self.root,provision=not no_build and any(n.name not in selections or selections[n.name].get('origin')=='build' for n in REGISTRY))
             if source_snapshot(self.root)!=snapshot:refuse('PREPARATION_SOURCE_CHANGED','Source changed during toolchain provisioning.')
             if not IMAGE.fullmatch(toolchain['image_id']):refuse('PREPARATION_TOOLCHAIN_REFUSED','Invalid certified image identity.')
-            hits={};actions={};plans={};stage_work={}
-            for native in REGISTRY:
-                self.manual();inputs=targets[native.name];target=target_snapshot(snapshot,inputs)
-                hit=self.cached(native,target,toolchain,inputs)
-                if hit:actions[native.name]='REUSED_CURRENT'
-                else:
-                    hit,diagnostics=self.candidates(native,target,inputs,toolchain)
-                    if hit:actions[native.name]='ADOPTED_LEGACY'
-                plans[native.name]=hit
+            hits={};stage_work={}
+            plans,actions,details=self.plan_artifacts(snapshot,targets,toolchain,selections)
             pending=[n.name for n in REGISTRY if plans[n.name] is None]
             print('BIN03A PLAN',json.dumps({'reuse_or_adopt':actions,'campaigns_required':pending}),flush=True)
             if no_build and pending:
                 refuse('PREPARATION_BUILD_REQUIRED','No-build preparation refused; run audit-retained for executable-equivalence and retained stage diagnostics. Required: '+', '.join(pending))
+            if not pending:self.check_pair(plans)
             self.check_repo(create=True)
             for native in REGISTRY:
-                self.manual();inputs=targets[native.name];target=target_snapshot(snapshot,inputs);hit=plans[native.name]
-                if hit and actions[native.name]=='ADOPTED_LEGACY':
-                    if source_snapshot(self.root)!=snapshot:refuse('PREPARATION_SOURCE_CHANGED','Source changed during adoption.')
-                    atomic_write(self.cache(native,hit[0]['build_key']),raw_manifest(hit[0]))
-                if not hit:
-                    run_id=uuid.uuid4().hex
-                    if allow_slh_rebuild:launch(self.root,native,run_id,allow_slh_rebuild=True)
-                    else:launch(self.root,native,run_id)
-                    campaign=json_read(self.reports/'campaigns'/run_id/'campaign.json')
-                    if campaign.get('schema')=='mc.native-distribution.incremental.v1':
-                        from .native_incremental import validate_campaign
-                        binary,evidence,docker_hash=validate_campaign(self.root,native,run_id,toolchain['image_id'],expected_toolchain=toolchain)
-                    else:
-                        binary,evidence=campaign_artifact(self.root,native,run_id,toolchain['image_id'])
-                        docker_hash=docker_receipt(self.root,native,run_id,toolchain['image_id'])
-                    if source_snapshot(self.root)!=snapshot or certified_toolchain(self.root)!=toolchain:
-                        refuse('PREPARATION_SOURCE_CHANGED','Source or toolchain changed during build; no staging.')
-                    key=build_key(native,target,toolchain);row={'schema':RECEIPT,'name':native.name,'build_key':key,
-                        'input_sha256':target['input_sha256'],'source_revision':snapshot['source_revision'],
-                        'toolchain':toolchain,'run_id':run_id,'evidence':evidence,'docker_report_sha256':docker_hash}
-                    atomic_write(self.cache(native,key),raw_manifest(row));hit=(row,binary,evidence)
-                    actions[native.name]='RETAINED_ELF_ADMITTED' if evidence.get('native_stage')=='slh_retain' else 'BUILT'
-                    if campaign.get('schema')=='mc.native-distribution.incremental.v1':stage_work[native.name]=campaign['actions']
-                hits[native.name]=hit;print('BIN03A',native.name,actions[native.name],flush=True)
+                hits[native.name]=self.build_target(native,snapshot,targets,toolchain,plans,actions,stage_work,allow_stable_hub_rebuild=allow_stable_hub_rebuild)
+            self.check_pair(hits)
+            if len({fingerprint(hit[1])[1] for hit in hits.values()})!=len(hits):
+                refuse('PREPARATION_SERVICE_IDENTITY_MISMATCH','One executable cannot satisfy multiple distinct service roles.')
             draft={'schema':SCHEMA,'repository':REPOSITORY,'channel':'safe-mode','admission':'scoped-native-testing-only',
                    **snapshot,'toolchain':toolchain,'artifacts':{}}
             payloads={}
@@ -739,7 +1061,7 @@ class Preparation:
             if dest.is_symlink() or dest.resolve()!=dest:refuse('PREPARATION_PATH_REFUSED','Prepared directory redirected.')
             ignore=dest.parent/'.gitignore'
             if ignore.is_symlink():refuse('PREPARATION_PATH_REFUSED','Prepared ignore file is redirected.')
-            if not ignore.exists():atomic_write(ignore,b'/*/seh-linux-x86_64\n/*/slh-linux-x86_64\n')
+            if not ignore.exists():atomic_write(ignore,b'/*/seh-linux-x86_64\n/*/stable-hub-linux-x86_64\n')
             for native in REGISTRY:
                 rel=(dest/(native.name+'-linux-x86_64')).relative_to(self.repo).as_posix()
                 if git(self.repo,'ls-files','--',rel).strip() or git(self.repo,'check-ignore','--no-index','--',rel,check=False).returncode!=0:
@@ -773,11 +1095,18 @@ class Preparation:
             self.verified_stage(digest)
             if source_snapshot(self.root)!=snapshot or certified_toolchain(self.root)!=toolchain:
                 refuse('PREPARATION_SOURCE_CHANGED','Source or toolchain changed during staging.')
+            # Revalidate explicit origins before making staged bytes visible.
+            for native in REGISTRY:
+                if hits[native.name][0].get('origin') in ('retained','published') or native.name in selections:
+                    inputs=targets[native.name];row=draft['artifacts'][native.name]
+                    hit=self.exact_cached(native,target_snapshot(snapshot,inputs),inputs,toolchain,row['build_key'],global_snapshot=snapshot)
+                    if not hit or asset_record(hit[0],hit[2])[0]!=row:refuse('PREPARATION_STALE','Selected artifact changed during staging.')
+            if source_snapshot(self.root)!=snapshot or certified_toolchain(self.root)!=toolchain:refuse('PREPARATION_SOURCE_CHANGED','Source/toolchain changed during final verification.')
             with self.policy.transaction() as db:
                 self.policy.manual(db);self.check_repo();pointer=self.repo/'prepared.json';marker=raw_manifest({'schema':SCHEMA,'digest':digest})
                 if pointer.is_symlink():refuse('PREPARATION_POINTER_REFUSED','Prepared pointer is a symlink.')
                 if not pointer.is_file() or pointer.read_bytes()!=marker:atomic_write(pointer,marker)
-            result={'status':'PREPARED_NOT_PUBLISHED','digest':digest,'directory':str(dest),'actions':actions,'manifest':draft,'work':{'campaigns_executed':sum(v in ('BUILT','RETAINED_ELF_ADMITTED') for v in actions.values()),'stage_actions':stage_work,'native_build_stages_executed':sum(a.get(k)=='EXECUTED' for a in stage_work.values() for k in ('seh_native','slh_build')),'slh_full_elf_build_executed':stage_work.get('slh',{}).get('slh_build')=='EXECUTED','proof_stages_executed':sum(action=='EXECUTED' for a in stage_work.values() for stage,action in a.items() if stage in ('seh_new_laws','seh_current','adversarial','slh_new_laws','slh_source_laws')),'binaries_copied':len(copied),'copied':copied,'restored':restored}}
+            result={'status':'PREPARED_NOT_PUBLISHED','digest':digest,'directory':str(dest),'actions':actions,'manifest':draft,'work':{'campaigns_executed':sum(v in ('BUILT','RETAINED_ELF_ADMITTED') for v in actions.values()),'stage_actions':stage_work,'native_build_stages_executed':sum(a.get(k)=='EXECUTED' for a in stage_work.values() for k in ('seh_native','stable-hub_build')),'stable_hub_full_elf_build_executed':stage_work.get('stable-hub',{}).get('stable-hub_build')=='EXECUTED','proof_stages_executed':sum(action=='EXECUTED' for a in stage_work.values() for stage,action in a.items() if stage in ('seh_new_laws','seh_current','adversarial','stable-hub_new_laws','stable-hub_source_laws')),'binaries_copied':len(copied),'copied':copied,'restored':restored}}
             atomic_write(self.reports/'latest.json',raw_manifest(result));return result
 
 

@@ -27,12 +27,13 @@ def compare_emission(current,old,expected):
 
 
 def emit_current(root,name,folder):
-    if name=='slh':
+    if name=='stable-hub':
         from tools.python3_to_bend2 import b03d_compile
         row=b03d_compile.run(root,folder,source_only=True,without_temporal=True)
         if row.get('status')!='SERVICE_ENTRY_EMITTED_NOT_CERTIFIED' or row.get('source_integrity')!='PASS':
-            raise ValueError('Source-only SLH emission failed: '+str(row.get('actual_entry',{}).get('diagnostic',row.get('status'))))
+            raise ValueError('Source-only Stable Hub emission failed: '+str(row.get('actual_entry',{}).get('diagnostic',row.get('status'))))
         return folder/'actual_hub/program.bend',row['actual_entry']
+    if name!='seh':raise ValueError('No native source-emission adapter for '+name)
     from tools.python3_to_bend2.deployment import stage_seh,SEH_ENTRY
     from tools.python3_to_bend2.service_objects_gate import project_attempt
     with stage_seh(root) as (staged,manifest,check):
@@ -49,7 +50,7 @@ def stage_summary(law):
             for k,v in law.get('stages',{}).items() if isinstance(v,dict)}
 
 
-def check_slh_components(root,fullpath,full,source,image):
+def check_stable_hub_components(root,fullpath,full,source,image):
     """Use incumbent structural verifier; bind retained objects to recipes.
 
     Not a new linker or a proof of machine-code refinement. Hash only retained
@@ -147,8 +148,8 @@ def audit_candidate(root,native,lawpath,current,toolchain):
         if out['binary_sha256']!=expected:raise ValueError('Retained ELF differs from recorded hash.')
         p.verify_blob(binary,{'size':binary.stat().st_size,'blob_sha256':expected,'platform':p.PLATFORM})
         out['emission']=compare_emission(current,old,entry['bend_sha256'])
-        if native.name=='slh' and out['emission']['status']=='BYTE_IDENTICAL':
-            try:out['components']=check_slh_components(root,nativepath,full,current,toolchain['image_id'])
+        if native.name=='stable-hub' and out['emission']['status']=='BYTE_IDENTICAL':
+            try:out['components']=check_stable_hub_components(root,nativepath,full,current,toolchain['image_id'])
             except (OSError,ValueError,TypeError,KeyError,RevisionError) as exc:out['components']={'status':'NOT_ESTABLISHED',**reason(exc)}
         elif native.name=='seh':
             out['components']={'status':'NOT_ESTABLISHED','reason':'SEH native runtime recipe not independently reconstructed by this audit.'}

@@ -160,7 +160,15 @@ class ViewportServer(ThreadingHTTPServer):
                 self._editor_aider_stores[repository.scope] = store
             return store
 
+    def serve_forever(self, poll_interval=0.5) -> None:
+        self.task_manager.start_telemetry()
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            self.task_manager.stop_telemetry()
+
     def server_close(self) -> None:
+        self.task_manager.stop_telemetry()
         try:
             self.scramjet_docker.close()
             self.backend_browser.close()

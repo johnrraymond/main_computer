@@ -4,10 +4,10 @@ from tools.native_managed import candidate, guest, run
 def test_default_deadline_and_trace_unchanged(monkeypatch):
     monkeypatch.setattr(guest, 'REPORT', {})
     assert guest.msk_timeout() == 20
-    assert 'PY3_SERVICE_GC_TRACE' not in guest.native_slh_env()
+    assert 'PY3_SERVICE_GC_TRACE' not in guest.native_stable_hub_env()
     guest.REPORT['diagnostic_profile'] = guest.MSK_DIAGNOSTIC
     assert guest.msk_timeout() == 180
-    assert guest.native_slh_env()['PY3_SERVICE_GC_TRACE'] == '1'
+    assert guest.native_stable_hub_env()['PY3_SERVICE_GC_TRACE'] == '1'
 
 
 def test_diagnostic_receipt_never_admitted_as_normal():

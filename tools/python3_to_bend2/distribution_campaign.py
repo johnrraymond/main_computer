@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--name', choices=('seh', 'slh'), required=True)
+    p.add_argument('--name', choices=('seh', 'stable-hub'), required=True)
     p.add_argument('--run-id', required=True)
     a = p.parse_args(argv)
     image = os.environ.get('PY2BEND_IMAGE_ID', '')
@@ -34,10 +34,10 @@ def main(argv=None):
         row = law_seh.run(ROOT, work / 'law', timeout=600)
         good = 'LAW_SEH_SCOPED_PASS_SUFFICIENCY_OPEN'
     else:
-        from . import law_slh
-        row = law_slh.run(ROOT, work / 'law', SimpleNamespace(timeout=600, new_laws_only=False,
+        from . import law_stable_hub
+        row = law_stable_hub.run(ROOT, work / 'law', SimpleNamespace(timeout=600, new_laws_only=False,
                             proof_only=False, source_only=False))
-        good = 'LAW_SLH_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN'
+        good = 'LAW_STABLE_HUB_CURRENT_ELF_SCOPED_GATES_PASS_SUFFICIENCY_OPEN'
     ok = row.get('status') == good and row.get('source_integrity') == 'PASS' and row.get('production_promotion') is False and not row.get('blockers')
     atomic_json(work / 'campaign.json', {'schema':'mc.native-distribution.campaign.v1',
         'run_id':a.run_id,'name':a.name,'image_id':image,'status':'PASS' if ok else 'BLOCKED',

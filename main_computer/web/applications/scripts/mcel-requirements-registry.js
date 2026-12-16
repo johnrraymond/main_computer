@@ -116,6 +116,20 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "full-application-semantic-runtime"
     },
+    "revision-control": {
+      "app": "revision-control",
+      "current_runtime_status": "paired-source-compiled",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 1,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 1,
+      "required_region_count": 1,
+      "required_use_case_count": 1,
+      "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "semantic-runtime-proven"
+    },
     "slh": {
       "app": "slh",
       "current_runtime_status": "structural-only",
@@ -129,6 +143,20 @@
       "requirements_contract_present": true,
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "scope-limited-semantic-runtime"
+    },
+    "space-captain": {
+      "app": "space-captain",
+      "current_runtime_status": "paired-source-compiled",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 1,
+      "required_region_count": 1,
+      "required_use_case_count": 1,
+      "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
     },
     "task-manager": {
       "app": "task-manager",
@@ -171,6 +199,20 @@
       "requirements_contract_present": true,
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "fullApplicationSemanticReady"
+    },
+    "web-studio": {
+      "app": "web-studio",
+      "current_runtime_status": "paired-source-compiled",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 1,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 1,
+      "required_region_count": 1,
+      "required_use_case_count": 1,
+      "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "semantic-runtime-proven"
     },
     "worker": {
       "app": "worker",
@@ -1547,6 +1589,65 @@
         }
       ]
     },
+    "revision-control": {
+      "adapter_status_counts": {},
+      "app": "revision-control",
+      "block_type_counts": {
+        "mcel-acceptance": 4,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 1,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Selected repository and reviewed revision",
+      "first_regions": [
+        {
+          "id": "revision-control.region.workspace",
+          "region": "Repository-scoped revision workspace",
+          "responsibility": "Expose project identity, selected changes, review, publication and operation evidence independently.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "revision-control",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "local-repository-mutation": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 9,
+      "primary_user_goal": "Inspect, review, commit and publish explicitly selected work through the singular revision authority.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 245,
+        "file": "mcel_apps/revision-control/requirements.md",
+        "start_line": 233
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 8
+      },
+      "target_runtime_status": "semantic-runtime-proven",
+      "title": "Revision Control",
+      "use_cases": [
+        {
+          "goal": "Inspect, review, commit and explicitly publish selected work without including unrelated changes.",
+          "id": "revision-control.use-case.review-selected-work",
+          "status": "specified"
+        }
+      ]
+    },
     "slh": {
       "adapter_status_counts": {},
       "app": "slh",
@@ -1605,6 +1706,65 @@
           "goal": "Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.",
           "id": "slh.use-case.manage-target",
           "status": "implemented"
+        }
+      ]
+    },
+    "space-captain": {
+      "adapter_status_counts": {},
+      "app": "space-captain",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Native star system, captain and committed action identities",
+      "first_regions": [
+        {
+          "id": "space-captain.region.galaxy",
+          "region": "Astrometric command map",
+          "responsibility": "Present native system anchors, ownership, lanes, fleet strengths and semantic action targets.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "space-captain",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "read-only": 1
+      },
+      "mutation_intent_count": 0,
+      "open_finding_count": 1,
+      "planned_or_open_count": 7,
+      "primary_user_goal": "Observe a living game and inspect its actions in context.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 19,
+        "file": "mcel_apps/space-captain/requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 6
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Space Captain",
+      "use_cases": [
+        {
+          "goal": "Navigate the map and inspect economic, military, diplomatic and captain activity.",
+          "id": "space-captain.use-case.observe",
+          "status": "specified"
         }
       ]
     },
@@ -1781,6 +1941,65 @@
         {
           "goal": "See all authorized browser accounts, cached public wallet addresses, watched addresses, and authenticated ORG-SLH wallets across configured networks.",
           "id": "wallet.use-case.inspect",
+          "status": "specified"
+        }
+      ]
+    },
+    "web-studio": {
+      "adapter_status_counts": {},
+      "app": "web-studio",
+      "block_type_counts": {
+        "mcel-acceptance": 6,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 1,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Selected website and saved revision",
+      "first_regions": [
+        {
+          "id": "web-studio.region.workspace",
+          "region": "Website authoring workspace",
+          "responsibility": "Preserve selected site identity, design and source editing, preview, runtime configuration and publication evidence.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "web-studio",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "local-file-mutation": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 11,
+      "primary_user_goal": "Author, preview and explicitly publish a selected website while preserving source and runtime authority.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 151,
+        "file": "mcel_apps/web-studio/requirements.md",
+        "start_line": 140
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 10
+      },
+      "target_runtime_status": "semantic-runtime-proven",
+      "title": "Web Studio",
+      "use_cases": [
+        {
+          "goal": "Discover, edit, preview, save and deliberately publish the selected website.",
+          "id": "web-studio.use-case.author-preview-publish",
           "status": "specified"
         }
       ]
@@ -3207,6 +3426,65 @@
     },
     {
       "adapter_status_counts": {},
+      "app": "revision-control",
+      "block_type_counts": {
+        "mcel-acceptance": 4,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 1,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Selected repository and reviewed revision",
+      "first_regions": [
+        {
+          "id": "revision-control.region.workspace",
+          "region": "Repository-scoped revision workspace",
+          "responsibility": "Expose project identity, selected changes, review, publication and operation evidence independently.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "revision-control",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "local-repository-mutation": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 9,
+      "primary_user_goal": "Inspect, review, commit and publish explicitly selected work through the singular revision authority.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 245,
+        "file": "mcel_apps/revision-control/requirements.md",
+        "start_line": 233
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 8
+      },
+      "target_runtime_status": "semantic-runtime-proven",
+      "title": "Revision Control",
+      "use_cases": [
+        {
+          "goal": "Inspect, review, commit and explicitly publish selected work without including unrelated changes.",
+          "id": "revision-control.use-case.review-selected-work",
+          "status": "specified"
+        }
+      ]
+    },
+    {
+      "adapter_status_counts": {},
       "app": "slh",
       "block_type_counts": {
         "mcel-acceptance": 1,
@@ -3263,6 +3541,65 @@
           "goal": "Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.",
           "id": "slh.use-case.manage-target",
           "status": "implemented"
+        }
+      ]
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "space-captain",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Native star system, captain and committed action identities",
+      "first_regions": [
+        {
+          "id": "space-captain.region.galaxy",
+          "region": "Astrometric command map",
+          "responsibility": "Present native system anchors, ownership, lanes, fleet strengths and semantic action targets.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "space-captain",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "read-only": 1
+      },
+      "mutation_intent_count": 0,
+      "open_finding_count": 1,
+      "planned_or_open_count": 7,
+      "primary_user_goal": "Observe a living game and inspect its actions in context.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 19,
+        "file": "mcel_apps/space-captain/requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 6
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Space Captain",
+      "use_cases": [
+        {
+          "goal": "Navigate the map and inspect economic, military, diplomatic and captain activity.",
+          "id": "space-captain.use-case.observe",
+          "status": "specified"
         }
       ]
     },
@@ -3439,6 +3776,65 @@
         {
           "goal": "See all authorized browser accounts, cached public wallet addresses, watched addresses, and authenticated ORG-SLH wallets across configured networks.",
           "id": "wallet.use-case.inspect",
+          "status": "specified"
+        }
+      ]
+    },
+    {
+      "adapter_status_counts": {},
+      "app": "web-studio",
+      "block_type_counts": {
+        "mcel-acceptance": 6,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 1,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Selected website and saved revision",
+      "first_regions": [
+        {
+          "id": "web-studio.region.workspace",
+          "region": "Website authoring workspace",
+          "responsibility": "Preserve selected site identity, design and source editing, preview, runtime configuration and publication evidence.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "web-studio",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "local-file-mutation": 1
+      },
+      "mutation_intent_count": 1,
+      "open_finding_count": 1,
+      "planned_or_open_count": 11,
+      "primary_user_goal": "Author, preview and explicitly publish a selected website while preserving source and runtime authority.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 151,
+        "file": "mcel_apps/web-studio/requirements.md",
+        "start_line": 140
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 10
+      },
+      "target_runtime_status": "semantic-runtime-proven",
+      "title": "Web Studio",
+      "use_cases": [
+        {
+          "goal": "Discover, edit, preview, save and deliberately publish the selected website.",
+          "id": "web-studio.use-case.author-preview-publish",
           "status": "specified"
         }
       ]
@@ -4688,10 +5084,13 @@
       "file-explorer",
       "mcel-lab",
       "onlyoffice",
+      "revision-control",
       "slh",
+      "space-captain",
       "task-manager",
       "terminal",
       "wallet",
+      "web-studio",
       "worker"
     ],
     "app_counts": {
@@ -4703,35 +5102,36 @@
       "file-explorer": 44,
       "mcel-lab": 38,
       "onlyoffice": 6,
-      "revision-control": 4,
+      "revision-control": 9,
       "slh": 8,
+      "space-captain": 7,
       "task-manager": 6,
       "terminal": 6,
       "wallet": 7,
-      "web-studio": 5,
+      "web-studio": 11,
       "worker": 7
     },
     "block_type_counts": {
-      "mcel-acceptance": 30,
-      "mcel-app": 13,
-      "mcel-finding": 19,
+      "mcel-acceptance": 32,
+      "mcel-app": 16,
+      "mcel-finding": 22,
       "mcel-form-primitive": 28,
       "mcel-grammar": 18,
-      "mcel-intent": 42,
+      "mcel-intent": 45,
       "mcel-layout-pattern": 1,
-      "mcel-region": 41,
-      "mcel-requirement": 47,
+      "mcel-region": 44,
+      "mcel-requirement": 51,
       "mcel-runtime-check": 15,
       "mcel-source-binding": 2,
       "mcel-test-binding": 2,
-      "mcel-use-case": 17
+      "mcel-use-case": 20
     },
     "error_count": 0,
     "pretty_docs_root": "pretty_docs",
     "registry_version": "mcel-requirements-registry-v1",
-    "repo_root": "/tmp/b4f/main_computer_test",
+    "repo_root": "<repo-root>",
     "strict_schema_ready": true,
-    "total_blocks": 275,
+    "total_blocks": 296,
     "valid": true,
     "warning_count": 0
   },

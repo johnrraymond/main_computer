@@ -15,18 +15,20 @@
 #define SO_WS_CONNECTIONS 32u
 typedef struct SOHTTP SOHTTP;
 static inline void so_http_free(SOHTTP *h);
-typedef struct {SOHTTP *http;int fd,listener,upgraded,close_code,task_active;unsigned tasks;unsigned port,max_size;long long deadline,open_timeout_ms;size_t count,cap,frag_count,frag_cap;unsigned frag_op;unsigned char *buf,*frag;SORef sending;char path[2048],key[25],host[INET_ADDRSTRLEN];
-    int extended,pump_running,closing,received_close,sent_close,received_first;
+static inline void so_tls_socket_free(void *ssl);
+static inline ssize_t so_tls_socket_io(void *ssl, int mode, void *buf, size_t n);
+typedef struct {SOHTTP *http;void *tls;int tls_handshake,tls_inspect,tls_observed,tls_response_pending;int fd,listener,upgraded,close_code,task_active;unsigned tasks;unsigned port,max_size;long long deadline,open_timeout_ms;size_t count,cap,frag_count,frag_cap;unsigned frag_op;unsigned char *buf,*frag;SORef sending;char path[2048],key[25],host[INET_ADDRSTRLEN];
+    int outbound,extended,pump_running,closing,received_close,sent_close,received_first;
     long long ping_ms,ping_due,pong_deadline,close_ms,close_due;
     unsigned ping_serial;unsigned char ping_payload[4],control[127];size_t control_len,control_off;
     unsigned close_wanted,control_op;unsigned char close_payload[125];size_t close_len;
     SORef queued[4],read_error;unsigned qhead,qcount;} SOWire;
 static unsigned so_ws_live=0;
 static inline long long so_ws_clock(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return -1;return (long long)t.tv_sec*1000+t.tv_nsec/1000000;}
-static inline void so_ws_close_fd(SOWire *w){if(w&&w->fd>=0){close(w->fd);w->fd=-1;if(!w->listener&&so_ws_live)so_ws_live--;
+static inline void so_ws_close_fd(SOWire *w){if(w&&w->fd>=0){if(w->tls){so_tls_socket_free(w->tls);w->tls=NULL;}w->tls_handshake=w->tls_inspect=w->tls_observed=0;close(w->fd);w->fd=-1;if(!w->listener&&!w->outbound&&so_ws_live)so_ws_live--;
     free(w->buf);free(w->frag);so_bytes-=w->cap+w->frag_cap;w->buf=w->frag=NULL;w->cap=w->frag_cap=w->count=w->frag_count=0;w->frag_op=0;w->sending=0;}}
 static inline void so_ws_free(void *ptr){SOWire *w=ptr;if(w){so_ws_close_fd(w);so_http_free(w->http);so_bytes-=sizeof(*w);free(w);}}
-static inline SOWire *so_ws_wire(SOValue *v){return v&&(v->kind==PY3_SOBJ_WS_SERVER||v->kind==PY3_SOBJ_WS_CONNECTION)?v->transport:NULL;}
+static inline SOWire *so_ws_wire(SOValue *v){return v&&(v->kind==PY3_SOBJ_WS_SERVER||v->kind==PY3_SOBJ_WS_CONNECTION||v->kind==PY3_SOBJ_TCP_SOCKET)?v->transport:NULL;}
 static inline SORef so_ws_handle(int fd,int listener,unsigned size,unsigned port){
     if(so_bytes+sizeof(SOWire)>SO_MAX_HEAP_BYTES){close(fd);return 0;}SOWire *w=calloc(1,sizeof(*w));if(!w){close(fd);return 0;}w->fd=fd;w->listener=listener;w->max_size=size;w->port=port;w->open_timeout_ms=8000;w->deadline=so_ws_clock()+w->open_timeout_ms;
     SORef r=so_new(listener?PY3_SOBJ_WS_SERVER:PY3_SOBJ_WS_CONNECTION);if(!r){close(fd);free(w);return 0;}so_get(r)->transport=w;so_bytes+=sizeof(*w);if(!listener)so_ws_live++;return r;
@@ -207,6 +209,7 @@ static inline SORef so_ws_pump_poll(SOWire *w,int *pending){
 #include "service_http.h"
 static inline SORef so_ws_dispatch(const char *cmd,SORef *args,size_t n,int *handled,int *pending){
     *handled=1;*pending=0;SOValue *x=n?so_get(args[0]):NULL,*y=n>1?so_get(args[1]):NULL;SOWire *w=so_ws_wire(x);
+    if(x&&x->kind==PY3_SOBJ_TCP_SOCKET){*handled=0;return 0;}
     #define WS(s) (!strcmp(cmd,s))
     if(WS("ws_send_begin")&&n==2)return so_ws_send_begin(args[0],args[1]);
     if(WS("ws_send_poll")&&n==1)return so_ws_send_poll(args[0],pending);
@@ -215,7 +218,7 @@ static inline SORef so_ws_dispatch(const char *cmd,SORef *args,size_t n,int *han
     if(WS("ws_listen_extended")&&n==9)return so_ws_listen(args,n);
     if((WS("ws_task_begin")||WS("ws_task_done"))&&n==1&&w&&!w->listener){SOWire *owner=so_ws_wire(so_get(x->items[2].v));if(!owner||!owner->listener)return 0;
         if(WS("ws_task_begin")){if(w->task_active)return w->http&&w->http->linked?so_err("RuntimeError","connection task already started"):0;if(w->http&&w->http->linked&&w->fd<0)return so_err("RuntimeError","connection socket closed");SOValue *cb=so_get(x->items[0].v);if(cb&&cb->kind==PY3_SOBJ_CALLBACK){SORef context=so_new_task_context(cb->items[0].v);if(!context||!so_put_name(x,"__so_task_context",context))return 0;}w->task_active=1;owner->tasks++;so_active_tasks++;}
-        else {if(!w->task_active||!owner->tasks||!so_active_tasks)return 0;w->task_active=0;owner->tasks--;so_active_tasks--;}
+        else {if(!w->task_active||!owner->tasks||!so_active_tasks)return 0;so_thread_transport_done(so_named(x,"__so_task_context"));w->task_active=0;owner->tasks--;so_active_tasks--;}
         return so_new(PY3_SOBJ_NONE);}
     if(WS("ws_deadline")&&n==1){if(x->kind==PY3_SOBJ_NONE)return so_num(PY3_SOBJ_INT,-1);double r,im;if(!so_real_parts(x,&r,&im)||im||r<0||r>86400)return so_err("ValueError","invalid recv timeout");return so_num(PY3_SOBJ_INT,so_ws_clock()+(long long)ceil(r*1000));}
     if(!w){*handled=0;return 0;}

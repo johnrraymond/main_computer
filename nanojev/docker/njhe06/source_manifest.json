@@ -1,0 +1,21 @@
+{
+  "tools/nanojev_sc26a_execution_smoke.py": "fa7f368f6b78bf37967887546d50271434020a2968b6277676fb9df1048e1fb7",
+  "tools/nanojev_sc25_game_smoke.py": "823b8aa7cddedae4e0a1c3e0d440eb14d2abe7ab096b330fe51cdb05e86e6666",
+  "tools/nanojev_sc25b_temporal_smoke.py": "fb07d1354315a34c2b5510d46a088507d45b96edd2865cc97422962407298f20",
+  "tools/nanojev_sc25b_calibration.py": "a79d2add80328e84c50d6de3be2a812b7dfaed07c9da60d470a9d64fe6e70c46",
+  "tools/nanojev_sc25a_single_round.py": "3db786861b52305582beb92b5d4f6c27ce7ccee008ae3179966ae214a767b042",
+  "tools/nanojev_sc24d_scaled_pair_sampling.py": "dc983883e72fdaaabafe4ad3256cc74641360723fe5e3866980630740eace53c",
+  "tools/nanojev_sc24c_probability_modulation.py": "b077766ec0b97111a1bf57b588b3288becdb8e5c17fe2af70ed616a5b1c6b820",
+  "tools/nanojev_sc24_logit_pilot.py": "c860855ee98f8a1b4678e5c169ab1dc04a199586769618794f5583fe02fe7f74",
+  "tools/nanojev_ai15_native.py": "59d97ba333f18a579390c7af95853220813e280195a12dd720402a39514309ed",
+  "docker/njhe05/encrypted.py": "5f15055b805b600301e285031ed73c43a8d28f9aafe3a0afde639ce7d3b9360f",
+  "docker/njhe05/bench_common.py": "2c7bc9f66083b3df25a147b3fe2a205c7401dfcdf3ef7308fe5668bec19f75ff",
+  "docker/njhe05/host.py": "c64cc903555567ab5ccf5949af8cb0d6f195183a9323dae9d911b8e1a4239ea6",
+  "docker/njhe05a/probe.py": "fe5c3405e81f46f39426eed0fdf423e5921683d9fb12f68d639ef3c63f08e278",
+  "docker/njhe05b/diagnostic_math.py": "ba843f76ac5ce3609075e406be6be1b9bfb7b1b646d0dfc21fdb679874b63284",
+  "docker/njhe05c/probe_arithmetic.py": "0b16b4173853939d67526e0a036e59e00f1f0d4462a529b726060b31a1aae45c",
+  "docker/njhe05d/probe_scale.py": "c65b969a0b73c1bd60442dd514460e1f4cd0fe43c80a6a627bf927130cce4bae",
+  "docker/njhe05e/block_algebra.py": "05f7f8c90901af4096c2655796a63ed19d69c5b5631589de73f293f2a92f2c9d",
+  "docker/njhe05e/block_math.py": "64ace9235d819031400b75fb29c56be34da092cfffd729f011c424f27551cdea",
+  "docker/njhe05e1/telemetry.py": "26e08265798e4079e4e829f2d5426e49df792ac6425a491ea0d6f105ac108ece"
+}

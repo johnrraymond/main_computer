@@ -16,8 +16,8 @@ class Remote:
     def release(self,seq,marker=b'x',slh=None):
         tag='safe-'+str(seq);m={'schema':o.SCHEMA,'repository':o.REPOSITORY,'channel':'safe-mode','sequence':seq,'tag':tag,'artifacts':{}}
         for n in o.NAMES:
-            blob=elf(marker if n=='seh' or slh is None else slh);evidence=b'{"status":"test"}'
-            m['artifacts'][n]={'source_revision':'a'*40,'blob_sha256':sha(blob),'size':len(blob),'platform':o.PLATFORM,'evidence_sha256':sha(evidence),'evidence_size':len(evidence),'admission':'scoped-native-testing-only'}
+            blob=elf(n.encode()+(marker if n=='seh' or slh is None else slh));evidence=raw_manifest({'name':n,'entry':o.SERVICE_ENTRIES[n],'source_revision':'a'*40,'blob_sha256':sha(blob),'size':len(blob),'admission':'scoped-native-testing-only','production_promotion':False})
+            m['artifacts'][n]={'entry':o.SERVICE_ENTRIES[n],'source_revision':'a'*40,'blob_sha256':sha(blob),'size':len(blob),'platform':o.PLATFORM,'evidence_sha256':sha(evidence),'evidence_size':len(evidence),'admission':'scoped-native-testing-only'}
             self.objects[tag,n+'-linux-x86_64']=blob;self.objects[tag,n+'-verification.json']=evidence
         raw=raw_manifest(m);self.objects[tag,'manifest.json']=raw;self.tag=tag;return sha(raw)
     def latest(self):
@@ -45,7 +45,7 @@ def test_atomic_pair_pull_and_unchanged_assets(fixture):
     _,r,s=fixture;a=r.release(1);assert s.safe_mode()['active']==a;assert s.status()['cache']=='VERIFIED_SCOPED_BUILD'
     r.calls.clear();assert s.pull_latest()['active']==a;assert r.calls==['manifest.json']
     b=r.release(2,b'x',b'y');r.calls.clear();assert s.pull_latest()['active']==b
-    assert r.calls==['manifest.json','slh-linux-x86_64'];assert len(s.history())==2
+    assert r.calls==['manifest.json','stable-hub-linux-x86_64','stable-hub-verification.json'];assert len(s.history())==2
     assert s.inspect(a)['sequence']==1
 
 
@@ -74,12 +74,12 @@ def test_equivocation_refused(fixture):
     assert s.status()['active']==a
 
 
-@pytest.mark.parametrize('asset',['manifest.json','slh-linux-x86_64','slh-verification.json'])
+@pytest.mark.parametrize('asset',['manifest.json','stable-hub-linux-x86_64','stable-hub-verification.json'])
 def test_tamper_preserves_active_pair(fixture,asset):
     _,r,s=fixture;a=r.release(1);s.pull_latest();r.release(2,b'y')
     data=r.objects[r.tag,asset];r.objects[r.tag,asset]=data[:-1]+bytes([data[-1]^1])
     # For unchanged evidence the receiver can satisfy the signed hash from cache, so invalidate that candidate.
-    if asset=='slh-verification.json':(s.directory(a)/asset).unlink()
+    if asset=='stable-hub-verification.json':(s.directory(a)/asset).unlink()
     with pytest.raises(RevisionError):s.pull_latest()
     assert s.status()['active']==a
 
@@ -93,7 +93,7 @@ def test_offline_cache_verified_and_no_fallback_on_bad_manifest(fixture):
 
 
 def test_toggle_during_automatic_pull_does_not_activate(fixture):
-    _,r,s=fixture;a=r.release(1);s.pull_latest();r.release(2,b'z');r.onget=lambda name:s.set_auto(False) if name=='slh-linux-x86_64' else None
+    _,r,s=fixture;a=r.release(1);s.pull_latest();r.release(2,b'z');r.onget=lambda name:s.set_auto(False) if name=='stable-hub-linux-x86_64' else None
     with pytest.raises(RevisionError,match='disabled during retrieval'):s.pull_latest(automatic=True)
     assert s.status()['active']==a;assert not s.status()['autoUpdate']
 

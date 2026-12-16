@@ -270,5 +270,7 @@ def test_confirmed_replacement_not_builder_preflight_owns_shutdown():
     assert body.index('UPGRADE_PRIOR_ENVIRONMENT_REQUIRED') < body.index('stop_selected_installation(install_root, mode_key)')
     guard = helper.split('function Assert-DebugInstallTarget {', 1)[1].split('function Confirm-DebugPreservation', 1)[0]
     assert 'Get-NetTCPConnection' not in guard and 'Stop-Process' not in guard
-    assert 'Setup will stop this installation after you confirm.' in builder
+    runtime_page = builder.split('Function ContainerRuntimePage\n',1)[1].split('FunctionEnd',1)[0]
+    assert runtime_page.index('${If} $ExistingSlotAtSelection == "1"') < runtime_page.index('${If} $InstallAction == "upgrade"') < runtime_page.index('${OrIf} $InstallAction == "fresh"') < runtime_page.index('Setup will stop this installation after you confirm.')
+    assert runtime_page.index('$InstallAction == "maintenance"') < runtime_page.index('Setup will stop this installation after you confirm.')
     assert 'VERIFY_INSTALL_DEBUG_RUNNING' not in helper

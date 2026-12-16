@@ -854,10 +854,14 @@ def test_application_qualification_uses_real_native_oracle_and_truth_gate(scoped
     release = audit.run_audit(audit.parse_args(['--release-gate', '--now', '2026-12-11T01:00:00Z',
         '--runtime-evidence', str(paths[0]), '--acceptance-evidence', str(paths[1])]), repo=ROOT)
     assert release['summary']['status'] == 'fail'
-    assert release['summary']['appCount'] == 22
-    assert release['nativeOperationalProofs']['calculator']['status'] == 'blocked'
+    assert release['summary']['appCount'] == 20
+    assert release['retiredApplications'] == ['git-tools', 'website-builder']
+    assert not set(release['truthSnapshot']['appIds']) & set(release['retiredApplications'])
+    assert release['nativeOperationalProofs'] == {}
     codes = {reason['code'] for reason in release['auditLevelReasons']}
-    assert {'audit-runtime-evidence-partial-scope', 'audit-acceptance-evidence-partial-scope'} <= codes
+    assert 'audit-acceptance-evidence-partial-scope' in codes
+    assert 'audit-runtime-evidence-partial-scope' not in codes
+    assert release['evidenceInputs']['runtime']['selection'] == 'release-excluded'
 
 
 @pytest.mark.parametrize('defect,label,reason', [
@@ -937,3 +941,158 @@ def test_application_qualification_requires_semantic_proof():
     result = audit.app_enforcement(fake_truth(), require_fresh_runtime=True, require_acceptance=True, qualification=True)
     assert result['blocking'] is True
     assert 'audit-application-semantic-runtime-not-proven' in result['reasonCodes']
+
+
+def test_release_retirement_projection_preserves_active_truth_and_counts():
+    from main_computer.mcel_application_authority import retired_application_ids
+    rows = [fake_truth('calculator'), fake_truth('git-tools', blocking_code='retired'),
+            fake_truth('website-builder', blocking_code='retired'),
+            fake_truth('worker', blocking_code='active-failure')]
+    original = {'apps': rows, 'appIds': [row['appId'] for row in rows], 'appCount': 4,
+                'statusCounts': {'blocked': 3, 'runtime-proven': 1},
+                'findingCounts': {'retired': 2, 'active-failure': 1}}
+    scoped = audit.release_truth_snapshot(original, retired_application_ids())
+    assert scoped['apps'] == [rows[0], rows[3]]
+    assert scoped['appIds'] == ['calculator', 'worker']
+    assert scoped['appCount'] == 2
+    assert scoped['statusCounts'] == {'blocked': 1, 'runtime-proven': 1}
+    assert scoped['findingCounts'] == {'active-failure': 1}
+    assert original['appCount'] == 4
+    assert len(original['apps']) == 4
+
+
+def test_retirement_scope_follows_production_boundaries(monkeypatch):
+    from main_computer.mcel_application_authority import retired_application_ids
+    from main_computer.revision_service import cutover
+    from main_computer import web_studio_retirement
+    assert retired_application_ids() == {'git-tools', 'website-builder'}
+    monkeypatch.setattr(cutover, 'retired', lambda: False)
+    assert retired_application_ids() == {'website-builder'}
+    monkeypatch.setattr(web_studio_retirement, 'retired_api', lambda path: False)
+    assert not retired_application_ids()
+
+
+@pytest.mark.parametrize('flog_state', ['missing', 'malformed', 'failed', 'stale', 'partial'])
+def test_release_flog_independent_functional_acceptance(tmp_path, monkeypatch, flog_state):
+    """Exercise real evidence selection and contract admission, with unrelated
+    Node/portable authorities isolated. Never issue a real release certificate."""
+    from types import SimpleNamespace
+    from main_computer import mcel_acceptance_runner as runner
+    from tools import release_application_gate as gate
+    block = SimpleNamespace(block_id='demo.acceptance.one', app='demo', status='specified',
+                            block_type='mcel-acceptance', fields={}, source_file='demo.md',
+                            start_line=1, end_line=2)
+    binding = runner.Binding('demo.binding', 'demo', block.block_id, 'pytest', ('tests/test_demo.py',), '')
+    monkeypatch.setattr(runner, 'load_requirements_registry', lambda repo: SimpleNamespace(blocks=[block]))
+    monkeypatch.setattr(runner, 'load_bindings', lambda *args: ({block.block_id: binding}, {}))
+    monkeypatch.setattr(runner, 'load_package_acceptance', lambda *args: ([], {}, {}))
+    provenance = {'schema': 'mcel-repository-provenance-v3', 'algorithm': 'sha256-source-path-content-v2',
+                  'fingerprint': 'a'*64, 'scope': 'snapshot-mcel-authority-v3', 'selectionMethod': 'snapshot-source-roots'}
+    monkeypatch.setattr(audit, 'build_repository_provenance', lambda repo: provenance)
+    def bridge(**kwargs):
+        assert kwargs['runtime_evidence'] is None
+        assert kwargs['browser_bindings'] == {}
+        return {'truthSnapshot': fake_snapshot(fake_truth('demo', maturity='semantic-runtime',
+                runtime_present=False, runtime_proven=False, semantic_proven=False,
+                acceptance_present=kwargs['acceptance_evidence'] is not None)),
+                'loaderDiagnostics': [], 'authorities': {}, 'sourceInventory': {}}
+    monkeypatch.setattr(audit, 'run_truth_gate', bridge)
+    def forbidden_portable(*args, **kwargs):
+        pytest.fail('Host release must not invoke standalone portable certification or promotion')
+    monkeypatch.setattr(audit, 'apply_portable_certification', forbidden_portable)
+    monkeypatch.setattr(audit, 'apply_active_portable_promotion', forbidden_portable)
+    receipt = {**runner.contract_identity(block, binding), 'executed': True, 'passed': True,
+               'status': 'pass', 'returnCode': 0, 'command': ['python', '-m', 'pytest', *binding.selectors, '-q', '--color=no'],
+               'stdout': '1 passed in 0.10s', 'summary': {'passed': 1}, 'testCount': 1}
+    acceptance = {'schema': runner.REPORT_SCHEMA, 'generatedAt': '2026-12-11T00:00:00Z',
+                  'repositoryProvenance': provenance, 'evidenceScope': runner.build_evidence_scope(
+                      selected_apps=[], covered_apps=['demo'], all_apps=['demo']),
+                  'results': [{'appId':'demo', 'status':'pass', 'passed':True, 'contracts':[receipt]}]}
+    path = tmp_path / audit.DEFAULT_ACCEPTANCE_EVIDENCE
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(acceptance), encoding='utf-8')
+    runtime = tmp_path / audit.DEFAULT_RUNTIME_EVIDENCE
+    runtime.parent.mkdir(parents=True)
+    if flog_state != 'missing':
+        runtime.write_text('not json' if flog_state == 'malformed' else json.dumps({
+            'schema':'mcel-runtime-flog-report-v2', 'generatedAt':'2020-01-01T00:00:00Z' if flog_state == 'stale' else '2026-12-11T00:00:00Z',
+            'repositoryProvenance': provenance, 'summary': {'status':'fail'},
+            'evidenceScope': {'canonical': flog_state != 'partial'}}), encoding='utf-8')
+    args = audit.parse_args(['--release-gate', '--latest-runtime-evidence', '--now', '2026-12-11T01:00:00Z', '--no-write'])
+    report = audit.run_audit(args, repo=tmp_path)
+    assert report['summary']['status'] == 'pass', report['auditLevelReasons']
+    assert report['summary']['evidenceInputStatuses']['runtime'] == 'not-required-for-release'
+    assert report['summary']['portableCertificationStatus'] == 'not-required-for-release'
+    assert report['configuration']['requirePortableCertification'] is False
+    assert report['summary']['runtimeSurfaceProvenCount'] == 0
+    assert report['summary']['semanticRuntimeProvenCount'] == 0
+    authority = {'status':'PASS','canonicalCount':1,'retiredApplications':report['retiredApplications'],
+                 'applications':[{'appId':'demo','declaredMount':'semantic','routeEvidence':{'active':True},'acceptanceBindings':['demo.binding']}]}
+    requirements = {'valid':True,'strict_schema_ready':True,'app_contracts':{'demo':{'contract_complete':True}}}
+    assert gate.assess(authority, report, requirements)['status'] == 'PASS'
+    # A passing aggregate cannot hide an absent, failed, or filtered execution.
+    from copy import deepcopy
+    for defect in ('missing-contract', 'failed-contract', 'filtered', 'partial', 'stale', 'mismatch'):
+        bad = deepcopy(acceptance)
+        record = bad['results'][0]['contracts'][0]
+        if defect == 'missing-contract':
+            bad['results'][0]['contracts'] = []
+        elif defect == 'failed-contract':
+            record.update(status='fail', passed=False, returnCode=1)
+        elif defect == 'filtered':
+            record['command'].extend(['-k', 'some_test'])
+        elif defect == 'partial':
+            bad['evidenceScope'] = runner.build_evidence_scope(
+                selected_apps=['demo'], covered_apps=['demo'], all_apps=['demo'])
+        elif defect == 'stale':
+            bad['generatedAt'] = '2020-01-01T00:00:00Z'
+        elif defect == 'mismatch':
+            bad['repositoryProvenance']['fingerprint'] = 'b'*64
+        path.write_text(json.dumps(bad), encoding='utf-8')
+        report = audit.run_audit(args, repo=tmp_path)
+        assert report['summary']['status'] == 'fail', defect
+        expected = ('audit-release-acceptance-contracts-not-proven'
+                    if defect in ('missing-contract', 'failed-contract', 'filtered')
+                    else 'audit-release-acceptance-not-admitted')
+        assert expected in {r['code'] for r in report['auditLevelReasons']}, defect
+        assert gate.assess(authority, report, requirements)['status'] == 'BLOCKED'
+
+
+@pytest.mark.parametrize('extra', ['--require-fresh-runtime', '--require-portable-promotion', '--require-portable-certification'])
+def test_release_and_explicit_runtime_qualification_are_separate(extra):
+    with pytest.raises(audit.McelTruthAuditError, match='separately from --release-gate'):
+        audit.run_audit(audit.parse_args(['--release-gate', extra]), repo=ROOT)
+
+
+@pytest.mark.parametrize("app_id", ["email", "slh", "wallet", "worker", "revision-control", "web-studio"])
+def test_release_admits_both_package_and_central_contract_records(app_id):
+    # Synthetic execution records test the verifier only, never become receipts.
+    from main_computer import mcel_acceptance_runner as runner
+    registry = runner.load_requirements_registry(ROOT)
+    blocks, bindings, _ = runner.discover_acceptance_sources(ROOT, registry)
+    records = []
+    for block in blocks:
+        if block.app != app_id:
+            continue
+        binding = bindings[block.block_id]
+        records.append({**runner.contract_identity(block, binding),
+                        "executed": True, "passed": True, "status": "pass",
+                        "returnCode": 0, "command": ["python", "-m", "pytest", *binding.selectors, "-q", "--color=no"],
+                        "stdout": "1 passed in 0.10s", "summary": {"passed": 1}, "testCount": 1})
+    assert records
+    if app_id in {"email", "slh", "wallet", "worker"}:
+        assert any(record["bindingSource"] == "package" for record in records)
+    report = {"results": [{"appId": app_id, "status": "pass", "passed": True, "contracts": records}]}
+    assert audit._native_effect_contracts_pass(ROOT, registry, app_id, report)
+    records[0]["bindingSourcePath"] = "incorrect-source"
+    assert not audit._native_effect_contracts_pass(ROOT, registry, app_id, report)
+
+
+def test_successors_have_truth_acceptance_counts():
+    result = audit.run_truth_gate(repo=ROOT, runtime_evidence=None, acceptance_evidence=None,
+                                  now="2026-12-13T00:00:00Z", max_evidence_age_ms=0)
+    by_app = {row["appId"]: row for row in result["truthSnapshot"]["apps"]}
+    for app_id, expected in (("revision-control", 4), ("web-studio", 5)):
+        assert by_app[app_id]["requirements"]["acceptanceContractCount"] == expected
+        assert by_app[app_id]["requirements"]["contractComplete"] is True
+        assert by_app[app_id]["claims"]["acceptanceProven"] is False

@@ -651,10 +651,14 @@ def _apply_worker_live_session_provider_overrides(provider: Any, command: dict[s
 
     provider_options = _worker_live_session_provider_options_from_command(command)
     think_value = _worker_live_session_think_value_from_command(command)
-    if provider_options and hasattr(provider, "options"):
+    is_ollama = getattr(provider, "name", "") == "ollama"
+    if (provider_options or is_ollama) and hasattr(provider, "options"):
         existing = getattr(provider, "options", None)
         merged = dict(existing) if isinstance(existing, dict) else {}
         merged.update(provider_options)
+        if is_ollama:
+            merged.setdefault("num_predict", 8192)
+            merged.setdefault("num_ctx", 16384)
         setattr(provider, "options", merged)
     if think_value is not None and hasattr(provider, "think"):
         lowered = str(think_value).strip().lower()
@@ -667,7 +671,7 @@ def _apply_worker_live_session_provider_overrides(provider: Any, command: dict[s
         else:
             resolved_think = think_value
         setattr(provider, "think", resolved_think)
-    if provider_options or think_value is not None:
+    if provider_options or think_value is not None or is_ollama:
         append_text_log(
             log_file,
             "worker live-session provider overrides applied",

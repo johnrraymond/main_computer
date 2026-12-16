@@ -74,7 +74,7 @@ def test_current_source_oversize_exception(fixture):
     assert all(list(forced.values()).count(forced[n])==1 for n in expected)
 
 def test_cli_requires_explicit_profile(tmp_path):
-    from tools.python3_to_bend2 import law_slh
+    from tools.python3_to_bend2 import law_stable_hub
     for args in (['--partition-strategy','profile'],['--partition-profile','weights.json'],['--partition-strategy','profile','--partition-profile','weights.json','--source-only']):
-        with pytest.raises(SystemExit) as e:law_slh.main(args)
+        with pytest.raises(SystemExit) as e:law_stable_hub.main(args)
         assert e.value.code==2

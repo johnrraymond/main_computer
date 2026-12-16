@@ -154,3 +154,205 @@ def test_partial_preflight_not_certification(tmp_path,monkeypatch,health,tests):
     put(tmp_path,'release_reports/partial.json',row)
     found,_=r.historical(tmp_path)
     assert 'source-preflight' not in found
+
+
+def test_preflight_discovery_distinguishes_historical_and_current_source(tmp_path, monkeypatch):
+    from tools.release_proof_provenance import needs_refresh
+    source(tmp_path)
+    monkeypatch.setattr(d, 'run_step', lambda step, **kw: d.StepResult(step.name, step.command, 0, '', '', 0.01))
+    old = d.build_release_evidence(tmp_path, d.run_preflight(tmp_path, bind_source=True))
+    old_ref = put(tmp_path, 'release_reports/old.json', old)
+    found, _ = r.historical(tmp_path)
+    assert found['source-preflight']['matches_current_source'] is True
+    assert not needs_refresh(found['source-preflight'])
+    (tmp_path/'pyproject.toml').write_text('[project]\nversion="0.1.0"\n# changed\n')
+    found, _ = r.historical(tmp_path)
+    assert found['source-preflight']['sha256'] == old_ref['sha256']
+    assert needs_refresh(found['source-preflight'])
+    current = d.build_release_evidence(tmp_path, d.run_preflight(tmp_path, bind_source=True))
+    new_ref = put(tmp_path, 'release_reports/current.json', current)
+    # Even a more recently copied historical report must not shadow exact proof.
+    import os
+    new_path = tmp_path/'release_reports/current.json'
+    old_path = tmp_path/'release_reports/old.json'
+    latest = new_path.stat().st_mtime + 10
+    os.utime(old_path, (latest, latest))
+    found, _ = r.historical(tmp_path)
+    assert found['source-preflight']['sha256'] == new_ref['sha256']
+    assert found['source-preflight']['matches_current_source'] is True
+
+
+@pytest.fixture
+def installation_fixture_receipt(tmp_path,monkeypatch):
+    from xml.etree import ElementTree as ET
+    from tools import install_recovery_smoke as smoke
+    from datetime import datetime,timezone
+    monkeypatch.setattr(smoke,'release_source_digest',lambda root:'a'*64)
+    directory=tmp_path/smoke.RELEASE_BASE/'run'
+    directory.mkdir(parents=True)
+    counts={'test_install_user_file_revert':12,'test_install_recovery_inventory':15,
+            'test_install_software_rollback':34,'test_install_data_recovery':22,
+            'test_install_migrations':15}
+    xml=ET.Element('testsuite')
+    for selector in smoke.RELEASE_TESTS:
+        name=Path(selector).stem
+        for i in range(counts.get(name,1)):
+            ET.SubElement(xml,'testcase',classname=name+'.TestFixture',name=f'test_{i}')
+    witnesses={
+        'test_installed_readiness_boundary':['test_windows_native_powershell_driver_and_caller'],
+        'test_post_install_verification':['test_real_install_copy_preserves_manifest_and_verifier'],
+        'test_installer_recovery_integration':['test_native_nsis_definition_compiles','test_setup_revert_uses_production_swap','test_setup_backup_restore_real_bytes_and_other_lane_untouched'],
+        'test_windows_nsis_installer_v7_host_requirements':['test_v7_hard_gates_selected_container_runtime_with_runtime_specific_guidance'],
+        'test_managed_install_upgrade':['test_confirmed_replacement_not_builder_preflight_owns_shutdown'],
+    }
+    for module,tests in witnesses.items():
+        for name in tests:
+            ET.SubElement(xml,'testcase',classname=module,name=name)
+    detail=directory/'pytest.xml'; ET.ElementTree(xml).write(detail)
+    row={'schema':'mc.install-recovery-smoke.v1','scope':'disposable-installations-real-storage',
+         'release_fixtures':True,'platform':'win32','selectors':list(smoke.RELEASE_TESTS),
+         'status':'PASS','exit_code':0,'failures':[],'skipped':[],
+         'native_installed_lifecycle':False,'live_state_mutated':False,'financial_replay':False,
+         'started_at':datetime.now(timezone.utc).isoformat(),'finished_at':datetime.now(timezone.utc).isoformat(),
+         'source_before':'a'*64,'source_after':'a'*64,'junit_sha256':r.sha(detail),
+         'total':len(xml),'passed':len(xml)}
+    for key,count in [('user_file',12),('cleanup',15),('rollback',34),('recovery',22)]:
+        row[key+'_cases']=row[key+'_passed']=count
+    path=directory/'report.json';path.write_text(json.dumps(row))
+    return path,row,detail,xml
+
+
+def test_install_fixture_proof_exact_and_stale(tmp_path,monkeypatch,installation_fixture_receipt):
+    from tools import install_recovery_smoke as smoke
+    path,row,detail,_=installation_fixture_receipt
+    proof=checks.installation_fixture_proof(tmp_path,path)
+    assert proof['matches_current_source'] is True
+    assert proof['native_installed_lifecycle'] is False
+    assert proof['detail_sha256']==r.sha(detail)
+    monkeypatch.setattr(smoke,'release_source_digest',lambda root:'b'*64)
+    assert checks.installation_fixture_proof(tmp_path,path)['matches_current_source'] is False
+
+
+@pytest.mark.parametrize('change', [{'platform':'linux'},{'release_fixtures':False},
+    {'native_installed_lifecycle':True},{'source_after':'b'*64},{'exit_code':1},
+    {'status':'FAIL'},{'selectors':[]},{'passed':0},{'live_state_mutated':True}])
+def test_install_fixture_refuses_invalid_envelope(tmp_path,installation_fixture_receipt,change):
+    path,row,_,_=installation_fixture_receipt
+    path.write_text(json.dumps({**row,**change}))
+    with pytest.raises(ValueError): checks.installation_fixture_proof(tmp_path,path)
+
+
+@pytest.mark.parametrize('kind',['missing-suite','missing-witness','failed','skipped','duplicate','tamper'])
+def test_install_fixture_refuses_invalid_junit(tmp_path,installation_fixture_receipt,kind):
+    from xml.etree import ElementTree as ET
+    path,row,detail,xml=installation_fixture_receipt
+    if kind=='missing-suite':
+        for child in list(xml):
+            if child.get('classname','').split('.')[0]=='test_installed_readiness_boundary': xml.remove(child)
+    elif kind=='missing-witness': xml.remove(xml[-1])
+    elif kind=='failed': ET.SubElement(xml[0],'failure')
+    elif kind=='skipped': ET.SubElement(xml[0],'skipped')
+    elif kind=='duplicate': xml.append(deepcopy(xml[0]))
+    else: xml[0].set('name','tampered')
+    ET.ElementTree(xml).write(detail)
+    if kind!='tamper':
+        row.update(junit_sha256=r.sha(detail),total=len(xml),passed=len(xml))
+        path.write_text(json.dumps(row))
+    with pytest.raises(ValueError): checks.installation_fixture_proof(tmp_path,path)
+
+
+def _scoped_installation_receipt(tmp_path, monkeypatch, receipt):
+    from tools import install_recovery_smoke as smoke
+    path, row, _, _ = receipt
+    for relative in (*smoke.RELEASE_TESTS, 'tests/conftest.py',
+                     'tests/test_unrelated.py', 'tests/fixtures/fixture.txt',
+                     'main_computer/bootstrap/upgrade.py', 'main_computer/config/settings.json',
+                     'scripts/windows/installer.ps1', 'tools/install_recovery_smoke.py',
+                     'tools/release_acceptance.py', 'pretty_docs/release-acceptance-0.1.0.md',
+                     'pretty_docs/requirements.md', 'pyproject.toml'):
+        p = tmp_path/relative
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text('# '+relative)
+    snap = smoke.release_fixture_snapshot(tmp_path)
+    row.update(source_scope=smoke.RELEASE_FIXTURE_SOURCE_SCOPE, source_manifest=snap['manifest'],
+               source_before=snap['digest'], source_after=snap['digest'])
+    path.write_text(json.dumps(row))
+    return path, row
+
+
+def test_scoped_install_fixtures_reuse_despite_unrelated_test_and_review_changes(tmp_path, monkeypatch, installation_fixture_receipt):
+    from tools import release_harness_source as source
+    from tools.release_proof_provenance import needs_refresh
+    path, row = _scoped_installation_receipt(tmp_path, monkeypatch, installation_fixture_receipt)
+    whole_before = source.scan(tmp_path,progress=lambda _:None)['digest']
+    (tmp_path/'tests/test_unrelated.py').write_text('different')
+    (tmp_path/'tests/test_new_unrelated.py').write_text('new test')
+    (tmp_path/'tools/release_acceptance.py').write_text('new review logic')
+    (tmp_path/'pretty_docs/release-acceptance-0.1.0.md').write_text('new release review')
+    assert source.scan(tmp_path,progress=lambda _:None)['digest'] != whole_before
+    proof = checks.installation_fixture_proof(tmp_path,path)
+    assert proof['matches_current_source'] is True
+    assert proof['source_scope_comparison']['equivalent'] is True
+    assert not needs_refresh(proof)
+    assert proof['native_installed_lifecycle'] is False
+
+
+@pytest.mark.parametrize('relative', ['main_computer/bootstrap/upgrade.py',
+    'main_computer/config/settings.json', 'scripts/windows/installer.ps1',
+    'tests/test_install_migrations.py', 'tests/conftest.py', 'tests/fixtures/fixture.txt',
+    'tools/install_recovery_smoke.py', 'pretty_docs/requirements.md', 'pyproject.toml',
+    'main_computer/new_unknown_dependency.py'])
+def test_scoped_install_fixtures_require_refresh_for_relevant_or_unknown_changes(tmp_path,monkeypatch,installation_fixture_receipt,relative):
+    from tools.release_proof_provenance import needs_refresh, proof_plan
+    path, row = _scoped_installation_receipt(tmp_path,monkeypatch,installation_fixture_receipt)
+    (tmp_path/relative).write_text('changed')
+    proof = checks.installation_fixture_proof(tmp_path,path)
+    assert proof['matches_current_source'] is False
+    assert proof['source_scope_comparison']['blocking_paths'] == [relative]
+    assert needs_refresh(proof)
+    plan = proof_plan({'install-release-fixtures':proof}, [], {}, {'PACKAGE/clean-install': ['install-release-fixtures']})
+    assert plan['install-release-fixtures']['blocking_paths'] == [relative]
+
+
+def test_scoped_install_fixtures_deleted_dependency_blocks_reuse(tmp_path,monkeypatch,installation_fixture_receipt):
+    path, row = _scoped_installation_receipt(tmp_path,monkeypatch,installation_fixture_receipt)
+    relative = 'main_computer/bootstrap/upgrade.py'
+    (tmp_path/relative).unlink()
+    proof = checks.installation_fixture_proof(tmp_path,path)
+    assert proof['source_scope_comparison']['blocking_paths'] == [relative]
+
+
+@pytest.mark.parametrize('kind', ['altered-digest','missing-selector','unknown-scope','missing-scope','missing-manifest','excluded-path','recorded-drift'])
+def test_scoped_install_fixtures_refuse_invalid_scope(tmp_path,monkeypatch,installation_fixture_receipt,kind):
+    from tools import install_recovery_smoke as smoke
+    path,row = _scoped_installation_receipt(tmp_path,monkeypatch,installation_fixture_receipt)
+    if kind == 'altered-digest':
+        row['source_manifest']['main_computer/bootstrap/upgrade.py'] = 'a'*64
+    elif kind == 'missing-selector':
+        row['source_manifest'].pop(smoke.RELEASE_TESTS[0])
+        row['source_before'] = row['source_after'] = smoke.release_fixture_digest(row['source_manifest'])
+    elif kind == 'unknown-scope': row['source_scope'] = 'unknown'
+    elif kind == 'missing-scope': row.pop('source_scope')
+    elif kind == 'missing-manifest': row.pop('source_manifest')
+    elif kind == 'excluded-path':
+        row['source_manifest']['tests/test_unrelated.py'] = 'a'*64
+        row['source_before'] = row['source_after'] = smoke.release_fixture_digest(row['source_manifest'])
+    else: row['changed_paths_during_run'] = ['main_computer/bootstrap/upgrade.py']
+    path.write_text(json.dumps(row))
+    with pytest.raises(ValueError): checks.installation_fixture_proof(tmp_path,path)
+
+
+def test_installation_fixture_selected_test_imports_are_in_scope():
+    from tools import install_recovery_smoke as smoke
+    # Real current source, not a synthetic selection.
+    smoke.release_fixture_snapshot(smoke.ROOT)
+
+
+@pytest.mark.parametrize('new_import', ['from test_unrelated import helper',
+    'from tests import test_unrelated', 'from tools import release_acceptance'])
+def test_installation_fixture_refuses_new_unscoped_test_import(tmp_path,monkeypatch,installation_fixture_receipt,new_import):
+    from tools import install_recovery_smoke as smoke
+    _scoped_installation_receipt(tmp_path,monkeypatch,installation_fixture_receipt)
+    (tmp_path/smoke.RELEASE_TESTS[0]).write_text(new_import+'\n')
+    with pytest.raises(ValueError,match='INSTALL_FIXTURE_TEST_DEPENDENCY_OUT_OF_SCOPE'):
+        smoke.release_fixture_snapshot(tmp_path)

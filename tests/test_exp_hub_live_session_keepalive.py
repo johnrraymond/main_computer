@@ -547,10 +547,10 @@ def test_exp_hub_live_session_selection_repairs_missing_market_row_without_worke
         submit_thread.start()
         offer = _ws_recv_json(worker_sock)
         assert offer["type"] == "hub.work.offer"
-        assert offer["work"]["timeout_seconds"] == 300.0
-        assert offer["work"]["worker_timeout_seconds"] == 300.0
-        assert offer["work"]["max_runtime_seconds"] == 300.0
-        assert offer["work"]["local_ai_timeout_seconds"] == 300.0
+        assert offer["work"]["timeout_seconds"] == 1800.0
+        assert offer["work"]["worker_timeout_seconds"] == 1800.0
+        assert offer["work"]["max_runtime_seconds"] == 1800.0
+        assert offer["work"]["local_ai_timeout_seconds"] == 1800.0
         _ws_send_json(
             worker_sock,
             {

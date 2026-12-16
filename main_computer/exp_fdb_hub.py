@@ -90,7 +90,7 @@ from main_computer.hub_credit_indexer import HubCreditIndexer, wallet_account_id
 
 
 DEFAULT_EXP_FDB_HUB_PORT = DEFAULT_HUB_PORT + 100
-DEFAULT_EXP_LIVE_SESSION_LOCAL_AI_TIMEOUT_SECONDS = 300.0
+DEFAULT_EXP_LIVE_SESSION_LOCAL_AI_TIMEOUT_SECONDS = 1800.0
 DEFAULT_EXP_FDB_NAMESPACE = "main-computer-exp-fdb"
 # Opt-in independently of Stable. Never enable Temporal in Experimental merely
 # because the Stable Hub has an address configured.

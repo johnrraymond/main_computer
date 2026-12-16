@@ -447,21 +447,46 @@ def SOFdb.wait(future: String) -> IO(String):
     SOFdb.wait_loop(future,pause)
 '''
 
+def reviewed_search_regex(pattern):
+    # A single greedy repetition or literal concatenation has no competing
+    # greedy paths. Retain Python's selection rule rather than generalizing
+    # POSIX longest-match behavior to arbitrary regex syntax.
+    if not reviewed_regex(pattern):return False
+    import re
+    atoms=re.sub(r'\[[^\]]+\]','X',pattern)
+    return len(re.findall(r'[+*?]|\{[0-9]+(?:,[0-9]+)?\}',atoms))<=1
+
+
 def reviewed_regex(pattern):
     import re
     # Concatenated ASCII literals/classes, optionally bounded repetitions and
     # absolute/start/end anchors. No alternation, escapes in classes, or
     # locale-dependent shorthand classes. Python and POSIX agree on this domain.
     if type(pattern) is not str or not pattern.isascii() or len(pattern)>512:return False
-    atom=r'(?:[A-Za-z0-9_:/-]|\[[A-Za-z0-9_.:/-]+\])'
+    atom=r'(?:[A-Za-z0-9_:/-]|\\[.\\]|\[[A-Za-z0-9_.:/-]+\])'
     if not re.fullmatch(r'\^?(?:'+atom+r'(?:[+*?]|\{[0-9]{1,3}(?:,[0-9]{1,3})?\})?)+(?:\$|\\Z)?',pattern):return False
     try:re.compile(pattern)
     except re.error:return False
     return True
 
-BUILTINS = {'str','repr','bool','len','isinstance','dict','list','tuple','set','sorted','max','min','int','range','enumerate','print','getattr','setattr','sum','all','any','open','id','type','callable','float','format','iter','next','object','divmod','bytes','bytearray','hex','round','map','pow'}
-ERRORS = {'ValueError','TypeError','RuntimeError','KeyError','IndexError','AttributeError','NameError','UnboundLocalError','OSError','TimeoutError','ConnectionError','FileNotFoundError','FileExistsError','Exception','BaseException','JSONDecodeError','AssertionError','ZeroDivisionError','OverflowError','UnicodeError','UnicodeDecodeError','UnicodeEncodeError','StopIteration','ImportError','ModuleNotFoundError','KeyboardInterrupt','BlockingIOError','InterruptedError'}
-FOREIGN_IMPORTS = {'fdb':{'api_version','open','tuple','tuple.pack','tuple.range','FDBError','transactional'},'fdb.tuple':{'pack','range'},'json':{'loads','dumps','JSONDecodeError'},'pathlib':{'Path'},'re':{'fullmatch','findall','compile'},'threading':{'Lock','RLock','Event','Condition','Thread','Timer','local','get_ident'},'queue':{'Queue','Empty','Full'},'collections':{'deque'},'typing':None,'http':{'HTTPStatus','HTTPStatus.OK','HTTPStatus.SERVICE_UNAVAILABLE'},'argparse':{'ArgumentParser'},'os':{'getenv','environ','path','fsync','replace'},'tempfile':{'NamedTemporaryFile'},'hashlib':{'sha256'},'hmac':{'new'},'base64':{'b64encode','urlsafe_b64encode','b64decode','urlsafe_b64decode','binascii','binascii.Error'},'secrets':{'token_urlsafe'},'time':{'time_ns','monotonic_ns','monotonic','sleep'},'sys':{'stderr','stdout'},'contextlib':{'nullcontext'},'cryptography.exceptions':{'InvalidSignature'},'websockets.exceptions':{'ConnectionClosed'},'websockets.sync.server':{'serve'},'dataclasses':{'dataclass','replace','asdict','field','is_dataclass','FrozenInstanceError'},'datetime':{'datetime','datetime.now','datetime.fromisoformat','timezone','timezone.utc','timedelta'},'cryptography.hazmat.primitives':{'hashes','serialization','hashes.SHA256','serialization.Encoding','serialization.Encoding.PEM','serialization.Encoding.DER','serialization.PublicFormat','serialization.PublicFormat.SubjectPublicKeyInfo','serialization.load_pem_public_key'},'cryptography.hazmat.primitives.asymmetric':{'ec','ec.SECP256R1','ec.ECDSA','ec.EllipticCurvePublicKey','ec.generate_private_key'}}
+def reviewed_prefix_alternatives(pattern):
+    # Only a top-level noncapturing group with fixed reviewed arms. Preserve
+    # Python's left-to-right choice; POSIX longest-alternative choice differs.
+    if type(pattern) is not str or not pattern.startswith('^(?:') or not pattern.endswith(')'):
+        return None
+    arms=pattern[4:-1].split('|')
+    if not 2<=len(arms)<=16:return None
+    arms=['^'+arm for arm in arms]
+    if all(reviewed_search_regex(arm) and not arm.endswith(('$',r'\Z')) for arm in arms):return arms
+    return None
+
+BUILTINS = {'str','repr','bool','len','isinstance','dict','list','tuple','set','sorted','max','min','int','range','enumerate','print','getattr','hasattr','setattr','sum','all','any','open','id','type','callable','float','format','iter','next','object','divmod','bytes','bytearray','hex','round','map','pow'}
+ERRORS = {'ValueError','TypeError','RuntimeError','KeyError','IndexError','AttributeError','NameError','UnboundLocalError','OSError','TimeoutError','ConnectionError','FileNotFoundError','FileExistsError','Exception','BaseException','JSONDecodeError','AssertionError','ZeroDivisionError','OverflowError','UnicodeError','UnicodeDecodeError','UnicodeEncodeError','StopIteration','ImportError','ModuleNotFoundError','KeyboardInterrupt','BlockingIOError','InterruptedError','PermissionError','NotADirectoryError','IsADirectoryError'}
+FOREIGN_IMPORTS = {'fdb':{'api_version','open','tuple','tuple.pack','tuple.range','FDBError','transactional'},'fdb.tuple':{'pack','range'},'json':{'loads','dumps','JSONDecodeError'},'pathlib':{'Path'},'re':{'fullmatch','findall','compile'},'threading':{'Lock','RLock','Event','Condition','Thread','Timer','local','get_ident','current_thread','main_thread'},'queue':{'Queue','Empty','Full'},'collections':{'deque'},'typing':None,'http':{'HTTPStatus','HTTPStatus.OK','HTTPStatus.SERVICE_UNAVAILABLE'},'argparse':{'ArgumentParser'},'os':{'getenv','environ','path','fsync','replace'},'tempfile':{'NamedTemporaryFile'},'hashlib':{'sha256'},'hmac':{'new'},'base64':{'b64encode','urlsafe_b64encode','b64decode','urlsafe_b64decode','binascii','binascii.Error'},'secrets':{'token_urlsafe'},'time':{'time_ns','monotonic_ns','monotonic','sleep'},'sys':{'stderr','stdout'},'contextlib':{'nullcontext'},'cryptography.exceptions':{'InvalidSignature'},'websockets.exceptions':{'ConnectionClosed'},'websockets.sync.server':{'serve'},'dataclasses':{'dataclass','replace','asdict','field','is_dataclass','FrozenInstanceError'},'datetime':{'datetime','datetime.now','datetime.fromisoformat','timezone','timezone.utc','timedelta'},'cryptography.hazmat.primitives':{'hashes','serialization','hashes.SHA256','serialization.Encoding','serialization.Encoding.PEM','serialization.Encoding.DER','serialization.PublicFormat','serialization.PublicFormat.SubjectPublicKeyInfo','serialization.load_pem_public_key'},'cryptography.hazmat.primitives.asymmetric':{'ec','ec.SECP256R1','ec.ECDSA','ec.EllipticCurvePublicKey','ec.generate_private_key'}}
+FOREIGN_IMPORTS["http.client"]={"HTTPConnection","HTTPSConnection","HTTPResponse","HTTPException"}
+from http import HTTPStatus as _CompilerHTTPStatus
+HTTP_STATUS_VALUES={"HTTPStatus."+name:int(value) for name,value in _CompilerHTTPStatus.__members__.items()}
+FOREIGN_IMPORTS["http"].update(HTTP_STATUS_VALUES)
 from .service_http_source import WIRE_MODULE, WIRE
 FOREIGN_IMPORTS[WIRE_MODULE]=set(WIRE)
 from .service_private_https import PRIVATE_MODULE
@@ -472,6 +497,10 @@ FOREIGN_IMPORTS['hashlib'].add('sha1')
 FOREIGN_IMPORTS['eth_utils']={'keccak','to_checksum_address'}
 FOREIGN_IMPORTS['eth_account']={'Account','Account.from_key','Account.sign_transaction'}
 FOREIGN_IMPORTS['secrets'].update(('compare_digest','token_hex'))
+FOREIGN_IMPORTS['contextlib'].add('contextmanager')
+FOREIGN_IMPORTS['abc']={'ABC','abstractmethod'}
+FOREIGN_IMPORTS['collections.abc']={'Callable','Sequence','Mapping','Iterable'}
+FOREIGN_IMPORTS['logging']={'getLogger'}
 FOREIGN_IMPORTS['os'].update(('getpid','chmod'))
 FOREIGN_IMPORTS['platform']={'machine'}
 FOREIGN_IMPORTS['importlib']={'import_module'}
@@ -480,11 +509,58 @@ FOREIGN_IMPORTS['decimal']={'Decimal','InvalidOperation','ROUND_HALF_EVEN','ROUN
 FOREIGN_IMPORTS['pathlib'].update(('Path.cwd','Path.home'))
 FOREIGN_IMPORTS['os'].update(('pathsep','name','path.normcase','path.normpath'))
 FOREIGN_IMPORTS['sys'].update(('platform','maxsize'))
-FOREIGN_IMPORTS["socket"]={"timeout","SHUT_RD","SHUT_WR","SHUT_RDWR"}
+FOREIGN_IMPORTS["socket"]={"timeout","SHUT_RD","SHUT_WR","SHUT_RDWR","create_connection"}
 FOREIGN_IMPORTS.update({"urllib.error":{"HTTPError","URLError"},"urllib.request":{"Request","urlopen"},"urllib.parse":{"urlparse","urlsplit","parse_qs","quote","quote_plus","unquote","unquote_plus","urlencode"}})
+from . import service_sqlite
+FOREIGN_IMPORTS["sqlite3"]=service_sqlite.IMPORTS
+FOREIGN_IMPORTS["uuid"]={"uuid4"}
+FOREIGN_IMPORTS.update({"csv":{"reader","Error"},"html":{"escape"},
+    "math":{"ceil","floor","isfinite","fsum"},"shlex":{"split","quote"},
+    "binascii":{"Error","hexlify","unhexlify","b2a_hex","a2b_hex"},
+    "struct":{"pack","unpack","error"}})
+FOREIGN_IMPORTS['re'].update(('match','search','sub'))
+# Runtime constants come from the target C headers, not the compiler host.
+OS_CONSTANTS={'os':{'O_RDONLY','O_WRONLY','O_RDWR','O_CREAT','O_EXCL','O_TRUNC','O_APPEND','O_DIRECTORY','O_NOFOLLOW','O_CLOEXEC'},
+    'errno':{'EADDRNOTAVAIL','ENOENT','EEXIST','EACCES','EPERM','EBADF','ENOTDIR','EISDIR','EINVAL','EINTR','ESRCH','EAGAIN'},
+    'signal':{'SIGINT','SIGTERM'}}
+FOREIGN_IMPORTS['os'].update(OS_CONSTANTS['os']|{'open','close','fdopen','fchmod','stat','lstat','unlink','path.exists','path.lexists','path.getsize'})
+FOREIGN_IMPORTS['errno']=OS_CONSTANTS['errno']
+FOREIGN_IMPORTS['signal']=OS_CONSTANTS['signal'] # constants only; callbacks not admitted
+FOREIGN_IMPORTS['stat']={'S_ISDIR','S_ISREG','S_ISLNK'}
+FOREIGN_IMPORTS['tempfile'].add('mkstemp')
+FOREIGN_IMPORTS['psutil']={'pid_exists'} # liveness is not process identity
+PROCESS_CONSTANTS={'PIPE':-1,'STDOUT':-2,'DEVNULL':-3}
+PROCESS_ERRORS={'SubprocessError','TimeoutExpired','CalledProcessError'}
+FOREIGN_IMPORTS['subprocess']={'run','CompletedProcess'}|set(PROCESS_CONSTANTS)|PROCESS_ERRORS
+TLS_CONSTANTS={'PROTOCOL_TLS_CLIENT':16,'PROTOCOL_TLS_SERVER':17,'TLSVersion.TLSv1_2':771,'TLSVersion.TLSv1_3':772,'CERT_NONE':0,'CERT_REQUIRED':2}
+FOREIGN_IMPORTS['ssl']={'SSLContext','create_default_context','PEM_cert_to_DER_cert','TLSVersion','SSLError'}|set(TLS_CONSTANTS)
+# Closed crypto subset. Static algorithm/format descriptors are never runtime
+# strings; unadmitted algorithms and certificate extensions fail translation.
+X509_MEMBERS={'Name','NameAttribute','CertificateBuilder','BasicConstraints','random_serial_number','load_pem_x509_certificate'}
+FOREIGN_IMPORTS['cryptography']={'x509'}|{'x509.'+x for x in X509_MEMBERS}
+FOREIGN_IMPORTS['cryptography.x509']=X509_MEMBERS
+FOREIGN_IMPORTS['cryptography.x509.oid']={'NameOID','NameOID.COMMON_NAME'}
+FOREIGN_IMPORTS['cryptography.hazmat.primitives.ciphers.aead']={'AESGCM'}
+FOREIGN_IMPORTS['cryptography.exceptions'].add('InvalidTag')
+FOREIGN_IMPORTS['cryptography.hazmat.primitives'].update({'serialization.load_pem_private_key','serialization.PrivateFormat','serialization.PrivateFormat.PKCS8','serialization.NoEncryption'})
+FOREIGN_IMPORTS['cryptography.hazmat.primitives.asymmetric'].add('ec.EllipticCurvePrivateKey')
+FOREIGN_IMPORTS['secrets'].add('token_bytes')
+FOREIGN_IMPORTS['base64'].update({'b32encode','b32decode'})
+FOREIGN_IMPORTS['contextvars']={'ContextVar','Context','copy_context'}
+FOREIGN_IMPORTS['weakref']={'WeakValueDictionary','ref'}
+ERRORS.add('LookupError')
+# Shared common-library extensions; no runtime import or placeholder bindings.
+FOREIGN_IMPORTS['copy']={'deepcopy'}
+FOREIGN_IMPORTS['os'].update(('environ.get','urandom'))
+FOREIGN_IMPORTS['time'].add('perf_counter')
+FOREIGN_IMPORTS['secrets'].update(('randbelow','choice'))
+FOREIGN_IMPORTS['hmac'].add('compare_digest')
+FOREIGN_IMPORTS['json'].add('dump')
+
+
 BINOPS = {ast.Add:'add',ast.Sub:'sub',ast.Mult:'mul',ast.Div:'join',ast.FloorDiv:'floordiv',ast.Mod:'mod',ast.LShift:'bit_left',ast.RShift:'bit_right',ast.BitAnd:'bit_and',ast.BitOr:'bit_or',ast.BitXor:'bit_xor'}
 CMPOPS = {ast.Eq:'eq',ast.NotEq:'ne',ast.Lt:'lt',ast.LtE:'le',ast.Gt:'gt',ast.GtE:'ge',ast.Is:'is',ast.IsNot:'is',ast.In:'in',ast.NotIn:'in'}
-METHODS = {'keys':([],{}),'values':([],{}),'discard':(['value'],{}),'split':(['sep','maxsplit'],{'maxsplit':-1}),'strip':([],{}),'lower':([],{}),'upper':([],{}),'startswith':(['prefix'],{}),'endswith':(['suffix'],{}),'get':(['key','default'],{'default':None}),'items':([],{}),'append':(['value'],{}),'add':(['value'],{}),'with_name':(['name'],{}),'read_text':(['encoding'],{}),'write_text':(['data','encoding'],{}),'mkdir':(['parents','exist_ok'],{'parents':False,'exist_ok':False}),'is_file':([],{}),'is_absolute':([],{}),'exists':([],{}),'replace':(['target'],{}),'read_bytes':([],{}),'unlink':(['missing_ok'],{'missing_ok':False})}
+METHODS = {'keys':([],{}),'values':([],{}),'discard':(['value'],{}),'split':(['sep','maxsplit'],{'sep':None,'maxsplit':-1}),'strip':([],{}),'lower':([],{}),'upper':([],{}),'startswith':(['prefix'],{}),'endswith':(['suffix'],{}),'get':(['key','default'],{'default':None}),'items':([],{}),'append':(['value'],{}),'add':(['value'],{}),'with_name':(['name'],{}),'read_text':(['encoding'],{}),'write_text':(['data','encoding'],{}),'mkdir':(['parents','exist_ok'],{'parents':False,'exist_ok':False}),'is_file':([],{}),'is_absolute':([],{}),'exists':([],{}),'replace':(['target'],{}),'read_bytes':([],{}),'unlink':(['missing_ok'],{'missing_ok':False})}
 
 
 def mkname(name, store=False):return ast.Name(id=name,ctx=ast.Store() if store else ast.Load())
@@ -524,6 +600,7 @@ class SourceModule:
     classes: dict = field(default_factory=dict)
     base_classes: dict = field(default_factory=dict)
     http_kinds: dict = field(default_factory=dict)
+    http11_classes: set = field(default_factory=set)
     properties: dict = field(default_factory=dict)
     errors: dict = field(default_factory=dict)
     error_ctors: dict = field(default_factory=dict)
@@ -535,15 +612,21 @@ class SourceModule:
     literal_defaults: dict = field(default_factory=dict)
     frozen_records: dict = field(default_factory=dict)
     classmethods: dict = field(default_factory=dict)
+    static_methods: dict = field(default_factory=dict)
+    class_constants: dict = field(default_factory=dict)
+    abstract_methods: dict = field(default_factory=dict)
     callback_fields: dict = field(default_factory=dict)
+    callable_aliases: set = field(default_factory=set)
     protocols: set = field(default_factory=set)
     deferred_module_hook: bool = False
     value_library: object = None
     source_text_sha256: str = ""
 
 class Compiler:
-    def __init__(self, source, filename, *, module_name=None, project_root=None, without_temporal=False, progress=None, share_helpers=True):
+    def __init__(self, source, filename, *, module_name=None, project_root=None, without_temporal=False, progress=None, share_helpers=True, named_module_probe=False):
         self.progress=progress
+        self.named_module_probe=bool(named_module_probe)
+        if self.named_module_probe and not project_root:raise ValueError("named module probe requires a project")
         self.share_helpers=share_helpers
         self.helper_sharing=None
         self.filename=filename;self.project_root=Path(project_root).resolve() if project_root else None
@@ -557,7 +640,7 @@ class Compiler:
             if name in self.modules:
                 # Executing an entry that its own package already imported as a
                 # named module needs distinct __main__ identity (runpy).
-                raise TranslationError('service objects: entry preloaded by package requires separate __main__ identity',source=filename)
+                if not self.named_module_probe:raise TranslationError('service objects: entry preloaded by package requires separate __main__ identity',source=filename)
         self.module=self.add_module(name,filename,source)
         if self.project_root:self.load_parents(self.module)
     def phase(self, name, **details):
@@ -600,6 +683,8 @@ class Compiler:
         tree=lower_http(tree,path,linked=self.project_root is not None)
         from .service_private_https import lower as lower_private_https
         tree=lower_private_https(tree,path,source)
+        from .service_redirect_policy import lower as lower_redirect_policy
+        tree=lower_redirect_policy(tree,path,source)
         if self.without_temporal:
             from .service_optional_temporal import lower as lower_optional_temporal
             tree=lower_optional_temporal(tree,path,source)
@@ -657,6 +742,16 @@ class Compiler:
         compiler=ValueCompiler(source,path);code=compiler.compile(cases=[])
         if not compiler.decimal:self.fail(None,'expected closed Decimal library')
         mod=SourceModule(name,path,compiler.tree,functions=dict(compiler.functions),bindings=set(compiler.functions),value_library=compiler,source_text_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest())
+        # The immutable compiler already evaluates scalar declarations. Link
+        # their exact values through ordinary module initialization/snapshots;
+        # do not expose container globals or interpreter-only objects.
+        for st in compiler.tree.body:
+            if isinstance(st,ast.Assign) and len(st.targets)==1 and isinstance(st.targets[0],ast.Name):
+                key=st.targets[0].id
+                if key in compiler.static and type(compiler.static[key]) in (str,int,bool,type(None)):
+                    value=ast.copy_location(const(compiler.static[key]),st.value)
+                    mod.bindings.add(key);mod.literal_defaults[key]=value
+                    mod.initializers.append(('stmt',ast.copy_location(ast.Assign(targets=[mkname(key,True)],value=value),st),None))
         self.modules[name]=mod;self.value_library=(mod,code);self.integer_runtime=True
         return mod
     def ensure_parents(self,name):
@@ -687,15 +782,15 @@ class Compiler:
             if isinstance(n,ast.Expr) and isinstance(n.value,ast.Constant) and type(n.value.value) is str or isinstance(n,ast.Pass):continue
             if isinstance(n,ast.ImportFrom) and n.module=='__future__' and not n.level and all(a.name=='annotations' and not a.asname for a in n.names):continue
             if isinstance(n,(ast.Import,ast.ImportFrom)):
-                if isinstance(n,ast.Import):rows=[(a.name,None,a.asname or a.name.split('.')[0]) for a in n.names]
+                if isinstance(n,ast.Import):rows=[(a.name,None,a.asname or a.name.split('.')[0],a.asname is None and '.' in a.name) for a in n.names]
                 else:
                     base=n.module or ''
                     if n.level:
                         pkg=mod.name if mod.path.endswith('/__init__.py') else mod.name.rpartition('.')[0];parts=pkg.split('.') if pkg else []
                         if n.level>len(parts):self.fail(n,'relative import escapes package',mod)
                         base='.'.join(parts[:len(parts)-n.level+1]+([base] if base else []))
-                    rows=[(base,a.name,a.asname or a.name) for a in n.names]
-                for module,member,name in rows:
+                    rows=[(base,a.name,a.asname or a.name,False) for a in n.names]
+                for module,member,name,unaliased_dotted in rows:
                     local=self.local_module(module,mod,n)
                     if local:
                         if member is None:
@@ -732,11 +827,20 @@ class Compiler:
                         if module not in FOREIGN_IMPORTS or member and FOREIGN_IMPORTS[module] is not None and member not in FOREIGN_IMPORTS[module]:self.fail(n,'native foreign binding unavailable: '+module+('.'+member if member else ''),mod)
                         if module=='decimal':self.stateful_decimal=True;self.integer_runtime=True
                         if module=='typing' and not future:self.fail(n,'typing import needs postponed annotations',mod)
-                        binding=('foreign',module,member)
+                        if unaliased_dotted:
+                            # Python binds the root package, not the leaf module.
+                            # Only explicitly imported, reviewed children are linked.
+                            # Repeated sibling imports extend the same static namespace.
+                            previous=mod.imports.get(name)
+                            if previous and previous[:2]==('foreign_namespace',name):
+                                mod.imports[name]=('foreign_namespace',name,tuple(sorted(set(previous[2])|{module})))
+                                continue
+                            binding=('foreign_namespace',name,(module,))
+                        else:binding=('foreign',module,member)
                     mod.imports[name]=self.bind(mod,name,binding,n)
                 continue
             if isinstance(n,ast.FunctionDef):
-                self.bind(mod,n.name,None,n);self.signature(n,mod);mod.functions[n.name]=n
+                self.bind(mod,n.name,None,n);self.prepare_contextmanager(mod,n);self.signature(n,mod);mod.functions[n.name]=n
                 if n.name=='__getattr__' and mod.path.endswith('/__init__.py'):
                     # Module attribute lookup is closed-world. Retain the hook
                     # in the source inventory, but do not emit an uncalled lazy
@@ -755,9 +859,10 @@ class Compiler:
                     if body:self.prepare_error_constructor(mod,n,body)
                     mod.errors[n.name]=n.bases[0].id;continue
                 if len(n.bases)==1 and self.lookup_binding(n.bases[0],Scope(mod,top=True))==('foreign','typing','Protocol'):
-                    if not future or any(not (isinstance(st,ast.FunctionDef) and not st.decorator_list and len(st.body)==1 and isinstance(st.body[0],ast.Expr) and isinstance(st.body[0].value,ast.Constant) and st.body[0].value.value is Ellipsis or isinstance(st,ast.Expr) and isinstance(st.value,ast.Constant) and type(st.value.value) is str or isinstance(st,ast.Pass)) for st in n.body):self.fail(n,'only annotation-only Protocol declarations supported',mod)
+                    if not future or any(not (isinstance(st,ast.FunctionDef) and not st.decorator_list and len(st.body)==1 and isinstance(st.body[0],ast.Expr) and isinstance(st.body[0].value,ast.Constant) and st.body[0].value.value is Ellipsis or isinstance(st,ast.Expr) and isinstance(st.value,ast.Constant) and type(st.value.value) is str or isinstance(st,ast.Pass) or isinstance(st,ast.AnnAssign) and isinstance(st.target,ast.Name) and st.simple==1 and st.value is None) for st in n.body):self.fail(n,'only annotation-only Protocol declarations supported',mod)
                     mod.protocols.add(n.name);mod.imports[n.name]=('type_only',mod.name,n.name);continue
-                if n.bases:
+                abc_root=len(n.bases)==1 and self.lookup_binding(n.bases[0],Scope(mod,top=True))==('foreign','abc','ABC')
+                if n.bases and not abc_root:
                     # Single inheritance in the linked project retains the
                     # defining module and exact runtime receiver identity.
                     if len(n.bases)!=1 or not self.project_root:self.fail(n,'class inheritance not lowered',mod)
@@ -776,10 +881,21 @@ class Compiler:
                     unsupported=UNLINKED_HANDLER if http_kind=='handler' else UNLINKED_SERVER
                     for method in n.body:
                         if isinstance(method,ast.FunctionDef) and (method.name in unsupported or method.name.startswith('_native_')) and not (method.name=='log_message' and getattr(method,'_so_http_log_linked',False)):self.fail(method,'HTTP lifecycle override not linked: '+method.name,mod)
-                methods={};properties={}
+                methods={};properties={};constants={};abstract=set()
+                if n.name in mod.base_classes:
+                    bm,bc=mod.base_classes[n.name];abstract.update(self.modules[bm].abstract_methods.get(bc,set()))
                 for m in n.body:
                     if isinstance(m,ast.FunctionDef):
-                        if m.name in methods or m.name in properties or m.name in mod.classmethods.get(n.name,{}) or m.name.startswith('__') and m.name!='__init__' and not (m.name=='__post_init__' and n.name in mod.frozen_records):self.fail(m,'dynamic method protocol not lowered',mod)
+                        if m.name in methods or m.name in properties or m.name in constants or m.name in mod.classmethods.get(n.name,{}) or m.name in mod.static_methods.get(n.name,{}) or m.name.startswith('__') and m.name!='__init__' and not (m.name=='__post_init__' and n.name in mod.frozen_records):self.fail(m,'dynamic method protocol not lowered',mod)
+                        is_abstract=len(m.decorator_list)==1 and self.lookup_binding(m.decorator_list[0],Scope(mod,top=True))==('foreign','abc','abstractmethod')
+                        if is_abstract:
+                            if not (abc_root or n.name in mod.base_classes and bc in self.modules[bm].abstract_methods):self.fail(m,'abstractmethod requires linked ABC domain',mod)
+                            if m.name=='__init__':self.fail(m,'abstract constructor not linked',mod)
+                            abstract.add(m.name);m.decorator_list=[]
+                        else:abstract.discard(m.name)
+                        if len(m.decorator_list)==1 and isinstance(m.decorator_list[0],ast.Name) and m.decorator_list[0].id=='staticmethod':
+                            methods[m.name]=self.prepare_staticmethod(mod,n,m)
+                            continue
                         if len(m.decorator_list)==1 and isinstance(m.decorator_list[0],ast.Name) and m.decorator_list[0].id=='classmethod':
                             self.prepare_classmethod(mod,n,m)
                             continue
@@ -790,39 +906,65 @@ class Compiler:
                             m.decorator_list=[]
                         if m.name=='__init__' and n.name in mod.base_classes and m.args.vararg and m.args.kwarg:
                             self.forwarding_ctor(mod,n,m)
+                        self.prepare_contextmanager(mod,m)
                         self.signature(m,mod)
                         if m.name=='__init__' and any(isinstance(t,ast.Return) and t.value is not None and not (isinstance(t.value,ast.Constant) and t.value.value is None) for t in ast.walk(m)):self.fail(m,'constructor must return None',mod)
                         if not (m.args.posonlyargs or m.args.args) or (m.args.posonlyargs or m.args.args)[0].arg!='self':self.fail(m,'instance method needs self',mod)
                         (properties if getter else methods)[m.name]=m
                     elif http_kind and isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and isinstance(m.value,ast.Constant) and ((http_kind=='server' and m.targets[0].id=='daemon_threads' and m.value.value is True) or (http_kind=='handler' and m.targets[0].id=='protocol_version' and m.value.value=='HTTP/1.1')):continue
+                    elif n.name not in mod.frozen_records and isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and (not http_kind or http_kind=='handler' and m.targets[0].id in ('server_version','sys_version') and isinstance(m.value,ast.Constant) and type(m.value.value) is str and m.value.value.isascii() and all(32<=ord(ch)<127 for ch in m.value.value)):
+                        from .project import literal
+                        field_name=m.targets[0].id;value=literal(m.value)
+                        if value is None and isinstance(m.value,ast.Constant) and type(m.value.value) is float and math.isfinite(m.value.value):value=m.value
+                        if value is None or field_name.startswith('__') or field_name in constants or field_name in methods or field_name in properties or field_name in mod.classmethods.get(n.name,{}) or field_name in abstract:self.fail(m,'class attribute needs a unique immutable scalar declaration',mod)
+                        constants[field_name]=value
+                        mod.initializers.append(('class_constant',(n.name,field_name,value),None))
                     elif isinstance(m,ast.AnnAssign) and isinstance(m.target,ast.Name) and m.value is None and (future or isinstance(m.annotation,ast.Name) and m.annotation.id in ('int','str','bool','list','dict','tuple','set')):continue
                     elif isinstance(m,ast.Pass) or isinstance(m,ast.Expr) and isinstance(m.value,ast.Constant) and type(m.value.value) is str:continue
                     else:self.fail(m,'executable class body not lowered',mod)
                 if n.name in mod.base_classes:
                     bm,bc=mod.base_classes[n.name]
                     if mod.classmethods.get(n.name):self.fail(n,'inherited classmethod descriptors not linked',mod)
+                    for field_name in constants:
+                        if self.method_owner(self.modules[bm],bc,field_name) or self.method_owner(self.modules[bm],bc,field_name,property_=True):self.fail(n,'class constant shadows inherited descriptor',mod)
                     for name in methods:
                         if self.method_owner(self.modules[bm],bc,name,property_=True):self.fail(n,'method overrides inherited property',mod)
                     for name in properties:
                         if self.method_owner(self.modules[bm],bc,name):self.fail(n,'property overrides inherited method',mod)
                 if http_kind=='handler' and not getattr(n,'_so_http_kind',None):
                     # Do not silently promote an HTTP/1.0 handler to 1.1.
-                    if not any(isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and m.targets[0].id=='protocol_version' and isinstance(m.value,ast.Constant) and m.value.value=='HTTP/1.1' for m in n.body):self.fail(n,'linked HTTP handler requires explicit HTTP/1.1',mod)
+                    explicit=any(isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and m.targets[0].id=='protocol_version' and isinstance(m.value,ast.Constant) and m.value.value=='HTTP/1.1' for m in n.body)
+                    parent=mod.base_classes.get(n.name)
+                    inherited=bool(parent and parent[1] in self.modules[parent[0]].http11_classes)
+                    if not (explicit or inherited):self.fail(n,'linked HTTP handler requires explicit HTTP/1.1',mod)
+                    mod.http11_classes.add(n.name)
                     if '__init__' in methods:self.fail(n,'custom handler constructor not linked',mod)
                 mod.classes[n.name]=methods;mod.properties[n.name]=properties
+                if constants:mod.class_constants[n.name]=constants
+                if abc_root or n.name in mod.base_classes and bc in self.modules[bm].abstract_methods:mod.abstract_methods[n.name]=abstract
                 # A source-declared Callable field is a callable-valued slot,
                 # not a foreign transport method. Do not guess from its name.
                 ctor=methods.get('__init__')
                 if ctor:
-                    def callable_annotation(a):
-                        annotation=a.annotation
+                    def callable_annotation(annotation):
+                        if isinstance(annotation,ast.BinOp) and isinstance(annotation.op,ast.BitOr):
+                            if isinstance(annotation.left,ast.Constant) and annotation.left.value is None:return callable_annotation(annotation.right)
+                            if isinstance(annotation.right,ast.Constant) and annotation.right.value is None:return callable_annotation(annotation.left)
+                            return False
                         if isinstance(annotation,ast.Subscript):annotation=annotation.value
-                        return self.lookup_binding(annotation,Scope(mod,top=True))==('foreign','typing','Callable')
-                    params={a.arg for a in [*ctor.args.posonlyargs,*ctor.args.args,*ctor.args.kwonlyargs] if callable_annotation(a)}
+                        ref=self.lookup_binding(annotation,Scope(mod,top=True))
+                        return ref in (('foreign','typing','Callable'),('foreign','collections.abc','Callable')) or bool(ref and ref[0]=='type_only' and ref[2] in self.modules[ref[1]].callable_aliases)
+                    params={a.arg for a in [*ctor.args.posonlyargs,*ctor.args.args,*ctor.args.kwonlyargs] if callable_annotation(a.annotation)}
+                    params.update(k for k,v in self.params(ctor)[1].items() if getattr(v,'_so_callable_default',False))
                     fields=set()
                     for st in ctor.body:
-                        if isinstance(st,ast.Assign) and len(st.targets)==1 and isinstance(st.targets[0],ast.Attribute) and isinstance(st.targets[0].value,ast.Name) and st.targets[0].value.id=='self' and isinstance(st.value,ast.Name) and st.value.id in params:
-                            fields.add(st.targets[0].attr)
+                        if not (isinstance(st,ast.Assign) and len(st.targets)==1 and isinstance(st.targets[0],ast.Attribute) and isinstance(st.targets[0].value,ast.Name) and st.targets[0].value.id=='self'):continue
+                        value=st.value
+                        if isinstance(value,ast.Name) and value.id in params:fields.add(st.targets[0].attr)
+                        elif isinstance(value,ast.BoolOp) and isinstance(value.op,ast.Or) and len(value.values)==2:
+                            first,last=value.values
+                            if isinstance(first,ast.Name) and first.id in params and isinstance(last,ast.Attribute) and isinstance(last.value,ast.Name) and last.value.id=='self' and last.attr in methods and last.attr!='__init__' and last.attr not in mod.static_methods.get(n.name,{}) and not getattr(methods[last.attr],'_so_contextmanager_yield',None):
+                                fields.add(st.targets[0].attr);last._so_callback_default=True
                     if getattr(n,"_so_http_kind",None)=="server":fields.add("_native_handler_factory")
                     mod.callback_fields[n.name]=fields
                 continue
@@ -830,6 +972,16 @@ class Compiler:
                 targets=n.targets if isinstance(n,ast.Assign) else [n.target]
                 if len(targets)!=1 or not isinstance(targets[0],ast.Name) or n.value is None:self.fail(n,'module initialization needs single binding',mod)
                 self.bind(mod,targets[0].id,None,n)
+                # Callable aliases, like Literal aliases, remain type-only
+                # in postponed-annotation code. Runtime uses are rejected.
+                if future and isinstance(n.value,ast.Subscript) and self.lookup_binding(n.value.value,Scope(mod,top=True)) in (('foreign','typing','Callable'),('foreign','collections.abc','Callable')):
+                    name=targets[0].id;mod.imports[name]=('type_only',mod.name,name);mod.callable_aliases.add(name);continue
+                # Literal aliases are type metadata only in postponed-annotation
+                # code. Any runtime use is rejected, including imported aliases.
+                if future and isinstance(n.value,ast.Subscript) and self.lookup_binding(n.value.value,Scope(mod,top=True))==('foreign','typing','Literal'):
+                    vals=n.value.slice.elts if isinstance(n.value.slice,ast.Tuple) else [n.value.slice]
+                    if vals and all(isinstance(v,ast.Constant) and type(v.value) in (str,int,bool,type(None),bytes) for v in vals):
+                        name=targets[0].id;mod.imports[name]=('type_only',mod.name,name);continue
                 # Share the existing bounded literal evaluator. Defaults capture
                 # declaration-time values; do not substitute later global reads.
                 from .project import literal
@@ -862,12 +1014,29 @@ class Compiler:
         fn=body[0];self.signature(fn,mod)
         if fn.args.vararg or fn.args.kwarg or not fn.args.args or fn.args.args[0].arg!='self':self.fail(fn,'invalid exception constructor signature',mod)
         params=self.params(fn,1)[0];steps=fn.body
+        # A base-message call may also follow pure parameter-to-field writes.
+        # These writes cannot escape a not-yet-returned exception instance.
+        # Effectful conversions and arbitrary constructor statements remain
+        # subject to the existing message-first contract.
+        if steps and not isinstance(steps[0],ast.Expr) and isinstance(steps[-1],ast.Expr):
+            if not all(isinstance(st,ast.Assign) and isinstance(st.value,ast.Name) and st.value.id in params or isinstance(st,ast.Assign) and isinstance(st.value,(ast.List,ast.Tuple)) and all(isinstance(v,ast.Name) and v.id in params for v in st.value.elts) for st in steps[:-1]):self.fail(fn,'exception constructor before base message must use pure parameter fields',mod)
+            steps=[steps[-1],*steps[:-1]]
         if not steps or not isinstance(steps[0],ast.Expr):self.fail(fn,'exception constructor needs base message',mod)
         call=steps[0].value
         if not (isinstance(call,ast.Call) and not call.keywords and len(call.args)==1 and isinstance(call.args[0],ast.Name) and call.args[0].id in params and isinstance(call.func,ast.Attribute) and call.func.attr=='__init__' and isinstance(call.func.value,ast.Call) and isinstance(call.func.value.func,ast.Name) and call.func.value.func.id=='super' and not call.func.value.args and not call.func.value.keywords):
             self.fail(fn,'exception constructor needs direct super message',mod)
         fields=[]
+        assignments=[]
         for st in steps[1:]:
+            # A fixed-length parallel assignment of parameter reads has no
+            # observable RHS effects. Reject arbitrary expressions/unpacking:
+            # the declarative exception ABI is not a general Python executor.
+            if (isinstance(st,ast.Assign) and len(st.targets)==1 and isinstance(st.targets[0],(ast.Tuple,ast.List))
+                and isinstance(st.value,(ast.Tuple,ast.List)) and len(st.targets[0].elts)==len(st.value.elts)
+                and all(isinstance(v,ast.Name) and v.id in params for v in st.value.elts)):
+                assignments.extend(ast.copy_location(ast.Assign(targets=[t],value=v),st) for t,v in zip(st.targets[0].elts,st.value.elts))
+            else:assignments.append(st)
+        for st in assignments:
             if not (isinstance(st,ast.Assign) and len(st.targets)==1 and isinstance(st.targets[0],ast.Attribute) and isinstance(st.targets[0].value,ast.Name) and st.targets[0].value.id=='self' and not st.targets[0].attr.startswith('__') and st.targets[0].attr not in ('args',) ):self.fail(st,'exception field must be an instance field assignment',mod)
             value=st.value;operation=None
             if isinstance(value,ast.Call) and isinstance(value.func,ast.Attribute) and value.func.attr in ('upper','lower') and not value.args and not value.keywords:
@@ -965,28 +1134,47 @@ class Compiler:
                     seen_default=True
                     if isinstance(st.value,ast.Call) and self.lookup_binding(st.value.func,Scope(mod,top=True))==('foreign','dataclasses','field'):
                         factory=st.value
-                        if factory.args or len(factory.keywords)!=1 or factory.keywords[0].arg!='default_factory' or not isinstance(factory.keywords[0].value,ast.Name) or self.lookup_binding(factory.keywords[0].value,Scope(mod,top=True)) not in [('builtin',name) for name in ('dict','list','set')]:self.fail(st,'only builtin container default factories reviewed',mod)
-                        defaults[name]=ast.Call(func=mkname(factory.keywords[0].value.id),args=[],keywords=[])
+                        if factory.args or len(factory.keywords)!=1 or factory.keywords[0].arg!='default_factory':self.fail(st,'only default_factory field configuration reviewed',mod)
+                        target=factory.keywords[0].value
+                        if isinstance(target,ast.Lambda):
+                            a=target.args
+                            if a.posonlyargs or a.args or a.kwonlyargs or a.vararg or a.kwarg:self.fail(target,'record factory lambda must accept no arguments',mod)
+                            if any(isinstance(x,(ast.NamedExpr,ast.Lambda,ast.Yield,ast.YieldFrom,ast.Await)) for x in ast.walk(target.body)):self.fail(target,'record factory lambda needs separate lexical execution',mod)
+                            body=copy.deepcopy(target.body)
+                            simple=False
+                        else:
+                            # Direct callable references are captured at declaration, not looked up in the caller.
+                            # The closed-world compiler disallows rebinding static imports/functions/classes.
+                            root=target
+                            while isinstance(root,ast.Attribute):root=root.value
+                            preceding=cls.body[:cls.body.index(st)]
+                            if isinstance(root,ast.Name) and any(isinstance(x,ast.AnnAssign) and isinstance(x.target,ast.Name) and x.target.id==root.id and x.target.id in defaults or isinstance(x,ast.FunctionDef) and x.name==root.id for x in preceding):self.fail(target,'class-local factory binding not linked',mod)
+                            ref=self.lookup_binding(target,Scope(mod,top=True))
+                            if not isinstance(target,(ast.Name,ast.Attribute)) or not ref or not (ref[0] in ('builtin','class','classmethod') or ref[0]=='foreign' and ref[2] is not None or ref[0]=='local_export' and ref[2] in self.modules[ref[1]].functions.keys()|self.modules[ref[1]].classes.keys()):self.fail(target,'record factory requires a statically linked callable or zero-argument lambda',mod)
+                            body=ast.Call(func=copy.deepcopy(target),args=[],keywords=[])
+                            simple=ref in [('builtin',k) for k in ('dict','list','set')]
+                        body=ast.copy_location(body,target)
+                        body._so_record_factory_module=mod.name
+                        body._so_record_factory_simple=simple
+                        defaults[name]=body
                         st.value=None
                         continue
                     # Capture declaration-time values, not later lookup in the
                     # caller namespace. Restrict mutable/default-factory forms.
+                    self.declaration_class_scope(st.value,cls,st,mod)
                     def allowed(x):
-                        if isinstance(x,ast.Constant):return True
-                        if isinstance(x,ast.Name):return x.id in mod.bindings
                         if isinstance(x,ast.Tuple):return all(allowed(y) for y in x.elts)
                         if isinstance(x,ast.Call):return self.lookup_binding(x.func,Scope(mod,top=True))==('foreign','pathlib','Path') and len(x.args)==1 and not x.keywords and allowed(x.args[0])
-                        from .project import literal
-                        return literal(x,mod.literal_defaults) is not None
+                        return self.declaration_value(x,mod)
                     if not allowed(st.value):self.fail(st,'unsupported frozen record default expression',mod)
                     from .project import literal
-                    folded=literal(st.value,mod.literal_defaults)
+                    folded=literal(st.value)
                     value=folded if folded is not None else st.value
                     self.validate_eager_import_reads(value,mod)
                     key='__so_record_default_'+cls.name+'_'+name
                     # Internal global values cannot collide with source names.
                     mod.initializers.append(('record_default',(key,value),None))
-                    placeholder=const(None);placeholder._so_default_key=mod.name+'.'+key
+                    placeholder=const(mod.name+'.'+key);placeholder._so_default_key=mod.name+'.'+key
                     defaults[name]=placeholder;st.value=None
             elif isinstance(st,ast.FunctionDef):
                 if st.name.startswith('__') and st.name!='__post_init__':self.fail(st,'dataclass custom protocol not lowered',mod)
@@ -1000,45 +1188,208 @@ class Compiler:
         mod.frozen_records[cls.name]=(fields,defaults)
         cls.decorator_list=[]
 
+    def prepare_staticmethod(self,mod,cls,method):
+        # Preserve both class-qualified and instance-qualified invocation via
+        # the existing instance dispatcher. The receiver is evaluated once by
+        # its ordinary call path; the wrapper does not pass it to the function.
+        a=method.args
+        if method.name=='__init__' or a.vararg or a.kwarg or any(x.arg in ('self',cls.name) for x in [*a.posonlyargs,*a.args,*a.kwonlyargs]):self.fail(method,'staticmethod signature outside linked domain',mod)
+        if any(isinstance(x,ast.Name) and x.id=='staticmethod' and isinstance(x.ctx,(ast.Store,ast.Del)) or isinstance(x,ast.arg) and x.arg=='staticmethod' or isinstance(x,(ast.FunctionDef,ast.ClassDef)) and x.name=='staticmethod' or isinstance(x,ast.alias) and (x.asname or x.name.split('.')[0])=='staticmethod' for x in ast.walk(mod.tree)):self.fail(method,'shadowed staticmethod',mod)
+        method.decorator_list=[];self.signature(method,mod)
+        mod.static_methods.setdefault(cls.name,{})[method.name]=method
+        wrapper=copy.deepcopy(method)
+        if wrapper.args.posonlyargs:wrapper.args.posonlyargs.insert(0,ast.arg(arg='self'))
+        else:wrapper.args.args.insert(0,ast.arg(arg='self'))
+        call=ast.Call(func=ast.Attribute(value=mkname(cls.name),attr=method.name,ctx=ast.Load()),args=[mkname(x.arg) for x in [*a.posonlyargs,*a.args]],keywords=[ast.keyword(arg=x.arg,value=mkname(x.arg)) for x in a.kwonlyargs])
+        wrapper.body=[ast.copy_location(ast.Return(value=call),method)]
+        ast.fix_missing_locations(wrapper)
+        self.parents.update({c:p for p in ast.walk(wrapper) for c in ast.iter_child_nodes(p)})
+        return wrapper
+
     def prepare_classmethod(self,mod,cls,method):
         # This is static class dispatch, not first-class class objects. Only a
-        # direct cls(...) construction is admitted; descriptor escape is refused.
+        # direct cls(...) construction and the reviewed dataclass field-key
+        # projection are admitted; descriptor escape is refused.
         if cls.bases or method.name in mod.classmethods.get(cls.name,{}) or not method.args.args or method.args.posonlyargs or method.args.vararg or method.args.kwarg:
             self.fail(method,'classmethod outside closed noninherited class domain',mod)
         if any(isinstance(x,ast.Name) and x.id=='classmethod' and isinstance(x.ctx,(ast.Store,ast.Del)) or isinstance(x,ast.arg) and x.arg=='classmethod' or isinstance(x,(ast.FunctionDef,ast.ClassDef)) and x.name=='classmethod' or isinstance(x,ast.alias) and (x.asname or x.name.split('.')[0])=='classmethod' for x in ast.walk(mod.tree)):
             self.fail(method,'shadowed classmethod',mod)
         receiver=method.args.args[0].arg
         if len(method.args.defaults)>=len(method.args.args):self.fail(method,'classmethod receiver default',mod)
+        own=set(self.own_nodes(method))
         for n in ast.walk(method):
             if isinstance(n,ast.Name) and n.id==receiver:
                 parent=self.parents.get(n)
+                # Only the key set is needed here. Field objects themselves
+                # have no native representation and must not escape. The
+                # builtin identity is checked again in the emitting scope.
+                if (cls.name in mod.frozen_records and n in own and isinstance(n.ctx,ast.Load)
+                    and isinstance(parent,ast.Attribute) and parent.value is n
+                    and parent.attr=='__dataclass_fields__' and isinstance(parent.ctx,ast.Load)):
+                    consumer=self.parents.get(parent)
+                    if (isinstance(consumer,ast.Call) and isinstance(consumer.func,ast.Name)
+                        and consumer.func.id=='set' and consumer.args==[parent] and not consumer.keywords):
+                        consumer._so_record_field_names=tuple(mod.frozen_records[cls.name][0])
+                        n.id=cls.name
+                        continue
                 if not isinstance(n.ctx,ast.Load) or not isinstance(parent,ast.Call) or parent.func is not n:self.fail(n,'class object escapes static classmethod',mod)
                 n.id=cls.name
-            elif isinstance(n,ast.arg) and n is not method.args.args[0] and n.arg==receiver:self.fail(n,'classmethod receiver rebound',mod)
+            elif (isinstance(n,ast.arg) and n is not method.args.args[0] and n.arg==receiver
+                  or isinstance(n,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and n.name==receiver
+                  or isinstance(n,ast.MatchMapping) and n.rest==receiver
+                  or isinstance(n,ast.alias) and (n.asname or n.name.split('.')[0])==receiver
+                  or isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and n is not method and n.name==receiver
+                  or isinstance(n,(ast.Global,ast.Nonlocal)) and receiver in n.names):
+                self.fail(n,'classmethod receiver rebound',mod)
         method.args.args.pop(0);method.decorator_list=[];self.signature(method,mod)
         mod.classmethods.setdefault(cls.name,{})[method.name]=method
+
+    def prepare_contextmanager(self,mod,fn):
+        from .service_contextmanager import prepare, marked
+        prepare(self,mod,fn)
+        if marked(fn):self.contextmanager_declared=True
+
+    def static_callable_spec(self,ref):
+        # These are closed-world invocation descriptors, not general Python
+        # type objects. Preserve the existing native callback ABI.
+        if not ref:return None
+        if ref==('foreign','time','time'):
+            sig=ast.parse('def clock(): pass').body[0]
+            return ('native',None,'time.time',sig,None)
+        if ref[0] not in ('class','local_export'):return None
+        owner=self.modules[ref[1]];name=ref[2]
+        if owner.value_library is not None:return None
+        if name in owner.functions:
+            fn=owner.functions[name]
+            if getattr(fn,'_so_contextmanager_yield',None):return None
+            return ('function',owner,name,fn,None)
+        if name not in owner.classes or name in owner.frozen_records or owner.abstract_methods.get(name) or name in owner.http_kinds:return None
+        ctor=self.method_owner(owner,name,'__init__')
+        if ctor:
+            original=ctor[2];args=copy.deepcopy(original.args)
+            pos=args.posonlyargs if args.posonlyargs else args.args
+            if not pos or args.vararg or args.kwarg:return None
+            if len(args.defaults)==len(args.posonlyargs)+len(args.args):args.defaults.pop(0)
+            pos.pop(0)
+            sig=ast.FunctionDef(name='construct',args=args,body=[],decorator_list=[])
+        else:sig=ast.parse('def construct(): pass').body[0]
+        return ('class',owner,name,sig,ctor)
+
+    def static_callable_expr(self,node,sc,ref):
+        kind,owner,name,sig,ctor=self.static_callable_spec(ref)
+        # Canonicalize aliases via the existing module-handle callback cache.
+        module_name=owner.name if owner is not None else '@native.time'
+        label=self.label(owner,'@import_callable:'+name) if kind=='function' else self.label(owner or sc.module,'@static_callable:'+module_name+':'+name)
+        if kind=='native':label='SOCallback.native_wall_seconds'
+        if label not in self.callback_targets:
+            self.register_callback(label,sig,Scope(owner or sc.module))
+            args=['arg'+str(i) for i in range(len(self.params(sig)[0]))]
+            if kind=='native':body=[self.raw('wall_seconds',[])]
+            elif kind=='function':body=[self.call(self.label(owner,name),'module',*args)]
+            else:
+                body=self.check(self.raw('object:'+owner.name+'.'+name),'String',['module',*args],lambda obj:self.check(self.call(self.label(ctor[0],ctor[1]+'.__init__'),'module',obj,*args),'String',[obj],lambda result:[self.pure('String',obj)]) if ctor else [self.pure('String',obj)])
+            self.fn('String',['module','parent',*args],body,name=label)
+        return self.fn('String',['frame'],self.check(self.raw('module_handle:'+module_name,['frame']),'String',[],lambda handle:[self.raw('module_callback:'+label,[handle])]))
+
+    def declaration_value(self,node,mod):
+        """Admit already bound native values and bounded scalar expressions.
+
+        Resolve names at the declaration frontier, not against the completed
+        module inventory. Imported values retain the existing import snapshot
+        semantics; qualified reads observe the exporting module at this point.
+        The expression itself is evaluated by the native initializer.
+        """
+        from .project import literal
+        sc=Scope(mod,top=True)
+        def initialized(owner,name):
+            for kind,stmt,_ in owner.initializers:
+                if kind=='snapshot' and stmt[2]==name:return True
+                if kind=='stmt' and isinstance(stmt,(ast.Assign,ast.AnnAssign)):
+                    targets=stmt.targets if isinstance(stmt,ast.Assign) else [stmt.target]
+                    if len(targets)==1 and isinstance(targets[0],ast.Name) and targets[0].id==name:return True
+            return False
+        if literal(node) is not None:return True
+        if isinstance(node,ast.Constant):
+            return type(node.value) is float and math.isfinite(node.value) or type(node.value) is bytes and len(node.value)<=4096
+        if isinstance(node,ast.Name):
+            return node.id in mod.bindings and self.lookup_binding(node,sc) is None and initialized(mod,node.id)
+        if isinstance(node,ast.Attribute):
+            ref=self.lookup_binding(node,sc)
+            if ref and ref[:2]==('foreign','http') and ref[2] in HTTP_STATUS_VALUES:return True
+            return bool(ref and ref[0]=='local_export' and ref[1] not in self.loading and initialized(self.modules[ref[1]],ref[2]))
+        if isinstance(node,ast.UnaryOp) and isinstance(node.op,(ast.USub,ast.Invert)):
+            return self.declaration_value(node.operand,mod)
+        if isinstance(node,ast.BinOp) and (type(node.op) in BINOPS and not isinstance(node.op,ast.Div) or isinstance(node.op,ast.Pow)):
+            return self.declaration_value(node.left,mod) and self.declaration_value(node.right,mod)
+        return False
+
+    def declaration_class_scope(self,node,owner,member,mod):
+        # Class namespace values are not module globals. Until class namespace
+        # storage is linked, reject a reference shadowed by a prior member.
+        if not isinstance(owner,ast.ClassDef) or member not in owner.body:return
+        bound=set()
+        for st in owner.body[:owner.body.index(member)]:
+            if isinstance(st,(ast.FunctionDef,ast.ClassDef)):bound.add(st.name)
+            elif isinstance(st,ast.AnnAssign) and isinstance(st.target,ast.Name):bound.add(st.target.id)
+            elif isinstance(st,ast.Assign):bound.update(t.id for t in st.targets if isinstance(t,ast.Name))
+        if any(isinstance(x,ast.Name) and x.id in bound for x in ast.walk(node)):
+            self.fail(node,'class-local declaration value not linked',mod)
 
     def signature(self,n,mod):
         if n.decorator_list:self.fail(n,'decorators not lowered',mod)
         from .project import literal
         def default(d):
             if d is None:return None
-            # A module-level object() sentinel is a declaration-time identity,
-            # not a scalar literal or a newly allocated object at each call.
+            if hasattr(d,'_so_default_key'):return d  # inherited forwarding signature
+            self.declaration_class_scope(d,self.parents.get(n),n,mod)
+            # Tuple defaults are immutable but have declaration-time identity.
+            # Store one object in the same root-frame facility as record defaults.
+            if isinstance(d,ast.Tuple):
+                def immutable_tuple(node):
+                    if isinstance(node,ast.Tuple):return all(immutable_tuple(x) for x in node.elts)
+                    return isinstance(node,ast.Constant) and (literal(node) is not None or type(node.value) is bytes and len(node.value)<=4096 or type(node.value) is float and math.isfinite(node.value))
+                if not immutable_tuple(d):self.fail(d,'tuple default requires immutable literal elements',mod)
+                key='__so_tuple_default_'+self.fresh('d')
+                mod.initializers.append(('record_default',(key,d),None))
+                placeholder=const(mod.name+'.'+key);placeholder._so_default_key=mod.name+'.'+key
+                return ast.copy_location(placeholder,d)
+            # Preserve the existing closed single-module literal specialization
+            # only where no source global write can invalidate it. Linked
+            # modules must use ordered native capture for nonliteral values.
+            bindings={}
+            if not self.project_root:
+                names={x.id for x in ast.walk(d) if isinstance(x,ast.Name)}
+                if names and not any(isinstance(x,ast.Global) and names.intersection(x.names) for x in ast.walk(mod.tree)):
+                    bindings=mod.literal_defaults
+            folded=literal(d,bindings)
+            if folded is None and isinstance(d,ast.Constant) and (type(d.value) is float and math.isfinite(d.value) or type(d.value) is bytes and len(d.value)<=4096):folded=d
+            if folded is not None:
+                if type(folded.value) is int and len(str(abs(folded.value)))>SERVICE_MAX_INT_DIGITS:self.fail(d,'default exceeds immutable scalar literal domain',mod)
+                return ast.copy_location(folded,d)
+            ref=self.lookup_binding(d,Scope(mod,top=True))
+            callable_default=self.static_callable_spec(ref) is not None
+            if callable_default:d._so_static_callable_ref=ref
+            elif not self.declaration_value(d,mod):self.fail(d,'default must be immutable scalar literal or previously initialized declaration value',mod)
+            # Keep the existing sentinel ABI for the already admitted object()
+            # case. Other expressions use an ordinary native global capture.
+            prefix='__so_decl_default_'
             if isinstance(d,ast.Name):
                 for kind,stmt,_ in mod.initializers:
                     if kind!='stmt' or not isinstance(stmt,(ast.Assign,ast.AnnAssign)):continue
                     targets=stmt.targets if isinstance(stmt,ast.Assign) else [stmt.target]
                     val=stmt.value
                     if len(targets)==1 and isinstance(targets[0],ast.Name) and targets[0].id==d.id and isinstance(val,ast.Call) and isinstance(val.func,ast.Name) and val.func.id=='object' and not val.args and not val.keywords:
-                        key='__so_sentinel_default_'+self.fresh('d')
-                        mod.initializers.append(('snapshot',(mod.name,d.id,key),None))
-                        placeholder=const(None);placeholder._so_default_key=mod.name+'.'+key
-                        return ast.copy_location(placeholder,d)
-            folded=literal(d,mod.literal_defaults)
-            if folded is None and isinstance(d,ast.Constant) and (type(d.value) is float and math.isfinite(d.value) or type(d.value) is bytes and len(d.value)<=4096):folded=d
-            if folded is None or (type(folded.value) is int and len(str(abs(folded.value)))>SERVICE_MAX_INT_DIGITS):self.fail(d,'default must be immutable scalar literal',mod)
-            return ast.copy_location(folded,d)
+                        prefix='__so_sentinel_default_';break
+            key=prefix+self.fresh('d')
+            # Use the existing ordered statement initializer and global store.
+            # Never execute user Python during translation.
+            stmt=ast.copy_location(ast.Assign(targets=[mkname(key,True)],value=d),d)
+            mod.initializers.append(('stmt',stmt,None))
+            # Distinct placeholders are important for overload/dispatch
+            # signature comparisons that use ast.dump rather than custom attrs.
+            placeholder=const(mod.name+'.'+key);placeholder._so_default_key=mod.name+'.'+key
+            if callable_default:placeholder._so_callable_default=True
+            return ast.copy_location(placeholder,d)
         n.args.defaults=[default(d) for d in n.args.defaults]
         n.args.kw_defaults=[default(d) for d in n.args.kw_defaults]
     @staticmethod
@@ -1122,6 +1473,12 @@ class Compiler:
             if n.id in BUILTINS and n.id not in sc.module.bindings:return ('builtin',n.id)
         if isinstance(n,ast.Attribute):
             ref=self.lookup_binding(n.value,sc)
+            if ref and ref[0]=='foreign_namespace':
+                child=ref[1]+'.'+n.attr
+                if any(path.startswith(child+'.') for path in ref[2]):return ('foreign_namespace',child,ref[2])
+                if child in ref[2]:return ('foreign',child,None)
+                if ref[1] in ref[2] and FOREIGN_IMPORTS[ref[1]] is not None and n.attr in FOREIGN_IMPORTS[ref[1]]:return ('foreign',ref[1],n.attr)
+                self.fail(n,'unlinked foreign package member: '+child,sc.module)
             if ref and ref[0]=='foreign' and FOREIGN_IMPORTS[ref[1]] is not None:
                 member=(ref[2]+'.' if ref[2] else '')+n.attr
                 if member in FOREIGN_IMPORTS[ref[1]]:return ('foreign',ref[1],member)
@@ -1139,6 +1496,12 @@ class Compiler:
                     return ('local_export',ref[1],n.attr)
                 if target.deferred_module_hook:self.fail(n,'dynamic module attribute requires deferred hook: '+target.name+'.'+n.attr,sc.module)
             if ref and ref[0] in ('class','local_export') and n.attr in self.modules[ref[1]].classmethods.get(ref[2],{}):return ('classmethod',ref[1],ref[2],n.attr)
+            if ref and ref[0] in ('class','local_export') and ref[2] in self.modules[ref[1]].classes:
+                m=self.modules[ref[1]];c=ref[2]
+                owner=self.method_owner(m,c,n.attr)
+                if owner and n.attr in owner[0].static_methods.get(owner[1],{}):return ('staticmethod',owner[0].name,owner[1],n.attr)
+                field=self.class_constant_owner(m,c,n.attr)
+                if field:return ('class_constant',field[0].name,field[1],n.attr)
         return None
     def get(self,sc,name):
         if name in sc.captures and name not in sc.locals:
@@ -1184,16 +1547,19 @@ class Compiler:
         return [(m,c,*owner) for m,c in rows if (owner:=self.method_owner(m,c,name,property_=property_)) is not None]
     def linked_inheritance(self):
         return any(m.base_classes for m in self.modules.values())
-    def linked_method_call(self,n,sc,name,rows):
+    def linked_method_call(self,n,sc,name,rows,*,native_fallback=None):
         # Evaluate receiver and all explicit arguments once. Bind defaults
         # only after resolving the actual class, including override signatures.
-        if self.expanded_call(n) or any(f.args.kwarg or f.args.vararg for _,_,_,_,f in rows):return self.packed_method_call(n,sc,name,rows)
+        if self.expanded_call(n) or any(f.args.kwarg or f.args.vararg for _,_,_,_,f in rows):
+            if native_fallback is not None:self.fail(n,"context method overload with variadic source dispatch not reviewed",sc.module)
+            return self.packed_method_call(n,sc,name,rows)
         explicit=[*n.args,*(k.value for k in n.keywords)]
         def dispatch(v):
             cap=['frame',*v];receiver=v[0]
             def bad(kind,msg):return self.check(self.rawtext('text',msg),'String',cap,lambda r:[self.raw('error:'+kind,[r])])
             def branch(i):
                 if i==len(rows):
+                    if native_fallback is not None:return native_fallback(v)
                     fail=bad('AttributeError','unknown instance method '+name)
                     # A linked source writer and an ordinary FILE may both
                     # expose flush(). Preserve actual FILE effects by kind.
@@ -1217,6 +1583,7 @@ class Compiler:
         # Reflected bound methods share the ordinary packed argument binder.
         # Remove precisely the bound receiver from the source signature.
         for m,c,owner,oc,f in rows:
+            if getattr(f,"_so_contextmanager_yield",None):self.fail(n,"contextmanager cannot escape as reflected descriptor",sc.module)
             a=f.args
             if not a.args and not a.posonlyargs:
                 self.fail(n,'reflected method has no receiver',sc.module)
@@ -1239,6 +1606,31 @@ class Compiler:
                 return self.check(self.raw('isclass:'+m.name+'.'+c,[v[0]]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,branch(i+1)))
             return branch(0)
         return self.fn('String',['frame'],self.eval_nodes(n.args,sc,'String',['frame'],dispatch))
+    def http_client_method(self,n,sc,name):
+        # Dispatch through the existing packed binder so user-defined request
+        # methods (including variadic signatures) retain their own semantics.
+        definitions={
+            'request':'def f(self, method, url, body=None, headers={}, *, encode_chunked=False): pass',
+            'getresponse':'def f(self): pass',
+            'begin':'def f(self): pass',
+            'connect':'def f(self): pass',
+            'getpeercert':'def f(self,binary_form=False): pass',
+            'getheader':'def f(self, name, default=None): pass',
+            'getheaders':'def f(self): pass',
+        }
+        spec=ast.parse(definitions[name]).body[0];rows=self.method_rows(name)
+        def native(args):
+            if name in ('request','connect'):
+                self.wait_runtime=True
+                return self.check(self.raw('http_client_'+name,args),'String',[],lambda conn:[self.call('SOAsync.poll',text('http_client_poll'),conn)])
+            if name=='begin':
+                self.wait_runtime=True
+                return self.check(self.raw('http_response_begin',args),'String',[],lambda resp:[self.call('SOAsync.poll',text('http_response_poll'),resp)])
+            cmd={'getresponse':'http_client_response','getheader':'http_client_getheader','getheaders':'http_client_getheaders','getpeercert':'http_client_peer'}[name]
+            return [self.raw(cmd,args)]
+        def fallback(pos,kw,caps):
+            return self.bind_packed(sc,spec,pos,kw,caps,native)
+        return self.packed_method_call(n,sc,name,rows,native_fallback=fallback)
     def url_response_call(self,n,sc,name,rows):
         if any(isinstance(a,ast.Starred) for a in n.args) or any(k.arg is None for k in n.keywords):self.fail(n,"URL method expansion not linked",sc.module)
         explicit=[*n.args,*(k.value for k in n.keywords)]
@@ -1262,7 +1654,14 @@ class Compiler:
                 return self.check(self.raw("isclass:"+m.name+"."+c,[receiver]),"String",cap,lambda flag:self.truth(flag,"String",cap,yes,branch(i+1)))
             p,d=(["size"],{"size":-1}) if name=="read" else ([],{})
             yes=bind(p,d,[],[],lambda args:[self.raw("url_"+name,[receiver,*args])])
-            return self.check(self.raw("is_url_response",[receiver]),"String",cap,lambda flag:self.truth(flag,"String",cap,yes,branch(0)))
+            normal=self.check(self.raw("is_url_response",[receiver]),"String",cap,lambda flag:self.truth(flag,"String",cap,yes,branch(0)))
+            if name=='close' and self.has_foreign_domain('http.client'):
+                close=bind([],{},[],[],lambda _:[self.raw('http_client_close',[receiver])])
+                normal=self.check(self.raw('http_client_is',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,close,normal))
+            if name=='close' and self.has_foreign_domain('sqlite3'):
+                close=bind([],{},[],[],lambda _:[self.raw('sqlite_close',[receiver])])
+                return self.check(self.raw('sqlite_is_resource',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,close,normal))
+            return normal
         return self.fn("String",["frame"],self.eval_nodes([n.func.value,*explicit],sc,"String",["frame"],dispatch))
     def super_call(self,n,sc):
         target=n.func.value;cls=getattr(sc,'cls',None)
@@ -1274,6 +1673,26 @@ class Compiler:
         if owner is None:self.fail(n,'super method unavailable: '+n.func.attr,sc.module)
         mod,c,f=owner
         return self.user_call(n,sc,mod,c+'.'+n.func.attr,f,receiver=mkname('self'))
+    def class_constant_owner(self,mod,cls,name):
+        while True:
+            if name in mod.class_constants.get(cls,{}):return mod,cls
+            if name in mod.classes.get(cls,{}) or name in mod.properties.get(cls,{}) or name in mod.classmethods.get(cls,{}):return None
+            base=mod.base_classes.get(cls)
+            if base is None:return None
+            mod,cls=self.modules[base[0]],base[1]
+    @staticmethod
+    def class_constant_key(mod,cls,name):return mod.name+'.__so_class_constant_'+cls+'.'+name
+    def class_constant_candidates(self,name):
+        if not any(name in fields for m in self.modules.values() for fields in m.class_constants.values()):return []
+        return [(m,c,*owner) for m in self.modules.values() for c in m.classes if (owner:=self.class_constant_owner(m,c,name)) is not None]
+    def class_constant_read(self,name,value,cap,fallback):
+        rows=self.class_constant_candidates(name)
+        def branch(i):
+            if i==len(rows):return fallback
+            m,c,owner,oc=rows[i]
+            yes=self.check(self.raw('getg:'+self.class_constant_key(owner,oc,name),['frame']),'String',cap,lambda default:self.check(self.rawtext('text',name),'String',[*cap,default],lambda key:[self.contextual_attribute('getattr_default',[value,key,default])]))
+            return self.check(self.raw('isclass:'+m.name+'.'+c,[value]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,branch(i+1)))
+        return branch(0)
     def property_candidates(self,name):
         return [(m,c) for m,c,_,_,_ in self.method_rows(name,property_=True)]
     def has_task_local_domain(self):
@@ -1286,7 +1705,7 @@ class Compiler:
     def read_attribute(self,name,value,cap):
         candidates=self.property_candidates(name)
         def branch(i):
-            if i==len(candidates):return [self.contextual_attribute('attr:'+name,[value])]
+            if i==len(candidates):return self.class_constant_read(name,value,cap,[self.contextual_attribute('attr:'+name,[value])])
             mod,cls=candidates[i]
             owner,oc,_=self.method_owner(mod,cls,name,property_=True)
             yes=self.check(self.raw('module',['frame']),'String',cap,lambda root:[self.call(self.label(owner,oc+'.@property:'+name),root,value)])
@@ -1294,7 +1713,16 @@ class Compiler:
         from .service_dynamic_imports import attribute
         return attribute(self,name,value,cap,branch(0))
     def expr(self,n,sc):
+        if hasattr(n,'_so_record_factory_module'):
+            owner=self.modules[n._so_record_factory_module]
+            if sc.init and not n._so_record_factory_simple:self.fail(n,'non-container record factory during module initialization needs declaration-order linkage',owner)
+            # The native frame supplies the root store; lexical lookup belongs to the factory's defining module.
+            n=copy.deepcopy(n)
+            del n._so_record_factory_module
+            return self.expr(n,Scope(owner,top=True,init=sc.init))
         self.current=sc.module
+        ref=getattr(n,'_so_static_callable_ref',None)
+        if ref is not None:return self.static_callable_expr(n,sc,ref)
         def E(body):return self.fn('String',['frame'],body)
         def op(name,nodes):return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda vals:[self.raw(name,vals)]))
         if isinstance(n,ast.Constant):
@@ -1317,8 +1745,13 @@ class Compiler:
             ref=self.lookup_binding(n,sc)
             if ref:
                 if getattr(n,"_so_http_factory",False):return self.http_factory(n,sc,ref)
+                if not sc.init and self.static_callable_spec(ref) is not None:return self.static_callable_expr(n,sc,ref)
                 if ref[:2]==('foreign','socket') and ref[2] in ('SHUT_RD','SHUT_WR','SHUT_RDWR'):return E([self.rawtext('integer',str(('SHUT_RD','SHUT_WR','SHUT_RDWR').index(ref[2])))])
                 if ref and ref[:2]==('foreign','decimal') and ref[2] in ('ROUND_HALF_EVEN','ROUND_CEILING'):return E([self.rawtext('text',ref[2])])
+                if ref and ref[0]=='foreign' and ref[2] in OS_CONSTANTS.get(ref[1],set()):return E([self.raw('os_const:'+ref[2])])
+                if ref and ref[:2]==('foreign','subprocess') and ref[2] in PROCESS_CONSTANTS:return E([self.rawtext('integer',str(PROCESS_CONSTANTS[ref[2]]))])
+                if ref and ref[:2]==('foreign','ssl') and ref[2] in TLS_CONSTANTS:return E([self.rawtext('integer',str(TLS_CONSTANTS[ref[2]]))])
+                if ref==('foreign','sqlite3','Row'):return E([self.raw('sqlite_row_factory')])
                 if ref==('foreign','os','environ'):return E([self.raw('environment')])
                 if ref==('foreign','fdb',None):return E([self.raw('fdb_module')])
                 if ref[0]=='local_export' and ref[2] not in self.modules[ref[1]].functions and ref[2] not in self.modules[ref[1]].classes and ref[2] not in self.modules[ref[1]].errors:return E([self.raw('getg:'+ref[1]+'.'+ref[2],['frame'])])
@@ -1327,6 +1760,14 @@ class Compiler:
             if n.id=='__name__' and not sc.local(n.id) and n.id not in sc.module.bindings:return E([self.rawtext('text',sc.module.name)])
             return E([self.raw(self.get(sc,n.id),['frame'])])
         if isinstance(n,ast.Attribute):
+            if getattr(n,'_so_callback_default',False):
+                rows=self.method_rows(n.attr)
+                if not rows:self.fail(n,'optional callable default has no linked method',sc.module)
+                if self.class_constant_candidates(n.attr) or self.property_candidates(n.attr) or any(n.attr in owner.static_methods.get(oc,{}) for _,_,owner,oc,_ in rows):self.fail(n,'optional callable default mixes descriptor kinds',sc.module)
+                call=ast.Call(func=mkname('getattr'),args=[n.value,const(n.attr),const(None)],keywords=[])
+                return self.bound_method_reflection(call,sc,n.attr,rows)
+            if getattr(self,'contextmanager_declared',False) and any(getattr(f,'_so_contextmanager_yield',None) for _,_,_,_,f in self.method_rows(n.attr)):
+                self.fail(n,'contextmanager descriptor escapes direct with invocation',sc.module)
             if n.attr=='st_mode' and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Attribute) and n.value.func.attr=='stat' and not n.value.args and not n.value.keywords and not self.method_rows('stat'):
                 return op('path_stat_mode',[n.value.func.value])
             if n.attr=='__name__' and isinstance(n.value,ast.Attribute) and n.value.attr=='__class__':
@@ -1335,18 +1776,23 @@ class Compiler:
                 return op('type_name',n.value.args)
             ref=self.lookup_binding(n,sc)
             if ref and getattr(n,"_so_http_factory",False):return self.http_factory(n,sc,ref)
+            if not sc.init and self.static_callable_spec(ref) is not None:return self.static_callable_expr(n,sc,ref)
             if ref and ref[0]=='local_export' and ref[2] not in self.modules[ref[1]].functions and ref[2] not in self.modules[ref[1]].classes:return E([self.raw('getg:'+ref[1]+'.'+ref[2],['frame'])])
-            if ref==('foreign','http','HTTPStatus.OK'):return E([self.rawtext('integer','200')])
-            if ref==('foreign','http','HTTPStatus.SERVICE_UNAVAILABLE'):return E([self.rawtext('integer','503')])
+            if ref and ref[:2]==('foreign','http') and ref[2] in HTTP_STATUS_VALUES:return E([self.rawtext('integer',str(HTTP_STATUS_VALUES[ref[2]]))])
             if ref and ref[:2]==('foreign','socket') and ref[2] in ('SHUT_RD','SHUT_WR','SHUT_RDWR'):return E([self.rawtext('integer',str(('SHUT_RD','SHUT_WR','SHUT_RDWR').index(ref[2])))])
             if ref and ref[:2]==('foreign','decimal') and ref[2] in ('ROUND_HALF_EVEN','ROUND_CEILING'):return E([self.rawtext('text',ref[2])])
+            if ref and ref[0]=='foreign' and ref[2] in OS_CONSTANTS.get(ref[1],set()):return E([self.raw('os_const:'+ref[2])])
+            if ref and ref[:2]==('foreign','subprocess') and ref[2] in PROCESS_CONSTANTS:return E([self.rawtext('integer',str(PROCESS_CONSTANTS[ref[2]]))])
+            if ref and ref[:2]==('foreign','ssl') and ref[2] in TLS_CONSTANTS:return E([self.rawtext('integer',str(TLS_CONSTANTS[ref[2]]))])
+            if ref==('foreign','sqlite3','Row'):return E([self.raw('sqlite_row_factory')])
             if ref==('foreign','os','environ'):return E([self.raw('environment')])
             if ref==('foreign','sys','platform'):return E([self.rawtext('text','linux')])
             if ref==('foreign','sys','maxsize'):return E([self.raw('sys_maxsize')])
             if ref==('foreign','os','name'):return E([self.rawtext('text','posix')])
             if ref==('foreign','os','pathsep'):return E([self.rawtext('text',':')])
             if ref==('foreign','datetime','timezone.utc'):return E([self.raw('datetime_utc')])
-            if ref and ref[0] in ('classmethod','type_only'):self.fail(n,'static descriptor/type escapes runtime binding',sc.module)
+            if ref and ref[0]=='class_constant':return E([self.raw('getg:'+self.class_constant_key(self.modules[ref[1]],ref[2],ref[3]),['frame'])])
+            if ref and ref[0] in ('classmethod','staticmethod','type_only'):self.fail(n,'static descriptor/type escapes runtime binding',sc.module)
             return E(self.eval_nodes([n.value],sc,'String',['frame'],lambda v:self.read_attribute(n.attr,v[0],['frame',*v])))
         if isinstance(n,ast.Subscript):
             if isinstance(n.slice,ast.Slice):return op('slice',[n.value,n.slice.lower or const(None),n.slice.upper or const(None),n.slice.step or const(None)])
@@ -1403,6 +1849,7 @@ class Compiler:
         if isinstance(n,ast.FormattedValue) and n.conversion==-1 and isinstance(n.format_spec,ast.JoinedStr) and len(n.format_spec.values)==1 and isinstance(n.format_spec.values[0],ast.Constant):
             import re
             spec=n.format_spec.values[0].value
+            if spec=='g':return op('format_general',[n.value])
             if spec=='016x':return op('format_hex16',[n.value])
             if isinstance(spec,str) and re.fullmatch(r'0[1-9][0-9]{0,2}x',spec):
                 return op('format_hex_width',[n.value,const(int(spec[1:-1]))])
@@ -1484,6 +1931,41 @@ class Compiler:
                 return self.check(self.rawtext('integer',str(i)),'String',caps,lambda index:self.check(self.raw('index',[bound,index]),'String',caps,lambda value:step(i+1,values+[value])))
             return step(0,[])
         return self.eval_nodes([descriptor],sc,'String',cap,lambda v:self.check(self.raw('call_bind',[pos,kw,v[0]]),'String',cap,unpack))
+    def bind_packed_record(self,sc,fn,pos,kw,cap,invoke):
+        params=[x.arg for x in fn.args.args]
+        defaults=dict(zip(params[len(params)-len(fn.args.defaults):],fn.args.defaults))
+        deferred={k:v for k,v in defaults.items() if hasattr(v,'_so_record_factory_module')}
+        if not deferred:return self.bind_packed(sc,fn,pos,kw,cap,invoke)
+        # A fresh opaque marker is private to this call and cannot alias supplied values.
+        # Existing native call_bind validates the entire argument bag before any factory runs.
+        def with_marker(marker):
+            caps=[*cap,marker]
+            actions=[]
+            for name in params:
+                nodes=[const(name),const('A'),const(name in defaults)]
+                row=[self.call(self.expr(x,sc),'frame') for x in nodes]
+                row.append(self.pure('String',marker) if name in deferred else self.call(self.expr(defaults.get(name,const(None)),sc),'frame'))
+                helper=self.fn('String',caps,self.evals(row,'String',caps,lambda vs:[self.raw('tuple',vs)]))
+                actions.append(self.call(helper,*caps))
+            def descriptor(rows):
+                def unpack(bound):
+                    def collect(i,values):
+                        live=list(dict.fromkeys([*caps,bound,*values]))
+                        if i==len(params):
+                            actions=[]
+                            for name,value in zip(params,values):
+                                if name not in deferred:actions.append(self.pure('String',value));continue
+                                fcap=['frame',marker,value]
+                                factory=self.call(self.expr(deferred[name],sc),'frame')
+                                helper=self.fn('String',fcap,self.check(self.raw('is',[value,marker]),'String',fcap,lambda flag:self.truth(flag,'String',fcap,[factory],[self.pure('String',value)])))
+                                actions.append(self.call(helper,*fcap))
+                            return self.evals(actions,'String',live,invoke)
+                        return self.check(self.rawtext('integer',str(i)),'String',live,lambda index:self.check(self.raw('index',[bound,index]),'String',live,lambda value:collect(i+1,values+[value])))
+                    return collect(0,[])
+                return self.check(self.raw('tuple',rows),'String',caps,lambda desc:self.check(self.raw('call_bind',[pos,kw,desc]),'String',caps,unpack))
+            return self.evals(actions,'String',caps,descriptor)
+        return self.check(self.raw('object:builtins.object'),'String',cap,with_marker)
+
     def packed_user_call(self,node,sc,mod,name,fn,receiver):
         def run(v):
             cap=['frame',*v]
@@ -1491,12 +1973,14 @@ class Compiler:
                 return self.bind_packed(sc,fn,pos,kw,caps,lambda args:self.check(self.raw('module',['frame']),'String',list(dict.fromkeys(caps+args)),lambda root:[self.call(self.label(mod,name),root,*args)]))
             return self.pack_call(node,sc,cap,v[0] if v else None,call)
         return self.fn('String',['frame'],self.eval_nodes([receiver] if receiver is not None else [],sc,'String',['frame'],run))
-    def packed_method_call(self,n,sc,name,rows):
+    def packed_method_call(self,n,sc,name,rows,*,native_fallback=None):
         def run(v):
             receiver=v[0];cap=['frame',receiver]
             def dispatch(pos,kw,caps):
                 def branch(i):
-                    if i==len(rows):return self.check(self.rawtext('text','unknown instance method '+name),'String',caps,lambda r:[self.raw('error:AttributeError',[r])])
+                    if i==len(rows):
+                        if native_fallback is not None:return native_fallback(pos,kw,caps)
+                        return self.check(self.rawtext('text','unknown instance method '+name),'String',caps,lambda r:[self.raw('error:AttributeError',[r])])
                     m,c,owner,oc,f=rows[i]
                     yes=self.bind_packed(sc,f,pos,kw,caps,lambda args:self.check(self.raw('module',['frame']),'String',list(dict.fromkeys(caps+args)),lambda root:[self.call(self.label(owner,oc+'.'+name),root,*args)]))
                     return self.check(self.raw('isclass:'+m.name+'.'+c,[receiver]),'String',caps,lambda flag:self.truth(flag,'String',caps,yes,branch(i+1)))
@@ -1520,7 +2004,22 @@ class Compiler:
             args=['request','address','server']
             self.fn('String',['module','parent',*args],self.check(self.raw('object:'+mod.name+'.'+cls),'String',['module',*args],lambda obj:self.check(self.call(self.label(om,oc+'.__init__'),'module',obj,*args),'String',[obj],lambda _:[self.pure('String',obj)])),name=label)
         return self.fn('String',['frame'],[self.raw('callback:'+label,['frame'])])
+    def safe_initializer_call(self,node,sc,mod,fn):
+        # A closed expression-only factory declared before its call has no
+        # late globals or source-function dependencies to observe prematurely.
+        # Do not grant this permission to arbitrary module-init code.
+        if mod is not sc.module or fn.lineno>=getattr(node,'lineno',0):return False
+        body=[x for x in fn.body if not (isinstance(x,ast.Expr) and isinstance(x.value,ast.Constant) and type(x.value.value) is str)]
+        if len(body)!=1 or not isinstance(body[0],ast.Return) or body[0].value is None:return False
+        scope=self.scope_for(mod,fn);pure={'list','tuple','dict','set','str','int','bool','len'}
+        allowed=(ast.Return,ast.Dict,ast.List,ast.Tuple,ast.Set,ast.Constant,ast.Name,ast.Load,ast.BoolOp,ast.And,ast.Or,ast.IfExp,ast.UnaryOp,ast.Not,ast.Call,ast.keyword,ast.Subscript,ast.Slice)
+        for x in ast.walk(body[0]):
+            if not isinstance(x,allowed):return False
+            if isinstance(x,ast.Call) and self.lookup_binding(x.func,scope) not in {('builtin',b) for b in pure}:return False
+            if isinstance(x,ast.Name) and not scope.local(x.id) and self.lookup_binding(x,scope) not in {('builtin',b) for b in pure}:return False
+        return True
     def user_call(self,node,sc,mod,name,fn,*,receiver=None):
+        if getattr(fn,"_so_contextmanager_yield",None):self.fail(node,"contextmanager requires a direct with invocation",sc.module)
         if getattr(fn,'_so_private_https',False):
             # The reviewed production call sites use the default urllib
             # opener or explicitly pass that exact statically bound function.
@@ -1555,6 +2054,7 @@ class Compiler:
         cls=sc.cls;name=node.attr;owner=self.method_owner(sc.module,cls,name)
         if not owner:self.fail(node,'bound target missing source declaration',sc.module)
         m,c,fn=owner
+        if getattr(fn,"_so_contextmanager_yield",None):self.fail(node,"contextmanager cannot escape as a bound callback",sc.module)
         if fn.args.vararg or fn.args.kwarg:self.fail(node,'variadic bound callback registration not linked',sc.module)
         family=self.class_family(sc.module,cls) if self.linked_inheritance() else [(sc.module,cls)]
         if len(family)==1:return self.label(m,c+'.'+name),fn
@@ -1586,6 +2086,7 @@ class Compiler:
         target=opts['target'];ref=self.lookup_binding(target,sc);receiver=None;bound_label=None
         if ref and ref[0]=='local_export' and ref[2] in self.modules[ref[1]].functions:
             mod=self.modules[ref[1]];name=ref[2];fn=mod.functions[name]
+            if getattr(fn,"_so_contextmanager_yield",None):self.fail(n,"contextmanager cannot escape as thread target",sc.module)
             if mod.value_library:self.fail(n,'immutable library thread target not lowered',sc.module)
             if mod.functions[name].args.vararg or mod.functions[name].args.kwarg:self.fail(n,'variadic thread target not lowered',sc.module)
         elif isinstance(target,ast.Attribute) and isinstance(target.value,ast.Name) and target.value.id=='self' and getattr(sc,'cls',None) and self.method_owner(sc.module,sc.cls,target.attr):
@@ -1600,7 +2101,7 @@ class Compiler:
                 elif k.arg=='args':arg_indices=list(range(len(values),len(values)+count));values.extend(args.elts)
                 elif k.arg=='name':name_i=len(values);values.append(k.value)
             def make_dynamic(vs):
-                create=lambda:self.check(self.raw('module',['frame']),'String',['frame',*vs],lambda module:[self.raw('thread:'+label,[module,vs[target_i],*[vs[i] for i in arg_indices]])])
+                create=lambda:self.check(self.raw('module',['frame']),'String',['frame',*vs],lambda module:self.thread_named_create(label,[module,vs[target_i],*[vs[i] for i in arg_indices]],vs,name_i))
                 return create() if name_i is None else self.check(self.raw('thread_name',[vs[name_i]]),'String',['frame',*vs],lambda _:create())
             return self.fn('String',['frame'],self.eval_nodes(values,sc,'String',['frame'],make_dynamic))
         else:self.fail(n,'thread target must be static source function, self method or lexical callback',sc.module)
@@ -1610,7 +2111,7 @@ class Compiler:
         call=ast.Call(func=target,args=args.elts,keywords=[])
         nodes,order=self.bind_call(call,params,defaults,posonly=po,kwonly=kw,sc=sc)
         # Evaluate target receiver, supplied tuple and name in Python keyword
-        # order; defaults are immutable values. No name/daemon inspection API.
+        # order; defaults are immutable values. Preserve the supplied name.
         values=[];indices={};receiver_i=None;name_i=None
         for k in n.keywords:
             if k.arg=='target' and receiver is not None:receiver_i=len(values);values.append(receiver)
@@ -1622,9 +2123,13 @@ class Compiler:
         label=bound_label or self.label(mod,name);self.thread_targets[label]=len(params)+(receiver is not None);self.thread_runtime=True
         def make(vs):
             bound=([vs[receiver_i]] if receiver_i is not None else [])+[vs[indices[i]] for i in order]
-            create=lambda:self.check(self.raw('module',['frame']),'String',['frame',*vs],lambda module:[self.raw('thread:'+label,[module,*bound])])
+            create=lambda:self.check(self.raw('module',['frame']),'String',['frame',*vs],lambda module:self.thread_named_create(label,[module,*bound],vs,name_i))
             return create() if name_i is None else self.check(self.raw('thread_name',[vs[name_i]]),'String',['frame',*vs],lambda _:create())
         return self.fn('String',['frame'],self.eval_nodes(values,sc,'String',['frame'],make))
+    def thread_named_create(self,label,args,vs,name_i):
+        action=self.raw('thread:'+label,args)
+        if name_i is None:return [action]
+        return self.check(action,'String',[vs[name_i]],lambda thread:[self.raw('thread_set_name',[thread,vs[name_i]])])
     def callback_call(self,n,sc,target):
         decorated=isinstance(target,ast.Name) and target.id in sc.fdb_callbacks
         if n.keywords or any(isinstance(a,ast.Starred) for a in n.args):
@@ -1654,6 +2159,8 @@ class Compiler:
                 yes=self.check(self.raw('callback_frame',['cb']),'String',args,lambda parent:[self.call(label,'module',parent,*args[2:])])
                 return self.check(self.raw('callback_is:'+label,['cb']),'String',args,lambda flag:self.truth(flag,'String',args,yes,dispatch(i+1)))
             body=dispatch(0)
+            if count==0 and self.has_weakref_domain():
+                body=self.check(self.raw('weakref_is',['cb']),'String',args,lambda flag:self.truth(flag,'String',args,[self.raw('weakref_deref',['cb'])],body))
             if count==1 and self.has_fdb_domain():
                 body=self.check(self.raw('is_fdb_method',['cb']),'String',args,lambda flag:self.truth(flag,'String',args,[self.raw('fdb_bound_call',['cb','arg0'])],body))
             self.fn('String',args,body,name='SOCallback.call'+str(count))
@@ -1732,15 +2239,27 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         handler_i=order[0];http_i=order[3]
         exprs=[self.websocket_callback(x,sc,1) if i==handler_i else self.websocket_callback(x,sc,2) if i==http_i else self.expr(x,sc) for i,x in enumerate(nodes)]
         return self.fn('String',['frame'],self.evals([self.call(x,'frame') for x in exprs],'String',['frame'],lambda v:[self.raw('ws_listen_extended',[v[order[i]] for i in (1,2,5,0,3,6,7,8,9)])]))
+    def has_tcp_domain(self):
+        if not hasattr(self,'_tcp_domain'):
+            self._tcp_domain=any(isinstance(n,ast.Call) and self.lookup_binding(n.func,Scope(m,top=True))==('foreign','socket','create_connection') for m in self.modules.values() for n in ast.walk(m.tree))
+        return self._tcp_domain
     def has_url_domain(self):
-        return any(b[:2]==("foreign","urllib.request") for m in self.modules.values() for b in m.imports.values())
+        return self.has_foreign_domain("urllib.request") or self.has_foreign_domain("http.client")
+
+    def has_foreign_domain(self, module):
+        return any(b[:2]==("foreign",module) or b[0]=="foreign_namespace" and module in b[2] for m in self.modules.values() for b in m.imports.values())
+
+    def has_weakref_domain(self):
+        if not hasattr(self,'_weakref_domain'):
+            self._weakref_domain=self.has_foreign_domain('weakref') or any(isinstance(x,ast.ImportFrom) and x.module=='weakref' or isinstance(x,ast.Import) and any(a.name=='weakref' for a in x.names) for m in self.modules.values() for x in ast.walk(m.tree))
+        return self._weakref_domain
 
     def has_fdb_domain(self):
         if not hasattr(self,'_fdb_domain'):
-            self._fdb_domain=any(b[:2]==('foreign','fdb') for m in self.modules.values() for b in m.imports.values()) or any(isinstance(x,ast.Import) and any(a.name=='fdb' for a in x.names) for m in self.modules.values() for x in ast.walk(m.tree))
+            self._fdb_domain=self.has_foreign_domain('fdb') or any(isinstance(x,ast.Import) and any(a.name=='fdb' for a in x.names) for m in self.modules.values() for x in ast.walk(m.tree))
         return self._fdb_domain
     def has_websocket_domain(self):
-        return self.ws_runtime or any(b[:2]==('foreign','websockets.sync.server') for m in self.modules.values() for b in m.imports.values()) or any(isinstance(x,ast.ImportFrom) and x.module=='websockets.sync.server' for m in self.modules.values() for x in ast.walk(m.tree))
+        return self.ws_runtime or self.has_foreign_domain('websockets.sync.server') or any(isinstance(x,ast.ImportFrom) and x.module=='websockets.sync.server' for m in self.modules.values() for x in ast.walk(m.tree))
 
     def entry_listener_gc_safe(self,n,sc):
         """Prove a narrowly scoped idle root boundary, not general live GC.
@@ -1785,7 +2304,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         explicit=[*n.args,*(k.value for k in n.keywords)]
         native={'send':(['message'],{}),'close':(['code','reason'],{'code':1000,'reason':''}),'respond':(['status','text'],{}),'getsockname':([],{}),'shutdown':([],{}),'serve_forever':([],{}),'recv':(['timeout'],{'timeout':None}),'start':([],{})}
         candidates=self.method_rows(name)
+        tcp_specs={'close':([],{}),'shutdown':(['how'],{}),'recv':(['bufsize'],{}),'sendall':(['data'],{}),'settimeout':(['value'],{}),'gettimeout':([],{}),'getsockname':([],{})}
         self.ws_runtime=True;self.callback_calls.update((1,2))
+        if name in tcp_specs and self.has_tcp_domain():self.wait_runtime=True
         if name=='start':self.thread_runtime=True
         def bad(kind,msg,cap):return self.check(self.rawtext('text',msg),'String',cap,lambda r:[self.raw('error:'+kind,[r])])
         def dispatch(v):
@@ -1817,12 +2338,28 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     p,d,po,k=self.params(f,1)
                     yes=bound(p,d,po,k,lambda args:self.check(self.raw('module',['frame']),'String',list(dict.fromkeys(cap+args)),lambda root:[self.call(self.label(owner,oc+'.'+name),root,receiver,*args)]))
                 return self.check(self.raw('isclass:'+m.name+'.'+c,[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,branch(i+1)))
-            p,d=native[name];yes=bound(p,d,[],[],native_call)
-            kind='is_thread' if name=='start' else 'is_ws_server' if name in ('getsockname','shutdown','serve_forever') else 'is_ws_connection'
-            normal=self.check(self.raw(kind,[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,branch(0)))
+            normal=branch(0)
+            if name in native:
+                p,d=native[name];yes=bound(p,d,[],[],native_call)
+                kind='is_thread' if name=='start' else 'is_ws_server' if name in ('getsockname','shutdown','serve_forever') else 'is_ws_connection'
+                normal=self.check(self.raw(kind,[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,normal))
+            if name in tcp_specs and self.has_tcp_domain():
+                p,d=tcp_specs[name]
+                def tcp_call(args):
+                    if name in ('recv','sendall'):
+                        return [self.call('SOAsync.poll',text('tcp_'+name+'_poll'),' ++ "," ++ '.join([receiver,*args]))]
+                    return [self.raw('tcp_'+name,[receiver,*args])]
+                yes=bound(p,d,[],[],tcp_call)
+                normal=self.check(self.raw('tcp_is',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,normal))
+            if name=='close' and self.has_foreign_domain('http.client'):
+                close=bound([],{},[],[],lambda _:[self.raw('http_client_close',[receiver])])
+                normal=self.check(self.raw('http_client_is',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,close,normal))
             if name=='close' and self.has_url_domain():
                 close=bound([],{},[],[],lambda _:[self.raw('url_close',[receiver])])
-                return self.check(self.raw('is_url_response',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,close,normal))
+                normal=self.check(self.raw('is_url_response',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,close,normal))
+            if name=='close' and self.has_foreign_domain('sqlite3'):
+                close=bound([],{},[],[],lambda _:[self.raw('sqlite_close',[receiver])])
+                return self.check(self.raw('sqlite_is_resource',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,close,normal))
             return normal
         return self.fn('String',['frame'],self.eval_nodes([n.func.value,*explicit],sc,'String',['frame'],dispatch))
 
@@ -1855,7 +2392,49 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             return self.check(self.raw('true' if inplace else 'false'),'String',['frame',seq,key,rev],lambda flag:self.check(self.raw('module',['frame']),'String',[seq,key,rev,flag],lambda module:[self.call('SOSort.run',module,seq,key,rev,flag)]))
         return self.fn('String',['frame'],self.eval_nodes(nodes,sc,'String',['frame'],run))
 
+    def has_contextvar_domain(self):
+        if not hasattr(self,'_contextvar_domain'):
+            self._contextvar_domain=self.has_foreign_domain('contextvars') or any(isinstance(x,ast.ImportFrom) and x.module=='contextvars' or isinstance(x,ast.Import) and any(a.name=='contextvars' for a in x.names) for m in self.modules.values() for x in ast.walk(m.tree))
+        return self._contextvar_domain
+    def contextvar_method(self,n,sc,name):
+        def fallback(v):
+            cap=['frame',*v]
+            yes=[self.raw('ctxvar_'+name,['frame',*v])]
+            if name=='get' and len(v)>1:
+                no=[self.raw('get',v)]
+            elif name=='get':
+                no=self.check(self.raw('true'),'String',cap,lambda flag:self.check(self.raw('none'),'String',cap+[flag],lambda nil:[self.raw('queue_get',[v[0],flag,nil])]))
+            else:
+                no=self.check(self.rawtext('text','unknown instance method '+name),'String',cap,lambda msg:[self.raw('error:AttributeError',[msg])])
+            return self.check(self.raw('ctxvar_is',[v[0]]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,no))
+        return self.linked_method_call(n,sc,name,self.method_rows(name),native_fallback=fallback)
+    def context_run(self,n,sc,target):
+        owner=self.modules[target[1]];name=target[2];fn=owner.functions[name]
+        if owner.value_library or fn.args.vararg or fn.args.kwarg or fn.args.kwonlyargs or len(n.args)-1!=len(fn.args.args)+len(fn.args.posonlyargs):
+            self.fail(n,'Context.run requires fixed positional source callback and explicit arguments',sc.module)
+        def dispatch(v):
+            cap=['frame',*v]
+            def entered(token):
+                return self.check(self.raw('module',['frame']),'String',cap+[token],lambda module:self.check(self.call(self.label(owner,name),module,*v[1:]),'String',cap+[token],lambda result:self.check(self.raw('context_exit',['frame',token]),'String',[result],lambda _:[self.pure('String',result)]),allow_error=True))
+            return self.check(self.raw('context_enter',['frame',v[0]]),'String',cap,entered)
+        return self.fn('String',['frame'],self.eval_nodes([n.func.value,*n.args[1:]],sc,'String',['frame'],dispatch))
+
+    def scoped_file_call(self,n,sc,receiver=None):
+        parent=self.parents.get(n)
+        if not isinstance(parent,ast.withitem) or parent.context_expr is not n:self.fail(n,'open requires an explicit context manager',sc.module)
+        if receiver is None and 1<=len(n.args)<=2 and not n.keywords and (len(n.args)==1 or isinstance(n.args[1],ast.Constant) and n.args[1].value in ('r','rb')):
+            return self.fn('String',['frame'],self.eval_nodes(n.args[:1],sc,'String',['frame'],lambda v:[self.raw('open_binary' if len(n.args)==2 and n.args[1].value=='rb' else 'open_text',v)]))
+        params=['mode','encoding'] if receiver is not None else ['file','mode','encoding']
+        nodes,order=self.bind_call(n,params,{'mode':'r','encoding':None},kwonly=['encoding'],sc=sc)
+        mode=nodes[order[-2]];encoding=nodes[order[-1]]
+        if not isinstance(mode,ast.Constant) or mode.value not in ('r','rb','w','wb','a','ab','x','xb') or not isinstance(encoding,ast.Constant) or encoding.value not in (None,'utf-8','ascii') or mode.value.endswith('b') and encoding.value is not None:
+            self.fail(n,'scoped regular-file mode/encoding outside reviewed domain',sc.module)
+        prefix=[receiver] if receiver is not None else []
+        return self.fn('String',['frame'],self.eval_nodes(prefix+nodes,sc,'String',['frame'],lambda v:[self.raw('path_open_mode' if prefix else 'open_mode',v[:1]+[v[i+len(prefix)] for i in order] if prefix else [v[i] for i in order])]))
     def call_expr(self,n,sc):
+        if getattr(self,"contextmanager_declared",False):
+            from .service_contextmanager import reject_call
+            reject_call(self,n,sc)
         if isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Call) and isinstance(n.func.value.func,ast.Name) and n.func.value.func.id=='super':return self.super_call(n,sc)
         ref=self.lookup_binding(n.func,sc)
         if self.runtime_module_objects and not ref and not getattr(n,'_so_no_module_dispatch',False) and isinstance(n.func,ast.Attribute) and any(n.func.attr in m.functions for m in self.modules.values() if not m.deferred_module_hook and not m.value_library):
@@ -1863,6 +2442,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             return module_call(self,n,sc)
         def E(body):return self.fn('String',['frame'],body)
         def primitive(cmd,nodes):return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw(cmd,v)]))
+        if hasattr(n,'_so_record_field_names'):
+            if ref!=('builtin','set'):self.fail(n,'dataclass field-key projection requires builtin set',sc.module)
+            return primitive('set',[const(k) for k in n._so_record_field_names])
         if isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name):
             owner=n.func.value.id
             if not sc.local(owner) and owner not in sc.module.bindings:
@@ -1875,6 +2457,8 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             cls=getattr(sc,'cls',None)
             if not cls or cls not in sc.module.frozen_records or getattr(sc,'method_name','')!='__post_init__' or sc.local('object') or 'object' in sc.module.bindings or len(n.args)!=3 or n.keywords or not isinstance(n.args[0],ast.Name) or n.args[0].id!='self' or not isinstance(n.args[1],ast.Constant) or type(n.args[1].value) is not str or n.args[1].value not in sc.module.frozen_records[cls][0]:self.fail(n,'object.__setattr__ restricted to declared fields in record post-init',sc.module)
             return primitive('record_init_set:'+n.args[1].value,[n.args[0],n.args[2]])
+        if ref==('foreign','os','environ.get') and len(n.args) in (1,2) and not n.keywords and not self.expanded_call(n):
+            return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:self.check(self.raw('environment',[]),'String',v,lambda env:[self.raw('get',[env,*v])])))
         # Use the same reviewed scalar call-chain recognizer as the legacy
         # compiler. Alias resolution excludes local shadowing; no byte object
         # is synthesized or allowed to escape the immediate encode/digest chain.
@@ -1896,6 +2480,14 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         if isinstance(n.func,ast.Attribute) and n.func.attr=='digest' and not n.args and not n.keywords:
             inner=n.func.value
             if isinstance(inner,ast.Call) and binding(inner.func)==('foreign','hashlib','sha1') and len(inner.args)==1 and not inner.keywords:return primitive('crypto:sha1_bytes',inner.args)
+            if isinstance(inner,ast.Call) and binding(inner.func)==('foreign','hmac','new'):
+                args=list(inner.args)
+                if len(args)==3 and not inner.keywords:digest=args.pop()
+                elif len(args)==2 and len(inner.keywords)==1 and inner.keywords[0].arg=='digestmod':digest=inner.keywords[0].value
+                else:digest=None
+                if digest is not None and (binding(digest)==('foreign','hashlib','sha256') or isinstance(digest,ast.Constant) and digest.value=='sha256'):
+                    return primitive('crypto:hmac_sha256_bytes',args)
+
         if isinstance(n.func,ast.Attribute) and n.func.attr=='hexdigest' and not n.args and not n.keywords:
             inner=n.func.value
             if isinstance(inner,ast.Call) and binding(inner.func)==('foreign','hashlib','sha256') and len(inner.args)==1 and not inner.keywords:return primitive('crypto:sha',inner.args)
@@ -1908,21 +2500,60 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     return primitive('crypto:hmac_sha256',args)
         if ref==('foreign',ec,'ec.generate_private_key') and len(n.args)==1 and not n.keywords and zero_call(n.args[0],('foreign',ec,'ec.SECP256R1')):return primitive('crypto:generate',[])
         if ref==('foreign',prim,'serialization.load_pem_public_key') and len(n.args)==1 and not n.keywords:return primitive('crypto:load',n.args)
+        if ref==('foreign',prim,'serialization.load_pem_private_key'):
+            if len(n.args)==2 and not n.keywords and isinstance(n.args[1],ast.Constant) and n.args[1].value is None:return primitive('crypto:load_private',n.args[:1])
+            if len(n.args)==1 and len(n.keywords)==1 and n.keywords[0].arg=='password' and isinstance(n.keywords[0].value,ast.Constant) and n.keywords[0].value.value is None:return primitive('crypto:load_private',n.args)
+            self.fail(n,'only explicit password=None PEM loading admitted',sc.module)
+        if ref==('foreign','cryptography.hazmat.primitives.ciphers.aead','AESGCM') and len(n.args)==1 and not n.keywords:return primitive('aead_new',n.args)
+        if ref==('foreign','secrets','token_bytes') and len(n.args)==1 and not n.keywords:return primitive('secret_token_bytes',n.args)
+        x509_member=(ref[2][5:] if ref and ref[:2]==('foreign','cryptography') and (ref[2] or '').startswith('x509.') else ref[2] if ref and ref[:2]==('foreign','cryptography.x509') else None)
+        if x509_member:
+            if x509_member=='NameAttribute' and len(n.args)==2 and not n.keywords and binding(n.args[0])==('foreign','cryptography.x509.oid','NameOID.COMMON_NAME'):return primitive('x509_name_attr',n.args[1:])
+            if x509_member in ('Name','load_pem_x509_certificate') and len(n.args)==1 and not n.keywords:return primitive('x509_name' if x509_member=='Name' else 'x509_load',n.args)
+            if x509_member in ('CertificateBuilder','random_serial_number') and not n.args and not n.keywords:return primitive('x509_builder' if x509_member=='CertificateBuilder' else 'x509_serial',[])
+            if x509_member=='BasicConstraints':
+                nodes,order=self.bind_call(n,['ca','path_length'],{},sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('x509_basic',[v[i] for i in order])]))
+            self.fail(n,'X.509 operation outside reviewed leaf domain: '+x509_member,sc.module)
+
+        if ref==('foreign','base64','b32encode') and len(n.args)==1 and not n.keywords:return primitive('b32encode',n.args)
+        if ref==('foreign','base64','b32decode') and len(n.args)==1 and (not n.keywords or len(n.keywords)==1 and n.keywords[0].arg=='casefold' and isinstance(n.keywords[0].value,ast.Constant) and n.keywords[0].value.value is False):return primitive('b32decode',n.args)
         if ref==('foreign','base64','b64encode') and len(n.args)==1 and not n.keywords:return primitive('b64encode',n.args)
         if ref==('foreign','base64','b64decode') and len(n.args)==1 and len(n.keywords)==1 and n.keywords[0].arg=='validate' and isinstance(n.keywords[0].value,ast.Constant) and n.keywords[0].value.value is True:return primitive('b64decode_strict',n.args)
         if ref==('foreign','base64','urlsafe_b64encode') and len(n.args)==1 and not n.keywords:return primitive('b64urlencode',n.args)
         if ref==('foreign','base64','urlsafe_b64decode') and len(n.args)==1 and not n.keywords:return primitive('b64urldecode',n.args)
         if ref==('builtin','isinstance') and len(n.args)==2 and not n.keywords:
             target=binding(n.args[1]);obj=n.args[0]
+            if target==('foreign',ec,'ec.EllipticCurvePrivateKey'):return primitive('crypto:isprivate',[obj])
             if target==('foreign',ec,'ec.EllipticCurvePublicKey'):return primitive('crypto:ispublic',[obj])
             if target==('foreign',ec,'ec.SECP256R1') and isinstance(obj,ast.Attribute) and obj.attr=='curve':return primitive('crypto:curve',[obj.value])
         if not ref and isinstance(n.func,ast.Attribute):
             name=n.func.attr;obj=n.func.value
+            if name=='open' and isinstance(self.parents.get(n),ast.withitem) and self.parents[n].context_expr is n and not self.method_rows('open') and self.has_foreign_domain('pathlib'):
+                return self.scoped_file_call(n,sc,obj)
+            if isinstance(obj,ast.Call) and self.lookup_binding(obj.func,sc)==('foreign','logging','getLogger'):
+                if name not in ('debug','info','warning','error','critical') or len(obj.args)!=1 or obj.keywords or not n.args or n.keywords or self.expanded_call(n):self.fail(n,'logging outside reviewed default named-logger domain',sc.module)
+                # Direct named logger only; no escaping descriptor or handler configuration.
+                return primitive('log_default:'+name,[obj.args[0],*n.args])
+            if self.has_foreign_domain('cryptography.hazmat.primitives.ciphers.aead') and name in ('encrypt','decrypt') and not self.method_rows(name):
+                nodes,order=self.bind_call(n,['nonce','data','associated_data'],{},sc=sc)
+                return E(self.eval_nodes([obj,*nodes],sc,'String',['frame'],lambda v:[self.raw('aead_'+name,[v[0],*[v[i+1] for i in order]])]))
+            if name=='private_bytes' and not self.method_rows(name) and len(n.args)==3 and not n.keywords and binding(n.args[0])==('foreign',prim,'serialization.Encoding.PEM') and binding(n.args[1])==('foreign',prim,'serialization.PrivateFormat.PKCS8') and zero_call(n.args[2],('foreign',prim,'serialization.NoEncryption')):return primitive('crypto:private_pem',[obj])
+            if (self.has_foreign_domain('cryptography') or self.has_foreign_domain('cryptography.x509')) and not self.method_rows(name):
+                fields={'subject_name':'subject','issuer_name':'issuer','public_key':'public','serial_number':'serial','not_valid_before':'before','not_valid_after':'after'}
+                if name in fields and len(n.args)==1 and not n.keywords:return primitive('x509_set:'+fields[name],[obj,*n.args])
+                if name=='add_extension':
+                    nodes,order=self.bind_call(n,['extval','critical'],{},sc=sc)
+                    return E(self.eval_nodes([obj,*nodes],sc,'String',['frame'],lambda v:[self.raw('x509_extension',[v[0],*[v[i+1] for i in order]])]))
+                if name=='sign' and len(n.args)==2 and not n.keywords and zero_call(n.args[1],('foreign',prim,'hashes.SHA256')):return primitive('x509_sign',[obj,n.args[0]])
+                if name=='public_bytes' and len(n.args)==1 and not n.keywords:
+                    fmt=binding(n.args[0]);fmts={('foreign',prim,'serialization.Encoding.PEM'):'pem',('foreign',prim,'serialization.Encoding.DER'):'der'}
+                    if fmt in fmts:return primitive('x509_'+fmts[fmt],[obj])
             if name=='to_bytes' and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
                 nodes,order=self.bind_call(n,['length','byteorder','signed'],{'length':1,'byteorder':'big','signed':False},kwonly=['signed'],sc=sc)
                 return E(self.eval_nodes([obj,*nodes],sc,'String',['frame'],lambda v:[self.raw('int_to_bytes',[v[0],*[v[i+1] for i in order]])]))
             if name in ('encode','decode','rstrip','sign','verify','public_key','public_bytes') and any(name in methods for m in self.modules.values() for methods in m.classes.values()):self.fail(n,'native byte/key adapter conflicts with source method',sc.module)
-            if name in ('encode','decode') and len(n.args)<=1 and not n.keywords and (not n.args or isinstance(n.args[0],ast.Constant) and n.args[0].value in ('ascii','utf-8')):return primitive(name+'_ascii' if n.args and n.args[0].value=='ascii' else name,[obj])
+            if name in ('encode','decode') and len(n.args)<=1 and not n.keywords and (not n.args or isinstance(n.args[0],ast.Constant) and n.args[0].value in ('ascii','utf-8','utf8')):return primitive(name+'_ascii' if n.args and n.args[0].value=='ascii' else name,[obj])
             if name=='decode' and len(n.args)==1 and isinstance(n.args[0],ast.Constant) and n.args[0].value=='utf-8' and len(n.keywords)==1 and n.keywords[0].arg=='errors' and isinstance(n.keywords[0].value,ast.Constant) and n.keywords[0].value.value=='replace':return primitive('decode_utf8_replace',[obj])
             if name=='encode' and len(n.args)==2 and not n.keywords and all(isinstance(k,ast.Constant) for k in n.args) and [k.value for k in n.args]==['latin1','replace']:return primitive('encode_latin1_replace',[obj])
             if name=='rstrip' and len(n.args)==1 and not n.keywords:return primitive('rstrip',[obj,*n.args])
@@ -1934,7 +2565,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         if ref and ref[0]=='local_export':
             mod=self.modules[ref[1]];name=ref[2]
             if name in mod.functions:
-                if sc.init:self.fail(n,'initializer calling a source function needs declaration-order runtime',sc.module)
+                if sc.init and not self.safe_initializer_call(n,sc,mod,mod.functions[name]):self.fail(n,'initializer calling a source function needs declaration-order runtime',sc.module)
                 if mod.value_library is not None:return self.value_call(n,sc,mod,name)
                 return self.user_call(n,sc,mod,name,mod.functions[name])
             if name in mod.classes:ref=('class',mod.name,name)
@@ -1943,24 +2574,27 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             mod=self.modules[ref[1]];cls,name=ref[2:]
             if sc.init:self.fail(n,'initializer classmethod call needs declaration-order runtime',sc.module)
             return self.user_call(n,sc,mod,cls+'.@classmethod:'+name,mod.classmethods[cls][name])
+        if ref and ref[0]=='staticmethod':
+            mod=self.modules[ref[1]];cls,name=ref[2:]
+            if sc.init:self.fail(n,'initializer staticmethod call needs declaration-order runtime',sc.module)
+            return self.user_call(n,sc,mod,cls+'.@staticmethod:'+name,mod.static_methods[cls][name])
         if ref and ref[0]=='class':
             mod=self.modules[ref[1]];name=ref[2];methods=mod.classes[name];ctor_owner=self.method_owner(mod,name,'__init__');ctor=ctor_owner[2] if ctor_owner else None
+            if mod.abstract_methods.get(name):self.fail(n,'cannot construct abstract class: '+name,sc.module)
             if name in mod.frozen_records:
                 if sc.init and '__post_init__' in methods:self.fail(n,'post-init record in module initializer needs declaration-order linkage',sc.module)
                 fields,defaults=mod.frozen_records[name]
                 if sc.init and (mod is not sc.module or not isinstance(self.parents.get(n), (ast.Assign,ast.AnnAssign)) or getattr(n,'lineno',0)<=getattr(next(x for x in mod.tree.body if isinstance(x,ast.ClassDef) and x.name==name),'lineno',0)):self.fail(n,'frozen record initializer needs prior local declaration',sc.module)
                 if self.expanded_call(n):
                     if sc.init:self.fail(n,'expanded record module initializer not linked',sc.module)
-                    # Dataclass defaults here are either captured immutable
-                    # declaration values or built-in container factories.
-                    # The latter are fresh and have no user effects.
+                    # Packed calls bind arguments before evaluating omitted factories.
                     default_count=len(defaults)
                     if fields[len(fields)-default_count:]!=list(defaults):self.fail(n,'record default ordering unavailable',sc.module)
                     fn=ast.FunctionDef(name='record_init',args=ast.arguments(posonlyargs=[],args=[ast.arg(arg=k) for k in fields],vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=list(defaults.values())),body=[],decorator_list=[])
                     def make(pos,kw,caps):
                         def bound(values):
                             return self.eval_nodes([const(k) for k in fields],sc,'String',list(dict.fromkeys(caps+values)),lambda names:self.finish_record(self.raw(('record_mutable:' if name in mod.mutable_records else 'record:')+mod.name+'.'+name,[v for k,val in zip(names,values) for v in (k,val)]),mod,name))
-                        return self.bind_packed(sc,fn,pos,kw,caps,bound)
+                        return self.bind_packed_record(sc,fn,pos,kw,caps,bound)
                     return E(self.pack_call(n,sc,['frame'],None,make))
                 nodes,order=self.bind_call(n,fields,defaults,sc=sc)
                 # Native record construction is a field-only primitive; field
@@ -2013,11 +2647,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                         return self.check(self.rawtext('text','divmod requires native integer operands'),'String',cap,lambda msg:[self.raw('error:TypeError',[msg])])
                     return self.check(self.raw('intpair',v),'String',cap,lambda flag:self.truth(flag,'String',cap,quotient(),wrong()))
                 return E(self.eval_nodes(n.args,sc,'String',['frame'],divide))
-            if name=='open':
-                parent=self.parents.get(n)
-                if not isinstance(parent,ast.withitem) or parent.context_expr is not n:self.fail(n,'open requires an explicit context manager',sc.module)
-                if not (1<=len(n.args)<=2) or n.keywords or len(n.args)==2 and not (isinstance(n.args[1],ast.Constant) and n.args[1].value in ('r','rb')):self.fail(n,'only scoped regular-file r/rb mode',sc.module)
-                return primitive('open_binary' if len(n.args)==2 and n.args[1].value=='rb' else 'open_text',n.args[:1])
+            if name=='open':return self.scoped_file_call(n,sc)
             if name=='len' and len(n.args)==1 and not n.keywords and binding(n.args[0])==('foreign','os','environ'):return primitive('envlen',[])
             if self.generator_runtime and name in ('iter','next','all','any','sum','list','tuple','set','dict','sorted') and n.args and not n.keywords:
                 from .service_generators import consumer
@@ -2036,13 +2666,35 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if any(isinstance(x,(ast.GeneratorExp,ast.ListComp,ast.DictComp,ast.SetComp,ast.NamedExpr)) for x in ast.walk(gen) if x is not gen):
                     self.fail(n,'nested generator binding requires a separate lexical frame',sc.module)
                 return self.comprehension(gen,sc,sum_start=n.args[1] if len(n.args)==2 else const(0))
+            if name=='hasattr':
+                if len(n.args)!=2 or n.keywords or not isinstance(n.args[1],ast.Constant) or type(n.args[1].value) is not str or not n.args[1].value.isascii() or not n.args[1].value.isidentifier() or n.args[1].value.startswith('__'):
+                    self.fail(n,'attribute requires literal ordinary attribute name',sc.module)
+                attr=n.args[1].value
+                # Source classes have closed descriptors. For any other receiver,
+                # unsupported native descriptor reflection must fail explicitly.
+                rows=[(m,c) for m in self.modules.values() for c in m.classes]
+                def reflect(v):
+                    caps=['frame',*v];receiver=v[0]
+                    def branch(i):
+                        if i==len(rows):return self.check(self.rawtext('text','hasattr requires a linked source instance'),'String',caps,lambda msg:[self.raw('error:TypeError',[msg])])
+                        m,c=rows[i]
+                        if self.method_owner(m,c,attr) and not self.method_owner(m,c,attr,property_=True) or attr in m.classmethods.get(c,{}):yes=[self.raw('true')]
+                        else:
+                            def checked(result):
+                                err=self.fn('String',[('bad','Bool',False),result],['match bad:','  case True{}:',*self.indent(self.check(self.raw('erris:AttributeError',[result]),'String',[result],lambda flag:self.truth(flag,'String',[result],[self.raw('false')],[self.pure('String',result)])),4),'  case False{}:','    '+self.raw('true')])
+                                return [self.call(err,'Service.is_error('+result+')',result)]
+                            action=self.fn('String',caps,self.read_attribute(attr,receiver,caps))
+                            yes=self.check(self.call(action,*caps),'String',caps,checked,allow_error=True)
+                        return self.check(self.raw('isclass:'+m.name+'.'+c,[receiver]),'String',caps,lambda flag:self.truth(flag,'String',caps,yes,branch(i+1)))
+                    return branch(0)
+                return E(self.eval_nodes(n.args[:1],sc,'String',['frame'],reflect))
             if name=='getattr' and len(n.args)==3 and not n.keywords and isinstance(n.args[1],ast.Constant) and type(n.args[1].value) is str and n.args[1].value.isascii() and n.args[1].value.isidentifier() and not n.args[1].value.startswith('__'):
                 attr=n.args[1].value
                 if self.property_candidates(attr):
                     def reflect(v):
                         caps=['frame',*v]
                         def fallback(i,rows):
-                            if i==len(rows):return [self.contextual_attribute('getattr_default',v)]
+                            if i==len(rows):return self.class_constant_read(attr,v[0],caps,[self.contextual_attribute('getattr_default',v)])
                             mod,cls=rows[i];owner,oc,_=self.method_owner(mod,cls,attr,property_=True)
                             result=self.fresh('property')
                             def read(root):
@@ -2056,8 +2708,11 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                         return fallback(0,self.property_candidates(attr))
                     return E(self.eval_nodes(n.args,sc,'String',['frame'],reflect))
                 rows=self.method_rows(attr)
-                if rows:return self.bound_method_reflection(n,sc,attr,rows)
-                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:[self.contextual_attribute('getattr_default',v)]))
+                if rows:
+                    if any(attr in owner.static_methods.get(oc,{}) for _,_,owner,oc,_ in rows):self.fail(n,'staticmethod reflection needs descriptor identity',sc.module)
+                    if self.class_constant_candidates(attr):self.fail(n,'mixed class constant and method reflection not linked',sc.module)
+                    return self.bound_method_reflection(n,sc,attr,rows)
+                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:self.class_constant_read(attr,v[0],['frame',*v],[self.contextual_attribute('getattr_default',v)])))
             if name=='getattr' and len(n.args)==2 and not n.keywords and not isinstance(n.args[1],ast.Constant) and any(m.frozen_records for m in self.modules.values()):
                 return primitive('record_getattr_dynamic',n.args)
             if name=='getattr' and len(n.args)==3 and not n.keywords and self.has_websocket_domain():
@@ -2087,8 +2742,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name=='isinstance' and len(n.args)==2 and not n.keywords:
                 term=n.args[1]
                 target=binding(term)
-                if target in (('foreign','typing','Mapping'),('foreign','typing','Sequence')):
+                if target in (('foreign','typing','Mapping'),('foreign','typing','Sequence'),('foreign','collections.abc','Mapping'),('foreign','collections.abc','Sequence')):
                     return primitive('isinstance:'+target[2],[n.args[0]])
+                if target==('foreign','ssl','SSLContext'):return primitive('isinstance:SSLContext',[n.args[0]])
                 source=self.source_error_ref(term,sc)
                 if source:
                     owner,kind=source
@@ -2136,6 +2792,10 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if any(isinstance(x,(ast.GeneratorExp,ast.ListComp,ast.DictComp,ast.SetComp,ast.NamedExpr)) for x in ast.walk(gen) if x is not gen):self.fail(n,'nested generator binding requires a separate lexical frame',sc.module)
                 return E(self.evals([self.call(self.comprehension(gen,sc),'frame')],'String',['frame'],lambda v:[self.raw({'list':'list_from','tuple':'tuple_from','set':'set_from','dict':'dictcopy','sorted':'sorted'}[name],v)]))
             if name=='dict' and len(n.args)<=1:return primitive('dictcopy' if n.args else 'dict',n.args)
+            if name=='list' and len(n.args)==1 and not n.keywords and isinstance(n.args[0],ast.Call) and binding(n.args[0].func)==('foreign','csv','reader'):
+                reader=n.args[0]
+                if len(reader.args)!=1 or reader.keywords:self.fail(reader,'CSV reader requires default dialect and one materialized input',sc.module)
+                return primitive('common_csv',reader.args)
             if name=='list' and len(n.args)==1 and isinstance(n.args[0],ast.Call) and isinstance(n.args[0].func,ast.Attribute) and n.args[0].func.attr=='get_range' and self.has_fdb_domain() and not any('get_range' in methods for m in self.modules.values() for methods in m.classes.values()):
                 # The scoped FDB range operation returns a fresh materialized list.
                 return self.expr(n.args[0],sc)
@@ -2144,6 +2804,35 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             self.fail(n,'builtin call outside reviewed domain: '+name,sc.module)
         if ref and ref[0]=='foreign':
             mod,mem=ref[1:]
+            if (mod,mem)==('http','HTTPStatus') and len(n.args)==1 and not n.keywords:
+                from http import HTTPStatus
+                return primitive('status_enum_value',[n.args[0],ast.Tuple(elts=[const(int(status)) for status in HTTPStatus],ctx=ast.Load())])
+            if (mod,mem)==('ssl','SSLContext') and len(n.args)==1 and not n.keywords:return primitive('tls_context',n.args)
+            if (mod,mem)==('ssl','create_default_context') and not n.args and not n.keywords:return primitive('tls_default_context',[])
+            if (mod,mem)==('ssl','PEM_cert_to_DER_cert') and len(n.args)==1 and not n.keywords:return primitive('tls_pem_der',n.args)
+            if (mod,mem)==('socket','create_connection'):
+                nodes,order=self.bind_call(n,['address','timeout'],{},sc=sc);self.wait_runtime=True
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:self.check(self.raw('tcp_start',[v[i] for i in order]),'String',[],lambda conn:[self.call('SOAsync.poll',text('tcp_connect_poll'),conn)])))
+            if (mod,mem)==('sqlite3','connect'):return service_sqlite.connection(self,n,sc)
+            if (mod,mem)==('uuid','uuid4') and not n.args and not n.keywords:return primitive('uuid4',[])
+            if mod=='math' and mem in ('ceil','floor','isfinite','fsum') and len(n.args)==1 and not n.keywords:return primitive('common_math_'+mem,n.args)
+            if (mod,mem)==('html','escape'):
+                nodes,order=self.bind_call(n,['s','quote'],{'quote':True},sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('common_html',[v[i] for i in order])]))
+            if (mod,mem)==('shlex','quote') and len(n.args)==1 and not n.keywords:return primitive('common_quote',n.args)
+            if (mod,mem)==('shlex','split'):
+                nodes,order=self.bind_call(n,['s','comments','posix'],{'comments':False,'posix':True},sc=sc)
+                if not isinstance(nodes[order[1]],ast.Constant) or nodes[order[1]].value is not False:self.fail(n,'shlex.split comments not supported',sc.module)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('common_split',[v[order[0]],v[order[2]]])]))
+            if mod=='struct' and mem in ('pack','unpack') and len(n.args)==2 and not n.keywords and isinstance(n.args[0],ast.Constant) and n.args[0].value in ('>I','>Q'):
+                return primitive('common_struct_'+mem+('4' if n.args[0].value=='>I' else '8'),n.args[1:])
+            if mod=='binascii' and mem in ('hexlify','unhexlify','b2a_hex','a2b_hex') and len(n.args)==1 and not n.keywords:return primitive('common_unhex' if mem in ('unhexlify','a2b_hex') else 'common_hex',n.args)
+            if mod=='re' and mem in ('match','search') and len(n.args)==2 and not n.keywords and isinstance(n.args[0],ast.Constant):
+                if reviewed_search_regex(n.args[0].value):return primitive('common_regex_'+mem,n.args)
+                alternatives=reviewed_prefix_alternatives(n.args[0].value) if mem=='match' else None
+                if alternatives:return primitive('regex_first_match',[ast.List(elts=[const(a) for a in alternatives],ctx=ast.Load()),n.args[1]])
+            if mod=='re' and mem=='sub' and len(n.args)==3 and not n.keywords and isinstance(n.args[0],ast.Constant) and isinstance(n.args[0].value,str) and n.args[0].value and n.args[0].value.isascii() and not any(c in n.args[0].value for c in '.[]{}()*+?^$|\\') and isinstance(n.args[1],ast.Constant) and isinstance(n.args[1].value,str) and '\\' not in n.args[1].value:return primitive('common_regex_sub',n.args)
+
             if (mod,mem)==('importlib','import_module'):
                 from .service_dynamic_imports import expression
                 return expression(self,n,sc)
@@ -2156,6 +2845,15 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if (mod,mem)==('ipaddress','ip_address') and len(n.args)==1 and not n.keywords:
                 if sc.module.path!='main_computer/hub_private_https.py':self.fail(n,'IP address binding currently restricted to private Hub routing policy',sc.module)
                 return primitive('ip_address',n.args)
+            if (mod,mem)==('http.client','HTTPResponse'):
+                nodes,order=self.bind_call(n,['sock','method'],{'method':None},kwonly=['method'],sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('http_response_new',[v[i] for i in order])]))
+            if mod=='http.client' and mem in ('HTTPConnection','HTTPSConnection'):
+                tls=mem=='HTTPSConnection'
+                params=['host','port','timeout']+(['context'] if tls else [])
+                defaults={'port':None,'context':None} if tls else {'port':None}
+                nodes,order=self.bind_call(n,params,defaults,kwonly=['context'] if tls else [],sc=sc)
+                return E(self.eval_nodes([*nodes,const(tls),*([] if tls else [const(None)])],sc,'String',['frame'],lambda v:[self.raw('http_client_new',[*[v[i] for i in order[:3]],v[len(nodes)],v[order[3]] if tls else v[-1]])]))
             if mod=="urllib.request" and mem=="Request":
                 nodes,order=self.bind_call(n,["url","data","headers","method"],{"data":None,"headers":ast.Dict(keys=[],values=[]),"method":None},kwonly=["method"],sc=sc)
                 return E(self.eval_nodes(nodes,sc,"String",["frame"],lambda v:[self.raw("url_request",[v[i] for i in order])]))
@@ -2224,6 +2922,10 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if not n.args and len(n.keywords)==1 and n.keywords[0].arg=='text':return primitive('eth_keccak_text',[n.keywords[0].value])
                 self.fail(n,'keccak requires bytes or explicit text',sc.module)
             if (mod,mem)==('eth_utils','to_checksum_address') and len(n.args)==1 and not n.keywords:return primitive('eth_checksum',n.args)
+            if (mod,mem)==('tempfile','mkstemp'):
+                # Explicit directory; no guessed global temporary-directory policy.
+                nodes,order=self.bind_call(n,['suffix','prefix','dir'],{'suffix':'','prefix':'tmp'},sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('os_mkstemp',[v[order[i]] for i in (2,1,0)])]))
             if (mod,mem)==('tempfile','NamedTemporaryFile'):
                 parent=self.parents.get(n)
                 if not isinstance(parent,ast.withitem) or parent.context_expr is not n:self.fail(n,'temporary file requires an explicit context manager',sc.module)
@@ -2235,14 +2937,37 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if n.args or len(n.keywords)!=3 or {k.arg for k in n.keywords}!={'dir','prefix','delete'} or not any(k.arg=='delete' and isinstance(k.value,ast.Constant) and k.value.value is False for k in n.keywords):self.fail(n,'only NamedTemporaryFile(dir=...,prefix=...,delete=False) is reviewed',sc.module)
                 nodes,order=self.bind_call(n,['dir','prefix','delete'],{},kwonly=['dir','prefix','delete'],sc=sc)
                 return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('tempfile',[v[order[0]],v[order[1]]])]))
+            if (mod,mem)==('subprocess','run'):
+                params=['args','capture_output','stdout','stderr','stdin','text','encoding','errors','check','timeout','cwd','shell']
+                defaults={'capture_output':False,'stdout':None,'stderr':None,'stdin':None,'text':False,'encoding':None,'errors':None,'check':False,'timeout':None,'cwd':None,'shell':False}
+                nodes,order=self.bind_call(n,params,defaults,kwonly=params[1:],sc=sc)
+                self.wait_runtime=True
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:self.check(self.raw('process_run_start',[v[i] for i in order]),'String',[],lambda ticket:[self.call('SOAsync.poll',text('process_run_poll'),ticket)])))
+            if mod=='os' and mem=='open':
+                nodes,order=self.bind_call(n,['path','flags','mode'],{'mode':0o777},sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('os_open',[v[i] for i in order])]))
+            if mod=='os' and mem=='fdopen':
+                parent=self.parents.get(n)
+                if not isinstance(parent,ast.withitem) or parent.context_expr is not n:self.fail(n,'fdopen requires an explicit context manager',sc.module)
+                nodes,order=self.bind_call(n,['fd','mode','encoding'],{'mode':'r','encoding':None},kwonly=['encoding'],sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('os_fdopen',[v[i] for i in order])]))
+            if mod=='os' and mem in ('close','fchmod','stat','lstat','unlink','path.exists','path.lexists','path.getsize') and len(n.args)==(2 if mem=='fchmod' else 1) and not n.keywords:
+                return primitive('os_'+mem.rsplit('.',1)[-1],n.args)
+            if mod=='stat' and mem in ('S_ISDIR','S_ISREG','S_ISLNK') and len(n.args)==1 and not n.keywords:return primitive('stat_'+mem,n.args)
+            if (mod,mem)==('psutil','pid_exists') and len(n.args)==1 and not n.keywords:return primitive('os_pid_exists',n.args)
             if (mod,mem)==('os','getpid') and not n.args and not n.keywords:return primitive('os_getpid',[])
             if (mod,mem)==('os','chmod') and len(n.args)==2 and not n.keywords:return primitive('os_chmod',n.args)
-            if (mod,mem)==('secrets','compare_digest') and len(n.args)==2 and not n.keywords:return primitive('secret_compare_digest',n.args)
+            if mod in ('secrets','hmac') and mem=='compare_digest' and len(n.args)==2 and not n.keywords and not self.expanded_call(n):return primitive('secret_compare_digest',n.args)
+            if (mod,mem)==('os','urandom') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('os_urandom',n.args)
+            if (mod,mem)==('secrets','randbelow') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('secret_randbelow',n.args)
+            if (mod,mem)==('secrets','choice') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('secret_choice',n.args)
+            if (mod,mem)==('copy','deepcopy') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('deepcopy_builtin',n.args)
             if (mod,mem)==('secrets','token_hex') and len(n.args)==1 and not n.keywords:return primitive('secret_token_hex',n.args)
             if (mod,mem)==('os','replace') and len(n.args)==2 and not n.keywords:return primitive('os_replace',n.args)
             if (mod,mem)==('os','fsync') and len(n.args)==1 and not n.keywords and isinstance(n.args[0],ast.Call) and isinstance(n.args[0].func,ast.Attribute) and n.args[0].func.attr=='fileno' and not n.args[0].args and not n.args[0].keywords:
                 if any('fileno' in methods for m in self.modules.values() for methods in m.classes.values()):self.fail(n,'source fileno method needs descriptor dispatch',sc.module)
                 return primitive('file_fsync',[n.args[0].func.value])
+            if (mod,mem)==('os','fsync') and len(n.args)==1 and not n.keywords:return primitive('os_fsync',n.args)
             if (mod,mem)==('re','compile') and len(n.args)==1 and not n.keywords and isinstance(n.args[0],ast.Constant) and reviewed_regex(n.args[0].value):
                 return primitive('regex_compile',n.args)
             if (mod,mem)==('re','findall') and len(n.args)==2 and not n.keywords and isinstance(n.args[0],ast.Constant) and type(n.args[0].value) is str:
@@ -2268,8 +2993,14 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if (mod,mem)==('time','time') and not n.args and not n.keywords:return primitive('wall_seconds',[])
             if (mod,mem)==('os','path.normcase') and len(n.args)==1 and not n.keywords:return primitive('posix_normcase',n.args)
             if (mod,mem)==('os','path.normpath') and len(n.args)==1 and not n.keywords:return primitive('posix_normpath',n.args)
-            if (mod,mem)==('time','monotonic') and not n.args and not n.keywords:return primitive('monotonic_seconds',[])
-            if (mod,mem)==('threading','get_ident') and not n.args and not n.keywords:return E([self.raw('task_identity',['frame'])])
+            if mod=='time' and mem in ('monotonic','perf_counter') and not n.args and not n.keywords:return primitive('monotonic_seconds',[])
+            if (mod,mem)==('weakref','WeakValueDictionary') and not n.args and not n.keywords:return primitive('weakvalue_new',[])
+            if (mod,mem)==('weakref','ref') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('weakref_new',n.args)
+            if (mod,mem)==('contextvars','ContextVar') and len(n.args)==1 and (not n.keywords or len(n.keywords)==1 and n.keywords[0].arg=='default'):
+                return primitive('ctxvar_new',[*n.args,*(k.value for k in n.keywords)])
+            if (mod,mem)==('contextvars','Context') and not n.args and not n.keywords:return primitive('context_new',[])
+            if (mod,mem)==('contextvars','copy_context') and not n.args and not n.keywords:return E([self.raw('context_copy',['frame'])])
+            if mod=='threading' and mem in ('get_ident','current_thread','main_thread') and not n.args and not n.keywords:return E([self.raw({'get_ident':'task_identity','current_thread':'thread_current','main_thread':'thread_main'}[mem],['frame'])])
             if (mod,mem)==('threading','local') and not n.args and not n.keywords:return primitive('task_local',[])
             if (mod,mem)==('threading','Lock') and not n.args and not n.keywords:return primitive('lock',[])
             if (mod,mem)==('threading','Event') and not n.args and not n.keywords:return primitive('event',[])
@@ -2287,9 +3018,10 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 self.wait_runtime=True
                 return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda vs:self.check(self.raw('duration_deadline',vs),'String',[],lambda deadline:[self.call('SOAsync.poll',text('sleep_poll'),deadline)])))
             if (mod,mem)==('json','loads') and len(n.args)==1 and not n.keywords:return primitive('jsonloads',n.args)
-            if (mod,mem)==('json','dumps'):
-                if len(n.args)!=1 or any(k.arg not in ('indent','sort_keys','separators','ensure_ascii','allow_nan','default') for k in n.keywords):self.fail(n,'JSON options not lowered',sc.module)
-                indent=const(0);sort=const(False);compact=const(False);nodes=[n.args[0]];positions={'data':0};ascii_=True;default_str=False
+            if mod=='json' and mem in ('dumps','dump'):
+                is_dump=mem=='dump'
+                if self.expanded_call(n) or len(n.args)!=(2 if is_dump else 1) or any(k.arg not in ('indent','sort_keys','separators','ensure_ascii','allow_nan','default') for k in n.keywords):self.fail(n,'JSON options not lowered',sc.module)
+                indent=const(0);sort=const(False);compact=const(False);nodes=list(n.args);positions={'data':0};ascii_=True;default_str=False
                 for k in n.keywords:
                     if k.arg in ('ensure_ascii','allow_nan'):
                         if not isinstance(k.value,ast.Constant) or type(k.value.value) is not bool or k.arg=='allow_nan' and k.value.value:self.fail(k,'JSON options outside ASCII finite value domain',sc.module)
@@ -2308,13 +3040,42 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 for key,value in [('indent',indent),('sort_keys',sort),('separators',compact)]:
                     if key not in positions:positions[key]=len(nodes);nodes.append(value)
                 cmd='jsondumps' if ascii_ and not default_str else 'jsondumps_opts:'+('a' if ascii_ else 'u')+('s' if default_str else 'n')
-                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw(cmd,[v[positions[k]] for k in ('data','indent','sort_keys','separators')])]))
+                def serialize(v):
+                    args=[v[positions[k]] for k in ('data','indent','sort_keys','separators')]
+                    if not is_dump:return [self.raw(cmd,args)]
+                    return [self.raw('jsondump_file:'+('a' if ascii_ else 'u')+('s' if default_str else 'n'),[v[1],*args])]
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],serialize))
             if (mod,mem)==('re','fullmatch') and len(n.args)==2 and not n.keywords and isinstance(n.args[0],ast.Constant) and reviewed_regex(n.args[0].value):
                 return primitive('regex_fullmatch',n.args)
             self.fail(n,'foreign call not lowered: '+mod+'.'+str(mem),sc.module)
         if not ref and (isinstance(n.func,ast.Name) and sc.local(n.func.id) or isinstance(n.func,(ast.Lambda,ast.Subscript,ast.IfExp,ast.Call))):return self.callback_call(n,sc,n.func)
         if isinstance(n.func,ast.Attribute) and not ref:
             name=n.func.attr
+            if name=='wrap_socket' and self.has_foreign_domain('ssl') and not self.method_rows(name):
+                nodes,order=self.bind_call(n,['sock','server_side','do_handshake_on_connect','suppress_ragged_eofs','server_hostname','session'],{'server_side':False,'do_handshake_on_connect':True,'suppress_ragged_eofs':True,'server_hostname':None,'session':None},sc=sc)
+                for index,expected in ((1,False),(2,True),(5,None)):
+                    node=nodes[order[index]]
+                    if not isinstance(node,ast.Constant) or node.value is not expected:self.fail(n,'only immediate client TLS handshake is admitted',sc.module)
+                self.wait_runtime=True
+                return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:self.check(self.raw('tls_wrap_socket',[v[0],v[order[0]+1],v[order[4]+1],v[order[3]+1]]),'String',[],lambda sock:[self.call('SOAsync.poll',text('tls_wrap_poll'),sock)])))
+            if (name in ('request','getresponse','getheader','getheaders','connect','getpeercert','begin') and self.has_foreign_domain('http.client')) or name=='getpeercert' and self.has_foreign_domain('ssl'):
+                return self.http_client_method(n,sc,name)
+            if self.has_contextvar_domain() and not n.keywords and not self.expanded_call(n):
+                if name=='get' and len(n.args)<=1 or name in ('set','reset') and len(n.args)==1:
+                    return self.contextvar_method(n,sc,name)
+                if name=='run' and n.args:
+                    target=self.lookup_binding(n.args[0],sc)
+                    if target and target[0]=='local_export' and target[2] in self.modules[target[1]].functions:return self.context_run(n,sc,target)
+            if self.has_foreign_domain('ssl') and name=='load_cert_chain' and not self.method_rows(name):
+                nodes,order=self.bind_call(n,['certfile','keyfile'],{},sc=sc)
+                return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw('tls_load_chain',[v[0],*[v[i+1] for i in order]])]))
+            if self.has_foreign_domain('sqlite3') and name in service_sqlite.METHODS:return service_sqlite.method(self,n,sc,name)
+            if name=='mkdir' and (any(k.arg=='mode' for k in n.keywords) or n.args) and not self.method_rows(name):
+                nodes,order=self.bind_call(n,['mode','parents','exist_ok'],{'mode':0o777,'parents':False,'exist_ok':False},sc=sc)
+                return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw('os_mkdir_mode',[v[0],*[v[order[i]+1] for i in (1,2,0)]])]))
+            if name in ('is_symlink','is_dir','stat','lstat','fileno') and not n.args and not n.keywords and not self.method_rows(name):
+                return primitive('file_fileno' if name=='fileno' else 'os_'+name,[n.func.value])
+            if name=='chmod' and len(n.args)==1 and not n.keywords and not self.method_rows(name):return primitive('os_chmod',[n.func.value,*n.args])
             if name in ('resolve','expanduser') and not self.method_rows(name):
                 if name=='expanduser' and not n.args and not n.keywords:return primitive('path_expanduser',[n.func.value])
                 if name=='resolve':
@@ -2338,6 +3099,8 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name in ('rjust','ljust') and 1<=len(n.args)<=2 and not n.keywords and not self.method_rows(name):
                 return primitive('str_'+name,[n.func.value,*n.args,*([const(' ')] if len(n.args)==1 else [])])
             if name=='intersection' and len(n.args)==1 and not n.keywords and not self.method_rows(name):return primitive('set_intersection',[n.func.value,*n.args])
+            if name=='insert' and len(n.args)==2 and not n.keywords and not self.expanded_call(n) and not self.method_rows(name):return primitive('list_insert',[n.func.value,*n.args])
+            if name=='as_posix' and not n.args and not n.keywords and not self.method_rows(name):return primitive('path_as_posix',[n.func.value])
             if name=='extend' and len(n.args)==1 and not n.keywords and not self.method_rows(name):return primitive('list_extend',[n.func.value,*n.args])
             if name=='isascii' and not n.args and not n.keywords and not self.method_rows(name):return primitive('isascii',[n.func.value])
             if name=='glob' and len(n.args)==1 and not n.keywords and not self.method_rows(name):return primitive('path_glob_scoped',[n.func.value,*n.args])
@@ -2355,7 +3118,15 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name=='replace' and not n.args and len(n.keywords)==1 and n.keywords[0].arg=='tzinfo':return primitive('datetime_replace_tz',[n.func.value,n.keywords[0].value])
             if name in ('isoformat','total_seconds') and not n.args and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive(name,[n.func.value])
             if name=='astimezone' and len(n.args)==1 and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive(name,[n.func.value,*n.args])
-            if self.has_url_domain() and name in ("read","close","getcode","geturl","get_all") and not (name=="close" and self.has_websocket_domain()):
+            if name in ('close','shutdown','recv','sendall','settimeout','gettimeout','getsockname') and self.has_tcp_domain():return self.transport_method(n,sc,name)
+            if name=="get_all" and self.method_rows(name):
+                def header_fallback(v):
+                    explicit=[*n.args,*(k.value for k in n.keywords)]
+                    try:nodes,order=self.bind_call(n,["name","failobj"],{"failobj":None},sc=sc)
+                    except TranslationError:return self.check(self.rawtext('text','invalid get_all arguments'),'String',["frame",*v],lambda msg:[self.raw('error:TypeError',[msg])])
+                    return self.eval_nodes(nodes[len(explicit):],sc,"String",["frame",*v],lambda extra:[self.raw("url_get_all",[v[0],*[(*v[1:],*extra)[i] for i in order]])])
+                return self.linked_method_call(n,sc,name,self.method_rows(name),native_fallback=header_fallback)
+            if (self.has_url_domain() or name=="get_all" or name=="close" and self.has_foreign_domain("sqlite3")) and name in ("read","close","getcode","geturl","get_all") and not (name=="close" and self.has_websocket_domain()):
                 # Only overload admitted native response methods; source methods
                 # retain dynamic class resolution, never use a URL handle as a file.
                 rows=self.method_rows(name)
@@ -2440,10 +3211,10 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name=='strip' and len(n.args)==1 and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive('strip_chars',[n.func.value,*n.args])
             if name=='join' and (n.args or n.keywords) and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
                 nodes,order=self.bind_call(n,['timeout'],{},sc=sc);self.wait_runtime=True
-                return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda vs:self.check(self.raw('duration_deadline',[vs[1]]),'String',[vs[0]],lambda deadline:[self.call('SOAsync.poll',text('thread_join_until'),vs[0]+' ++ "," ++ '+deadline)])))
+                return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda vs:self.check(self.raw('thread_join_check',['frame',vs[0]]),'String',vs,lambda _:self.check(self.raw('thread_join_deadline',[vs[1]]),'String',[vs[0]],lambda deadline:[self.call('SOAsync.poll',text('thread_join_until'),vs[0]+' ++ "," ++ '+deadline)]))))
             if name=='join' and not n.args and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
                 self.join_runtime=True
-                return E(self.eval_nodes([n.func.value],sc,'String',['frame'],lambda v:[self.call('SOJoin.wait',v[0])]))
+                return E(self.eval_nodes([n.func.value],sc,'String',['frame'],lambda v:self.check(self.raw('thread_join_check',['frame',v[0]]),'String',v,lambda _:[self.call('SOJoin.wait',v[0])])))
             adapter_names={'add_argument','parse_args','put_nowait','get_nowait','qsize','empty','full','task_done','appendleft','popleft','pop'}
             if name in adapter_names and any(name in methods for m in self.modules.values() for methods in m.classes.values()):self.fail(n,'native adapter method conflicts with source class dispatch',sc.module)
             if name=='add_argument':
@@ -2570,6 +3341,8 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             return self.check(self.rawtext('integer',str(len(target.elts))),'ServiceFlow',cap,lambda count:self.check(self.raw('unpack',[value,count]),'ServiceFlow',cap,lambda _:step(0)))
         self.fail(target,'assignment target not lowered',sc.module)
     def stmt(self,n,sc):
+        manager=getattr(sc,"contextmanager_yield",None)
+        if manager and n is manager[0]:return manager[1]()
         self.current=sc.module
         def S(body):return self.fn('ServiceFlow',['frame'],body)
         if isinstance(n,ast.FunctionDef):
@@ -2590,7 +3363,17 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         if isinstance(n,ast.Expr):return S(self.flow_action(self.call(self.expr(n.value,sc),'frame')))
         if isinstance(n,(ast.Assign,ast.AnnAssign)):
             targets=n.targets if isinstance(n,ast.Assign) else [n.target]
-            if len(targets)!=1 or n.value is None:self.fail(n,'multiple assignment/annotation-only local unsupported',sc.module)
+            if n.value is None:self.fail(n,'annotation-only local unsupported',sc.module)
+            if len(targets)>1:
+                # Evaluate RHS once; preserve the exact object identity for
+                # each target, in Python's left-to-right assignment order.
+                if not all(isinstance(t,ast.Name) for t in targets):self.fail(n,'chained assignment only admitted for name targets',sc.module)
+                def assign_all(value,i):
+                    if i==len(targets):return [self.pure('ServiceFlow','SFNormal{}')]
+                    cap=['frame',value]
+                    f=self.fn('ServiceFlow',cap,self.assign(targets[i],value,sc,cap))
+                    return self.flow_then(self.call(f,*cap),cap,assign_all(value,i+1))
+                return S(self.eval_nodes([n.value],sc,'ServiceFlow',['frame'],lambda v:assign_all(v[0],0)))
             return S(self.eval_nodes([n.value],sc,'ServiceFlow',['frame'],lambda v:self.assign(targets[0],v[0],sc,['frame',v[0]])))
         if isinstance(n,ast.AugAssign) and type(n.op) in BINOPS:
             t=n.target;op=BINOPS[type(n.op)]
@@ -2610,7 +3393,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if i==len(n.targets):return [self.pure('ServiceFlow','SFNormal{}')]
                 return self.check(self.raw('delete_local:'+n.targets[i].id,['frame']),'ServiceFlow',['frame'],lambda _:remove(i+1))
             return S(remove(0))
-        if isinstance(n,ast.Delete) and len(n.targets)==1 and isinstance(n.targets[0],ast.Subscript) and not isinstance(n.targets[0].slice,ast.Slice) and self.has_fdb_domain():
+        if isinstance(n,ast.Delete) and len(n.targets)==1 and isinstance(n.targets[0],ast.Subscript) and not isinstance(n.targets[0].slice,ast.Slice) and (self.has_fdb_domain() or self.has_weakref_domain()):
             target=n.targets[0];return S(self.eval_nodes([target.value,target.slice],sc,'ServiceFlow',['frame'],lambda v:self.flow_action(self.raw('itemdel',v),['frame',*v])))
         if isinstance(n,ast.Return):return S(self.eval_nodes([n.value or const(None)],sc,'ServiceFlow',['frame'],lambda v:[self.pure('ServiceFlow','SFReturn{'+v[0]+'}')]))
         if isinstance(n,ast.If):
@@ -2640,6 +3423,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if n.exc is None and sc.active_error:
                 return S(self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw('get:'+sc.active_error,['frame']))],[self.pure('ServiceFlow','SFError{'+r+'}')]))
             if n.cause is not None and not (isinstance(n.cause,ast.Constant) and n.cause.value is None or isinstance(n.cause,ast.Name) and sc.local(n.cause.id)):self.fail(n,'exception cause identity not lowered',sc.module)
+            if self.lookup_binding(n.exc,sc)==('foreign','decimal','InvalidOperation') or isinstance(n.exc,ast.Call) and self.lookup_binding(n.exc.func,sc)==('foreign','decimal','InvalidOperation') and not n.exc.args and not n.exc.keywords:
+                cause=isinstance(n.cause,ast.Name)
+                return S(self.eval_nodes([const(''),*([n.cause] if cause else [])],sc,'ServiceFlow',['frame'],lambda v:self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw(('error_from:' if cause else 'error:')+'InvalidOperation',v))],[self.pure('ServiceFlow','SFError{'+r+'}')])))
             if isinstance(n.exc,ast.Call):
                 source=self.source_error_ref(n.exc.func,sc)
                 if source and (source[0] is not sc.module or source[1] in source[0].error_ctors):
@@ -2671,12 +3457,23 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         yes=self.flow_then(self.call(body,'frame'),['frame'],normal,continue_=normal,break_=[self.pure('ServiceFlow','SFNormal{}')])
         return self.fn('ServiceFlow',['frame'],self.eval_nodes([n.test],sc,'ServiceFlow',['frame'],lambda v:self.truth(v[0],'ServiceFlow',['frame'],yes,[self.call(otherwise,'frame')])),name=loop)
     def with_stmt(self,n,sc):
+        # Python defines a multi-item with as nested single-item withs.
+        if len(n.items)>1:
+            inner=ast.copy_location(ast.With(items=n.items[1:],body=n.body,type_comment=None),n)
+            return self.with_stmt(ast.copy_location(ast.With(items=n.items[:1],body=[inner],type_comment=None),n),sc)
+        if getattr(self,'contextmanager_declared',False) and len(n.items)==1:
+            from .service_contextmanager import resolve, emit
+            target=resolve(self,n.items[0].context_expr,sc)
+            if target:return emit(self,n,sc,target)
         if len(n.items)==1:
             item=n.items[0];ctx=item.context_expr
             ref=self.lookup_binding(ctx.func,sc) if isinstance(ctx,ast.Call) else None
             private=bool(ref and ref[0]=='local_export' and getattr(self.modules[ref[1]].functions.get(ref[2]),'_so_private_https',False))
-            if private or ref in (('builtin','open'),('foreign','tempfile','NamedTemporaryFile'),('foreign','websockets.sync.server','serve'),('foreign','urllib.request','urlopen')):
-                cleanup='url_close' if private else {'serve':'ws_shutdown','urlopen':'url_close'}.get(ref[-1],'file_close')
+            redirect_response=bool(getattr(ctx,'_so_redirect_response',False))
+            path_open=bool(isinstance(ctx,ast.Call) and isinstance(ctx.func,ast.Attribute) and ctx.func.attr=='open' and not ref and not self.method_rows('open') and self.has_foreign_domain('pathlib'))
+            tls_wrap=bool(isinstance(ctx,ast.Call) and isinstance(ctx.func,ast.Attribute) and ctx.func.attr=='wrap_socket' and not ref and self.has_foreign_domain('ssl') and not self.method_rows('wrap_socket'))
+            if private or redirect_response or path_open or tls_wrap or ref in (('builtin','open'),('foreign','os','fdopen'),('foreign','tempfile','NamedTemporaryFile'),('foreign','websockets.sync.server','serve'),('foreign','urllib.request','urlopen'),('foreign','socket','create_connection')):
+                cleanup='tcp_close' if tls_wrap else 'url_close' if private or redirect_response else {'serve':'ws_shutdown','urlopen':'url_close','create_connection':'tcp_close'}.get(ref[-1] if ref else None,'file_close')
                 body=self.block(n.body,sc)
                 def entered(file):
                     # The file owns its handle even if assignment or body
@@ -2695,13 +3492,20 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     if item.optional_vars is None:return [self.call(body,'frame')]
                     return self.flow_then(self.call(self.fn('ServiceFlow',['frame',v[0]],self.assign(item.optional_vars,v[0],sc,['frame',v[0]])),'frame',v[0]),['frame'],[self.call(body,'frame')])
                 return self.fn('ServiceFlow',['frame'],self.eval_nodes(nodes,sc,'ServiceFlow',['frame'],enter))
-        if len(n.items)!=1 or n.items[0].optional_vars is not None:self.fail(n,'only native lock context without as binding',sc.module)
+        sqlite_domain=self.has_foreign_domain('sqlite3')
+        if len(n.items)!=1 or n.items[0].optional_vars is not None and not sqlite_domain:self.fail(n,'only native lock context without as binding',sc.module)
         body=self.block(n.body,sc)
-        def entered(lock):
+        def locked(lock):
+            if n.items[0].optional_vars is not None:
+                return self.check(self.rawtext('text','unsupported context receiver with as binding'),'ServiceFlow',['frame',lock],lambda msg:self.flow_action(self.raw('error:TypeError',[msg])))
             flow=self.fresh('flow');rel=self.fresh('release')
             k=self.fn('ServiceFlow',[('bad','Bool',False),rel,(flow,'ServiceFlow',False)],['match bad:','  case True{}:','    '+self.failed('ServiceFlow',rel),'  case False{}:','    '+self.pure('ServiceFlow',flow)])
             self.wait_runtime=True
             return self.check(self.call('SOAsync.poll',text('lock_poll'),lock+' ++ "," ++ frame'),'ServiceFlow',['frame',lock],lambda _:self.do('ServiceFlow',[(flow,'ServiceFlow',self.call(body,'frame')),(rel,'String',self.raw('task_lock_release',[lock,'frame']))],[self.call(k,'Service.is_error('+rel+')',rel,flow)]))
+        def entered(receiver):
+            if not sqlite_domain:return locked(receiver)
+            cap=['frame',receiver]
+            return self.check(self.raw('sqlite_is_connection',[receiver]),'ServiceFlow',cap,lambda flag:self.truth(flag,'ServiceFlow',cap,service_sqlite.transaction(self,n,sc,receiver,body),locked(receiver)))
         return self.fn('ServiceFlow',['frame'],self.eval_nodes([n.items[0].context_expr],sc,'ServiceFlow',['frame'],lambda v:entered(v[0])))
     def try_stmt(self,n,sc):
         body=self.block(n.body,sc);otherwise=self.block(n.orelse,sc);final=self.block(n.finalbody,sc) if n.finalbody else None
@@ -2714,12 +3518,18 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 for t in terms:
                     if isinstance(t,ast.Name) and t.id in ERRORS|set(sc.module.errors):kinds.append(t.id)
                     elif self.source_error_ref(t,sc):kinds.append(self.source_error_ref(t,sc)[1])
+                    elif (binding:=self.lookup_binding(t,sc)) and binding[:2]==('foreign','sqlite3') and binding[2] in service_sqlite.ERRORS:kinds.append('SQLite'+binding[2])
                     elif self.lookup_binding(t,sc)==('foreign','decimal','InvalidOperation'):kinds.append('InvalidOperation')
+                    elif self.lookup_binding(t,sc)==('foreign','ssl','SSLError'):kinds.append('SSLError')
+                    elif self.lookup_binding(t,sc)==('foreign','http.client','HTTPException'):kinds.append('HTTPException')
                     elif self.lookup_binding(t,sc)==('foreign','socket','timeout'):kinds.append('TimeoutError')
                     elif self.lookup_binding(t,sc)==('foreign','json','JSONDecodeError'):kinds.append('JSONDecodeError')
                     elif self.lookup_binding(t,sc) in (('foreign','urllib.error','HTTPError'),('foreign','urllib.error','URLError')):kinds.append(self.lookup_binding(t,sc)[2])
-                    elif self.lookup_binding(t,sc) in (('foreign','queue','Empty'),('foreign','queue','Full'),('foreign','cryptography.exceptions','InvalidSignature'),('foreign','dataclasses','FrozenInstanceError'),('foreign','fdb','FDBError')):kinds.append(self.lookup_binding(t,sc)[2])
-                    elif self.lookup_binding(t,sc)==('foreign','base64','binascii.Error'):kinds.append('BinasciiError')
+                    elif self.lookup_binding(t,sc) in (('foreign','queue','Empty'),('foreign','queue','Full'),('foreign','cryptography.exceptions','InvalidSignature'),('foreign','cryptography.exceptions','InvalidTag'),('foreign','dataclasses','FrozenInstanceError'),('foreign','fdb','FDBError')):kinds.append(self.lookup_binding(t,sc)[2])
+                    elif self.lookup_binding(t,sc) in (('foreign','base64','binascii.Error'),('foreign','binascii','Error')):kinds.append('BinasciiError')
+                    elif self.lookup_binding(t,sc)==('foreign','csv','Error'):kinds.append('CSVError')
+                    elif self.lookup_binding(t,sc)==('foreign','struct','error'):kinds.append('StructError')
+                    elif (binding:=self.lookup_binding(t,sc)) and binding[:2]==('foreign','subprocess') and binding[2] in PROCESS_ERRORS:kinds.append(binding[2])
                     elif self.lookup_binding(t,sc)==('foreign','websockets.exceptions','ConnectionClosed'):kinds.extend(['ConnectionClosed','ConnectionClosedOK','ConnectionClosedError'])
                     else:self.fail(t,'except type not lowered',sc.module)
             expanded=list(kinds)
@@ -2845,6 +3655,13 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         return self.fn('String',['frame'],[self.raw('callback:'+label,['frame'])])
 
     def compile_function(self,mod,name,fn,cls=None,*,outer=None,label=None):
+        if getattr(fn,'_so_contextmanager_yield',None):
+            # Direct with sites emit the structured body in a fresh lexical
+            # frame. No first-class generator/context-manager is manufactured.
+            # Keep an explicit closed failure for unlinked indirect uses.
+            params,_,_,_=self.params(fn)
+            self.fn('String',['module',*['arg'+str(i) for i in range(len(params))]],['IO.die(String,1,"contextmanager requires a direct with invocation")'],name=label or self.label(mod,name))
+            return
         sc=self.scope_for(mod,fn,outer);sc.cls=cls;sc.method_name=name.rsplit(".",1)[-1]
         children=[n for n in self.own_nodes(fn) if isinstance(n,ast.FunctionDef)]
         for child in children:
@@ -2908,6 +3725,8 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             for name,fn in methods.items():self.compile_function(mod,cls+'.'+name,fn,cls)
         for cls,methods in mod.classmethods.items():
             for name,fn in methods.items():self.compile_function(mod,cls+'.@classmethod:'+name,fn)
+        for cls,methods in mod.static_methods.items():
+            for name,fn in methods.items():self.compile_function(mod,cls+'.@staticmethod:'+name,fn)
         for cls,props in mod.properties.items():
             for name,fn in props.items():self.compile_function(mod,cls+'.@property:'+name,fn,cls)
         sc=Scope(mod,top=True,init=True)
@@ -2920,6 +3739,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 dep=self.modules[node];self.compile_module(dep)
                 # Module init runs at the source import location, once.
                 stmts.append(self.fn('ServiceFlow',['frame'],self.do('ServiceFlow',[(f:=self.fresh('init'),'ServiceFlow',self.call(self.label(dep,'@init'),'frame'))],[self.pure('ServiceFlow',f)])))
+            elif kind=='class_constant':
+                cls,name,value=node;expr=self.expr(value,sc);key=self.class_constant_key(mod,cls,name)
+                stmts.append(self.fn('ServiceFlow',['frame'],self.check(self.call(expr,'frame'),'ServiceFlow',['frame'],lambda ref:self.flow_action(self.raw('putg:'+key,['frame',ref]),['frame',ref]))))
             elif kind=='record_default':
                 key,value=node
                 expr=self.expr(value,sc)
@@ -2938,6 +3760,8 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             init=self.flow_then(self.call(parent,'frame'),['frame'],init)
         self.fn('ServiceFlow',['frame'],init,name=self.label(mod,'@init'))
     def compile(self,*,cases=(),probe_source=None,entry=False,service_entry=False):
+        if self.named_module_probe and (entry or service_entry or cases or probe_source is not None):
+            raise ValueError("named module probe cannot be executed as an entry or fixture")
         if service_entry and (entry or cases or probe_source is not None):
             raise ValueError("service entry cannot be combined with probes")
         self.service_entry=service_entry

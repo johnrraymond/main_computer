@@ -53,6 +53,12 @@ A filename ending in `_smoke.py` does not by itself establish status. Some smoke
 - Provider-neutral model values and providers live under `main_computer/models.py` and `main_computer/providers/`.
 - Graphify-specific smoke and A/B scripts were retired after the decision suite did not meet the adoption gate. The deterministic baseline remains the default Website Builder discovery path.
 
+## Continuous paid work — December 12 source audit
+
+The existing agent shape, detached process supervisor, code-edit recovery harness, public requester and Hub session lifecycle supply separate pieces of a continuous mission. They do not yet form one qualified autonomous production agent. The first proposed workload is read-only codebase investigation, where verified findings determine subsequent useful work. The objective is sustained legitimate demand for funded Worker computation, not transaction generation for its own sake.
+
+[Agent Runtime and Recovery](agent-runtime-and-recovery.md#continuous-paid-agent-missions--implementation-audit-lra01) owns the integration plan and current gaps. [Module Map](agent-rag-module-map.md) identifies existing source owners; [Evaluation](agent-rag-evaluation.md) defines proposed qualification. Existing retrieval, mutation and financial authorization boundaries remain in force.
+
 ## Non-negotiable safety boundaries
 
 1. Scope the repository, website, game, or project before retrieval.

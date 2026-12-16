@@ -23,21 +23,21 @@ EXPECTED={
     'adversarial':'LEAN_ADVERSARIAL_LAWS_SCOPED_OK',
     'seh_wire':'PASS',
     'seh_native':'B01_B02_SCOPED_NATIVE_PASS',
-    'slh_new_laws':'SCOPED_LAWS_PASS',
-    'slh_source_laws':'B03_SCOPED_SOURCE_LAWS_VERIFIED',
-    'slh_emission':'SERVICE_ENTRY_EMITTED_NOT_CERTIFIED',
-    'slh_retain':'FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED',
-    'slh_build':'FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED',
+    'stable-hub_new_laws':'SCOPED_LAWS_PASS',
+    'stable-hub_source_laws':'B03_SCOPED_SOURCE_LAWS_VERIFIED',
+    'stable-hub_emission':'SERVICE_ENTRY_EMITTED_NOT_CERTIFIED',
+    'stable-hub_retain':'FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED',
+    'stable-hub_build':'FULL_ELF_BUILT_SCOPED_GATES_PASS_NOT_SERVICE_CERTIFIED',
 }
 SEH=('seh_new_laws','seh_current','adversarial','seh_wire','seh_native')
-SLH_PROOFS=('slh_new_laws','slh_source_laws','adversarial')
-SLH=(*SLH_PROOFS,'slh_emission')
+STABLE_HUB_PROOFS=('stable-hub_new_laws','stable-hub_source_laws','adversarial')
+STABLE_HUB=(*STABLE_HUB_PROOFS,'stable-hub_emission')
 # Reviewed independent proof orchestration / models, not inputs to the native
 # SEH emitter/acceptance or SLH source-only emitter. Do not exclude arbitrary
 # proof_*.py: native harnesses import several of those modules.
 PROOF_ONLY=frozenset('tools/python3_to_bend2/'+s for s in (
-    'SEHGoverningLaws.lean','SLHGoverningLaws.lean','AdversarialHistory.lean',
-    'EffectHistory.lean','law_slh.py','proof_current_seh.py',
+    'SEHGoverningLaws.lean','StableHubGoverningLaws.lean','AdversarialHistory.lean',
+    'EffectHistory.lean','law_stable_hub.py','proof_current_seh.py',
     'proof_stable_hub.py','proof_adversarial_lean.py',
 ))
 # The governing-law SEH wrapper is also the single authority for its Python
@@ -56,10 +56,10 @@ def require(ok, message):
 def stage_inputs(root, stage, targets):
     if stage=='adversarial':
         # The adversarial campaign's inventory and witnesses span both services.
-        inputs={**targets['seh'],**targets['slh']}
+        inputs={**targets['seh'],**targets['stable-hub']}
     else:
         inputs=dict(targets[stage.split('_',1)[0]])
-    if stage in ('seh_native','seh_wire','slh_emission','slh_retain'):
+    if stage in ('seh_native','seh_wire','stable-hub_emission','stable-hub_retain'):
         # Native execution/emission has a narrower deployment dependency set
         # than the shared proof census. A change in Hub credit logic must not
         # rebuild the SEH relay merely because the adversarial gate sees it.
@@ -206,7 +206,7 @@ def find_stage(root,r):
 def run_stage(root,r):
     key=key_for(r);run_id=uuid.uuid4().hex;folder=stage_dir(root,key,run_id);folder.mkdir(parents=True,exist_ok=False)
     atomic_write(folder/'request.json',raw_manifest({'run_id':run_id,'key':key,'recipe':r}))
-    memory,cpus=('20g','2') if r['stage'].startswith('slh_') else ('8g','4')
+    memory,cpus=('20g','2') if r['stage'].startswith('stable-hub_') else ('8g','4')
     cmd=[sys.executable,'-u','-m','tools.python3_to_bend2.docker_toolchain','--memory',memory,'--cpus',cpus,'run','module',MODULE,*args_for(key,run_id)]
     print('BIN03A4B STAGE_EXECUTE',r['stage'],key,run_id,flush=True)
     result=subprocess.run(cmd,cwd=root,check=False)
@@ -226,31 +226,34 @@ def get_stage(root,r):
 
 
 def graph(root,native,targets,toolchain,refs,stage):
+    p.require_native_target(native)
     deps={}
-    if stage in ('slh_retain','slh_build'):
-        deps['slh_emission']=refs['slh_emission']
-    if stage=='slh_build':
-        deps.update({k:refs[k] for k in SLH_PROOFS})
+    if stage in ('stable-hub_retain','stable-hub_build'):
+        deps['stable-hub_emission']=refs['stable-hub_emission']
+    if stage=='stable-hub_build':
+        deps.update({k:refs[k] for k in STABLE_HUB_PROOFS})
     return recipe(root,stage,targets,toolchain,deps)
 
 
 def preview(root,native,targets,toolchain):
+    p.require_native_target(native)
     refs={};rows={}
-    for name in SEH if native.name=='seh' else SLH:
+    for name in SEH if native.name=='seh' else STABLE_HUB:
         r=graph(root,native,targets,toolchain,refs,name);hit=find_stage(root,r)
         rows[name]={'state':'REUSE' if hit else 'EXECUTE','key':key_for(r)}
         if hit:refs[name]=hit['ref']
-    if native.name=='slh':
-        rows['slh_retain']={'state':'VERIFY_RETAINED_ELF_BEFORE_ANY_REBUILD'}
-        if 'slh_emission' in refs:
-            r=graph(root,native,targets,toolchain,refs,'slh_retain');hit=find_stage(root,r)
-            rows['slh_retain']={'state':'REUSE' if hit else 'VERIFY_RETAINED_ELF_BEFORE_ANY_REBUILD','key':key_for(r)}
-        rows['slh_build']={'state':'EXPLICIT_AUTHORIZATION_REQUIRED_IF_RETENTION_FAILS'}
+    if native.name=='stable-hub':
+        rows['stable-hub_retain']={'state':'VERIFY_RETAINED_ELF_BEFORE_ANY_REBUILD'}
+        if 'stable-hub_emission' in refs:
+            r=graph(root,native,targets,toolchain,refs,'stable-hub_retain');hit=find_stage(root,r)
+            rows['stable-hub_retain']={'state':'REUSE' if hit else 'VERIFY_RETAINED_ELF_BEFORE_ANY_REBUILD','key':key_for(r)}
+        rows['stable-hub_build']={'state':'EXPLICIT_AUTHORIZATION_REQUIRED_IF_RETENTION_FAILS'}
     return rows
 
 
-def complete(root,native,run_id,*,allow_slh_rebuild=False):
+def complete(root,native,run_id,*,allow_stable_hub_rebuild=False):
     """Run only missing stages. Do not promote failed retention to a build."""
+    p.require_native_target(native)
     root=Path(root).resolve();snapshot,targets=p.source_snapshot(root,details=True);toolchain=p.certified_toolchain(root)
     target=p.target_snapshot(snapshot,targets[native.name]);work=p.report_path(root,root/'runtime/reports/native-distribution/campaigns'/run_id);work.mkdir(parents=True,exist_ok=False)
     result={'schema':CAMPAIGN,'run_id':run_id,'name':native.name,'toolchain':toolchain,'source_revision':snapshot['source_revision'],
@@ -269,34 +272,35 @@ def complete(root,native,run_id,*,allow_slh_rebuild=False):
             for name in SEH:stage(name)
             result['native_stage']='seh_native'
         else:
-            for name in SLH:stage(name)
+            for name in STABLE_HUB:stage(name)
             # Prefer a previously completed actual full build with this exact
             # recipe, then try equivalent retained ELF. Never retry a failed
             # proof as if it were a compiler invalidation.
-            build_recipe=graph(root,native,targets,toolchain,refs,'slh_build')
+            build_recipe=graph(root,native,targets,toolchain,refs,'stable-hub_build')
             existing=find_stage(root,build_recipe)
             if existing:
-                refs['slh_build']=existing['ref'];actions['slh_build']='REUSED';result['native_stage']='slh_build'
+                refs['stable-hub_build']=existing['ref'];actions['stable-hub_build']='REUSED';result['native_stage']='stable-hub_build'
             else:
-                try:stage('slh_retain');result['native_stage']='slh_retain'
+                try:stage('stable-hub_retain');result['native_stage']='stable-hub_retain'
                 except RevisionError as exc:
                     if exc.code!='PREPARATION_STAGE_FAILED':raise
                     result['retention_refusal']=str(exc);save()
-                    if not allow_slh_rebuild:
-                        p.refuse('PREPARATION_SLH_REBUILD_AUTHORIZATION_REQUIRED',str(exc)+'; SLH native compilation not started. Review diagnostic before using prepare --allow-slh-rebuild.')
-                    stage('slh_build');result['native_stage']='slh_build'
+                    if not allow_stable_hub_rebuild:
+                        p.refuse('PREPARATION_STABLE_HUB_REBUILD_AUTHORIZATION_REQUIRED',str(exc)+'; Stable Hub native compilation not started. Review diagnostic before using prepare --allow-stable-hub-rebuild.')
+                    stage('stable-hub_build');result['native_stage']='stable-hub_build'
         check();result['status']='PASS';save();print('BIN03A4B CAMPAIGN_PASS',native.name,json.dumps(actions),flush=True)
     except BaseException:
         save();raise
 
 
 def validate_campaign(root,native,run_id,expected_image,*,expected_toolchain=None):
+    p.require_native_target(native)
     root=Path(root).resolve();path=p.report_path(root,root/'runtime/reports/native-distribution/campaigns'/run_id/'campaign.json');r=p.json_read(path)
     require(r.get('schema')==CAMPAIGN and r.get('run_id')==run_id and r.get('name')==native.name and r.get('status')=='PASS' and r.get('production_promotion') is False,'Incomplete incremental campaign.')
     tc=r['toolchain'];require(tc['image_id']==expected_image and (expected_toolchain is None or tc==expected_toolchain),'Campaign toolchain differs.')
     snapshot,targets=p.source_snapshot(root,details=True);require(r['input_sha256']==p.target_snapshot(snapshot,targets[native.name])['input_sha256'],'Campaign source inputs changed.')
-    final=r['native_stage'];required=SEH if native.name=='seh' else (*SLH,final)
-    require(final in (('seh_native',) if native.name=='seh' else ('slh_retain','slh_build')) and set(r['stages'])==set(required),'Incomplete or unexpected campaign stage coverage.')
+    final=r['native_stage'];required=SEH if native.name=='seh' else (*STABLE_HUB,final)
+    require(final in (('seh_native',) if native.name=='seh' else ('stable-hub_retain','stable-hub_build')) and set(r['stages'])==set(required),'Incomplete or unexpected campaign stage coverage.')
     hits={}
     for name in required:
         expected=graph(root,native,targets,tc,r['stages'],name);hits[name]=inspect_stage(root,r['stages'][name],expected)
@@ -307,10 +311,10 @@ def validate_campaign(root,native,run_id,expected_image,*,expected_toolchain=Non
         stages={'actual_seh_service_entry':{'status':entry['status'],'binary_sha256':blob['sha256']}}
     else:
         rr=p.json_read(native_report);full=rr['stages']['FULL_BINARY'];guard=rr['stages']['ACTUAL_BINARY_ENTRY_GUARD']
-        require(full['linked']['sha256']==blob['sha256'] and full['status']=='COMPLETE_ELF_BUILT_NOT_CERTIFIED' and guard['status']=='PASS' and guard['binary_sha256']==blob['sha256'],'SLH ELF receipt differs.')
+        require(full['linked']['sha256']==blob['sha256'] and full['status']=='COMPLETE_ELF_BUILT_NOT_CERTIFIED' and guard['status']=='PASS' and guard['binary_sha256']==blob['sha256'],'Stable Hub ELF receipt differs.')
         stages={'FULL_BINARY':{'status':full['status'],'linked':{'sha256':blob['sha256']}},'ACTUAL_BINARY_ENTRY_GUARD':{'status':'PASS','scope':guard.get('scope')}}
     docker_hash=sha(raw_manifest({name:hit['ref']['docker']['sha256'] for name,hit in hits.items()}))
-    public={'schema':'mc.native-distribution.evidence.v1','name':native.name,'status':rr['status'],'production_promotion':False,'admission':'scoped-native-testing-only','law_status':native.good,
+    public={'schema':'mc.native-distribution.evidence.v1','name':native.name,'entry':native.entry,'status':rr['status'],'production_promotion':False,'admission':'scoped-native-testing-only','law_status':native.good,
         'law_report_sha256':fingerprint(path)[1],'native_report_sha256':fingerprint(native_report)[1],'image_id':expected_image,'stages':stages,'blob_sha256':blob['sha256'],'size':blob['size'],
         'provenance':'incremental-certified-stage-receipts','law_report_kind':'incremental-stage-aggregate','native_stage':final,'stage_receipts':{k:v['ref']['stage_sha256'] for k,v in hits.items()},'stage_docker_receipts_sha256':docker_hash}
     return binary,public,docker_hash

@@ -45,6 +45,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Path to a stable Hub topology JSON file.",
     )
     parser.add_argument(
+        "--ring3-verification-adaptive", action="store_true",
+        help="Run WEC04B offline adaptive mock verification cascade.",
+    )
+    parser.add_argument(
+        "--ring3-verification-cascade", action="store_true",
+        help="Run WEC04A offline mock completion verification cascade.",
+    )
+    parser.add_argument(
+        "--ring3-trust-exposure", action="store_true",
+        help="Run WEC03 offline collateral and verification bakeoff.",
+    )
+    parser.add_argument(
+        "--ring3-trust-population", action="store_true",
+        help="Run WEC02 offline seeded population experiment; use standalone module for advanced parameters.",
+    )
+    parser.add_argument(
+        "--ring3-trust-model", action="store_true",
+        help="Run deterministic offline Ring 3 economic trust fixtures (no Hub or bridge effects).",
+    )
+    parser.add_argument(
         "--validate-only",
         action="store_true",
         help="Validate topology and print the deterministic lab plan.",
@@ -2269,6 +2289,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.ring3_verification_adaptive:
+            from tools.stable_hub_lab.ring3_verification_adaptive import run_cli
+            return run_cli([], as_json=args.json)
+        if args.ring3_verification_cascade:
+            from tools.stable_hub_lab.ring3_verification_cascade import run_cli
+            return run_cli([], as_json=args.json)
+        if args.ring3_trust_exposure:
+            from tools.stable_hub_lab.ring3_trust_exposure import run_cli
+            return run_cli([], as_json=args.json)
+        if args.ring3_trust_population:
+            from tools.stable_hub_lab.ring3_trust_population import run_cli
+            return run_cli([], as_json=args.json)
+        if args.ring3_trust_model:
+            from tools.stable_hub_lab.ring3_trust_model import run_cli
+            return run_cli(as_json=args.json)
         if args.reproduce_settlement_failure:
             from tools.stable_hub_lab.settlement_failure import run
             result = run()

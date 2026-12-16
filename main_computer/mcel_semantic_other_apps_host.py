@@ -159,9 +159,13 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
         assets.insert(0, "main_computer/web/applications/scripts/mcel-resource-navigation.js")
     scripts = "\n".join(script(x) for x in assets)
     initial_canvas = '<meta name="color-scheme" content="dark">' if name == "code-editor" else ""
+    page_title = title if name == "task-manager" else f"MCEL Semantic {title}"
+    mount_label = title if name == "task-manager" else f"Generated semantic {title}"
+    if name == "task-manager":
+        ready_label = "Task Manager ready"
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">{initial_canvas}<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCEL Semantic {title}</title><style>{style}</style></head><body class="mcel-workbench-page">
-<div id="mcel-workbench" aria-label="Generated semantic {title}"></div>
+<title>{page_title}</title><style>{style}</style></head><body class="mcel-workbench-page">
+<div id="mcel-workbench" aria-label="{mount_label}"></div>
 <div id="mcel-workbench-status" role="status" aria-live="polite"></div>
 <script type="application/json" id="mcel-workbench-ir">{payload}</script>
 {plan_markup}

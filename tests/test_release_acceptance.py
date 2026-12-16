@@ -130,6 +130,139 @@ def test_critical_review_requires_no_critical_defects(case):
     assert get(run(case),ident)['reason']=='P1_EXCEPTION_DISPOSITION_REQUIRED'
 
 
+
+@pytest.fixture
+def critical_case(case, monkeypatch):
+    root, review, evidence = case
+    from types import SimpleNamespace
+    from main_computer import mcel_application_packages
+    monkeypatch.setattr(mcel_application_packages, "build_application_package_catalog",
+                        lambda root: SimpleNamespace(ok=True, invalid_count=0, errors=[], packages=[]))
+    # Real registry parser and source finding, with synthetic already-admitted
+    # gate rows. These tests are reducer tests, never product evidence.
+    path = root/'pretty_docs'/'mcel-review-findings.md'
+    path.write_text('''```mcel-finding
+id: calculator.finding.fixture
+app: calculator
+status: open
+aspect: layout
+severity: low
+problem: Fixture layout gap
+desired_behavior: Improved layout
+```
+''', encoding='utf-8')
+    package = root/review['candidate']['package']['path']
+    with zipfile.ZipFile(package, 'a') as archive:
+        archive.write(path, path.relative_to(root).as_posix())
+    review['candidate']['package']['sha256'] = r.sha(package)
+    gates = {}
+    for ident in sorted(g+'/'+n for g, specs in r.SPECS.items() if g != 'CRITICAL' for n, *_ in specs):
+        gate, name = ident.split('/')
+        gates.setdefault(gate, {'subgates': {}})['subgates'][name] = {
+            'status': 'PASS', 'evidence': [evidence], 'review_record_sha256': 'a'*64}
+    context = r.critical_review_context(root, gates)
+    assert context['registry_valid'] and set(context['findings']) == {'calculator.finding.fixture'}
+    row = record(case, 'CRITICAL/defect-review',
+                 critical_context_sha256=context['context_sha256'], additional_findings={},
+                 p1_reviews={k: {'status': 'verified', 'owner': 'fixture reviewer',
+                                 'reason': 'Reviewed actual advertised scope against fixture results',
+                                 'p0_unaffected': True, 'gate_ids': list(v)}
+                             for k, v in r.P1_REVIEW_GATES.items()},
+                 finding_dispositions={'calculator.finding.fixture': {
+                     'disposition': 'noncritical', 'owner': 'fixture reviewer',
+                     'reason': 'Layout improvement is not an advertised functional defect',
+                     'p0_unaffected': True, 'gate_ids': ['APPLICATIONS/authority-and-truth'],
+                     'finding_sha256': context['findings']['calculator.finding.fixture']['finding_sha256']}})
+    return case, gates, context, row, path
+
+
+def validate_critical_fixture(data, *, context=None):
+    case, gates, original, row, _ = data
+    root, review, _ = case
+    # Candidate validity has independent tests; keep its original binding
+    # fixed when testing changes to the review context itself.
+    return r.reviewed(root, {'status': 'PASS', 'fingerprint': row['candidate_fingerprint']}, row,
+                      row['scope'], r.SPECS['CRITICAL'][0][2],
+                      subgate='CRITICAL/defect-review', found={},
+                      critical_context=context if context is not None else original)
+
+
+def test_critical_review_positive_with_actual_admitted_gate_context(critical_case):
+    result = validate_critical_fixture(critical_case)
+    assert result['status'] == 'PASS'
+    assert result['reviewed_findings'] == ['calculator.finding.fixture']
+    assert set(result['reviewed_p1_areas']) == set(r.P1_REVIEW_GATES)
+    assert result['known_defects_reviewed'] is True
+
+
+@pytest.mark.parametrize('change,reason', [
+    ('missing-finding', 'CRITICAL_FINDING_COVERAGE_REQUIRED'),
+    ('unknown-finding', 'CRITICAL_FINDING_COVERAGE_REQUIRED'),
+    ('wrong-finding-hash', 'CRITICAL_FINDING_DISPOSITION_UNVERIFIED'),
+    ('wrong-finding-gate', 'CRITICAL_FINDING_DISPOSITION_UNVERIFIED'),
+    ('missing-p1', 'P1_REVIEW_COVERAGE_REQUIRED'),
+    ('wrong-p1-gates', 'P1_REVIEW_NOT_VERIFIED'),
+    ('unsafe-p1', 'P1_REVIEW_NOT_VERIFIED'),
+    ('restriction', 'P1_RESTRICTION_NOT_VERIFIED'),
+    ('unrelated-evidence', 'CRITICAL_ADMITTED_EVIDENCE_REQUIRED'),
+    ('missing-additional-review', 'ADDITIONAL_FINDING_REVIEW_REQUIRED'),
+    ('additional-critical', 'ADDITIONAL_FINDING_DISPOSITION_UNVERIFIED'),
+])
+def test_critical_review_refuses_incomplete_or_unverified_dispositions(critical_case, change, reason):
+    case, _, _, row, _ = critical_case
+    findings = row['finding_dispositions']
+    finding = findings['calculator.finding.fixture']
+    if change == 'missing-finding': findings.clear()
+    elif change == 'unknown-finding': findings['unknown'] = dict(finding)
+    elif change == 'wrong-finding-hash': finding['finding_sha256'] = 'f'*64
+    elif change == 'wrong-finding-gate': finding['gate_ids'] = ['P0-05/gateway']
+    elif change == 'missing-p1': row['p1_reviews'].pop('wallet')
+    elif change == 'wrong-p1-gates': row['p1_reviews']['wallet']['gate_ids'] = ['P0-05/gateway']
+    elif change == 'unsafe-p1': row['p1_reviews']['wallet']['p0_unaffected'] = False
+    elif change == 'restriction': row['p1_exceptions'] = [{'area': 'wallet', 'owner': 'fixture',
+        'reason': 'unverified', 'restriction': 'disable', 'disposition': 'disabled', 'p0_unaffected': True}]
+    elif change == 'unrelated-evidence': row['evidence'] = [put(case[0], 'runtime/reports/unrelated.json', {'status': 'PASS'})]
+    elif change == 'missing-additional-review': row.pop('additional_findings')
+    elif change == 'additional-critical': row['additional_findings'] = {'operator-observed': {
+        'severity': 'critical', 'problem': 'Unresolved accounting issue', 'owner': 'fixture',
+        'reason': 'Not fixed', 'disposition': 'noncritical', 'p0_unaffected': True,
+        'gate_ids': ['P0-03/testnet-paid']}}
+    with pytest.raises(ValueError, match=reason): validate_critical_fixture(critical_case)
+
+
+def test_critical_review_invalidated_by_changed_gate_evidence(critical_case):
+    case, gates, _, row, _ = critical_case
+    gates['P0-05']['subgates']['gateway']['review_record_sha256'] = 'b'*64
+    context = r.critical_review_context(case[0], gates)
+    with pytest.raises(ValueError, match='CRITICAL_REVIEW_CONTEXT_CHANGED'):
+        validate_critical_fixture(critical_case, context=context)
+    gates['P0-05']['subgates']['gateway']['status'] = 'FAIL'
+    context = r.critical_review_context(case[0], gates)
+    row['critical_context_sha256'] = context['context_sha256']
+    with pytest.raises(ValueError, match='CRITICAL_DEPENDENT_GATES_NOT_PASSED'):
+        validate_critical_fixture(critical_case, context=context)
+
+
+def test_critical_registry_finding_cannot_be_hidden_by_empty_defect_list(critical_case):
+    case, gates, _, row, path = critical_case
+    path.write_text(path.read_text().replace('severity: low', 'severity: critical'), encoding='utf-8')
+    context = r.critical_review_context(case[0], gates)
+    with pytest.raises(ValueError, match='CRITICAL_REVIEW_CONTEXT_CHANGED'):
+        validate_critical_fixture(critical_case, context=context)
+    row['critical_context_sha256'] = context['context_sha256']
+    with pytest.raises(ValueError, match='UNRESOLVED_REGISTRY_CRITICAL_DEFECTS'):
+        validate_critical_fixture(critical_case, context=context)
+
+
+def test_critical_template_prefills_findings_without_disposition(critical_case):
+    case, _, _, _, _ = critical_case
+    out = run(case)
+    row = r.template(out)['subgates']['CRITICAL/defect-review']
+    assert row['status'] == 'NOT_RUN' and row['unresolved_critical_defects'] is None
+    assert row['critical_context_sha256'] == out['critical_review_context']['context_sha256']
+    assert row['finding_dispositions']['calculator.finding.fixture']['disposition'] == 'NOT_RUN'
+    assert all(v['status'] == 'NOT_RUN' for v in row['p1_reviews'].values())
+
 def test_approval_exact_decision_and_no_package_bypass(case,monkeypatch):
     # Narrow fixture inventory tests the decision reducer, not production coverage.
     monkeypatch.setattr(r,'SPECS',{'P0-01':[r.SPECS['P0-01'][-1]],'PACKAGE':[r.SPECS['PACKAGE'][1]],'CRITICAL':r.SPECS['CRITICAL']})
@@ -140,7 +273,7 @@ def test_approval_exact_decision_and_no_package_bypass(case,monkeypatch):
     out=run(case); assert out['status']=='NO_GO'
     assert run(case,approve='0'*64,reviewer='operator')['status']=='NO_GO'
     assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
-    assert get(out,'PACKAGE/clean-install')['reason']=='SUBSTANTIVE_CERTIFICATION_VALIDATOR_REQUIRED'
+    assert get(out,'PACKAGE/clean-install')['reason']=='REQUIRED_SCOPED_PROOF_MISSING'
     record(case,'PACKAGE/clean-install',observed_effects='changed observations')
     assert run(case,approve=out['decision_fingerprint'],reviewer='operator')['status']=='NO_GO'
 
@@ -315,9 +448,9 @@ def test_all_forty_certificate_criteria_reject_generic_review(case,ident):
 
 
 @pytest.mark.parametrize('ident',['PACKAGE/clean-install','PACKAGE/upgrade-rollback','CRITICAL/defect-review'])
-def test_unimplemented_certificate_validators_fail_closed(case,ident):
+def test_generic_certificate_reviews_fail_closed(case,ident):
     record(case,ident)
-    assert get(run(case),ident)['reason']=='SUBSTANTIVE_CERTIFICATION_VALIDATOR_REQUIRED'
+    assert get(run(case),ident)['reason']==('CRITICAL_REVIEW_CONTEXT_CHANGED' if ident.startswith('CRITICAL/') else 'REQUIRED_SCOPED_PROOF_MISSING')
 
 
 def test_certification_requires_linked_detail_not_just_summary(case):
@@ -372,7 +505,7 @@ def test_certify_cli_emits_progress_before_report_write(case, monkeypatch, capsy
         assert 'HISTORICAL EVIDENCE BEGIN' in capsys.readouterr().out
         return {}, []
     monkeypatch.setattr(r, 'historical', historical)
-    assert r.main(['--version', r.VERSION, '--certify']) == 1
+    assert r.main(['--version', r.VERSION, '--certify', '--report-only']) == 1
     output = capsys.readouterr().out
     assert 'WRITE REPORT BEGIN' in output and 'WRITE REPORT END' in output
     assert r.obj(root/r.BASE/'report.json')['status'] == 'NO_GO'
@@ -399,3 +532,674 @@ def test_progress_heartbeat_and_interruption(monkeypatch):
     assert any('RUNNING phase=slow operation' in m for m in messages)
     assert 'INTERRUPTED' in messages[-1]
     assert not any('TEST END' in m for m in messages)
+
+
+def test_selective_refresh_reuses_admitted_and_runs_only_missing_producers(tmp_path, monkeypatch, capsys):
+    from tools.release_proof_provenance import SAFE_REFRESH
+    import sys
+    required = {k for keys in r.REQUIRED_PROOFS.values() for k in keys}
+    missing = {'fa10b-native-worker', 'fa07-pinky-policy', 'fa07-testnet-readiness', 'R03A'}
+    initial = {k: {'path': k, 'sha256': 'a'*64} for k in required - missing}
+    rejected = [{'key': 'fa10b-native-worker', 'command': ['python', 'untrusted.py']}]
+    executed = []
+    def execute(argv, *, cwd, check, timeout):
+        assert cwd == tmp_path and check is False and timeout == r.REFRESH_TIMEOUT_SECONDS
+        executed.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    refreshed = {**initial, 'fa10b-native-worker': {'path': 'new-worker'}, 'fa07-pinky-policy': {'path': 'new-pinky'}}
+    discoveries = []
+    def discover(root, **kwargs):
+        discoveries.append(root)
+        return refreshed, []
+    monkeypatch.setattr(r, 'historical', discover)
+    found, bad, rows = r.refresh_missing_proofs(tmp_path, initial, rejected, progress=True)
+    assert executed == [[sys.executable, '-u', *SAFE_REFRESH[k][1:]] for k in sorted(missing & SAFE_REFRESH.keys())]
+    assert discoveries == [tmp_path]
+    assert found == refreshed and bad == []
+    assert rows['fa10b-native-worker']['status'] == rows['fa07-pinky-policy']['status'] == 'ADMITTED'
+    assert rows['fa11-native-requester']['status'] == 'REUSED'
+    assert rows['fa07-testnet-readiness']['status'] == 'AUTHORIZATION_REQUIRED'
+    assert rows['R03A']['status'] == 'AUTHORIZATION_REQUIRED'
+    assert 'SELECTIVE REVALIDATION PHASE proof fa10b-native-worker ADMITTED' in capsys.readouterr().out
+
+
+def test_selective_refresh_no_work_does_not_rediscover(tmp_path, monkeypatch):
+    required = {k for keys in r.REQUIRED_PROOFS.values() for k in keys}
+    found = {k: {} for k in required}
+    def unexpected(*a, **kw):
+        pytest.fail('No producer or additional discovery is needed')
+    monkeypatch.setattr(r.subprocess, 'run', unexpected)
+    monkeypatch.setattr(r, 'historical', unexpected)
+    actual, rejected, rows = r.refresh_missing_proofs(tmp_path, found, [])
+    assert actual == found and rejected == []
+    assert set(rows) == required and all(v['status'] == 'REUSED' for v in rows.values())
+
+
+def test_selective_refresh_shared_command_runs_once_and_requires_receipt(tmp_path, monkeypatch):
+    from tools import release_proof_provenance as provenance
+    command = ['python', '-m', 'tools.fixture']
+    monkeypatch.setattr(provenance, 'SAFE_REFRESH', {'first': command, 'second': command})
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': ('first',), 'G/b': ('first', 'second')})
+    called = []
+    def execute(argv, **kwargs):
+        called.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'historical', lambda root: ({'first': {'path': 'verified'}}, []))
+    found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
+    assert len(called) == 1 and set(found) == {'first'}
+    assert rows['first']['status'] == 'ADMITTED'
+    assert rows['second']['status'] == 'RECEIPT_NOT_ADMITTED'
+    assert rejected == [{'key': 'second', 'reason': 'RECEIPT_NOT_ADMITTED'}]
+
+
+@pytest.mark.parametrize('launch_error', [False, True])
+def test_selective_refresh_failure_is_not_admitted_and_other_commands_continue(tmp_path, monkeypatch, launch_error):
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': ('fa10b-native-worker', 'fa11-native-requester')})
+    called = []
+    def execute(argv, **kwargs):
+        called.append(argv)
+        if len(called) == 1:
+            if launch_error:
+                raise OSError('fixture launch failure')
+            return subprocess.CompletedProcess(argv, 2)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'historical', lambda root: ({'fa10b-native-worker': {}, 'fa11-native-requester': {}}, []))
+    found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
+    assert len(called) == 2 and set(found) == {'fa11-native-requester'}
+    assert rows['fa10b-native-worker']['status'] == 'EXECUTION_FAILED'
+    assert rows['fa11-native-requester']['status'] == 'ADMITTED'
+    assert rejected == [{'key': 'fa10b-native-worker', 'reason': 'EXECUTION_FAILED'}]
+
+
+@pytest.mark.parametrize('authorized', [False, True])
+def test_selective_readiness_requires_explicit_signing_authorization(tmp_path, monkeypatch, authorized):
+    from tools.release_proof_provenance import TESTNET_READINESS_REFRESH
+    import sys
+    key = 'fa07-testnet-readiness'
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
+    called = []
+    def execute(argv, **kwargs):
+        called.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'historical', lambda root: ({key: {'path': 'verified'}}, []))
+    found, _, rows = r.refresh_missing_proofs(tmp_path, {}, [], authorize_testnet_org_signing=authorized)
+    assert called == ([[sys.executable, '-u', *TESTNET_READINESS_REFRESH[1:]]] if authorized else [])
+    assert rows[key]['status'] == ('ADMITTED' if authorized else 'AUTHORIZATION_REQUIRED')
+    assert (key in found) == authorized
+
+
+@pytest.mark.parametrize('extra,refresh,signing', [
+    ([], True, False), (['--authorize-testnet-org-signing'], True, True),
+    (['--report-only'], False, False), (['--write-review-template'], False, False),
+    (['--approve-release', 'a'*64, '--reviewer', 'operator'], False, False),
+])
+def test_certify_cli_automatic_refresh_modes(case, monkeypatch, extra, refresh, signing):
+    root, review, _ = case
+    monkeypatch.setattr(r, 'ROOT', root)
+    put(root, r.BASE/'review.json', review)
+    from tools import release_application_gate
+    monkeypatch.setattr(release_application_gate, 'audit', lambda root, **kw: {'status': 'BLOCKED', 'reason': 'fixture', 'blockers': []})
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    calls = []
+    def revalidate(root, found, rejected, **kw):
+        calls.append(kw)
+        return found, rejected, {'fa10b-native-worker': {'status': 'EXECUTION_FAILED'}}
+    monkeypatch.setattr(r, 'refresh_missing_proofs', revalidate)
+    assert r.main(['--version', r.VERSION, '--certify', *extra]) == 1
+    assert len(calls) == int(refresh)
+    if refresh:
+        assert calls[0]['authorize_testnet_org_signing'] is signing
+    report = r.obj(root/r.BASE/'report.json')
+    assert ('proof_revalidation_execution' in report) is refresh
+    assert report['status'] == 'NO_GO' and report['approval']['status'] == 'NOT_RUN'
+
+
+def test_certify_read_only_rejects_signing_flag():
+    with pytest.raises(SystemExit):
+        r.main(['--version', r.VERSION, '--certify', '--report-only', '--authorize-testnet-org-signing'])
+
+
+def test_selective_refresh_interrupt_propagates_without_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': ('fa10b-native-worker', 'fa11-native-requester')})
+    called = []
+    def execute(argv, **kwargs):
+        called.append(argv)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    with pytest.raises(KeyboardInterrupt):
+        r.refresh_missing_proofs(tmp_path, {}, [])
+    assert len(called) == 1
+
+
+def test_certify_rediscovery_removes_proof_gap_not_candidate_binding(case, monkeypatch):
+    root, review, _ = case
+    from tools import release_application_gate, release_proof_provenance
+    worker = 'fa10b-native-worker'
+    monkeypatch.setattr(release_proof_provenance, 'SAFE_REFRESH', {worker: release_proof_provenance.SAFE_REFRESH[worker]})
+    monkeypatch.setattr(release_application_gate, 'audit', lambda root, **kw: {'status': 'BLOCKED', 'reason': 'fixture', 'blockers': []})
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    prior = {'R03A': {'path': 'old-managed', 'sha256': 'a'*64}}
+    replacement = {**prior, worker: {'path': 'new-worker', 'sha256': 'b'*64}}
+    initial = [(prior, [{'key': worker, 'reason': 'SCOPED_REPORT_NOT_VERIFIED'}]), (replacement, [])]
+    monkeypatch.setattr(r, 'historical', lambda root: initial.pop(0))
+    called = []
+    def execute(argv, **kwargs):
+        called.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    out = r.evaluate(root, review, revalidate=True)
+    assert len(called) == 1 and not initial
+    assert out['proof_revalidation_execution'][worker]['status'] == 'ADMITTED'
+    for subgate in ('wallet-msk', 'offer-registration', 'work-cycle'):
+        row = get(out, 'P0-10/'+subgate)
+        assert row['missing_proof_keys'] == []
+        assert row['status'] == 'BLOCKED' and row['reason'] == 'HISTORICAL_ONLY_CANDIDATE_BINDING_REQUIRED'
+    assert out['status'] == 'NO_GO'
+    assert out['historical_evidence'] == replacement
+    assert out['rejected_historical_reports'] == []
+
+@pytest.mark.parametrize('stale', [
+    {'matches_current_source': False}, {'fresh': False}, {'current_scope_verified': False},
+])
+def test_refresh_present_but_stale(tmp_path, monkeypatch, stale):
+    key = 'source-preflight'
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
+    calls = []
+    def execute(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'historical', lambda root: ({key: {'matches_current_source': True}}, []))
+    found, rejected, rows = r.refresh_missing_proofs(tmp_path, {key: stale}, [])
+    assert len(calls) == 1 and '--write-report' in calls[0]
+    assert rows[key]['status'] == 'ADMITTED' and not rejected
+    assert found[key]['matches_current_source'] is True
+
+
+def test_scoped_equivalence_reused_without_execution(tmp_path, monkeypatch):
+    key = 'fa10b-native-worker'
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
+    monkeypatch.setattr(r.subprocess, 'run', lambda *a, **kw: pytest.fail('unnecessary execution'))
+    item = {'matches_current_source': False, 'source_provenance': 'SCOPED_SOURCE_EQUIVALENT',
+            'source_scope_comparison': {'equivalent': True}}
+    found, _, rows = r.refresh_missing_proofs(tmp_path, {key: item}, [])
+    assert found[key] == item and rows[key]['status'] == 'REUSED'
+
+
+def test_crash_alternative_resolved_before_execution(tmp_path, monkeypatch):
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': ('crash', 'fa02-durability')})
+    monkeypatch.setattr(r.subprocess, 'run', lambda *a, **kw: pytest.fail('unnecessary recovery'))
+    existing = {'fa02-owner-death': {'path': 'recovery'}, 'fa02-durability': {'path': 'recovery'}}
+    found, _, rows = r.refresh_missing_proofs(tmp_path, existing, [])
+    assert found['crash'] == existing['fa02-owner-death']
+    assert all(row['status'] == 'REUSED' for row in rows.values())
+
+
+def test_crash_and_durability_share_existing_isolated_producer(tmp_path, monkeypatch):
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': ('crash', 'fa02-durability')})
+    calls = []
+    def execute(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'historical', lambda root: ({'fa02-owner-death': {'path': 'new'}, 'fa02-durability': {'path': 'new'}}, []))
+    found, _, rows = r.refresh_missing_proofs(tmp_path, {}, [])
+    assert len(calls) == 1 and calls[0][-2:] == ['--suite', 'recovery']
+    assert rows['crash']['status'] == rows['fa02-durability']['status'] == 'ADMITTED'
+    assert found['crash'] == found['fa02-owner-death']
+
+
+def test_timed_out_producer_not_admitted_and_independent_proof_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': ('fa10b-native-worker', 'source-preflight')})
+    calls = []
+    def execute(argv, **kwargs):
+        calls.append(argv)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'historical', lambda root: ({'fa10b-native-worker': {}, 'source-preflight': {}}, []))
+    found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
+    assert len(calls) == 2 and 'fa10b-native-worker' not in found
+    assert rows['fa10b-native-worker']['reason'] == 'PRODUCER_TIMEOUT_NO_RETRY'
+    assert rows['source-preflight']['status'] == 'ADMITTED'
+
+
+def test_stale_receipt_after_success_is_not_admitted(tmp_path, monkeypatch):
+    key = 'source-preflight'
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
+    monkeypatch.setattr(r.subprocess, 'run', lambda argv, **kw: subprocess.CompletedProcess(argv, 0))
+    monkeypatch.setattr(r, 'historical', lambda root: ({key: {'matches_current_source': False}}, []))
+    found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
+    assert key not in found and rows[key]['status'] == 'RECEIPT_NOT_ADMITTED'
+    assert rejected == [{'key': key, 'reason': 'RECEIPT_NOT_ADMITTED'}]
+
+
+def test_stale_consequential_receipt_never_replayed(tmp_path, monkeypatch):
+    key = 'browser-work-cycle'
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
+    monkeypatch.setattr(r.subprocess, 'run', lambda *a, **kw: pytest.fail('unauthorized replay'))
+    found, _, rows = r.refresh_missing_proofs(tmp_path, {key: {'fresh': False}}, [])
+    assert rows[key]['status'] == 'AUTHORIZATION_REQUIRED' and rows[key]['historical_only']
+    assert found[key]['fresh'] is False
+
+
+def test_certification_source_snapshot_tracks_bytes_not_dirty_count(tmp_path, monkeypatch):
+    monkeypatch.setattr(r, 'source_identity', lambda root: {**SOURCE, 'clean': False, 'changed_entries': 1})
+    path = tmp_path/'main_computer/revision_service/native_preparation.py'
+    path.parent.mkdir(parents=True)
+    path.write_text('x = 1\n')
+    before = r.certification_source_snapshot(tmp_path)
+    # Normal evidence outputs do not affect either source authority.
+    put(tmp_path, 'runtime/reports/example.json', {'status': 'PASS'})
+    put(tmp_path, 'release_reports/example.json', {'status': 'PASS'})
+    after = r.certification_source_snapshot(tmp_path)
+    assert r.certification_source_stability(before, after, after['identity'])['status'] == 'STABLE'
+    path.write_text('x = 2\n')  # same size and same dirty-entry count
+    after = r.certification_source_snapshot(tmp_path)
+    stability = r.certification_source_stability(before, after, after['identity'])
+    assert stability['status'] == 'CHANGED'
+    assert stability['changed_paths'] == [path.relative_to(tmp_path).as_posix()]
+    assert 'harness_files' not in stability['before'] and 'mcel_files' not in stability['after']
+
+
+def test_certification_source_snapshot_detects_tools_and_mcel_site_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    files = ['tools/release_acceptance.py', 'runtime/websites/site/index.html']
+    for name in files:
+        path = tmp_path/name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('old')
+    before = r.certification_source_snapshot(tmp_path)
+    for name in files:
+        (tmp_path/name).write_text('new')
+    after = r.certification_source_snapshot(tmp_path)
+    stability = r.certification_source_stability(before, after, SOURCE)
+    assert stability['changed_paths'] == sorted(files)
+
+
+def test_source_instability_distinguishes_invalidated_pass_and_execution_failure(case, monkeypatch, capsys):
+    from tools import release_application_gate, release_proof_provenance
+    root, review, _ = case
+    name = 'main_computer/revision_service/native_preparation.py'
+    path = root/name
+    path.parent.mkdir(parents=True)
+    path.write_text('old')
+    worker, requester, preflight = 'fa10b-native-worker', 'fa11-native-requester', 'source-preflight'
+    other = 'fa07-pinky-policy'
+    monkeypatch.setattr(r, 'source_identity', lambda root: {**SOURCE, 'clean': False})
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    def refresh(root, found, rejected, **kw):
+        path.write_text('new')
+        return {}, [{'key': k, 'reason': 'SCOPED_REPORT_NOT_VERIFIED'} for k in (worker, requester, other, preflight)], {
+            worker: {'status': 'RECEIPT_NOT_ADMITTED', 'exit_code': 0},
+            requester: {'status': 'RECEIPT_NOT_ADMITTED', 'exit_code': 0},
+            other: {'status': 'RECEIPT_NOT_ADMITTED', 'exit_code': 0},
+            preflight: {'status': 'EXECUTION_FAILED', 'exit_code': 1},
+        }
+    monkeypatch.setattr(r, 'refresh_missing_proofs', refresh)
+    monkeypatch.setattr(release_proof_provenance, 'historic_core', lambda root, rejected: {
+        worker: {'source_scope_comparison': {'blocking_paths': [name]}},
+        other: {'source_scope_comparison': {'blocking_paths': ['unrelated.py']}},
+        preflight: {'source_scope_comparison': {'blocking_paths': [name]}},
+    })
+    monkeypatch.setattr(release_application_gate, 'audit', lambda root, **kw: {'status': 'BLOCKED', 'reason': 'fixture', 'blockers': []})
+    out = r.evaluate(root, review, revalidate=True, progress=True)
+    assert out['status'] == 'NO_GO'
+    assert out['candidate']['reason'] == out['next_action']['reason'] == 'SOURCE_CHANGED_DURING_CERTIFICATION'
+    assert out['source_stability']['changed_paths'] == [name]
+    assert out['source_stability']['source_invalidated_proofs'] == [worker]
+    rows = out['proof_revalidation_execution']
+    assert rows[worker]['status'] == 'SOURCE_INVALIDATED' and rows[worker]['exit_code'] == 0
+    assert rows[requester]['status'] == rows[other]['status'] == 'RECEIPT_NOT_ADMITTED'
+    assert rows[preflight]['status'] == 'EXECUTION_FAILED' and rows[preflight]['exit_code'] == 1
+    assert len(out['rejected_historical_reports']) == 4
+    assert 'SOURCE_INVALIDATED' in capsys.readouterr().out
+
+
+def test_certification_detects_drift_after_refresh_before_final_decision(case, monkeypatch):
+    from tools import release_application_gate
+    root, review, _ = case
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    monkeypatch.setattr(r, 'refresh_missing_proofs', lambda root, found, rejected, **kw: (found, rejected, {}))
+    def audit(root, **kw):
+        (root/'pyproject.toml').write_text('[project]\nversion="0.1.0"\n# changed during application audit\n')
+        return {'status': 'PASS', 'blockers': []}
+    monkeypatch.setattr(release_application_gate, 'audit', audit)
+    out = r.evaluate(root, review, revalidate=True)
+    assert out['source_stability']['status'] == 'CHANGED'
+    assert out['source_stability']['changed_paths'] == ['pyproject.toml']
+    assert out['candidate']['prior_status'] == 'PASS'
+    assert get(out, 'APPLICATIONS/authority-and-truth')['status'] == 'BLOCKED'
+    assert out['gates']['APPLICATIONS']['status'] == 'BLOCKED'
+    assert out['status'] == 'NO_GO'
+
+
+def test_certification_source_capture_failure_is_not_stability(case, monkeypatch):
+    from tools import release_application_gate, release_harness_source
+    root, review, _ = case
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    monkeypatch.setattr(r, 'refresh_missing_proofs', lambda root, found, rejected, **kw: (found, rejected, {}))
+    monkeypatch.setattr(release_application_gate, 'audit', lambda root, **kw: {'status': 'BLOCKED', 'reason': 'fixture', 'blockers': []})
+    def fail(root, **kwargs):
+        raise OSError('file changed during scan')
+    monkeypatch.setattr(release_harness_source, 'scan', fail)
+    out = r.evaluate(root, review, revalidate=True)
+    assert out['source_stability']['status'] == 'UNVERIFIED'
+    assert out['status'] == 'NO_GO' and out['next_action']['reason'] == 'SOURCE_STABILITY_UNVERIFIED'
+
+
+def test_live_approval_rejects_source_drift_even_with_prior_exact_decision(case, monkeypatch):
+    root, review, _ = case
+    monkeypatch.setattr(r, 'SPECS', {'P0-01': [r.SPECS['P0-01'][-1]]})
+    record(case, 'P0-01/quorum')
+    obs = ({'fa01-quorum': case[2]}, [])
+    expected = run(case, observations=obs)
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: obs)
+    stable = r.evaluate(root, review, approve=expected['decision_fingerprint'], reviewer='operator')
+    assert stable['status'] == 'GO' and stable['source_stability']['status'] == 'STABLE'
+    from tools import release_proof_provenance
+    original = release_proof_provenance.historic_core
+    def drift(root, rejected):
+        result = original(root, rejected)
+        (root/'pyproject.toml').write_text('[project]\nversion="0.1.0"\n# drift\n')
+        return result
+    monkeypatch.setattr(release_proof_provenance, 'historic_core', drift)
+    out = r.evaluate(root, review, approve=expected['decision_fingerprint'], reviewer='operator')
+    assert out['status'] == 'NO_GO' and out['approval']['status'] == 'NOT_RUN'
+    assert out['candidate']['reason'] == 'SOURCE_CHANGED_DURING_CERTIFICATION'
+    assert out['gates']['P0-01']['status'] == 'BLOCKED'
+
+
+def test_stability_guard_never_builds_full_package_manifest(tmp_path, monkeypatch):
+    from tools import release_diagnosis
+    monkeypatch.setattr(r, 'source_identity', lambda root: {**SOURCE, 'clean': False})
+    monkeypatch.setattr(release_diagnosis, 'build_source_manifest',
+                        lambda root: pytest.fail('full package scan in stability guard'))
+    (tmp_path/'pyproject.toml').write_text('source')
+    huge = tmp_path/'nanojev'/'large.bin'
+    huge.parent.mkdir()
+    with huge.open('wb') as stream:
+        stream.truncate(1024*1024*1024)
+    messages = []
+    before = r.certification_source_snapshot(tmp_path, progress=messages.append)
+    after = r.certification_source_snapshot(tmp_path, progress=messages.append)
+    assert r.certification_source_stability(before, after, after['identity'])['status'] == 'STABLE'
+    assert set(before['harness_files']) == {'pyproject.toml'}
+    assert any('MCEL source files=' in msg for msg in messages)
+    assert any('Release-harness source files=' in msg for msg in messages)
+
+
+def test_final_exact_candidate_recheck_detects_package_only_drift(case, monkeypatch):
+    from tools import release_proof_provenance
+    root, review, _ = case
+    monkeypatch.setattr(r, 'SPECS', {'P0-01': [r.SPECS['P0-01'][-1]]})
+    record(case, 'P0-01/quorum')
+    obs = ({'fa01-quorum': case[2]}, [])
+    expected = run(case, observations=obs)
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: obs)
+    original = release_proof_provenance.historic_core
+    def drift(root, rejected):
+        result = original(root, rejected)
+        (root/'package-only.dat').write_bytes(b'new package input')
+        return result
+    monkeypatch.setattr(release_proof_provenance, 'historic_core', drift)
+    out = r.evaluate(root, review, approve=expected['decision_fingerprint'], reviewer='operator')
+    assert out['status'] == 'NO_GO' and out['approval']['status'] == 'NOT_RUN'
+    assert out['source_stability']['changed_paths'] == []
+    assert out['source_stability']['final_candidate_recheck']['status'] == 'BLOCKED'
+    assert out['candidate']['reason'] == 'CANDIDATE_REVALIDATION_FAILED'
+
+
+@pytest.mark.parametrize('mode,expected', [
+    ('fresh', 'SOURCE_INVALIDATED'),
+    ('stale', 'EXECUTION_FAILED'),
+    ('failed-tests', 'EXECUTION_FAILED'),
+    ('bad-provenance', 'EXECUTION_FAILED'),
+])
+def test_isolated_producer_source_drift_requires_fresh_valid_passing_tests(tmp_path, monkeypatch, mode, expected):
+    from tools import fa06_fa08_acceptance as fa
+    import os
+    lane, key = 'maintenance', 'fa07-org-maintenance'
+    changed = 'main_computer/example.py'
+    before = {changed: 'a'*64}
+    signer = 'tests.test_slh_organization_signer'
+    cases = [{'module': signer, 'name': name, 'outcome': 'passed'}
+             for name in sorted(fa.WITNESSES[lane])]
+    cases.append({'module': 'tests.test_slh_financial_readiness', 'name': 'readiness', 'outcome': 'passed'})
+    skips = fa.POSIX_ONLY if os.name == 'nt' else {fa.WINDOWS_ONLY}
+    cases.extend({'module': signer, 'name': name, 'outcome': 'skipped' if name in skips else 'passed'}
+                 for name in sorted(fa.POSIX_ONLY | {fa.WINDOWS_ONLY}))
+    receipt = {'schema': fa.SCHEMA, 'lane': lane, 'scope': 'isolated-no-public-spending',
+               'platform': os.name, 'status': 'BLOCKED', 'receipt_blocker': 'SOURCE_CHANGED_DURING_RUN',
+               'source_manifest': before, 'source_fingerprint': fa.manifest_fingerprint(before),
+               'source_fingerprint_after': fa.manifest_fingerprint({changed:'b'*64}),
+               'changed_paths_during_run': [changed],
+               'tests': {'targets': list(fa.SUITES[lane]), 'returncode': 0, 'cases': cases}}
+    assert fa.cases_valid(receipt['tests'], lane, os.name)
+    path = fa.BASE / (lane + '.json')
+    if mode == 'stale':
+        put(tmp_path, path, receipt)
+    if mode == 'failed-tests':
+        receipt['tests']['returncode'] = 1
+    if mode == 'bad-provenance':
+        receipt['source_fingerprint'] = 'f'*64
+    def execute(argv, **kwargs):
+        if mode != 'stale':
+            put(tmp_path, path, receipt)
+        return subprocess.CompletedProcess(argv, 2)
+    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
+    monkeypatch.setattr(r, 'historical', lambda root: ({key: {'path': 'not-admissible'}}, []))
+    found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
+    assert key not in found
+    assert rows[key]['status'] == expected and rows[key]['exit_code'] == 2
+    assert rejected == [{'key': key, 'reason': expected}]
+    if mode == 'fresh':
+        assert rows[key]['execution_tests_passed'] is True
+        assert rows[key]['invalidating_paths'] == [changed]
+        stability = {'status': 'STABLE', 'reason': 'SOURCE_SNAPSHOTS_MATCH', 'changed_paths': []}
+        affected = r.mark_source_invalidated_proofs({'proof_revalidation_execution': rows}, stability, lambda m: None)
+        assert affected == {key}
+        assert stability['status'] == 'CHANGED' and stability['changed_paths'] == [changed]
+    else:
+        assert 'execution_tests_passed' not in rows[key]
+
+
+@pytest.mark.parametrize('mode,expected', [('certify', True), ('report-only', False), ('approval', False)])
+def test_application_refresh_precedes_truth_and_is_certification_only(case, monkeypatch, mode, expected):
+    from tools import release_application_gate as app_gate
+    root, review, _ = case
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    monkeypatch.setattr(r, 'refresh_missing_proofs', lambda root, found, rejected, **kw: (found, rejected, {}))
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    events = []
+    def refresh(root, **kw):
+        events.append('refresh')
+        return {'status': 'PASS', 'exit_code': 0}
+    def audit(root, **kw):
+        events.append('audit')
+        return {'status': 'BLOCKED', 'reason': 'fixture', 'blockers': []}
+    monkeypatch.setattr(app_gate, 'refresh_acceptance', refresh)
+    monkeypatch.setattr(app_gate, 'audit', audit)
+    out = r.evaluate(root, review, revalidate=expected, **({'approve': 'a'*64, 'reviewer': 'operator'} if mode == 'approval' else {}))
+    assert events == (['refresh', 'audit'] if expected else ['audit'])
+    assert ('application_acceptance_refresh' in out) is expected
+    assert out['status'] == 'NO_GO'
+
+
+@pytest.mark.parametrize('status', ['INCOMPLETE', 'BLOCKED', 'SOURCE_INVALIDATED'])
+def test_failed_application_refresh_cannot_be_hidden_by_old_passing_truth(case, monkeypatch, status):
+    from tools import release_application_gate as app_gate
+    root, review, _ = case
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    monkeypatch.setattr(r, 'refresh_missing_proofs', lambda root, found, rejected, **kw: (found, rejected, {}))
+    monkeypatch.setattr(r, 'source_identity', lambda root: SOURCE)
+    monkeypatch.setattr(app_gate, 'refresh_acceptance', lambda root, **kw: {'status': status})
+    monkeypatch.setattr(app_gate, 'audit', lambda root, **kw: {'status': 'PASS', 'blockers': []})
+    out = r.evaluate(root, review, revalidate=True)
+    app = get(out, 'APPLICATIONS/authority-and-truth')
+    assert app['status'] == 'BLOCKED'
+    assert {'code': 'APPLICATION_ACCEPTANCE_REFRESH_' + status} in app['blockers']
+    assert out['status'] == 'NO_GO'
+
+
+@pytest.mark.parametrize('freshness,expected', [('fresh', 'PASS'), ('stale', 'BLOCKED'), ('unknown', 'BLOCKED')])
+def test_release_application_audit_uses_canonical_report_and_enforces_freshness(tmp_path, monkeypatch, freshness, expected):
+    from tools import release_application_gate as app_gate, mcel_requirements_registry
+    from main_computer import mcel_application_authority, mcel_truth_audit
+    monkeypatch.setattr(mcel_application_authority, 'audit', lambda *a, **kw: {})
+    monkeypatch.setattr(mcel_requirements_registry, 'build_registry', lambda *a: {})
+    monkeypatch.setattr(mcel_requirements_registry, 'build_lab_payload', lambda *a: {})
+    monkeypatch.setattr(app_gate, 'assess', lambda *a: {'status': 'PASS', 'blockers': []})
+    def truth(args, **kw):
+        assert args.release_gate and not args.latest_runtime_evidence and args.no_write
+        assert not args.latest_acceptance_evidence
+        return {'evidenceInputs': {'acceptance': {'freshness': {'status': freshness}},
+                                   'runtime': {'sha256': 'must-not-bind-flog'}}}
+    monkeypatch.setattr(mcel_truth_audit, 'run_audit', truth)
+    result = app_gate.audit(tmp_path)
+    assert result['status'] == expected
+    assert set(result['evidence_inputs']) == {'acceptance'}
+    assert ({'code': 'CANONICAL_ACCEPTANCE_NOT_FRESH'} in result['blockers']) is (expected == 'BLOCKED')
+
+
+@pytest.mark.parametrize('code,status', [(0, 'PASS'), (1, 'INCOMPLETE'), (2, 'BLOCKED'), (3, 'SOURCE_INVALIDATED')])
+def test_application_refresh_calls_only_existing_runner(tmp_path, monkeypatch, code, status):
+    from tools import release_application_gate as app_gate
+    from main_computer import mcel_acceptance_runner as runner
+    put(tmp_path, 'main_computer/mcel_acceptance_runner.py', {})
+    path = runner.DEFAULT_OUTPUT_DIR / 'mcel-acceptance-report.json'
+    put(tmp_path, path, {'summary': {'pytestExecutionCount': 4}})
+    def main(args):
+        assert args == ['--repo-root', str(tmp_path), '--refresh', '--check']
+        return code
+    monkeypatch.setattr(runner, 'main', main)
+    result = app_gate.refresh_acceptance(tmp_path)
+    assert result['status'] == status and result['exit_code'] == code
+    assert ('summary' in result) is (code in (0, 1))
+
+
+@pytest.mark.parametrize('ident',['PACKAGE/clean-install','PACKAGE/upgrade-rollback'])
+def test_installation_fixtures_cannot_certify_installed_candidate(case,ident):
+    root,_,summary=case
+    detail=put(root,'runtime/reports/fixture-detail.json',{'status':'PASS'})
+    proof={**summary,'detail_path':detail['path'],'detail_sha256':detail['sha256'],
+           'matches_current_source':True,'scope':'disposable-windows-installation-fixtures'}
+    obs=({'install-release-fixtures':proof},[])
+    record(case,ident,evidence=[summary,detail])
+    assert get(run(case,observations=obs),ident)['reason']=='EXACT_INSTALLED_CANDIDATE_EVIDENCE_REQUIRED'
+    proof['matches_current_source']=False
+    assert get(run(case,observations=obs),ident)['reason']=='CANDIDATE_PROVENANCE_UNVERIFIED'
+
+
+# F3F2: explicit operator policy. No fabricated acceptance receipts.
+def _dispensation_fixture():
+    from tools.release_application_gate import NON_MCEL_DISPENSATIONS_010
+    apps = [{'appId': app, 'declaredMount': 'overview' if app == 'desktop' else 'legacy',
+             'routeEvidence': {'legacyOrOverviewObserved': True},
+             'surface': {'registryState': 'legacy', 'conformanceRequired': False}
+             if app in {'ai-control', 'astrometric', 'conductor', 'webgl'} else None,
+             'acceptanceBindings': []} for app in sorted(NON_MCEL_DISPENSATIONS_010)]
+    apps.append({'appId': 'worker', 'declaredMount': 'semantic',
+                 'routeEvidence': {'active': True}, 'acceptanceBindings': ['worker.binding']})
+    rows = [
+        {'appId': a['appId'], 'enforcement': {'blocking': False},
+         'claims': {'acceptanceProven': a['appId'] == 'worker'}}
+        for a in apps if a['appId'] in {'ai-control', 'astrometric', 'conductor', 'webgl', 'worker'}]
+    authority = {'status': 'PASS', 'applications': apps, 'canonicalCount': len(apps)}
+    truth = {'apps': rows, 'summary': {'status': 'pass', 'blockingAppCount': 0},
+             'configuration': {**dict.fromkeys(('releaseGate', 'check', 'requireAcceptance',
+                 'requireRepositoryMatch'), True), 'releaseRuntimePolicy': 'flog-excluded',
+                 'requireFreshRuntime': False}}
+    requirements = {'valid': True, 'strict_schema_ready': True,
+                    'app_contracts': {'worker': {'contract_complete': True}}}
+    return authority, truth, requirements
+
+
+def test_release_010_seven_non_mcel_dispensations_preserve_inventory():
+    from tools.release_application_gate import assess
+    authority, truth, requirements = _dispensation_fixture()
+    result = assess(authority, truth, requirements)
+    assert result['status'] == 'PASS'
+    assert result['canonical_applications'] == sorted(a['appId'] for a in authority['applications'])
+    assert {d['appId'] for d in result['non_mcel_dispensations']} == {
+        'ai-control', 'astrometric', 'conductor', 'webgl', 'browser', 'desktop', 'game-editor'}
+    for row in result['non_mcel_dispensations']:
+        assert row['releaseVersion'] == '0.1.0'
+        assert row['status'] == 'MCEL_MIGRATION_PENDING'
+        assert row['functional_acceptance_proven_by_dispensation'] is False
+        assert row['authority_and_general_release_requirements_retained'] is True
+    assert result['retired_applications'] == []
+
+
+@pytest.mark.parametrize('change', ['semantic', 'rollback', 'conformance', 'binding', 'package-binding', 'unresolved-route'])
+def test_release_dispensation_expires_or_refuses_changed_authority(change):
+    from tools.release_application_gate import assess
+    authority, truth, requirements = _dispensation_fixture()
+    app = next(a for a in authority['applications'] if a['appId'] == 'conductor')
+    if change == 'semantic':
+        app.update(declaredMount='semantic', routeEvidence={'active': True, 'target': 'conductor'})
+    elif change == 'rollback':
+        app['routeEvidence'].update(target='conductor', active=False)
+    elif change == 'conformance':
+        app['surface']['conformanceRequired'] = True
+    elif change == 'binding':
+        app['acceptanceBindings'] = ['conductor.binding']
+    elif change == 'package-binding':
+        app['package'] = {'acceptanceBindings': ['conductor.binding']}
+    else:
+        app['routeEvidence']['legacyOrOverviewObserved'] = False
+    result = assess(authority, truth, requirements)
+    assert result['status'] == 'BLOCKED'
+    assert 'conductor' not in {d['appId'] for d in result['non_mcel_dispensations']}
+    assert {'code': 'APPLICATION_ACCEPTANCE_NOT_PROVEN', 'appId': 'conductor'} in result['blockers']
+
+
+@pytest.mark.parametrize('defect,code', [
+    ('authority', 'APPLICATION_AUTHORITY_FAILED'),
+    ('truth', 'MCEL_TRUTH_GATE_FAILED'),
+    ('dispensated-truth', 'APPLICATION_TRUTH_BLOCKED'),
+    ('registry', 'REQUIREMENTS_REGISTRY_NOT_STRICT_READY'),
+    ('worker', 'APPLICATION_ACCEPTANCE_NOT_PROVEN'),
+    ('unknown-app', 'CANONICAL_APPLICATION_MISSING_TRUTH'),
+    ('space-captain', 'CANONICAL_APPLICATION_MISSING_TRUTH'),
+])
+def test_release_dispensation_does_not_waive_other_failures(defect, code):
+    from tools.release_application_gate import assess
+    authority, truth, requirements = _dispensation_fixture()
+    if defect == 'authority':
+        authority.update(status='FAIL', findingCounts={'error': 1})
+    elif defect == 'truth':
+        truth['auditLevelReasons'] = [{'code': 'audit-evidence-repository-mismatch'}]
+    elif defect == 'dispensated-truth':
+        next(a for a in truth['apps'] if a['appId'] == 'conductor')['enforcement']['blocking'] = True
+        truth['summary'].update(status='fail', blockingAppCount=1)
+    elif defect == 'registry':
+        requirements['strict_schema_ready'] = False
+    elif defect == 'worker':
+        next(a for a in truth['apps'] if a['appId'] == 'worker')['claims']['acceptanceProven'] = False
+    else:
+        authority['applications'].append({'appId': defect, 'declaredMount': 'legacy',
+                                          'routeEvidence': {'legacyOrOverviewObserved': True}})
+        authority['canonicalCount'] += 1
+    result = assess(authority, truth, requirements)
+    assert result['status'] == 'BLOCKED'
+    assert code in {b['code'] for b in result['blockers']}
+    assert len(result['non_mcel_dispensations']) == 7
+
+
+def test_non_mcel_dispensations_do_not_carry_to_another_release():
+    from tools.release_application_gate import assess
+    result = assess(*_dispensation_fixture(), release_version='0.2.0')
+    assert result['status'] == 'BLOCKED'
+    assert result['non_mcel_dispensations'] == []

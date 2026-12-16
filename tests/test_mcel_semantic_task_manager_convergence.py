@@ -68,7 +68,7 @@ def _page(browser, lab, width=1100):
       return {ok:r.ok,status:r.status,json:async()=>r.payload};
     }; }""")
     page.set_content(render_semantic_page('task-manager'))
-    assert page.locator('#mcel-workbench-status').inner_text() == 'Semantic candidate ready'
+    assert page.locator('#mcel-workbench-status').inner_text() == 'Task Manager ready'
     return page
 
 

@@ -1,4 +1,4 @@
-"""Official paired binary releases. Revision Control is the sole selection authority.
+"""Official native service binary releases. Revision Control is the sole selection authority.
 No browser-supplied URLs, file paths, publication credentials.
 """
 from __future__ import annotations
@@ -22,14 +22,24 @@ SOURCE_REMOTE = 'https://github.com/johnrraymond/main_computer'
 REPOSITORY = 'johnrraymond/mc_binaries'
 API = 'https://api.github.com/repos/' + REPOSITORY
 REMOTE = 'https://github.com/' + REPOSITORY
-SCHEMA = 'mc.revision.official-binaries.v2'
+SCHEMA = 'mc.revision.official-binaries.v3'
 PLATFORM = 'linux-x86_64'
-NAMES = ('seh', 'slh')
+# Service identities are not synonyms. SLH is the local organization server.
+SERVICE_ENTRIES = {
+    'slh': 'main_computer/slh/organization_service.py',
+    'stable-hub': 'main_computer/stable_hub.py',
+    'seh': 'main_computer/seh/relay.py',
+}
+SERVICE_DEPLOYMENTS = {'slh': 'local-organization', 'stable-hub': 'remote-coolify', 'seh': 'external-relay'}
+# Only these targets have an implemented native build/qualification pipeline.
+# Do not invent a native local SLH or infer its platform from the remote services.
+NAMES = ('seh', 'stable-hub')
+UNIMPLEMENTED = tuple(name for name in SERVICE_ENTRIES if name not in NAMES)
 MAX_ASSET = 2 * 1024**3 - 1
 MAX_META = 65536
 MAX_EVIDENCE = 64 * 1024**2
 TAG = re.compile(r'safe-[1-9][0-9]{0,11}\Z')
-FILES = ('manifest.json', 'seh-linux-x86_64', 'slh-linux-x86_64', 'seh-verification.json', 'slh-verification.json')
+FILES = ('manifest.json', *(name+'-linux-x86_64' for name in NAMES), *(name+'-verification.json' for name in NAMES))
 
 
 class PublicRedirect(urllib.request.HTTPRedirectHandler):
@@ -51,18 +61,44 @@ class GitHubReleases:
                 yield r
         except urllib.error.HTTPError as e:
             code=e.code;e.close()
+            if code==404 and url==API+'/releases/latest':
+                fail('OFFICIAL_RELEASE_NOT_FOUND','No latest official release is available.',409)
             fail('OFFICIAL_REMOTE_UNAVAILABLE' if code in (429,500,502,503,504) else 'OFFICIAL_REMOTE_REFUSED',f'Official repository HTTP {code}.',503 if code in (429,500,502,503,504) else 409)
         except (OSError, TimeoutError) as e:
             fail('OFFICIAL_REMOTE_UNAVAILABLE',f'Official repository connection failed ({type(e).__name__}).',503)
-    def latest(self):
+    def _latest_metadata(self):
         with self.open(API+'/releases/latest') as r: raw=r.read(MAX_META+1)
         try:
             if len(raw)>MAX_META:raise ValueError()
-            m=json.loads(raw); tag=m['tag_name']
-            if m['draft'] or m['prerelease'] or not TAG.fullmatch(tag):raise ValueError()
-            if not set(FILES)<= {x['name'] for x in m['assets'] if x['state']=='uploaded'}:raise ValueError()
-        except (ValueError,TypeError,KeyError,AttributeError):fail('OFFICIAL_RELEASE_INVALID','Expected a complete published Safe Mode release.',409)
+            m=json.loads(raw);tag=m['tag_name']
+            if m['draft'] is not False or m['prerelease'] is not False or not TAG.fullmatch(tag):raise ValueError()
+            assets=m['assets']
+            if not isinstance(assets,list) or any(not isinstance(x,dict) or not isinstance(x.get('name'),str) or not isinstance(x.get('state'),str) for x in assets):raise ValueError()
+            return tag,{x['name'] for x in assets if x['state']=='uploaded'}
+        except (ValueError,TypeError,KeyError,AttributeError):fail('OFFICIAL_RELEASE_INVALID','Expected valid published Safe Mode release metadata.',409)
+
+    def latest(self):
+        tag,assets=self._latest_metadata()
+        if not set(FILES)<=assets:fail('OFFICIAL_RELEASE_INVALID','Expected a complete published Safe Mode release.',409)
         return tag
+
+    def latest_for_preparation(self):
+        # A readable published Safe Mode release lacking current assets is not
+        # a reuse candidate. This does not relax receiver admission or allow
+        # connection errors to masquerade as missing binaries.
+        try:
+            tag,assets=self._latest_metadata()
+            if not set(FILES)<=assets:
+                fail('OFFICIAL_RELEASE_INCOMPATIBLE',f'{tag} lacks current service assets; no automatic reuse.',409)
+            return tag
+        except RevisionError as exc:
+            if exc.code!='OFFICIAL_RELEASE_NOT_FOUND':raise
+        with self.open(API+'/releases?per_page=1') as r:raw=r.read(MAX_META+1)
+        try:
+            if len(raw)<=MAX_META and json.loads(raw)==[]:return None
+        except (ValueError,UnicodeError):pass
+        fail('OFFICIAL_RELEASE_INVALID','No latest complete release; official release listing is not empty or valid.',409)
+
     def get(self,tag,name,path,maximum):
         if not TAG.fullmatch(tag) or name not in FILES:fail('OFFICIAL_RELEASE_INVALID','Unadmitted release asset.',409)
         with self.open(f'{REMOTE}/releases/download/{tag}/{name}') as r, Path(path).open('wb') as f:
@@ -83,11 +119,31 @@ def manifest(raw,tag=None):
         if set(m)!={'schema','repository','channel','sequence','tag','artifacts'} or raw_manifest(m)!=raw:raise ValueError()
         if m['schema']!=SCHEMA or m['repository']!=REPOSITORY or m['channel']!='safe-mode' or type(m['sequence']) is not int or not 0<m['sequence']<10**12 or m['tag']!='safe-'+str(m['sequence']) or (tag is not None and m['tag']!=tag) or set(m['artifacts'])!=set(NAMES):raise ValueError()
         for name,row in m['artifacts'].items():
-            if set(row)!={'source_revision','blob_sha256','size','platform','evidence_sha256','evidence_size','admission'}:raise ValueError()
+            if set(row)!={'entry','source_revision','blob_sha256','size','platform','evidence_sha256','evidence_size','admission'}:raise ValueError()
             if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',row['source_revision']) or not SHA.fullmatch(row['blob_sha256']) or not SHA.fullmatch(row['evidence_sha256']):raise ValueError()
-            if row['platform']!=PLATFORM or row['admission']!='scoped-native-testing-only' or type(row['size']) is not int or not 0<row['size']<=MAX_ASSET or type(row['evidence_size']) is not int or not 0<row['evidence_size']<=MAX_EVIDENCE:raise ValueError()
+            if row['entry']!=SERVICE_ENTRIES[name] or row['platform']!=PLATFORM or row['admission']!='scoped-native-testing-only' or type(row['size']) is not int or not 0<row['size']<=MAX_ASSET or type(row['evidence_size']) is not int or not 0<row['evidence_size']<=MAX_EVIDENCE:raise ValueError()
+        if len({row['blob_sha256'] for row in m['artifacts'].values()})!=len(NAMES):raise ValueError()
         return m
     except (ValueError,TypeError,AttributeError,KeyError):fail('OFFICIAL_MANIFEST_REJECTED','Manifest identity, schema or compatibility invalid.',409)
+
+
+def verify_evidence_identity(name, row, path):
+    """The published evidence must describe the actual named service, not only bytes."""
+    if name not in NAMES or row.get('entry') != SERVICE_ENTRIES[name]:
+        fail('OFFICIAL_SERVICE_IDENTITY_MISMATCH','Service entry differs from canonical role.',409)
+    with Path(path).open('rb') as stream:
+        raw = stream.read(MAX_EVIDENCE+1)
+    if (len(raw),sha(raw)) != (row['evidence_size'],row['evidence_sha256']):
+        fail('OFFICIAL_EVIDENCE_MISMATCH','Verification evidence differs.',409)
+    try:
+        evidence=json.loads(raw)
+        if (not isinstance(evidence,dict) or evidence.get('name')!=name
+                or evidence.get('entry')!=row['entry']
+                or any(evidence.get(k)!=row[k] for k in ('size','blob_sha256','source_revision','admission'))
+                or evidence.get('production_promotion') is not False):raise ValueError()
+    except (ValueError,TypeError,UnicodeError,KeyError):
+        fail('OFFICIAL_SERVICE_IDENTITY_MISMATCH','Verification evidence does not bind the exact service entry and artifact.',409)
+    return raw
 
 
 class OfficialBinaries:
@@ -123,12 +179,54 @@ class OfficialBinaries:
             m=manifest(raw)
             for name,row in m['artifacts'].items():
                 verify_blob(folder/(name+'-linux-x86_64'),row)
-                if fingerprint(folder/(name+'-verification.json'))!=(row['evidence_size'],row['evidence_sha256']):fail('OFFICIAL_EVIDENCE_MISMATCH','Verification evidence differs.',409)
+                verify_evidence_identity(name,row,folder/(name+'-verification.json'))
         except FileNotFoundError:fail('OFFICIAL_BINARY_MISSING','No complete cached official release.',404)
         return m
+    def release_manifest(self, tag, *, expected_digest=None):
+        """Read the official manifest without downloading or activating assets."""
+        if not isinstance(tag,str) or not TAG.fullmatch(tag):
+            fail('OFFICIAL_RELEASE_INVALID','Invalid historical release selection.',409)
+        if expected_digest is not None:exact(expected_digest,SHA,'release digest')
+        self.root.mkdir(parents=True,exist_ok=True)
+        with temporary(self.root) as tmp:
+            self.remote.get(tag,'manifest.json',tmp,MAX_META)
+            with tmp.open('rb') as f:raw=f.read(MAX_META+1)
+            m=manifest(raw,tag);digest=sha(raw)
+        if expected_digest is not None and digest!=expected_digest:
+            fail('OFFICIAL_MANIFEST_REJECTED','Selected release manifest digest differs.',409)
+        return digest,m,raw
+
+    def verified_artifact(self, tag, name, *, expected_digest=None):
+        """Read one official historical asset without selecting a receiver release."""
+        if name not in NAMES:fail('OFFICIAL_RELEASE_INVALID','Invalid historical asset selection.',409)
+        digest,m,raw=self.release_manifest(tag,expected_digest=expected_digest)
+        folder=self.directory(digest)
+        if folder.resolve()!=folder.absolute():fail('OFFICIAL_RELEASE_INVALID','Redirected release cache.',409)
+        folder.mkdir(parents=True,exist_ok=True)
+        row=m['artifacts'][name]
+        def obtain(filename,maximum,is_blob):
+            dest=folder/filename
+            if dest.is_symlink():fail('OFFICIAL_RELEASE_INVALID','Redirected release asset.',409)
+            def check(path):
+                if is_blob:verify_blob(path,row)
+                else:verify_evidence_identity(name,row,path)
+            try:check(dest)
+            except (FileNotFoundError,RevisionError):
+                with temporary(folder) as tmp:
+                    self.remote.get(tag,filename,tmp,maximum);check(tmp);os.replace(tmp,dest)
+            return dest
+        binary=obtain(name+'-linux-x86_64',row['size'],True)
+        evidence=obtain(name+'-verification.json',row['evidence_size'],False)
+        meta=folder/'manifest.json'
+        if meta.is_symlink():fail('OFFICIAL_RELEASE_INVALID','Redirected release manifest.',409)
+        if meta.exists() and fingerprint(meta)!=(len(raw),digest):fail('OFFICIAL_MANIFEST_REJECTED','Cached manifest differs.',409)
+        if not meta.exists():atomic_write(meta,raw)
+        evidence_raw=verify_evidence_identity(name,row,evidence)
+        return digest,row,binary,evidence_raw
+
     def snapshot(self,db):
         auto,active,high,_=self.policy(db)
-        return {'autoUpdate':auto,'manual':not auto,'active':active or '', 'highest_sequence':high,'remote':REMOTE,'source_remote':SOURCE_REMOTE,'status':'RECEIVER' if auto else 'MANUAL','native_service':'NOT_SERVICE_CERTIFIED','publisher_available':False, 'publication_phase':'BIN03B'}
+        return {'autoUpdate':auto,'manual':not auto,'active':active or '', 'highest_sequence':high,'remote':REMOTE,'source_remote':SOURCE_REMOTE,'status':'RECEIVER' if auto else 'MANUAL','native_service':'NOT_SERVICE_CERTIFIED','publisher_available':False, 'publication_phase':'BIN03B','native_targets_unimplemented':list(UNIMPLEMENTED)}
     def status(self):
         with self.transaction() as db: state=self.snapshot(db)
         if state['active']:
@@ -162,7 +260,7 @@ class OfficialBinaries:
                 for filename,maximum,is_blob in ((name+'-linux-x86_64',row['size'],True),(name+'-verification.json',row['evidence_size'],False)):
                     def check(path):
                         if is_blob:verify_blob(path,row)
-                        elif fingerprint(path)!=(row['evidence_size'],row['evidence_sha256']):fail('OFFICIAL_EVIDENCE_MISMATCH','Verification evidence differs.',409)
+                        else:verify_evidence_identity(name,row,path)
                     dest=folder/filename
                     try:check(dest);continue
                     except (FileNotFoundError,RevisionError):pass
@@ -205,7 +303,7 @@ class OfficialBinaries:
                 # Never hide manifest, rollback, compatibility or HTTP 404 failures.
                 if state['release']['sequence']!=state['highest_sequence']:raise
                 state['offline']=True
-        if state['cache']!='VERIFIED_SCOPED_BUILD':fail('SAFE_MODE_BINARY_UNAVAILABLE','Safe Mode native binary pair not available.',503)
+        if state['cache']!='VERIFIED_SCOPED_BUILD':fail('SAFE_MODE_BINARY_UNAVAILABLE','Verified native service release not available.',503)
         if state['autoUpdate'] and state['release']['sequence']!=state['highest_sequence']:fail('OFFICIAL_RELEASE_ROLLBACK','Receiver mode cannot use a manually rolled back revision.',409)
         return state
 

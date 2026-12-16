@@ -65,11 +65,18 @@ def select(d,inc,phase,turn,sampler,row,pair_limit,*,mode,settings,targets):
             chosen=anchor; results=[]; reason='DISABLED'
         else:
             results=[]
+            prepared=[]
             for c in cases:
                 case=dict(c,id=f'T{turn+1:02}-{name}-{c["id"]}')
                 ctx=A.project(case,view,local,obs,A.forecasts(case,local))
-                channels=sampler.sample(case,ctx,phase)
-                results.append(dict(case,**S.evaluate(case,channels,row,phase),expressionStage=name))
+                prepared.append((case,ctx))
+            if prepared:
+                if hasattr(sampler,'sample_many'):
+                    sampled=sampler.sample_many(prepared,phase,obs['actor']['id'],turn,name)
+                else:sampled=[sampler.sample(case,ctx,phase) for case,ctx in prepared]
+                A.need(len(sampled)==len(prepared),'SC27_SAMPLE_COVERAGE')
+                for (case,ctx),channels in zip(prepared,sampled):
+                    results.append(dict(case,**S.evaluate(case,channels,row,phase),expressionStage=name))
             chosen=A.choose(scores,anchor,results,arm)
             reason='SAMPLED' if results else 'NO_SUPPORTED_ALTERNATIVE'
         A.need(chosen in indices,'STAGE_OUTSIDE_AUTHORITY')

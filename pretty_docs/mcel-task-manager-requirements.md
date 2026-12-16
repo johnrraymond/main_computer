@@ -34,3 +34,7 @@ requires:
   - AI analysis is advisory and cannot itself authorize a mutation.
   - Isolated functional acceptance and live controller acceptance remain separate.
 ```
+
+## Planned agent lifecycle projection (LRA01)
+
+The existing scheduler accepts declared server lifecycle actions only. Continuous mission execution is not a currently mounted Task Manager capability. A future integration should project mission ID, phase, heartbeat, outstanding request/session status, authorized budget and observed spend, and expose authorized lifecycle controls through the existing agent owner. Task Manager must not become the mission planner, paid requester or financial authority. This planning note does not add or change an enforceable `mcel-acceptance` binding. See [Agent Runtime and Recovery](agent-runtime-and-recovery.md).

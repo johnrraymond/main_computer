@@ -52,7 +52,7 @@ class ViewportApiRouteTests(unittest.TestCase):
             with urlopen(f"{base}/api/projects", timeout=5) as response:
                 projects = json.loads(response.read().decode("utf-8"))
             self.assertEqual(projects["provider"], "fake")
-            self.assertEqual(projects["ollama_timeout_s"], 600.0)
+            self.assertEqual(projects["ollama_timeout_s"], 1800.0)
             self.assertEqual(projects["patch_level"], "0.1.0")
             self.assertEqual(projects["runtime_bridge"]["control_model"], "one graphical bridge, shared control code, explicit production and engineering roots")
             self.assertIn("main_computer_test", projects["runtime_bridge"]["engineering_root"])
@@ -69,7 +69,7 @@ class ViewportApiRouteTests(unittest.TestCase):
                 debug_status = json.loads(response.read().decode("utf-8"))
             self.assertFalse(debug_status["active"])
             self.assertEqual(debug_status["model"], "gemma4:26b-a4b-it-q4_K_M")
-            self.assertEqual(debug_status["ollama_timeout_s"], 600.0)
+            self.assertEqual(debug_status["ollama_timeout_s"], 1800.0)
             self.assertEqual(debug_status["patch_level"], "0.1.0")
 
             with urlopen(f"{base}/", timeout=5) as response:

@@ -83,7 +83,7 @@ def test_actual_file_import_route(tmp_path,monkeypatch):
     H=scope['H']
     h=H();managed=tmp_path/'managed';managed.mkdir();source=tmp_path/'source';source.mkdir()
     h._onlyoffice_root=lambda:managed;h.server=SimpleNamespace(mounted_windows_path_resolver=SimpleNamespace(enabled=False),signal=lambda *a,**k:None)
-    h._file_explorer_root_candidates=lambda:{'source':source,'managed':managed}
+    h._file_explorer_fixed_roots=lambda:{'source':source,'managed':managed}
     h._send_json=lambda data,status=200:setattr(h,'receipt',(int(status),data))
     fixture=source/'a.csv';fixture.write_bytes(b'42,0012,=1+2')
     def call(root,rel):

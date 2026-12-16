@@ -186,7 +186,7 @@ def run(root, folder, *, bend='bend', wsl=False, timeout=600, source_only=False,
     if service_name not in ('stable_hub','seh'):raise ValueError('unsupported service target')
     entry = ENTRY if service_name=='stable_hub' else SEH_ENTRY
     contract = HUB_CONTRACT if service_name=='stable_hub' else SEH_CONTRACT
-    prefix = 'SLH_COMPILE' if service_name=='stable_hub' else 'SEH_COMPILE'
+    prefix = 'STABLE_HUB_COMPILE' if service_name=='stable_hub' else 'SEH_COMPILE'
     stack = ExitStack()
     root = Path(root).resolve()
     folder = Path(folder).resolve()

@@ -11,6 +11,7 @@ from main_computer.agent_shape_smoke import (
     digest_result_from_worker_text,
     evaluate_digest_result,
     make_digest_contract,
+    make_next_task_proposals,
 )
 
 
@@ -287,10 +288,11 @@ def test_agent_shape_smoke_uses_live_hub_transport_shape_and_writes_artifacts(tm
 
     evaluation = _load_json(runner.artifacts.evaluation_json)
     assert evaluation["accepted"] is True
-    assert evaluation["pay_decision"] == "pay"
+    assert evaluation["pay_decision"] == "needs_review"
 
     next_tasks = _load_json(runner.artifacts.next_tasks_json)
     assert next_tasks["tasks"]
+    assert next_tasks["authority"] == "advisory_only"
 
     job = _load_json(runner.artifacts.job_json)
     assert job["execution_limits"]["session_timeout"] == 420.0
@@ -531,9 +533,10 @@ def test_digest_result_wraps_plain_worker_text_into_contract_artifact() -> None:
     evaluation = evaluate_digest_result(result)
 
     assert "# Codebase Digest" in result.artifact_markdown
-    assert result.relevant_files
-    assert result.follow_up_tasks
-    assert evaluation.accepted is True
+    assert not result.relevant_files
+    assert not result.follow_up_tasks
+    assert evaluation.accepted is False
+    assert not make_next_task_proposals(result, max_credits="2")
 
 
 
@@ -580,3 +583,24 @@ def test_control_command_validation_rejects_unknown_command() -> None:
         raise AssertionError("expected ValueError")
 
     assert "unsupported control command type" in message
+
+
+def test_invalid_worker_result_does_not_propose_followups(tmp_path: Path) -> None:
+    class EmptyResultTransport(FakeMicroAgentTransport):
+        def http_json(self, *args, **kwargs):
+            status, payload = super().http_json(*args, **kwargs)
+            if payload.get("status") == "succeeded":
+                payload["request"]["response"]["content"] = "not a digest"
+            return status, payload
+
+    fake = EmptyResultTransport()
+    runner = AgentShapeSmokeRunner(
+        spec=AgentRunSpec(run_id="invalid-result", repo_root=str(tmp_path)),
+        run_root=Path("runtime") / "agent_runs", transport=fake,
+    )
+    runner._read_sse_stream = lambda _url, deadline: {"type": "result", "status": "succeeded"}
+    report = runner.run()
+    assert report["status"] == "needs_review"
+    assert _load_json(runner.artifacts.evaluation_json)["accepted"] is False
+    assert _load_json(runner.artifacts.next_tasks_json)["tasks"] == []
+    assert fake.posts == 2  # Existing no-worker retry only; no follow-up request.

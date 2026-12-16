@@ -1,0 +1,26 @@
+# Add to the existing compose file for the explicit pre-cutover candidate only:
+# docker compose -f docker-compose.onlyoffice.yml -f docker-compose.onlyoffice.hardened.yml up -d
+# A matching 256-bit Document Server JWT secret is REQUIRED; do not synthesize one.
+services:
+  onlyoffice:
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${MAIN_COMPUTER_ONLYOFFICE_JWT_SECRET:?Set a 256-bit shared ONLYOFFICE JWT secret}
+      ALLOW_META_IP_ADDRESS: "false"
+      # host.docker.internal is required for the capability-protected callback.
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+  docs-https:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - onlyoffice
+    ports:
+      - "127.0.0.1:${MAIN_COMPUTER_ONLYOFFICE_HTTPS_PORT:-18086}:443"
+    volumes:
+      - ./deploy/onlyoffice-hardened-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${MAIN_COMPUTER_ONLYOFFICE_TLS_CERT_PATH:?Set hardened TLS certificate path}:/etc/nginx/tls/cert.pem:ro
+      - ${MAIN_COMPUTER_ONLYOFFICE_TLS_KEY_PATH:?Set hardened TLS private key path}:/etc/nginx/tls/key.pem:ro
+      - ./deploy/onlyoffice-editor-host.html:/etc/nginx/mc-editor/host.html:ro
+      - ./deploy/onlyoffice-editor-host.js:/etc/nginx/mc-editor/host.js:ro
+      - ./deploy/onlyoffice-workbook-capabilities.js:/etc/nginx/mc-editor/workbook-capabilities.js:ro
+      - ./deploy/onlyoffice-workbook-plugin:/etc/nginx/mc-editor/workbook-plugin:ro

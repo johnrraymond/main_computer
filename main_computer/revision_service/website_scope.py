@@ -99,7 +99,7 @@ def observe(service, site, revision):
         before = service.git.state(repo)
         result.update(before)
         if _covered(service, repo, prefix):
-            status = service.git.changes(repo, include_summaries=False)
+            status = service.git.changes(repo, summaries=False)
             scope = {'path_prefix': prefix}
             # Cross-scope renames cannot be offered as scoped operations, but
             # they must not make the readout falsely report a clean website.

@@ -2285,7 +2285,7 @@
         try {global.MCELReactivityShadowOracle?.finishOperation?.(root,shadowRevision);}catch (_) {}
       }
     }
-    function renderInput(name,schema,displayLabel) {
+    function renderInput(name,schema,displayLabel,multiline=false) {
       const wrap = elt("label",{"data-field":name},displayLabel || fmt(name));
       let input;
       if (Array.isArray(schema.enum)) {
@@ -2294,6 +2294,7 @@
       } else if (schema.kind === "boolean") input=elt("input",{name,type:"checkbox"});
       else if (schema.kind === "integer" || schema.kind === "number") input=elt("input",{name,type:"number",step:schema.kind === "integer" ? "1" : "any"});
       else if(name==="password")input=elt("input",{name,type:"password",autocomplete:"new-password"});
+      else if(multiline && schema.kind === "string")input=elt("textarea",{name,rows:"2",spellcheck:"false"});
       else if(["script","code","body"].includes(name))input=elt("textarea",{name,rows:"8",spellcheck:"false"});
       else input=elt("input",{name,type:"text"});
       wrap.append(input);return {wrap,input};
@@ -3265,7 +3266,7 @@
         }
         for (const k of formFieldNames) {
           const schema=n.fields[k];
-          const item=renderInput(k,schema,formPresentation?.labels?.[k]);
+          const item=renderInput(k,schema,formPresentation?.labels?.[k],formPresentation?.multiline?.includes(k)===true);
           if(Object.prototype.hasOwnProperty.call(n.placeholders||{},k))
             item.input.setAttribute("placeholder",n.placeholders[k]);
           if (Object.prototype.hasOwnProperty.call(n.defaults || {},k)) {
@@ -3312,8 +3313,22 @@
           resultReceivers.get(key).push(receiver);formReceivers.push(receiver);
         }
         if (intent) {
-          const button=elt("button",{type:"submit"},n.submitLabel || fmt(intent.sourceName || intent.id));
-          form.append(button);guardedFormButtons.push({button,intent,node:n});
+          // Host presentation may expose distinct submit actions for a declared
+          // enum input. They still dispatch the same canonical semantic intent.
+          const variants=formPresentation?.submitVariants;
+          if(variants){
+            const field=variants.field, schema=n.fields[field];
+            assert(Array.isArray(schema?.enum)&&Array.isArray(variants.actions)&&variants.actions.length>0&&
+              variants.actions.every(a=>schema.enum.includes(a.value)&&typeof a.label==="string"),"invalid-form-submit-variants");
+            controls[field].closest("label").hidden=true;
+            for(const action of variants.actions){
+              const button=elt("button",{type:"submit","data-mcel-submit-value":action.value},action.label);
+              form.append(button);guardedFormButtons.push({button,intent,node:n});
+            }
+          }else{
+            const button=elt("button",{type:"submit"},n.submitLabel || fmt(intent.sourceName || intent.id));
+            form.append(button);guardedFormButtons.push({button,intent,node:n});
+          }
         } else {
           // An unbound form is a configuration draft, never an executable
           // operation. No capability may be invoked until semantic authorship
@@ -3397,6 +3412,13 @@
           e.preventDefault();
           if (!intent) return; // An intentless form can never dispatch work.
           const input={};for(const [k,schema] of Object.entries(n.fields || {}))input[k]=parseInput(schema,controls[k]);
+          if(formPresentation?.submitVariants){
+            const variants=formPresentation.submitVariants;
+            // Keyboard submission without an explicit submitter uses the first,
+            // non-executing action configured by the host.
+            const action=variants.actions.find(a=>a.value===e.submitter?.dataset.mcelSubmitValue)||variants.actions[0];
+            input[variants.field]=action.value;
+          }
           if(intent.confirmationRequired !== false &&
              (intent.risk==="consequential" || intent.risk==="source-write") &&
              (typeof global.confirm!=="function" || !global.confirm(
@@ -3414,8 +3436,10 @@
             if(!operationStatus)return;
             const result=(intent.resultBindings||[]).length
               ? read(ref(intent.resultBindings[0].target)):null;
+            const messageRow=Array.isArray(result)&&Array.isArray(formPresentation?.resultMessageRows)
+              ? formPresentation.resultMessageRows.map(id=>result.find(row=>row.id===id)).find(Boolean):null;
             operationStatus.textContent=receipt.disposition==="completed"
-              ? (typeof result?.message==="string"?result.message:"Operation completed")
+              ? (messageRow?String(messageRow.title)+": "+String(messageRow.value)+" · "+String(messageRow.detail):typeof result?.message==="string"?result.message:"Operation completed")
               : "Operation refused: "+String(receipt.reason||receipt.disposition);
           });});
         holder.append(form);
@@ -4639,7 +4663,8 @@
       return eligible.length===1?eligible[0]:null;
     }
     function installMonitorRefresh(){
-      if(!selectedMonitorIntent())return;
+      const taskFreshness=ir.application.appId==="task-manager"&&typeof port.taskFreshnessText==="function";
+      if(!selectedMonitorIntent()&&!taskFreshness)return;
       const controls=elt("div",{"data-mcel-auto-refresh":"","role":"group","aria-label":"Automatic monitoring refresh"});
       const button=elt("button",{type:"button","data-mcel-refresh-toggle":"","aria-pressed":"true"},"Pause automatic refresh");
       const status=elt("span",{"role":"status","data-mcel-refresh-status":""},"Refresh every 5 seconds when visible");
@@ -4649,13 +4674,21 @@
         button.textContent=refreshEnabled?"Pause automatic refresh":"Resume automatic refresh";
         status.textContent=refreshEnabled?"Refresh every 5 seconds when visible":"Automatic refresh paused";
       }));
+      const age=taskFreshness?elt("span",{"data-mcel-task-freshness":""},"Snapshot: awaiting observation"):null;
+      const showAge=()=>{
+        if(!age)return;
+        const intent=selectedMonitorIntent();
+        age.textContent=intent?port.taskFreshnessText(intent.id):"";
+      };
       controls.append(button,status);
+      if(age)controls.append(age);
       // Automatic monitoring is a navigation-side capability, not a new
       // full-width header that consumes workspace height.
       const rail=expert && root.querySelector('[data-mcel-zone="navigator"]');
       if(rail)rail.append(controls);
       else root.prepend(controls);
       const pollMonitor=async()=>{
+        if(!disposed)showAge();
         if(disposed||!refreshEnabled||refreshBusy||document.visibilityState==="hidden")return;
         const intent=selectedMonitorIntent();if(!intent)return;
         refreshBusy=true;
@@ -4677,7 +4710,7 @@
           shadowDOMSource('monitor-settlement-status',()=>{
             status.textContent="Last refresh: "+result.disposition;
           },pollRevision);
-        }finally{refreshBusy=false;}
+        }finally{refreshBusy=false;if(!disposed)showAge();}
       };
       refreshTimer=global.setInterval?.(pollMonitor,taskRefreshPeriodMs);
       // An authored monitoring view should show its initial snapshot

@@ -179,6 +179,19 @@ def lower_project(tree, path, imports, aliases):
         h=ast.parse(HANDLER).body[0]
         h.body.extend(m for m in base.body if isinstance(m,ast.FunctionDef) and m.name!='__init__')
         h.body.append(error_reply_method())
+        # Keep the server identity in the ordinary linked class namespace.
+        # send_response owns the stdlib Server and Date headers; they are
+        # emitted through the same bounded native response-header path.
+        from http.server import BaseHTTPRequestHandler
+        h.body[0:0]=ast.parse(f"server_version = {BaseHTTPRequestHandler.server_version!r}\nsys_version = {BaseHTTPRequestHandler.sys_version!r}").body
+        response=next(m for m in h.body if isinstance(m,ast.FunctionDef) and m.name=='send_response')
+        response.body[-1:]=ast.parse("""_py3_http_wire.response(self._wire, code, message)
+self.send_header("Server", self.server_version + " " + self.sys_version)
+self.send_header("Date", _py3_http_wire.date())
+return None""").body
+        # Expose get_all for callers outside the handler's self.headers syntax.
+        headers=next(x for x in helpers if x.name=='_Py3HTTPHeaders')
+        headers.body.extend(ast.parse('def get_all(self, name, failobj=None):\n    return self._native_get_all(name, failobj)').body)
         # Retain an application's explicit logging override. This linked
         # parser admits only canonical single-space request lines; the
         # reconstruction is exact for that wire domain.

@@ -254,7 +254,7 @@ def dispatch(service, method, path, query, body=None):
                 query_fields(query)
                 return 200, {'ok': True, 'project': service.get(pid)}
             kind = parts[2]
-            if kind in ('evidence','status','identity'):
+            if kind in ('evidence','status','identity','advice','incoming-advice'):
                 query_fields(query)
                 return 200, {'ok': True, **service.observe(pid,kind)}
             if parts[0]=='repositories' and kind in ('history','revision','refs','content','compare','file-compare'):

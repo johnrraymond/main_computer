@@ -71,9 +71,19 @@ These exercise malformed JSON repair, Ollama generate/chat routes, streaming beh
 
 Only the last four layers can establish whether a model result is useful for the operation.
 
+## LRA02D–J — External result admission
+
+The Engineering Agent may disclose only explicitly reviewed public source bytes matching a host-owned manifest; an extension or Git tracking alone is not public authorization. Its outbound payload contains the approved source, canonical path, operation, packet ID and bounded response contract. It does not contain local roots, credentials, mission memory or budget. Do not treat this mechanism as secret detection: the operator must verify actual publication and review all disclosed bytes. A source change or manifest change requires renewed authority.
+
+Inbound result fields have no operational authority. The Bastion verifies exact source facts and emits a host-built projection; neither Worker self-attestation nor verified literal source facts establish broader semantic correctness. Raw responses remain in quarantine. No external output is executed or allowed to determine spending. The current isolated component is not a public API or host compromise boundary; trusted deployment and requester binding are still required.
+
 ## Provenance
 
 - Source snapshot: `main_computer_test-20260730-145547.zip`
 - Evidence status: source-inspected documentation.
 - Model-backed verification: not run for documentation generation.
 - Authority rule: mounted implementation and focused tests override this guide when they disagree.
+
+## Institutional-agent admission boundary (LRA02A–C)
+
+Worker output and reviewer ballots remain untrusted even after transport success, structural checks or agreement. The existing digest smoke must not use host-generated defaults as Worker evidence or imply authority over settlement. See [Byzantine RAG and Ring 3](byzantine-rag-ring3.md#lra02ac-fail-closed-reference-boundaries). No unverified text or suggestion is eligible for autonomous work admission. The production quarantine, deterministic evidence-verification and knowledge-admission integration remain open; the reference correction is not production Bastion certification.

@@ -62,7 +62,7 @@ REQUIRED_FILES: tuple[RequiredFile, ...] = (
         ("docker", "HostPort", "Wait-ForMountedWindowsPathMode"),
     ),
     RequiredFile(
-        "diagnosis-docker-windows-host-paths-v5.ps1",
+        "tools/diagnosis-docker-windows-host-paths-v5.ps1",
         "Windows host-path Docker diagnosis script",
         ("Docker-on-Windows", "main-computer-stage2a-smoke", "Invoke-JsonGet"),
     ),

@@ -68,7 +68,8 @@ def test_plan_does_not_authorize_replaying_money():
 def app_fixture():
     authority={'status':'PASS','canonicalCount':1,'applications':[{'appId':'worker','declaredMount':'semantic',
         'routeEvidence':{'active':True},'acceptanceBindings':['worker-contract'],'requirementsRegistered':True}]}
-    truth={'configuration':dict.fromkeys(('releaseGate','check','requireFreshRuntime','requireAcceptance','requireRepositoryMatch'),True),
+    truth={'configuration':{**dict.fromkeys(('releaseGate','check','requireAcceptance','requireRepositoryMatch'),True),
+                            'requireFreshRuntime':False,'releaseRuntimePolicy':'flog-excluded'},
            'summary':{'status':'pass','blockingAppCount':0},'auditLevelReasons':[],
            'apps':[{'appId':'worker','claims':{'runtimeSurfaceProven':True,'semanticRuntimeProven':True,'acceptanceProven':True},'enforcement':{'blocking':False}}]}
     requirements={'strict_schema_ready':True,'valid':True,'app_contracts':{'worker':{'contract_complete':True}}}
@@ -85,8 +86,8 @@ def test_application_gate_positive_control():
     lambda x,y,z:y['apps'].clear(),
     lambda x,y,z:y['configuration'].update(requireRepositoryMatch=False),
     lambda x,y,z:y['summary'].update(status='fail'),
-    lambda x,y,z:y['apps'][0]['claims'].update(runtimeSurfaceProven=False),
-    lambda x,y,z:y['apps'][0]['claims'].update(semanticRuntimeProven=False),
+    lambda x,y,z:y['configuration'].update(requireFreshRuntime=True),
+    lambda x,y,z:y['configuration'].pop('releaseRuntimePolicy'),
     lambda x,y,z:y['apps'][0]['claims'].update(acceptanceProven=False),
     lambda x,y,z:x['applications'][0]['routeEvidence'].update(active=False),
     lambda x,y,z:x['applications'][0].update(acceptanceBindings=[]),
@@ -96,6 +97,23 @@ def test_application_gate_positive_control():
 def test_application_gate_negative_controls(change):
     fixture=app_fixture(); change(*fixture)
     assert a.assess(*fixture)['status']=='BLOCKED'
+
+
+def test_release_gate_checks_retirement_projection_agreement():
+    authority, truth, requirements = app_fixture()
+    retired = ['git-tools', 'website-builder']
+    authority['retiredApplications'] = retired
+    truth['retiredApplications'] = retired
+    result = a.assess(authority, truth, requirements)
+    assert result['status'] == 'PASS'
+    assert result['retired_applications'] == retired
+    truth['retiredApplications'] = []
+    assert a.assess(authority, truth, requirements)['status'] == 'BLOCKED'
+    truth['retiredApplications'] = retired
+    truth['apps'].append({**deepcopy(truth['apps'][0]), 'appId': 'git-tools'})
+    result = a.assess(authority, truth, requirements)
+    assert result['status'] == 'BLOCKED'
+    assert {'code': 'APPLICATION_RETIREMENT_SCOPE_MISMATCH'} in result['blockers']
 
 
 def test_reviewer_cannot_override_application_machine_gate(tmp_path,monkeypatch):
@@ -310,3 +328,11 @@ def test_source_boundary_preserves_all_export_source_trees(tmp_path):
         assert scan(tmp_path,progress=lambda _:None)['digest']!=baseline['digest']
         file.write_bytes(b'{}')
     assert scan(tmp_path,progress=lambda _:None)['digest']==baseline['digest']
+
+
+def test_release_application_gate_does_not_require_flog_or_semantic_maturity():
+    authority, truth, requirements = app_fixture()
+    truth['apps'][0]['claims'].update(runtimeSurfaceProven=False, semanticRuntimeProven=False)
+    assert a.assess(authority, truth, requirements)['status'] == 'PASS'
+    truth['apps'][0]['claims']['acceptanceProven'] = False
+    assert a.assess(authority, truth, requirements)['status'] == 'BLOCKED'

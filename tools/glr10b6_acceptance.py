@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
@@ -61,6 +62,51 @@ def xml_result(path):
     return counts, skipped
 
 
+def stream_group(command, *, cwd, env, log, timeout, stage, heartbeat=15):
+    """Tee the child's durable log to the terminal, including partial pytest lines.
+
+    Polling the file avoids blocking on a silent child or a pipe on Windows.
+    Preserve timeout semantics and retain the log even when the group fails.
+    """
+    started = time.monotonic()
+    next_heartbeat = started + heartbeat
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+
+    def display(text):
+        if text:
+            encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+            sys.stdout.write(text.encode(encoding, errors='backslashreplace').decode(encoding))
+            sys.stdout.flush()
+
+    with log.open('wb') as stream, log.open('rb') as reader:
+        child = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream,
+                                 stderr=subprocess.STDOUT)
+        try:
+            while True:
+                display(decoder.decode(reader.read(65536)))
+                code = child.poll()
+                if code is not None:
+                    while chunk := reader.read(65536):
+                        display(decoder.decode(chunk))
+                    display(decoder.decode(b'', final=True))
+                    return code
+                current = time.monotonic()
+                if current - started >= timeout:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                if current >= next_heartbeat:
+                    print(f'\nGLR10B6 {stage} RUNNING elapsed={current-started:.0f}s '
+                          f'timeout={timeout}s (child active)', flush=True)
+                    next_heartbeat = current + heartbeat
+                time.sleep(min(0.2, max(0, started + timeout - current)))
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            # On timeout/interruption, show any final bytes already written.
+            while chunk := reader.read(65536):
+                display(decoder.decode(chunk))
+
+
 def tests(stage, folder, timeout):
     xml = folder / (stage+'.xml'); log = folder / (stage+'.log')
     started = time.monotonic()
@@ -72,15 +118,16 @@ def tests(stage, folder, timeout):
         env.pop('PYTEST_ADDOPTS',None); env.pop('PYTEST_PLUGINS',None)
         config = temp/'gitconfig'; config.write_bytes(b'')
         env.update(GIT_CONFIG_GLOBAL=str(config), GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0',
-                   GCM_INTERACTIVE='Never', MCEL_WS07_LIVE_NAVIGATION='1', PYTHONDONTWRITEBYTECODE='1')
-        command = [sys.executable,'-m','pytest','-q','--confcutdir=tests','-p','no:cacheprovider',
+                   GCM_INTERACTIVE='Never', MCEL_WS07_LIVE_NAVIGATION='1', PYTHONDONTWRITEBYTECODE='1',
+                   PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+        command = [sys.executable,'-m','pytest','-v','--color=no','--durations=10','--confcutdir=tests','-p','no:cacheprovider',
                    '--basetemp',str(temp/'fixtures'),'--junitxml',str(xml),*GROUPS[stage]]
-        with log.open('wb') as stream:
-            try:
-                completed = subprocess.run(command,cwd=ROOT,env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=timeout)
-                result['returncode'] = completed.returncode
-            except subprocess.TimeoutExpired:
-                result['reason'] = 'Test group timed out; inspect log; no qualification inferred'
+        print(f'GLR10B6 {stage} LOG {log}', flush=True)
+        try:
+            result['returncode'] = stream_group(command, cwd=ROOT, env=env, log=log,
+                                               timeout=timeout, stage=stage)
+        except subprocess.TimeoutExpired:
+            result['reason'] = 'Test group timed out; inspect log; no qualification inferred'
         if xml.is_file():
             try:
                 counts, skipped = xml_result(xml); result.update(counts=counts,skipped=skipped)
@@ -156,13 +203,22 @@ def main(argv=None):
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8');tmp.replace(path)
     save();print('GLR10B6 REPORT',path,flush=True)
     for stage in selected:
-        print('GLR10B6 START',stage,flush=True)
+        stage_started = time.monotonic()
+        report['stages'][stage] = {'status':'RUNNING','started_at':now()}
+        if stage in GROUPS:
+            report['stages'][stage].update(log=str(folder/(stage+'.log')),junit=str(folder/(stage+'.xml')))
+        save()
+        print(f'GLR10B6 START {stage} ({selected.index(stage)+1}/{len(selected)})',flush=True)
         try:
             result=tests(stage,folder,args.timeout) if stage in GROUPS else installed(ROOT)
         except Exception as exc:
             result={'status':'FAIL','reason':str(exc)}
+        result.setdefault('elapsed_seconds',round(time.monotonic()-stage_started,3))
         report['stages'][stage]=result;save()
-        print('GLR10B6',stage,result['status'],result.get('counts',result.get('reason','')),flush=True)
+        print('GLR10B6',stage,result['status'],result.get('counts',result.get('reason','')),
+              f"elapsed={result['elapsed_seconds']:.1f}s",flush=True)
+        if stage == 'C' and 'authorization' in result:
+            print('GLR10B6 C authorization:',json.dumps(result['authorization'],sort_keys=True),flush=True)
     states=[report['stages'][s]['status'] for s in selected]
     report['status']='FAIL' if 'FAIL' in states else 'INCOMPLETE' if 'INCOMPLETE' in states else 'PASS_REQUESTED_SCOPE'
     report['finished_at']=now();save();print('GLR10B6',report['status'],'REPORT',path,flush=True)

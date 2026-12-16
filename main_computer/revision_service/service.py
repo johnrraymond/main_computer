@@ -161,7 +161,7 @@ class Git:
             proc.kill()
             proc.wait()
             reader.join(timeout=1)
-            raise RevisionError('GIT_READ_TIMEOUT', 'Git operation exceeded the bounded execution window.', 503, retryable=True)
+            raise RevisionError('GIT_READ_TIMEOUT', f'Git operation {args[0] if args else "unknown"} exceeded the bounded execution window.', 503, retryable=True)
         reader.join(timeout=1)
         if reader.is_alive() or overflow:
             fail('OBSERVATION_TOO_LARGE', 'Observation exceeds the bounded snapshot size.', 422)
@@ -215,6 +215,9 @@ class Git:
         if proc.returncode: fail('REF_UPDATE_REFUSED','Git refused atomic ref transaction.',409)
 
     def probe(self, root):
+        return self._probe(root)
+
+    def _probe(self, root, *, config_names=None):
         result = {'path': str(root), 'kind': 'not_repository', 'git_available': bool(self.executable)}
         if not root.is_dir():
             return {**result, 'kind': 'missing_directory'}
@@ -250,6 +253,8 @@ class Git:
             if exc.code in ('GIT_REFUSED',):
                 return {**result, 'kind': 'broken_or_untrusted_metadata', 'supported': False}
             raise
+        if config_names is not None:
+            config_names.extend(names)
         return {**result, 'kind': 'repository', 'supported': True, 'git_dir': str(marker)}
 
     def discover_owner(self, target, *, ceiling):
@@ -315,8 +320,22 @@ class Git:
             fail('REPOSITORY_NOT_PROVEN', f"Repository boundary: {probe['kind']}.", 422)
         return probe
 
+    def _require_config_names(self, root):
+        # One boundary admission and one local configuration inventory, for
+        # callers applying additional restrictions in this observation only.
+        names = []
+        probe = self._probe(root, config_names=names)
+        if not probe.get('supported'):
+            fail('REPOSITORY_NOT_PROVEN', f"Repository boundary: {probe['kind']}.", 422)
+        return names
+
     def state(self, root):
         self.require(root)
+        return self._state_after_require(root)
+
+    def _state_after_require(self, root):
+        # Internal to a single already-admitted observation. Never reuse HEAD
+        # or branch values; every invocation reads them independently.
         rc, head = self.run(root, 'rev-parse', '--verify', 'HEAD', allow=(0, 128))
         branch_rc, branch = self.run(root, 'symbolic-ref', '--quiet', 'HEAD', allow=(0, 1))
         if rc and branch_rc:
@@ -330,7 +349,7 @@ class Git:
                 'branch': decode(branch.strip()).removeprefix('refs/heads/') if branch_rc == 0 else None,
                 'head_state': 'unborn' if rc else 'detached' if branch_rc else 'attached'}
 
-    def changes(self, root, *, ignored=False, include_summaries=True):
+    def changes(self, root, *, ignored=False, summaries=True):
         self.require(root)
         args = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=all']
         if ignored:
@@ -360,13 +379,13 @@ class Git:
                              'index_status': '.', 'worktree_status': '?' if kind == b'?' else '!'})
             else:
                 fail('UNKNOWN_STATUS_RECORD', 'Git returned an unsupported status record.', 422)
-        if not include_summaries:
+        if not summaries:
             # Readout consumers need only the same parsed Git status records.
             # Avoid scanning unrelated tracked diffs merely to count entries.
             return {'state_token': hashlib.sha256(raw).hexdigest(), 'headers': headers,
                     'changes': rows, 'submodule_worktrees_inspected': False,
                     'binary_classification': 'not_observed', 'atomic_snapshot': False,
-                    'diff_summary_rename_detection': False}
+                    'diff_summary_rename_detection': False, 'diff_summaries_included': False}
         # Diff summaries use typed, non-executable Git machinery. Untracked
         # file bytes are deliberately not read; classify tracked diffs only.
         summaries = {}
@@ -619,6 +638,9 @@ class RevisionService:
             result = self.git.changes(root, ignored=ignored)
         elif kind == 'identity':
             result = self.git.identity(root)
+        elif kind in ('advice','incoming-advice'):
+            from .advisory import advise
+            result = advise(root, intent='review' if kind=='advice' else 'incorporate_incoming', git=self.git)
         else:
             raise AssertionError(kind)
         return {'project': project, 'observed_at': time.time(), **result}

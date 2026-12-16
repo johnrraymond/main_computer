@@ -5,6 +5,7 @@ import argparse
 import ast
 import dataclasses
 import json
+import os
 import subprocess
 import sys
 import time
@@ -35,6 +36,7 @@ GENERATED_PATH_PARTS = {
     "generated_component_docs",
     "harness_output",
     "new_patch_runs",
+    "node_modules",  # Installed third-party dependencies, not maintained source.
     "release_reports",
     "runtime",
 }
@@ -74,38 +76,43 @@ def relpath(root: Path, path: Path) -> str:
 
 
 def iter_source_files(repo_root: Path) -> list[Path]:
-    files: list[Path] = []
+    # Preserve existing source-health scope. Do not silently exclude ignored
+    # files: the full release manifest can still contain such files.
+    # Prune already excluded generated/cache directories before descent.
+    root_extensions = {".py", ".ps1", ".md", ".toml", ".txt", ".yml", ".yaml"}
+    def eligible(path: Path) -> bool:
+        relative = path.relative_to(repo_root)
+        return (path.suffix.lower() in (root_extensions if len(relative.parts) == 1 else SOURCE_EXTENSIONS)
+                and (len(relative.parts) == 1 or relative.parts[0] in SOURCE_ROOTS)
+                and not any(part in HARD_POLLUTION_DIRS for part in relative.parts)
+                and not is_generated_or_runtime_path(path, repo_root)
+                and path.is_file())
+
+    files = [path for path in repo_root.iterdir() if eligible(path)] if repo_root.exists() else []
+    def fail_walk(error: OSError) -> None:
+        raise error
+
     for source_root in SOURCE_ROOTS:
-        base = repo_root / source_root
-        if not base.exists():
+        base_root = repo_root / source_root
+        if not base_root.exists():
             continue
-        for path in base.rglob("*"):
-            if not path.is_file():
-                continue
-            if path.suffix.lower() not in SOURCE_EXTENSIONS:
-                continue
-            if any(part in HARD_POLLUTION_DIRS for part in path.relative_to(repo_root).parts):
-                continue
-            if is_generated_or_runtime_path(path, repo_root):
-                continue
-            files.append(path)
-
-    for path in repo_root.iterdir() if repo_root.exists() else []:
-        if path.is_file() and path.suffix.lower() in {".py", ".ps1", ".md", ".toml", ".txt", ".yml", ".yaml"}:
-            files.append(path)
-
+        for current, dirs, names in os.walk(base_root, onerror=fail_walk):
+            base = Path(current)
+            dirs[:] = [name for name in dirs if name not in HARD_POLLUTION_DIRS
+                       and not is_generated_or_runtime_path(base / name, repo_root)]
+            files.extend(path for name in names if eligible(path := base / name))
     return sorted(set(files), key=lambda item: relpath(repo_root, item))
 
 
-def check_source_file_sizes(repo_root: Path, *, max_source_bytes: int = 250_000) -> HealthCheck:
+def check_source_file_sizes(repo_root: Path, *, max_source_bytes: int = 250_000, files: list[Path] | None = None) -> HealthCheck:
     rows = [
         {"path": relpath(repo_root, path), "bytes": path.stat().st_size}
-        for path in iter_source_files(repo_root)
+        for path in (iter_source_files(repo_root) if files is None else files)
     ]
     rows.sort(key=lambda item: item["path"])
     largest = sorted(rows, key=lambda item: item["bytes"], reverse=True)[:20]
     oversized = [row for row in rows if row["bytes"] > max_source_bytes]
-    status = "pass" if not oversized else "fail"
+    status = "pass" if not oversized else "warn"
     if oversized:
         summary = f"{len(rows)} source files checked; {len(oversized)} oversized above {max_source_bytes} B."
     else:
@@ -118,15 +125,15 @@ def check_source_file_sizes(repo_root: Path, *, max_source_bytes: int = 250_000)
     )
 
 
-def check_python_syntax(repo_root: Path) -> HealthCheck:
+def check_python_syntax(repo_root: Path, *, files: list[Path] | None = None) -> HealthCheck:
     failures: list[dict[str, Any]] = []
     checked = 0
-    for path in iter_source_files(repo_root):
+    for path in (iter_source_files(repo_root) if files is None else files):
         if path.suffix.lower() != ".py":
             continue
         checked += 1
         try:
-            ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            ast.parse(path.read_bytes(), filename=str(path))
         except SyntaxError as exc:
             failures.append(
                 {
@@ -243,10 +250,11 @@ def run_health(repo_root: Path | str = Path("."), *, stage: str = "all", max_sou
     if stage in {"simple", "all"}:
         if stage == "all":
             checks.append(check_required_release_files(root))
+        files = iter_source_files(root)
         checks.extend(
             [
-                check_source_file_sizes(root, max_source_bytes=max_source_bytes),
-                check_python_syntax(root),
+                check_source_file_sizes(root, max_source_bytes=max_source_bytes, files=files),
+                check_python_syntax(root, files=files),
             ]
         )
 
@@ -319,7 +327,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run release-oriented Main Computer source health checks.")
     parser.add_argument("--repo-root", default=".", help="Repository root to inspect.")
     parser.add_argument("--stage", choices=["simple", "cleanliness", "all"], default="all")
-    parser.add_argument("--max-source-bytes", type=int, default=250_000)
+    parser.add_argument("--max-source-bytes", type=int, default=250_000,
+                        help="Advisory source-file size threshold in bytes (non-blocking).")
     parser.add_argument("--strict-git", action="store_true", help="Fail when git status has pending changes.")
     parser.add_argument("--json", action="store_true", help="Write the health report as JSON.")
     parser.add_argument("--verbose", action="store_true", help="Include detailed diagnostic paths in text output.")

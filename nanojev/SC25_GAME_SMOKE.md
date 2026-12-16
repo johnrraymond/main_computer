@@ -187,3 +187,24 @@ compositions may be explored through ordinary game experiments as needed.
 ## SC26A application extension
 
 [SC26A execution smoke](SC26A_EXECUTION_SMOKE.md) separates strategic activity selection from conditional execution-parameter selection, using the same mathematical frontier, native order dispatch, calibrated pair sampler and replay. It does not reopen SC25B or add a second execution authority. Per-institution expression arms and four matched campaign modes are research controls; semantic personalities and independent stage calibration remain future application work.
+
+### SC26A live architectural closeout — 2026-12-12
+
+See [SC26A live smoke closeout](SC26A_EXECUTION_SMOKE.md#live-smoke-closeout--2026-12-12-pacific).
+The completed four-campaign experiment preserved the archived mathematical
+baseline, native action budget, activity/execution boundaries and invariants.
+Strategic-only changed three activity selections, execution-only changed eleven
+same-kind parameter selections, and combined changed four activities and eleven
+execution selections. All four retained subject capital; zero invalid actions.
+Execution-only incurred local deficit 0.000459095940 versus strategic-only
+0.010364019502, yet ended with territory 5 and energy 6 versus control 6 and
+171. Preserve this as evidence that execution preferences can have strategic
+consequences even under an unchanged mathematical activity boundary. Neither
+local score cost nor boundary preservation is a safety guarantee. Stage-specific
+calibration transfer is ongoing: shared precheck gains did not deliver equal
+average separation across strategic and execution populations. The existing
+calibration corpus and replay contract now need to retain the expression stage,
+conditional mathematical anchor, activity and eligible same-kind alternatives.
+This is a documented application responsibility, not a new qualification or
+implemented adaptive calibration. SC26A smoke is closed; semantic affixes and
+civilization composition remain deferred.

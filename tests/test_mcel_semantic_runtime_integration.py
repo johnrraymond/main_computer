@@ -124,7 +124,7 @@ def test_headless_binding_coverage_refuses_unconfigured_runtime():
         assert state["unboundIntentCount"] > 0, app_id
 
 
-def test_release_gate_requires_semantic_runtime_failing_independently_of_portability():
+def test_release_gate_requires_functional_acceptance_not_flog_semantic_maturity():
     if not shutil.which("node"):
         pytest.skip("Node needed")
     result = subprocess.run(["node", "--version"], capture_output=True, text=True, check=True)
@@ -134,7 +134,9 @@ def test_release_gate_requires_semantic_runtime_failing_independently_of_portabi
     assert completed.returncode == 1
     report = json.loads(completed.stdout)
     codes = [reason["code"] for reason in report["auditLevelReasons"]]
-    assert "audit-enrolled-semantic-runtime-not-proven" in codes
+    assert "audit-enrolled-semantic-runtime-not-proven" not in codes
+    assert "audit-release-acceptance-not-admitted" in codes
+    assert report["configuration"]["releaseRuntimePolicy"] == "flog-excluded"
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node needed")
 def test_runtime_binding_audits_accept_callable_methods_and_reject_one_removed():

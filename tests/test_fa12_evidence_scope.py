@@ -64,3 +64,23 @@ def test_historical_browser_still_rejects_future_and_failed_cleanup():
     assert not live.verify_marketplace_campaign(detail,historical=True)
     detail=campaign_fixture();detail['cleanupOk']=False
     assert not live.verify_marketplace_campaign(detail,historical=True)
+
+
+def test_certification_consumer_revisions_do_not_invalidate_financial_scope():
+    old = {'main_computer/requester_spend_guard.py':'a'*64,
+           'main_computer/mcel_acceptance_runner.py':'b'*64,
+           'main_computer/mcel_truth_audit.py':'c'*64}
+    current = {**old, 'main_computer/mcel_acceptance_runner.py':'d'*64,
+               'main_computer/mcel_truth_audit.py':'e'*64}
+    digest = fa.manifest_fingerprint(old)
+    receipt = {'status':'PASS','source_manifest':old,'source_fingerprint':digest,
+               'source_fingerprint_after':digest}
+    result = scope.comparison(old,current)
+    assert result['equivalent']
+    assert set(result['scope_exemptions'].values()) == {'UNRELATED_CERTIFICATION_CONSUMER_REVISION'}
+    assert scope.receipt_matches(receipt,current,require_after=True)
+    for path in ('main_computer/requester_spend_guard.py','main_computer/mcel_application_authority.py',
+                 'main_computer/viewport_server.py','main_computer/worker_live_session.py'):
+        assert not scope.receipt_matches(receipt,{**current,path:'f'*64},require_after=True)
+    for path in scope.CERTIFICATION_ONLY_LEAVES:
+        assert not scope.receipt_matches(receipt,{k:v for k,v in current.items() if k != path},require_after=True)

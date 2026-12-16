@@ -24,13 +24,96 @@ from .binaries import atomic_write, fingerprint, raw_manifest, sha, verify_blob
 from .service import RevisionError, fail
 
 SOURCE_REPO = 'johnrraymond/main_computer'
-META = ('.gitattributes', 'manifest.json', 'seh-verification.json', 'slh-verification.json', 'preparation.json')
-ROW = ('source_revision', 'blob_sha256', 'size', 'platform', 'evidence_sha256', 'evidence_size', 'admission')
-SCHEMA = 'mc.revision.binary-publication.v2'
+META = ('.gitattributes', 'manifest.json', *(name+'-verification.json' for name in o.NAMES), 'preparation.json')
+ROW = ('entry', 'source_revision', 'blob_sha256', 'size', 'platform', 'evidence_sha256', 'evidence_size', 'admission')
+SCHEMA = 'mc.revision.binary-publication.v3'
 
 
 def refuse(code, message, status=409):
     fail(code, message, status)
+
+
+
+# Recovery commands describe operator intent. They do not run a build, stage,
+# commit, push, or upload on behalf of a failed publication.
+PUB_CLI = 'python -m tools.revision_official_binaries '
+PREP_CLI = 'python -m tools.native_distribution '
+STAGE_COMMAND = PUB_CLI + 'stage-prepared --admit-scoped-testing'
+
+
+def action(label, *commands):
+    return {'label': label, 'commands': list(commands)}
+
+
+def preparation_options():
+    return [action('Inspect available executables and planned builds', PREP_CLI+'inventory'),
+            action('Attempt the actual local organization SLH compiler', PREP_CLI+'compile slh'),
+            action('Check the existing preparation without changing it', PREP_CLI+'verify'),
+            action('Prepare using qualified executables only; never compile', PREP_CLI+'prepare --no-build'),
+            action('Prepare and allow required compilation', PREP_CLI+'prepare'),
+            action('After successful preparation, stage current metadata', STAGE_COMMAND)]
+
+
+class PublicationRecovery(RevisionError):
+    def __init__(self, code, message, options, *, note=None, status=409):
+        super().__init__(code, message, status)
+        self.details = {'next_actions': options}
+        if note: self.details['recovery_note'] = note
+        if o.UNIMPLEMENTED:
+            self.details['missing_native_targets'] = list(o.UNIMPLEMENTED)
+            self.details['native_target_note'] = ('The commands operate on currently registered targets only. '
+                'A complete three-service release requires the missing native targets to be qualified; '
+                'compile slh attempts the real entry but does not admit unqualified output.')
+
+    def payload(self):
+        return {**super().payload(), **self.details}
+
+
+def blocked(code, message, options, *, note=None):
+    raise PublicationRecovery(code, message, options, note=note)
+
+
+def pointer_shape(pointer):
+    return (isinstance(pointer, dict)
+            and set(pointer)=={'schema','tag','preparation_digest','manifest_digest'}
+            and isinstance(pointer['schema'],str)
+            and isinstance(pointer['tag'],str) and o.TAG.fullmatch(pointer['tag'])
+            and all(isinstance(pointer[k],str) and o.SHA.fullmatch(pointer[k])
+                    for k in ('preparation_digest','manifest_digest')))
+
+
+def obsolete_pointer(pointer):
+    if not pointer_shape(pointer): return False
+    prefix, _, version = SCHEMA.rpartition('.v')
+    old_prefix, _, old_version = pointer['schema'].rpartition('.v')
+    return (old_prefix==prefix and old_version.isascii() and old_version.isdecimal()
+            and len(old_version)<=6 and 0<int(old_version)<int(version))
+
+
+def pointer_refused(pointer=None):
+    if obsolete_pointer(pointer):
+        blocked('BINARY_PUBLICATION_POINTER_REFUSED',
+                'Staged publication uses an obsolete schema; prepare and stage under the current contract.',
+                preparation_options(),
+                note='Fresh automatic staging can supersede an obsolete pointer only after its historical release is confirmed published. Existing releases are not modified.')
+    blocked('BINARY_PUBLICATION_POINTER_REFUSED','Invalid staged publication pointer.',
+            [action('Inspect distribution state', PREP_CLI+'inventory', PUB_CLI+'status')],
+            note='The staged identity cannot be trusted. No automatic replacement or publication is authorized.')
+
+
+def not_staged():
+    blocked('BINARY_PUBLICATION_NOT_STAGED','Stage verified preparation metadata first.',
+            preparation_options(), note='Choose a preparation path only if verification fails. Run the metadata commit/push command emitted by staging.')
+
+
+def approval_required(code, message):
+    blocked(code, message, [action('Review the current publication plan and save fresh approval', PUB_CLI+'publisher-check'),
+                            action('After successful preflight, explicitly publish', PUB_CLI+'publish')])
+
+
+def restage_required(code, message):
+    blocked(code, message, preparation_options(),
+            note='Verify preparation first. Restaging must not replace an unfinished different publication.')
 
 
 def direct(path, *, directory=False):
@@ -68,36 +151,140 @@ def command_for(repo, paths, message):
     return prefix + (_render_git_commit_push_command([{'path': x} for x in paths], commit_message=message) if paths else 'git push origin HEAD')
 
 
-def verify_source_origin(root, plan):
-    """Use the incumbent source checkout read authority, not the binaries PAT.
+class SourceOriginBlocked(RevisionError):
+    """Operator-only remediation, using the existing command/payload convention."""
+    def __init__(self, code, message, root, *, action=None, command=None, **details):
+        super().__init__(code, message, 403, retryable=bool(command))
+        self.details = {'repo_root':str(root), 'recovery_action':action,
+                        **details}
+        if command:
+            self.details['corrective_command'] = command
+            self.details['retry_command'] = 'python -m tools.revision_official_binaries publisher-check'
 
-    Observe the remote default HEAD using the existing isolated Git transport.
-    Require the actual remote commit to be available locally and to contain
-    all prepared source revisions in its ancestry.
-    Nothing is fetched, committed or pushed here.
+    def payload(self):
+        return {**super().payload(), **self.details}
+
+
+def source_command_prefix(root, fetch_url, push_url=None):
+    from tools.hub_control.common.deployment import _powershell_single_quote as quote
+    prefix = 'Set-Location -LiteralPath '+quote(str(root))+' -ErrorAction Stop; '
+    for name, flag, url in (('sourceFetch','',fetch_url),('sourcePush',' --push',push_url)):
+        if url is None:continue
+        prefix += ('$'+name+' = @(git remote get-url'+flag+' --all origin); '
+                   'if ($LASTEXITCODE -ne 0 -or $'+name+'.Count -ne 1 -or $'+name+'[0] -cne '+quote(url)
+                   +') { throw "Source origin changed; rerun publisher-check" }; ')
+    return prefix
+
+
+def source_command(root, fetch_url, *args):
+    return (source_command_prefix(root,fetch_url)+'git '+' '.join(args)
+            +'; if ($LASTEXITCODE -ne 0) { throw "Git recovery failed" }')
+
+
+def verify_source_origin(root, plan):
+    """Observe the official default branch; suggest, never execute, recovery.
+
+    Only a fast-forward to an exact required source commit is eligible for a
+    push suggestion. Every outgoing commit must itself be required by the
+    reviewed plan, and all its changed paths must belong to the incumbent
+    native input envelope. Unrelated working-tree edits are never staged.
     """
-    from .publication_preflight import CheckoutGit, origin_target
+    from .publication_preflight import CheckoutGit, origin_target, urls, github_destination
     from .origin_publication import OriginTransport
+    from .remote_ops import translated
+    from tools.hub_control.common.deployment import _powershell_single_quote as quote
+    root=Path(root).resolve()
     destination='github.com/'+SOURCE_REPO
-    if origin_target(CheckoutGit(),root)!=destination:
+    git=CheckoutGit()
+    if origin_target(git,root)!=destination:
         refuse('BINARY_SOURCE_ROOT_REFUSED','Expected the incumbent HTTPS Main Computer origin.',403)
+    # The push destination is already admitted by origin_target. Also admit
+    # the fetch destination before emitting any operator command using origin.
+    fetch_urls=urls(git,root,'origin')
+    if len(fetch_urls)!=1 or github_destination(fetch_urls[0])!=destination:
+        refuse('BINARY_SOURCE_ROOT_REFUSED','Expected the official Main Computer fetch origin.',403)
+    push_urls=urls(git,root,'origin',True)
+    if len(push_urls)!=1 or github_destination(push_urls[0])!=destination:
+        refuse('BINARY_SOURCE_ROOT_REFUSED','Expected the official Main Computer push origin.',403)
     target={'alias':'origin','kind':'github-origin','url':o.SOURCE_REMOTE+'.git','destination':destination}
     transport=OriginTransport(root,target)
     state=root/'runtime/reports/native-distribution/publication';state.mkdir(parents=True,exist_ok=True)
-    from .remote_ops import translated
     with translated(), transport.scratch(root,state) as (repo,fmt):
-        _,raw=transport.run(repo,'ls-remote','--exit-code',target['url'],'HEAD',target=target,timeout=60)
-        lines=raw.splitlines()
-        fields=lines[0].decode('ascii').split('\t') if len(lines)==1 else []
-        if len(fields)!=2 or fields[1]!='HEAD' or not p.OID.fullmatch(fields[0]):
-            refuse('BINARY_SOURCE_NOT_PUSHED','Cannot verify the official source default HEAD.',403)
-        head=fields[0]
-        if transport.run(repo,'cat-file','-t',head,allow=(0,1,128))[1].strip()!=b'commit':
-            refuse('BINARY_SOURCE_FETCH_REQUIRED','Official source HEAD is not available locally; fetch the current source revision first.',403)
-        for revision in plan['source_revisions']:
-            if (transport.run(repo,'cat-file','-t',revision,allow=(0,1,128))[1].strip()!=b'commit'
-                    or transport.run(repo,'merge-base','--is-ancestor',revision,head,allow=(0,1,128))[0]):
-                refuse('BINARY_SOURCE_NOT_PUSHED','Prepared source revision is not in official source default-branch history.',403)
+        _,raw=transport.run(repo,'ls-remote','--symref','--exit-code',target['url'],'HEAD',target=target,timeout=60)
+        try:
+            lines=[line.split('\t') for line in raw.decode('ascii').splitlines()]
+            sym,oid=lines
+            ref=sym[0].removeprefix('ref: ');head=oid[0]
+            if (len(sym)!=2 or len(oid)!=2 or sym[1]!='HEAD' or oid[1]!='HEAD'
+                    or not sym[0].startswith('ref: refs/heads/') or not p.OID.fullmatch(head)
+                    or len(head)!=(40 if fmt=='sha1' else 64)):
+                raise ValueError()
+            if transport.branch(repo,ref.removeprefix('refs/heads/'))!=ref:
+                raise ValueError()
+        except (ValueError,UnicodeError):
+            refuse('BINARY_SOURCE_NOT_PUSHED','Cannot verify the official source default HEAD and branch; no recovery command generated.',403)
+        required=set(plan['source_revisions'])
+        if not required or any(not isinstance(r,str) or not p.OID.fullmatch(r) or len(r)!=len(head) for r in required):
+            refuse('BINARY_SOURCE_NOT_PUSHED','Invalid prepared source revision identity.',403)
+        details={'remote_head':head,'remote_ref':ref,'required_revisions':sorted(required)}
+        def has_commit(rev):
+            return transport.run(repo,'cat-file','-t',rev,allow=(0,1,128))[1].strip()==b'commit'
+        def fetch_needed(message):
+            raise SourceOriginBlocked('BINARY_SOURCE_FETCH_REQUIRED',message,root,action='FETCH',
+                command=source_command(root,fetch_urls[0],'fetch','--no-tags','--no-recurse-submodules','origin',quote(ref)),**details)
+        def blocked(message, **more):
+            raise SourceOriginBlocked('BINARY_SOURCE_NOT_PUSHED',message,root,action='MANUAL_REVIEW',**details,**more)
+        if not has_commit(head):
+            fetch_needed('Official source HEAD is not available locally; fetch the current source revision first.')
+        if any(not has_commit(rev) for rev in required):
+            fetch_needed('A required source commit is not available locally; fetch the official default branch and retry.')
+        def ancestor(old,new):
+            rc,_=transport.run(repo,'merge-base','--is-ancestor',old,new,allow=(0,1,128))
+            if rc==128:
+                fetch_needed('Source ancestry is incomplete locally; fetch the official default branch and retry.')
+            return rc==0
+        missing=sorted(r for r in required if not ancestor(r,head))
+        if not missing:return
+        details['unpublished_revisions']=missing
+        candidates=[r for r in missing if all(ancestor(other,r) for other in missing)]
+        if len(candidates)!=1 or not ancestor(head,candidates[0]):
+            blocked('Prepared source history is divergent or cannot be pushed as one fast-forward; no push command generated.')
+        candidate=candidates[0]
+        _,out=transport.run(repo,'rev-list','--parents','--max-count=101',head+'..'+candidate)
+        rows=[line.split() for line in out.decode('ascii').splitlines()]
+        if (not rows or len(rows)>100 or any(not row or any(not p.OID.fullmatch(r) for r in row) for row in rows)):
+            blocked('Outgoing source history cannot be safely bounded; no push command generated.')
+        outgoing={row[0] for row in rows}
+        if outgoing!=set(missing):
+            blocked('The exact required revision would also push other commits; no push command generated.',
+                    unrelated_commits=sorted(outgoing-required),outgoing_commits=sorted(outgoing))
+        if any(len(row)!=2 for row in rows):
+            blocked('Outgoing history contains a merge or root commit; no push command generated.',outgoing_commits=sorted(outgoing))
+        scope,required_paths=p.native_source_scope(root)
+        unrelated=set()
+        for rev,parent in rows:
+            _,paths=transport.run(repo,'diff-tree','--no-commit-id','--name-only','-r','-z','--no-renames',parent,rev)
+            import os
+            for path in (os.fsdecode(item) for item in paths.split(b'\0') if item):
+                if ((path in p.INERT_DOCUMENTS and path not in required_paths)
+                        or not any(path==base or path.startswith(base+'/') for base in scope)):
+                    unrelated.add(path)
+        if unrelated:
+            blocked('A required commit contains changes outside the native source envelope; no push command generated.',
+                    unrelated_paths=sorted(unrelated),outgoing_commits=sorted(outgoing))
+        # Recheck the observed branch and HEAD in the suggested PowerShell
+        # command immediately before a normal non-forced exact-ref push.
+        # Git still enforces fast-forward semantics if the remote moves.
+        command=(source_command_prefix(root,fetch_urls[0],push_urls[0])+
+                 '$sourceHead = @(git ls-remote --symref --exit-code origin HEAD); '
+                 'if ($LASTEXITCODE -ne 0 -or $sourceHead.Count -ne 2 -or '
+                 '$sourceHead[0] -cne '+quote('ref: '+ref+'\tHEAD')+' -or '
+                 '$sourceHead[1] -cne '+quote(head+'\tHEAD')+') { throw "Source remote changed; rerun publisher-check" }; '
+                 'git -c remote.origin.mirror=false push --no-follow-tags --recurse-submodules=no origin '+quote(candidate+':'+ref)
+                 +'; if ($LASTEXITCODE -ne 0) { throw "Git recovery failed" }')
+        raise SourceOriginBlocked('BINARY_SOURCE_NOT_PUSHED',
+            'The exact required source commit is not pushed; review the generated fast-forward command.',root,
+            action='PUSH',command=command,outgoing_commits=sorted(outgoing),**details)
 
 
 class GitHubPublisher:
@@ -131,7 +318,7 @@ class GitHubPublisher:
             refuse('BINARY_PUBLICATION_REMOTE_REFUSED','Unadmitted GitHub endpoint.',403)
         if self._token is None:refuse('CREDENTIAL_REQUIRED','Existing GitHub credential session required.',403)
         headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
-                 'User-Agent':'Main-Computer-Binary-Publisher','Authorization':'Bearer '+self._token}
+                 'User-Agent':'Main-Computer-Binary-Publisher','Authorization':'Bearer '+self._token,'Cache-Control':'no-cache'}
         if body is not None:
             headers['Content-Type']='application/octet-stream' if size is not None else 'application/json'
             headers['Content-Length']=str(size if size is not None else len(body))
@@ -178,10 +365,24 @@ class GitHubPublisher:
         verify_source_origin(self.root,plan)
         head = self.api(self.base + '/git/ref/heads/main')
         if head.get('ref') != 'refs/heads/main' or head.get('object', {}).get('sha') != plan['metadata_commit']:
-            refuse('BINARY_METADATA_NOT_PUSHED', 'Push the reviewed mc_binaries metadata commit to main before publication.')
+            blocked('BINARY_METADATA_NOT_PUSHED', 'Push the reviewed mc_binaries metadata commit to main before publication.', [action('Regenerate the metadata commit/push command', STAGE_COMMAND)], note='Review the generated command and its outgoing commits before pushing; then rerun publisher-check.')
+
+    def sequence_inventory(self):
+        repo=self.api(self.base)
+        if repo.get('full_name')!=o.REPOSITORY or repo.get('private') is not False or repo.get('default_branch')!='main':
+            refuse('BINARY_PUBLICATION_REPO_REFUSED','Expected official public mc_binaries main.')
+        head=self.api(self.base+'/git/ref/heads/main')
+        oid=head.get('object',{}).get('sha')
+        if head.get('ref')!='refs/heads/main' or not isinstance(oid,str) or not p.OID.fullmatch(oid):
+            refuse('BINARY_PUBLICATION_REMOTE_INVALID','Invalid official metadata branch.')
+        return oid,self.releases(),self.tags()
 
     def releases(self): return self.api(self.base+'/releases?per_page=100', pages=True)
     def tags(self): return self.api(self.base+'/git/matching-refs/tags/safe-')
+    def release(self, release_id):
+        if type(release_id) is not int or release_id<=0:
+            refuse('BINARY_PUBLICATION_REMOTE_INVALID','Invalid release identifier.')
+        return self.api(self.base+f'/releases/{release_id}')
     def claim(self, tag, commit): return self.api(self.base+'/git/refs', 'POST', {'ref':'refs/tags/'+tag,'sha':commit})
     def create(self, tag, commit, body):
         return self.api(self.base+'/releases','POST',{'tag_name':tag,'target_commitish':commit,'name':tag,'body':body,'draft':True,'prerelease':False,'make_latest':'false'})
@@ -205,20 +406,83 @@ class Publication:
         self.repo = self.prep.repo
         self.home = self.prep.reports / 'publication'
         self.pointer = self.home / 'staged.json'
+        self.approval_receipt = self.home / 'preflight-approval.json'
         self.remote = remote
 
     def manual(self): self.prep.manual()
 
-    def stage(self, sequence):
-        if type(sequence) is not int or not 0 < sequence < 10**12:
+    def verify_preparation(self):
+        if o.UNIMPLEMENTED:
+            blocked('BINARY_PUBLICATION_NATIVE_TARGET_REQUIRED','Complete release requires qualified native targets: '+', '.join(o.UNIMPLEMENTED),preparation_options())
+        try:
+            return self.prep.verify()
+        except FileNotFoundError:
+            restage_required('PREPARATION_NOT_READY','Required preparation files are missing.')
+        except RevisionError as exc:
+            if exc.code in ('PREPARATION_STALE','PREPARATION_MANIFEST_REFUSED'):
+                restage_required(exc.code,str(exc))
+            if exc.code=='PREPARATION_POINTER_REFUSED':
+                # A redirected pointer is never repaired by staging.
+                if (self.repo/'prepared.json').is_symlink():raise
+                restage_required(exc.code,str(exc))
+            raise
+
+
+    def next_sequence(self, digest):
+        remote=self.remote or GitHubPublisher(self.root)
+        with remote.session(): head,releases,refs=remote.sequence_inventory()
+        if not isinstance(head,str) or not p.OID.fullmatch(head):
+            refuse('BINARY_PUBLICATION_REMOTE_INVALID','Invalid official metadata branch.')
+        if p.git(self.repo,'--no-replace-objects','merge-base','--is-ancestor',head,'HEAD',check=False).returncode:
+            refuse('BINARY_METADATA_HISTORY_REQUIRED','Local mc_binaries main must include official main; synchronize the metadata checkout before automatic staging.')
+        if not isinstance(releases,list) or not isinstance(refs,list) or not all(isinstance(row,dict) for row in releases+refs):
+            refuse('BINARY_PUBLICATION_REMOTE_INVALID','Invalid release or tag inventory.')
+        def number(tag):
+            return int(tag[5:]) if isinstance(tag,str) and o.TAG.fullmatch(tag) else 0
+        remote_numbers=[number(row.get('tag_name')) for row in releases]
+        remote_numbers += [number(str(row.get('ref','')).removeprefix('refs/tags/')) for row in refs]
+        local_numbers=[number(tag) for tag in p.git(self.repo,'tag','--list','safe-*').decode().splitlines()]
+        parent=self.repo/'releases'
+        if parent.exists():local_numbers += [number(path.name) for path in direct(parent,directory=True).iterdir()]
+        with self.policy.transaction() as db:
+            self.policy.manual(db);high=self.policy.policy(db)[2]
+        ceiling=max([high,*remote_numbers,*local_numbers])
+        if self.pointer.exists() or self.pointer.is_symlink():
+            try: pointer=json.loads(read_small(self.pointer))
+            except (ValueError,TypeError):pointer_refused()
+            if not pointer_shape(pointer):pointer_refused(pointer)
+            if pointer['schema']!=SCHEMA:
+                if not obsolete_pointer(pointer):pointer_refused(pointer)
+                # The old tag is only a collision/reconciliation hint. Do not
+                # accept its schema, manifest or digest as current evidence.
+                rows=[row for row in releases if row.get('tag_name')==pointer['tag']]
+                tags=[row for row in refs if row.get('ref')=='refs/tags/'+pointer['tag']]
+                if (len(rows)!=1 or rows[0].get('draft') is not False or len(tags)!=1):
+                    blocked('BINARY_PUBLICATION_PENDING',
+                            'Obsolete staged release is not confirmed published; no fresh sequence allocated.',
+                            [action('Inspect local release state', PUB_CLI+'status', PREP_CLI+'inventory')],
+                            note='Resolve the historical remote release before restaging. No old draft or tag will be changed.')
+                return max(ceiling,number(pointer['tag']))+1
+            previous=number(pointer['tag'])
+            if pointer['preparation_digest']==digest:
+                if previous<ceiling:refuse('BINARY_PUBLICATION_ROLLBACK','A higher sequence exists; do not automatically restage an older release.')
+                return previous
+            if not any(row.get('tag_name')==pointer['tag'] and row.get('draft') is False for row in releases):
+                refuse('BINARY_PUBLICATION_PENDING','A different prepared release is already staged and not published; resolve it before automatic allocation.')
+        return ceiling+1
+
+    def stage(self, sequence=None):
+        if sequence is not None and (type(sequence) is not int or not 0 < sequence < 10**12):
             refuse('INVALID_BINARY_SEQUENCE', 'Expected positive Safe Mode release sequence.')
         self.manual()
         with p.preparation_lock(self.root):
             self.manual()
-            verified = self.prep.verify()
+            verified = self.verify_preparation()
             if p.git(self.repo,'symbolic-ref','--short','HEAD').strip()!=b'main':
                 refuse('BINARY_PUBLICATION_BRANCH_REFUSED','Stage and commit binary metadata on main.')
             draft = verified['manifest']; digest = verified['digest']
+            if sequence is None:sequence=self.next_sequence(digest)
+            if not 0 < sequence < 10**12:refuse('INVALID_BINARY_SEQUENCE','Safe Mode sequence exhausted.')
             folder = Path(verified['directory']); tag = 'safe-'+str(sequence)
             with self.policy.transaction() as db:
                 self.policy.manual(db)
@@ -250,7 +514,7 @@ class Publication:
             # Commit the existing Preparation-owned nested ignore file. An
             # already-cloned sibling need not have a root .gitignore at all.
             ignore_rel='prepared/.gitignore';ignore_raw=read_small(self.repo/ignore_rel)
-            required={b'/*/seh-linux-x86_64',b'/*/slh-linux-x86_64'}
+            required={b'/*/seh-linux-x86_64',b'/*/stable-hub-linux-x86_64'}
             prior=p.git(self.repo,'--no-replace-objects','show','HEAD:'+ignore_rel,check=False)
             if prior.returncode or not required<=set(prior.stdout.splitlines()):
                 if not required<=set(ignore_raw.splitlines()):refuse('BINARY_PUBLICATION_PAYLOAD_NOT_IGNORED','Expected the prepared payload ignore rules.')
@@ -259,7 +523,7 @@ class Publication:
             # Never pull arbitrary edits in an existing root ignore file into
             # the scoped commit; nested rules independently protect payloads.
             ignore=self.repo/'.gitignore'
-            generated={b'/prepared/*/seh-linux-x86_64',b'/prepared/*/slh-linux-x86_64',b'/.prepare-*'}
+            generated={b'/prepared/*/seh-linux-x86_64',b'/prepared/*/stable-hub-linux-x86_64',b'/.prepare-*'}
             if ignore.is_file() and set(read_small(ignore).splitlines())==generated:
                 prior=p.git(self.repo,'--no-replace-objects','show','HEAD:.gitignore',check=False)
                 if prior.returncode or not generated<=set(prior.stdout.splitlines()):paths.insert(0,'.gitignore')
@@ -273,13 +537,13 @@ class Publication:
 
     def local(self):
         self.manual(); self.prep.check_repo()
+        if not self.pointer.exists() and not self.pointer.is_symlink():not_staged()
         try: pointer=json.loads(read_small(self.pointer))
-        except (ValueError,TypeError): refuse('BINARY_PUBLICATION_NOT_STAGED','Stage verified preparation metadata first.')
-        if not isinstance(pointer,dict) or set(pointer)!={'schema','tag','preparation_digest','manifest_digest'} or pointer['schema']!=SCHEMA or not isinstance(pointer['tag'],str) or not o.TAG.fullmatch(pointer['tag']) or any(not isinstance(pointer[k],str) or not o.SHA.fullmatch(pointer[k]) for k in ('preparation_digest','manifest_digest')):
-            refuse('BINARY_PUBLICATION_POINTER_REFUSED','Invalid staged publication pointer.')
-        verified=self.prep.verify()
+        except (ValueError,TypeError):pointer_refused()
+        if not pointer_shape(pointer) or pointer['schema']!=SCHEMA:pointer_refused(pointer)
+        verified=self.verify_preparation()
         if verified['digest']!=pointer['preparation_digest']:
-            refuse('BINARY_PUBLICATION_STALE','Current verified prepared digest differs from the staged review.')
+            restage_required('BINARY_PUBLICATION_STALE','Current verified prepared digest differs from the staged review.')
         folder=Path(verified['directory']);dest=direct(self.repo/'releases'/pointer['tag'],directory=True)
         if set(x.name for x in dest.iterdir())!=set(META):refuse('BINARY_PUBLICATION_METADATA_REFUSED','Unexpected staged metadata members.')
         raw=read_small(dest/'manifest.json');m=o.manifest(raw,pointer['tag'])
@@ -288,17 +552,17 @@ class Publication:
             if m['sequence']<high or (m['sequence']==high and sha(raw)!=high_digest):
                 refuse('BINARY_PUBLICATION_ROLLBACK','Staged metadata is below or conflicts with the local receiver high-water mark.')
         if sha(raw)!=pointer['manifest_digest'] or read_small(dest/'preparation.json')!=raw_manifest(verified['manifest']) or m['artifacts']!={n:{k:verified['manifest']['artifacts'][n][k] for k in ROW} for n in o.NAMES}:
-            refuse('BINARY_PUBLICATION_STALE','Staged manifest does not bind the verified prepared pair.')
+            restage_required('BINARY_PUBLICATION_STALE','Staged manifest does not bind the verified prepared artifacts.')
         if p.git(self.repo,'symbolic-ref','--short','HEAD').strip()!=b'main':
             refuse('BINARY_PUBLICATION_BRANCH_REFUSED','Commit binary metadata on main.')
         if p.git(self.repo,'rev-parse','--verify','HEAD',check=False).returncode:
-            refuse('BINARY_METADATA_NOT_COMMITTED','Commit exact staged metadata before publication.')
+            blocked('BINARY_METADATA_NOT_COMMITTED','Commit exact staged metadata before publication.', [action('Regenerate the scoped metadata commit/push command', STAGE_COMMAND)], note='Review and run the generated command, then run publisher-check.')
         head=p.git(self.repo,'rev-parse','HEAD').decode().strip()
-        if not p.OID.fullmatch(head):refuse('BINARY_METADATA_NOT_COMMITTED','Commit the staged metadata first.')
+        if not p.OID.fullmatch(head):blocked('BINARY_METADATA_NOT_COMMITTED','Commit the staged metadata first.', [action('Regenerate the scoped metadata commit/push command', STAGE_COMMAND)], note='Review and run the generated command, then run publisher-check.')
         for name in META:
             data=read_small(dest/name,o.MAX_EVIDENCE)
             if not committed(self.repo,f'releases/{m["tag"]}/{name}',data):
-                refuse('BINARY_METADATA_NOT_COMMITTED','Commit exact staged metadata before publication.')
+                blocked('BINARY_METADATA_NOT_COMMITTED','Commit exact staged metadata before publication.', [action('Regenerate the scoped metadata commit/push command', STAGE_COMMAND)], note='Review and run the generated command, then run publisher-check.')
         paths={'manifest.json':dest/'manifest.json'}
         expected={name:fingerprint(path) for name,path in paths.items()}
         for n,row in m['artifacts'].items():
@@ -322,14 +586,36 @@ class Publication:
             return {'status':'REVIEWED','approval':sha(raw_manifest(plan)),'plan':plan}
 
     def publisher_check(self):
-        """Explicit read-only remote authorization/preflight, never an upload."""
+        """Read-only remote preflight; retain exact plan for explicit CLI publish."""
         with p.preparation_lock(self.root):
+            self.manual()
+            self.approval_receipt.unlink(missing_ok=True)
             plan,_,_=self.local()
             remote=self.remote or GitHubPublisher(self.root)
-            with remote.session():remote.preflight(plan)
-            return {'status':'PUBLISHER_PREFLIGHT_PASS','approval':sha(raw_manifest(plan)),
-                    'repository':o.REPOSITORY,'credential_source':'INCUMBENT_GIT_HELPER',
+            with remote.session():
+                remote.preflight(plan)
+                approval=sha(raw_manifest(plan))
+                prior_id,uncertain=self.prior_draft(plan,approval)
+                release,tag_exists=self.remote_state(remote,plan,prior_id)
+                self.require_reconciled(release,uncertain)
+                seen=self.assets(remote,release,plan,complete=not release['draft']) if release is not None else set()
+            atomic_write(self.approval_receipt,raw_manifest({'schema':SCHEMA,'status':'PUBLISHER_PREFLIGHT_PASS','approval':approval,'plan':plan}))
+            return {'status':'PUBLISHER_PREFLIGHT_PASS','approval':approval,'tag':plan['tag'],
+                    'approval_saved':True,'repository':o.REPOSITORY,'credential_source':'INCUMBENT_GIT_HELPER',
+                    'remote_release':('ABSENT' if release is None else 'DRAFT' if release['draft'] else 'PUBLISHED'),
+                    'tag_reserved':tag_exists,'release_id':release['id'] if release is not None else None,
+                    'assets_present':len(seen),
                     'release_write_tested':False,'production_promotion':False}
+
+    def saved_approval(self, plan):
+        try: receipt=json.loads(read_small(self.approval_receipt))
+        except (RevisionError,ValueError,TypeError):
+            approval_required('BINARY_PUBLICATION_APPROVAL_REQUIRED','Run publisher-check successfully before publish.')
+        if (not isinstance(receipt,dict) or set(receipt)!={'schema','status','approval','plan'}
+                or receipt['schema']!=SCHEMA or receipt['status']!='PUBLISHER_PREFLIGHT_PASS'
+                or receipt['plan']!=plan or receipt['approval']!=sha(raw_manifest(plan))):
+            approval_required('BINARY_PUBLICATION_STALE','Saved preflight does not match current plan; run publisher-check again.')
+        return receipt['approval']
 
     def journal(self, approval, state, **fields):
         record={'schema':SCHEMA,'approval':approval,'status':state,'production_promotion':False,'updated_at':time.time(),**fields}
@@ -339,14 +625,42 @@ class Publication:
         atomic_write(self.home/'latest.json',raw_manifest(record))
         return {**record,'report':str(path)}
 
+    def prior_draft(self, plan, approval):
+        path=self.home/'operations'/approval/'report.json'
+        if not path.exists():return None,False
+        try: row=json.loads(read_small(path))
+        except (ValueError,TypeError):refuse('BINARY_PUBLICATION_JOURNAL_INVALID','Cannot reconcile prior publication journal.')
+        if (not isinstance(row,dict) or row.get('schema')!=SCHEMA or row.get('approval')!=approval
+                or row.get('plan')!=plan):
+            refuse('BINARY_PUBLICATION_JOURNAL_INVALID','Prior journal does not match the reviewed publication.')
+        rid=row.get('release_id')
+        if rid is not None and (type(rid) is not int or rid<=0):
+            refuse('BINARY_PUBLICATION_JOURNAL_INVALID','Invalid prior release identifier.')
+        return rid,row.get('step')=='CREATE_DRAFT' and row.get('status') in ('RUNNING','RECONCILIATION_REQUIRED')
+
     @staticmethod
-    def remote_state(remote, plan):
+    def require_reconciled(release, uncertain):
+        if release is None and uncertain:
+            refuse('BINARY_PUBLICATION_DRAFT_UNRESOLVED',
+                   'Previous draft creation was not reconciled and the reviewed draft is still absent from authenticated release inspection. No new draft will be created. Inspect the official repository releases; rerun publisher-check when the draft is visible.')
+
+    @staticmethod
+    def release_identity(release, plan):
+        if (not isinstance(release,dict) or type(release.get('id')) is not int or release['id']<=0
+                or release.get('tag_name')!=plan['tag'] or release.get('prerelease') is not False
+                or type(release.get('draft')) is not bool or release.get('body')!='MC binary publication '+sha(raw_manifest(plan))):
+            refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Remote release is not the reviewed publication.')
+
+    @staticmethod
+    def remote_state(remote, plan, release_id=None):
         tag=plan['tag'];seq=int(tag[5:]);releases=remote.releases();refs=remote.tags()
         if not isinstance(releases,list) or not isinstance(refs,list) or not all(isinstance(row,dict) for row in releases+refs):
             refuse('BINARY_PUBLICATION_REMOTE_INVALID','Invalid release or tag inventory.')
         matches=[];found=[]
         for row in releases:
             t=row.get('tag_name','')
+            if row.get('body')=='MC binary publication '+sha(raw_manifest(plan)) and t!=tag:
+                refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Reviewed publication marker exists under a different remote tag; no automatic retag or recreation.')
             if isinstance(t,str) and o.TAG.fullmatch(t):
                 if int(t[5:])>seq:refuse('BINARY_PUBLICATION_ROLLBACK','A higher Safe Mode release already exists.')
                 if t==tag:matches.append(row)
@@ -358,13 +672,20 @@ class Publication:
         if len(matches)>1 or len(found)>1:refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Ambiguous remote tag/release.')
         if found and (found[0].get('object',{}).get('type')!='commit' or found[0].get('object',{}).get('sha')!=plan['metadata_commit']):
             refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Remote tag points to a different commit.')
+        if release_id is not None:
+            if matches and matches[0].get('id')!=release_id:
+                refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Release ID changed for reviewed tag.')
+            if not matches:
+                row=remote.release(release_id)
+                Publication.release_identity(row,plan)
+                if row['id']!=release_id:refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Direct release ID does not match prior response.')
+                matches=[row]
         if matches and not found:refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Existing release has no exact reserved tag.')
         return (matches[0] if matches else None),bool(found)
 
     @staticmethod
     def assets(remote, release, plan, *, complete=False):
-        if (type(release.get('id')) is not int or release['id']<=0 or release.get('tag_name')!=plan['tag'] or release.get('prerelease') is not False or type(release.get('draft')) is not bool or release.get('body')!='MC binary publication '+sha(raw_manifest(plan))):
-            refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Remote release is not the reviewed publication.')
+        Publication.release_identity(release,plan)
         rows=remote.assets(release['id']);seen=set()
         if not isinstance(rows,list) or not all(isinstance(row,dict) for row in rows):refuse('BINARY_PUBLICATION_REMOTE_INVALID','Invalid remote asset inventory.')
         for row in rows:
@@ -375,19 +696,26 @@ class Publication:
         if complete and seen!=set(plan['assets']):refuse('BINARY_PUBLICATION_INCOMPLETE','Not every expected asset is uploaded.')
         return seen
 
-    def publish(self, approval):
-        if not isinstance(approval,str) or not o.SHA.fullmatch(approval):refuse('BINARY_PUBLICATION_APPROVAL_REQUIRED','Supply the exact reviewed publication digest.')
+    def publish(self, approval=None):
+        implicit=approval is None
+        if not implicit and (not isinstance(approval,str) or not o.SHA.fullmatch(approval)):refuse('BINARY_PUBLICATION_APPROVAL_REQUIRED','Supply the exact reviewed publication digest.')
         self.manual()
         with p.preparation_lock(self.root):
             plan,paths,m=self.local()
-            if sha(raw_manifest(plan))!=approval:refuse('BINARY_PUBLICATION_STALE','Approval no longer matches the prepared bytes and metadata commit.')
+            if implicit:approval=self.saved_approval(plan)
+            if sha(raw_manifest(plan))!=approval:approval_required('BINARY_PUBLICATION_STALE','Approval no longer matches the prepared bytes and metadata commit.')
             remote=self.remote or GitHubPublisher(self.root)
-            step='PREFLIGHT';release_id=None;uploaded=[]
-            self.journal(approval,'RUNNING',step=step,plan=plan)
+            prior_id,uncertain=self.prior_draft(plan,approval)
+            step='PREFLIGHT';release_id=prior_id;uploaded=[];reconciled=False
             try:
                 with remote.session():
                     remote.preflight(plan)
-                    release,tag_exists=self.remote_state(remote,plan)
+                    release,tag_exists=self.remote_state(remote,plan,prior_id)
+                    self.require_reconciled(release,uncertain)
+                    if release is not None:
+                        self.release_identity(release,plan);release_id=release['id']
+                    reconciled=True
+                    self.journal(approval,'RUNNING',step=step,plan=plan,release_id=release_id)
                     if not tag_exists:
                         step='RESERVE_TAG';self.manual();self.journal(approval,'RUNNING',step=step,plan=plan)
                         remote.claim(m['tag'],plan['metadata_commit'])
@@ -395,8 +723,12 @@ class Publication:
                         if not tag_exists:refuse('BINARY_PUBLICATION_REMOTE_UNCERTAIN','Tag reservation not verified.')
                     if release is None:
                         step='CREATE_DRAFT';self.manual();self.journal(approval,'RUNNING',step=step,plan=plan)
-                        remote.create(m['tag'],plan['metadata_commit'],'MC binary publication '+approval)
-                        release,_=self.remote_state(remote,plan)
+                        created=remote.create(m['tag'],plan['metadata_commit'],'MC binary publication '+approval)
+                        self.release_identity(created,plan)
+                        release_id=created['id']
+                        self.journal(approval,'RUNNING',step=step,plan=plan,release_id=release_id)
+                        if not created['draft']:refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Creation did not return a draft.')
+                        release,_=self.remote_state(remote,plan,release_id)
                         if release is None:refuse('BINARY_PUBLICATION_REMOTE_UNCERTAIN','Draft creation not verified.')
                     release_id=release['id']
                     seen=self.assets(remote,release,plan,complete=not release['draft'])
@@ -407,7 +739,7 @@ class Publication:
                             expected=plan['assets'][name]
                             if fingerprint(direct(paths[name]))!=(expected['size'],expected['sha256']):refuse('BINARY_PUBLICATION_STALE','Local asset changed before upload.')
                             remote.upload(release_id,paths[name])
-                            release,_=self.remote_state(remote,plan)
+                            release,_=self.remote_state(remote,plan,release_id)
                             if release is None or release['id']!=release_id or not release['draft']:refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Draft changed during upload.')
                             seen=self.assets(remote,release,plan)
                             if name not in seen:refuse('BINARY_PUBLICATION_REMOTE_UNCERTAIN','Uploaded asset not present.')
@@ -416,14 +748,14 @@ class Publication:
                         # Recheck the actual prepared source/ELF/evidence, all
                         # metadata, remote refs and asset inventory before exposing it.
                         if self.local()[0]!=plan:refuse('BINARY_PUBLICATION_STALE','Prepared inputs changed during upload.')
-                        remote.preflight(plan);release,_=self.remote_state(remote,plan)
+                        remote.preflight(plan);release,_=self.remote_state(remote,plan,release_id)
                         if release is None or release['id']!=release_id or not release['draft']:refuse('BINARY_PUBLICATION_REMOTE_CONFLICT','Draft changed before finalization.')
                         self.assets(remote,release,plan,complete=True)
                         step='PUBLISH';self.journal(approval,'RUNNING',step=step,plan=plan,release_id=release_id,uploaded=uploaded)
                         with self.policy.transaction() as db:
                             self.policy.manual(db)
                             remote.finish(release_id)
-                    step='RECONCILE';release,_=self.remote_state(remote,plan)
+                    step='RECONCILE';release,_=self.remote_state(remote,plan,release_id)
                     if release is None or release['id']!=release_id or release['draft']:refuse('BINARY_PUBLICATION_REMOTE_UNCERTAIN','Published release not verified.')
                     self.assets(remote,release,plan,complete=True)
                     latest=remote.latest()
@@ -431,7 +763,11 @@ class Publication:
                         refuse('BINARY_PUBLICATION_NOT_LATEST','Exact release exists but is not confirmed as latest.')
                 return self.journal(approval,'PUBLISHED_SCOPED_TESTING_ONLY',step='COMPLETE',plan=plan,release_id=release_id,uploaded=uploaded,independent_checksum=o.checksum_authority.observe(plan['tag'],plan['manifest_digest']))
             except BaseException as exc:
-                self.journal(approval,'RECONCILIATION_REQUIRED',step=step,plan=plan,release_id=release_id,uploaded=uploaded,code=getattr(exc,'code',type(exc).__name__))
+                if isinstance(exc,SourceOriginBlocked) and 'retry_command' in exc.details:
+                    exc.details['retry_command']='python -m tools.revision_official_binaries publish'+('' if implicit else ' --approval '+approval)
+                # Do not erase earlier ambiguous mutation evidence on read-only failure.
+                if reconciled or (prior_id is None and not uncertain):
+                    self.journal(approval,'RECONCILIATION_REQUIRED',step=step,plan=plan,release_id=release_id,uploaded=uploaded,code=getattr(exc,'code',type(exc).__name__))
                 raise
 
 

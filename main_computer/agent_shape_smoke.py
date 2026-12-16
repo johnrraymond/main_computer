@@ -458,8 +458,8 @@ class AgentEvaluation:
             raise ValueError("score must be between 0 and 1")
         if not self.reasons:
             raise ValueError("evaluation reasons are required")
-        if self.accepted and self.pay_decision != "pay":
-            raise ValueError("accepted results must have pay_decision='pay'")
+        if self.pay_decision != "needs_review":
+            raise ValueError("smoke evaluation has no payment authority")
 
 
 @dataclass(frozen=True)
@@ -618,39 +618,12 @@ def _paragraph(lines: Sequence[str]) -> str:
 
 
 def _fallback_artifact(text: str, contract: DigestJobContract) -> str:
-    hints = "\n".join(f"- `{item}`" for item in contract.required_files_hint)
     raw = text.strip() or "(worker returned no visible text)"
     return f"""# Codebase Digest
 
-## Summary
-Worker returned a live Hub result for `{contract.focus}`. The raw output is preserved below.
-
-## Relevant files
-{hints}
-
-## State machine
-- requester authority checked
-- worker availability checked
-- paid Hub job dispatched
-- live stream observed
-- terminal result received
-- artifact written
-- result evaluated
-- next task proposed
-
-## Risks
-- worker output did not fully use the requested digest section headings
-- evaluator wrapped raw output into the required artifact shape
-
-## Verification steps
-- inspect `stream.jsonl` and confirm stream events precede terminal result
-- inspect the final Hub payload in `result.json`
-- rerun the smoke after changing worker availability or wallet state
-
-## Follow-up tasks
-- Tighten the worker prompt to return the exact digest sections.
-- Add a UI view for this agent run artifact.
-- Wire the same run contract into a Temporal workflow.
+## Diagnostic only — unverified Worker response
+The response for `{contract.focus}` did not use the required digest format.
+This wrapper is not Worker evidence and cannot authorize any subsequent task.
 
 ## Raw worker output
 {raw}
@@ -660,26 +633,14 @@ Worker returned a live Hub result for `{contract.focus}`. The raw output is pres
 def digest_result_from_worker_text(text: str, contract: DigestJobContract) -> CodebaseDigestResult:
     raw = str(text or "").strip()
     artifact = raw if "# Codebase Digest" in raw else _fallback_artifact(raw, contract)
-    sections = _section_lines(artifact)
-
-    summary = _paragraph(sections.get("summary", [])) or f"Digested {contract.focus} through a live Hub worker request."
-    relevant_files = _bullets(sections.get("relevant_files", [])) or tuple(f"`{item}`" for item in contract.required_files_hint[:3])
-    state_machine = _bullets(sections.get("state_machine", [])) or (
-        "requester_authority_checked",
-        "worker_availability_checked",
-        "hub_job_dispatched",
-        "stream_observed",
-        "terminal_result_received",
-    )
-    risks = _bullets(sections.get("risks", [])) or ("worker output may need human review",)
-    verification_steps = _bullets(sections.get("verification_steps", [])) or (
-        "inspect stream.jsonl for deltas before terminal_result",
-        "inspect result.json for the final Hub payload",
-    )
-    follow_up_tasks = _bullets(sections.get("follow_up_tasks", [])) or (
-        "Run the next codebase digestion focus area.",
-        "Add Agent page controls for this run shape.",
-    )
+    # The host wrapper is diagnostic only. Never count its content as evidence.
+    sections = _section_lines(raw) if raw.splitlines() and raw.splitlines()[0].strip() == "# Codebase Digest" else {}
+    summary = _paragraph(sections.get("summary", []))
+    relevant_files = _bullets(sections.get("relevant_files", []))
+    state_machine = _bullets(sections.get("state_machine", []))
+    risks = _bullets(sections.get("risks", []))
+    verification_steps = _bullets(sections.get("verification_steps", []))
+    follow_up_tasks = _bullets(sections.get("follow_up_tasks", []))
 
     result = CodebaseDigestResult(
         summary=summary,
@@ -691,7 +652,6 @@ def digest_result_from_worker_text(text: str, contract: DigestJobContract) -> Co
         artifact_markdown=artifact,
         raw_worker_text=raw,
     )
-    result.validate_contract()
     return result
 
 
@@ -705,11 +665,11 @@ def evaluate_digest_result(result: CodebaseDigestResult) -> AgentEvaluation:
             accepted=False,
             score=0.0,
             reasons=(f"contract validation failed: {exc}",),
-            pay_decision="reject",
+            pay_decision="needs_review",
         )
 
     score += 0.2
-    reasons.append("result matched the CodebaseDigestResult artifact contract")
+    reasons.append("structural smoke check only; content is unverified and has no payment or admission authority")
     if result.relevant_files:
         score += 0.2
         reasons.append("result listed relevant files")
@@ -729,11 +689,13 @@ def evaluate_digest_result(result: CodebaseDigestResult) -> AgentEvaluation:
         accepted=accepted,
         score=score,
         reasons=tuple(reasons),
-        pay_decision="pay" if accepted else "needs_review",
+        pay_decision="needs_review",
     )
 
 
 def make_next_task_proposals(result: CodebaseDigestResult, *, max_credits: str) -> tuple[NextTaskProposal, ...]:
+    if not evaluate_digest_result(result).accepted:
+        return ()
     proposals: list[NextTaskProposal] = []
     for index, title in enumerate(result.follow_up_tasks[:3], start=1):
         proposals.append(
@@ -741,7 +703,7 @@ def make_next_task_proposals(result: CodebaseDigestResult, *, max_credits: str) 
                 task_id=f"task-{index:03d}",
                 title=title,
                 focus=title.lower().replace(" ", "-").strip(".`"),
-                reason="proposed by the accepted codebase digestion result",
+                reason="unverified Worker suggestion; requires independent Ring 0 admission",
                 max_credits=max_credits,
             )
         )
@@ -1394,12 +1356,13 @@ class AgentShapeSmokeRunner:
             self.artifacts.next_tasks_json,
             {
                 "created_at": utc_now(),
+                "authority": "advisory_only",
                 "tasks": [dataclass_to_jsonable(item) for item in proposals],
             },
         )
         self.emit("next_tasks_proposed", count=len(proposals))
 
-        final_status = "paused_after_current_job" if self.pause_after_current_job else "passed"
+        final_status = "needs_review" if not evaluation.accepted else ("paused_after_current_job" if self.pause_after_current_job else "passed")
         run_record["status"] = final_status
         run_record["completed_at"] = utc_now()
         run_record["artifacts"] = {
@@ -1412,7 +1375,7 @@ class AgentShapeSmokeRunner:
             "next_tasks_json": str(self.artifacts.next_tasks_json),
         }
         atomic_write_json(self.artifacts.run_json, run_record)
-        self.emit("workflow_paused" if self.pause_after_current_job else "workflow_passed", status=final_status)
+        self.emit({"needs_review": "workflow_needs_review", "paused_after_current_job": "workflow_paused", "passed": "workflow_passed"}[final_status], status=final_status)
         return run_record
 
 
@@ -1494,7 +1457,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print("[agent] status", run_record.get("status"))
     print("[agent] artifact", runner.artifacts.artifact_md)
     print("[agent] evaluation", runner.artifacts.evaluation_json)
-    return 0
+    return 1 if run_record.get("status") == "needs_review" else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

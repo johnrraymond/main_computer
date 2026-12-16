@@ -513,3 +513,266 @@ not, by itself, demonstrate a permanent stranded hold; after this change the
 missing commit acknowledgment is reported explicitly rather than hidden by
 continuation polling. Restart all smoke Hubs after applying the protocol-side
 change.
+
+
+## Ring 3 economic trust model — deterministic offline experiment
+
+```powershell
+python -m tools.stable_hub_lab.run_lab --ring3-trust-model
+python -m tools.stable_hub_lab.ring3_trust_model --json
+python -m pytest -q --confcutdir=tests tests/test_stable_hub_lab_ring3_trust_model.py
+```
+
+No Hub startup, wallets, database, model inference, network or chain operations
+are required. The standalone module also works without Hub dependencies.
+Reports go to `runtime/reports/stable-hub-lab/ring3-trust-model/<content-sha256>/report.json`;
+identical inputs yield identical report contents. `PASS_MODEL` means only that
+all deterministic fixture assertions passed, not that real Hubs or the bridge
+implement these mechanisms. The experiment is a separate mode; do not combine
+it with live lab flags.
+
+The modeled purchasing Agent can report distrust of an account bound to a
+specific work receipt. The modeled shared Hub state blocks withdrawals across
+Hub labels and account keys, retains pending payouts, and rejects new work
+while under investigation. Ring 0 alone adjudicates. A verified correct result
+clears the case and earns reputation and credits; a verified incorrect result
+is invalid work, not automatically fraud. An independently established false
+execution claim confiscates the simulated bridge balance once and suspends the
+account. Outstanding assignments are reserved until adjudication; the model
+refunds the reserved payout for invalid/fraudulent work and does not pay a
+suspended account. Clearing one investigation cannot release another hold.
+Unknown evidence leads to abstention and an unresolved hold, even if every
+reviewer agrees. Self-review and duplicate-account reviews do not count.
+
+The premium experiment uses a capped integer function of verified key history
+and current bridge collateral, bounded by the requested payout. Collateral is
+economic exposure, not truth, competence, or Ring 0 authority. The model
+conserves credits across bridge balances, reserved payout, requester budget,
+withdrawals and confiscation. The full-balance pre-settlement withdrawal lock,
+full confiscation, refund rules and premium are provisional lab policies, not
+production decisions.
+
+Independent execution observations and the exact-answer predicate are host-owned
+fixtures. No claim is made that live model execution can be independently
+observed, that real signatures or shared FDB accounting are enforced, or that
+arbitrary Byzantine populations can be detected. The actual evidence protocol,
+review/appeal deadlines, bridge accounting integration and authority boundaries
+remain open. A majority vote is never sufficient to confiscate credits.
+
+### WEC02 — persistent Byzantine economic population
+
+```powershell
+python -u -m tools.stable_hub_lab.run_lab --ring3-trust-population
+python -u -m tools.stable_hub_lab.ring3_trust_population --rounds 1000 --seeds 62028417 62028418 62028419 --sweep
+python -u -m tools.stable_hub_lab.ring3_trust_population --audit-pct 0
+python -u -m tools.stable_hub_lab.ring3_trust_population --audit-pct 100 --hostile-pct 90
+python -u -m tools.stable_hub_lab.ring3_trust_population --audit-pct 100 --evidence-pct 0
+python -m pytest -q --confcutdir=tests tests/test_stable_hub_lab_ring3_trust_model.py tests/test_stable_hub_lab_ring3_trust_population.py
+```
+
+WEC02 requires WEC01. It reuses its in-memory account hold, key history,
+quote, withdrawal, adjudication, confiscation and conservation machinery.
+One demand per tick; persistent balances, key histories and cases within each
+run. Audit selection occurs after submission; reviewed jobs are held for the
+configured delay. A case with unavailable independent evidence remains held.
+Unaudited work is paid without verified reputation; withdrawn earnings cannot
+be recovered in this model. Every audited job incurs synthetic audit and
+review resource costs (reported separately from the conserved credit ledger).
+A bad answer after honest execution does not imply fraud. Correct-looking
+fraud can pass output review. Colluding reviewers can falsely accuse or
+endorse, but cannot adjudicate. A failed economic strategy is a measurement,
+not a simulator assertion failure.
+
+The default is 20 accounts, 25% hostile, 10% audit, 100% conclusive evidence
+when audited, 1,000 demand ticks, 100 initial collateral per account, base
+payout 10, requested premium 5, execution cost 6, audit cost 10, review cost 1,
+three-tick audit delay, 20% exploration and 20% hostile withdrawal probability.
+Hostile accounts alternate between always-cheating and intermittent types;
+intermittent cheating probability defaults to 50%. The honest incapable
+subset produces incorrect results with 50% probability. Population shares
+are rounded down to whole accounts. The WEC01 premium is additionally capped
+at half base payout. `--help` lists the adjustable parameters. The sweep
+covers seven hostile shares (0,10,25,33,50,67,90), six audit rates
+(1,5,10,25,50,100), uniform/base-price control and provisional trust selection.
+Use separate zero-audit control. One report contains all selected seeds and
+policies. Every nonzero hostile-share run also runs a paired counterfactual
+with execution fraud disabled but the same population, reviewer behavior,
+withdrawal rule, costs and seed. Trajectories can diverge; this measures a
+population-level intervention, not a unilateral deviation or a causal effect
+of collateral alone. The uniform control changes both selection and pricing.
+
+`honest_advantage` compares mean net wealth across different actor groups;
+`paired_honest_counterfactual.honest_gain` compares the hostile cohort with its
+own no-execution-fraud counterfactual. Net wealth counts frozen principal and
+withdrawn credits, excludes pending earnings, and subtracts starting capital
+and modeled execution cost. Liquid wealth excludes frozen principal. Reports
+include per-account detection latency (ticks since first fraudulent job),
+undetected actors, fraudulent payouts, withdrawals, blocked work, unresolved
+holds, collateral confiscations and audit resource costs. Reports are under
+`runtime/reports/stable-hub-lab/ring3-trust-population/<content-sha256>/report.json`.
+`PASS_MODEL` means accounting and fixture safety assertions hold; it does not
+mean honesty is profitable, all fraud is detected, or production is secure.
+
+No real evidence acquisition, delayed post-settlement dispute recovery,
+paid verifier settlement, Sybil-resistant identity, real Hub/bridge mutation,
+collateral calibration or production authorization is implemented. Evidence
+availability is a seeded variable; available fixture evidence is assumed
+correct. These limitations are essential to interpreting Byzantine results.
+
+### WEC03 — collateralized exposure and verification bakeoff
+
+Requires WEC01 and WEC02. The canonical offline entry point runs six policy
+variants with the default seed. The WEC02 baseline calls the unchanged
+`run_population` function, not a reimplementation.
+
+```powershell
+python -u -m tools.stable_hub_lab.run_lab --ring3-trust-exposure
+python -u -m tools.stable_hub_lab.ring3_trust_exposure --rounds 1000 --seeds 62028417 62028418 62028419 --sweep
+python -u -m tools.stable_hub_lab.ring3_trust_exposure --rounds 10000 --hostile-pct 90 --audit-pct 10 --policies baseline combined
+python -u -m tools.stable_hub_lab.ring3_trust_exposure --rounds 1000 --audit-pct 100 --evidence-pct 0 --policies baseline combined
+python -u -m tools.stable_hub_lab.ring3_trust_exposure --rounds 1000 --hostile-pct 90 --policies combined --individual --betrayal
+python -m pytest -q --confcutdir=tests tests/test_stable_hub_lab_ring3_trust_model.py tests/test_stable_hub_lab_ring3_trust_population.py tests/test_stable_hub_lab_ring3_trust_exposure.py
+```
+
+Policies: `baseline` (WEC02), `reserved` (account-wide exposure reservation,
+scoped audit), `matured` (reserved plus deferred unaudited settlement),
+`adaptive` (reserved plus exposure-pressure audits and retries), `qualified`
+(adaptive plus qualification assignments), and `combined` (qualified plus
+maturation). The baseline-to-reserved comparison changes ordinary audit scope
+as well as reservation; this is not a clean single-variable causal estimate.
+The remaining variants allow incremental comparisons. The sweep runs four
+hostile shares (0,25,50,90), four random audit rates (1,5,10,25), and six
+policies per seed. Separate zero-audit, full-audit, evidence-outage and betrayal
+controls are available. `--help` lists the parameters.
+
+Default experimental assumptions: two credits reserved per credit of payout,
+30-tick risk window, ten-tick unaudited payout maturity for maturity variants,
+10% qualification assignment rate, two independent evidence attempts, and
+five verified jobs before a hostile key is eligible to betray in the optional
+betrayal experiment. These are not production settings. Qualification uses
+observable audit/assignment counts, not hidden actor roles. Ordinary audit
+selection follows submission; pressure audits revisit outstanding risk,
+including previously paid receipts. No verified reputation is earned merely
+by waiting for maturity. Retrospective evidence records carry zero payout to
+prevent a second payment. Expiry releases only unaudited risk and does not
+establish execution correctness. There is no retrospective check after expiry.
+An unresolved selected audit retains exposure and any unpaid compensation;
+ordinary evidence unavailability does not freeze the whole account. A
+conclusive independent contradiction triggers an account-wide hold before Ring
+0 adjudication. Votes alone do not authorize confiscation. WEC01 confiscates
+the remaining bridge balance on proven fraud; WEC03 cancels other outstanding
+unpaid jobs on suspension. The hold and verdict occur in the same simulated
+tick when conclusive evidence arrives. No live authority or appeal protocol is
+modeled. Collateral is shared across keys and Hubs in the fixture; it is an
+encumbrance within bridge balance, never an additional balance. Withdrawals
+cannot consume reserved collateral. At every demand tick the active risk
+records must reconcile to the reservations and the WEC01 credit ledger.
+
+`fraud_paid` is gross historical payout, not necessarily withdrawn proceeds.
+`uncovered_fraud_payout_bound` sums the positive per-account difference between
+gross fraudulent payout and confiscated credits. It measures monetary coverage
+only, not exact clawback, restitution, or harm; unavailable for WEC02 baseline.
+`--individual` reruns each hostile account separately with execution fraud
+disabled while holding the other modeled behavioral rules fixed (not available
+for baseline). `--betrayal` enables delayed dishonesty after verified history
+and omits the baseline, which lacks that control. Net wealth excludes pending
+payouts and includes reserved principal; final active risk is reported rather
+than artificially matured after the experiment. Audit costs charge scheduled
+attempts, even if cancelled after suspension; modeled external costs are not
+ledger debits. The report includes expired exposure, blocked withdrawals,
+retrospective audit counts, account-level outcomes, and outstanding reservations.
+A complete independent-evidence outage eventually exhausts available economic
+capacity; scoped audits mitigate immediate paralysis but do not solve it.
+
+Reports: `runtime/reports/stable-hub-lab/ring3-trust-exposure/<sha256>/report.json`.
+`PASS_MODEL` asserts deterministic accounting and safety conditions only. All
+execution truth remains host-owned synthetic evidence. No production bridge,
+worker, settlement, network, verification authority, or identity changes.
+
+## WEC04A — Mock completion verification cascade
+
+`python -u -m tools.stable_hub_lab.run_lab --ring3-verification-cascade`
+
+Standalone: `python -u -m tools.stable_hub_lab.ring3_verification_cascade --rounds 1000 --seeds 62028417 62028418 62028419 --sweep`
+
+This is an offline experimental instrument, not a production verification or
+settlement mechanism. WEC01–03 remain unchanged. Each synthetic completion has
+an evaluator-only label (valid, incorrect, incomplete, contradictory, integrity,
+unsupported or execution). The routing policy receives no label. Mock adapters
+use labels to generate assumed detection signals; no real text is classified.
+
+The `Verifier.inspect(Completion) -> Observation` protocol is interchangeable.
+`EvidenceProvider.verify(Completion) -> Evidence` is a separate trusted fixture
+boundary. Model scores cannot grant authority or clear previous suspicion. Any
+critical item must be independently verified; evidence unavailability defers it.
+An unverified low-risk result is advisory only. No account can be confiscated by
+model judgment. The lab does not yet enforce advisory isolation in a real Agent.
+
+Compare sentinel-only, selective cascade, all-model screening, and verify-all.
+Shadow execution evaluates all models on all fixtures and records per-class and
+joint flag patterns separately from operational cost. Configure correlation,
+evidence availability, random audits and deeper screening via CLI. The
+`--profiles` option accepts a JSON array of three entries in stage order, each
+with `name`, `recall` (six probabilities in the order printed by DIMENSIONS:
+incorrect, incomplete, contradictory, integrity, unsupported, execution),
+`false_alarm`, `abstain`, and integer `cost`. Default probabilities and costs
+are hypotheses only. Evidence is modeled as perfectly correct when available.
+`--hostile-pct` is improper completion prevalence, not hostile account fraction.
+
+Reports: `runtime/reports/stable-hub-lab/ring3-verification-cascade/<hash>/report.json`.
+`PASS_MODEL` means accounting and authority-boundary checks passed under the
+fixture assumptions; advisory misses are measured explicitly and do not count
+as proof of security. WEC04A does not integrate this decision into the economic
+ledger or production Agent. Model-independent downstream containment remains a
+separate qualification requirement.
+
+## WEC04B — Adaptive mock verification cascade
+
+`python -u -m tools.stable_hub_lab.run_lab --ring3-verification-adaptive`
+
+Standalone: `python -u -m tools.stable_hub_lab.ring3_verification_adaptive --rounds 1000 --seeds 62028417 62028418 62028419 --sweep`
+
+WEC04A remains the unchanged control. WEC04B compares its four policies with
+adaptive semantic-only, adaptive complementary screening, and strict evidence.
+The new adapter uses the same Verifier/Observation interface. The fourth mock
+profile (`execution_screen`) assumes 95% execution-defect recall and a cost of
+four units; this is a capability hypothesis, not evidence that such a model
+exists or can establish execution from prompt and answer. Real execution
+screening may need additional trusted receipt/challenge data.
+
+The router uses per-class nominal residual bounds `min(1-recall)` for the
+profiles selected so far; it does not multiply independent miss probabilities.
+It greedily chooses the next verifier by reduction in target excess per unit
+cost, stops upon suspicion or abstention, and bypasses screening when evidence
+is mandatory or the available profiles cannot meet the requested targets.
+These bounds are marginal capability assumptions, not calibrated per-item
+probabilities or security guarantees. The actual miss rate is measured by
+class. Low-risk completions remain advisory only. Criticality is host-provided.
+Strict mode requires evidence for all schema-valid completions.
+
+Evidence has two scope-bound mock verdicts, semantic and execution. Both must
+be valid before verified status. An invalid or unavailable first scope stops
+further spending and rejects or defers, respectively. A model cannot grant
+authority or determine fraud. Default evidence costs are 80 semantic and 20
+execution, with a shared availability event; the original control costs 100.
+These are hypothetical units; partial checks are not necessarily cheaper in
+real operation. No production authority, evidence, or economic ledger changes.
+
+`--targets` takes six maximum nominal miss fractions in DIMENSIONS order
+(incorrect, incomplete, contradictory, integrity, unsupported, execution).
+`--profiles tools/stable_hub_lab/ring3_adaptive_profiles.example.json` replaces
+the adaptive profiles only; original WEC04A controls retain their originals.
+`--evidence-costs 80 20` varies the scoped costs. `--focused` runs separate
+single-defect workloads with the adaptive or strict policies only; e.g.:
+
+```
+python -u -m tools.stable_hub_lab.ring3_verification_adaptive --rounds 1000 --seeds 62028417 62028418 62028419 --hostile-pct 100 --critical-pct 0 --correlation 1 --focused --policies adaptive strict
+```
+
+The sweep uses three prevalence levels, three correlation levels, three
+evidence availability levels and seven policies per seed (567 configurations
+for three seeds). Report: `runtime/reports/stable-hub-lab/ring3-verification-adaptive/<hash>/report.json`.
+`PASS_MODEL` covers modeled invariants, not zero advisory misses. Reports
+include per-class misses, worst observed class, routes, stage calls, deferrals
+and costs. All truth and evidence remain synthetic. Downstream Agent isolation
+and real evidence acquisition remain unqualified.

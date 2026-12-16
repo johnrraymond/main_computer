@@ -289,7 +289,7 @@ class TaskManagerServiceTests(unittest.TestCase):
         for intent in ('refresh', 'refresh-all', 'refresh-connections', 'refresh-hardware', 'task-ai', 'create-schedule'):
             self.assertIn('intent:' + intent, page)
         self.assertNotIn('id="task-manager-app"', APPLICATIONS_INDEX_HTML)
-        self.assertIn('Semantic application ready', page)
+        self.assertIn('Task Manager ready', page)
 
         config = MainComputerConfig(model="fake-model", workspace=Path.cwd(), ollama_timeout_s=30)
         server = ViewportServer(("127.0.0.1", 0), config, verbose=False)

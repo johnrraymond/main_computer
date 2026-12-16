@@ -5,10 +5,12 @@ import os
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from main_computer import viewport_routes_file_explorer as file_routes
 from main_computer.config import MainComputerConfig
 from main_computer.viewport import APPLICATIONS_INDEX_HTML, ViewportServer, _application_route_target
 
@@ -107,6 +109,63 @@ class ViewportFileExplorerTests(unittest.TestCase):
         self.assertIn("workspace", root_ids)
         self.assertTrue(any(item["main_computer_purview"] for item in data["roots"]))
 
+    def test_windows_drive_inventory_uses_only_assigned_letters(self) -> None:
+        import ctypes
+
+        mask = (1 << 2) | (1 << 25)  # C and Z, not all 26 letters.
+        with patch.object(ctypes, "WinDLL", create=True) as library:
+            native = library.return_value.GetLogicalDrives
+            native.return_value = mask
+            with patch.object(file_routes, "Path", wraps=Path) as paths:
+                candidates = file_routes._native_windows_drive_candidates()
+            self.assertEqual(candidates, {"drive-c": Path("C:/"), "drive-z": Path("Z:/")})
+            self.assertEqual([call.args[0] for call in paths.call_args_list], ["C:/", "Z:/"])
+            native.assert_called_once_with()
+            library.assert_called_once_with("kernel32", use_last_error=True)
+
+    def test_known_root_browse_does_not_enumerate_roots_per_entry(self) -> None:
+        mixin = file_routes.ViewportFileExplorerRoutesMixin
+        original = mixin._file_explorer_root_path
+        with patch.object(mixin, "_file_explorer_root_candidates", side_effect=AssertionError("unrelated roots queried")):
+            with patch.object(mixin, "_file_explorer_root_path", autospec=True, side_effect=original) as root_path:
+                listing = self._post("/api/applications/file-explorer/list", {"root_id": "workspace"})
+                reading = self._post("/api/applications/file-explorer/read", {"root_id": "workspace", "relative_path": "notes.md"})
+                search = self._post("/api/applications/file-explorer/search", {"root_id": "workspace", "query": "notes"})
+            self.assertEqual(root_path.call_count, 3)
+        self.assertGreater(listing["count"], 1)
+        self.assertTrue(reading["readable"])
+        self.assertEqual(search["count"], 1)
+
+    def test_known_native_drive_resolves_only_requested_volume(self) -> None:
+        from types import SimpleNamespace
+
+        handler = file_routes.ViewportFileExplorerRoutesMixin()
+        handler.server = self.server
+        with patch.object(file_routes, "os", SimpleNamespace(name="nt")):
+            with patch.object(handler, "_file_explorer_fixed_roots", return_value={}):
+                with patch.object(file_routes, "_native_windows_drive_candidates", side_effect=AssertionError("inventory queried")):
+                    with patch.object(file_routes, "Path", return_value=self.repo) as paths:
+                        self.assertEqual(handler._file_explorer_root_path("drive-c"), self.repo.resolve())
+                        paths.assert_called_once_with("C:/")
+                        for invalid in ("drive-1", "drive-cc", "drive-C", "drive-/"):
+                            with self.assertRaises(ValueError):
+                                handler._file_explorer_root_path(invalid)
+                        self.assertEqual(paths.call_count, 1)
+
+    def test_entry_uses_observed_metadata_without_repeated_stat(self) -> None:
+        handler = file_routes.ViewportFileExplorerRoutesMixin()
+        handler.server = self.server
+        root = self.repo.resolve()
+        path = root / "notes.md"
+        metadata = path.stat()
+        with patch.object(type(path), "stat", side_effect=AssertionError("metadata queried again")):
+            # is_symlink uses lstat, which can delegate to stat on pathlib.
+            with patch.object(type(path), "is_symlink", return_value=False):
+                payload = handler._file_explorer_entry_payload(path, "workspace", root=root, metadata=metadata)
+        self.assertEqual(payload["kind"], "file")
+        self.assertEqual(payload["bytes"], metadata.st_size)
+        self.assertEqual(payload["mtime"], metadata.st_mtime)
+
     def test_path_mounts_endpoint_defaults_to_local_disabled(self) -> None:
         data = self._get("/api/path-mounts")
 
@@ -137,9 +196,11 @@ class ViewportFileExplorerTests(unittest.TestCase):
             base = f"http://127.0.0.1:{server.server_port}"
 
             mounts = json.loads(urlopen(f"{base}/api/path-mounts", timeout=5).read().decode("utf-8"))
-            roots = self._post_to(base, "/api/applications/file-explorer/roots")
-            listed = self._post_to(base, "/api/applications/file-explorer/list", {"root_id": "drive-z", "relative_path": FIXTURE_DESKTOP_RELATIVE})
-            read = self._post_to(base, "/api/applications/file-explorer/read", {"root_id": "drive-z", "relative_path": FIXTURE_DESKTOP_NOTE_RELATIVE})
+            # Browse metadata must not trigger mount-wide writability probes.
+            with patch.object(server.mounted_windows_path_resolver, "roots", side_effect=AssertionError("mount status queried")):
+                roots = self._post_to(base, "/api/applications/file-explorer/roots")
+                listed = self._post_to(base, "/api/applications/file-explorer/list", {"root_id": "drive-z", "relative_path": FIXTURE_DESKTOP_RELATIVE})
+                read = self._post_to(base, "/api/applications/file-explorer/read", {"root_id": "drive-z", "relative_path": FIXTURE_DESKTOP_NOTE_RELATIVE})
 
             self.assertTrue(mounts["enabled"])
             self.assertEqual(mounts["path_mode"], "mounted-windows")

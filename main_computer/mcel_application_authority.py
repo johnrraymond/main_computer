@@ -210,8 +210,27 @@ def explicit_candidate(manifest):
             projection.get('liveRuntimeChanged') is False)
 
 
-def reconcile(registry, route_data, packages, truth, bindings):
+def retired_application_ids():
+    """Project the existing production retirement boundaries, not a release waiver.
+
+    Historical registry entries and fixtures remain valid for diagnostics.
+    A redirect or retired API must not create an independent release obligation.
+    """
+    from main_computer.revision_service.cutover import retired_path
+    from main_computer.web_studio_retirement import replacement, retired_api
+    retired = set()
+    if retired_path('/applications/git-tools') and retired_path('/api/applications/git'):
+        retired.add('git-tools')
+    if (replacement('/applications/website-builder') == '/applications/web-studio'
+            and retired_api('/api/applications/website-builder')
+            and retired_api('/api/applications/websites')):
+        retired.add('website-builder')
+    return frozenset(retired)
+
+
+def reconcile(registry, route_data, packages, truth, bindings, *, release_scope=False):
     """Pure, deterministic inventory comparison; usable with isolated fixtures."""
+    retired = retired_application_ids() if release_scope else frozenset()
     findings = list(route_data.get('findings', []))
     def add(code, app, source, expected, observed, severity='error'):
         findings.append(issue(code, app, source, expected, observed, severity=severity))
@@ -282,18 +301,22 @@ def reconcile(registry, route_data, packages, truth, bindings):
         if app_id in by_truth:
             add('DUPLICATE_TRUTH_ID', app_id, SURFACE, 'one truth identity', 'duplicate')
         by_truth[app_id] = t
-    for app_id in sorted(set(by_truth) - canonical):
+    for app_id in sorted(set(by_truth) - canonical - retired):
         if app_id in aliases:
             add('ALIAS_TRUTH_IDENTITY', app_id, SURFACE, aliases[app_id], app_id, 'warning')
         elif package_map.get(app_id, {}).get('candidate') and app_id not in routes and app_id not in semantics:
             add('CANDIDATE_TRUTH_IDENTITY', app_id, SURFACE, 'noncanonical candidate', app_id, 'info')
         else:
             add('ORPHAN_TRUTH_IDENTITY', app_id, SURFACE, 'canonical identity or explicit candidate', app_id)
-    for app_id in sorted(set(bindings) - canonical):
+    for app_id in sorted(set(bindings) - canonical - retired):
         if not (package_map.get(app_id, {}).get('candidate') and app_id not in routes and app_id not in semantics):
             add('NONCANONICAL_ACCEPTANCE_ID', app_id, BINDINGS, 'canonical identity', aliases.get(app_id, 'unknown'))
     inventory = []
     for app_id, app in sorted(apps.items()):
+        if app_id in retired:
+            add('RETIRED_APPLICATION_OUTSIDE_RELEASE', app_id, DISPATCH,
+                'production retirement', 'historical identity retained', 'info')
+            continue
         mount = app.get('mount')
         semantic = semantics.get(app_id)
         t = by_truth.get(app_id, {})
@@ -330,14 +353,15 @@ def reconcile(registry, route_data, packages, truth, bindings):
     findings.sort(key=lambda x: (x['appId'] or '', x['code'], json.dumps(x, sort_keys=True)))
     counts = Counter(f['severity'] for f in findings)
     return {'schema': SCHEMA, 'status': 'FAIL' if counts['error'] else 'PASS',
-            'canonicalCount': len(apps), 'semanticDeclaredCount': len(declared),
-            'semanticRouteCount': len(semantics), 'semanticActiveCount': sum(bool(s['active']) for s in semantics.values()),
-            'packageCount': len(packages), 'truthInventoryCount': len(truth),
+            'canonicalCount': len(inventory), 'semanticDeclaredCount': len(declared - retired),
+            'semanticRouteCount': len(set(semantics) - retired), 'semanticActiveCount': sum(bool(s['active']) for a, s in semantics.items() if a not in retired),
+            'packageCount': len(packages), 'truthInventoryCount': sum(t['appId'] not in retired for t in truth),
+            **({'retiredApplications': sorted(retired), 'rawCanonicalCount': len(apps)} if release_scope else {}),
             'findingCounts': dict(sorted(counts.items())), 'aliases': dict(sorted(aliases.items())),
             'applications': inventory, 'findings': findings}
 
 
-def audit(repo: Path, *, node=None):
+def audit(repo: Path, *, node=None, release_scope=False):
     """Collect existing authorities without changing them or admitting live proof."""
     from main_computer.mcel_application_packages import build_application_package_catalog
     from main_computer.mcel_truth_audit import run_truth_gate
@@ -362,7 +386,7 @@ def audit(repo: Path, *, node=None):
     bindings = {}
     for binding in json.loads((repo / BINDINGS).read_text(encoding='utf-8'))['bindings']:
         bindings.setdefault(binding['appId'], []).append(binding['id'])
-    report = reconcile(registry, route_data, packages, result['truthSnapshot']['apps'], bindings)
+    report = reconcile(registry, route_data, packages, result['truthSnapshot']['apps'], bindings, release_scope=release_scope)
     report['scope'] = 'static-source-inventory-and-declared-enrollment-only'
     report['limits'] = ['No live route requests, browser mounts, functional tests or security tests.',
                         'No acceptance/runtime proof admitted; no certification decision.',

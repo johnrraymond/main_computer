@@ -383,7 +383,27 @@
     const observedProcesses=new Map(), observedSchedules=new Map();
     // The two process views share admission evidence even though their result
     // states differ. Keep ownership independent of schedule and AI evidence.
-    const taskEvidenceRuns=new Map();
+    const taskEvidenceRuns=new Map(), taskFreshness=new Map();
+    function recordTaskFreshness(intentId,payload){
+      const keys=intentId==="intent:refresh-hardware"?["cpu","gpu"]:
+        intentId==="intent:refresh-connections"?["connections"]:
+        intentId==="intent:server-status"?["server"]:["processes"];
+      const receivedAt=global.performance?.now?.()??Date.now();
+      taskFreshness.set(intentId,keys.map(key=>({key,receivedAt,...(payload.freshness?.[key]||{status:"unknown"})})));
+    }
+    function taskFreshnessText(intentId){
+      const entries=taskFreshness.get(intentId);
+      if(!entries)return "Snapshot: awaiting observation";
+      const now=global.performance?.now?.()??Date.now();
+      return entries.map(v=>{
+        const label=({cpu:"CPU",gpu:"GPU",processes:"Processes",connections:"Connections",server:"Server"})[v.key];
+        if(!Number.isFinite(v.age_seconds))return label+": "+(v.status==="pending"?"initial collection pending":v.status==="unavailable"?"unavailable":"age unknown");
+        const age=Math.max(0,Math.floor(v.age_seconds+(now-v.receivedAt)/1000));
+        const elapsed=age<60?age+"s":Math.floor(age/60)+"m "+age%60+"s";
+        const stale=v.status==="stale"||age>2*v.refresh_interval_seconds;
+        return label+": "+elapsed+" old"+(stale?" (stale)":"")+(v.collecting?" (collecting)":"");
+      }).join(" · ");
+    }
     function claimTaskEvidence(domain,settlement){
       const previous=taskEvidenceRuns.get(domain);
       const token={sequence:settlement?.sequence};
@@ -702,6 +722,7 @@
           const processRead=req.intentId==="intent:refresh" || req.intentId==="intent:refresh-all";
           const publishProcesses=processRead?claimTaskEvidence("processes",settlement):null;
           const publishMonitor=claimTaskEvidence("monitor-options",settlement);
+          const publishFreshness=claimTaskEvidence("freshness:"+req.intentId,settlement);
           let limit=100,includeConnections=needConnections;
           if(["task-manager","semantic-task-manager-generated-p3"].includes(appId)){
             if(!/^(?:[5-9]|[1-9][0-9]|100)$/.test(a.limit) ||
@@ -709,12 +730,12 @@
             limit=Number(a.limit);includeConnections=a.includeConnections==="true";
           }
           const payload=await post("/api/applications/task/overview",{query:a.query,limit,include_all:all||needConnections,include_connections:includeConnections});
-          const commitMonitor=()=>publishMonitor(()=>{
+          const commitMonitor=()=>{publishFreshness(()=>recordTaskFreshness(req.intentId,payload));publishMonitor(()=>{
             if(["task-manager","semantic-task-manager-generated-p3"].includes(appId)){
               monitoredLimit=limit;monitorConnections=includeConnections;
             }
             if(a.query.trim() || processRead)monitorQuery=a.query;
-          });
+          });};
           if(needConnections){
             if(!Array.isArray(payload.connections))err("connections-missing");
             const values=unique(payload.connections.map((v,index)=>{
@@ -770,7 +791,7 @@
         case "intent:server-status":{
           const payload=await post("/api/applications/task/overview",{limit:16,query:"",include_all:false,include_connections:false});
           if(!plain(payload.server))err("server-status-missing");
-          return JSON.stringify(payload.server);
+          return JSON.stringify(payload.freshness?.server?{...payload.server,freshness:payload.freshness.server}:payload.server);
         }
         case "intent:list-schedules":{
           const publishSchedules=claimTaskEvidence("schedules",settlement);
@@ -1264,7 +1285,7 @@
         default:err("unknown-operation");
       }
     }
-    return Object.freeze({authorize:async req=>authorized(req),invoke,
+    return Object.freeze({authorize:async req=>authorized(req),invoke,taskFreshnessText,
       documentWriteStatus,
       isEditorBusy:()=>busyEditors.size>0||pendingAiderJobs.size>0||uncertainAiderFiles.size>0,
       closeDocument:path=>{

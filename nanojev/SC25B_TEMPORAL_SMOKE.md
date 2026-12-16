@@ -246,3 +246,21 @@ new raw decision contexts for that purpose; preserve the evidence, measure
 transfer error and feasibility, and retain user-targeted average influence.
 No new qualification phase, change to the frozen SC25B code or whitelist,
 or automatic recalibration is implied by this documentation update.
+
+### SC26A stage-specific application evidence — 2026-12-12
+
+[SC26A live smoke closeout](SC26A_EXECUTION_SMOKE.md#live-smoke-closeout--2026-12-12-pacific)
+reuses the frozen same-context quadratic inverse and demonstrates independently
+selectable activity and execution-parameter expression. At common targets
+33/33/51 pp, strategic-only gameplay observed 52.32/27.27/50.38 pp (12/11/10
+pairs), and execution-only observed 54.43/11.83/33.70 pp (8/4/7 pairs).
+Combined strategic observed 51.32/31.25/56.21 pp (12/8/11 pairs), and combined
+execution 52.90/11.25/35.84 pp (9/6/7 pairs). These are sampled gameplay means,
+not independent calibration sets, and demonstrate continuing transfer error
+rather than a failed precheck inverse. The gain is shared across both stages;
+there is no implemented independent stage or institution calibration. Keep
+stage, conditional activity and anchor, eligible set and coverage alongside
+the existing raw observations in ordinary gameplay evidence. Do not infer
+universal stage sensitivity or force every decision to meet the average target.
+No changes to the frozen targeting code, coefficients or whitelist, and no
+new qualification, are authorized by this documentation closeout.
