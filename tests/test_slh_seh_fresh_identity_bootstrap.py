@@ -41,7 +41,7 @@ def test_fresh_identity_hardening_failure_cannot_report_success(tmp_path, monkey
     root = tmp_path / 'slh'
     def deny(_path):
         raise PermissionError('simulated Windows ACL failure')
-    monkeypatch.setattr('tools.slh_seh_connector.secure_private_state_file', deny)
+    monkeypatch.setattr('main_computer.slh.seh_service_identity.secure_private_state_file', deny)
     with pytest.raises(PermissionError, match='ACL failure'):
         service_identity(root, create=True)
     # No false success and no lingering unverified private key.
@@ -117,7 +117,7 @@ def test_local_service_refuses_fresh_signer_hardening_failure_before_sql(tmp_pat
     state = tmp_path / 'slh'
     def deny(_path):
         raise PermissionError('simulated signer file ACL rejection')
-    monkeypatch.setattr('tools.slh_seh_connector.secure_private_state_file', deny)
+    monkeypatch.setattr('main_computer.slh.seh_service_identity.secure_private_state_file', deny)
     with pytest.raises(PermissionError, match='ACL rejection'):
         create_server(state_dir=state, port=0)
     assert not (state / 'seh-service-signing-key.pem').exists()

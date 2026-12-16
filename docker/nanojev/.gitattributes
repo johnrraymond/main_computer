@@ -1,0 +1,2 @@
+# The released encoder is verified byte-for-byte at runtime.
+affine_rewrite.py text eol=lf

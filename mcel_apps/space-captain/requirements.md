@@ -13,8 +13,18 @@ primary_user_goal: Observe a living game and inspect its actions in context.
 current_sources:
   - mcel_apps/space-captain/application.html
   - mcel_apps/space-captain/application.js
+  - mcel_apps/space-captain/instruments.json
+  - main_computer/mcel_space_captain_host.py
+  - main_computer/web/applications/scripts/mcel-space-captain-visualization.js
+  - tools/mcel_space_captain_smoke.py
+  - tools/mcel_space_captain_origins_replay.py
+  - tools/mcel_space_captain_game_surface.py
 verification:
   - mcel_apps/space-captain/tests/test_source_contract.py
+  - tests/test_mcel_space_captain_origins_replay.py
+  - tests/test_mcel_space_captain_game_surface.py
+  - tools/mcel_space_captain_smoke.py
+  - tools/mcel_space_captain_origins_replay.py
   - space-captain.acceptance.generated-smoke (specified; hosted acceptance not proven)
 ```
 

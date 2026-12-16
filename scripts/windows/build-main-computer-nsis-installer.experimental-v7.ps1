@@ -7,7 +7,8 @@ param(
     [switch]$IncludeRevisionControl,
     [switch]$IncludePatchingTools,
     [Alias("VerifyInstallOnDisposableWindows")]
-    [switch]$VerifyDebugInstall
+    [switch]$VerifyDebugInstall,
+    [switch]$ReleaseCandidate
 )
 
 Set-StrictMode -Version Latest
@@ -2395,6 +2396,25 @@ if (Test-Path -LiteralPath $stageRootFull) {
 New-DirectoryLongPath -Path $stageRootFull
 New-DirectoryLongPath -Path $outputRootFull
 
+# Opt-in certification build: ordinary development builds retain their existing behavior.
+function Invoke-ReleaseBuildEvidence {
+    param([string[]]$EvidenceArgs)
+    Push-Location -LiteralPath $repoRoot
+    try {
+        & python -m tools.release_certification_checks @EvidenceArgs
+        if ($LASTEXITCODE -ne 0) { Fail "Release build evidence rejected (exit $LASTEXITCODE)." }
+    } finally { Pop-Location }
+}
+$releaseBaseline = Join-Path $stageRootFull 'release-source.json'
+$releasePrepared = Join-Path $stageRootFull 'release-prepared.json'
+if ($ReleaseCandidate) {
+    $releaseExe = Join-Path $outputRootFull "MainComputer-$Version-Setup.exe"
+    if ((Test-Path -LiteralPath $releaseExe) -or (Test-Path -LiteralPath "$releaseExe.release.json")) {
+        Fail 'Release candidate output already exists. Use a new output directory.'
+    }
+    Invoke-ReleaseBuildEvidence -EvidenceArgs @('snapshot','--output',$releaseBaseline)
+}
+
 $splitCompositionRoot = Join-Path $stageRootFull "split-export-composition"
 $splitComposition = Invoke-SplitExportComposition -RepoRoot $repoRoot -CompositionRoot $splitCompositionRoot
 
@@ -2466,6 +2486,9 @@ $packageJson = [ordered]@{
     )
 } | ConvertTo-Json -Depth 6
 $packageJson | Set-Content -LiteralPath (Join-Path $stageRootFull "installer-package.json") -Encoding UTF8
+if ($ReleaseCandidate) {
+    Invoke-ReleaseBuildEvidence -EvidenceArgs @('prepare','--stage',$stageRootFull,'--record',$releaseBaseline,'--version',$Version,'--output',$releasePrepared)
+}
 
 Write-Section "Compiling experimental NSIS setup EXE (v7)"
 Write-Host "NSIS compiler: $($compiler.Path)"
@@ -2494,6 +2517,11 @@ if ($LASTEXITCODE -ne 0) {
 
 if (-not (Test-Path -LiteralPath $expectedExe -PathType Leaf)) {
     Fail "NSIS completed but the expected setup EXE was not found: $expectedExe"
+}
+
+if ($ReleaseCandidate) {
+    Invoke-ReleaseBuildEvidence -EvidenceArgs @('seal','--stage',$stageRootFull,'--record',$releasePrepared,'--package',$expectedExe)
+    Write-Host "Release candidate receipt: $expectedExe.release.json"
 }
 
 Write-Section "Experimental NSIS installer ready (v7)"

@@ -154,7 +154,7 @@ static inline SORef so_fdb_dispatch(const char *cmd,SORef *args,size_t n,int *ha
     if(FC("fdb_tuple_pack")&&n==1)return so_fdb_tuple(x,0);
     if(FC("fdb_tuple_range")&&n==1)return so_fdb_tuple(x,1);
     if(FC("fdb_api_version")&&n==1)return so_fdb_start(x);
-    if(FC("callable")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_CALLBACK||x->kind==PY3_SOBJ_FDB_METHOD);
+    if(FC("callable")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_CALLBACK||x->kind==PY3_SOBJ_FDB_METHOD||(x->kind==PY3_SOBJ_TYPE_REF&&(x->num||x->enum_type)));
     if(FC("is_fdb_method")&&n==1)return so_num(PY3_SOBJ_BOOL,x->kind==PY3_SOBJ_FDB_METHOD);
     if(FC("fdb_bound_call")&&n==2){
         if(x->kind!=PY3_SOBJ_FDB_METHOD||x->count!=1||x->num<1||x->num>2)return so_err("TypeError","invalid FDB option method");

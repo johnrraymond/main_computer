@@ -1,8 +1,11 @@
 <!doctype html>
 <main data-mcel-id="application" data-mcel-purpose="workspace">
- <section data-mcel-id="setup" data-mcel-purpose="workspace" data-mcel-priority="primary"><h2>Experimental Setup</h2></section>
- <section data-mcel-id="results" data-mcel-purpose="results"><h2>Experiment results and workload preview</h2></section>
- <section data-mcel-id="replay" data-mcel-purpose="workspace" data-mcel-priority="supporting"><h2>Live observation and replay</h2></section>
- <aside data-mcel-id="controls" data-mcel-purpose="inspection"><h2>Campaign control</h2></aside>
+ <section data-mcel-id="views" data-mcel-purpose="mode-control"><h2>Agent workspace</h2></section>
+ <section data-mcel-id="setup" data-mcel-purpose="workspace" data-mcel-priority="primary" data-mcel-when-state="state:view" data-mcel-when-value="experimental-setup"><h2>Experimental Setup</h2></section>
+ <section data-mcel-id="results" data-mcel-purpose="results" data-mcel-priority="primary" data-mcel-when-state="state:view" data-mcel-when-value="design-preview"><h2>Experiment design and workload preview</h2></section>
+ <section data-mcel-id="replay" data-mcel-purpose="workspace" data-mcel-priority="primary" data-mcel-when-state="state:view" data-mcel-when-value="live-observation-and-replay"><h2>Live observation and replay</h2></section>
+ <section data-mcel-id="advance" data-mcel-purpose="workspace" data-mcel-priority="primary" data-mcel-when-state="state:view" data-mcel-when-value="live-observation-and-replay"><h2>Interactive decision</h2></section>
+ <section data-mcel-id="observations" data-mcel-purpose="workspace" data-mcel-priority="primary" data-mcel-when-state="state:view" data-mcel-when-value="live-observation-and-replay"><h2>Recorded conversation</h2></section>
+ <section data-mcel-id="controls" data-mcel-purpose="workspace" data-mcel-priority="primary" data-mcel-when-state="state:view" data-mcel-when-value="campaign-control"><h2>Campaign control</h2></section>
  <section data-mcel-id="status" data-mcel-purpose="status"><h2>Operation receipts</h2></section>
 </main>

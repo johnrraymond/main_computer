@@ -79,13 +79,13 @@ module.exports=mcel.defineApp({id:"task-manager",title:"Task Manager"},dsl=>{
        dsl.surface.action("delete-schedule",{intent:deleteSchedule}),
        dsl.surface.action("run-schedule",{intent:runSchedule})],
     assistant:[dsl.surface.form("ai-question",{fields:{instruction:text,query:text},defaults:{query:""},intent:askAi}),dsl.surface.text("ai-brief",{value:aiResult})],
-    operations:[dsl.surface.action("terminate-process",{intent:terminate}),dsl.surface.action("kill-process",{intent:kill}),
+    operations:[dsl.surface.action("terminate-process",{intent:terminate}),
       dsl.surface.action("start-server",{intent:startServer}),dsl.surface.action("restart-server",{intent:restartServer}),
       dsl.surface.action("shutdown-server",{intent:shutdownServer}),
       dsl.surface.action("server-status",{intent:serverStatus}),
       dsl.surface.text("server-status-result",{value:serverResult}),
       dsl.surface.text("operation-receipt",{value:operationResult})],
-    selected:[dsl.surface.text("selected-process",{value:selected})],
+    selected:[dsl.surface.action("kill-process",{intent:kill}),dsl.surface.text("selected-process",{value:selected})],
     status:[dsl.surface.receipt("activity")]
   }});
   return {states:[processes,selected,selectedSchedule,view,all,connections,hardware,schedules,aiResult,operationResult,serverResult],

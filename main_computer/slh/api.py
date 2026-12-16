@@ -221,7 +221,9 @@ class SLHAPI:
             elif e.access=='optional_key' and not body.get('enrollment_key') and not body.get('one_time_code'):
                 identity=self.authority.authenticate(token,admin=True)
             if e.handler == 'local_seh_management':
-                from .seh_deployment_management import management_request, SEHManagementRefused
+                # The shared router contains no deployment executor. The LMS
+                # supplies the manager; the organization listener forwards via IPC.
+                from .seh_management_api import management_request, SEHManagementRefused
                 if self.seh_deployment_manager is None:
                     raise SLHError('SEH_MANAGEMENT_UNAVAILABLE', 503)
                 try:
@@ -270,7 +272,7 @@ class SLHAPI:
         if op=='local_status':
             if self.local_status_provider is not None:
                 return self.local_status_provider()
-            from .local_service import local_status
+            from .local_status import local_status
             from .ports import DEFAULT_SLH_API_PORT
             return local_status(a, DEFAULT_SLH_API_PORT)
         if op=='bootstrap_begin':

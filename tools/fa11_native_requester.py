@@ -5,6 +5,7 @@ revalidated by R06/release_acceptance. This receipt proves only the current
 isolated CLI, HTTP admission, market and accounting checks.
 """
 from __future__ import annotations
+from main_computer.release_diagnostics import exception_detail
 import hashlib
 from pathlib import Path
 import sys
@@ -77,7 +78,7 @@ def run():
         elif not guards_valid(row['tests']): row['reason']='GUARD_POSTCONDITIONS_INVALID'
         else: row['status']='PASS'
     except Exception as exc:
-        row['reason']='GUARD_EXECUTION_FAILED'; row['error_class']=type(exc).__name__
+        row['reason']='GUARD_EXECUTION_FAILED'; row.update(exception_detail(exc))
     row['finished_at']=campaign.stamp(); campaign.save(path,row)
     print('FA11 native-requester',row['status'],row.get('reason',''),'report='+str(path),flush=True)
     return row['status']=='PASS'

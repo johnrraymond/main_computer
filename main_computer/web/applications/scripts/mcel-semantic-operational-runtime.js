@@ -1574,7 +1574,7 @@
       root.dispatchEvent(new global.CustomEvent("mcel:parity-operation", {bubbles:true,
         detail:{appId:ir.application.appId,intentId,phase,disposition}}));
     }
-    function receipt(intent, disposition, reason="") {
+    function receipt(intent, disposition, reason="", recordActivity=true) {
       const r = Object.freeze({sequence:++nextReceiptSequence,intentId:intent.id,disposition,reason});
       // Exact local receipt sequence connects the settled operation to a later
       // callback without relying on whichever request happens to be pending.
@@ -1599,11 +1599,15 @@
       for(const tree of nativeTrees)if(intent.id===tree.rootListingIntent||intent.id===tree.intent.id){
         tree.listingError=["failed","refused-before-attempt"].includes(disposition)?String(reason||disposition):"";
       }
-      receipts.push(r);
-      if(receipts.length>receiptLimit)receipts.splice(0,receipts.length-receiptLimit);
-      // DOM-row caches must not retain evicted receipts indefinitely.
-      for(const host of receiptHosts)for(const key of host.rows.keys())
-        if(key<=nextReceiptSequence-receiptLimit)host.rows.delete(key);
+      // A successful automatic observation refresh is a presentation update,
+      // not another user operation. Preserve the settled receipt, oracle and
+      // trace; omit only its user-facing history entry. Failures remain visible.
+      if(recordActivity){
+        receipts.push(r);
+        if(receipts.length>receiptLimit)receipts.splice(0,receipts.length-receiptLimit);
+        for(const host of receiptHosts)for(const key of host.rows.keys())
+          if(key<receipts[0].sequence)host.rows.delete(key);
+      }
       notify(receiptRevision); traceOperation(intent.id,"settled",disposition); return r;
     }
     function parseInput(s, element) {
@@ -2182,9 +2186,12 @@
           calculatorSubmissions.set(mode,clone(input));
           if(read('state:mode')===mode){calculatorNotice('');commitCalculatorAddress(mode);}
         }
+        const quietObservation=disposition==="completed" && intent.risk==="external-read" &&
+          diagnosticOrigin==="observation-follow" && Array.isArray(options.observationRefreshIntents) &&
+          options.observationRefreshIntents.includes(id);
         const completed=receipt(intent,disposition,
           disposition === "completed" ? "" :
-            (typeof value==="string" ? value : String(value.message||"")));
+            (typeof value==="string" ? value : String(value.message||"")),!quietObservation);
         if(disposition==="completed")for(const navigation of navigationRoots){
           if(navigation.loader.id!==id)continue;
           // Reusing a valid root is preferable to resetting a user's location;
@@ -3274,8 +3281,12 @@
               item.input.checked=n.defaults[k]===true;
               item.input.defaultChecked=n.defaults[k]===true;
             }else{
-              item.input.value=String(n.defaults[k]);
-              item.input.defaultValue=String(n.defaults[k]);
+              const defaultValue=String(n.defaults[k]);
+              if(item.input.tagName==="SELECT"){
+                // Native form reset uses option.defaultSelected, not select.defaultValue.
+                for(const option of item.input.options)option.defaultSelected=option.value===defaultValue;
+              }else item.input.defaultValue=defaultValue;
+              item.input.value=defaultValue;
             }
           }
           form.append(item.wrap);controls[k]=item.input;

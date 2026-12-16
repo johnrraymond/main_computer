@@ -1,4 +1,21 @@
-FROM python:3.12-slim-bookworm
+# Standard installs include CLEF and HE-Affine on the tested Ubuntu wheel ABI.
+# The explicit managed-0 / clef-base variant remains available for CLEF only.
+ARG NANOJEV_BASE=managed-1
+FROM python:3.12-slim-bookworm AS clef-base
+ENV MAIN_COMPUTER_NANOJEV_HE_AFFINE=0
+
+FROM ubuntu:24.04 AS he-base
+ENV DEBIAN_FRONTEND=noninteractive PATH=/opt/nanojev-venv/bin:$PATH MAIN_COMPUTER_NANOJEV_HE_AFFINE=1
+RUN apt-get update && apt-get install -y --no-install-recommends python3.12 python3.12-venv ca-certificates libgomp1 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3.12 -m venv /opt/nanojev-venv
+COPY docker/nanojev/affine_rewrite.py /opt/nanojev-clef-service/affine_rewrite.py
+
+FROM clef-base AS managed-0
+FROM he-base AS managed-1
+
+FROM ${NANOJEV_BASE} AS service
+ARG NANOJEV_BASE
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -27,6 +44,12 @@ RUN grep -v -E '^[[:space:]]*torch([=<>!~]|$)' /opt/nanojev/source/requirements-
     && python -m pip install -r /tmp/requirements-no-torch.txt \
     && rm /tmp/requirements-no-torch.txt
 
+# Do not install an Ubuntu-only wheel into the existing Debian image.
+RUN if [ "$NANOJEV_BASE" = he-base ] || [ "$NANOJEV_BASE" = managed-1 ]; then \
+        python -m pip install openfhe==1.5.1.0.24.4 \
+        && python -c 'import openfhe; print(openfhe.__file__)'; \
+    fi
+
 # The CLEF runtime imports the exact inference architecture/evidence path used by
 # the trainer and holdout evaluator. These are source only; no training state is
 # copied into the image.
@@ -36,6 +59,7 @@ COPY tools/nanojev_three_backbone_clef_sized_live_train.py /opt/main-computer-to
 COPY tools/nanojev_three_backbone_clef_tinystories_structured_supervision_train.py /opt/main-computer-tools/
 COPY tools/nanojev_objective_api.py /opt/main-computer-tools/
 COPY docker/nanojev/clef_service.py /opt/nanojev-clef-service/clef_service.py
+COPY docker/nanojev/affine_service.py /opt/nanojev-clef-service/affine_service.py
 COPY docker/nanojev/entrypoint.py /opt/nanojev-clef-service/entrypoint.py
 
 # Upstream serve_decisions.py requires a web root even when callers only use /api/*.

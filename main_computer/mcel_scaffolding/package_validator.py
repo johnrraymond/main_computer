@@ -328,7 +328,21 @@ def _validate_paired_package_files(
             errors.append(PackageValidationIssue("invalid-paired-authoring", "Both source paths must be the canonical HTML+JS pair.", "mcel.app.json"))
         if manifest.get("requirements") != "requirements.md" or manifest.get("tests") != {"root": "tests"}:
             errors.append(PackageValidationIssue("invalid-paired-references", "Requirements and test root must use the canonical paths.", "mcel.app.json"))
-        if any(key in manifest for key in ("contracts", "runtime", "blueprint", "projection")):
+        # An exact inactive candidate marker records absence of a live projection;
+        # it does not introduce another presentation authority.
+        projection = manifest.get("projection")
+        promotion = manifest.get("promotion")
+        inactive_candidate = (
+            isinstance(projection, dict)
+            and set(projection) == {"hostBoundRuntimeActive", "liveRuntimeChanged"}
+            and all(value is False for value in projection.values())
+            and isinstance(promotion, dict)
+            and set(promotion) == {"promotionExecuted"}
+            and promotion["promotionExecuted"] is False
+        )
+        if any(key in manifest for key in ("contracts", "runtime", "blueprint")) or (
+            "projection" in manifest and not inactive_candidate
+        ):
             errors.append(PackageValidationIssue("second-presentation-authority", "Paired packages cannot declare a second source/layout/runtime authority.", "mcel.app.json"))
         conformance = manifest.get("conformance")
         if conformance != {

@@ -83,14 +83,14 @@ def test_reject_invalid_package(tmp_path,bad,reason):
 
 
 def test_source_symlink_outside_refused(tmp_path):
-    p=source(tmp_path);out=tmp_path.parent/'outside-rc01.txt';out.write_text('private')
+    p=source(tmp_path);build_zip(tmp_path,p)
+    out=tmp_path.parent/'outside-rc01.txt';out.write_text('private')
     try:
         try:
             (tmp_path/'link').symlink_to(out)
         except OSError:
             pytest.skip('Windows symlink creation unavailable without privilege')
-        build_zip(tmp_path,p)
-        with pytest.raises(ValueError,match='SOURCE_LINK_UNSAFE'):checks.verify_source_zip(tmp_path,p)
+        with pytest.raises(ValueError,match='SOURCE_LINK_OR_SPECIAL_FILE'):checks.verify_source_zip(tmp_path,p)
     finally:out.unlink(missing_ok=True)
 
 
@@ -356,3 +356,267 @@ def test_installation_fixture_refuses_new_unscoped_test_import(tmp_path,monkeypa
     (tmp_path/smoke.RELEASE_TESTS[0]).write_text(new_import+'\n')
     with pytest.raises(ValueError,match='INSTALL_FIXTURE_TEST_DEPENDENCY_OUT_OF_SCOPE'):
         smoke.release_fixture_snapshot(tmp_path)
+
+
+# F3F4B: synthetic bytes and receipts exercise admission, not actual Setup.
+@pytest.fixture
+def setup_case(tmp_path):
+    import subprocess
+    from main_computer.bootstrap.upgrade import write_inventory
+    root = tmp_path / 'repo'; root.mkdir()
+    (root / 'pyproject.toml').write_text('[project]\nversion="0.1.0"\n')
+    (root / 'start_v2.bat').write_bytes(b'candidate launcher')
+    policy=root/r.POLICY;policy.parent.mkdir(parents=True);policy.write_text('fixture policy')
+    for args in (['init'], ['add','.'], ['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','fixture']):
+        subprocess.run(['git','-C',str(root),*args],check=True,capture_output=True)
+    # All outputs are explicitly outside source selection.
+    (root / '.git/info/exclude').write_text('release_reports/\nruntime/\n')
+    stage = tmp_path / 'stage'; payload = stage / checks.SETUP_PAYLOAD
+    payload.mkdir(parents=True)
+    for name in ('pyproject.toml','start_v2.bat'):
+        (payload/name).write_bytes((root/name).read_bytes())
+    manifest = {'schema':'mc.post-install-manifest.v1','version':r.VERSION,'build_id':'a'*32,
+                'files':{'start_v2.bat':r.sha(payload/'start_v2.bat')}}
+    manifest_path = payload/checks.SETUP_MANIFEST; manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(json.dumps(manifest))
+    (stage/checks.SETUP_METADATA).write_text(json.dumps({'version':r.VERSION,'mode':'nsis-experimental-v7',
+        'postInstallVerification':{'buildId':manifest['build_id'],'manifestSha256':r.sha(manifest_path)}}))
+    (stage/checks.SETUP_WRAPPER).write_text('fixture wrapper')
+    (stage/checks.SETUP_NSI).write_text('fixture NSIS definition')
+    package = root/'release_reports'/'Setup.exe'; package.parent.mkdir()
+    # Tiny synthetic PE header; no executable is ever launched by these tests.
+    package.write_bytes(b'MZ'+b'\0'*58+(64).to_bytes(4,'little')+b'PE\0\0'+b'\0'*64)
+    baseline = checks.setup_source(root)
+    prepared = checks.prepare_setup_build(root,stage,baseline,r.VERSION)
+    checks.seal_setup_build(root,stage,package,prepared)
+    verification = checks.verify_setup_candidate(root,package,baseline['commit'],r.VERSION)
+    candidate = {'package':{'path':package.relative_to(root).as_posix(),'sha256':r.sha(package),'verification':verification}}
+    installed = tmp_path/'installed'
+    import shutil
+    shutil.copytree(payload,installed)
+    write_inventory(installed,checks.expected_installed_inventory(prepared['inventory']))
+    return root,stage,package,prepared,candidate,installed
+
+
+def test_exact_setup_candidate_and_extraction(setup_case):
+    root,stage,package,prepared,candidate,installed = setup_case
+    assert candidate['package']['verification']['kind']=='nsis-setup-exe'
+    assert checks.verify_setup_extraction(stage,package)==prepared['inventory_sha256']
+    assert checks.verify_installed_payload(installed,package)==r.digest(checks.expected_installed_inventory(prepared['inventory']))
+    cache=stage/checks.SETUP_PAYLOAD/'__pycache__';cache.mkdir();(cache/'x.pyc').write_bytes(b'generated')
+    assert checks.verify_setup_extraction(stage,package)==prepared['inventory_sha256']
+    (installed/'start_v2.bat').write_bytes(b'changed')
+    with pytest.raises(ValueError,match='SETUP_INSTALLED_PACKAGE_BYTES_MISMATCH'):
+        checks.verify_installed_payload(installed,package)
+
+
+@pytest.mark.parametrize('change,reason',[
+    ('exe','SETUP_BUILD_IDENTITY_MISMATCH'),('source','CLEAN_GIT_CANDIDATE_REQUIRED'),
+    ('inventory','SETUP_BUILD_INVENTORY_MISMATCH'),('extracted','SETUP_EXTRACTED_PAYLOAD_MISMATCH'),
+    ('extra','SETUP_EXTRACTED_PAYLOAD_MISMATCH'),('source-payload','SETUP_PAYLOAD_SOURCE_MISMATCH')])
+def test_exact_setup_rejects_mismatch(setup_case,change,reason):
+    root,stage,package,prepared,candidate,_=setup_case
+    if change=='exe': package.write_bytes(package.read_bytes()+b'changed')
+    elif change=='source': (root/'start_v2.bat').write_bytes(b'changed')
+    elif change=='inventory':
+        sidecar=checks.setup_build_path(package);row=json.loads(sidecar.read_text());row['inventory'][checks.SETUP_PAYLOAD+'start_v2.bat']='0'*64;sidecar.write_text(json.dumps(row))
+    elif change=='extracted': (stage/checks.SETUP_PAYLOAD/'start_v2.bat').write_bytes(b'changed')
+    elif change=='extra': (stage/checks.SETUP_PAYLOAD/'extra.py').write_bytes(b'extra')
+    elif change=='source-payload':
+        (stage/checks.SETUP_PAYLOAD/'start_v2.bat').write_bytes(b'changed')
+    with pytest.raises(ValueError,match=reason):
+        if change in ('extra','extracted'): checks.verify_setup_extraction(stage,package)
+        elif change=='source-payload': checks.prepare_setup_build(root,stage,prepared['source'],r.VERSION)
+        else: checks.verify_setup_candidate(root,package,prepared['source']['commit'],r.VERSION)
+
+
+def _setup_run(case, op):
+    from datetime import datetime, timedelta, timezone
+    from main_computer.bootstrap.installed_verification import CHECKS
+    root,stage,package,prepared,candidate,_=case
+    ident={'install':'1','upgrade':'2','revert':'3'}[op]*32
+    base=checks.SETUP_REPORTS/ident
+    directory=root/base;directory.mkdir(parents=True)
+    t=datetime.now(timezone.utc)-timedelta(minutes=20 if op=='upgrade' else 10)
+    start,end=t.isoformat(),(t+timedelta(minutes=1)).isoformat()
+    manifest=json.loads((stage/checks.SETUP_PAYLOAD/checks.SETUP_MANIFEST).read_text())
+    old={'schema':'mc.post-install-manifest.v1','version':'0.0.9','build_id':'b'*32,'files':{'start_v2.bat':'c'*64}}
+    old_data=json.dumps(old).encode();import hashlib
+    old_sha=hashlib.sha256(old_data).hexdigest()
+    verification=candidate['package']['verification']; new_sha=verification['manifest_sha256']
+    install_root=r'C:\fixture\main_computer_test-test-debug'
+    journal_path=r'C:\fixture\upgrade-'+('d'*32)+'.json'
+    row={'schema':checks.SETUP_PATH_SCHEMA,'run_id':ident,'release_candidate':True,'status':'PASS','operation':op,'mode':'debug','platform':'win32',
+         'financial_replay':False,'release_approval':False,'setup_sha256':r.sha(package),'setup_sha256_after':r.sha(package),
+         'build_receipt_sha256':verification['build_receipt']['sha256'],'setup_exit_code':0,'native_exit_code':0,'stop_exit_code':0,
+         'stop_verified':True,'started_at':start,'finished_at':end,'before_build':None if op=='install' else ('b'*32 if op=='upgrade' else 'a'*32),
+         'before_manifest_sha256':None if op=='install' else (old_sha if op=='upgrade' else new_sha),
+         'after_build':'b'*32 if op=='revert' else 'a'*32,'installed_manifest_sha256':old_sha if op=='revert' else new_sha,
+         'install_root':install_root,'prior_preservation':None if op=='install' else {'moved':'prior'},'release_details':{}}
+    def write(name,data):
+        path=directory/name;path.write_bytes(data if isinstance(data,bytes) else json.dumps(data).encode());row['release_details'][name]=r.sha(path)
+    action={'install':'new','upgrade':'upgrade','revert':'maintenance'}[op]
+    write('operation.txt',(f'{ident[:12]}|debug|{op}|{action}|'+('revert' if op=='revert' else '')).encode())
+    write('installed-manifest.json',old_data if op=='revert' else (stage/checks.SETUP_PAYLOAD/checks.SETUP_MANIFEST).read_bytes())
+    write('native.json',{'schema':'mc.post-install-verification.v1','scope':'installed-baseline','status':'PASS','mode':'debug',
+        'build_id':row['after_build'],'manifest_sha256':row['installed_manifest_sha256'],'financial_replay':False,'release_approval':False,
+        'started_at':start,'finished_at':end,'checks':{k:{'status':'PASS'} for k in CHECKS}})
+    if op!='revert':
+        installed=checks.expected_installed_inventory(prepared['inventory'])
+        write('installed-package.json',{'schema':'mc.installed-package-files.v1','files':installed})
+        row.update(manifest_sha256=new_sha,extracted_inventory_sha256=verification['inventory_sha256'],installed_inventory_sha256=r.digest(installed),startup_exit_code=0,migration_verified=True)
+    if op=='upgrade':
+        row.update(upgrade_state_verified=True,upgrade_journal=journal_path)
+        write('upgrade-journal.json',{'schema':'mc.install-upgrade.v1','status':'INSTALLED_AWAITING_VERIFICATION','root':install_root,'id':'d'*32,'financial_replay':False,'carried_files':{'documents/test.txt':'e'*64},'migration_receipt':{'status':'PASS','financial_replay':False,'stores':[{'owner':'fixture'}]}})
+    elif op=='revert':
+        row['rollback_source_journal']=journal_path
+        result={'root':install_root,'source_journal':journal_path,'current_build':'a'*32,'target_build':'b'*32,'external_state':'retained; never rewound','financial_replay':False}
+        for name,apply in [('rollback-preview.json',False),('rollback-apply.json',True)]:
+            write(name,{'schema':'mc.install-recovery-command.v1','action':'ROLLBACK','status':'PASS','financial_replay':False,'started_at':start,'finished_at':end,
+                       'result':{**result,'writes':apply,**({'startup_verified':True,'state_files_preserved':1} if apply else {})}})
+        write('rollback-journal.json',{'schema':'mc.install-software-rollback.v1','status':'COMMITTED','startup_verified':True,**result})
+    path=root/base.with_suffix('.json');path.write_text(json.dumps(row))
+    return {'path':path.relative_to(root).as_posix(),'sha256':r.sha(path)},row
+
+
+def test_exact_setup_lifecycle_accepts_only_complete_operations(setup_case):
+    root,_,_,_,candidate,_=setup_case
+    install,_=_setup_run(setup_case,'install');upgrade,_=_setup_run(setup_case,'upgrade');revert,_=_setup_run(setup_case,'revert')
+    assert checks.setup_lifecycle_proof(root,candidate,[install],'PACKAGE/clean-install')['setup_lifecycle_operations']==['install']
+    assert checks.setup_lifecycle_proof(root,candidate,[upgrade,revert],'PACKAGE/upgrade-rollback')['setup_lifecycle_operations']==['upgrade','revert']
+    with pytest.raises(ValueError,match='EXACT_INSTALLED_CANDIDATE_EVIDENCE_REQUIRED'):
+        checks.setup_lifecycle_proof(root,candidate,[upgrade],'PACKAGE/upgrade-rollback')
+
+
+@pytest.mark.parametrize('change,reason',[
+    ('hash','SETUP_LIFECYCLE_RECEIPT_INVALID'),('fresh','SETUP_CLEAN_INSTALL_REQUIRED'),
+    ('stop','SETUP_LIFECYCLE_RECEIPT_INVALID'),('detail','EVIDENCE_HASH_MISMATCH'),
+    ('native','SETUP_NATIVE_READINESS_INVALID'),('installed','SETUP_INSTALLED_PACKAGE_INVENTORY_MISMATCH'),
+    ('chain','SETUP_UPGRADE_ROLLBACK_CHAIN_MISMATCH')])
+def test_exact_setup_lifecycle_rejects_invalid_witness(setup_case,change,reason):
+    root,_,_,_,candidate,_=setup_case
+    op='revert' if change=='chain' else 'install'
+    ref,row=_setup_run(setup_case,op);path=root/ref['path']
+    directory=path.with_suffix('')
+    if change=='hash': row['setup_sha256_after']='0'*64
+    elif change=='fresh': row['before_build']='b'*32
+    elif change=='stop': row['stop_verified']=False
+    elif change=='detail': (directory/'native.json').write_bytes(b'changed')
+    elif change=='native':
+        p=directory/'native.json';data=json.loads(p.read_text());data['checks']['platform']={'status':'FAIL'};p.write_text(json.dumps(data));row['release_details']['native.json']=r.sha(p)
+    elif change=='installed':
+        p=directory/'installed-package.json';data=json.loads(p.read_text());data['files'].pop('start_v2.bat');p.write_text(json.dumps(data));row['release_details']['installed-package.json']=r.sha(p)
+    elif change=='chain': row['before_manifest_sha256']='0'*64
+    path.write_text(json.dumps(row));ref['sha256']=r.sha(path)
+    refs=[ref]
+    if op=='revert': refs.append(_setup_run(setup_case,'upgrade')[0])
+    with pytest.raises((ValueError,RuntimeError),match=reason):
+        checks.setup_lifecycle_proof(root,candidate,refs,'PACKAGE/upgrade-rollback' if op=='revert' else 'PACKAGE/clean-install')
+
+
+def test_setup_seal_refuses_changed_compiler_input(setup_case):
+    root,stage,package,prepared,_,_=setup_case
+    checks.setup_build_path(package).unlink()
+    (stage/checks.SETUP_NSI).write_text('different NSIS definition')
+    with pytest.raises(ValueError,match='SETUP_BUILD_INPUT_CHANGED'):
+        checks.seal_setup_build(root,stage,package,prepared)
+    assert not checks.setup_build_path(package).exists()
+
+
+def test_setup_executable_integrates_existing_review_gate(setup_case,monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    root,_,package,prepared,_,_=setup_case
+    install,_=_setup_run(setup_case,'install')
+    upgrade,_=_setup_run(setup_case,'upgrade');revert,_=_setup_run(setup_case,'revert')
+    summary=put(root,'runtime/reports/fixture.json',{'status':'PASS'})
+    detail=put(root,'runtime/reports/fixture-detail.json',{'status':'PASS'})
+    proof={**summary,'detail_path':detail['path'],'detail_sha256':detail['sha256'],'matches_current_source':True}
+    monkeypatch.setattr(checks,'deployment_observation',lambda name,report:r.digest(name))
+    review={'schema':r.REVIEW_SCHEMA,'candidate':{'version':r.VERSION,'commit':prepared['source']['commit'],
+        'package':{'path':package.relative_to(root).as_posix(),'sha256':r.sha(package)},
+        'deployments':{n:{'identity':r.digest(n),'evidence':summary} for n in r.DEPLOYMENTS}}}
+    candidate=r.candidate(root,r.source_identity(root),review)
+    assert candidate['status']=='PASS',candidate
+    assert candidate['package']['verification']['kind']=='nsis-setup-exe'
+    t=datetime.now(timezone.utc)-timedelta(seconds=1)
+    for name,refs in [('clean-install',[install]),('upgrade-rollback',[upgrade,revert])]:
+        _,scope,criterion,*_=next(s for s in r.SPECS['PACKAGE'] if s[0]==name)
+        row={'candidate_fingerprint':candidate['fingerprint'],'scope':scope,'criterion_sha256':r.digest(criterion),'status':'PASS','reviewer':'fixture',
+             'evidence':[summary,detail,*refs],'started_at':(t-timedelta(seconds=1)).isoformat(),'ended_at':t.isoformat(),
+             'command':'fixture','environment':'fixture','network':'isolated','authorized_effects':'none','observed_effects':'none',
+             'exit_code':0,'assertions_verified':True,'candidate_binding_verified':True,'cleanup':'PASS'}
+        out=r.reviewed(root,candidate,row,scope,criterion,subgate='PACKAGE/'+name,found={'install-release-fixtures':proof})
+        assert out['status']=='PASS' and out['setup_lifecycle_runs']
+        row['evidence']=[summary,detail]
+        with pytest.raises(ValueError,match='EXACT_INSTALLED_CANDIDATE_EVIDENCE_REQUIRED'):
+            r.reviewed(root,candidate,row,scope,criterion,subgate='PACKAGE/'+name,found={'install-release-fixtures':proof})
+
+
+@pytest.mark.parametrize('kind', ['drift', 'baseline-unavailable', 'final-unavailable', 'failed-junit', 'tampered-junit'])
+def test_install_fixture_diagnostic_is_never_proof(tmp_path, monkeypatch, installation_fixture_receipt, kind):
+    from xml.etree import ElementTree as ET
+    path, row = _scoped_installation_receipt(tmp_path, monkeypatch, installation_fixture_receipt)
+    _, _, detail, xml = installation_fixture_receipt
+    row.update(status='FAIL', error='SOURCE_CHANGED_DURING_RUN', source_after='b'*64,
+               changed_paths_during_run=['tools/python3_to_bend2/service_objects.py'])
+    if kind == 'baseline-unavailable':
+        for key in ('source_before', 'source_scope', 'source_manifest', 'changed_paths_during_run'):
+            row.pop(key)
+        row.update(error='SOURCE_STABILITY_UNVERIFIED', source_baseline_error='SOURCE_SCAN_TIME_LIMIT')
+    elif kind == 'final-unavailable':
+        row.pop('source_after'); row.pop('changed_paths_during_run')
+        row.update(error='SOURCE_STABILITY_UNVERIFIED', source_final_error='SOURCE_SCAN_TIME_LIMIT')
+    elif kind in ('failed-junit', 'tampered-junit'):
+        ET.SubElement(xml[0], 'failure')
+        ET.ElementTree(xml).write(detail)
+        if kind == 'failed-junit':
+            row['junit_sha256'] = r.sha(detail)
+    path.write_text(json.dumps(row))
+    with pytest.raises(ValueError):
+        checks.installation_fixture_proof(tmp_path, path)
+    if kind.endswith('junit'):
+        with pytest.raises(ValueError):
+            checks.installation_fixture_diagnostic(tmp_path, path)
+    else:
+        observation = checks.installation_fixture_diagnostic(tmp_path, path)
+        assert observation['functional_result'] == 'PASS'
+        assert observation['tests_passed'] == row['passed']
+        assert observation['evidence_admitted'] is False
+        assert observation['status'] == ('SOURCE_INVALIDATED' if kind == 'drift' else 'RECEIPT_NOT_ADMITTED')
+
+
+def test_revalidation_continues_after_fixture_drift_and_preflight_unbound(tmp_path, monkeypatch, installation_fixture_receipt):
+    from tools import release_proof_provenance as proofs
+    from tools.install_recovery_smoke import RELEASE_BASE
+    from subprocess import CompletedProcess
+    fixture, preflight = 'install-release-fixtures', 'source-preflight'
+    path, row = _scoped_installation_receipt(tmp_path, monkeypatch, installation_fixture_receipt)
+    row.update(status='FAIL', error='SOURCE_CHANGED_DURING_RUN', source_after='b'*64,
+               changed_paths_during_run=['tools/python3_to_bend2/service_objects.py'])
+    path.write_text(json.dumps(row))
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'PACKAGE/clean-install': (fixture,), 'PACKAGE/source-preflight': (preflight,)})
+    calls=[]
+    def execute(argv, **kwargs):
+        calls.append(argv)
+        if 'tools.install_recovery_smoke' in argv:
+            new=tmp_path/RELEASE_BASE/'new'; new.mkdir()
+            (new/'report.json').write_text(json.dumps(row))
+            (new/'pytest.xml').write_bytes((path.parent/'pytest.xml').read_bytes())
+            return CompletedProcess(argv,1)
+        monkeypatch.setattr(d,'run_step',lambda step,**kw:d.StepResult(step.name,step.command,0,'','',0.01))
+        result=d.run_preflight(tmp_path,bind_source=False)
+        receipt=d.build_release_evidence(tmp_path,result)
+        put(tmp_path,'release_reports/rc-test.json',receipt)
+        return CompletedProcess(argv,0)
+    monkeypatch.setattr(r,'run_observed',execute)
+    # Even an apparently admissible older receipt must not cover this failed refresh.
+    monkeypatch.setattr(r,'historical',lambda root,**kw:({fixture:{},preflight:{}},[]))
+    found,rejected,rows=r.refresh_missing_proofs(tmp_path,{},[])
+    assert len(calls)==2 and not found
+    assert rows[fixture]['status']=='SOURCE_INVALIDATED'
+    assert rows[fixture]['tests_passed']==row['passed']
+    assert rows[preflight]['status']=='RECEIPT_NOT_ADMITTED'
+    assert rows[preflight]['functional_result']=='PASS'
+    assert not rows[fixture]['evidence_admitted'] and not rows[preflight]['evidence_admitted']
+    assert {x['key'] for x in rejected}=={fixture,preflight}
+    assert r.producer_diagnostic(tmp_path,fixture,r.diagnostic_report_paths(tmp_path,fixture)) is None

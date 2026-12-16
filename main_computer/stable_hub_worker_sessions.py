@@ -690,6 +690,16 @@ class FoundationDbStableWorkerSessionStore:
                 configured_timeout_ms=STABLE_WORKER_SESSION_FDB_TRANSACTION_TIMEOUT_MS,
                 configured_retry_limit=STABLE_WORKER_SESSION_FDB_RETRY_LIMIT)
 
+    def current_ring0_acceptance_transaction(self, msk_store: Any) -> Any:
+        """Only join the active transaction on the identical configured FDB scope."""
+        from main_computer.stable_hub_msk import FoundationDbStableMultiSessionKeyStore
+        if (not isinstance(msk_store, FoundationDbStableMultiSessionKeyStore)
+                or self.namespace != msk_store.namespace
+                or self.cluster_file.resolve() != msk_store.cluster_file.resolve()
+                or self.api_version != msk_store.api_version):
+            return None
+        return getattr(self._transaction_local, "transaction", None)
+
     def _read_document(self, tr: Any, *, legacy_key: bytes, meta_key: bytes) -> dict[str, Any]:
         self._transaction_local.fdb_phase = "read_meta"
         meta_started = time.monotonic()
@@ -2682,6 +2692,7 @@ class StableHubWorkerMarketDirectory:
         worker_wallet_address: str,
         worker_account_id: str,
         force_active_sessions: bool = False,
+        assigned_ring: int | None = None,
     ) -> dict[str, Any]:
         worker_id = normalize_worker_id(worker_id)
         profile = normalize_worker_market_profile(market_profile)
@@ -2725,6 +2736,8 @@ class StableHubWorkerMarketDirectory:
                 "connected_at": str(owner.get("connected_at") or now),
                 "closed_at": "",
             }
+            if assigned_ring is not None:
+                record["assigned_ring"] = assigned_ring
             records[worker_id] = record
             self.store.save(data)
             return dict(record)

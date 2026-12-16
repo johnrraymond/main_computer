@@ -147,7 +147,17 @@ def run_regressions(out):
     tree = ET.parse(xml)
     cases = list(tree.iter('testcase'))
     passed = sum(not any(c.find(tag) is not None for tag in ('failure','error','skipped')) for c in cases)
-    return {'exit_code':rc,'selectors':list(REGRESSIONS),'passed':passed,'other':len(cases)-passed}
+    from main_computer.release_diagnostics import redact
+    failures = []
+    for case in cases:
+        for outcome in ('failure','error','skipped'):
+            bad = case.find(outcome)
+            if bad is not None:
+                failures.append({'test': (case.get('classname') or '')+'::'+(case.get('name') or ''),
+                                 'outcome': outcome, 'message': redact(bad.get('message','')),
+                                 'detail': redact(bad.text or '')})
+    return {'exit_code':rc,'selectors':list(REGRESSIONS),'passed':passed,'other':len(cases)-passed,
+            'failures': failures}
 
 
 def isolated_recovery():
@@ -182,7 +192,8 @@ def isolated_recovery():
             report['lab'] = crash.run_isolated_process_death(topology_path=topology_path,
                                 out=ROOT/BASE/'crash-runs',durability=True)
         except Exception as exc:
-            report['error_class'] = type(exc).__name__
+            from main_computer.release_diagnostics import exception_detail
+            report.update(exception_detail(exc))
             if isinstance(exc, RuntimeError) and str(exc).startswith('FA02_'):
                 report['reason'] = str(exc)
         finally:
@@ -192,7 +203,9 @@ def isolated_recovery():
                     observed = fdb.run_process(fdb.docker_command(options,'ps','-a','--format','{{.Names}}'),check=True)
                     report['container_cleanup_verified'] = name not in observed.stdout.splitlines()
             except Exception as exc:
+                from main_computer.release_diagnostics import exception_detail
                 report['cleanup_error_class'] = type(exc).__name__
+                report['cleanup_diagnostic'] = exception_detail(exc)
             if 'lab' in report and report['container_cleanup_verified'] and report['lab'].get('ok') is True:
                 report['status']='PASS'
                 if not valid_recovery(report,'durability'):

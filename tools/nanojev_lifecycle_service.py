@@ -68,6 +68,17 @@ class ComposeNanoJevController:
         self.image_name = image_name
         self.checkpoint_selector = str(checkpoint_selector).strip() or "champion"
         self.hf_repo = str(hf_repo).strip() or "johnrraymond/NanoJev-CLEF"
+        self.he_affine_enabled = os.environ.get("MAIN_COMPUTER_NANOJEV_HE_AFFINE", "1" if self.checkpoint_selector != "unified-games-v1" else "0")
+        if self.he_affine_enabled not in {"0", "1"}:
+            raise ValueError("MAIN_COMPUTER_NANOJEV_HE_AFFINE must be 0 or 1")
+        if self.he_affine_enabled == "1" and self.checkpoint_selector == "unified-games-v1":
+            raise ValueError("HE-Affine requires the current CLEF service, not the legacy runtime")
+        # The optional runtime loads an additional verified embedding and
+        # performs real CKKS startup acceptance. Allow a cold-cache startup.
+        if self.he_affine_enabled == "1":
+            self.start_timeout_seconds = max(self.start_timeout_seconds, 900.0)
+        self.he_affine_status = {"ready": False, "status": "not_probed"}
+        self.he_affine_residual_status = {"ready": False, "status": "not_probed"}
         self.backend_url = f"http://127.0.0.1:{self.backend_port}"
         self.model_loaded_once = False
         self.checkpoint_validated = False
@@ -75,6 +86,7 @@ class ComposeNanoJevController:
 
     def _env(self) -> dict[str, str]:
         env = dict(os.environ)
+        env["MAIN_COMPUTER_NANOJEV_HE_AFFINE"] = self.he_affine_enabled
         env["MAIN_COMPUTER_NANOJEV_BIND_PORT"] = str(self.backend_port)
         env["MAIN_COMPUTER_NANOJEV_CHECKPOINT"] = self.checkpoint_selector
         env["MAIN_COMPUTER_NANOJEV_HF_REPO"] = self.hf_repo
@@ -171,6 +183,8 @@ class ComposeNanoJevController:
         raise RuntimeError(f"NanoJev image inspection failed ({result.returncode}): {detail}")
 
     def health(self) -> bool:
+        self.he_affine_status = {"ready": False, "status": "backend_unavailable" if self.he_affine_enabled == "1" else "disabled"}
+        self.he_affine_residual_status = dict(self.he_affine_status)
         try:
             payload = _http_json(
                 self.backend_url + "/api/health",
@@ -187,6 +201,16 @@ class ComposeNanoJevController:
             self.health_error = "Invalid NanoJev backend health response"
             return False
         self.model_loaded_once = bool(payload.get("model_loaded_once"))
+        optional = payload.get("he_affine")
+        if self.he_affine_enabled == "1":
+            self.he_affine_status = dict(optional) if isinstance(optional, dict) else {"ready": False, "status": "not_loaded"}
+        elif isinstance(optional, dict):
+            self.he_affine_status = {"ready": False, "status": "unexpected_enabled_backend"}
+        optional_residual = payload.get("he_affine_residual")
+        if self.he_affine_enabled == "1":
+            self.he_affine_residual_status = dict(optional_residual) if isinstance(optional_residual, dict) else {"ready": False, "status": "not_loaded"}
+        elif isinstance(optional_residual, dict):
+            self.he_affine_residual_status = {"ready": False, "status": "unexpected_enabled_backend"}
         # Model and checkpoint identity are separate facts; a loaded wrong
         # checkpoint must never open the Tactical AI performance gate.
         if self.checkpoint_selector == "unified-games-v1":
@@ -577,6 +601,9 @@ class NanoJevLifecycle:
                 "backend_url": self.controller.backend_url,
                 "checkpoint_selector": getattr(self.controller, "checkpoint_selector", None),
                 "checkpoint_repo": getattr(self.controller, "hf_repo", None),
+                "he_affine_enabled": getattr(self.controller, "he_affine_enabled", "0") == "1",
+                "he_affine": getattr(self.controller, "he_affine_status", {"ready": False, "status": "disabled"}),
+                "he_affine_residual": getattr(self.controller, "he_affine_residual_status", {"ready": False, "status": "disabled"}),
                 "last_error": self.last_error,
             }
 

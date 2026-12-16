@@ -103,13 +103,22 @@ def test_paired_real_http_process_effects_and_all_process_selection(browser, iso
     lab = isolated_task_http
     page = _page(browser, lab)
     try:
+        kill = page.locator('[data-mcel-region$=".selected"] button[data-intent="intent:kill-process"]')
+        assert page.locator('button[data-intent="intent:kill-process"]').count() == 1
+        assert kill.is_visible() and not kill.is_enabled()
         _observe_and_select(page)
+        assert kill.is_visible() and kill.is_enabled()
+        lab.accept_dialog = False
+        kill.click()
+        assert not any(path.endswith('/task/action') for path, _ in lab.requests)
+        lab.accept_dialog = True
         _tool_click(page, 'terminate-process')
         _contract_receipt(page, 'terminate-process', 'command-returned')
         assert ('process', 'terminate', _INTEGRATION_PID) in lab.effects
         page.locator('[data-mcel-mode-tabs] button[data-value="all-processes"]').click()
         _observe_and_select(page, 'refresh-all')
-        _tool_click(page, 'kill-process')
+        assert kill.is_visible() and kill.is_enabled()
+        kill.click()
         _contract_receipt(page, 'kill-process', 'command-returned')
         assert ('process', 'kill', _INTEGRATION_PID) in lab.effects
         effects = [body for path, body in lab.requests if path.endswith('/task/action')]

@@ -1452,6 +1452,10 @@ class LoadedNanoJevModels:
     def catalog(self) -> dict[str, Any]:
         models = []
         for expected, runtime in self.loaded.items():
+            # Only the explicitly optional research runtime can become unhealthy
+            # without invalidating discovery of the CLEF champion.
+            if expected in {"nanojev-he-affine", "nanojev-he-affine-residual"} and getattr(runtime, "ready", False) is not True:
+                continue
             catalog = runtime.model_catalog()
             entries = catalog.get("models") if isinstance(catalog, dict) else None
             if (not isinstance(catalog, dict) or catalog.get("ready") is not True
@@ -1472,11 +1476,34 @@ class LoadedNanoJevModels:
 class ClefServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], runtime: ClefRuntime) -> None:
+    def __init__(self, address: tuple[str, int], runtime: ClefRuntime, *, affine=None, affine_status=None, residual=None, residual_status=None) -> None:
         super().__init__(address, ClefHandler)
         self.runtime = runtime
-        self.loaded_models = LoadedNanoJevModels({MODEL_ID: runtime})
+        self.affine = affine
+        self.affine_status = affine_status
+        self.residual = residual
+        self.residual_status = residual_status
+        loaded = {MODEL_ID: runtime}
+        if affine is not None:
+            loaded["nanojev-he-affine"] = affine
+        if residual is not None:
+            loaded["nanojev-he-affine-residual"] = residual
+        self.loaded_models = LoadedNanoJevModels(loaded)
         self.inference_slots = threading.BoundedSemaphore(MAX_PENDING_INFERENCE)
+
+    def health(self):
+        result = self.runtime.health()
+        if self.affine_status is not None:
+            result = dict(result, he_affine=dict(self.affine_status))
+            if self.affine is not None:
+                result["he_affine"]["ready"] = self.affine.ready
+                result["he_affine"]["status"] = "ready" if self.affine.ready else "inference_failed"
+        if self.residual_status is not None:
+            result = dict(result, he_affine_residual=dict(self.residual_status))
+            if self.residual is not None:
+                result["he_affine_residual"]["ready"] = self.residual.ready
+                result["he_affine_residual"]["status"] = "ready" if self.residual.ready else "inference_failed"
+        return result
 
 
 class ClefHandler(BaseHTTPRequestHandler):
@@ -1497,7 +1524,7 @@ class ClefHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/api/health":
-            self._send(200, self.server.runtime.health())
+            self._send(200, self.server.health())
             return
         if self.path == "/api/models":
             try:
@@ -1549,14 +1576,38 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     runtime = ClefRuntime(repo_id=args.repo_id, revision=args.revision)
-    server = ClefServer((args.host, int(args.port)), runtime)
+    affine = None
+    affine_status = None
+    residual = None
+    residual_status = None
+    if os.environ.get("MAIN_COMPUTER_NANOJEV_HE_AFFINE", "0") == "1":
+        try:
+            from affine_service import AffineRuntime
+            affine = AffineRuntime(offline=os.environ.get("HF_HUB_OFFLINE", "0") == "1")
+            affine_status = {"status": "ready", "ready": True, "startup_check": affine.self_check}
+        except Exception as exc:
+            # Optional model failures are explicit; CLEF retains its own readiness.
+            affine_status = {"status": "load_failed", "ready": False,
+                             "error": f"{type(exc).__name__}: {exc}"}
+            print(json.dumps({"event": "nanojev_he_affine_load_failed", **affine_status}), flush=True)
+        try:
+            from affine_service import AffineRuntime
+            residual = AffineRuntime(offline=os.environ.get("HF_HUB_OFFLINE", "0") == "1",
+                                     residual=True, shared=affine)
+            residual_status = {"status": "ready", "ready": True, "startup_check": residual.self_check}
+        except Exception as exc:
+            residual_status = {"status": "load_failed", "ready": False,
+                               "error": f"{type(exc).__name__}: {exc}"}
+            print(json.dumps({"event": "nanojev_he_affine_residual_load_failed", **residual_status}), flush=True)
+    server = ClefServer((args.host, int(args.port)), runtime, affine=affine, affine_status=affine_status,
+                        residual=residual, residual_status=residual_status)
     print(
         json.dumps(
             {
                 "event": "nanojev_clef_service_ready",
                 "host": args.host,
                 "port": int(args.port),
-                **runtime.health(),
+                **server.health(),
             },
             sort_keys=True,
         ),

@@ -246,6 +246,21 @@ def SOWs.pump_start(extended: Bool,+conn: String) -> IO(String):
 
 def SOWs.finish_connection(+conn: String) -> IO(Unit):
   do IO<Unit>:
+    raw : String <- Service.raw("http_raw_mode",conn)
+    SOWs.finish_kind(Service.flag(raw),conn)
+
+def SOWs.finish_kind(raw: Bool,+conn: String) -> IO(Unit):
+  match raw:
+    case True{}:
+      do IO<Unit>:
+        closed : String <- Service.raw("ws_shutdown",conn)
+        retired : String <- Service.raw("ws_task_done",conn)
+        IO.pure(Unit,Unit{})
+    case False{}:
+      SOWs.finish_websocket(conn)
+
+def SOWs.finish_websocket(+conn: String) -> IO(Unit):
+  do IO<Unit>:
     code : String <- Service.raw("integer","1000")
     reason : String <- Service.raw("text","")
     result : String <- SOWs.close(conn,code,reason)
@@ -480,15 +495,21 @@ def reviewed_prefix_alternatives(pattern):
     if all(reviewed_search_regex(arm) and not arm.endswith(('$',r'\Z')) for arm in arms):return arms
     return None
 
-BUILTINS = {'str','repr','bool','len','isinstance','dict','list','tuple','set','sorted','max','min','int','range','enumerate','print','getattr','hasattr','setattr','sum','all','any','open','id','type','callable','float','format','iter','next','object','divmod','bytes','bytearray','hex','round','map','pow'}
+BUILTINS = {'str','repr','bool','len','isinstance','dict','list','tuple','set','sorted','max','min','int','range','enumerate','print','getattr','hasattr','setattr','sum','all','any','open','id','type','issubclass','callable','float','format','iter','next','object','divmod','bytes','bytearray','hex','round','map','pow'}
 ERRORS = {'ValueError','TypeError','RuntimeError','KeyError','IndexError','AttributeError','NameError','UnboundLocalError','OSError','TimeoutError','ConnectionError','FileNotFoundError','FileExistsError','Exception','BaseException','JSONDecodeError','AssertionError','ZeroDivisionError','OverflowError','UnicodeError','UnicodeDecodeError','UnicodeEncodeError','StopIteration','ImportError','ModuleNotFoundError','KeyboardInterrupt','BlockingIOError','InterruptedError','PermissionError','NotADirectoryError','IsADirectoryError'}
 FOREIGN_IMPORTS = {'fdb':{'api_version','open','tuple','tuple.pack','tuple.range','FDBError','transactional'},'fdb.tuple':{'pack','range'},'json':{'loads','dumps','JSONDecodeError'},'pathlib':{'Path'},'re':{'fullmatch','findall','compile'},'threading':{'Lock','RLock','Event','Condition','Thread','Timer','local','get_ident','current_thread','main_thread'},'queue':{'Queue','Empty','Full'},'collections':{'deque'},'typing':None,'http':{'HTTPStatus','HTTPStatus.OK','HTTPStatus.SERVICE_UNAVAILABLE'},'argparse':{'ArgumentParser'},'os':{'getenv','environ','path','fsync','replace'},'tempfile':{'NamedTemporaryFile'},'hashlib':{'sha256'},'hmac':{'new'},'base64':{'b64encode','urlsafe_b64encode','b64decode','urlsafe_b64decode','binascii','binascii.Error'},'secrets':{'token_urlsafe'},'time':{'time_ns','monotonic_ns','monotonic','sleep'},'sys':{'stderr','stdout'},'contextlib':{'nullcontext'},'cryptography.exceptions':{'InvalidSignature'},'websockets.exceptions':{'ConnectionClosed'},'websockets.sync.server':{'serve'},'dataclasses':{'dataclass','replace','asdict','field','is_dataclass','FrozenInstanceError'},'datetime':{'datetime','datetime.now','datetime.fromisoformat','timezone','timezone.utc','timedelta'},'cryptography.hazmat.primitives':{'hashes','serialization','hashes.SHA256','serialization.Encoding','serialization.Encoding.PEM','serialization.Encoding.DER','serialization.PublicFormat','serialization.PublicFormat.SubjectPublicKeyInfo','serialization.load_pem_public_key'},'cryptography.hazmat.primitives.asymmetric':{'ec','ec.SECP256R1','ec.ECDSA','ec.EllipticCurvePublicKey','ec.generate_private_key'}}
+FOREIGN_IMPORTS['websockets.exceptions'].add('InvalidHandshake')
+FOREIGN_IMPORTS['pathlib'].update(('PureWindowsPath','PurePosixPath'))
+FOREIGN_IMPORTS['unicodedata']={'normalize'}
+BUILTINS.add('frozenset')
 FOREIGN_IMPORTS["http.client"]={"HTTPConnection","HTTPSConnection","HTTPResponse","HTTPException"}
 from http import HTTPStatus as _CompilerHTTPStatus
 HTTP_STATUS_VALUES={"HTTPStatus."+name:int(value) for name,value in _CompilerHTTPStatus.__members__.items()}
 FOREIGN_IMPORTS["http"].update(HTTP_STATUS_VALUES)
 from .service_http_source import WIRE_MODULE, WIRE
 FOREIGN_IMPORTS[WIRE_MODULE]=set(WIRE)
+FOREIGN_IMPORTS["socketserver"]={"ThreadingMixIn"}
+FOREIGN_IMPORTS["wsgiref.simple_server"]={"make_server"}
 from .service_private_https import PRIVATE_MODULE
 FOREIGN_IMPORTS[PRIVATE_MODULE]={'open_route'}
 FOREIGN_IMPORTS['ipaddress']={'ip_address'}
@@ -498,10 +519,15 @@ FOREIGN_IMPORTS['eth_utils']={'keccak','to_checksum_address'}
 FOREIGN_IMPORTS['eth_account']={'Account','Account.from_key','Account.sign_transaction'}
 FOREIGN_IMPORTS['secrets'].update(('compare_digest','token_hex'))
 FOREIGN_IMPORTS['contextlib'].add('contextmanager')
+FOREIGN_IMPORTS['dataclasses'].update(('InitVar','fields','MISSING'))
+FOREIGN_IMPORTS['functools']={'wraps'}
+FOREIGN_IMPORTS['enum']={'Enum'}
+FOREIGN_IMPORTS['types']={'MappingProxyType','UnionType'}
+FOREIGN_IMPORTS['threading'].add('BoundedSemaphore')
 FOREIGN_IMPORTS['abc']={'ABC','abstractmethod'}
 FOREIGN_IMPORTS['collections.abc']={'Callable','Sequence','Mapping','Iterable'}
 FOREIGN_IMPORTS['logging']={'getLogger'}
-FOREIGN_IMPORTS['os'].update(('getpid','chmod'))
+FOREIGN_IMPORTS['os'].update(('getpid','geteuid','chmod'))
 FOREIGN_IMPORTS['platform']={'machine'}
 FOREIGN_IMPORTS['importlib']={'import_module'}
 FOREIGN_IMPORTS['random']={'Random','SystemRandom'}
@@ -526,9 +552,10 @@ OS_CONSTANTS={'os':{'O_RDONLY','O_WRONLY','O_RDWR','O_CREAT','O_EXCL','O_TRUNC',
 FOREIGN_IMPORTS['os'].update(OS_CONSTANTS['os']|{'open','close','fdopen','fchmod','stat','lstat','unlink','path.exists','path.lexists','path.getsize'})
 FOREIGN_IMPORTS['errno']=OS_CONSTANTS['errno']
 FOREIGN_IMPORTS['signal']=OS_CONSTANTS['signal'] # constants only; callbacks not admitted
-FOREIGN_IMPORTS['stat']={'S_ISDIR','S_ISREG','S_ISLNK'}
+FOREIGN_IMPORTS['stat']={'S_ISDIR','S_ISREG','S_ISLNK','S_IMODE'}
 FOREIGN_IMPORTS['tempfile'].add('mkstemp')
-FOREIGN_IMPORTS['psutil']={'pid_exists'} # liveness is not process identity
+PSUTIL_ERRORS={'NoSuchProcess','AccessDenied'}
+FOREIGN_IMPORTS['psutil']={'pid_exists','Process'}|PSUTIL_ERRORS
 PROCESS_CONSTANTS={'PIPE':-1,'STDOUT':-2,'DEVNULL':-3}
 PROCESS_ERRORS={'SubprocessError','TimeoutExpired','CalledProcessError'}
 FOREIGN_IMPORTS['subprocess']={'run','CompletedProcess'}|set(PROCESS_CONSTANTS)|PROCESS_ERRORS
@@ -551,11 +578,16 @@ FOREIGN_IMPORTS['weakref']={'WeakValueDictionary','ref'}
 ERRORS.add('LookupError')
 # Shared common-library extensions; no runtime import or placeholder bindings.
 FOREIGN_IMPORTS['copy']={'deepcopy'}
+FOREIGN_IMPORTS['shutil']={'rmtree'}
+# Canonical YAML data subset: safe loading only; unsupported syntax raises YAMLError.
+FOREIGN_IMPORTS['yaml']={'safe_load','YAMLError'}
+FOREIGN_IMPORTS['collections'].add('defaultdict')
 FOREIGN_IMPORTS['os'].update(('environ.get','urandom'))
 FOREIGN_IMPORTS['time'].add('perf_counter')
 FOREIGN_IMPORTS['secrets'].update(('randbelow','choice'))
 FOREIGN_IMPORTS['hmac'].add('compare_digest')
 FOREIGN_IMPORTS['json'].add('dump')
+FOREIGN_IMPORTS['traceback']={'format_exc'}
 
 
 BINOPS = {ast.Add:'add',ast.Sub:'sub',ast.Mult:'mul',ast.Div:'join',ast.FloorDiv:'floordiv',ast.Mod:'mod',ast.LShift:'bit_left',ast.RShift:'bit_right',ast.BitAnd:'bit_and',ast.BitOr:'bit_or',ast.BitXor:'bit_xor'}
@@ -599,11 +631,21 @@ class SourceModule:
     functions: dict = field(default_factory=dict)
     classes: dict = field(default_factory=dict)
     base_classes: dict = field(default_factory=dict)
+    mapping_delegates: dict = field(default_factory=dict)
+    ordinary_slots: dict = field(default_factory=dict)
+    dict_delegates: dict = field(default_factory=dict)
     http_kinds: dict = field(default_factory=dict)
     http11_classes: set = field(default_factory=set)
     properties: dict = field(default_factory=dict)
     errors: dict = field(default_factory=dict)
     error_ctors: dict = field(default_factory=dict)
+    error_validators: dict = field(default_factory=dict)
+    error_field_helpers: dict = field(default_factory=dict)
+    inherited_error_ctors: dict = field(default_factory=dict)
+    record_errors: set = field(default_factory=set)
+    slotted_records: set = field(default_factory=set)
+    explicit_repr_records: set = field(default_factory=set)
+    record_initvar_defaults: dict = field(default_factory=dict)
     mutable_records: set = field(default_factory=set)
     bindings: set = field(default_factory=set)
     initializers: list = field(default_factory=list)
@@ -611,6 +653,9 @@ class SourceModule:
     value_imports: set = field(default_factory=set)
     literal_defaults: dict = field(default_factory=dict)
     frozen_records: dict = field(default_factory=dict)
+    enum_members: dict = field(default_factory=dict)
+    record_init_params: dict = field(default_factory=dict)
+    record_initvars: dict = field(default_factory=dict)
     classmethods: dict = field(default_factory=dict)
     static_methods: dict = field(default_factory=dict)
     class_constants: dict = field(default_factory=dict)
@@ -633,7 +678,7 @@ class Compiler:
         self.without_temporal=bool(without_temporal)
         if self.without_temporal and (not self.project_root or filename.replace('\\','/')!='main_computer/stable_hub.py'):raise ValueError('Temporal exclusion restricted to Stable Hub entry')
         self.early_parents=set();self.partial_imports=[];self.generator_targets=[];self.generator_runtime=False;self.runtime_import_nodes={};self.lazy_modules=set();self.runtime_module_objects=False
-        self.defs=[];self.serial=0;self.modules={};self.loading=set();self.compiled=set();self.parents={};self.scope='';self.integer_runtime=False;self.value_library=None;self.stateful_decimal=False;self.thread_targets={};self.thread_runtime=False;self.join_runtime=False;self.queue_poll_runtime=False;self.callbacks={};self.callback_targets={};self.callback_signatures={};self.callback_packed=False;self.callback_calls=set();self.callback_threads=set();self.ws_runtime=False;self.bound_ws_callbacks=set();self.fdb_runtime=False;self.fdb_transaction_runtime=False;self.fdb_decorator_receivers={};self.wait_runtime=False;self.service_entry=False;self.http_runtime=False;self.http_linked_runtime=False
+        self.defs=[];self.serial=0;self.modules={};self.loading=set();self.compiled=set();self.parents={};self.scope='';self.integer_runtime=False;self.value_library=None;self.stateful_decimal=False;self.thread_targets={};self.thread_runtime=False;self.join_runtime=False;self.queue_poll_runtime=False;self.callbacks={};self.wraps_decorators={};self.callback_targets={};self.callback_signatures={};self.callback_packed=False;self.callback_calls=set();self.callback_threads=set();self.ws_runtime=False;self.bound_ws_callbacks=set();self.fdb_runtime=False;self.fdb_transaction_runtime=False;self.fdb_decorator_receivers={};self.wait_runtime=False;self.service_entry=False;self.http_runtime=False;self.http_linked_runtime=False
         name=module_name or filename.replace('\\','/').removesuffix('.py').replace('/','.').removesuffix('.__init__')
         if self.project_root:
             self.ensure_parents(name)
@@ -688,17 +733,15 @@ class Compiler:
         if self.without_temporal:
             from .service_optional_temporal import lower as lower_optional_temporal
             tree=lower_optional_temporal(tree,path,source)
-        # Deployment target is POSIX (Linux ELF). Do not lower the Windows DLL
-        # branch as a callable native operation on the Linux target. Exact
-        # platform condition only, and only with unshadowed imports.
-        if any(isinstance(x,ast.Import) and any(a.name=='sys' and a.asname is None for a in x.names) for x in tree.body) and not any(isinstance(x,ast.Name) and isinstance(x.ctx,(ast.Store,ast.Del)) and x.id=='sys' or isinstance(x,ast.arg) and x.arg=='sys' for x in ast.walk(tree)):
-            class PosixPlatform(ast.NodeTransformer):
-                def visit_If(self,node):
-                    test=node.test.values[0] if isinstance(node.test,ast.BoolOp) and isinstance(node.test.op,ast.And) else node.test
-                    if isinstance(test,ast.Compare) and ast.dump(test.left)==ast.dump(ast.Attribute(value=mkname('sys'),attr='platform',ctx=ast.Load())) and len(test.ops)==1 and isinstance(test.ops[0],ast.Eq) and len(test.comparators)==1 and isinstance(test.comparators[0],ast.Constant) and test.comparators[0].value=='win32':
-                        return [self.visit(x) for x in node.orelse] or ast.copy_location(ast.Pass(),node)
-                    return self.generic_visit(node)
-            tree=PosixPlatform().visit(tree)
+        # The native service backend targets Linux ELF, independently of the
+        # controller's OS. Keep target specialization before eager linkage.
+        from .service_target_platform import lower as lower_platform
+        tree=lower_platform(tree,self.project_root)
+        platform_omitted=getattr(tree,"_so_platform_omitted",set())
+        from .service_tcp_linked import lower as lower_tcp
+        tree=lower_tcp(tree,path,linked=self.project_root is not None)
+        from .service_wsgi_linked import lower as lower_wsgi
+        tree=lower_wsgi(tree,path,linked=self.project_root is not None)
         from .service_atomic_wrapper import lower as lower_atomic_wrapper
         tree=lower_atomic_wrapper(tree,path)
         from .object_normalization import normalize
@@ -707,6 +750,7 @@ class Compiler:
         if any(isinstance(x,ast.AsyncFunctionDef) for x in tree.body):
             from .scopes_async import ScopeAsyncPass
             tree=ScopeAsyncPass(path)._pure_async(tree)
+        tree._so_platform_omitted=platform_omitted
         mod=SourceModule(name,path,tree,source_text_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest());self.modules[name]=mod;self.loading.add(name)
         self.parents.update({c:n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)})
         try:self.scan(mod)
@@ -793,6 +837,7 @@ class Compiler:
                 for module,member,name,unaliased_dotted in rows:
                     local=self.local_module(module,mod,n)
                     if local:
+                        if member in getattr(local.tree,'_so_platform_omitted',set()):self.fail(n,'Windows-only export unavailable on Linux target: '+module+'.'+member,mod)
                         if member is None:
                             if '.' in module and name==module.split('.')[0]:
                                 top=module.split('.')[0]
@@ -850,26 +895,55 @@ class Compiler:
                 continue
             if isinstance(n,ast.ClassDef):
                 self.bind(mod,n.name,None,n)
+                if len(n.bases)==1 and self.lookup_binding(n.bases[0],Scope(mod,top=True))==('foreign','enum','Enum'):
+                    if n.decorator_list or n.keywords:self.fail(n,'custom enum metaclass or decorator not admitted',mod)
+                    members={}
+                    for st in n.body:
+                        if isinstance(st,ast.Pass) or isinstance(st,ast.Expr) and isinstance(st.value,ast.Constant) and type(st.value.value) is str:continue
+                        if not (isinstance(st,ast.Assign) and len(st.targets)==1 and isinstance(st.targets[0],ast.Name) and not st.targets[0].id.startswith('_') and isinstance(st.value,ast.Constant) and type(st.value.value) in (str,int,bool,type(None))):self.fail(st,'enum requires literal scalar members; custom enum protocol not linked',mod)
+                        name=st.targets[0].id
+                        if name in members or name in ('name','value'):self.fail(st,'reserved or repeated enum member',mod)
+                        members[name]=st.value
+                    if not members:self.fail(n,'empty enum extension domain not linked',mod)
+                    mod.enum_members[n.name]=members;mod.classes[n.name]={};mod.initializers.append(('enum_declare',(n.name,members),None));continue
                 if n.decorator_list:
                     self.prepare_frozen_record(mod,n,future)
                 if n.decorator_list or n.keywords:self.fail(n,'decorated class/metaclass needs runtime class construction',mod)
-                if len(n.bases)==1 and isinstance(n.bases[0],ast.Name) and n.bases[0].id in ERRORS|set(mod.errors):
+                if n.name not in mod.record_errors and len(n.bases)==1 and isinstance(n.bases[0],ast.Name) and n.bases[0].id in ERRORS|set(mod.errors):
                     body=[x for x in n.body if not (isinstance(x,ast.Pass) or isinstance(x,ast.Expr) and isinstance(x.value,ast.Constant) and type(x.value.value) is str)]
-                    if n.bases[0].id in mod.error_ctors:self.fail(n,"inherited custom exception constructor not linked",mod)
-                    if body:self.prepare_error_constructor(mod,n,body)
+                    base=n.bases[0].id
+                    if base in mod.record_errors:self.fail(n,"inherited record exception constructor not linked",mod)
+                    if base in mod.error_ctors:
+                        if body:self.fail(n,"overridden inherited custom exception constructor not linked",mod)
+                        # Reuse the declaration-time signature, defaults and fields.
+                        # Keep the subclass name for the native exception carrier;
+                        # guarded constructors call the original validator once.
+                        mod.error_ctors[n.name]=mod.error_ctors[base]
+                        mod.inherited_error_ctors[n.name]=mod.inherited_error_ctors.get(base,base)
+                    elif body:self.prepare_error_constructor(mod,n,body)
                     mod.errors[n.name]=n.bases[0].id;continue
                 if len(n.bases)==1 and self.lookup_binding(n.bases[0],Scope(mod,top=True))==('foreign','typing','Protocol'):
                     if not future or any(not (isinstance(st,ast.FunctionDef) and not st.decorator_list and len(st.body)==1 and isinstance(st.body[0],ast.Expr) and isinstance(st.body[0].value,ast.Constant) and st.body[0].value.value is Ellipsis or isinstance(st,ast.Expr) and isinstance(st.value,ast.Constant) and type(st.value.value) is str or isinstance(st,ast.Pass) or isinstance(st,ast.AnnAssign) and isinstance(st.target,ast.Name) and st.simple==1 and st.value is None) for st in n.body):self.fail(n,'only annotation-only Protocol declarations supported',mod)
                     mod.protocols.add(n.name);mod.imports[n.name]=('type_only',mod.name,n.name);continue
+                from .service_wsgi_linked import prepare_mixin
+                prepare_mixin(self,mod,n,Scope(mod,top=True))
+                from .service_mapping_protocol import prepare as prepare_mapping, prepare_dict
+                mapping=prepare_mapping(self,mod,n,Scope(mod,top=True))
+                if mapping:mod.mapping_delegates[n.name]=mapping
+                dict_delegate=prepare_dict(self,mod,n,Scope(mod,top=True))
+                if dict_delegate:mod.dict_delegates[n.name]=dict_delegate
                 abc_root=len(n.bases)==1 and self.lookup_binding(n.bases[0],Scope(mod,top=True))==('foreign','abc','ABC')
-                if n.bases and not abc_root:
+                if n.bases and not abc_root and not mapping and not dict_delegate and n.name not in mod.record_errors:
                     # Single inheritance in the linked project retains the
                     # defining module and exact runtime receiver identity.
                     if len(n.bases)!=1 or not self.project_root:self.fail(n,'class inheritance not lowered',mod)
                     base=self.lookup_binding(n.bases[0],Scope(mod,top=True))
                     if not base or base[0] not in ('class','local_export') or base[2] not in self.modules[base[1]].classes:self.fail(n,'base must be a previously resolved ordinary source class',mod)
                     bm=self.modules[base[1]];bc=base[2]
-                    if bc in bm.frozen_records or n.name in mod.frozen_records or bm.classmethods.get(bc) or any(m.startswith('_py12_super_') for m in bm.classes[bc]):self.fail(n,'specialized record/C3/classmethod inheritance not linked',mod)
+                    if bc in bm.enum_members:self.fail(n,'enum inheritance outside literal declaration domain',mod)
+                    if bc in bm.mapping_delegates or bc in bm.dict_delegates:self.fail(n,'derived Mapping delegation not linked',mod)
+                    if bc in bm.ordinary_slots:self.fail(n,'inheritance from ordinary slotted class not linked',mod)
+                    if bc in bm.frozen_records or (bm.classmethods.get(bc) and bm is not mod) or any(m.startswith('_py12_super_') for m in bm.classes[bc]):self.fail(n,'specialized record/C3/classmethod inheritance not linked',mod)
                     mod.base_classes[n.name]=(bm.name,bc)
                 http_kind=getattr(n,'_so_http_kind',None)
                 if n.name in mod.base_classes:
@@ -879,14 +953,21 @@ class Compiler:
                 if http_kind and not getattr(n,'_so_http_kind',None):
                     from .service_http_linked import UNLINKED_HANDLER, UNLINKED_SERVER
                     unsupported=UNLINKED_HANDLER if http_kind=='handler' else UNLINKED_SERVER
+                    if http_kind=='tcp_handler':unsupported={'__init__'}
+                    if http_kind=='tcp_server':unsupported=UNLINKED_SERVER|{'process_request','process_request_thread','finish_request','shutdown_request','close_request','serve_forever','shutdown','server_close'}
+                    if http_kind=='wsgi_server':
+                        unsupported=(UNLINKED_SERVER-{'server_bind'})|{'__init__','process_request_thread','finish_request','shutdown_request','close_request'}
                     for method in n.body:
-                        if isinstance(method,ast.FunctionDef) and (method.name in unsupported or method.name.startswith('_native_')) and not (method.name=='log_message' and getattr(method,'_so_http_log_linked',False)):self.fail(method,'HTTP lifecycle override not linked: '+method.name,mod)
-                methods={};properties={};constants={};abstract=set()
+                        if isinstance(method,ast.FunctionDef) and (method.name in unsupported or method.name.startswith('_native_') or http_kind=='wsgi_server' and method.name.startswith('_wsgi_')) and not (method.name=='log_message' and getattr(method,'_so_http_log_linked',False)):self.fail(method,'HTTP lifecycle override not linked: '+method.name,mod)
+                methods={};properties={};constants=dict(mod.class_constants.get(n.name,{}));abstract=set()
                 if n.name in mod.base_classes:
                     bm,bc=mod.base_classes[n.name];abstract.update(self.modules[bm].abstract_methods.get(bc,set()))
                 for m in n.body:
                     if isinstance(m,ast.FunctionDef):
-                        if m.name in methods or m.name in properties or m.name in constants or m.name in mod.classmethods.get(n.name,{}) or m.name in mod.static_methods.get(n.name,{}) or m.name.startswith('__') and m.name!='__init__' and not (m.name=='__post_init__' and n.name in mod.frozen_records):self.fail(m,'dynamic method protocol not lowered',mod)
+                        if m.name in methods or m.name in properties or m.name in constants or m.name in mod.classmethods.get(n.name,{}) or m.name in mod.static_methods.get(n.name,{}) or m.name.startswith('__') and m.name not in ('__init__','__enter__','__exit__') and not (m.name=='__post_init__' and n.name in mod.frozen_records or m.name=='__str__' and n.name in mod.record_errors or m.name=='__repr__' and n.name in mod.explicit_repr_records or mapping and m.name in ('__getitem__','__iter__','__len__','__repr__','__hash__') or dict_delegate and m.name in ('__iter__','__len__')):self.fail(m,'dynamic method protocol not lowered',mod)
+                        if m.name in ('__enter__','__exit__'):
+                            from .service_object_context import validate_method
+                            validate_method(self,mod,m)
                         is_abstract=len(m.decorator_list)==1 and self.lookup_binding(m.decorator_list[0],Scope(mod,top=True))==('foreign','abc','abstractmethod')
                         if is_abstract:
                             if not (abc_root or n.name in mod.base_classes and bc in self.modules[bm].abstract_methods):self.fail(m,'abstractmethod requires linked ABC domain',mod)
@@ -911,11 +992,34 @@ class Compiler:
                         if m.name=='__init__' and any(isinstance(t,ast.Return) and t.value is not None and not (isinstance(t.value,ast.Constant) and t.value.value is None) for t in ast.walk(m)):self.fail(m,'constructor must return None',mod)
                         if not (m.args.posonlyargs or m.args.args) or (m.args.posonlyargs or m.args.args)[0].arg!='self':self.fail(m,'instance method needs self',mod)
                         (properties if getter else methods)[m.name]=m
+                    elif (mapping or dict_delegate) and isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and m.targets[0].id=='__slots__':continue
+                    elif isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and m.targets[0].id=='__slots__':
+                        if n.bases or http_kind or n.name in mod.frozen_records or n.name in mod.ordinary_slots:self.fail(m,'ordinary slots require a base-free source class',mod)
+                        values=m.value.elts if isinstance(m.value,(ast.Tuple,ast.List)) else [m.value]
+                        if not all(isinstance(v,ast.Constant) and type(v.value) is str and v.value.isascii() and v.value.isidentifier() and not v.value.startswith('__') and len(v.value)<=200 for v in values):self.fail(m,'slots require literal ordinary identifiers without mangling or special descriptors',mod)
+                        names=tuple(v.value for v in values)
+                        if len(set(names))!=len(names):self.fail(m,'duplicate ordinary slot',mod)
+                        mod.ordinary_slots[n.name]=names;continue
                     elif http_kind and isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and isinstance(m.value,ast.Constant) and ((http_kind=='server' and m.targets[0].id=='daemon_threads' and m.value.value is True) or (http_kind=='handler' and m.targets[0].id=='protocol_version' and m.value.value=='HTTP/1.1')):continue
-                    elif n.name not in mod.frozen_records and isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and (not http_kind or http_kind=='handler' and m.targets[0].id in ('server_version','sys_version') and isinstance(m.value,ast.Constant) and type(m.value.value) is str and m.value.value.isascii() and all(32<=ord(ch)<127 for ch in m.value.value)):
+                    elif n.name not in mod.frozen_records and isinstance(m,ast.Assign) and len(m.targets)==1 and isinstance(m.targets[0],ast.Name) and (not http_kind or http_kind in ('server','wsgi_server','tcp_server') or http_kind=='handler' and m.targets[0].id in ('server_version','sys_version') and isinstance(m.value,ast.Constant) and type(m.value.value) is str and m.value.value.isascii() and all(32<=ord(ch)<127 for ch in m.value.value)):
                         from .project import literal
                         field_name=m.targets[0].id;value=literal(m.value)
+                        if http_kind=='tcp_server':
+                            from socketserver import ThreadingTCPServer
+                            if hasattr(ThreadingTCPServer,field_name) and not (field_name in ('daemon_threads','allow_reuse_address','allow_reuse_port','block_on_close') and isinstance(m.value,ast.Constant) and type(m.value.value) is bool and (field_name!='allow_reuse_port' or not m.value.value)):self.fail(m,'TCP server configuration not linked',mod)
+                        if http_kind in ('server','wsgi_server'):
+                            from http.server import ThreadingHTTPServer
+                            if field_name=='_wsgi_multithread' and http_kind=='wsgi_server' and not (getattr(n,'_so_http_kind',None) or getattr(n,'_so_wsgi_mixin',False)):
+                                self.fail(m,'WSGI concurrency configuration is compiler-owned',mod)
+                            wsgi_flag=http_kind=='wsgi_server' and field_name in ('daemon_threads','block_on_close') and getattr(n,'_so_wsgi_mixin',False) and isinstance(m.value,ast.Constant) and m.value.value is (field_name=='daemon_threads')
+                            if hasattr(ThreadingHTTPServer,field_name) and not wsgi_flag and not (isinstance(m.value,ast.Constant) and (field_name=='allow_reuse_address' and type(m.value.value) is bool or field_name=='allow_reuse_port' and m.value.value is False)):
+                                self.fail(m,'HTTP server configuration not linked: '+field_name,mod)
                         if value is None and isinstance(m.value,ast.Constant) and type(m.value.value) is float and math.isfinite(m.value.value):value=m.value
+                        if value is None and not http_kind:
+                            self.declaration_class_scope(m.value,n,m,mod)
+                            if self.declaration_value(m.value,mod):
+                                self.validate_eager_import_reads(m.value,mod)
+                                value=m.value
                         if value is None or field_name.startswith('__') or field_name in constants or field_name in methods or field_name in properties or field_name in mod.classmethods.get(n.name,{}) or field_name in abstract:self.fail(m,'class attribute needs a unique immutable scalar declaration',mod)
                         constants[field_name]=value
                         mod.initializers.append(('class_constant',(n.name,field_name,value),None))
@@ -925,6 +1029,14 @@ class Compiler:
                 if n.name in mod.base_classes:
                     bm,bc=mod.base_classes[n.name]
                     if mod.classmethods.get(n.name):self.fail(n,'inherited classmethod descriptors not linked',mod)
+                    for member,original in self.modules[bm].classmethods.get(bc,{}).items():
+                        if bm!=mod.name or member in methods or member in properties or member in constants or member in abstract:
+                            self.fail(n,'inherited classmethod descriptor conflict not linked',mod)
+                        inherited=copy.deepcopy(original)
+                        for node in ast.walk(inherited):
+                            if getattr(node,'_so_class_constructor_receiver',False):node.id=n.name
+                        self.parents.update({child:parent for parent in ast.walk(inherited) for child in ast.iter_child_nodes(parent)})
+                        mod.classmethods.setdefault(n.name,{})[member]=inherited
                     for field_name in constants:
                         if self.method_owner(self.modules[bm],bc,field_name) or self.method_owner(self.modules[bm],bc,field_name,property_=True):self.fail(n,'class constant shadows inherited descriptor',mod)
                     for name in methods:
@@ -939,6 +1051,7 @@ class Compiler:
                     if not (explicit or inherited):self.fail(n,'linked HTTP handler requires explicit HTTP/1.1',mod)
                     mod.http11_classes.add(n.name)
                     if '__init__' in methods:self.fail(n,'custom handler constructor not linked',mod)
+                if n.name in mod.ordinary_slots and set(mod.ordinary_slots[n.name]) & (set(methods)|set(properties)|set(constants)|set(mod.classmethods.get(n.name,{}))|set(mod.static_methods.get(n.name,{}))):self.fail(n,'slot conflicts with class member',mod)
                 mod.classes[n.name]=methods;mod.properties[n.name]=properties
                 if constants:mod.class_constants[n.name]=constants
                 if abc_root or n.name in mod.base_classes and bc in self.modules[bm].abstract_methods:mod.abstract_methods[n.name]=abstract
@@ -965,7 +1078,8 @@ class Compiler:
                             first,last=value.values
                             if isinstance(first,ast.Name) and first.id in params and isinstance(last,ast.Attribute) and isinstance(last.value,ast.Name) and last.value.id=='self' and last.attr in methods and last.attr!='__init__' and last.attr not in mod.static_methods.get(n.name,{}) and not getattr(methods[last.attr],'_so_contextmanager_yield',None):
                                 fields.add(st.targets[0].attr);last._so_callback_default=True
-                    if getattr(n,"_so_http_kind",None)=="server":fields.add("_native_handler_factory")
+                    if getattr(n,"_so_http_kind",None) in ("server","tcp_server"):fields.add("_native_handler_factory")
+                    if getattr(n,"_so_http_kind",None)=="wsgi_server":fields.add("_wsgi_application")
                     mod.callback_fields[n.name]=fields
                 continue
             if isinstance(n,(ast.Assign,ast.AnnAssign)):
@@ -991,6 +1105,9 @@ class Compiler:
                     mod.literal_defaults[targets[0].id]=n.value
                 self.validate_eager_import_reads(n.value,mod)
                 mod.initializers.append(('stmt',n,None));continue
+            if isinstance(n,ast.For) and self.constructor_install_loop(n,mod):
+                self.bind(mod,n.target.id,None,n.target)
+                mod.initializers.append(('stmt',n,None));continue
             from .project import main_guard
             exit_guard=False
             if isinstance(n,ast.If) and len(n.body)==1 and isinstance(n.body[0],ast.Raise) and n.body[0].cause is None:
@@ -1007,13 +1124,36 @@ class Compiler:
     def prepare_error_constructor(self,mod,cls,body):
         # Reviewed declarative exception constructors: base message plus
         # named instance fields sourced from the explicitly bound arguments.
-        # Arbitrary effects, overridden protocols and inherited custom
-        # constructors remain outside this lowering.
+        # Arbitrary effects and overridden constructor protocols remain
+        # outside this lowering; unchanged inheritance reuses this metadata.
         if len(body)!=1 or not isinstance(body[0],ast.FunctionDef) or body[0].name!='__init__' or cls.bases[0].id not in ERRORS:
             self.fail(cls,'custom exception constructor not linked',mod)
         fn=body[0];self.signature(fn,mod)
         if fn.args.vararg or fn.args.kwarg or not fn.args.args or fn.args.args[0].arg!='self':self.fail(fn,'invalid exception constructor signature',mod)
         params=self.params(fn,1)[0];steps=fn.body
+        # Guard-only constructors may validate their bound arguments before
+        # assigning instance fields. Keep the guards and message in an
+        # ordinary compiled helper in the declaring module, rather than
+        # executing them at translation time or dropping validation.
+        guards=[]
+        def pure_guard(node):
+            if isinstance(node,ast.Constant):return type(node.value) in (int,bool,str,type(None))
+            if isinstance(node,ast.Name):return node.id in params
+            if isinstance(node,ast.BoolOp):return isinstance(node.op,(ast.And,ast.Or)) and all(pure_guard(x) for x in node.values)
+            if isinstance(node,ast.UnaryOp):return isinstance(node.op,ast.Not) and pure_guard(node.operand)
+            if isinstance(node,ast.Compare):
+                return pure_guard(node.left) and all(pure_guard(x) or isinstance(x,ast.Name) and x.id in ('int','str','bool','type','list','dict','tuple') and x.id not in mod.bindings and x.id not in params for x in node.comparators) and all(isinstance(op,(ast.Eq,ast.NotEq,ast.Is,ast.IsNot,ast.Lt,ast.LtE,ast.Gt,ast.GtE)) for op in node.ops)
+            if isinstance(node,ast.Call) and not node.keywords and isinstance(node.func,ast.Name) and node.func.id not in mod.bindings and node.func.id not in params:
+                if node.func.id=='type':return len(node.args)==1 and pure_guard(node.args[0])
+                if node.func.id=='isinstance':return len(node.args)==2 and pure_guard(node.args[0]) and isinstance(node.args[1],ast.Name) and node.args[1].id in ('int','str','bool','list','dict','tuple') and node.args[1].id not in mod.bindings and node.args[1].id not in params
+            return False
+        while steps and isinstance(steps[0],ast.If):
+            st=steps[0]
+            if st.orelse or len(st.body)!=1 or not isinstance(st.body[0],ast.Raise) or st.body[0].cause is not None or not pure_guard(st.test):self.fail(st,'exception validation requires reviewed parameter guard',mod)
+            exc=st.body[0].exc
+            if not (isinstance(exc,ast.Call) and isinstance(exc.func,ast.Name) and exc.func.id in ('TypeError','ValueError') and exc.func.id not in mod.bindings and exc.func.id not in params and len(exc.args)==1 and isinstance(exc.args[0],ast.Constant) and type(exc.args[0].value) is str and not exc.keywords):self.fail(st,'exception validation requires literal builtin error',mod)
+            guards.append(st);steps=steps[1:]
+
         # A base-message call may also follow pure parameter-to-field writes.
         # These writes cannot escape a not-yet-returned exception instance.
         # Effectful conversions and arbitrary constructor statements remain
@@ -1023,9 +1163,14 @@ class Compiler:
             steps=[steps[-1],*steps[:-1]]
         if not steps or not isinstance(steps[0],ast.Expr):self.fail(fn,'exception constructor needs base message',mod)
         call=steps[0].value
-        if not (isinstance(call,ast.Call) and not call.keywords and len(call.args)==1 and isinstance(call.args[0],ast.Name) and call.args[0].id in params and isinstance(call.func,ast.Attribute) and call.func.attr=='__init__' and isinstance(call.func.value,ast.Call) and isinstance(call.func.value.func,ast.Name) and call.func.value.func.id=='super' and not call.func.value.args and not call.func.value.keywords):
+        if not (isinstance(call,ast.Call) and not call.keywords and len(call.args)==1 and isinstance(call.func,ast.Attribute) and call.func.attr=='__init__' and isinstance(call.func.value,ast.Call) and isinstance(call.func.value.func,ast.Name) and call.func.value.func.id=='super' and not call.func.value.args and not call.func.value.keywords):
             self.fail(fn,'exception constructor needs direct super message',mod)
+        message=call.args[0]
+        plain=isinstance(message,ast.Name) and message.id in params
+        formatted=isinstance(message,ast.JoinedStr) and all(isinstance(part,ast.Constant) and type(part.value) is str or isinstance(part,ast.FormattedValue) and isinstance(part.value,ast.Name) and part.value.id in params and part.conversion==-1 and part.format_spec is None for part in message.values)
+        if not (plain or formatted):self.fail(fn,'exception constructor needs direct parameter or formatted parameter message',mod)
         fields=[]
+        computed=False
         assignments=[]
         for st in steps[1:]:
             # A fixed-length parallel assignment of parameter reads has no
@@ -1041,16 +1186,46 @@ class Compiler:
             value=st.value;operation=None
             if isinstance(value,ast.Call) and isinstance(value.func,ast.Attribute) and value.func.attr in ('upper','lower') and not value.args and not value.keywords:
                 operation=value.func.attr;value=value.func.value
-            if not isinstance(value,ast.Name) or value.id not in params:self.fail(st,'exception field requires a parameter or reviewed parameter conversion',mod)
+            if not isinstance(value,ast.Name) or value.id not in params:
+                # Only reviewed parameter computations: length and slicing.
+                # Bounds are read at invocation in the declaring module.
+                def bound(x):
+                    return (x is None or isinstance(x,ast.Constant) and type(x.value) is int or
+                            isinstance(x,ast.Name) and (x.id in params or x.id != 'self') or
+                            isinstance(x,ast.UnaryOp) and isinstance(x.op,ast.USub) and isinstance(x.operand,ast.Constant) and type(x.operand.value) is int)
+                length=(isinstance(value,ast.Call) and isinstance(value.func,ast.Name) and value.func.id=='len' and value.func.id not in params and value.func.id not in mod.bindings and len(value.args)==1 and not value.keywords and isinstance(value.args[0],ast.Name) and value.args[0].id in params)
+                slicing=(isinstance(value,ast.Subscript) and isinstance(value.value,ast.Name) and value.value.id in params and isinstance(value.slice,ast.Slice) and all(bound(x) for x in (value.slice.lower,value.slice.upper,value.slice.step)))
+                if operation is not None or not (length or slicing):self.fail(st,'exception field requires a parameter or reviewed parameter conversion',mod)
+                computed=True
+                # All values for this constructor will be evaluated by a
+                # compiled helper in lexical scope, not at the raise site.
+                value=None
             if st.targets[0].attr in [k for k,_,_ in fields]:self.fail(st,'duplicate exception field',mod)
-            fields.append((st.targets[0].attr,value.id,operation))
-        mod.error_ctors[cls.name]=(fn,call.args[0].id,fields)
+            fields.append((st.targets[0].attr,value.id if value is not None else None,operation))
+        if computed:
+            # Evaluate the original RHS expressions in source order after
+            # guards and message, with ordinary expression/error lowering.
+            # No exception instance escapes before the helper succeeds.
+            result=ast.Tuple(elts=[copy.deepcopy(message),*[copy.deepcopy(st.value) for st in assignments]],ctx=ast.Load())
+            helper=ast.FunctionDef(name='__so_error_fields',args=ast.arguments(posonlyargs=[],args=[ast.arg(arg=p) for p in params],vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=[]),body=[*copy.deepcopy(guards),ast.Return(value=result)],decorator_list=[])
+            ast.copy_location(helper,fn);ast.fix_missing_locations(helper)
+            self.parents.update({c:n for n in ast.walk(helper) for c in ast.iter_child_nodes(n)})
+            mod.error_field_helpers[cls.name]=helper
+        elif guards or formatted:
+            if any(op is not None for _,_,op in fields):self.fail(fn,'guarded exception constructor needs pure parameter fields',mod)
+            # All arguments have already been bound at the call site. The
+            # helper accepts them positionally and does not rerun defaults.
+            validator=ast.FunctionDef(name='__so_error_validate',args=ast.arguments(posonlyargs=[],args=[ast.arg(arg=p) for p in params],vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=[]),body=[*copy.deepcopy(guards),ast.Return(value=copy.deepcopy(message))],decorator_list=[])
+            ast.copy_location(validator,fn);ast.fix_missing_locations(validator)
+            self.parents.update({c:n for n in ast.walk(validator) for c in ast.iter_child_nodes(n)})
+            mod.error_validators[cls.name]=validator
+        mod.error_ctors[cls.name]=(fn,message.id if plain else None,fields)
 
     def source_error_ref(self,n,sc):
         ref=self.lookup_binding(n,sc)
         if ref and ref[0]=='source_error':return self.modules[ref[1]],ref[2]
         if ref and ref[0]=='error' and ref[1] in sc.module.errors:return sc.module,ref[1]
-        if ref and ref[0]=='local_export' and ref[2] in self.modules[ref[1]].errors:return self.modules[ref[1]],ref[2]
+        if ref and ref[0]=='local_export' and ref[2] in self.modules[ref[1]].errors and ref[2] not in self.modules[ref[1]].record_errors:return self.modules[ref[1]],ref[2]
         return None
 
     def error_construction(self,n,sc,owner,name,cause=None):
@@ -1060,7 +1235,36 @@ class Compiler:
         else:
             fn,message,fields=owner.error_ctors[name];params,defaults,po,kw=self.params(fn,1)
             nodes,order=self.bind_call(n,params,defaults,posonly=po,kwonly=kw,sc=sc)
-            indices=[order[params.index(message)]]+[order[params.index(v)] for _,v,_ in fields]
+            validator_name=owner.inherited_error_ctors.get(name,name)
+            if validator_name in owner.error_field_helpers:
+                narg=len(nodes);names=[const(k) for k,_,_ in fields]
+                def build_fields(v):
+                    cap=['frame',*v]
+                    def unpack(result):
+                        # Extract each evaluated value exactly once from the
+                        # helper's tuple, then construct the original subtype.
+                        def extract(values):
+                            args=[values[0]]+[z for j,value in enumerate(values[1:]) for z in (v[narg+j],value)]
+                            def raised(extra):return self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw(('source_error_from:' if cause is not None else 'source_error:')+name,[*args,*extra]))],[self.pure('ServiceFlow','SFError{'+r+'}')])
+                            if cause is not None:return self.eval_nodes([cause],sc,'ServiceFlow',list(dict.fromkeys([*cap,*values])),raised)
+                            return raised([])
+                        def index_values(idx):
+                            return self.evals([self.raw('index',[result,i]) for i in idx],'ServiceFlow',[*cap,result,*idx],extract)
+                        return self.evals([self.rawtext('integer',str(i)) for i in range(len(fields)+1)],'ServiceFlow',[*cap,result],index_values)
+                    return self.check(self.raw('module',['frame']),'ServiceFlow',cap,lambda root:self.check(self.call(self.label(owner,validator_name+'.@error_fields'),root,*[v[i] for i in order]),'ServiceFlow',cap,unpack))
+                return self.fn('ServiceFlow',['frame'],self.eval_nodes([*nodes,*names],sc,'ServiceFlow',['frame'],build_fields))
+            indices=[order[params.index(message)] if message is not None else None]+[order[params.index(v)] for _,v,_ in fields]
+            if validator_name in owner.error_validators:
+                narg=len(nodes);names=[const(k) for k,_,_ in fields]
+                def validate(v):
+                    cap=['frame',*v]
+                    def validated(msg):
+                        args=[msg]+[z for j,idx in enumerate(indices[1:]) for z in (v[narg+j],v[idx])]
+                        def raised(extra):return self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw(('source_error_from:' if cause is not None else 'source_error:')+name,[*args,*extra]))],[self.pure('ServiceFlow','SFError{'+r+'}')])
+                        if cause is not None:return self.eval_nodes([cause],sc,'ServiceFlow',[*cap,msg],raised)
+                        return raised([])
+                    return self.check(self.raw('module',['frame']),'ServiceFlow',cap,lambda root:self.check(self.call(self.label(owner,validator_name+'.@error_validate'),root,*[v[i] for i in order]),'ServiceFlow',cap,validated))
+                return self.fn('ServiceFlow',['frame'],self.eval_nodes([*nodes,*names],sc,'ServiceFlow',['frame'],validate))
         # Constructor argument order is retained; metadata names are constants.
         narg=len(nodes);names=[const(k) for k,_,_ in fields]
         def build(v):
@@ -1108,31 +1312,90 @@ class Compiler:
         call.keywords=[ast.keyword(arg=x.arg,value=mkname(x.arg)) for x in parent.kwonlyargs]
         self.parents.update({c:p for p in ast.walk(fn) for c in ast.iter_child_nodes(p)})
     def prepare_frozen_record(self,mod,cls,future):
-        # A record with plain, init=True instance fields only. The native
-        # constructor and replace use the same schema. No user initializer,
-        # descriptor, inheritance, InitVar, or post-init is silently dropped.
+        # The native constructor and replace share the declared record schema.
+        # Ordinary method-only bases can participate in linked dispatch without
+        # contributing storage or changing the generated initializer.
         dec=cls.decorator_list[0]
         target=dec.func if isinstance(dec,ast.Call) else dec
-        frozen=False
+        options={}
         if isinstance(dec,ast.Call):
-            if dec.args or len(dec.keywords)>1 or dec.keywords and (dec.keywords[0].arg!='frozen' or not isinstance(dec.keywords[0].value,ast.Constant) or type(dec.keywords[0].value.value) is not bool):self.fail(cls,'unsupported dataclass configuration',mod)
-            frozen=bool(dec.keywords and dec.keywords[0].value.value)
-        if len(cls.decorator_list)!=1 or cls.bases or cls.keywords or self.lookup_binding(target,Scope(mod,top=True))!=('foreign','dataclasses','dataclass'):
+            if dec.args or any(k.arg not in ('frozen','slots','repr') or not isinstance(k.value,ast.Constant) or type(k.value.value) is not bool for k in dec.keywords) or len({k.arg for k in dec.keywords})!=len(dec.keywords):self.fail(cls,'unsupported dataclass configuration',mod)
+            options={k.arg:k.value.value for k in dec.keywords}
+        frozen=options.get('frozen',False)
+        # Do not merge inherited dataclass layouts. A non-dataclass base can
+        # contribute methods and ABC contracts, but not storage or descriptors.
+        error_record=bool(frozen and len(cls.bases)==1 and self.lookup_binding(cls.bases[0],Scope(mod,top=True))==('error','Exception'))
+        inherited_members=set()
+        if cls.bases and not error_record:
+            base=self.lookup_binding(cls.bases[0],Scope(mod,top=True)) if len(cls.bases)==1 else None
+            if not self.project_root or not base or base[0] not in ('class','local_export') or base[2] not in self.modules[base[1]].classes or options.get('slots'):
+                self.fail(cls,'dataclass inheritance requires linked ordinary method-only base',mod)
+            parent=(base[1],base[2])
+            while parent is not None:
+                owner=self.modules[parent[0]];name=parent[1];methods=owner.classes[name]
+                if (name in owner.frozen_records or name in owner.enum_members or name in owner.ordinary_slots or name in owner.mapping_delegates or name in owner.dict_delegates or name in owner.http_kinds or owner.properties.get(name) or owner.classmethods.get(name) or owner.class_constants.get(name) or owner.static_methods.get(name) or any(k.startswith('__') or k.startswith('_py12_super_') for k in methods)):
+                    self.fail(cls,'dataclass inheritance requires linked ordinary method-only base',mod)
+                inherited_members.update(methods)
+                parent=owner.base_classes.get(name)
+        if len(cls.decorator_list)!=1 or cls.keywords or self.lookup_binding(target,Scope(mod,top=True))!=('foreign','dataclasses','dataclass') or options.get('slots') and not frozen:
             self.fail(cls,'only plain dataclass records reviewed',mod)
+        if error_record:
+            mod.record_errors.add(cls.name);mod.errors[cls.name]='Exception'
+        # Only explicit source repr is admitted for repr=False records. Native
+        # fallback rendering of arbitrary objects stays unsupported, including
+        # container representations, rather than revealing private fields.
+        if options.get('repr') is False:
+            if error_record:self.fail(cls,'custom exception record repr not linked',mod)
+            methods=[st for st in cls.body if isinstance(st,ast.FunctionDef) and st.name=='__repr__']
+            if len(methods)!=1:self.fail(cls,'repr=False record requires explicit source repr',mod)
+            fn=methods[0];args=fn.args
+            if fn.decorator_list or args.posonlyargs or len(args.args)!=1 or args.kwonlyargs or args.vararg or args.kwarg or args.defaults:self.fail(fn,'record repr requires ordinary receiver-only method',mod)
+            mod.explicit_repr_records.add(cls.name)
+        if options.get('slots'):mod.slotted_records.add(cls.name)
         if not frozen:mod.mutable_records.add(cls.name)
         if not future:self.fail(cls,'frozen record requires postponed annotations',mod)
-        fields=[];defaults={};seen_default=False
+        fields=[];initvars=[];parameters=[];defaults={};factory_targets={};annotations={};classvars=set();seen_default=False;post_init=None
         for st in cls.body:
             if isinstance(st,ast.AnnAssign) and isinstance(st.target,ast.Name):
                 name=st.target.id
-                if name.startswith('__') or name in fields or any(isinstance(x,ast.Name) and x.id in ('ClassVar','InitVar','KW_ONLY') or isinstance(x,ast.Attribute) and x.attr in ('ClassVar','InitVar','KW_ONLY') for x in ast.walk(st.annotation)):
+                annotation=st.annotation.value if isinstance(st.annotation,ast.Subscript) else st.annotation
+                binding=self.lookup_binding(annotation,Scope(mod,top=True))
+                initvar=binding==('foreign','dataclasses','InitVar')
+                if binding==('foreign','typing','ClassVar') or (isinstance(annotation,ast.Attribute) and annotation.attr=='ClassVar' and self.lookup_binding(annotation.value,Scope(mod,top=True))==('foreign','typing',None)):
+                    if name.startswith('__') or name in parameters or name in classvars:self.fail(st,'duplicate or reserved dataclass class variable',mod)
+                    classvars.add(name)
+                    if st.value is not None:
+                        self.declaration_class_scope(st.value,cls,st,mod)
+                        if not self.declaration_value(st.value,mod):self.fail(st,'dataclass ClassVar requires previously initialized declaration value',mod)
+                        self.validate_eager_import_reads(st.value,mod)
+                        mod.class_constants.setdefault(cls.name,{})[name]=st.value
+                        mod.initializers.append(('record_default',('__so_class_constant_'+cls.name+'.'+name,st.value),None))
+                        st.value=None
+                    continue
+                if name.startswith('__') or name in parameters or name in classvars or (not initvar and any(isinstance(x,ast.Name) and x.id in ('ClassVar','InitVar','KW_ONLY') or isinstance(x,ast.Attribute) and x.attr in ('ClassVar','InitVar','KW_ONLY') for x in ast.walk(st.annotation))):
                     self.fail(st,'unsupported dataclass field declaration',mod)
-                fields.append(name)
+                parameters.append(name)
+                if initvar:
+                    # Required InitVars are never instance fields. Optional
+                    # InitVars additionally introduce a class default and
+                    # require a separate class-namespace representation.
+                    initvars.append(name)
+                else:fields.append(name);annotations[name]=ast.unparse(st.annotation)
+                if isinstance(st.value,ast.Call) and self.lookup_binding(st.value.func,Scope(mod,top=True))==('foreign','dataclasses','field'):
+                    field_call=st.value
+                    if not field_call.args and not field_call.keywords:st.value=None
+                    elif not field_call.args and len(field_call.keywords)==1 and field_call.keywords[0].arg=='default':
+                        st.value=field_call.keywords[0].value
+                        if self.lookup_binding(st.value,Scope(mod,top=True))==('foreign','dataclasses','MISSING'):st.value=None
+                    elif not field_call.args and len(field_call.keywords)==1 and field_call.keywords[0].arg=='default_factory' and self.lookup_binding(field_call.keywords[0].value,Scope(mod,top=True))==('foreign','dataclasses','MISSING'):
+                        st.value=None
+                if self.lookup_binding(st.value,Scope(mod,top=True))==('foreign','dataclasses','MISSING'):st.value=None
                 if st.value is None:
                     if seen_default:self.fail(st,'required dataclass field follows default',mod)
                 else:
                     seen_default=True
                     if isinstance(st.value,ast.Call) and self.lookup_binding(st.value.func,Scope(mod,top=True))==('foreign','dataclasses','field'):
+                        if initvar:self.fail(st,'InitVar cannot use a default factory',mod)
                         factory=st.value
                         if factory.args or len(factory.keywords)!=1 or factory.keywords[0].arg!='default_factory':self.fail(st,'only default_factory field configuration reviewed',mod)
                         target=factory.keywords[0].value
@@ -1157,6 +1420,7 @@ class Compiler:
                         body._so_record_factory_module=mod.name
                         body._so_record_factory_simple=simple
                         defaults[name]=body
+                        factory_targets[name]=copy.deepcopy(target)
                         st.value=None
                         continue
                     # Capture declaration-time values, not later lookup in the
@@ -1164,7 +1428,10 @@ class Compiler:
                     self.declaration_class_scope(st.value,cls,st,mod)
                     def allowed(x):
                         if isinstance(x,ast.Tuple):return all(allowed(y) for y in x.elts)
-                        if isinstance(x,ast.Call):return self.lookup_binding(x.func,Scope(mod,top=True))==('foreign','pathlib','Path') and len(x.args)==1 and not x.keywords and allowed(x.args[0])
+                        if isinstance(x,ast.Call):
+                            ref=self.lookup_binding(x.func,Scope(mod,top=True))
+                            if ref==('foreign','pathlib','Path'):return len(x.args)==1 and not x.keywords and allowed(x.args[0])
+                            return bool(ref and ref[0] in ('class','local_export') and ref[1]==mod.name and ref[2] in mod.mapping_delegates and '__hash__' in mod.classes[ref[2]] and not x.args and not x.keywords)
                         return self.declaration_value(x,mod)
                     if not allowed(st.value):self.fail(st,'unsupported frozen record default expression',mod)
                     from .project import literal
@@ -1172,20 +1439,58 @@ class Compiler:
                     value=folded if folded is not None else st.value
                     self.validate_eager_import_reads(value,mod)
                     key='__so_record_default_'+cls.name+'_'+name
+                    if initvar:
+                        key='__so_class_constant_'+cls.name+'.'+name
+                        mod.class_constants.setdefault(cls.name,{})[name]=value
+                        mod.record_initvar_defaults.setdefault(cls.name,set()).add(name)
                     # Internal global values cannot collide with source names.
                     mod.initializers.append(('record_default',(key,value),None))
                     placeholder=const(mod.name+'.'+key);placeholder._so_default_key=mod.name+'.'+key
                     defaults[name]=placeholder;st.value=None
             elif isinstance(st,ast.FunctionDef):
-                if st.name.startswith('__') and st.name!='__post_init__':self.fail(st,'dataclass custom protocol not lowered',mod)
+                if st.name.startswith('__') and st.name!='__post_init__' and not (error_record and st.name=='__str__' or cls.name in mod.explicit_repr_records and st.name=='__repr__'):self.fail(st,'dataclass custom protocol not lowered',mod)
                 if st.name=='__post_init__':
                     a=st.args
-                    if st.decorator_list or len(a.args)!=1 or a.args[0].arg!='self' or a.posonlyargs or a.kwonlyargs or a.defaults or a.vararg or a.kwarg:self.fail(st,'post-init requires a simple instance method',mod)
+                    post_init=st
+                    if st.decorator_list or not a.args or a.args[0].arg!='self' or a.posonlyargs or a.kwonlyargs or a.defaults or a.vararg or a.kwarg:self.fail(st,'post-init requires a simple instance method',mod)
                     if any(isinstance(x,ast.Name) and x.id=='self' and isinstance(x.ctx,(ast.Store,ast.Del)) or isinstance(x,ast.arg) and x is not a.args[0] and x.arg=='self' for x in ast.walk(st)):self.fail(st,'post-init receiver rebound',mod)
             elif not (isinstance(st,ast.Pass) or isinstance(st,ast.Expr) and isinstance(st.value,ast.Constant) and type(st.value.value) is str):self.fail(st,'unsupported frozen record class body',mod)
-        if len(fields)!=len(set(fields)):self.fail(cls,'duplicate dataclass field',mod)
-        if any(isinstance(st,ast.FunctionDef) and st.name in fields for st in cls.body):self.fail(cls,'field and method overlap',mod)
+        if inherited_members & (set(parameters)|classvars):self.fail(cls,'dataclass field shadows inherited method',mod)
+        if len(parameters)!=len(set(parameters)):self.fail(cls,'duplicate dataclass field',mod)
+        if any(isinstance(st,ast.FunctionDef) and st.name in set(parameters)|classvars for st in cls.body):self.fail(cls,'field and method overlap',mod)
+        if post_init is not None and len(post_init.args.args)!=1+len(initvars):self.fail(post_init,'post-init requires a simple instance method matching InitVar arity',mod)
+        if error_record:
+            # The explicit base initializer must run last, after all source
+            # validation and field initialization. No exception message is
+            # fabricated from fields and no validation statement is skipped.
+            tail=post_init.body[-1] if post_init and post_init.body else None
+            call=tail.value if isinstance(tail,ast.Expr) else None
+            if not (isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute) and call.func.attr=='__init__' and self.lookup_binding(call.func.value,Scope(mod,top=True))==('error','Exception') and len(call.args)==2 and not call.keywords and isinstance(call.args[0],ast.Name) and call.args[0].id=='self'):
+                self.fail(cls,'exception dataclass needs final explicit Exception.__init__(self, message)',mod)
+            if any(isinstance(x,ast.Return) for x in ast.walk(post_init)):self.fail(post_init,'exception dataclass post-init cannot return early',mod)
+            if 'args' in parameters:self.fail(cls,'exception args must not overlap record fields',mod)
+            custom=next((st for st in cls.body if isinstance(st,ast.FunctionDef) and st.name=='__str__'),None)
+            if custom:
+                # Only the same side-effect-free string expression is admitted
+                # here; arbitrary custom conversion needs a separate dispatcher.
+                args=custom.args
+                body=custom.body
+                expr=call.args[1]
+                def plain(x):
+                    if isinstance(x,ast.Constant):return type(x.value) is str
+                    if isinstance(x,ast.JoinedStr):return all(plain(v) for v in x.values)
+                    return isinstance(x,ast.FormattedValue) and x.conversion==-1 and x.format_spec is None and isinstance(x.value,ast.Attribute) and isinstance(x.value.value,ast.Name) and x.value.value.id=='self' and x.value.attr in fields
+                if custom.decorator_list or args.posonlyargs or args.kwonlyargs or args.defaults or args.vararg or args.kwarg or [a.arg for a in args.args]!=['self'] or len(body)!=1 or not isinstance(body[0],ast.Return) or ast.dump(body[0].value)!=ast.dump(expr) or not plain(expr):self.fail(custom,'exception dataclass custom string protocol not linked',mod)
+                # Verify that formatted fields are actually strings in the
+                # native initializer (annotations alone do not prove this).
+                call._so_error_text_fields=tuple(dict.fromkeys(x.value.attr for x in ast.walk(expr) if isinstance(x,ast.FormattedValue)))
+        if initvars:
+            mod.record_init_params[cls.name]=parameters
+            mod.record_initvars[cls.name]=initvars
         mod.frozen_records[cls.name]=(fields,defaults)
+        # Register the actual declaration metadata after the captured defaults.
+        # InitVars and ClassVars are deliberately excluded from fields().
+        mod.initializers.append(('record_field_metadata',(cls.name,fields,defaults,factory_targets,annotations),None))
         cls.decorator_list=[]
 
     def prepare_staticmethod(self,mod,cls,method):
@@ -1229,11 +1534,12 @@ class Compiler:
                     consumer=self.parents.get(parent)
                     if (isinstance(consumer,ast.Call) and isinstance(consumer.func,ast.Name)
                         and consumer.func.id=='set' and consumer.args==[parent] and not consumer.keywords):
-                        consumer._so_record_field_names=tuple(mod.frozen_records[cls.name][0])
+                        consumer._so_record_field_names=tuple(mod.record_init_params.get(cls.name,mod.frozen_records[cls.name][0]))
                         n.id=cls.name
                         continue
                 if not isinstance(n.ctx,ast.Load) or not isinstance(parent,ast.Call) or parent.func is not n:self.fail(n,'class object escapes static classmethod',mod)
                 n.id=cls.name
+                n._so_class_constructor_receiver=True
             elif (isinstance(n,ast.arg) and n is not method.args.args[0] and n.arg==receiver
                   or isinstance(n,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and n.name==receiver
                   or isinstance(n,ast.MatchMapping) and n.rest==receiver
@@ -1249,6 +1555,13 @@ class Compiler:
         prepare(self,mod,fn)
         if marked(fn):self.contextmanager_declared=True
 
+    def object_action(self,mod,cls):
+        if cls in mod.dict_delegates:return self.raw('object_mapping:2:'+mod.name+'.'+cls+':'+':'.join(mod.dict_delegates[cls]))
+        slots=mod.mapping_delegates.get(cls)
+        if slots:return self.raw('object_mapping:'+('1' if '__hash__' in mod.classes[cls] else '0')+':'+mod.name+'.'+cls+':'+':'.join(slots))
+        if cls in mod.ordinary_slots:return self.raw('object_slots:'+mod.name+'.'+cls+':'+':'.join(mod.ordinary_slots[cls]))
+        return self.raw('object:'+mod.name+'.'+cls)
+
     def static_callable_spec(self,ref):
         # These are closed-world invocation descriptors, not general Python
         # type objects. Preserve the existing native callback ABI.
@@ -1256,6 +1569,9 @@ class Compiler:
         if ref==('foreign','time','time'):
             sig=ast.parse('def clock(): pass').body[0]
             return ('native',None,'time.time',sig,None)
+        if ref==('foreign','time','sleep'):
+            sig=ast.parse('def sleep(seconds, /): pass').body[0]
+            return ('native',None,'time.sleep',sig,None)
         if ref[0] not in ('class','local_export'):return None
         owner=self.modules[ref[1]];name=ref[2]
         if owner.value_library is not None:return None
@@ -1263,7 +1579,7 @@ class Compiler:
             fn=owner.functions[name]
             if getattr(fn,'_so_contextmanager_yield',None):return None
             return ('function',owner,name,fn,None)
-        if name not in owner.classes or name in owner.frozen_records or owner.abstract_methods.get(name) or name in owner.http_kinds:return None
+        if name not in owner.classes or name in owner.frozen_records or name in owner.enum_members or owner.abstract_methods.get(name) or name in owner.http_kinds:return None
         ctor=self.method_owner(owner,name,'__init__')
         if ctor:
             original=ctor[2];args=copy.deepcopy(original.args)
@@ -1280,16 +1596,35 @@ class Compiler:
         # Canonicalize aliases via the existing module-handle callback cache.
         module_name=owner.name if owner is not None else '@native.time'
         label=self.label(owner,'@import_callable:'+name) if kind=='function' else self.label(owner or sc.module,'@static_callable:'+module_name+':'+name)
-        if kind=='native':label='SOCallback.native_wall_seconds'
+        if kind=='native':label='SOCallback.native_wall_seconds' if name=='time.time' else 'SOCallback.native_sleep'
         if label not in self.callback_targets:
             self.register_callback(label,sig,Scope(owner or sc.module))
             args=['arg'+str(i) for i in range(len(self.params(sig)[0]))]
-            if kind=='native':body=[self.raw('wall_seconds',[])]
+            if kind=='native':
+                if name=='time.time':body=[self.raw('wall_seconds',[])]
+                else:
+                    self.wait_runtime=True
+                    body=self.check(self.raw('duration_deadline',args),'String',[],lambda deadline:[self.call('SOAsync.poll',text('sleep_poll'),deadline)])
             elif kind=='function':body=[self.call(self.label(owner,name),'module',*args)]
             else:
-                body=self.check(self.raw('object:'+owner.name+'.'+name),'String',['module',*args],lambda obj:self.check(self.call(self.label(ctor[0],ctor[1]+'.__init__'),'module',obj,*args),'String',[obj],lambda result:[self.pure('String',obj)]) if ctor else [self.pure('String',obj)])
+                body=self.check(self.object_action(owner,name),'String',['module',*args],lambda obj:self.check(self.call(self.label(ctor[0],ctor[1]+'.__init__'),'module',obj,*args),'String',[obj],lambda result:[self.pure('String',obj)]) if ctor else [self.pure('String',obj)])
             self.fn('String',['module','parent',*args],body,name=label)
-        return self.fn('String',['frame'],self.check(self.raw('module_handle:'+module_name,['frame']),'String',[],lambda handle:[self.raw('module_callback:'+label,[handle])]))
+        def retrieve(handle):
+            action=self.raw('module_callback:'+label,[handle])
+            if kind!='function' or not self.has_foreign_domain('functools'):return [action]
+            return self.check(action,'String',['frame'],lambda cb:self.callback_metadata(cb,sig,owner,['frame',cb]))
+        return self.fn('String',['frame'],self.check(self.raw('module_handle:'+module_name,['frame']),'String',['frame'],retrieve))
+
+    def callback_metadata(self,cb,fn,mod,cap):
+        parts=[fn.name];p=self.parents.get(fn)
+        while p is not None:
+            if isinstance(p,ast.FunctionDef):parts[:0]=[p.name,'<locals>']
+            elif isinstance(p,ast.ClassDef):parts.insert(0,p.name)
+            p=self.parents.get(p)
+        # Postponed annotations are not yet reflected by this callback ABI.
+        nodes=[const(fn.name),const('.'.join(parts)),const(mod.name),const(ast.get_docstring(fn,clean=False))]
+        scope=Scope(mod,top=True)
+        return self.eval_nodes(nodes,scope,'String',cap,lambda vs:[self.raw('callback_metadata',[cb,*vs])])
 
     def declaration_value(self,node,mod):
         """Admit already bound native values and bounded scalar expressions.
@@ -1308,6 +1643,7 @@ class Compiler:
                     targets=stmt.targets if isinstance(stmt,ast.Assign) else [stmt.target]
                     if len(targets)==1 and isinstance(targets[0],ast.Name) and targets[0].id==name:return True
             return False
+        if self.lookup_binding(node,sc)==('foreign','dataclasses','MISSING'):return True
         if literal(node) is not None:return True
         if isinstance(node,ast.Constant):
             return type(node.value) is float and math.isfinite(node.value) or type(node.value) is bytes and len(node.value)<=4096
@@ -1315,6 +1651,7 @@ class Compiler:
             return node.id in mod.bindings and self.lookup_binding(node,sc) is None and initialized(mod,node.id)
         if isinstance(node,ast.Attribute):
             ref=self.lookup_binding(node,sc)
+            if ref and ref[0]=='enum_member':return True
             if ref and ref[:2]==('foreign','http') and ref[2] in HTTP_STATUS_VALUES:return True
             return bool(ref and ref[0]=='local_export' and ref[1] not in self.loading and initialized(self.modules[ref[1]],ref[2]))
         if isinstance(node,ast.UnaryOp) and isinstance(node.op,(ast.USub,ast.Invert)):
@@ -1464,13 +1801,14 @@ class Compiler:
         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='__import__' and not sc.local('__import__') and '__import__' not in sc.module.bindings and len(n.args)==1 and not n.keywords and isinstance(n.args[0],ast.Constant) and n.args[0].value=='re':return ('foreign','re',None)
         if isinstance(n,ast.Name) and n.id in sc.local_imports:return sc.local_imports[n.id]
         if isinstance(n,ast.Name) and not sc.local(n.id):
+            if n.id in getattr(sc.module.tree,'_so_platform_omitted',set()):self.fail(n,'Windows-only binding unavailable on Linux target: '+n.id,sc.module)
             if n.id in sc.module.imports and n.id not in sc.module.value_imports:return sc.module.imports[n.id]
             if n.id in sc.module.functions:
                 if n.id=='__getattr__' and sc.module.deferred_module_hook:self.fail(n,'deferred module hook is not callable in closed-world linkage',sc.module)
                 return ('local_export',sc.module.name,n.id)
             if n.id in sc.module.classes:return ('class',sc.module.name,n.id)
             if n.id in sc.module.errors or n.id in ERRORS:return ('error',n.id)
-            if n.id in BUILTINS and n.id not in sc.module.bindings:return ('builtin',n.id)
+            if n.id in BUILTINS|{'hash'} and n.id not in sc.module.bindings:return ('builtin',n.id)
         if isinstance(n,ast.Attribute):
             ref=self.lookup_binding(n.value,sc)
             if ref and ref[0]=='foreign_namespace':
@@ -1484,6 +1822,7 @@ class Compiler:
                 if member in FOREIGN_IMPORTS[ref[1]]:return ('foreign',ref[1],member)
             if ref and ref[0] in ('local_module','local_namespace'):
                 target=self.modules[ref[1]]
+                if n.attr in getattr(target.tree,'_so_platform_omitted',set()):self.fail(n,'Windows-only export unavailable on Linux target: '+target.name+'.'+n.attr,sc.module)
                 if ref[0]=='local_namespace':
                     child=ref[1]+'.'+n.attr
                     if ref[2]==child or ref[2].startswith(child+'.'):
@@ -1498,6 +1837,10 @@ class Compiler:
             if ref and ref[0] in ('class','local_export') and n.attr in self.modules[ref[1]].classmethods.get(ref[2],{}):return ('classmethod',ref[1],ref[2],n.attr)
             if ref and ref[0] in ('class','local_export') and ref[2] in self.modules[ref[1]].classes:
                 m=self.modules[ref[1]];c=ref[2]
+                if c in m.enum_members:
+                    if n.attr in m.enum_members[c]:return ('enum_member',m.name,c,n.attr)
+                    if n.attr=='__name__':return None
+                    self.fail(n,'unlinked enum class member: '+n.attr,sc.module)
                 owner=self.method_owner(m,c,n.attr)
                 if owner and n.attr in owner[0].static_methods.get(owner[1],{}):return ('staticmethod',owner[0].name,owner[1],n.attr)
                 field=self.class_constant_owner(m,c,n.attr)
@@ -1512,15 +1855,26 @@ class Compiler:
         if name in sc.nonlocals:return 'capture_put:'+str(sc.capture_depth[name])+':'+name
         return ('put:' if sc.local(name) else 'putg:')+(name if sc.local(name) else sc.module.name+'.'+name)
     def failed(self,typ,value):return self.pure(typ,value if typ=='String' else 'SFError{'+value+'}')
+    def checked_continuation(self,action,typ,cap,v,body):
+        """Emit one error-propagating continuation with an already allocated value."""
+        k=self.fn(typ,[('bad','Bool',False),v,*cap],['match bad:','  case True{}:','    '+self.failed(typ,v),'  case False{}:',*self.indent(body,4)])
+        return self.do(typ,[(v,'String',action)],[self.call(k,'Service.is_error('+v+')',v,*cap)])
     def check(self,action,typ,cap,cont,*,allow_error=False):
         """Evaluate once, propagate an error, then enter explicit continuation."""
         v=self.fresh('r')
         if allow_error:return self.do(typ,[(v,'String',action)],cont(v))
-        k=self.fn(typ,[('bad','Bool',False),v,*cap],['match bad:','  case True{}:','    '+self.failed(typ,v),'  case False{}:',*self.indent(cont(v),4)])
-        return self.do(typ,[(v,'String',action)],[self.call(k,'Service.is_error('+v+')',v,*cap)])
+        return self.checked_continuation(action,typ,cap,v,cont(v))
     def evals(self,actions,typ,cap,final,values=()):
-        if not actions:return final(list(values))
-        return self.check(actions[0],typ,cap+list(values),lambda v:self.evals(actions[1:],typ,cap,final,(*values,v)))
+        # Build the same left-to-right runtime chain from the inside out.
+        # Python recursion proportional to argument count used to make large
+        # field tables fail even though each individual expression was valid.
+        # Allocate names first, retaining the original evaluation/capture order.
+        initial=list(values)
+        refs=[self.fresh('r') for _ in actions]
+        body=final(initial+refs)
+        for i in range(len(actions)-1,-1,-1):
+            body=self.checked_continuation(actions[i],typ,cap+initial+refs[:i],refs[i],body)
+        return body
     def eval_nodes(self,nodes,sc,typ,cap,final):return self.evals([self.call(self.expr(n,sc),'frame') for n in nodes],typ,cap,final)
     def truth(self,value,typ,cap,yes,no):
         k=self.fn(typ,[('flag','Bool',False),*cap],['match flag:','  case True{}:',*self.indent(yes,4),'  case False{}:',*self.indent(no,4)])
@@ -1667,6 +2021,9 @@ class Compiler:
         target=n.func.value;cls=getattr(sc,'cls',None)
         if not cls or target.args or target.keywords or sc.local('super') or 'super' in sc.module.bindings:self.fail(n,'super requires unshadowed zero-argument instance dispatch',sc.module)
         if any(isinstance(x,ast.Name) and x.id=='self' and isinstance(x.ctx,(ast.Store,ast.Del)) for x in ast.walk(sc.module.classes[cls].get(getattr(sc,'method_name',''),ast.Pass()))):self.fail(n,'super receiver rebound',sc.module)
+        if cls in sc.module.dict_delegates:
+            if n.func.attr!='__init__' or getattr(sc,'method_name',None)!='__init__' or len(n.args)>1 or n.keywords or self.expanded_call(n):self.fail(n,'dict base initializer requires at most one positional mapping',sc.module)
+            return self.fn('String',['frame'],self.eval_nodes([mkname('self'),*n.args],sc,'String',['frame'],lambda v:[self.raw('dict_base_init',v)]))
         base=sc.module.base_classes.get(cls)
         if base is None:self.fail(n,'super has no linked base',sc.module)
         owner=self.method_owner(self.modules[base[0]],base[1],n.func.attr)
@@ -1712,6 +2069,116 @@ class Compiler:
             return self.check(self.raw('isclass:'+mod.name+'.'+cls,[value]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,branch(i+1)))
         from .service_dynamic_imports import attribute
         return attribute(self,name,value,cap,branch(0))
+    def dynamic_record_constructors(self):
+        if not hasattr(self,'_dynamic_record_constructors'):
+            self._dynamic_record_constructors=any(isinstance(n,ast.Attribute) and n.attr=='__init__' and isinstance(n.ctx,ast.Store) for m in self.modules.values() for n in ast.walk(m.tree))
+        return self._dynamic_record_constructors
+
+    def record_type_value(self,ref):
+        if not self.dynamic_record_constructors() or not ref or ref[0] not in ('class','local_export'):return None
+        if ref[2] in self.modules[ref[1]].frozen_records:return ref[1]+'.'+ref[2]
+        return None
+
+    def enum_type_key(self,ref):
+        if ref==('foreign','enum','Enum'):return 'enum.Enum'
+        if ref and ref[0] in ('class','local_export') and ref[2] in self.modules[ref[1]].enum_members:return ref[1]+'.'+ref[2]
+        return None
+
+    @staticmethod
+    def annotation_domain(mod):
+        return any(b[:2]==('foreign','typing') and b[2] in (None,'get_type_hints','get_origin','get_args','TypeVar') for b in mod.imports.values())
+
+    def annotation_type_key(self,ref):
+        key=self.reflected_type_key(ref)
+        if key:return key
+        if ref in (('foreign','types','UnionType'),('foreign','pathlib','Path'),('foreign','pathlib','PurePosixPath')):return ref[1]+'.'+ref[2]
+        if ref in (('foreign','typing','Any'),('foreign','typing','Mapping'),('foreign','typing','ClassVar'),('foreign','dataclasses','InitVar'),('foreign','collections.abc','Mapping')):return ref[1]+'.'+ref[2]
+        return None
+
+    def annotation_shape(self,n,sc):
+        # Closed annotation syntax. No evaluation of arbitrary Python text.
+        if isinstance(n,ast.Constant):
+            if n.value is None:return ('type','builtins.NoneType')
+            if n.value is Ellipsis:return ('ellipsis',)
+            if isinstance(n.value,str):
+                try:return self.annotation_shape(ast.parse(n.value,mode='eval').body,sc)
+                except (SyntaxError,RecursionError):return None
+            return None
+        if isinstance(n,ast.BinOp) and isinstance(n.op,ast.BitOr):
+            left=self.annotation_shape(n.left,sc);right=self.annotation_shape(n.right,sc)
+            if left and right:return ('union',left,right)
+            return None
+        if isinstance(n,ast.Subscript):
+            base=self.annotation_type_key(self.lookup_binding(n.value,sc))
+            if base not in ('builtins.tuple','builtins.list','builtins.dict','builtins.set','builtins.type','typing.Mapping','collections.abc.Mapping','typing.ClassVar','dataclasses.InitVar'):return None
+            items=n.slice.elts if isinstance(n.slice,ast.Tuple) else [n.slice]
+            args=tuple(self.annotation_shape(x,sc) for x in items)
+            if not args or not all(args):return None
+            if base in ('builtins.dict','typing.Mapping','collections.abc.Mapping') and len(args)!=2:return None
+            if base not in ('builtins.tuple','builtins.dict','typing.Mapping','collections.abc.Mapping') and len(args)!=1:return None
+            return ('generic',base,*args)
+        key=self.annotation_type_key(self.lookup_binding(n,sc))
+        if key:return ('type',key)
+        return None
+
+    def emit_annotation(self,shape,sc):
+        def E(body):return self.fn('String',['frame'],body)
+        kind=shape[0]
+        if kind=='type':
+            key=shape[1]
+            # The type ref is the same canonical descriptor as type(instance).
+            # Class metadata is resolved from the linked declaration, never eval().
+            return E([self.raw('type_ref:'+key,['frame'])])
+        if kind=='ellipsis':return E([self.raw('annotation_ellipsis',['frame'])])
+        if kind=='union':
+            actions=[self.call(self.emit_annotation(x,sc),'frame') for x in shape[1:]]
+            return E(self.evals(actions,'String',['frame'],lambda v:[self.raw('annotation_union',['frame',*v])]))
+        origin=shape[1];args=shape[2:]
+        actions=[self.raw('type_ref:'+origin,['frame']),*[self.call(self.emit_annotation(x,sc),'frame') for x in args]]
+        return E(self.evals(actions,'String',['frame'],lambda v:[self.raw('annotation_generic',['frame',*v])]))
+
+    def type_hints_expr(self,node,sc):
+        # Only record declarations have reviewed annotation storage. Emit a
+        # dispatch to their actual linked class identity, not field-name guesses.
+        rows=[]
+        for m in self.modules.values():
+            scope=Scope(m,top=True)
+            for cls in m.frozen_records:
+                declared=next((x for x in m.tree.body if isinstance(x,ast.ClassDef) and x.name==cls),None)
+                if declared is None:continue
+                hints=[]
+                for st in declared.body:
+                    if isinstance(st,ast.AnnAssign) and isinstance(st.target,ast.Name):
+                        hints.append((st.target.id,self.annotation_shape(st.annotation,scope)))
+                rows.append((m,cls,hints))
+        def get(value):
+            cap=['frame',value]
+            def branch(i):
+                if i==len(rows):
+                    return self.check(self.rawtext('text','get_type_hints requires a linked record declaration'),'String',[],lambda msg:[self.raw('error:TypeError',[msg])])
+                m,cls,hints=rows[i];scope=Scope(m,top=True)
+                if any(shape is None for _,shape in hints):
+                    yes=self.check(self.rawtext('text','unresolved or unsupported type annotation in '+m.name+'.'+cls),'String',[],lambda msg:[self.raw('error:TypeError',[msg])])
+                else:
+                    actions=[a for name,shape in hints for a in (self.rawtext('text',name),self.call(self.emit_annotation(shape,scope),'frame'))]
+                    yes=self.evals(actions,'String',['frame'],lambda vals:[self.raw('dict',vals)])
+                return self.check(self.raw('type_is:'+m.name+'.'+cls,[value]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,branch(i+1)))
+            return branch(0)
+        ref=self.lookup_binding(node,sc)
+        key=self.annotation_type_key(ref)
+        action=self.raw('type_ref:'+key,['frame']) if key else self.call(self.expr(node,sc),'frame')
+        return self.fn('String',['frame'],self.check(action,'String',['frame'],get))
+
+    def reflected_type_key(self,ref):
+        if not ref:return None
+        enum=self.enum_type_key(ref)
+        if enum:return enum
+        if ref[0]=='builtin' and ref[1] in ('type','str','int','bool','float','bytes','bytearray','complex','dict','list','tuple','set','frozenset','object'):
+            return 'builtins.'+ref[1]
+        if ref[0] in ('class','local_export') and (ref[2] in self.modules[ref[1]].frozen_records or ref[2] in self.modules[ref[1]].mapping_delegates or ref[2] in self.modules[ref[1]].dict_delegates):
+            return self.modules[ref[1]].name+'.'+ref[2]
+        return None
+
     def expr(self,n,sc):
         if hasattr(n,'_so_record_factory_module'):
             owner=self.modules[n._so_record_factory_module]
@@ -1725,6 +2192,20 @@ class Compiler:
         if ref is not None:return self.static_callable_expr(n,sc,ref)
         def E(body):return self.fn('String',['frame'],body)
         def op(name,nodes):return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda vals:[self.raw(name,vals)]))
+        if getattr(n,'_so_dataclass_missing',False):return E([self.raw('dataclass_missing',['frame'])])
+        if hasattr(n,'_so_record_factory_descriptor'):
+            owner_name,cls,field_name,target,body=n._so_record_factory_descriptor
+            owner=self.modules[owner_name]
+            ref=self.lookup_binding(target,Scope(owner,top=True))
+            key=(owner_name,cls,field_name) if isinstance(target,ast.Lambda) else tuple(ref or (owner_name,cls,field_name))
+            label='SOF.f'+hashlib.sha256(repr(('record_factory',key)).encode()).hexdigest()[:20]
+            if label not in self.callback_targets:
+                sig=ast.parse('def factory(): pass').body[0]
+                self.register_callback(label,sig,Scope(owner))
+                action=self.expr(body,Scope(owner,top=True))
+                self.fn('String',['module','parent'],[self.call(action,'module')],name=label)
+            cache_owner=owner_name if isinstance(target,ast.Lambda) else ref[1] if ref and ref[0] in ('class','local_export','classmethod','staticmethod') else '@record_factory'
+            return E(self.check(self.raw('module_handle:'+cache_owner,['frame']),'String',[],lambda handle:[self.raw('module_callback:'+label,[handle])]))
         if isinstance(n,ast.Constant):
             if hasattr(n,'_so_default_key'):return E([self.raw('getg:'+n._so_default_key,['frame'])])
             x=n.value
@@ -1744,6 +2225,14 @@ class Compiler:
         if isinstance(n,ast.Name):
             ref=self.lookup_binding(n,sc)
             if ref:
+                if ref==('foreign','dataclasses','MISSING'):return E([self.raw('dataclass_missing',['frame'])])
+                key=self.enum_type_key(ref)
+                if key:return E([self.raw(('type_ref:' if key=='enum.Enum' else 'enum_type_get:')+key,['frame'])])
+                key=self.record_type_value(ref)
+                if key:return E([self.raw('record_type_get:'+key,['frame'])])
+                if self.annotation_domain(sc.module) or ref==('foreign','types','UnionType'):
+                    key=self.annotation_type_key(ref)
+                    if key:return E([self.raw('type_ref:'+key,['frame'])])
                 if getattr(n,"_so_http_factory",False):return self.http_factory(n,sc,ref)
                 if not sc.init and self.static_callable_spec(ref) is not None:return self.static_callable_expr(n,sc,ref)
                 if ref[:2]==('foreign','socket') and ref[2] in ('SHUT_RD','SHUT_WR','SHUT_RDWR'):return E([self.rawtext('integer',str(('SHUT_RD','SHUT_WR','SHUT_RDWR').index(ref[2])))])
@@ -1766,8 +2255,9 @@ class Compiler:
                 if self.class_constant_candidates(n.attr) or self.property_candidates(n.attr) or any(n.attr in owner.static_methods.get(oc,{}) for _,_,owner,oc,_ in rows):self.fail(n,'optional callable default mixes descriptor kinds',sc.module)
                 call=ast.Call(func=mkname('getattr'),args=[n.value,const(n.attr),const(None)],keywords=[])
                 return self.bound_method_reflection(call,sc,n.attr,rows)
-            if getattr(self,'contextmanager_declared',False) and any(getattr(f,'_so_contextmanager_yield',None) for _,_,_,_,f in self.method_rows(n.attr)):
-                self.fail(n,'contextmanager descriptor escapes direct with invocation',sc.module)
+            if getattr(self,'contextmanager_declared',False):
+                from .service_contextmanager import potentially_marked
+                if potentially_marked(self,n.value,n.attr,sc):self.fail(n,'contextmanager descriptor escapes direct with invocation',sc.module)
             if n.attr=='st_mode' and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Attribute) and n.value.func.attr=='stat' and not n.value.args and not n.value.keywords and not self.method_rows('stat'):
                 return op('path_stat_mode',[n.value.func.value])
             if n.attr=='__name__' and isinstance(n.value,ast.Attribute) and n.value.attr=='__class__':
@@ -1775,6 +2265,15 @@ class Compiler:
             if n.attr=='__name__' and isinstance(n.value,ast.Call) and self.lookup_binding(n.value.func,sc)==('builtin','type') and len(n.value.args)==1 and not n.value.keywords:
                 return op('type_name',n.value.args)
             ref=self.lookup_binding(n,sc)
+            if ref==('foreign','dataclasses','MISSING'):return E([self.raw('dataclass_missing',['frame'])])
+            if ref and ref[0]=='enum_member':return E([self.raw('enum_member_get:'+ref[1]+'.'+ref[2]+':'+ref[3],['frame'])])
+            key=self.enum_type_key(ref)
+            if key:return E([self.raw(('type_ref:' if key=='enum.Enum' else 'enum_type_get:')+key,['frame'])])
+            key=self.record_type_value(ref)
+            if key:return E([self.raw('record_type_get:'+key,['frame'])])
+            if self.annotation_domain(sc.module) or ref==('foreign','types','UnionType'):
+                key=self.annotation_type_key(ref)
+                if key:return E([self.raw('type_ref:'+key,['frame'])])
             if ref and getattr(n,"_so_http_factory",False):return self.http_factory(n,sc,ref)
             if not sc.init and self.static_callable_spec(ref) is not None:return self.static_callable_expr(n,sc,ref)
             if ref and ref[0]=='local_export' and ref[2] not in self.modules[ref[1]].functions and ref[2] not in self.modules[ref[1]].classes:return E([self.raw('getg:'+ref[1]+'.'+ref[2],['frame'])])
@@ -1794,6 +2293,9 @@ class Compiler:
             if ref and ref[0]=='class_constant':return E([self.raw('getg:'+self.class_constant_key(self.modules[ref[1]],ref[2],ref[3]),['frame'])])
             if ref and ref[0] in ('classmethod','staticmethod','type_only'):self.fail(n,'static descriptor/type escapes runtime binding',sc.module)
             return E(self.eval_nodes([n.value],sc,'String',['frame'],lambda v:self.read_attribute(n.attr,v[0],['frame',*v])))
+        if self.annotation_domain(sc.module) and (isinstance(n,ast.Subscript) or isinstance(n,ast.BinOp) and isinstance(n.op,ast.BitOr)):
+            shape=self.annotation_shape(n,sc)
+            if shape:return self.emit_annotation(shape,sc)
         if isinstance(n,ast.Subscript):
             if isinstance(n.slice,ast.Slice):return op('slice',[n.value,n.slice.lower or const(None),n.slice.upper or const(None),n.slice.step or const(None)])
             return op('index',[n.value,n.slice])
@@ -1808,6 +2310,14 @@ class Compiler:
                 cmd='isexact:'+n.comparators[0].id
                 if isinstance(n.ops[0],ast.Is):return op(cmd,n.left.args)
                 return E(self.eval_nodes(n.left.args,sc,'String',['frame'],lambda v:self.check(self.raw(cmd,v),'String',[],lambda flag:[self.raw('not',[flag])])))
+            if len(n.ops)==1 and isinstance(n.ops[0],(ast.Is,ast.IsNot,ast.Eq,ast.NotEq)):
+                left,right=n.left,n.comparators[0]
+                if isinstance(right,ast.Call) and self.lookup_binding(right.func,sc)==('builtin','type'):left,right=right,left
+                if isinstance(left,ast.Call) and self.lookup_binding(left.func,sc)==('builtin','type') and len(left.args)==1 and not left.keywords:
+                    key=self.reflected_type_key(self.lookup_binding(right,sc))
+                    if key:
+                        negate=isinstance(n.ops[0],(ast.IsNot,ast.NotEq))
+                        return E(self.eval_nodes(left.args,sc,'String',['frame'],lambda v:self.check(self.raw('type_of',['frame',*v]),'String',['frame'],lambda t:self.check(self.raw('type_ref:'+key,['frame']),'String',['frame',t],lambda rhs:self.check(self.raw('is',[t,rhs]),'String',[],lambda flag:[self.raw('not',[flag])]) if negate else [self.raw('is',[t,rhs])]))))
             def cmp(i,left):
                 right=self.call(self.expr(n.comparators[i],sc),'frame');kind=CMPOPS.get(type(n.ops[i]))
                 if kind is None:self.fail(n,'comparison not lowered',sc.module)
@@ -1988,14 +2498,20 @@ class Compiler:
             return self.pack_call(n,sc,cap,receiver,dispatch)
         return self.fn('String',['frame'],self.eval_nodes([n.func.value],sc,'String',['frame'],run))
     def http_ctor_args(self,n,sc,mod,cls):
-        if mod.http_kinds.get(cls)!='server':return
+        if mod.http_kinds.get(cls)=='wsgi_server':
+            for value in [*n.args[1:2],*(k.value for k in n.keywords if k.arg=='application')]:
+                if isinstance(value,ast.Attribute) and self.method_rows(value.attr):value._so_callback_default=True
+            return
+        server_kind=mod.http_kinds.get(cls)
+        if server_kind not in ('server','tcp_server'):return
+        handler_kind='handler' if server_kind=='server' else 'tcp_handler'
         for value in [*n.args,*(k.value for k in n.keywords)]:
             ref=self.lookup_binding(value,sc)
-            if ref and ref[0] in ('class','local_export') and self.modules[ref[1]].http_kinds.get(ref[2])=='handler':
+            if ref and ref[0] in ('class','local_export') and self.modules[ref[1]].http_kinds.get(ref[2])==handler_kind:
                 value._so_http_factory=True
     def http_factory(self,n,sc,ref):
         mod=self.modules[ref[1]];cls=ref[2];owner=self.method_owner(mod,cls,'__init__')
-        if not owner or cls not in mod.base_classes or mod.http_kinds.get(cls)!='handler':self.fail(n,'invalid linked HTTP handler factory',sc.module)
+        if not owner or cls not in mod.base_classes or mod.http_kinds.get(cls) not in ('handler','tcp_handler'):self.fail(n,'invalid linked HTTP handler factory',sc.module)
         om,oc,ctor=owner;params,defaults,po,kw=self.params(ctor,1)
         if len(params)!=3 or defaults or kw:self.fail(n,'HTTP handler factory signature unavailable',sc.module)
         label=self.label(mod,cls+'.@http_factory')
@@ -2004,11 +2520,81 @@ class Compiler:
             args=['request','address','server']
             self.fn('String',['module','parent',*args],self.check(self.raw('object:'+mod.name+'.'+cls),'String',['module',*args],lambda obj:self.check(self.call(self.label(om,oc+'.__init__'),'module',obj,*args),'String',[obj],lambda _:[self.pure('String',obj)])),name=label)
         return self.fn('String',['frame'],[self.raw('callback:'+label,['frame'])])
+    def safe_mapping_initializer(self,node,sc,mod,cls):
+        # A declaration-time call must not observe any later source callable.
+        # This closed path covers prior mapping constructors, with ordinary
+        # global values still checked by the runtime. No dynamic callbacks,
+        # imports, class mutations or arbitrary module-level calls are admitted.
+        if mod is not sc.module or cls not in mod.mapping_delegates or node.args or node.keywords:return False
+        if '__hash__' not in mod.classes[cls]:return False
+        cutoff=getattr(node,'lineno',0)
+        declarations={x.name:x for x in mod.tree.body if isinstance(x,(ast.FunctionDef,ast.ClassDef))}
+        if cls not in declarations or declarations[cls].lineno>=cutoff:return False
+        seen=set()
+        def review(fn):
+            if fn in seen:return True
+            seen.add(fn)
+            if getattr(fn,'lineno',0)>=cutoff:return False
+            scope=self.scope_for(mod,fn)
+            for x in self.own_nodes(fn):
+                if isinstance(x,(ast.Import,ast.ImportFrom,ast.Global,ast.Nonlocal,ast.FunctionDef,ast.ClassDef,ast.Lambda)):return False
+                if isinstance(x,ast.Name) and isinstance(x.ctx,ast.Load) and not scope.local(x.id):
+                    ref=self.lookup_binding(x,scope)
+                    if x.id in declarations:
+                        d=declarations[x.id]
+                        if d.lineno>=cutoff:return False
+                        if isinstance(d,ast.FunctionDef) and not review(d):return False
+                        if isinstance(d,ast.ClassDef):
+                            # Only this mapping family may be constructed or
+                            # inspected through a source class reference.
+                            if d.name!=cls:return False
+                    elif ref and ref[0] in ('class','local_export','classmethod','staticmethod'):return False
+                if isinstance(x,ast.Call):
+                    if isinstance(x.func,ast.Name) and scope.local(x.func.id):return False
+                    if isinstance(x.func,ast.Attribute):
+                        # Native read-only collection operations only.
+                        if x.func.attr not in ('items','keys','values','get'):return False
+            return True
+        ctor=mod.classes[cls].get('__init__')
+        return ctor is not None and review(ctor)
+
+    def constructor_installer(self,mod,fn):
+        # A closed declaration-time constructor installer only captures the
+        # already-declared constructor, creates a real lexical wrapper, and
+        # installs that wrapper. The wrapper's body remains ordinary source
+        # execution and is NOT restricted to this initialization subset.
+        args=fn.args
+        if args.posonlyargs or args.kwonlyargs or args.vararg or args.kwarg or args.defaults or len(args.args)!=1:return False
+        cls=args.args[0].arg
+        body=[x for x in fn.body if not (isinstance(x,ast.Expr) and isinstance(x.value,ast.Constant) and type(x.value.value) is str)]
+        if len(body)!=3:return False
+        original,wrapper,install=body
+        def init_attr(node):return isinstance(node,ast.Attribute) and node.attr=='__init__' and isinstance(node.value,ast.Name) and node.value.id==cls
+        if not (isinstance(original,ast.Assign) and len(original.targets)==1 and isinstance(original.targets[0],ast.Name) and init_attr(original.value)):return False
+        old=original.targets[0].id
+        if not isinstance(wrapper,ast.FunctionDef) or wrapper.name in (old,cls) or old==cls or len(wrapper.decorator_list)!=1:return False
+        dec=wrapper.decorator_list[0]
+        if not (isinstance(dec,ast.Call) and self.lookup_binding(dec.func,Scope(mod,top=True))==('foreign','functools','wraps') and len(dec.args)==1 and not dec.keywords and isinstance(dec.args[0],ast.Name) and dec.args[0].id==old):return False
+        if not (isinstance(install,ast.Assign) and len(install.targets)==1 and init_attr(install.targets[0]) and isinstance(install.value,ast.Name) and install.value.id==wrapper.name):return False
+        # Wraps must actually resolve to the admitted foreign decorator in
+        # the installer's lexical scope (not a local with the same name).
+        scope=self.scope_for(mod,fn)
+        return self.lookup_binding(dec.func,scope)==('foreign','functools','wraps')
+
+    def constructor_install_loop(self,node,mod):
+        if not isinstance(node.target,ast.Name) or node.target.id in mod.bindings or node.orelse or len(node.body)!=1:return False
+        expr=node.body[0];it=node.iter
+        if not (isinstance(expr,ast.Expr) and isinstance(expr.value,ast.Call) and isinstance(expr.value.func,ast.Name) and len(expr.value.args)==1 and not expr.value.keywords and isinstance(expr.value.args[0],ast.Name) and expr.value.args[0].id==node.target.id):return False
+        if not (isinstance(it,ast.Call) and isinstance(it.func,ast.Attribute) and it.func.attr=='values' and not it.args and not it.keywords and isinstance(it.func.value,ast.Name) and self.declaration_value(it.func.value,mod)):return False
+        fn=mod.functions.get(expr.value.func.id)
+        return bool(fn and self.constructor_installer(mod,fn))
+
     def safe_initializer_call(self,node,sc,mod,fn):
         # A closed expression-only factory declared before its call has no
         # late globals or source-function dependencies to observe prematurely.
         # Do not grant this permission to arbitrary module-init code.
         if mod is not sc.module or fn.lineno>=getattr(node,'lineno',0):return False
+        if self.constructor_installer(mod,fn):return len(node.args)==1 and not node.keywords and not self.expanded_call(node)
         body=[x for x in fn.body if not (isinstance(x,ast.Expr) and isinstance(x.value,ast.Constant) and type(x.value.value) is str)]
         if len(body)!=1 or not isinstance(body[0],ast.Return) or body[0].value is None:return False
         scope=self.scope_for(mod,fn);pure={'list','tuple','dict','set','str','int','bool','len'}
@@ -2161,6 +2747,8 @@ class Compiler:
             body=dispatch(0)
             if count==0 and self.has_weakref_domain():
                 body=self.check(self.raw('weakref_is',['cb']),'String',args,lambda flag:self.truth(flag,'String',args,[self.raw('weakref_deref',['cb'])],body))
+            if count==1 and self.has_foreign_domain('enum'):
+                body=self.check(self.raw('enum_type_is',['cb']),'String',args,lambda flag:self.truth(flag,'String',args,[self.raw('enum_convert',['cb','arg0'])],body))
             if count==1 and self.has_fdb_domain():
                 body=self.check(self.raw('is_fdb_method',['cb']),'String',args,lambda flag:self.truth(flag,'String',args,[self.raw('fdb_bound_call',['cb','arg0'])],body))
             self.fn('String',args,body,name='SOCallback.call'+str(count))
@@ -2172,7 +2760,15 @@ class Compiler:
                 label=labels[i];fn,sc=self.callback_signatures[label]
                 yes=self.check(self.raw('callback_frame',['cb']),'String',args,lambda parent:self.do('String',[('frame','String',self.pure('String',parent))],self.bind_packed(sc,fn,'pos','kw',['module','frame','pos','kw'],lambda vals:[self.call(label,'module','frame',*vals)])))
                 return self.check(self.raw('callback_is:'+label,['cb']),'String',args,lambda flag:self.truth(flag,'String',args,yes,packed_dispatch(i+1)))
-            self.fn('String',args,packed_dispatch(0),name='SOCallback.callPacked')
+            body=packed_dispatch(0)
+            if self.dynamic_record_constructors():
+                def construct(obj):
+                    return self.check(self.raw('attr:__init__',['cb']),'String',args+[obj],lambda ctor:self.check(self.raw('list',[obj]),'String',args+[obj,ctor],lambda pos:self.check(self.raw('call_pos_extend',[pos,'pos']),'String',['module','kw',obj,ctor,pos],lambda _:self.check(self.call('SOCallback.callPacked','module',ctor,pos,'kw'),'String',[obj],lambda result:[self.raw('record_type_finish',[obj,result])]))))
+                yes=self.check(self.raw('record_type_allocate',['cb']),'String',args,construct)
+                body=self.check(self.raw('record_type_callable',['cb']),'String',args,lambda flag:self.truth(flag,'String',args,yes,body))
+            if self.has_foreign_domain('enum'):
+                body=self.check(self.raw('enum_type_is',['cb']),'String',args,lambda flag:self.truth(flag,'String',args,[self.raw('enum_convert_packed',['cb','pos','kw'])],body))
+            self.fn('String',args,body,name='SOCallback.callPacked')
         for count in sorted(self.callback_threads):
             args=['cb']+['arg'+str(i) for i in range(count)]
             self.fn('String',['module',*args],[self.call('SOCallback.call'+str(count),'module',*args)],name='SOCallback.thread'+str(count))
@@ -2248,6 +2844,11 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
 
     def has_foreign_domain(self, module):
         return any(b[:2]==("foreign",module) or b[0]=="foreign_namespace" and module in b[2] for m in self.modules.values() for b in m.imports.values())
+
+    def has_traceback_domain(self):
+        if not hasattr(self,'_traceback_domain'):
+            self._traceback_domain=self.has_foreign_domain('traceback') or any(isinstance(x,ast.ImportFrom) and x.module=='traceback' or isinstance(x,ast.Import) and any(a.name=='traceback' for a in x.names) for m in self.modules.values() for x in ast.walk(m.tree))
+        return self._traceback_domain
 
     def has_weakref_domain(self):
         if not hasattr(self,'_weakref_domain'):
@@ -2363,11 +2964,23 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             return normal
         return self.fn('String',['frame'],self.eval_nodes([n.func.value,*explicit],sc,'String',['frame'],dispatch))
 
-    def finish_record(self,action,mod,cls):
+    def record_opcode(self,mod,name):
+        if name in mod.record_errors:return 'record_exception_slots:' if name in mod.slotted_records else 'record_exception:'
+        if name in mod.slotted_records:return 'record_slots:'
+        return 'record_mutable:' if name in mod.mutable_records else 'record:'
+    def finish_record(self,action,mod,cls,initargs=()):
         if '__post_init__' not in mod.classes[cls]:return [action]
-        return self.check(action,'String',['frame'],lambda obj:self.invoke_post_init(mod,cls,obj,['frame',obj]))
-    def invoke_post_init(self,mod,cls,obj,cap):
-        return self.check(self.raw('module',['frame']),'String',cap,lambda root:self.check(self.call(self.label(mod,cls+'.__post_init__'),root,obj),'String',[obj],lambda _:[self.pure('String',obj)]))
+        return self.check(action,'String',['frame',*initargs],lambda obj:self.invoke_post_init(mod,cls,obj,['frame',obj,*initargs],initargs))
+    def invoke_post_init(self,mod,cls,obj,cap,initargs=()):
+        def scoped(root):
+            active=list(dict.fromkeys([*cap,root,obj,*initargs]))
+            def run(_):
+                result=self.fresh('post');leave=self.fresh('leave')
+                # Leave even when source post-init returns an error handle.
+                # Only then propagate the original result.
+                return self.do('String',[(result,'String',self.call(self.label(mod,cls+'.__post_init__'),root,obj,*initargs)),(leave,'String',self.raw('record_post_init_leave',[root,obj]))],self.check(leave,'String',[result,obj],lambda _:self.check(result,'String',[obj],lambda _:[self.pure('String',obj)])))
+            return self.check(self.raw('record_post_init_enter',[root,obj]),'String',active,run)
+        return self.check(self.raw('module',['frame']),'String',cap,scoped)
     def record_replace_result(self,n,sc,action):
         rows=[(m,c) for m in self.modules.values() for c in m.frozen_records if '__post_init__' in m.classes[c]]
         if not rows:return [action]
@@ -2442,6 +3055,15 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             return module_call(self,n,sc)
         def E(body):return self.fn('String',['frame'],body)
         def primitive(cmd,nodes):return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw(cmd,v)]))
+        if ref==('foreign','traceback','format_exc'):
+            if n.args or n.keywords or not sc.active_error:
+                self.fail(n,'traceback.format_exc requires a direct active handler and no arguments',sc.module)
+            return E(self.do('String',[(err:=self.fresh('err'),'String',self.raw('get:'+sc.active_error,['frame']))],[self.raw('trace_format',[err])]))
+        # A pure Windows path predicate is lexical, not a host filesystem operation.
+        if isinstance(n.func,ast.Attribute) and n.func.attr=='is_absolute' and not n.args and not n.keywords and isinstance(n.func.value,ast.Call):
+            receiver=n.func.value
+            if self.lookup_binding(receiver.func,sc)==('foreign','pathlib','PureWindowsPath') and len(receiver.args)==1 and not receiver.keywords and not self.expanded_call(receiver):
+                return primitive('windows_path_is_absolute',receiver.args)
         if hasattr(n,'_so_record_field_names'):
             if ref!=('builtin','set'):self.fail(n,'dataclass field-key projection requires builtin set',sc.module)
             return primitive('set',[const(k) for k in n._so_record_field_names])
@@ -2453,10 +3075,22 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('int_from_bytes',[v[i] for i in order])]))
                 if owner=='bytes' and n.func.attr=='fromhex' and len(n.args)==1 and not n.keywords:return primitive('bytes_fromhex',n.args)
                 if owner=='dict' and n.func.attr=='fromkeys' and 1<=len(n.args)<=2 and not n.keywords:return primitive('dict_fromkeys',n.args+[const(None)] if len(n.args)==1 else n.args)
+        if isinstance(n.func,ast.Attribute) and n.func.attr=='__init__' and self.lookup_binding(n.func.value,sc)==('error','Exception'):
+            if getattr(sc,'cls',None) not in sc.module.record_errors or getattr(sc,'method_name','')!='__post_init__' or len(n.args)!=2 or n.keywords or not isinstance(n.args[0],ast.Name) or n.args[0].id!='self':self.fail(n,'explicit exception initialization outside record post-init',sc.module)
+            return primitive('record_exception_init',[*n.args,*[const(k) for k in getattr(n,'_so_error_text_fields',())]])
         if isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name) and n.func.value.id=='object' and n.func.attr=='__setattr__':
             cls=getattr(sc,'cls',None)
-            if not cls or cls not in sc.module.frozen_records or getattr(sc,'method_name','')!='__post_init__' or sc.local('object') or 'object' in sc.module.bindings or len(n.args)!=3 or n.keywords or not isinstance(n.args[0],ast.Name) or n.args[0].id!='self' or not isinstance(n.args[1],ast.Constant) or type(n.args[1].value) is not str or n.args[1].value not in sc.module.frozen_records[cls][0]:self.fail(n,'object.__setattr__ restricted to declared fields in record post-init',sc.module)
-            return primitive('record_init_set:'+n.args[1].value,[n.args[0],n.args[2]])
+            if sc.local('object') or 'object' in sc.module.bindings or len(n.args)!=3 or n.keywords:self.fail(n,'object.__setattr__ restricted to declared fields in record post-init',sc.module)
+            if not cls:
+                # A helper may participate in a post-init call but may not
+                # mutate records later. The active native scope is checked
+                # against the logical task, not just the source helper name.
+                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:[self.raw('record_post_init_set',['frame',*v])]))
+            if cls not in sc.module.frozen_records or getattr(sc,'method_name','')!='__post_init__' or not isinstance(n.args[0],ast.Name) or n.args[0].id!='self':self.fail(n,'object.__setattr__ restricted to declared fields in record post-init',sc.module)
+            if isinstance(n.args[1],ast.Constant):
+                if type(n.args[1].value) is not str or n.args[1].value not in sc.module.frozen_records[cls][0]:self.fail(n,'object.__setattr__ restricted to declared fields in record post-init',sc.module)
+                return primitive('record_init_set:'+n.args[1].value,[n.args[0],n.args[2]])
+            return primitive('record_init_set_dynamic',n.args)
         if ref==('foreign','os','environ.get') and len(n.args) in (1,2) and not n.keywords and not self.expanded_call(n):
             return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:self.check(self.raw('environment',[]),'String',v,lambda env:[self.raw('get',[env,*v])])))
         # Use the same reviewed scalar call-chain recognizer as the legacy
@@ -2498,6 +3132,18 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 else:digest=None
                 if digest is not None and (binding(digest)==('foreign','hashlib','sha256') or isinstance(digest,ast.Constant) and digest.value=='sha256'):
                     return primitive('crypto:hmac_sha256',args)
+        if ref==('foreign','wsgiref.simple_server','make_server'):
+            if sc.init or self.expanded_call(n) or len(n.args) not in (3,4) or (n.keywords and (len(n.args)!=3 or len(n.keywords)!=1 or n.keywords[0].arg!='server_class')):
+                self.fail(n,'WSGI make_server needs host, port, app and optional static server_class',sc.module)
+            server=n.args[3] if len(n.args)==4 else n.keywords[0].value if n.keywords else next((mkname(cls) for cls in sc.module.classes if sc.module.http_kinds.get(cls)=='wsgi_server' and any(isinstance(d,ast.ClassDef) and d.name==cls and getattr(d,'_so_http_kind',None)=='wsgi_server' for d in sc.module.tree.body)),None)
+            target=self.lookup_binding(server,sc) if server is not None else None
+            if not target or target[0] not in ('class','local_export') or self.modules[target[1]].http_kinds.get(target[2])!='wsgi_server':
+                self.fail(n,'WSGI server_class must resolve to a linked WSGIServer',sc.module)
+            app=n.args[2]
+            if isinstance(app,ast.Attribute) and self.method_rows(app.attr):app._so_callback_default=True
+            call=ast.copy_location(ast.Call(func=server,args=[ast.Tuple(elts=n.args[:2],ctx=ast.Load()),app],keywords=[]),n)
+            call._so_wsgi_factory_call=True
+            return self.call_expr(call,sc)
         if ref==('foreign',ec,'ec.generate_private_key') and len(n.args)==1 and not n.keywords and zero_call(n.args[0],('foreign',ec,'ec.SECP256R1')):return primitive('crypto:generate',[])
         if ref==('foreign',prim,'serialization.load_pem_public_key') and len(n.args)==1 and not n.keywords:return primitive('crypto:load',n.args)
         if ref==('foreign',prim,'serialization.load_pem_private_key'):
@@ -2581,36 +3227,46 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         if ref and ref[0]=='class':
             mod=self.modules[ref[1]];name=ref[2];methods=mod.classes[name];ctor_owner=self.method_owner(mod,name,'__init__');ctor=ctor_owner[2] if ctor_owner else None
             if mod.abstract_methods.get(name):self.fail(n,'cannot construct abstract class: '+name,sc.module)
+            if mod.http_kinds.get(name)=='wsgi_server' and not getattr(n,'_so_wsgi_factory_call',False):
+                self.fail(n,'direct WSGIServer constructor not linked; use make_server',sc.module)
+            if name in mod.enum_members:
+                if len(n.args)!=1 or n.keywords or isinstance(n.args[0],ast.Starred):self.fail(n,'enum conversion requires one value',sc.module)
+                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:self.check(self.raw('enum_type_get:'+mod.name+'.'+name,['frame']),'String',v,lambda t:[self.raw('enum_convert',[t,*v])])))
             if name in mod.frozen_records:
                 if sc.init and '__post_init__' in methods:self.fail(n,'post-init record in module initializer needs declaration-order linkage',sc.module)
                 fields,defaults=mod.frozen_records[name]
+                parameters=mod.record_init_params.get(name,fields)
+                initvars=mod.record_initvars.get(name,[])
                 if sc.init and (mod is not sc.module or not isinstance(self.parents.get(n), (ast.Assign,ast.AnnAssign)) or getattr(n,'lineno',0)<=getattr(next(x for x in mod.tree.body if isinstance(x,ast.ClassDef) and x.name==name),'lineno',0)):self.fail(n,'frozen record initializer needs prior local declaration',sc.module)
+                if self.dynamic_record_constructors():return self.callback_call(n,sc,n.func)
                 if self.expanded_call(n):
                     if sc.init:self.fail(n,'expanded record module initializer not linked',sc.module)
                     # Packed calls bind arguments before evaluating omitted factories.
                     default_count=len(defaults)
-                    if fields[len(fields)-default_count:]!=list(defaults):self.fail(n,'record default ordering unavailable',sc.module)
-                    fn=ast.FunctionDef(name='record_init',args=ast.arguments(posonlyargs=[],args=[ast.arg(arg=k) for k in fields],vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=list(defaults.values())),body=[],decorator_list=[])
+                    if parameters[len(parameters)-default_count:]!=list(defaults):self.fail(n,'record default ordering unavailable',sc.module)
+                    fn=ast.FunctionDef(name='record_init',args=ast.arguments(posonlyargs=[],args=[ast.arg(arg=k) for k in parameters],vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=list(defaults.values())),body=[],decorator_list=[])
                     def make(pos,kw,caps):
                         def bound(values):
-                            return self.eval_nodes([const(k) for k in fields],sc,'String',list(dict.fromkeys(caps+values)),lambda names:self.finish_record(self.raw(('record_mutable:' if name in mod.mutable_records else 'record:')+mod.name+'.'+name,[v for k,val in zip(names,values) for v in (k,val)]),mod,name))
+                            return self.eval_nodes([const(k) for k in fields],sc,'String',list(dict.fromkeys(caps+values)),lambda names:self.finish_record(self.raw(self.record_opcode(mod,name)+mod.name+'.'+name,[v for k,f in zip(names,fields) for v in (k,values[parameters.index(f)])]),mod,name,[values[parameters.index(f)] for f in initvars]))
                         return self.bind_packed_record(sc,fn,pos,kw,caps,bound)
                     return E(self.pack_call(n,sc,['frame'],None,make))
-                nodes,order=self.bind_call(n,fields,defaults,sc=sc)
+                nodes,order=self.bind_call(n,parameters,defaults,sc=sc)
                 # Native record construction is a field-only primitive; field
                 # values are evaluated in Python argument order before allocation.
                 names=[const(f) for f in fields]
-                return E(self.eval_nodes([*nodes,*names],sc,'String',['frame'],lambda vs:self.finish_record(self.raw(('record_mutable:' if name in mod.mutable_records else 'record:')+mod.name+'.'+name,[v for i in range(len(fields)) for v in (vs[len(nodes)+i],vs[order[i]])]),mod,name)))
-            if sc.init:self.fail(n,'initializer class call needs declaration-order runtime',sc.module)
+                return E(self.eval_nodes([*nodes,*names],sc,'String',['frame'],lambda vs:self.finish_record(self.raw(self.record_opcode(mod,name)+mod.name+'.'+name,[v for i,f in enumerate(fields) for v in (vs[len(nodes)+i],vs[order[parameters.index(f)]])]),mod,name,[vs[order[parameters.index(f)]] for f in initvars])))
+            if sc.init and not self.safe_mapping_initializer(n,sc,mod,name):self.fail(n,'initializer class call needs declaration-order runtime',sc.module)
             self.http_ctor_args(n,sc,mod,name)
             if ctor and (ctor.args.kwarg or ctor.args.vararg):self.fail(n,'variadic constructor not linked',sc.module)
             params,defaults,pos,kw=self.params(ctor,1) if ctor else ([],{},[],[])
             nodes,order=self.bind_call(n,params,defaults,posonly=pos,kwonly=kw,sc=sc)
             def make(vs):
-                return self.check(self.raw('object:'+mod.name+'.'+name),'String',['frame',*vs],lambda obj:self.check(self.raw('module',['frame']),'String',['frame',obj,*vs],lambda m:self.check(self.call(self.label(ctor_owner[0],ctor_owner[1]+'.__init__'),m,obj,*[vs[i] for i in order]),'String',[obj],lambda result:[self.pure('String',obj)]) if ctor else [self.pure('String',obj)]))
+                return self.check(self.object_action(mod,name),'String',['frame',*vs],lambda obj:self.check(self.raw('module',['frame']),'String',['frame',obj,*vs],lambda m:self.check(self.call(self.label(ctor_owner[0],ctor_owner[1]+'.__init__'),m,obj,*[vs[i] for i in order]),'String',[obj],lambda result:[self.pure('String',obj)]) if ctor else [self.pure('String',obj)]))
             return E(self.eval_nodes(nodes,sc,'String',['frame'],make))
         if ref and ref[0]=='builtin':
             name=ref[1]
+            if name=='type' and len(n.args)==1 and not n.keywords:
+                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:[self.raw('type_of',['frame',*v])]))
             if name in ('bytes','bytearray') and len(n.args)<=1 and not n.keywords:
                 if n.args and isinstance(n.args[0],ast.GeneratorExp):
                     g=n.args[0]
@@ -2666,6 +3322,18 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if any(isinstance(x,(ast.GeneratorExp,ast.ListComp,ast.DictComp,ast.SetComp,ast.NamedExpr)) for x in ast.walk(gen) if x is not gen):
                     self.fail(n,'nested generator binding requires a separate lexical frame',sc.module)
                 return self.comprehension(gen,sc,sum_start=n.args[1] if len(n.args)==2 else const(0))
+            if name in ('hasattr','getattr','setattr') and len(n.args) in (2,3) and not n.keywords and not isinstance(n.args[1],ast.Constant):
+                from .service_contextmanager import exact_receiver
+                exact=exact_receiver(self,n.args[0],sc)
+                if exact:
+                    owner,cls=exact
+                    # Dynamic names are safe in the closed ordinary-field
+                    # domain. Descriptor-bearing classes require a dynamic
+                    # descriptor dispatcher, not an instance-only lookup.
+                    if cls not in owner.base_classes and cls not in owner.http_kinds and not owner.class_constants.get(cls) and not owner.properties.get(cls) and not owner.classmethods.get(cls) and not (set(owner.classes[cls])-{'__init__'}):
+                        if name=='hasattr' and len(n.args)==2:return primitive('object_field_has',n.args)
+                        if name=='getattr':return primitive('object_field_get_default' if len(n.args)==3 else 'object_field_get',n.args)
+                        if name=='setattr' and len(n.args)==3:return primitive('object_field_set',n.args)
             if name=='hasattr':
                 if len(n.args)!=2 or n.keywords or not isinstance(n.args[1],ast.Constant) or type(n.args[1].value) is not str or not n.args[1].value.isascii() or not n.args[1].value.isidentifier() or n.args[1].value.startswith('__'):
                     self.fail(n,'attribute requires literal ordinary attribute name',sc.module)
@@ -2714,7 +3382,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     return self.bound_method_reflection(n,sc,attr,rows)
                 return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:self.class_constant_read(attr,v[0],['frame',*v],[self.contextual_attribute('getattr_default',v)])))
             if name=='getattr' and len(n.args)==2 and not n.keywords and not isinstance(n.args[1],ast.Constant) and any(m.frozen_records for m in self.modules.values()):
-                return primitive('record_getattr_dynamic',n.args)
+                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:[self.raw('record_getattr_dynamic_context',['frame',*v])])) if any(m.class_constants for m in self.modules.values()) else primitive('record_getattr_dynamic',n.args)
             if name=='getattr' and len(n.args)==3 and not n.keywords and self.has_websocket_domain():
                 # Dynamic protocol close-field inspection is deliberately narrow.
                 # Native dispatch rejects every other dynamic attribute name.
@@ -2724,6 +3392,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     self.fail(n,'attribute reflection needs a literal ordinary attribute name',sc.module)
                 if any(n.args[1].value in methods for m in self.modules.values() for methods in m.classes.values()):self.fail(n,'attribute reflection of source methods requires descriptor protocol',sc.module)
                 if name=='getattr':return E(self.eval_nodes([n.args[0]],sc,'String',['frame'],lambda v:self.read_attribute(n.args[1].value,v[0],['frame',*v])))
+                self.reject_class_mutation(n.args[0],sc)
                 if self.property_candidates(n.args[1].value):self.fail(n,'property setter protocol not lowered',sc.module)
                 return E(self.eval_nodes([n.args[0],n.args[2]],sc,'String',['frame'],lambda v:[self.contextual_attribute('attrset:'+n.args[1].value,v)]))
             if name=='print':
@@ -2739,12 +3408,28 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 return primitive('print:'+stream,[n.args[0],flush])
             if name=='sorted' and n.keywords:return self.sort_call(n,sc,inplace=False)
             if n.keywords and name!='enumerate':self.fail(n,'builtin keyword call not lowered',sc.module)
+            if name=='issubclass' and len(n.args)==2 and not n.keywords:
+                if binding(n.args[1])==('foreign','enum','Enum'):
+                    key=self.enum_type_key(binding(n.args[0]))
+                    if key:return primitive('enum_subclass',[n.args[0]])
+                    key=self.reflected_type_key(binding(n.args[0]))
+                    if key:return E([self.raw('false')])
+                    return primitive('enum_subclass',[n.args[0]])
+                self.fail(n,'issubclass outside linked enum domain',sc.module)
             if name=='isinstance' and len(n.args)==2 and not n.keywords:
                 term=n.args[1]
                 target=binding(term)
+                enum=self.enum_type_key(target)
+                if enum:
+                    if enum=='enum.Enum':return primitive('isinstance:Enum',[n.args[0]])
+                    return E(self.eval_nodes([n.args[0],term],sc,'String',['frame'],lambda v:[self.raw('type_instance',v)]))
+                if target==('builtin','type'):return primitive('isinstance:type',[n.args[0]])
                 if target in (('foreign','typing','Mapping'),('foreign','typing','Sequence'),('foreign','collections.abc','Mapping'),('foreign','collections.abc','Sequence')):
                     return primitive('isinstance:'+target[2],[n.args[0]])
                 if target==('foreign','ssl','SSLContext'):return primitive('isinstance:SSLContext',[n.args[0]])
+                if target==('foreign','websockets.exceptions','InvalidHandshake'):return primitive('exception_is:InvalidHandshake',[n.args[0]])
+                if target==('foreign','websockets.exceptions','ConnectionClosed'):return primitive('exception_is:ConnectionClosed,ConnectionClosedOK,ConnectionClosedError',[n.args[0]])
+                if target in (('error','Exception'),('error','BaseException')) and any(m.record_errors for m in self.modules.values()):return primitive('exception_base_is:'+target[1],[n.args[0]])
                 source=self.source_error_ref(term,sc)
                 if source:
                     owner,kind=source
@@ -2758,7 +3443,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                                 if base==kind:kinds.append(k);break
                                 seen.add(base);base=m.errors.get(base)
                     return primitive('exception_is:'+','.join(dict.fromkeys(kinds)),[n.args[0]])
-                if isinstance(term,ast.Tuple) and all(binding(t)==('builtin',t.id) and t.id in ('str','dict','list','tuple','bool','int','bytes','bytearray','float','complex','set') for t in term.elts if isinstance(t,ast.Name)) and all(isinstance(t,ast.Name) for t in term.elts):
+                if isinstance(term,ast.Tuple) and all(binding(t)==('builtin',t.id) and t.id in ('str','dict','list','tuple','bool','int','bytes','bytearray','float','complex','set','frozenset') for t in term.elts if isinstance(t,ast.Name)) and all(isinstance(t,ast.Name) for t in term.elts):
                     return primitive('isinstance_any:'+','.join(t.id for t in term.elts),[n.args[0]])
                 if target and target[0] in ('class','local_export') and target[2] in self.modules[target[1]].classes:
                     rows=self.class_family(self.modules[target[1]],target[2])
@@ -2770,9 +3455,26 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                             return self.check(self.raw('isclass:'+m.name+'.'+c,v),'String',cap,lambda flag:self.truth(flag,'String',cap,[self.raw('true')],branch(i+1)))
                         return branch(0)
                     return E(self.eval_nodes([n.args[0]],sc,'String',['frame'],test))
-            if name=='isinstance' and len(n.args)==2 and isinstance(n.args[1],ast.Name) and n.args[1].id in ('str','dict','list','tuple','bool','int','Path','bytes','bytearray','float','complex'):
+            if name=='isinstance' and len(n.args)==2 and not n.keywords and binding(n.args[1]) is None and (self.dynamic_record_constructors() or isinstance(n.args[1],ast.Call) and binding(n.args[1].func)==('builtin','type')):
+                return primitive('type_instance',n.args)
+            if name=='isinstance' and len(n.args)==2 and isinstance(n.args[1],ast.Name) and n.args[1].id in ('str','dict','list','tuple','bool','int','Path','bytes','bytearray','float','complex','set','frozenset'):
                 return primitive('isinstance:'+n.args[1].id,[n.args[0]])
             if name=='callable' and len(n.args)==1:return primitive('callable',n.args)
+            if name in ('repr','str','hash') and len(n.args)==1 and not n.keywords:
+                method='__hash__' if name=='hash' else '__repr__'
+                rows=self.method_rows(method)
+                if rows:
+                    # Evaluate once, resolve the real class, and check the
+                    # Python protocol result before exposing it to the caller.
+                    def dispatch(v):
+                        cap=['frame',*v]; receiver=v[0]
+                        body=[self.raw(name,v)]
+                        for owner,cls,defmod,defcls,fn in reversed(rows):
+                            yes=self.check(self.raw('module',['frame']),'String',cap,lambda root:self.check(self.call(self.label(defmod,defcls+'.'+method),root,receiver),'String',[],lambda result:[self.raw('protocol_hash_result' if name=='hash' else 'protocol_repr_result',[result])]))
+                            body=self.check(self.raw('isclass:'+owner.name+'.'+cls,v),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,body))
+                        return body
+                    return E(self.eval_nodes(n.args,sc,'String',['frame'],dispatch))
+                if name=='hash':return primitive('hash',n.args)
             if name in ('str','repr','bool','len','sorted') and len(n.args)==1 and not isinstance(n.args[0],ast.GeneratorExp):return primitive('truth' if name=='bool' else name,n.args)
             if name in ('max','min') and len(n.args)==2:return primitive(name,n.args)
             if name in ('range','enumerate'):
@@ -2799,11 +3501,22 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name=='list' and len(n.args)==1 and isinstance(n.args[0],ast.Call) and isinstance(n.args[0].func,ast.Attribute) and n.args[0].func.attr=='get_range' and self.has_fdb_domain() and not any('get_range' in methods for m in self.modules.values() for methods in m.classes.values()):
                 # The scoped FDB range operation returns a fresh materialized list.
                 return self.expr(n.args[0],sc)
+            if name=='frozenset' and len(n.args)<=1 and not self.expanded_call(n):
+                if n.args and isinstance(n.args[0],ast.GeneratorExp):
+                    gen=n.args[0]
+                    if any(isinstance(x,(ast.GeneratorExp,ast.ListComp,ast.DictComp,ast.SetComp,ast.NamedExpr)) for x in ast.walk(gen) if x is not gen):self.fail(n,'nested generator binding requires a separate lexical frame',sc.module)
+                    return E(self.evals([self.call(self.comprehension(gen,sc),'frame')],'String',['frame'],lambda v:[self.raw('frozenset_from',v)]))
+                return primitive('frozenset_from' if n.args else 'frozenset',n.args)
             if name in ('list','tuple','set') and len(n.args)<=1:return primitive(name+'_from' if n.args else name,n.args)
             if name=='id' and len(n.args)==1:return primitive('identity',n.args)
             self.fail(n,'builtin call outside reviewed domain: '+name,sc.module)
         if ref and ref[0]=='foreign':
             mod,mem=ref[1:]
+            if mod=='typing' and mem in ('get_origin','get_args','get_type_hints','TypeVar'):
+                if len(n.args)!=1 or n.keywords or isinstance(n.args[0],ast.Starred):self.fail(n,'restricted annotation reflection expects one argument',sc.module)
+                if mem=='get_type_hints':return self.type_hints_expr(n.args[0],sc)
+                if mem=='TypeVar':return primitive('annotation_typevar',n.args)
+                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:[self.raw('annotation_origin' if mem=='get_origin' else 'annotation_args',['frame',*v])]))
             if (mod,mem)==('http','HTTPStatus') and len(n.args)==1 and not n.keywords:
                 from http import HTTPStatus
                 return primitive('status_enum_value',[n.args[0],ast.Tuple(elts=[const(int(status)) for status in HTTPStatus],ctx=ast.Load())])
@@ -2874,9 +3587,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 arity,cmd=WIRE[mem]
                 if len(n.args)!=arity or n.keywords:self.fail(n,'HTTP wire ABI arity',sc.module)
                 self.http_runtime=True;self.ws_runtime=True;self.callback_calls.update((1,2))
-                if mem in ('listen','linked_listen'):
-                    if mem=='linked_listen':self.http_linked_runtime=True
-                    callback_indices=(2,3) if mem=='linked_listen' else (2,)
+                if mem in ('listen','linked_listen','linked_listen_policy','raw_listen_policy'):
+                    if mem!='listen':self.http_linked_runtime=True
+                    callback_indices=(2,3) if mem!='listen' else (2,)
                     exprs=[self.websocket_callback(a,sc,2) if i in callback_indices else self.expr(a,sc) for i,a in enumerate(n.args)]
                     return E(self.evals([self.call(x,'frame') for x in exprs],'String',['frame'],lambda v:[self.raw(cmd,v)]))
                 if mem=='linked_serve':
@@ -2907,9 +3620,24 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if (mod,mem)==('dataclasses','is_dataclass') and len(n.args)==1 and not n.keywords:
                 target=self.lookup_binding(n.args[0],sc)
                 if target and target[0] in ('class','local_export') and target[2] in self.modules[target[1]].classes:return E([self.raw('true' if target[2] in self.modules[target[1]].frozen_records else 'false')])
-                return primitive('is_dataclass',n.args)
+                return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda v:[self.raw('is_dataclass_reflected',['frame',*v])]))
+            if (mod,mem)==('dataclasses','fields'):
+                nodes,order=self.bind_call(n,['class_or_instance'],{},sc=sc)
+                target=self.lookup_binding(nodes[0],sc)
+                if target and target[0] in ('class','local_export') and target[2] in self.modules[target[1]].classes:
+                    if sc.init:self.fail(n,'dataclass class reflection during initialization not linked',sc.module)
+                    owner=self.modules[target[1]];cls=target[2]
+                    if cls not in owner.frozen_records:self.fail(n,'fields requires a linked dataclass',sc.module)
+                    # Use the actual schema, not constructor parameters (InitVar
+                    # must be excluded). Runtime shares descriptor identities
+                    # between statically known class and instance queries.
+                    return E(self.eval_nodes([const(k) for k in owner.frozen_records[cls][0]],sc,'String',['frame'],lambda v:[self.raw('record_fields_schema:'+owner.name+'.'+cls,['frame',*v])]))
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('record_fields_instance',['frame',v[0]])]))
             if (mod,mem)==('dataclasses','asdict') and len(n.args)==1 and not n.keywords:return primitive('record_asdict',n.args)
             if (mod,mem)==('dataclasses','replace'):
+                if self.dynamic_record_constructors():self.fail(n,'replace requires dynamic constructor linkage',sc.module)
+                if any(m.record_initvars for m in self.modules.values()):self.fail(n,'replace with InitVar records needs constructor argument linkage',sc.module)
+                if any(m.record_errors for m in self.modules.values()):self.fail(n,'replace with exception records needs constructor argument linkage',sc.module)
                 if len(n.args)!=1 or isinstance(n.args[0],ast.Starred):self.fail(n,'replace requires explicit record and keyword fields',sc.module)
                 if any(k.arg is None for k in n.keywords):
                     return E(self.pack_call(n,sc,['frame'],None,lambda pos,kw,caps:self.record_replace_result(n,sc,self.raw('record_replace_map',[pos,kw]))))
@@ -2953,14 +3681,18 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('os_fdopen',[v[i] for i in order])]))
             if mod=='os' and mem in ('close','fchmod','stat','lstat','unlink','path.exists','path.lexists','path.getsize') and len(n.args)==(2 if mem=='fchmod' else 1) and not n.keywords:
                 return primitive('os_'+mem.rsplit('.',1)[-1],n.args)
-            if mod=='stat' and mem in ('S_ISDIR','S_ISREG','S_ISLNK') and len(n.args)==1 and not n.keywords:return primitive('stat_'+mem,n.args)
+            if mod=='stat' and mem in ('S_ISDIR','S_ISREG','S_ISLNK','S_IMODE') and len(n.args)==1 and not n.keywords:return primitive('stat_'+mem,n.args)
             if (mod,mem)==('psutil','pid_exists') and len(n.args)==1 and not n.keywords:return primitive('os_pid_exists',n.args)
-            if (mod,mem)==('os','getpid') and not n.args and not n.keywords:return primitive('os_getpid',[])
+            if (mod,mem)==('psutil','Process'):
+                nodes,order=self.bind_call(n,['pid'],{},sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('os_process_identity',[v[order[0]]])]))
+            if mod=='os' and mem in ('getpid','geteuid') and not n.args and not n.keywords:return primitive('os_'+mem,[])
             if (mod,mem)==('os','chmod') and len(n.args)==2 and not n.keywords:return primitive('os_chmod',n.args)
             if mod in ('secrets','hmac') and mem=='compare_digest' and len(n.args)==2 and not n.keywords and not self.expanded_call(n):return primitive('secret_compare_digest',n.args)
             if (mod,mem)==('os','urandom') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('os_urandom',n.args)
             if (mod,mem)==('secrets','randbelow') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('secret_randbelow',n.args)
             if (mod,mem)==('secrets','choice') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('secret_choice',n.args)
+            if (mod,mem)==('types','MappingProxyType') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('mappingproxy_new',n.args)
             if (mod,mem)==('copy','deepcopy') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('deepcopy_builtin',n.args)
             if (mod,mem)==('secrets','token_hex') and len(n.args)==1 and not n.keywords:return primitive('secret_token_hex',n.args)
             if (mod,mem)==('os','replace') and len(n.args)==2 and not n.keywords:return primitive('os_replace',n.args)
@@ -2980,6 +3712,16 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if (mod,mem)==('queue','Queue'):
                 nodes,order=self.bind_call(n,['maxsize'],{'maxsize':0},sc=sc)
                 return primitive('queue',nodes)
+            if (mod,mem)==('shutil','rmtree'):
+                nodes,order=self.bind_call(n,['path','ignore_errors'],{'ignore_errors':False},sc=sc)
+                return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('shutil_rmtree',[v[i] for i in order])]))
+            if (mod,mem)==('collections','defaultdict'):
+                if n.keywords or len(n.args)>1 or self.expanded_call(n):self.fail(n,'defaultdict requires a reviewed zero-argument builtin factory',sc.module)
+                if not n.args or isinstance(n.args[0],ast.Constant) and n.args[0].value is None:return primitive('defaultdict_new',[const('none')])
+                factory=self.lookup_binding(n.args[0],sc)
+                if factory and factory[0]=='builtin' and factory[1] in ('int','list','dict','set','str','tuple','bool','float'):
+                    return primitive('defaultdict_new',[const(factory[1])])
+                self.fail(n,'defaultdict factory needs linked missing-key callback dispatch',sc.module)
             if (mod,mem)==('collections','deque'):
                 nodes,order=self.bind_call(n,['maxlen'],{},kwonly=['maxlen'],sc=sc)
                 return primitive('deque',nodes)
@@ -2989,7 +3731,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if (mod,mem)==('random','Random') and len(n.args)<=1 and not n.keywords:return primitive('random_seed',n.args or [const(None)])
             if (mod,mem)==('random','SystemRandom') and not n.args and not n.keywords:return primitive('random_system',[])
             if (mod,mem)==('platform','machine') and not n.args and not n.keywords:return primitive('platform_machine',[])
-            if (mod,mem)==('pathlib','Path') and len(n.args)==1 and not n.keywords:return primitive('path',n.args)
+            if mod=='pathlib' and mem in ('Path','PurePosixPath') and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('path' if mem=='Path' else 'pure_posix_path',n.args)
             if (mod,mem)==('time','time') and not n.args and not n.keywords:return primitive('wall_seconds',[])
             if (mod,mem)==('os','path.normcase') and len(n.args)==1 and not n.keywords:return primitive('posix_normcase',n.args)
             if (mod,mem)==('os','path.normpath') and len(n.args)==1 and not n.keywords:return primitive('posix_normpath',n.args)
@@ -3002,6 +3744,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if (mod,mem)==('contextvars','copy_context') and not n.args and not n.keywords:return E([self.raw('context_copy',['frame'])])
             if mod=='threading' and mem in ('get_ident','current_thread','main_thread') and not n.args and not n.keywords:return E([self.raw({'get_ident':'task_identity','current_thread':'thread_current','main_thread':'thread_main'}[mem],['frame'])])
             if (mod,mem)==('threading','local') and not n.args and not n.keywords:return primitive('task_local',[])
+            if (mod,mem)==('threading','BoundedSemaphore'):
+                nodes,order=self.bind_call(n,['value'],{'value':1},sc=sc)
+                return primitive('bounded_semaphore',nodes)
             if (mod,mem)==('threading','Lock') and not n.args and not n.keywords:return primitive('lock',[])
             if (mod,mem)==('threading','Event') and not n.args and not n.keywords:return primitive('event',[])
             if (mod,mem)==('threading','Condition'):
@@ -3017,6 +3762,10 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if (mod,mem)==('time','sleep') and len(n.args)==1 and not n.keywords:
                 self.wait_runtime=True
                 return E(self.eval_nodes(n.args,sc,'String',['frame'],lambda vs:self.check(self.raw('duration_deadline',vs),'String',[],lambda deadline:[self.call('SOAsync.poll',text('sleep_poll'),deadline)])))
+            if (mod,mem)==('unicodedata','normalize'):
+                if len(n.args)!=2 or n.keywords or self.expanded_call(n) or not isinstance(n.args[0],ast.Constant) or n.args[0].value!='NFC':self.fail(n,'Unicode normalization supports explicit NFC only',sc.module)
+                return primitive('unicode_nfc',[n.args[1]])
+            if (mod,mem)==('yaml','safe_load') and len(n.args)==1 and not n.keywords:return primitive('yaml_safe_load',n.args)
             if (mod,mem)==('json','loads') and len(n.args)==1 and not n.keywords:return primitive('jsonloads',n.args)
             if mod=='json' and mem in ('dumps','dump'):
                 is_dump=mem=='dump'
@@ -3053,11 +3802,21 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             name=n.func.attr
             if name=='wrap_socket' and self.has_foreign_domain('ssl') and not self.method_rows(name):
                 nodes,order=self.bind_call(n,['sock','server_side','do_handshake_on_connect','suppress_ragged_eofs','server_hostname','session'],{'server_side':False,'do_handshake_on_connect':True,'suppress_ragged_eofs':True,'server_hostname':None,'session':None},sc=sc)
+                server_side=nodes[order[1]]
+                if isinstance(server_side,ast.Constant) and server_side.value is True:
+                    for index,expected in ((2,False),(4,None),(5,None)):
+                        node=nodes[order[index]]
+                        if not isinstance(node,ast.Constant) or node.value is not expected:self.fail(n,'server TLS requires explicit delayed handshake and no hostname/session',sc.module)
+                    if isinstance(self.parents.get(n),ast.withitem):self.fail(n,'server TLS context manager not linked',sc.module)
+                    return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw('tls_server_wrap',[v[0],v[order[0]+1],v[order[3]+1]])]))
                 for index,expected in ((1,False),(2,True),(5,None)):
                     node=nodes[order[index]]
                     if not isinstance(node,ast.Constant) or node.value is not expected:self.fail(n,'only immediate client TLS handshake is admitted',sc.module)
                 self.wait_runtime=True
                 return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:self.check(self.raw('tls_wrap_socket',[v[0],v[order[0]+1],v[order[4]+1],v[order[3]+1]]),'String',[],lambda sock:[self.call('SOAsync.poll',text('tls_wrap_poll'),sock)])))
+            if name=='do_handshake' and self.has_foreign_domain('ssl') and not self.method_rows(name) and not n.args and not n.keywords:
+                self.wait_runtime=True
+                return E(self.eval_nodes([n.func.value],sc,'String',['frame'],lambda v:[self.call('SOAsync.poll',text('tls_server_handshake_poll'),v[0])]))
             if (name in ('request','getresponse','getheader','getheaders','connect','getpeercert','begin') and self.has_foreign_domain('http.client')) or name=='getpeercert' and self.has_foreign_domain('ssl'):
                 return self.http_client_method(n,sc,name)
             if self.has_contextvar_domain() and not n.keywords and not self.expanded_call(n):
@@ -3069,6 +3828,27 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if self.has_foreign_domain('ssl') and name=='load_cert_chain' and not self.method_rows(name):
                 nodes,order=self.bind_call(n,['certfile','keyfile'],{},sc=sc)
                 return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw('tls_load_chain',[v[0],*[v[i+1] for i in order]])]))
+            if name in ('acquire','release') and self.has_foreign_domain('threading') and not self.expanded_call(n):
+                # Use the same logical-task ownership as with lock, including
+                # RLock recursion. Preserve source methods named release.
+                blocking=True
+                simple=not n.args and not n.keywords
+                if name=='acquire':
+                    option=n.args[0] if len(n.args)==1 and not n.keywords else n.keywords[0].value if not n.args and len(n.keywords)==1 and n.keywords[0].arg=='blocking' else None
+                    if isinstance(option,ast.Constant) and type(option.value) is bool:simple=True;blocking=option.value
+                if simple:
+                    def native_lock(v):
+                        if name=='release':return [self.raw('task_lock_release',[v[0],'frame'])]
+                        if not blocking:return [self.raw('task_lock_try',[v[0],'frame'])]
+                        self.wait_runtime=True
+                        return self.check(self.call('SOAsync.poll',text('lock_poll'),v[0]+' ++ "," ++ frame'),'String',[],lambda _:[self.raw('true')])
+                    rows=self.method_rows(name)
+                    if rows:return self.linked_method_call(n,sc,name,rows,native_fallback=native_lock)
+                    return E(self.eval_nodes([n.func.value,*n.args,*(k.value for k in n.keywords)],sc,'String',['frame'],native_lock))
+            if self.has_foreign_domain('psutil') and name in ('create_time','is_running') and not n.args and not n.keywords:
+                rows=self.method_rows(name)
+                if rows:return self.linked_method_call(n,sc,name,rows,native_fallback=lambda v:[self.raw('os_process_'+name,[v[0]])])
+                return primitive('os_process_'+name,[n.func.value])
             if self.has_foreign_domain('sqlite3') and name in service_sqlite.METHODS:return service_sqlite.method(self,n,sc,name)
             if name=='mkdir' and (any(k.arg=='mode' for k in n.keywords) or n.args) and not self.method_rows(name):
                 nodes,order=self.bind_call(n,['mode','parents','exist_ok'],{'mode':0o777,'parents':False,'exist_ok':False},sc=sc)
@@ -3094,12 +3874,15 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if name=='write' and len(n.args)==1 and not n.keywords:return primitive('write:'+stream[2],n.args)
                 if name=='flush' and not n.args and not n.keywords:return primitive('flush:'+stream[2],[])
                 self.fail(n,'unsupported stream operation',sc.module)
+            if name=='sub' and len(n.args)==2 and not n.keywords and not self.expanded_call(n) and not self.method_rows(name) and self.has_foreign_domain('re') and isinstance(n.args[0],ast.Constant) and type(n.args[0].value) is str and '\\' not in n.args[0].value:
+                return primitive('regex_sub_compiled',[n.func.value,*n.args])
             if name in ('fullmatch','match') and len(n.args)==1 and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
                 return primitive('regex_'+name+'_compiled',[n.func.value,*n.args])
             if name in ('rjust','ljust') and 1<=len(n.args)<=2 and not n.keywords and not self.method_rows(name):
                 return primitive('str_'+name,[n.func.value,*n.args,*([const(' ')] if len(n.args)==1 else [])])
             if name=='intersection' and len(n.args)==1 and not n.keywords and not self.method_rows(name):return primitive('set_intersection',[n.func.value,*n.args])
             if name=='insert' and len(n.args)==2 and not n.keywords and not self.expanded_call(n) and not self.method_rows(name):return primitive('list_insert',[n.func.value,*n.args])
+            if name=='relative_to' and len(n.args)==1 and not n.keywords and not self.expanded_call(n) and not self.method_rows(name) and self.has_foreign_domain('pathlib'):return primitive('path_relative_to',[n.func.value,*n.args])
             if name=='as_posix' and not n.args and not n.keywords and not self.method_rows(name):return primitive('path_as_posix',[n.func.value])
             if name=='extend' and len(n.args)==1 and not n.keywords and not self.method_rows(name):return primitive('list_extend',[n.func.value,*n.args])
             if name=='isascii' and not n.args and not n.keywords and not self.method_rows(name):return primitive('isascii',[n.func.value])
@@ -3110,7 +3893,16 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     nodes,order=self.bind_call(n,['keepends'],{'keepends':False},sc=sc)
                     return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw('splitlines',[v[0],v[order[0]+1]])]))
                 if name=='setdefault' and 1<=len(n.args)<=2 and not n.keywords:return primitive('dict_setdefault',[n.func.value,*n.args,*([const(None)] if len(n.args)==1 else [])])
-                if name=='update' and len(n.args)==1 and not n.keywords:return primitive('dict_update',[n.func.value,*n.args])
+                if name=='update' and len(n.args)==1 and not n.keywords:
+                    if isinstance(n.args[0],ast.GeneratorExp):
+                        recv='__so_'+self.fresh('update_receiver'); pair='__so_'+self.fresh('update_pair')
+                        sc.locals.update((recv,pair))
+                        # Generator creation follows receiver evaluation; each
+                        # pair is applied before requesting the next element.
+                        work=[ast.Assign(targets=[mkname(recv,True)],value=n.func.value),ast.Expr(value=ast.Call(func=ast.Attribute(value=mkname(recv),attr='update',ctx=ast.Load()),args=[ast.List(elts=[],ctx=ast.Load())],keywords=[])),ast.For(target=mkname(pair,True),iter=n.args[0],body=[ast.Expr(value=ast.Call(func=ast.Attribute(value=mkname(recv),attr='update',ctx=ast.Load()),args=[ast.List(elts=[mkname(pair)],ctx=ast.Load())],keywords=[]))],orelse=[]),ast.Return(value=const(None))]
+                        block=self.block(work,sc)
+                        return E(self.do('String',[(flow:=self.fresh('flow'),'ServiceFlow',self.call(block,'frame'))],['Service.finish('+flow+')']))
+                    return primitive('dict_update',[n.func.value,*n.args])
                 if name=='update' and not n.args and n.keywords and not self.expanded_call(n):
                     return E(self.eval_nodes([n.func.value],sc,'String',['frame'],lambda recv:self.pack_call(n,sc,['frame',*recv],None,lambda pos,kw,caps:[self.raw('dict_update',[recv[0],kw])])))
                 if name=='hex' and not n.args and not n.keywords:return primitive('bytes_hex',[n.func.value])
@@ -3292,6 +4084,12 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                         return self.check(self.raw('isclass:'+m.name+'.'+c,[v[0]]),'String',caps,lambda b:self.truth(b,'String',caps,yes,branch(i+1)))
                     return branch(0)
                 return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],dispatch))
+            # Callable-valued fields have the same callback ABI whether the
+            # receiver is self, an argument, or a nested ordinary attribute.
+            # Source/native methods above retain precedence. Reflection reads
+            # the actual field and the callback binder validates its value.
+            if not self.method_rows(name) and any(name in fields for m in self.modules.values() for fields in m.callback_fields.values()):
+                return self.callback_call(n,sc,n.func)
         self.fail(n,'call target not lowered: '+ast.unparse(n.func),sc.module)
     def flow_action(self,action,cap=('frame',)):
         return self.check(action,'ServiceFlow',list(cap),lambda _:[self.pure('ServiceFlow','SFNormal{}')])
@@ -3305,13 +4103,34 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         return self.do('ServiceFlow',[(f,'ServiceFlow',action)],[self.call(k,f,*cap)])
     def block(self,body,sc):
         if not body:return self.fn('ServiceFlow',['frame'],[self.pure('ServiceFlow','SFNormal{}')])
-        first=self.stmt(body[0],sc)
-        if len(body)==1:return first
-        rest=self.block(body[1:],sc)
-        return self.fn('ServiceFlow',['frame'],self.flow_then(self.call(first,'frame'),['frame'],[self.call(rest,'frame')]))
+        # Emit statements in source order (scope analysis can mutate sc), then
+        # link their control-flow continuations in reverse without host recursion.
+        stmts=[self.trace_statement(node,sc,self.stmt(node,sc)) for node in body]
+        rest=stmts[-1]
+        for first in reversed(stmts[:-1]):
+            rest=self.fn('ServiceFlow',['frame'],self.flow_then(self.call(first,'frame'),['frame'],[self.call(rest,'frame')]))
+        return rest
+    def trace_statement(self,node,sc,statement):
+        # Source locations are retained only on errors, without retaining
+        # the execution frame itself. Synthetic statements have no location.
+        if not self.has_traceback_domain() or not getattr(node,'lineno',None):return statement
+        location=f'{sc.module.path}:{node.lineno} in {getattr(sc,"trace_name","<module>")}'
+        f=self.fresh('traceflow');e=self.fresh('traced')
+        choose=self.fn('ServiceFlow',[(f,'ServiceFlow',False),'frame'],[
+            'match '+f+':','  case SFError{err}:',
+            *self.indent(self.do('ServiceFlow',[(e,'String',self.raw('trace_at:'+location,['err','frame']))],[self.pure('ServiceFlow','SFError{'+e+'}')]),4),
+            '  case other:','    '+self.pure('ServiceFlow','other')])
+        return self.fn('ServiceFlow',['frame'],self.do('ServiceFlow',[(f,'ServiceFlow',self.call(statement,'frame'))],[self.call(choose,f,'frame')]))
+
+    def reject_class_mutation(self,receiver,sc):
+        ref=self.lookup_binding(receiver,sc)
+        if ref and ref[0] in ('class','local_export') and ref[2] in self.modules[ref[1]].classes:
+            self.fail(receiver,'static callable/import escapes as class mutation; class namespace storage not linked',sc.module)
+
     def assign(self,target,value,sc,cap):
         if isinstance(target,ast.Name):return self.flow_action(self.raw(self.put(sc,target.id),['frame',value]),cap)
         if isinstance(target,ast.Attribute):
+            self.reject_class_mutation(target.value,sc)
             candidates=self.property_candidates(target.attr)
             if candidates:
                 def dispatch(v):
@@ -3348,7 +4167,19 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         if isinstance(n,ast.FunctionDef):
             if n not in self.callbacks:self.fail(n,'nested function declaration not registered',sc.module)
             label=self.callbacks[n]
-            def create():return self.check(self.raw('callback:'+label,['frame']),'ServiceFlow',['frame'],lambda cb:self.flow_action(self.raw(self.put(sc,n.name),['frame',cb]),['frame',cb]))
+            def create():
+                def store(cb):return self.flow_action(self.raw(self.put(sc,n.name),['frame',cb]),['frame',cb])
+                if n not in self.wraps_decorators:
+                    if not self.has_foreign_domain('functools'):
+                        return self.check(self.raw('callback:'+label,['frame']),'ServiceFlow',['frame'],store)
+                    def metadata(cb):
+                        action=self.fn('String',['frame',cb],self.callback_metadata(cb,n,sc.module,['frame',cb]))
+                        return self.check(self.call(action,'frame',cb),'ServiceFlow',['frame',cb],store)
+                    return self.check(self.raw('callback:'+label,['frame']),'ServiceFlow',['frame'],metadata)
+                # Evaluate the decorator operand before creating/binding the new
+                # function. Retain the actual wrapper and its lexical frame; do
+                # not substitute the wrapped callable for the wrapper body.
+                return self.eval_nodes([self.wraps_decorators[n]],sc,'ServiceFlow',['frame'],lambda vs:self.check(self.raw('callback:'+label,['frame']),'ServiceFlow',['frame',*vs],lambda cb:self.check(self.raw('callback_wraps',[cb,vs[0]]),'ServiceFlow',['frame',cb],store)))
             if n in self.fdb_decorator_receivers:
                 receiver=self.fdb_decorator_receivers[n]
                 return S(self.eval_nodes([receiver],sc,'ServiceFlow',['frame'],lambda v:self.check(self.raw('fdb_require_module',v),'ServiceFlow',['frame'],lambda _:create())))
@@ -3380,6 +4211,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if isinstance(t,ast.Name):
                 return S(self.eval_nodes([mkname(t.id),n.value],sc,'ServiceFlow',['frame'],lambda vs:self.check(self.raw(op,vs),'ServiceFlow',['frame'],lambda v:self.assign(t,v,sc,['frame',v]))))
             if isinstance(t,ast.Attribute):
+                self.reject_class_mutation(t.value,sc)
                 if self.property_candidates(t.attr):self.fail(t,'property setter protocol not lowered',sc.module)
                 return S(self.eval_nodes([t.value],sc,'ServiceFlow',['frame'],lambda vs:self.check(self.contextual_attribute('attr:'+t.attr,vs),'ServiceFlow',['frame',*vs],lambda old:self.eval_nodes([n.value],sc,'ServiceFlow',['frame',*vs,old],lambda rhs:self.check(self.raw(op,[old,rhs[0]]),'ServiceFlow',['frame',*vs],lambda val:self.flow_action(self.contextual_attribute('attrset:'+t.attr,[vs[0],val]),['frame',*vs,val]))))))
             if isinstance(t,ast.Subscript) and not isinstance(t.slice,ast.Slice):
@@ -3393,7 +4225,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if i==len(n.targets):return [self.pure('ServiceFlow','SFNormal{}')]
                 return self.check(self.raw('delete_local:'+n.targets[i].id,['frame']),'ServiceFlow',['frame'],lambda _:remove(i+1))
             return S(remove(0))
-        if isinstance(n,ast.Delete) and len(n.targets)==1 and isinstance(n.targets[0],ast.Subscript) and not isinstance(n.targets[0].slice,ast.Slice) and (self.has_fdb_domain() or self.has_weakref_domain()):
+        if isinstance(n,ast.Delete) and len(n.targets)==1 and isinstance(n.targets[0],ast.Subscript) and not isinstance(n.targets[0].slice,ast.Slice) and (self.has_fdb_domain() or self.has_weakref_domain() or self.has_foreign_domain('types')):
             target=n.targets[0];return S(self.eval_nodes([target.value,target.slice],sc,'ServiceFlow',['frame'],lambda v:self.flow_action(self.raw('itemdel',v),['frame',*v])))
         if isinstance(n,ast.Return):return S(self.eval_nodes([n.value or const(None)],sc,'ServiceFlow',['frame'],lambda v:[self.pure('ServiceFlow','SFReturn{'+v[0]+'}')]))
         if isinstance(n,ast.If):
@@ -3422,16 +4254,20 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
         if isinstance(n,ast.Raise):
             if n.exc is None and sc.active_error:
                 return S(self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw('get:'+sc.active_error,['frame']))],[self.pure('ServiceFlow','SFError{'+r+'}')]))
-            if n.cause is not None and not (isinstance(n.cause,ast.Constant) and n.cause.value is None or isinstance(n.cause,ast.Name) and sc.local(n.cause.id)):self.fail(n,'exception cause identity not lowered',sc.module)
+            if n.cause is not None and not (isinstance(n.cause,ast.Constant) and n.cause.value is None or isinstance(n.cause,ast.Name) and sc.local(n.cause.id) or isinstance(n.cause,ast.Subscript) and isinstance(n.cause.value,ast.Name) and sc.local(n.cause.value.id)):self.fail(n,'exception cause identity not lowered',sc.module)
             if self.lookup_binding(n.exc,sc)==('foreign','decimal','InvalidOperation') or isinstance(n.exc,ast.Call) and self.lookup_binding(n.exc.func,sc)==('foreign','decimal','InvalidOperation') and not n.exc.args and not n.exc.keywords:
-                cause=isinstance(n.cause,ast.Name)
+                cause=isinstance(n.cause,(ast.Name,ast.Subscript))
                 return S(self.eval_nodes([const(''),*([n.cause] if cause else [])],sc,'ServiceFlow',['frame'],lambda v:self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw(('error_from:' if cause else 'error:')+'InvalidOperation',v))],[self.pure('ServiceFlow','SFError{'+r+'}')])))
             if isinstance(n.exc,ast.Call):
+                ref=self.lookup_binding(n.exc.func,sc)
+                if ref and ref[0] in ('class','local_export') and ref[2] in self.modules[ref[1]].record_errors:
+                    cause=isinstance(n.cause,(ast.Name,ast.Subscript))
+                    return S(self.eval_nodes([n.exc,*([n.cause] if cause else [])],sc,'ServiceFlow',['frame'],lambda v:self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw('record_exception_raise',v))],[self.pure('ServiceFlow','SFError{'+r+'}')])) )
                 source=self.source_error_ref(n.exc.func,sc)
                 if source and (source[0] is not sc.module or source[1] in source[0].error_ctors):
-                    return self.error_construction(n.exc,sc,*source,cause=n.cause if isinstance(n.cause,ast.Name) else None)
+                    return self.error_construction(n.exc,sc,*source,cause=n.cause if isinstance(n.cause,(ast.Name,ast.Subscript)) else None)
             if not isinstance(n.exc,ast.Call) or not isinstance(n.exc.func,ast.Name) or (n.exc.func.id not in ERRORS|set(sc.module.errors) and self.lookup_binding(n.exc.func,sc)!=('foreign','urllib.error','URLError')) or len(n.exc.args)!=1 or n.exc.keywords:self.fail(n,'raise needs reviewed exception constructor and message',sc.module)
-            cause=isinstance(n.cause,ast.Name)
+            cause=isinstance(n.cause,(ast.Name,ast.Subscript))
             kind='URLError' if self.lookup_binding(n.exc.func,sc)==('foreign','urllib.error','URLError') else n.exc.func.id
             return S(self.eval_nodes([*n.exc.args,*([n.cause] if cause else [])],sc,'ServiceFlow',['frame'],lambda v:self.do('ServiceFlow',[(r:=self.fresh('err'),'String',self.raw(('error_from:' if cause else 'error:')+kind,v))],[self.pure('ServiceFlow','SFError{'+r+'}')])) )
         self.fail(n,'statement not lowered: '+type(n).__name__,sc.module)
@@ -3493,7 +4329,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     return self.flow_then(self.call(self.fn('ServiceFlow',['frame',v[0]],self.assign(item.optional_vars,v[0],sc,['frame',v[0]])),'frame',v[0]),['frame'],[self.call(body,'frame')])
                 return self.fn('ServiceFlow',['frame'],self.eval_nodes(nodes,sc,'ServiceFlow',['frame'],enter))
         sqlite_domain=self.has_foreign_domain('sqlite3')
-        if len(n.items)!=1 or n.items[0].optional_vars is not None and not sqlite_domain:self.fail(n,'only native lock context without as binding',sc.module)
+        from .service_object_context import context_rows, dispatch_context
+        rows=context_rows(self)
+        if len(n.items)!=1 or n.items[0].optional_vars is not None and not sqlite_domain and not rows:self.fail(n,'only native lock context without as binding',sc.module)
         body=self.block(n.body,sc)
         def locked(lock):
             if n.items[0].optional_vars is not None:
@@ -3502,10 +4340,12 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             k=self.fn('ServiceFlow',[('bad','Bool',False),rel,(flow,'ServiceFlow',False)],['match bad:','  case True{}:','    '+self.failed('ServiceFlow',rel),'  case False{}:','    '+self.pure('ServiceFlow',flow)])
             self.wait_runtime=True
             return self.check(self.call('SOAsync.poll',text('lock_poll'),lock+' ++ "," ++ frame'),'ServiceFlow',['frame',lock],lambda _:self.do('ServiceFlow',[(flow,'ServiceFlow',self.call(body,'frame')),(rel,'String',self.raw('task_lock_release',[lock,'frame']))],[self.call(k,'Service.is_error('+rel+')',rel,flow)]))
-        def entered(receiver):
+        def native_entered(receiver):
             if not sqlite_domain:return locked(receiver)
             cap=['frame',receiver]
             return self.check(self.raw('sqlite_is_connection',[receiver]),'ServiceFlow',cap,lambda flag:self.truth(flag,'ServiceFlow',cap,service_sqlite.transaction(self,n,sc,receiver,body),locked(receiver)))
+        def entered(receiver):
+            return dispatch_context(self,n,sc,receiver,body,rows,lambda:native_entered(receiver)) if rows else native_entered(receiver)
         return self.fn('ServiceFlow',['frame'],self.eval_nodes([n.items[0].context_expr],sc,'ServiceFlow',['frame'],lambda v:entered(v[0])))
     def try_stmt(self,n,sc):
         body=self.block(n.body,sc);otherwise=self.block(n.orelse,sc);final=self.block(n.finalbody,sc) if n.finalbody else None
@@ -3517,6 +4357,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 terms=h.type.elts if isinstance(h.type,ast.Tuple) else [h.type];kinds=[]
                 for t in terms:
                     if isinstance(t,ast.Name) and t.id in ERRORS|set(sc.module.errors):kinds.append(t.id)
+                    elif (ref:=self.lookup_binding(t,sc)) and ref[0] in ('class','local_export') and ref[2] in self.modules[ref[1]].record_errors:kinds.append(ref[2])
                     elif self.source_error_ref(t,sc):kinds.append(self.source_error_ref(t,sc)[1])
                     elif (binding:=self.lookup_binding(t,sc)) and binding[:2]==('foreign','sqlite3') and binding[2] in service_sqlite.ERRORS:kinds.append('SQLite'+binding[2])
                     elif self.lookup_binding(t,sc)==('foreign','decimal','InvalidOperation'):kinds.append('InvalidOperation')
@@ -3524,13 +4365,16 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     elif self.lookup_binding(t,sc)==('foreign','http.client','HTTPException'):kinds.append('HTTPException')
                     elif self.lookup_binding(t,sc)==('foreign','socket','timeout'):kinds.append('TimeoutError')
                     elif self.lookup_binding(t,sc)==('foreign','json','JSONDecodeError'):kinds.append('JSONDecodeError')
+                    elif self.lookup_binding(t,sc)==('foreign','yaml','YAMLError'):kinds.append('YAMLError')
                     elif self.lookup_binding(t,sc) in (('foreign','urllib.error','HTTPError'),('foreign','urllib.error','URLError')):kinds.append(self.lookup_binding(t,sc)[2])
                     elif self.lookup_binding(t,sc) in (('foreign','queue','Empty'),('foreign','queue','Full'),('foreign','cryptography.exceptions','InvalidSignature'),('foreign','cryptography.exceptions','InvalidTag'),('foreign','dataclasses','FrozenInstanceError'),('foreign','fdb','FDBError')):kinds.append(self.lookup_binding(t,sc)[2])
                     elif self.lookup_binding(t,sc) in (('foreign','base64','binascii.Error'),('foreign','binascii','Error')):kinds.append('BinasciiError')
                     elif self.lookup_binding(t,sc)==('foreign','csv','Error'):kinds.append('CSVError')
                     elif self.lookup_binding(t,sc)==('foreign','struct','error'):kinds.append('StructError')
                     elif (binding:=self.lookup_binding(t,sc)) and binding[:2]==('foreign','subprocess') and binding[2] in PROCESS_ERRORS:kinds.append(binding[2])
+                    elif (binding:=self.lookup_binding(t,sc)) and binding[:2]==('foreign','psutil') and binding[2] in PSUTIL_ERRORS:kinds.append(binding[2])
                     elif self.lookup_binding(t,sc)==('foreign','websockets.exceptions','ConnectionClosed'):kinds.extend(['ConnectionClosed','ConnectionClosedOK','ConnectionClosedError'])
+                    elif self.lookup_binding(t,sc)==('foreign','websockets.exceptions','InvalidHandshake'):kinds.append('InvalidHandshake')
                     else:self.fail(t,'except type not lowered',sc.module)
             expanded=list(kinds)
             # Preserve the legacy generated order for existing single-module
@@ -3558,7 +4402,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             # Distinct handler keys preserve nested exception identity.
             reraises=any(isinstance(st,ast.Raise) and st.exc is None for st in ast.walk(h))
             previous=sc.active_error
-            key='__so_active_error_'+self.fresh('exc') if reraises else None
+            key='__so_active_error_'+self.fresh('exc') if reraises or self.has_traceback_domain() else None
             sc.active_error=key
             try:hbody=self.block(h.body,sc)
             finally:sc.active_error=previous
@@ -3662,7 +4506,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             params,_,_,_=self.params(fn)
             self.fn('String',['module',*['arg'+str(i) for i in range(len(params))]],['IO.die(String,1,"contextmanager requires a direct with invocation")'],name=label or self.label(mod,name))
             return
-        sc=self.scope_for(mod,fn,outer);sc.cls=cls;sc.method_name=name.rsplit(".",1)[-1]
+        sc=self.scope_for(mod,fn,outer);sc.cls=cls;sc.method_name=name.rsplit(".",1)[-1];sc.trace_name=name
         children=[n for n in self.own_nodes(fn) if isinstance(n,ast.FunctionDef)]
         for child in children:
             # A statically resolved SDK decorator is admitted only for a
@@ -3678,10 +4522,19 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 fdb_decorated=True;self.fdb_decorator_receivers[child]=decorator.value
             annotations=child.returns is not None or any(a.annotation is not None for a in child.args.args)
             postponed=any(isinstance(x,ast.ImportFrom) and x.module=='__future__' and any(a.name=='annotations' for a in x.names) for x in mod.tree.body)
-            if child.decorator_list and not fdb_decorated or annotations and not postponed:
-                self.fail(child,'callback requires undecorated source signature or reviewed FDB transaction decorator',mod)
+            wraps_decorated=(isinstance(decorator,ast.Call) and self.lookup_binding(decorator.func,sc)==('foreign','functools','wraps'))
+            if wraps_decorated:
+                if len(decorator.args)!=1 or decorator.keywords or isinstance(decorator.args[0],ast.Starred):self.fail(child,'wraps requires one explicit source callable',mod)
+                self.wraps_decorators[child]=decorator.args[0]
+            if child.decorator_list and not (fdb_decorated or wraps_decorated) or annotations and not postponed:
+                self.fail(child,'callback requires undecorated source signature or reviewed FDB/wraps decorator',mod)
             if fdb_decorated and (child.args.defaults or child.args.kwonlyargs or child.args.posonlyargs or child.args.vararg or child.args.kwarg):self.fail(child,'FDB callback requires fixed positional signature',mod)
-            if not fdb_decorated:self.prepare_callback_signature(child,sc)
+            if not fdb_decorated:
+                if wraps_decorated:
+                    original_decorators=child.decorator_list;child.decorator_list=[]
+                    try:self.prepare_callback_signature(child,sc)
+                    finally:child.decorator_list=original_decorators
+                else:self.prepare_callback_signature(child,sc)
             if fdb_decorated:
                 if len(child.args.args) not in (1,2):self.fail(child,'FDB transactional callback requires transaction and at most one extra positional argument',mod)
                 # Prevent using the raw callback descriptor as a first-class
@@ -3713,6 +4566,31 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if outer is not None:inner=self.check(self.raw('put:__so_parent',['frame','parent']),'String',['frame',*args],lambda _:inner)
             return self.do('String',[('frame','String',self.pure('String',frame))],inner)
         self.fn('String',['module',*captures,*args],self.check(self.raw('frame',['module']),'String',['module',*captures,*args],make),name=label or self.label(mod,name))
+    def record_initializer(self,mod,cls):
+        fields,defaults=mod.frozen_records[cls];params=mod.record_init_params.get(cls,fields)
+        initvars=mod.record_initvars.get(cls,[])
+        if params[len(params)-len(defaults):]!=list(defaults):self.fail(mod.tree,'dynamic record default ordering unavailable',mod)
+        label=self.label(mod,cls+'.@record_init')
+        sig=ast.parse('def __init__(subject,*positions,**keywords): pass').body[0]
+        scope=Scope(mod,top=True)
+        self.register_callback(label,sig,scope)
+        fn=ast.FunctionDef(name='record_init',args=ast.arguments(posonlyargs=[],args=[ast.arg(arg=k) for k in params],vararg=None,kwonlyargs=[],kw_defaults=[],kwarg=None,defaults=list(defaults.values())),body=[],decorator_list=[])
+        def bind(pos):
+            cap=['frame','subject','keywords',pos]
+            def make(values):
+                live=list(dict.fromkeys(cap+values))
+                def populate(names):
+                    pairs=[v for k,f in zip(names,fields) for v in (k,values[params.index(f)])]
+                    def done(_):
+                        if '__post_init__' not in mod.classes[cls]:return [self.raw('none')]
+                        args=[values[params.index(f)] for f in initvars]
+                        return self.check(self.call(self.fn('String',['frame','subject',*args],self.invoke_post_init(mod,cls,'subject',['frame','subject',*args],args)),'frame','subject',*args),'String',[],lambda _:[self.raw('none')])
+                    return self.check(self.raw('record_initialize:'+mod.name+'.'+cls,['frame','subject',*pairs]),'String',list(dict.fromkeys(['frame','subject',*values])),done)
+                return self.eval_nodes([const(f) for f in fields],scope,'String',live,populate)
+            return self.bind_packed_record(scope,fn,pos,'keywords',cap,make)
+        self.fn('String',['frame','parent','subject','positions','keywords'],self.check(self.raw('list_from',['positions']),'String',['frame','subject','keywords'],bind),name=label)
+        return label
+
     def compile_module(self,mod):
         if mod.name in self.compiled:return
         self.compiled.add(mod.name)
@@ -3721,6 +4599,8 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             for name,fn in mod.functions.items():
                 if name=='__getattr__' and mod.deferred_module_hook:continue
                 self.compile_function(mod,name,fn)
+        for name,fn in mod.error_validators.items():self.compile_function(mod,name+'.@error_validate',fn)
+        for name,fn in mod.error_field_helpers.items():self.compile_function(mod,name+'.@error_fields',fn)
         for cls,methods in mod.classes.items():
             for name,fn in methods.items():self.compile_function(mod,cls+'.'+name,fn,cls)
         for cls,methods in mod.classmethods.items():
@@ -3739,9 +4619,48 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 dep=self.modules[node];self.compile_module(dep)
                 # Module init runs at the source import location, once.
                 stmts.append(self.fn('ServiceFlow',['frame'],self.do('ServiceFlow',[(f:=self.fresh('init'),'ServiceFlow',self.call(self.label(dep,'@init'),'frame'))],[self.pure('ServiceFlow',f)])))
+            elif kind=='enum_declare':
+                cls,members=node
+                nodes=[x for k,v in members.items() for x in (const(k),v)]
+                stmts.append(self.fn('ServiceFlow',['frame'],self.eval_nodes(nodes,sc,'ServiceFlow',['frame'],lambda v:self.flow_action(self.raw('enum_declare:'+mod.name+'.'+cls,['frame',*v]),['frame',*v]))))
             elif kind=='class_constant':
                 cls,name,value=node;expr=self.expr(value,sc);key=self.class_constant_key(mod,cls,name)
                 stmts.append(self.fn('ServiceFlow',['frame'],self.check(self.call(expr,'frame'),'ServiceFlow',['frame'],lambda ref:self.flow_action(self.raw('putg:'+key,['frame',ref]),['frame',ref]))))
+            elif kind=='record_field_metadata':
+                cls,fields,defaults,factories,annotations=node
+                # Build the field table in declaration order. Values are the
+                # captured default references, not re-evaluated expressions.
+                def missing():
+                    n=const(None);n._so_dataclass_missing=True;return n
+                nodes=[]
+                for name in fields:
+                    factory=factories.get(name)
+                    default=defaults.get(name)
+                    nodes.extend([const(name),default if default is not None and factory is None else missing()])
+                    if factory is None:nodes.append(missing())
+                    else:
+                        ref=self.lookup_binding(factory,sc)
+                        if self.static_callable_spec(ref) is not None:
+                            factory._so_static_callable_ref=ref;nodes.append(factory)
+                        else:
+                            # Use the already lowered factory expression as a
+                            # zero-argument callback, not a second implementation
+                            # of construction. Named factories share identity;
+                            # each lambda declaration owns a distinct callback.
+                            marker=const(None)
+                            marker._so_record_factory_descriptor=(mod.name,cls,name,factory,default)
+                            nodes.append(marker)
+                    nodes.append(const(annotations[name]))
+                action=self.eval_nodes(nodes,sc,'ServiceFlow',['frame'],lambda v:self.flow_action(self.raw('record_fields_declare:'+mod.name+'.'+cls,['frame',*v]),['frame',*v]))
+                stmts.append(self.fn('ServiceFlow',['frame'],action))
+                if self.dynamic_record_constructors():
+                    label=self.record_initializer(mod,cls)
+                    flags=(2 if cls in mod.mutable_records else 1)+(4 if cls in mod.slotted_records else 0)+(8 if cls in mod.record_errors else 0)
+                    def declare(cb):
+                        cap=['frame',cb]
+                        nodes=[const('__init__'),const(cls+'.__init__'),const(mod.name),const(None)]
+                        return self.eval_nodes(nodes,sc,'ServiceFlow',cap,lambda vs:self.check(self.raw('callback_metadata',[cb,*vs]),'ServiceFlow',cap,lambda init:self.flow_action(self.raw('record_type_declare:'+str(flags)+':'+mod.name+'.'+cls,['frame',init]),['frame',init])))
+                    stmts.append(self.fn('ServiceFlow',['frame'],self.check(self.raw('callback:'+label,['frame']),'ServiceFlow',['frame'],declare)))
             elif kind=='record_default':
                 key,value=node
                 expr=self.expr(value,sc)
@@ -3750,10 +4669,10 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 dep,member,alias=node
                 stmts.append(self.fn('ServiceFlow',['frame'],self.check(self.raw('getg:'+dep+'.'+member,['frame']),'ServiceFlow',['frame'],lambda value:self.flow_action(self.raw('putg:'+mod.name+'.'+alias,['frame',value]),['frame',value]))))
             else:stmts.append(self.stmt(node,sc))
-        def chain(i):
-            if i==len(stmts):return [self.pure('ServiceFlow','SFNormal{}')]
-            return self.flow_then(self.call(stmts[i],'frame'),['frame'],chain(i+1))
-        body=self.fn('ServiceFlow',['frame'],chain(0))
+        chain=[self.pure('ServiceFlow','SFNormal{}')]
+        for stmt in reversed(stmts):
+            chain=self.flow_then(self.call(stmt,'frame'),['frame'],chain)
+        body=self.fn('ServiceFlow',['frame'],chain)
         from .service_dynamic_imports import initializer
         init=self.check(self.raw('init:'+mod.name,['frame']),'ServiceFlow',['frame'],lambda flag:self.truth(flag,'ServiceFlow',['frame'],initializer(self,mod,body),[self.pure('ServiceFlow','SFNormal{}')]))
         for parent in reversed(parents):

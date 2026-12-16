@@ -22,5 +22,12 @@
       "host-route-adoption",
       "browser-runtime-acceptance"
     ]
+  },
+  "promotion": {
+    "promotionExecuted": false
+  },
+  "projection": {
+    "hostBoundRuntimeActive": false,
+    "liveRuntimeChanged": false
   }
 }

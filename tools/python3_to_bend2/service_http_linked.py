@@ -127,10 +127,12 @@ class _Py3HTTPSocket:
     def close(self):
         return _py3_http_wire.socket_close(self.wire)
 class _Py3LinkedServer:
+    allow_reuse_address = True
+    allow_reuse_port = False
     def __init__(self, server_address, RequestHandlerClass):
         self._native_handler_factory = RequestHandlerClass
         self.daemon_threads = True
-        self._wire = _py3_http_wire.linked_listen(server_address[0], server_address[1], self._native_accept, self._native_process, 320, 32, 320, 65536, 2097152, 8000, 15000, 20000)
+        self._wire = _py3_http_wire.linked_listen_policy(server_address[0], server_address[1], self._native_accept, self._native_process, 320, 32, 320, 65536, 2097152, 8000, 15000, 20000, self.allow_reuse_address)
         self.server_address = _py3_http_wire.address(self._wire)
     def _native_accept(self, wire, client_address):
         request = _Py3HTTPSocket(wire)

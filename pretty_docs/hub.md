@@ -207,3 +207,7 @@ pre-inspect -> prep -> mutation gate -> do -> operation-inspect -> finalize -> f
 ```
 
 Only the repository-level harness exposes operator intent. Internal stages and operation IDs are implementation details.
+
+## Worker Ring 0 pass administration (R0E01)
+
+The existing operator harness is the intended Ring 0 pass creation, registration and revocation surface. See [Ring 0 pass management and MSK enrollment](stable-hub-ring0-enrollment.md) for the wallet-bound filename, positional file/ID/slug reference, authorization, shared registry and enrollment contract. These commands are planned, not implemented. Worker ring admission is distinct from Hub deployment membership.

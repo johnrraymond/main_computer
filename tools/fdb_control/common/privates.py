@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from tools.coolify_credentials import (
+    CoolifyTokenResolutionError, _first_known, _known_text, resolve_token,
+)
+
 from .errors import FdbControlError
 from .models import FdbContext
 
-_PLACEHOLDER_PREFIX = "<"
 _URL_KEYS = ("url", "coolify_url", "api_url", "base_url")
-_TOKEN_KEYS = ("api_token", "token", "coolify_token")
-_TOKEN_ENV_KEYS = ("api_token_env", "token_env", "coolify_token_env")
-_TOKEN_FILE_KEYS = ("api_token_file", "token_file", "coolify_token_file")
 _FDB_ADDRESS_KEYS = ("fdb_vpn_ip", "vpn_ip", "private_vpn_ip", "wireguard_ip", "tailscale_ip")
 
 
@@ -228,60 +227,13 @@ def public_binding_ref(binding: HostBinding) -> dict[str, str]:
     }
 
 
-def _known_text(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    text = value.strip()
-    if not text or (text.startswith(_PLACEHOLDER_PREFIX) and text.endswith(">")):
-        return ""
-    return text
-
-
-def _first_known(payload: Mapping[str, Any], keys: tuple[str, ...]) -> str:
-    for key in keys:
-        value = _known_text(payload.get(key))
-        if value:
-            return value
-    return ""
-
-
 def _resolve_token(payload: Mapping[str, Any], prefix: str, *, base_dir: Path | None) -> tuple[str, str]:
-    token = _first_known(payload, _TOKEN_KEYS)
-    if token:
-        key = next(key for key in _TOKEN_KEYS if _known_text(payload.get(key)))
-        return token, f"private-state:{prefix}.{key}"
-
-    env_name = _first_known(payload, _TOKEN_ENV_KEYS)
-    if env_name:
-        value = str(os.environ.get(env_name) or "").strip()
-        if not value:
-            raise FdbControlError(
-                code="FDB_PRIVATE_TOKEN_ENV_EMPTY",
-                message=f"private token env var {env_name!r} is unset or empty",
-                module_id="FDB-OFM-PRIV-002",
-            )
-        key = next(key for key in _TOKEN_ENV_KEYS if _known_text(payload.get(key)))
-        return value, f"private-state:{prefix}.{key}->env:{env_name}"
-
-    raw_file = _first_known(payload, _TOKEN_FILE_KEYS)
-    if raw_file:
-        path = Path(raw_file)
-        if not path.is_absolute() and base_dir is not None:
-            path = base_dir / path
-        try:
-            value = path.read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            raise FdbControlError(
-                code="FDB_PRIVATE_TOKEN_FILE_UNREADABLE",
-                message=f"could not read Coolify token file {path}: {exc}",
-                module_id="FDB-OFM-PRIV-002",
-            ) from exc
-        if not value:
-            raise FdbControlError(
-                code="FDB_PRIVATE_TOKEN_FILE_EMPTY",
-                message=f"Coolify token file is empty: {path}",
-                module_id="FDB-OFM-PRIV-002",
-            )
-        key = next(key for key in _TOKEN_FILE_KEYS if _known_text(payload.get(key)))
-        return value, f"private-state:{prefix}.{key}->file:{path}"
-    return "", ""
+    """Preserve the FDB public error envelope around the shared resolver."""
+    try:
+        return resolve_token(payload, prefix, base_dir=base_dir)
+    except CoolifyTokenResolutionError as exc:
+        raise FdbControlError(
+            code="FDB_PRIVATE_" + exc.code,
+            message=str(exc),
+            module_id="FDB-OFM-PRIV-002",
+        ) from exc.__cause__

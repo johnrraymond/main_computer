@@ -273,8 +273,8 @@ def test_main_can_write_release_report(monkeypatch, capsys, tmp_path) -> None:
             name=step.name,
             command=step.command,
             returncode=0,
-            stdout="",
-            stderr="",
+            stdout="fixture stdout",
+            stderr="fixture stderr",
             elapsed_s=0.01,
         )
 
@@ -296,6 +296,13 @@ def test_main_can_write_release_report(monkeypatch, capsys, tmp_path) -> None:
     assert "Release report:" in output
     report_files = list((tmp_path / "reports").glob("rc-*.json"))
     assert len(report_files) == 1
+    receipt=json.loads(report_files[0].read_text())
+    assert 'stdout' not in receipt['preflight']['steps'][0]
+    detail=tmp_path/'runtime/reports/release-preflight-diagnostics'/report_files[0].stem/'observations.json'
+    diagnostic=json.loads(detail.read_text())
+    assert diagnostic['certification_evidence'] is False
+    assert diagnostic['steps'][0]['stdout']=='fixture stdout'
+    assert diagnostic['steps'][0]['stderr']=='fixture stderr' 
 
 
 def test_preflight_reports_manifest_and_individual_stage_progress(tmp_path, monkeypatch):
@@ -307,11 +314,13 @@ def test_preflight_reports_manifest_and_individual_stage_progress(tmp_path, monk
     report = preflight.run_preflight(tmp_path, bind_source=True, progress=messages.append)
     assert not report.ok and report.source_manifest_before_sha256
     assert messages[0] == 'source manifest baseline BEGIN'
-    assert messages[1].startswith('source manifest baseline END')
-    assert messages[2] == 'source-health BEGIN'
-    assert messages[3].startswith('source-health FAIL')
-    assert messages[4] == 'release-critical-tests BEGIN'
-    assert messages[5].startswith('release-critical-tests PASS')
+    assert any(m.startswith('RC01 SOURCE scope=full-portable-manifest') for m in messages)
+    phases = [m for m in messages if not m.startswith('RC01 SOURCE')]
+    assert phases[1].startswith('source manifest baseline END')
+    assert phases[2] == 'source-health BEGIN'
+    assert phases[3].startswith('source-health FAIL')
+    assert phases[4] == 'release-critical-tests BEGIN'
+    assert phases[5].startswith('release-critical-tests PASS')
 
 
 def test_preflight_timeout_preserves_subprocess_bytes(monkeypatch, tmp_path):
@@ -323,3 +332,38 @@ def test_preflight_timeout_preserves_subprocess_bytes(monkeypatch, tmp_path):
     result = preflight.run_step(preflight.PreflightStep('fixture', ('python',)), cwd=tmp_path, timeout=1)
     assert result.returncode == 124 and result.stdout == 'out'
     assert 'err' in result.stderr and 'Timed out' in result.stderr
+
+
+def test_full_manifest_retains_package_only_inputs_and_bounds(tmp_path):
+    import pytest
+    from tools.release_harness_source import scan
+    preflight = load_release_diagnosis()
+    for name in ('main_computer/a.py','nanojev/experiment.bin','notes.txt','runtime/generated.bin'):
+        p=tmp_path/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(b'abc')
+    manifest=preflight.build_source_manifest(tmp_path)
+    assert {r['path'] for r in manifest['files']}=={'main_computer/a.py','nanojev/experiment.bin','notes.txt'}
+    with pytest.raises(ValueError,match='SOURCE_BYTE_LIMIT'):
+        scan(tmp_path,full_manifest=True,max_bytes=3,progress=lambda _:None)
+    with pytest.raises(ValueError,match='SOURCE_SCAN_TIME_LIMIT'):
+        scan(tmp_path,full_manifest=True,time_limit=-1,progress=lambda _:None)
+
+
+def test_preflight_runs_all_steps_when_manifest_unavailable(tmp_path, monkeypatch):
+    preflight=load_release_diagnosis()
+    calls=[]
+    def unavailable(*a,**kw):
+        raise ValueError('SOURCE_SCAN_TIME_LIMIT')
+    def execute(step,**kw):
+        calls.append(step.name)
+        return preflight.StepResult(step.name,step.command,0,'','',0.01)
+    monkeypatch.setattr(preflight,'build_source_manifest',unavailable)
+    monkeypatch.setattr(preflight,'run_step',execute)
+    report=preflight.run_preflight(tmp_path,bind_source=True)
+    evidence=preflight.build_release_evidence(tmp_path,report)
+    assert calls==['source-health','release-critical-tests']
+    assert evidence['functional_result']=='PASS'
+    assert evidence['release_status']=='diagnostic-only'
+    assert evidence['source_manifest'] is None
+    assert evidence['source_manifest_unchanged'] is False
+    assert 'SOURCE_SCAN_TIME_LIMIT' in evidence['source_manifest_baseline_error']
+    assert 'SOURCE_SCAN_TIME_LIMIT' in evidence['source_manifest_final_error']

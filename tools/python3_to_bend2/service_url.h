@@ -397,6 +397,8 @@ static inline SORef so_http_client_header(SOValue *r,SOValue *name,SORef fallbac
 static inline SORef so_url_dispatch(const char *cmd,SORef *a,size_t n,int *handled,int *pending){*handled=1;*pending=0;SOValue *x=n?so_get(a[0]):NULL,*y=n>1?so_get(a[1]):NULL;SOValue *resp=so_url_response_value(x);
  if(!strcmp(cmd,"tls_wrap_socket")&&n==4)return so_tls_wrap_socket(x,y,so_get(a[2]),so_get(a[3]));
  if(!strcmp(cmd,"tls_wrap_poll")&&n==1)return so_tls_wrap_poll(x,pending);
+ if(!strcmp(cmd,"tls_server_wrap")&&n==3)return so_tls_server_wrap(x,y,so_get(a[2]));
+ if(!strcmp(cmd,"tls_server_handshake_poll")&&n==1)return so_tls_server_handshake(x,pending);
  if(!strcmp(cmd,"http_response_new")&&n==2)return so_http_response_new(x,y);
  if(!strcmp(cmd,"http_response_begin")&&n==1)return so_http_response_begin(x);
  if(!strcmp(cmd,"http_response_poll")&&n==1)return so_http_response_poll(x,pending);

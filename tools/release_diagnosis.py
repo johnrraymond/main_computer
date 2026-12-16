@@ -136,6 +136,7 @@ class PreflightReport:
     elapsed_s: float
     steps: tuple[StepResult, ...]
     source_manifest_before_sha256: str | None = None
+    source_manifest_baseline_error: str | None = None
 
 
 def repo_root_from_args(value: str | Path) -> Path:
@@ -242,6 +243,7 @@ def run_preflight(
     timeout: int = DEFAULT_COMMAND_TIMEOUT_SECONDS,
     bind_source: bool = False,
     progress: Callable[[str], None] | None = None,
+    checkpoint: Callable[[Any], None] | None = None,
 ) -> PreflightReport:
     started = time.perf_counter()
     root = repo_root_from_args(repo_root)
@@ -254,16 +256,22 @@ def run_preflight(
     )
     update = progress or (lambda message: None)
     before = None
+    baseline_error = None
     if bind_source:
         update("source manifest baseline BEGIN")
         manifest_started = time.perf_counter()
-        before = source_manifest_digest(build_source_manifest(root))
+        try:
+            before = source_manifest_digest(build_source_manifest(root, progress=update))
+        except (OSError, ValueError, RuntimeError) as exc:
+            baseline_error = f"{type(exc).__name__}: {exc}"
+            update(f"source manifest baseline UNVERIFIED {baseline_error}; continuing tests")
         update(f"source manifest baseline END elapsed={time.perf_counter()-manifest_started:.1f}s")
     completed = []
     for step in steps:
         update(f"{step.name} BEGIN")
         result = run_step(step, cwd=root, timeout=timeout)
         completed.append(result)
+        if checkpoint: checkpoint(PreflightReport(False, str(root), round(time.perf_counter()-started,4), tuple(completed), before, baseline_error))
         update(f"{step.name} {'PASS' if result.ok else 'FAIL'} elapsed={result.elapsed_s:.1f}s")
     results = tuple(completed)
     ok = bool(results) and all(result.ok for result in results)
@@ -273,6 +281,7 @@ def run_preflight(
         elapsed_s=round(time.perf_counter() - started, 4),
         steps=results,
         source_manifest_before_sha256=before,
+        source_manifest_baseline_error=baseline_error,
     )
 
 
@@ -357,45 +366,13 @@ def sha256_file(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def build_source_manifest(repo_root: Path | str) -> dict[str, Any]:
-    root = repo_root_from_args(repo_root)
-    rows: list[dict[str, Any]] = []
-    total_bytes = 0
-
-    for current_dir, dir_names, file_names in os.walk(root):
-        current_path = Path(current_dir)
-
-        # Prune local/generated directories before descending into them.  This
-        # keeps release evidence generation fast and avoids Windows reparse
-        # points, virtualenvs, browser profiles, runtime state, and old reports.
-        dir_names[:] = sorted(
-            name
-            for name in dir_names
-            if name not in MANIFEST_EXCLUDED_DIR_NAMES
-            and not is_manifest_excluded_path((current_path / name).relative_to(root))
-        )
-
-        for file_name in sorted(file_names):
-            path = current_path / file_name
-            if not should_include_in_source_manifest(path, root):
-                continue
-            relative = path.relative_to(root).as_posix()
-            size = path.stat().st_size
-            total_bytes += size
-            rows.append(
-                {
-                    "path": relative,
-                    "bytes": size,
-                    "sha256": sha256_file(path),
-                }
-            )
-
-    rows.sort(key=lambda item: item["path"])
-    return {
-        "file_count": len(rows),
-        "total_bytes": total_bytes,
-        "files": rows,
-    }
+def build_source_manifest(repo_root: Path | str, *, progress=None) -> dict[str, Any]:
+    # Use the same bounded walker and byte/identity checks as the harness.
+    # Full-manifest mode retains the portable inventory, not the narrower
+    # working-source roots. A limit or unsafe path blocks, never truncates.
+    from tools.release_harness_source import scan
+    return scan(repo_root_from_args(repo_root), full_manifest=True,
+                progress=progress or (lambda _: None))
 
 
 def safe_platform_evidence() -> dict[str, str]:
@@ -460,9 +437,15 @@ def build_release_evidence(
     if created.tzinfo is None:
         created = created.replace(tzinfo=dt.timezone.utc)
     created = created.astimezone(dt.timezone.utc)
-    manifest = build_source_manifest(root)
+    manifest = None
+    final_error = None
+    try:
+        manifest = build_source_manifest(root, progress=lambda msg: print(f"RELEASE_PREFLIGHT {msg}", file=sys.stderr, flush=True))
+    except (OSError, ValueError, RuntimeError) as exc:
+        final_error = f"{type(exc).__name__}: {exc}"
     before = report.source_manifest_before_sha256
-    source_unchanged = before is not None and before == source_manifest_digest(manifest)
+    source_unchanged = (before is not None and manifest is not None
+                        and not report.source_manifest_baseline_error and before == source_manifest_digest(manifest))
     preflight = preflight_report_to_evidence(report)
     complete = report.ok and source_unchanged and complete_preflight_steps(preflight,root)
     return {
@@ -471,6 +454,9 @@ def build_release_evidence(
         "release_status": "candidate-preflight-passed" if complete else "diagnostic-only" if report.ok else "candidate-preflight-failed",
         "source_manifest_before_sha256": before,
         "source_manifest_unchanged": source_unchanged,
+        "source_manifest_baseline_error": report.source_manifest_baseline_error,
+        "source_manifest_final_error": final_error,
+        "functional_result": "PASS" if report.ok and complete_preflight_steps(preflight,root) else "INCOMPLETE_OR_FAILED",
         "repo": {
             "name": root.name,
             "root": ".",
@@ -582,6 +568,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     root = repo_root_from_args(args.repo_root)
+    from main_computer.release_diagnostics import atomic_json, sanitized
+    from uuid import uuid4
+    diagnostic_path = root/'runtime/reports/release-preflight-diagnostics'/uuid4().hex/'observations.json'
+    def checkpoint(report):
+        atomic_json(diagnostic_path, {'certification_evidence': False, 'status': 'RUNNING', **sanitized(report_to_json(report))})
+    if args.write_report:
+        print(f'RELEASE_PREFLIGHT DIAGNOSTIC {diagnostic_path}', flush=True)
     report = run_preflight(
         root,
         include_health=not args.skip_health,
@@ -590,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
         max_source_bytes=args.max_source_bytes,
         timeout=args.timeout,
         bind_source=args.write_report,
+        **({'checkpoint': checkpoint} if args.write_report else {}),
         progress=lambda message: print(f"RELEASE_PREFLIGHT {message}", file=sys.stderr, flush=True),
     )
 
@@ -597,7 +591,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_report:
         print("RELEASE_PREFLIGHT final source manifest and report BEGIN", file=sys.stderr, flush=True)
         started = time.perf_counter()
+        checkpoint(report)
         report_path = write_release_evidence_report(root, report, report_dir=args.report_dir)
+        detail = root/'runtime/reports/release-preflight-diagnostics'/report_path.stem/'observations.json'
+        atomic_json(detail, {'certification_evidence': False, 'status': 'COMPLETED', **sanitized(report_to_json(report))})
+        atomic_json(diagnostic_path, {'certification_evidence': False, 'status': 'COMPLETED', 'final_diagnostic': str(detail.resolve())})
+        print(f'RELEASE_PREFLIGHT DIAGNOSTIC {detail}', flush=True)
         print(f"RELEASE_PREFLIGHT final source manifest and report END elapsed={time.perf_counter()-started:.1f}s", file=sys.stderr, flush=True)
 
     if args.json:

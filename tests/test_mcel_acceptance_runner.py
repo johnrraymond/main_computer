@@ -765,7 +765,9 @@ def test_canonical_refresh_reuses_passing_contract_and_reruns_failure(canonical_
     assert calls == ['other.acceptance.two']
     assert refreshed['summary']['reusedContractCount'] == 1
     assert refreshed['generatedAt'] == prior['generatedAt']
-    assert refreshed['results'][0] == prior['results'][0]
+    reused = refreshed['results'][0]['contracts'][0]
+    assert reused['executionOrigin'] == 'reused-prior'
+    assert {**reused, 'executionOrigin': 'executed'} == prior['results'][0]['contracts'][0]
     calls.clear()
     again = runner.build_report(**kwargs, refresh_provenance=provenance, prior_report=refreshed)
     assert not calls and again['summary']['pytestExecutionCount'] == 0
@@ -869,7 +871,7 @@ def test_hosted_receipt_is_revalidated_and_never_reused(canonical_refresh_fixtur
 
 
 def test_refresh_cli_keeps_prior_report_on_source_drift(canonical_refresh_fixture, monkeypatch):
-    kwargs, _, calls, _, source = canonical_refresh_fixture
+    kwargs, _, calls, failing, source = canonical_refresh_fixture
     root = kwargs['repo']
     blocks, bindings = kwargs['contracts'], kwargs['bindings']
     monkeypatch.setattr(runner, 'load_requirements_registry', lambda repo: kwargs['registry'])
@@ -885,14 +887,32 @@ def test_refresh_cli_keeps_prior_report_on_source_drift(canonical_refresh_fixtur
     assert runner.main(args) == 0 and not calls
     before = path.read_bytes()
     source.write_text('value = 2\n', encoding='utf-8')
+    failing.add('demo.acceptance.one')
     original = runner.run_pytest_binding
     def changed(**kw):
         result = original(**kw)
         source.write_text('value = 3\n', encoding='utf-8')
+        if result['status'] == 'fail':
+            result['stdout'] = 'FAILED test_demo.py::test_preview - AssertionError: missing preview\n1 failed in 0.01s\n'
+            result['stderr'] = 'fixture diagnostic'
         return result
     monkeypatch.setattr(runner, 'run_pytest_binding', changed)
-    assert runner.main(args) == 3
+    diagnostic_path = root / runner.DEFAULT_OUTPUT_DIR / 'diagnostics' / 'test-run' / 'observations.json'
+    assert runner.main(args, diagnostic_path=diagnostic_path) == 3
     assert path.read_bytes() == before
+    diagnostic = json.loads(diagnostic_path.read_text(encoding='utf-8'))
+    assert diagnostic['schema'] == runner.DIAGNOSTIC_SCHEMA
+    assert diagnostic['certificationEvidence'] is False
+    assert diagnostic['evidenceScope']['canonical'] is False
+    assert diagnostic['sourceAdmission'] == 'SOURCE_CHANGED_DURING_ACCEPTANCE'
+    assert diagnostic['summary']['passedContractCount'] == 1
+    assert diagnostic['results'][0]['contracts'][0]['status'] == 'fail'
+    assert 'AssertionError: missing preview' in diagnostic['results'][0]['contracts'][0]['stdout']
+    assert diagnostic['results'][0]['contracts'][0]['stderr'] == 'fixture diagnostic'
+    assert diagnostic['results'][1]['contracts'][0]['status'] == 'pass'
+    assert runner.reusable_contracts(diagnostic, contracts=blocks, bindings=bindings,
+        binding_metadata=diagnostic['bindingCatalog'], provenance=diagnostic['repositoryProvenance'],
+        now=runner.utc_now_iso()) == {}
 
 
 def test_hosted_prerequisite_reports_reviewed_reason_code(tmp_path, monkeypatch):
@@ -910,3 +930,37 @@ def test_hosted_prerequisite_reports_reviewed_reason_code(tmp_path, monkeypatch)
     assert "untrusted-detail" not in reason
     assert "--preflight-only" in runner.HOSTED_EDITOR_PREFLIGHT_COMMAND
     assert "--authorize-disposable-writes" in runner.HOSTED_EDITOR_ACCEPTANCE_COMMAND
+
+
+def test_pytest_failure_retains_early_traceback_beyond_tail(tmp_path, monkeypatch):
+    stdout = 'FAILED test_demo.py::test_preview - AssertionError: early failure\n' + 'x' * 16000 + '\n1 failed in 0.01s\n'
+    stderr = 'early stderr\n' + 'y' * 16000
+    monkeypatch.setattr(runner.subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, stdout, stderr))
+    result = runner.run_pytest_binding(binding=binding(), repo=tmp_path)
+    assert result['status'] == 'fail'
+    assert result['stdout'] == stdout and result['stderr'] == stderr
+    assert result['workingDirectory'] == str(tmp_path.resolve())
+    assert result['pythonVersion'] and result['platform']
+
+
+def test_interrupted_refresh_retains_completed_contract(canonical_refresh_fixture, monkeypatch):
+    kwargs, _, calls, failing, _ = canonical_refresh_fixture
+    root = kwargs['repo']
+    blocks, bindings = kwargs['contracts'], kwargs['bindings']
+    monkeypatch.setattr(runner, 'load_requirements_registry', lambda repo: kwargs['registry'])
+    monkeypatch.setattr(runner, 'acceptance_contracts', lambda registry: blocks)
+    monkeypatch.setattr(runner, 'load_bindings', lambda path, repo: (bindings, {}))
+    monkeypatch.setattr(runner, 'load_package_acceptance', lambda repo: ([], {}, {}))
+    original = runner.run_pytest_binding
+    def execute(**kw):
+        if kw['binding'].contract_id == 'other.acceptance.two':
+            raise RuntimeError('fixture failure after first contract')
+        return original(**kw)
+    monkeypatch.setattr(runner,'run_pytest_binding',execute)
+    diagnostic=root/runner.DEFAULT_OUTPUT_DIR/'diagnostics'/'interrupted'/'observations.json'
+    assert runner.main(['--repo-root',str(root),'--refresh','--check'],diagnostic_path=diagnostic)==2
+    partial=json.loads(diagnostic.with_name('partial.json').read_text())
+    assert partial['certificationEvidence'] is False
+    assert partial['results'][0]['contracts'][0]['status']=='pass'
+    assert 'fixture failure after first contract' in partial['traceback']
+    assert not (root/runner.DEFAULT_OUTPUT_DIR/'mcel-acceptance-report.json').exists()

@@ -299,9 +299,9 @@ def _materialize_controller(raw: dict, base_dir: Path) -> dict:
     if raw.get('enabled') is False:
         raise SEHIdentityError('Disabled Coolify source cannot be copied')
     controller = deepcopy(raw)
-    from tools.fdb_control.common.privates import _resolve_token
+    from tools.coolify_credentials import resolve_token
     try:
-        token, _ = _resolve_token(controller, 'seh-source', base_dir=base_dir)
+        token, _ = resolve_token(controller, 'seh-source', base_dir=base_dir)
     except Exception:
         raise SEHIdentityError('Source Coolify token could not be resolved') from None
     if not token:

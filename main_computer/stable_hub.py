@@ -1249,6 +1249,12 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
             market_profile = normalize_worker_market_profile(
                 raw_market_profile if isinstance(raw_market_profile, dict) else None
             )
+            assigned_ring = int(validation.get("assigned_ring", 3))
+            if assigned_ring == 0:
+                market_profile["rings"] = ["ring-0"]
+            else:
+                market_profile["rings"] = [r for r in market_profile["rings"] if r != "ring-0"] or ["ring-3"]
+            market_profile["partitions"] = list(market_profile["rings"])
             # An owner must never be observable separately from market publication.
             # The transaction callback performs durable operations only.
             def _register_worker_records():
@@ -1266,6 +1272,7 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                     worker_msk_id=key_id,
                     worker_wallet_address=str(validation.get("wallet_address") or ""),
                     worker_account_id=str(validation.get("account_id") or ""),
+                    assigned_ring=assigned_ring,
                 )
                 return owner, market_record
 
@@ -1294,6 +1301,7 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                     "hub_url": self.server.hub.hub_url,
                     "cluster_id": self.server.topology.cluster_id,
                     "account_id": account_id,
+                    "assigned_ring": assigned_ring,
                     "connection_id": connection_id,
                     "owner": owner,
                     "market": market_record,
@@ -1964,6 +1972,9 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
             if worker_key_valid.get("valid") is not True:
                 _reject_candidate("worker_msk_not_active", "Worker authorization is no longer active.")
                 continue
+            if partition == "ring-0" and worker_key_valid.get("assigned_ring") != 0:
+                _reject_candidate("worker_ring0_not_active", "Worker Ring 0 membership is no longer active.")
+                continue
             if str(owner.get("owner_hub_id") or "") != self.server.hub.hub_id:
                 break  # Remote owner validates its own socket and reserves capacity.
 
@@ -2256,6 +2267,13 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
         # atomically with accepted-session creation; failures release the hold.
         created_reservation: dict[str, Any] = {}
         def _record_acceptance() -> dict[str, Any]:
+            if partition == "ring-0":
+                registry = self.server.multisession_key_service.ring0_registry
+                if registry.assigned_ring_for_acceptance(
+                    str(worker_key_valid.get("wallet_address") or ""),
+                    self.server.worker_session_store,
+                ) != 0:
+                    raise StableHubWorkerSessionError("worker_ring0_not_active")
             reservation = self.server.payout_ledger_directory.create_hold(
                 account_id=str(validation.get("account_id") or ""),
                 wallet_address=str(validation.get("wallet_address") or ""),

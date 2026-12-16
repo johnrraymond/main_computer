@@ -7,6 +7,7 @@ authorization. Resident marketplace activation is temporary and revision-checked
 requester spending policy is never changed or ambiguous payments retried.
 """
 from __future__ import annotations
+from main_computer.release_diagnostics import exception_detail
 
 import argparse
 from datetime import datetime, timezone
@@ -250,7 +251,7 @@ def run_isolated(lane):
         else:
             row['status'] = 'PASS'
     except Exception as exc:
-        row['error_class'] = type(exc).__name__
+        row.update(exception_detail(exc))
     row['finished_at'] = stamp(); save(path, row)
     print('FA06_FA08', lane, row['status'], row.get('receipt_blocker',''), flush=True)
     return row['status'] == 'PASS'

@@ -19,6 +19,7 @@ import tempfile
 import threading
 from urllib.parse import urlsplit
 
+from .seh_management_api import SEHManagementRefused, management_request
 from tools.seh_control.commands import SEHControl
 from tools.seh_control import identity as st
 
@@ -32,12 +33,6 @@ _OPERATIONS = {
     'deploy-seh': 'DEPLOY_SEH',
     'activate-seh': 'ACTIVATE_SEH',
 }
-
-
-class SEHManagementRefused(ValueError):
-    def __init__(self, code: str, status: int = 409):
-        super().__init__(code)
-        self.code, self.status = code, status
 
 
 def _expected(body: dict, keys: set[str]) -> None:
@@ -433,44 +428,3 @@ class SLHSEHDeploymentManager:
             raise SEHManagementRefused('SEH_IDENTITY_OR_HARNESS_REFUSED') from None
         # Never surface transport exception messages, which may include tokens.
         raise SEHManagementRefused('SEH_MANAGEMENT_UNAVAILABLE', 503) from None
-
-
-_LOCAL = '/v1/local/seh/deployment'
-_DIRECT = '/v1/org/admin/seh/deployment'
-
-
-def management_request(manager: SLHSEHDeploymentManager, method: str,
-                       path: str, body: dict) -> dict:
-    """Same backend contract on local and directly authenticated ORG-SLH.
-
-    The SEH-restricted HTTPS listener must NEVER call this router.
-    """
-    suffix = None
-    for prefix in (_LOCAL, _DIRECT):
-        if path == prefix or path.startswith(prefix + '/'):
-            suffix = path[len(prefix):]
-            break
-    if suffix is None:
-        raise SEHManagementRefused('SEH_MANAGEMENT_ROUTE_NOT_FOUND', 404)
-    dispatch = {
-        ('GET', ''): manager.inspect,
-        ('POST', '/controllers'): manager.register,
-        ('POST', '/selection'): manager.select,
-        ('POST', '/harness'): manager.harness,
-    }
-    if method == 'GET' and suffix == '/operations':
-        if body:
-            raise SEHManagementRefused('INVALID_SEH_MANAGEMENT_REQUEST',400)
-        return manager.operation_snapshot()
-    if method == 'POST' and suffix.startswith('/operations/') and suffix.endswith('/cancel'):
-        if body:
-            raise SEHManagementRefused('INVALID_SEH_MANAGEMENT_REQUEST',400)
-        return manager.cancel_operation(suffix[len('/operations/'):-len('/cancel')])
-    if method == 'GET' and suffix.startswith('/operations/'):
-        if body:
-            raise SEHManagementRefused('INVALID_SEH_MANAGEMENT_REQUEST',400)
-        return manager.operation_status(suffix[len('/operations/'):])
-    operation = dispatch.get((method, suffix))
-    if operation is None:
-        raise SEHManagementRefused('SEH_MANAGEMENT_ROUTE_NOT_FOUND', 404)
-    return operation(body)

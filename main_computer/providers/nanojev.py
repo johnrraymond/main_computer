@@ -21,6 +21,19 @@ CLEF_EVALUATE = "nanojev.clef.evaluate.v1"
 CLEF_PAIRWISE = "nanojev.clef.pairwise-batch.v1"
 CLEF_CAPABILITIES = (CLEF_EVALUATE, CLEF_PAIRWISE)
 CLEF_MODEL = "nanojev-clef"
+HE_AFFINE_MODEL = "nanojev-he-affine"
+HE_AFFINE_ENCRYPTED = "nanojev.he-affine.encrypted.v1"
+HE_AFFINE_SHA = "3ca420c6656989b56bb848e7306434c727a8722b31dd5f73016cc3eb64ab041e"
+HE_AFFINE_RELEASE = "njhe10j2-affine-20261215"
+HE_AFFINE_REPO = "johnrraymond/NanoJev-HE-Affine"
+HE_AFFINE_RESIDUAL_MODEL = "nanojev-he-affine-residual"
+HE_AFFINE_RESIDUAL_SHA = "fe575fbb9b864c5239d831155ac01950af3a4726dfca340249873356974062e1"
+HE_AFFINE_RESIDUAL_RELEASE = "njhe12a-gameplay-residual-20261216"
+HE_AFFINE_RESIDUAL_REPO = "johnrraymond/NanoJev-HE-Affine-Residual"
+HE_AFFINE_RELEASES = {
+    HE_AFFINE_MODEL: (HE_AFFINE_REPO, HE_AFFINE_SHA, HE_AFFINE_RELEASE),
+    HE_AFFINE_RESIDUAL_MODEL: (HE_AFFINE_RESIDUAL_REPO, HE_AFFINE_RESIDUAL_SHA, HE_AFFINE_RESIDUAL_RELEASE),
+}
 CLEF_BASE_URL = "http://127.0.0.1:9765"
 MODEL_CATALOG_SCHEMA = "nanojev.model-catalog.v1"
 INFERENCE_REQUEST_SCHEMA = "nanojev.inference-request.v1"
@@ -281,7 +294,57 @@ class NanoJevModelClient(NanoJevClefProvider):
         super().__init__(model=CLEF_MODEL, base_url=base_url, timeout_s=timeout_s)
         self.model = selected
 
+    def advertised_market(self) -> dict[str, Any]:
+        if self.model in HE_AFFINE_RELEASES:
+            raise NanoJevProviderError("HE-Affine is local research only; not marketplace capacity")
+        return super().advertised_market()
+
+    def score_encrypted(self, readouts: list[dict[str, Any]], *, checkpoint_sha256: str | None = None) -> dict[str, Any]:
+        if self.model not in HE_AFFINE_RELEASES:
+            raise NanoJevProviderError("Encrypted affine scoring requires explicit affine or residual model selection")
+        repo, digest, release = HE_AFFINE_RELEASES[self.model]
+        if not isinstance(readouts, list) or not 1 <= len(readouts) <= 128:
+            raise NanoJevProviderError("Encrypted affine requires 1..128 readouts")
+        ids = set()
+        for row in readouts:
+            if (not isinstance(row, dict) or set(row) != {"id", "prompt", "arm"}
+                    or not isinstance(row["id"], str) or not 1 <= len(row["id"]) <= 128 or row["id"] in ids
+                    or not isinstance(row["prompt"], str) or not 1 <= len(row["prompt"]) <= 32768 or not row["prompt"].strip()
+                    or row["arm"] not in ("neutral", "plus", "minus")):
+                raise NanoJevProviderError("Invalid encrypted affine readout")
+            ids.add(row["id"])
+        catalog = self.discover_models()
+        selected = next(item for item in catalog["models"] if item["id"] == self.model)
+        cp = selected["checkpoint"]
+        expected = cp["release_manifest_sha256"]
+        if (selected["operations"] != [HE_AFFINE_ENCRYPTED] or selected.get("research_only") is not True
+                or cp.get("family") != self.model or cp.get("repo_id") != repo
+                or cp.get("model_sha256") != digest or cp.get("release_name") != release
+                or cp.get("production_admitted") is not False
+                or (checkpoint_sha256 is not None and expected != checkpoint_sha256)):
+            raise NanoJevProviderError("Encrypted affine release/operation identity mismatch")
+        envelope = self._json("/api/infer", {"schema": INFERENCE_REQUEST_SCHEMA, "model": self.model,
+            "operation": HE_AFFINE_ENCRYPTED, "checkpoint_sha256": expected, "input": {"readouts": readouts}})
+        result = envelope.get("result")
+        if (envelope.get("schema") != INFERENCE_RESULT_SCHEMA or envelope.get("model") != self.model
+                or envelope.get("operation") != HE_AFFINE_ENCRYPTED or envelope.get("checkpoint") != cp
+                or not isinstance(result, dict) or result.get("execution") != "ckks"
+                or result.get("clear_fallbacks") != 0 or result.get("physical_backbone_forwards") != 0
+                or not isinstance(result.get("readouts"), list) or len(result["readouts"]) != len(readouts)):
+            raise NanoJevProviderError("Invalid encrypted affine execution receipt")
+        for sent, received in zip(readouts, result["readouts"]):
+            if (not isinstance(received, dict) or received.get("id") != sent["id"] or received.get("arm") != sent["arm"]
+                    or not isinstance(received.get("raw_margin"), (int, float)) or isinstance(received["raw_margin"], bool)
+                    or not math.isfinite(received["raw_margin"])):
+                raise NanoJevProviderError("Invalid encrypted affine readout receipt")
+        return {"schema": "main-computer.nanojev-solution.v1", "provider": self.name, "model": cp,
+                "capability": HE_AFFINE_ENCRYPTED, "result": result}
+
     def solve(self, *, capability: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.model in HE_AFFINE_RELEASES:
+            if capability != HE_AFFINE_ENCRYPTED or not isinstance(payload, dict) or set(payload) != {"readouts"}:
+                raise NanoJevProviderError("HE-Affine supports only its encrypted readout operation")
+            return self.score_encrypted(payload["readouts"])
         if not isinstance(payload, dict) or not payload:
             raise NanoJevProviderError("NanoJev operation requires a nonempty native input")
         catalog = self.discover_models()
