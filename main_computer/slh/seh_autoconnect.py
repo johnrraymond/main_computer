@@ -139,7 +139,7 @@ class SEHAutoConnection:
         """Read local authority afresh; no Coolify or network access."""
         from .storage import machine_root
         from .organization_state import read_config
-        from tools.seh_control.git_deployment import _canonical_selection, _operational_binding
+        from tools.seh_control.runtime_authority import _canonical_selection, _operational_binding
         if read_config(self.state_dir).get('seh_enabled') is not True:
             raise ValueError('Canonical SEH was disabled')
         record, controller, _, _ = _canonical_selection(machine_root(), 'mainnet')
@@ -265,7 +265,7 @@ class SEHAutoConnection:
                     self._phase = 'RESOLVING_CONFIGURATION'
                 fallback = False
                 if self._settings_resolver is not None:
-                    from tools.seh_control.git_deployment import SEHRemoteUnreachable
+                    from tools.seh_control.runtime_authority import SEHRemoteUnreachable
                     try:
                         s = self._settings_resolver(self.state_dir)
                     except SEHRemoteUnreachable:

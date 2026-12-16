@@ -34,7 +34,7 @@ RUNTIME_DIAGNOSTIC_APPS = {
 
 EXPECTED_APP_CONTRACTS = RUNTIME_DIAGNOSTIC_APPS | {
     "chat-console", "document", "email", "onlyoffice", "slh",
-    "task-manager", "terminal", "wallet", "worker", "revision-control", "web-studio",
+    "task-manager", "terminal", "wallet", "worker", "revision-control", "web-studio", "space-captain",
 }
 
 

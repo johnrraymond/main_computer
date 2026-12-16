@@ -1,5 +1,6 @@
 """Run the production data-recovery use cases against disposable installations."""
 from __future__ import annotations
+from main_computer.release_diagnostics import exception_detail
 import sys
 import ast
 import re
@@ -163,11 +164,16 @@ def main(argv=None):
         result.update(release_fixtures=True, platform=sys.platform, selectors=list(tests))
     print(f'RC04R2E report={report}', flush=True)
     R.atomic_json(report,{**result,'status':'RUNNING'})
+    before = None
     try:
         if args.release_fixtures:
-            before = release_fixture_snapshot(ROOT)
-            result.update(source_scope=RELEASE_FIXTURE_SOURCE_SCOPE,
-                          source_before=before['digest'], source_manifest=before['manifest'])
+            try:
+                before = release_fixture_snapshot(ROOT)
+                result.update(source_scope=RELEASE_FIXTURE_SOURCE_SCOPE,
+                              source_before=before['digest'], source_manifest=before['manifest'])
+            except (OSError, ValueError, RuntimeError) as exc:
+                result['source_baseline_error'] = f'{type(exc).__name__}: {exc}'
+                print('RC04R2E SOURCE_UNVERIFIED; continuing tests: '+result['source_baseline_error'],flush=True)
         # Prevent a user-local pytest filter from silently deselecting release
         # cases. Normal standalone recovery invocation retains its environment.
         kwargs = {'env': {k:v for k,v in os.environ.items() if k != 'PYTEST_ADDOPTS'}} if args.release_fixtures else {}
@@ -199,13 +205,20 @@ def main(argv=None):
                       failures=failures,recovery_cases=len(recovery),recovery_passed=recovery_pass)
         if r.exit_code==0 and recovery_pass==len(recovery) and len(recovery)>=22 and rollback_pass==len(rollback) and len(rollback)>=34 and cleanup_pass==len(cleanup) and len(cleanup)>=15 and file_pass==len(file_cases) and len(file_cases)>=12 and not failures and not skipped:
             result['status']='PASS'
+        result['functional_result'] = result['status']
         if args.release_fixtures:
             # Bind the exact executed XML and reject source drift even on a
             # successful suite. No installed-executable claim is made here.
             result['junit_sha256'] = hashlib.sha256(xml.read_bytes()).hexdigest()
-            after = release_fixture_snapshot(ROOT)
-            result['source_after'] = after['digest']
-            if result['source_before'] != result['source_after']:
+            after = None
+            try:
+                after = release_fixture_snapshot(ROOT)
+                result['source_after'] = after['digest']
+            except (OSError, ValueError, RuntimeError) as exc:
+                result['source_final_error'] = f'{type(exc).__name__}: {exc}'
+            if before is None or after is None:
+                result.update(status='FAIL', error='SOURCE_STABILITY_UNVERIFIED')
+            elif result['source_before'] != result['source_after']:
                 old, new = before['manifest'], after['manifest']
                 result.update(status='FAIL', error='SOURCE_CHANGED_DURING_RUN',
                               changed_paths_during_run=sorted(p for p in old.keys() | new.keys()
@@ -216,11 +229,11 @@ def main(argv=None):
         print('RC04R2E INTERRUPTED by operator',flush=True)
     except Exception as exc:
         result['status']='FAIL'
-        result['error']=f'{type(exc).__name__}: {exc}'
+        result.update(exception_detail(exc)); result['error']=result['error_message']
         print(f'RC04R2E ERROR {result["error"]}',flush=True)
     result['finished_at']=R.now()
     R.atomic_json(report,result)
-    print(f'RC04R2E {result["status"]} recovery={result.get("recovery_passed",0)}/{result.get("recovery_cases",0)} '
+    print(f'RC04R2E {result["status"]} functional={result.get("functional_result","NOT_VERIFIED")} evidence={result.get("error",result["status"])} recovery={result.get("recovery_passed",0)}/{result.get("recovery_cases",0)} '
           f'rollback={result.get("rollback_passed",0)}/{result.get("rollback_cases",0)} cleanup={result.get("cleanup_passed",0)}/{result.get("cleanup_cases",0)} user_files={result.get("user_file_passed",0)}/{result.get("user_file_cases",0)} passed={result.get("passed",0)} skipped={len(result.get("skipped",[]))} report={report}',flush=True)
     return 0 if result['status']=='PASS' else 1
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 from http import HTTPStatus
 import hmac
 import ipaddress
-import re
 import secrets
 import threading
 import time
@@ -19,6 +18,23 @@ _LOCK = threading.RLock()
 _SESSIONS: dict[str, tuple[str, float]] = {}
 _TTL = 900.0
 _COOKIE = "mcel_task_session"
+SESSION_ROUTE = "/api/applications/task/authority/session"
+MUTATION_ROUTES = frozenset({
+    "/api/applications/task/action", "/api/applications/task/schedule/create",
+    "/api/applications/task/schedule/delete", "/api/applications/task/schedule/run",
+    "/api/applications/task/ai",
+})
+_GATEWAY_SESSIONS: dict[str, tuple[str, float]] = {}
+
+
+def _gateway_owner(handler):
+    # Set only by hardened_ingress after validating the signed assertion.
+    return getattr(handler, "mc_task_owner", None)
+
+
+def _requires_gateway() -> bool:
+    from main_computer.hardened_ingress import enabled
+    return enabled()
 
 
 def _local_authority(handler) -> bool:
@@ -51,33 +67,41 @@ def _local_authority(handler) -> bool:
 
 
 def issue(handler) -> None:
-    if not _local_authority(handler):
+    if not _local_authority(handler) or (_requires_gateway() and not _gateway_owner(handler)):
         handler._send_json({"ok": False, "error": "caller-not-authorized"}, HTTPStatus.FORBIDDEN)
         return
-    session = secrets.token_urlsafe(32)
-    csrf = secrets.token_urlsafe(32)
+    owner = _gateway_owner(handler)
+    session = secrets.token_urlsafe(32) if not owner else None
     with _LOCK:
         now = time.monotonic()
-        for ident, (_, expires) in list(_SESSIONS.items()):
-            if expires <= now:
-                del _SESSIONS[ident]
-        _SESSIONS[session] = (csrf, now + _TTL)
-    # HttpOnly: cookie not readable by JS; CSRF appears only in same-origin JSON.
-    # Do not put either value in IR, URLs, logs, or parity traces.
+        for store in (_SESSIONS, _GATEWAY_SESSIONS):
+            for ident, (_, expires) in list(store.items()):
+                if expires <= now:
+                    del store[ident]
+        if owner:
+            # Multiple tabs in one verified browser session share a stable token.
+            existing = _GATEWAY_SESSIONS.get(owner)
+            csrf = existing[0] if existing else secrets.token_urlsafe(32)
+            _GATEWAY_SESSIONS[owner] = (csrf, now + _TTL)
+        else:
+            csrf = secrets.token_urlsafe(32)
+            _SESSIONS[session] = (csrf, now + _TTL)
     from json import dumps
     payload = dumps({"ok": True, "csrf": csrf, "expires_in": int(_TTL)}).encode()
     handler.send_response(HTTPStatus.OK)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Cache-Control", "no-store")
-    handler.send_header("Set-Cookie", f"{_COOKIE}={session}; Path=/api/applications/task; HttpOnly; SameSite=Strict" +
-                        ("; Secure" if handler.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""))
+    if not owner:
+        # Legacy direct loopback session; never relay it through the hardened gateway.
+        handler.send_header("Set-Cookie", f"{_COOKIE}={session}; Path=/api/applications/task; HttpOnly; SameSite=Strict" +
+                            ("; Secure" if handler.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""))
     handler.send_header("Content-Length", str(len(payload)))
     handler.end_headers()
     handler.wfile.write(payload)
 
 
 def require(handler) -> bool:
-    if not _local_authority(handler):
+    if not _local_authority(handler) or (_requires_gateway() and not _gateway_owner(handler)):
         handler._send_json({"ok": False, "error": "caller-not-authorized"}, HTTPStatus.FORBIDDEN)
         return False
     if handler.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
@@ -98,7 +122,8 @@ def require(handler) -> bool:
         session = ""
     csrf = handler.headers.get("X-MCEL-Task-CSRF", "")
     with _LOCK:
-        entry = _SESSIONS.get(session)
+        owner = _gateway_owner(handler)
+        entry = _GATEWAY_SESSIONS.get(owner) if owner else _SESSIONS.get(session)
         valid = bool(entry and entry[1] > time.monotonic() and hmac.compare_digest(entry[0], csrf))
     if not valid:
         handler._send_json({"ok": False, "error": "task-session-required"}, HTTPStatus.FORBIDDEN)

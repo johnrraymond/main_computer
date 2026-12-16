@@ -39,10 +39,13 @@ from main_computer.hub_networks import HubNetworkConfigError, HubNetworkProfile,
 from main_computer.contract_config import get_contract_address, load_contract_config, ContractConfigError
 
 
+from tools.coolify_client import (
+    DEFAULT_TIMEOUT_S, DEFAULT_RETRIES, DEFAULT_RETRY_SLEEP_S,
+    CoolifyHubDeployError, CoolifyResponse, CoolifyClient, parse_response_body,
+)
+
+
 DEFAULT_TOKEN_ENV = "MAIN_COMPUTER_COOLIFY_TOKEN"
-DEFAULT_TIMEOUT_S = 25.0
-DEFAULT_RETRIES = 1
-DEFAULT_RETRY_SLEEP_S = 2.0
 DEFAULT_DOCKERFILE_LOCATION = "/Dockerfile.hub.exp-fdb"
 DEFAULT_EXP_FDB_DOCKERFILE_LOCATION = DEFAULT_DOCKERFILE_LOCATION
 DEFAULT_BASE_DIRECTORY = "/"
@@ -78,115 +81,6 @@ BRIDGE_SIGNER_SCHEMA = "main-computer.bridge-signer.v1"
 HUB_IMPLEMENTATION_REGULAR = "regular"
 HUB_IMPLEMENTATION_EXP_FDB = "exp-fdb"
 HUB_IMPLEMENTATION_CHOICES = (HUB_IMPLEMENTATION_EXP_FDB,)
-
-
-class CoolifyHubDeployError(RuntimeError):
-    """Raised when the Hub service cannot be safely planned or applied."""
-
-
-@dataclass(frozen=True)
-class CoolifyResponse:
-    ok: bool
-    status: int
-    method: str
-    path: str
-    body: Any
-    retry_after_s: float | None = None
-
-
-class CoolifyClient:
-    def __init__(
-        self,
-        base_url: str,
-        token: str,
-        *,
-        timeout_s: float = DEFAULT_TIMEOUT_S,
-        retries: int = DEFAULT_RETRIES,
-        retry_sleep_s: float = DEFAULT_RETRY_SLEEP_S,
-    ) -> None:
-        clean = str(base_url or "").strip().rstrip("/")
-        if not clean.startswith(("http://", "https://")):
-            raise CoolifyHubDeployError(f"Coolify URL must start with http:// or https://, got {base_url!r}.")
-        self.base_url = clean
-        self.token = str(token or "").strip()
-        self.timeout_s = float(timeout_s)
-        self.retries = max(0, int(retries))
-        self.retry_sleep_s = max(0.0, float(retry_sleep_s))
-
-    def request(self, method: str, path: str, payload: Any | None = None) -> CoolifyResponse:
-        api_path = path if path.startswith("/") else f"/{path}"
-        url = self.base_url + api_path
-        data = None
-        headers = {
-            "Accept": "application/json,text/plain,*/*",
-            "Authorization": f"Bearer {self.token}",
-        }
-        if payload is not None:
-            data = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-
-        attempts = self.retries + 1
-        last_error: BaseException | None = None
-        for attempt in range(1, attempts + 1):
-            request = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
-            try:
-                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
-                    raw = response.read().decode("utf-8", errors="replace")
-                    return CoolifyResponse(
-                        ok=200 <= int(response.status) < 300,
-                        status=int(response.status),
-                        method=method.upper(),
-                        path=api_path,
-                        body=parse_response_body(raw),
-                    )
-            except urllib.error.HTTPError as exc:
-                raw = exc.read().decode("utf-8", errors="replace")
-                retry_after_s = None
-                if int(exc.code) == 429:
-                    retry_after = str(exc.headers.get("Retry-After") or "").strip() if exc.headers else ""
-                    if retry_after:
-                        try:
-                            retry_after_s = max(0.0, float(retry_after))
-                        except ValueError:
-                            try:
-                                from datetime import datetime, timezone
-                                retry_date = email.utils.parsedate_to_datetime(retry_after)
-                                retry_after_s = max(0.0, (retry_date - datetime.now(timezone.utc)).total_seconds())
-                            except (TypeError, ValueError, OverflowError):
-                                pass
-                return CoolifyResponse(
-                    ok=False,
-                    status=int(exc.code),
-                    method=method.upper(),
-                    path=api_path,
-                    body=parse_response_body(raw),
-                    retry_after_s=retry_after_s,
-                )
-            except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
-                last_error = exc
-                if attempt < attempts:
-                    time.sleep(self.retry_sleep_s)
-
-        return CoolifyResponse(
-            ok=False,
-            status=0,
-            method=method.upper(),
-            path=api_path,
-            body={
-                "error": "request_failed",
-                "message": f"Coolify API request failed: {url}: {last_error}",
-                "error_type": type(last_error).__name__ if last_error is not None else "unknown",
-            },
-        )
-
-
-def parse_response_body(raw: str) -> Any:
-    if not raw:
-        return ""
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return raw
 
 
 def response_to_dict(response: CoolifyResponse) -> dict[str, Any]:
@@ -255,7 +149,6 @@ def item_summary(item: dict[str, Any]) -> dict[str, Any]:
         if name:
             summary["name"] = name
     return summary
-
 
 
 def parse_key_value_text(raw: object) -> dict[str, str]:
@@ -626,7 +519,6 @@ def hub_chain_rpc_url(profile: HubNetworkProfile, args: argparse.Namespace) -> s
     return str(profile.chain_rpc_url or "")
 
 
-
 def hub_bridge_backend(args: argparse.Namespace | None = None) -> str:
     explicit = str(getattr(args, "bridge_backend", "") or "").strip().lower()
     if explicit:
@@ -694,7 +586,6 @@ def contracts_path(profile: HubNetworkProfile, args: argparse.Namespace, *, cont
     if explicit:
         return container_posix_path(explicit) if container_path else explicit
     return f"/app/main_computer/config/{profile.network_key}_contracts.json"
-
 
 
 def hub_enable_bridge_writes(args: argparse.Namespace | None = None) -> bool:
@@ -1201,14 +1092,12 @@ def storage_payload(profile: HubNetworkProfile, *, runtime_dir: str, args: argpa
     }
 
 
-
 def sh_quote(value: object) -> str:
     return shlex.quote(str(value))
 
 
 def yaml_quote(value: object) -> str:
     return json.dumps(str(value))
-
 
 
 def local_test_source_dir(args: argparse.Namespace | None = None) -> Path:
@@ -1264,7 +1153,6 @@ def docker_compose_build_context(args: argparse.Namespace) -> str:
     # misread the Dockerfile payload and fail with "dockerfile line greater than
     # max allowed size of 65535".
     return f"./{DEFAULT_LOCAL_TEST_BUILD_CONTEXT_DIRNAME}"
-
 
 
 def remote_git_build_context(args: argparse.Namespace) -> str:
@@ -1616,7 +1504,6 @@ def render_remote_fdb_sidecar_hub_compose(profile: HubNetworkProfile, args: argp
         ]
     )
     return "\n".join(lines)
-
 
 
 def base64_text(value: str) -> str:
@@ -2302,7 +2189,6 @@ def sync_fdb_sidecar_service(client: CoolifyClient, profile: HubNetworkProfile, 
     )
 
 
-
 def _redact_sensitive_payload(value: Any) -> Any:
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
@@ -2457,7 +2343,6 @@ def sync_service_env_var(
     if saw_conflict:
         raise CoolifyHubDeployError("Coolify service env exists, but update failed on all known endpoints.")
     raise CoolifyHubDeployError("Coolify service env sync failed on all known endpoints.")
-
 
 
 def list_application_envs(client: CoolifyClient, *, application_uuid: str, tried: list[dict[str, Any]]) -> tuple[CoolifyResponse, list[dict[str, Any]]]:

@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -42,9 +43,12 @@ except ImportError:  # Direct script execution from the repository root.
     from main_computer.mcel_evidence_provenance import build_repository_provenance, compare_repository_provenance
     from main_computer.mcel_node_runtime import prepend_node_to_path, resolve_node_executable
 
+from main_computer.release_diagnostics import atomic_json, sanitized, exception_detail, redact
+
 
 REPORT_SCHEMA = "mcel-acceptance-evidence-report-v1"
 REPORT_VERSION = "mcel-acceptance-runner-v1"
+DIAGNOSTIC_SCHEMA = "mcel-acceptance-diagnostic-v1"
 BINDING_SCHEMA = "mcel-acceptance-bindings-v1"
 PACKAGE_BINDING_SCHEMA = "mcel.package-acceptance-bindings.v1"
 BINDING_SOURCES_SCHEMA = "mcel.acceptance-binding-sources.v1"
@@ -65,6 +69,10 @@ class McelAcceptanceError(RuntimeError):
 
 class McelAcceptanceSourceChanged(McelAcceptanceError):
     """A refresh cannot bind mixed-source executions to a canonical report."""
+
+    def __init__(self, message: str, report: Mapping[str, Any] | None = None):
+        super().__init__(message)
+        self.report = report
 
 
 @dataclass(frozen=True)
@@ -683,6 +691,7 @@ def run_pytest_binding(
             command,
             cwd=repo,
             text=True,
+            errors="replace",
             capture_output=True,
             check=False,
             timeout=max(1.0, float(timeout_seconds)),
@@ -694,8 +703,8 @@ def run_pytest_binding(
         timed_out = False
     except subprocess.TimeoutExpired as exc:
         return_code = 124
-        stdout = safe_string(exc.stdout)
-        stderr = safe_string(exc.stderr)
+        stdout = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
         timed_out = True
     except OSError as exc:
         return_code = 126
@@ -748,8 +757,12 @@ def run_pytest_binding(
         "nodeExecutable": node_executable or "",
         "summary": summary,
         "testCount": collected,
-        "stdout": stdout[-12000:],
-        "stderr": stderr[-12000:],
+        # Retain complete failure diagnostics, not just the terminal tail.
+        "stdout": redact(stdout[-12000:] if status == "pass" else stdout),
+        "stderr": redact(stderr[-12000:] if status == "pass" else stderr),
+        "workingDirectory": str(repo.resolve()),
+        "pythonVersion": sys.version,
+        "platform": sys.platform,
         "reason": reason,
     }
 
@@ -1039,6 +1052,7 @@ def build_report(
     progress: bool = False,
     refresh_provenance: Mapping[str, Any] | None = None,
     prior_report: Any = None,
+    checkpoint=None,
 ) -> dict[str, Any]:
     generated_at = utc_now_iso()
     grouped: dict[str, list[Any]] = defaultdict(list)
@@ -1112,7 +1126,14 @@ def build_report(
                         ("failed", "errors", "xfailed", "xpassed", "deselected")):
                     result = {**result, "status": "prerequisite-unavailable",
                               "reason": "Required bound tests skipped; acceptance not established."}
+            result = {**result, "executionOrigin": ("reused-prior" if prior is not None else
+                      "reused-this-run" if cached and result.get("executed") else
+                      "executed" if result.get("executed") else "not-executed")}
             contract_results.append(result)
+            if checkpoint:
+                observed = {app: list(rows) for app, rows in by_app.items()}
+                observed.setdefault(app_id, []).extend(contract_results)
+                checkpoint([app_result(app, rows) for app, rows in sorted(observed.items())], total_contracts)
             if progress:
                 _progress(
                     f"{label} END status={result['status']} tests={result['testCount']} "
@@ -1136,13 +1157,16 @@ def build_report(
         for item in results
         for contract in item["contracts"]
     )
+    provenance_error = None
     with _progress_stage("SOURCE PROVENANCE", enabled=progress):
-        provenance = build_repository_provenance(repo)
+        try:
+            provenance = build_repository_provenance(repo)
+        except (OSError, ValueError) as exc:
+            provenance = {}
+            provenance_error = f"{type(exc).__name__}: {exc}"
     if progress:
         _progress("SOURCE PROVENANCE END")
-    if refreshing and not _exact_provenance(refresh_provenance, provenance):
-        raise McelAcceptanceSourceChanged("SOURCE_CHANGED_DURING_ACCEPTANCE: canonical report not replaced")
-    return {
+    report = {
         "schema": REPORT_SCHEMA,
         "version": REPORT_VERSION,
         "generatedAt": generated_at,
@@ -1185,6 +1209,12 @@ def build_report(
         },
         "results": results,
     }
+    if provenance_error is not None:
+        report["sourceProvenanceError"] = provenance_error
+        raise McelAcceptanceSourceChanged("SOURCE_PROVENANCE_UNAVAILABLE: evidence report not replaced", report)
+    if refreshing and not _exact_provenance(refresh_provenance, provenance):
+        raise McelAcceptanceSourceChanged("SOURCE_CHANGED_DURING_ACCEPTANCE: canonical report not replaced", report)
+    return report
 
 
 def render_markdown(report: Mapping[str, Any]) -> str:
@@ -1298,9 +1328,42 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def write_diagnostic(report: Mapping[str, Any], repo: Path, initial_provenance: Any,
+                     reason: str, path: Path | None = None) -> Path:
+    """Keep observations separate from all canonical and app-scoped evidence."""
+    path = path or (repo / DEFAULT_OUTPUT_DIR / "diagnostics" / uuid.uuid4().hex / "observations.json")
+    diagnostic = {**report, "schema": DIAGNOSTIC_SCHEMA,
+                  "evidenceScope": {**report["evidenceScope"], "kind": "diagnostic", "canonical": False},
+                  "certificationEvidence": False, "sourceAdmission": reason,
+                  "initialRepositoryProvenance": initial_provenance}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Each invocation owns a new path; never overwrite a previous observation.
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump(sanitized(diagnostic), handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    _progress(f"DIAGNOSTIC REPORT {path.resolve()}")
+    return path
+
+
+def main(argv: Sequence[str] | None = None, *, diagnostic_path: Path | None = None) -> int:
     args = parse_args(argv)
     repo = (args.repo_root or repo_root_from_script()).resolve()
+    initial_provenance = None
+    if args.refresh and diagnostic_path is None:
+        diagnostic_path = repo / DEFAULT_OUTPUT_DIR / "diagnostics" / uuid.uuid4().hex / "observations.json"
+    partial_path = diagnostic_path.with_name('partial.json') if diagnostic_path is not None else None
+    def checkpoint(results, planned):
+        atomic_json(partial_path, {"schema": DIAGNOSTIC_SCHEMA, "certificationEvidence": False,
+                                  "sourceAdmission": "INCOMPLETE", "status": "running",
+                                  "plannedContractCount": planned, "results": sanitized(results)})
+    def record_error(exc):
+        if partial_path is None: return
+        partial = json.loads(partial_path.read_text(encoding='utf-8')) if partial_path.is_file() else {
+            "schema": DIAGNOSTIC_SCHEMA, "certificationEvidence": False, "results": []}
+        partial.update(status="interrupted" if isinstance(exc, KeyboardInterrupt) else "execution-error",
+                       sourceAdmission="INCOMPLETE", **exception_detail(exc))
+        atomic_json(partial_path, partial)
+        _progress(f"PARTIAL DIAGNOSTIC REPORT {partial_path.resolve()}")
     try:
         if args.refresh and (args.app or args.pytest_arg or args.output_dir is not None
                              or args.overwrite_canonical or args.list_contracts or args.bindings != DEFAULT_BINDINGS):
@@ -1362,15 +1425,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             progress=True,
             refresh_provenance=initial_provenance if args.refresh else None,
             prior_report=prior_report,
+            **({"checkpoint": checkpoint} if partial_path is not None else {}),
         )
         if not _exact_provenance(initial_provenance, report["repositoryProvenance"]):
-            raise McelAcceptanceSourceChanged("SOURCE_CHANGED_DURING_ACCEPTANCE: evidence report not replaced")
+            raise McelAcceptanceSourceChanged("SOURCE_CHANGED_DURING_ACCEPTANCE: evidence report not replaced", report)
+        if args.refresh or diagnostic_path is not None:
+            write_diagnostic(report, repo, initial_provenance, "SOURCE_STABLE", diagnostic_path)
         _progress("REPORT WRITE BEGIN")
         json_path, markdown_path = write_report(report, output_dir, repo)
         _progress("REPORT WRITE END")
     except McelAcceptanceError as exc:
-        print(f"mcel acceptance error: {exc}", file=sys.stderr)
+        if isinstance(exc, McelAcceptanceSourceChanged) and exc.report is not None:
+            write_diagnostic(exc.report, repo, initial_provenance,
+                             str(exc).split(":", 1)[0], diagnostic_path)
+        else:
+            record_error(exc)
+        print(f"mcel acceptance error: {redact(exc)}", file=sys.stderr)
         return 3 if isinstance(exc, McelAcceptanceSourceChanged) else 2
+    except (Exception, KeyboardInterrupt) as exc:
+        if partial_path is None: raise
+        record_error(exc)
+        if isinstance(exc, KeyboardInterrupt): raise
+        return 2
 
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))

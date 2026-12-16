@@ -110,7 +110,11 @@ def _run_with_live_stderr(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Main Computer Hub operator harness")
-    parser.add_argument("operation", choices=("inspect", "add-hub", "remove-hub", "redeploy-hub", "redeploy-hubs"))
+    parser.add_argument("operation", choices=("inspect", "add-hub", "remove-hub", "redeploy-hub", "redeploy-hubs",
+                                              "create-ring0-pass", "register-ring0-pass", "revoke-ring0-pass"))
+    parser.add_argument("pass_reference", nargs="?", help="Ring 0 pass file, ID or slug (revocation)")
+    parser.add_argument("--wallet", help="Wallet address required for local Ring 0 pass creation")
+    parser.add_argument("--ring0-topology", type=Path, help="Explicit local dev FDB topology for Ring 0 registry mutations")
     parser.add_argument("--network", default="mainnet")
     parser.add_argument("--hub")
     parser.add_argument("--allow-full-deletion", action="store_true")
@@ -1661,8 +1665,16 @@ def _text(value: object, label: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    args = _parser().parse_intermixed_args(argv)
     try:
+        if args.operation in {"create-ring0-pass", "register-ring0-pass", "revoke-ring0-pass"}:
+            from tools.hub_control.ring0_passes import Ring0PassError, run
+            try:
+                return run(args)
+            except Ring0PassError as exc:
+                raise HarnessError(str(exc)) from None
+        if args.pass_reference is not None or args.wallet is not None or args.ring0_topology is not None:
+            raise HarnessError("pass reference and --wallet apply only to Ring 0 pass commands")
         return Harness(args).run()
     except HarnessError as exc:
         print(f"HUB_MUTATE_HARNESS_ERROR: {exc}", file=sys.stderr)

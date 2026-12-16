@@ -144,6 +144,20 @@
       "runtime_comparison_status": "pending-live-adapter-snapshot",
       "target_runtime_status": "scope-limited-semantic-runtime"
     },
+    "space-captain": {
+      "app": "space-captain",
+      "current_runtime_status": "paired-source-compiled",
+      "declared_form_primitive_count": 0,
+      "mutation_intent_count": 0,
+      "prohibited_intent_count": 0,
+      "required_intent_count": 1,
+      "required_region_count": 1,
+      "required_use_case_count": 1,
+      "requirements_contract_complete": true,
+      "requirements_contract_present": true,
+      "runtime_comparison_status": "pending-live-adapter-snapshot",
+      "target_runtime_status": "full-application-semantic-runtime"
+    },
     "task-manager": {
       "app": "task-manager",
       "current_runtime_status": "scope-limited-semantic-runtime",
@@ -1692,6 +1706,65 @@
           "goal": "Inspect local, network SLH or remote SEH and invoke authorized lifecycle and identity operations.",
           "id": "slh.use-case.manage-target",
           "status": "implemented"
+        }
+      ]
+    },
+    "space-captain": {
+      "adapter_status_counts": {},
+      "app": "space-captain",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Native star system, captain and committed action identities",
+      "first_regions": [
+        {
+          "id": "space-captain.region.galaxy",
+          "region": "Astrometric command map",
+          "responsibility": "Present native system anchors, ownership, lanes, fleet strengths and semantic action targets.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "space-captain",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "read-only": 1
+      },
+      "mutation_intent_count": 0,
+      "open_finding_count": 1,
+      "planned_or_open_count": 7,
+      "primary_user_goal": "Observe a living game and inspect its actions in context.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 28,
+        "file": "mcel_apps/space-captain/requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 6
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Space Captain",
+      "use_cases": [
+        {
+          "goal": "Navigate the map and inspect economic, military, diplomatic and captain activity.",
+          "id": "space-captain.use-case.observe",
+          "status": "specified"
         }
       ]
     },
@@ -3473,6 +3546,65 @@
     },
     {
       "adapter_status_counts": {},
+      "app": "space-captain",
+      "block_type_counts": {
+        "mcel-acceptance": 1,
+        "mcel-app": 1,
+        "mcel-finding": 1,
+        "mcel-intent": 1,
+        "mcel-region": 1,
+        "mcel-requirement": 2,
+        "mcel-use-case": 1
+      },
+      "contract_complete": true,
+      "current_runtime_status": "paired-source-compiled",
+      "dominant_object": "Native star system, captain and committed action identities",
+      "first_regions": [
+        {
+          "id": "space-captain.region.galaxy",
+          "region": "Astrometric command map",
+          "responsibility": "Present native system anchors, ownership, lanes, fleet strengths and semantic action targets.",
+          "role": "primary-workspace",
+          "status": "specified"
+        }
+      ],
+      "form_primitive_count": 0,
+      "form_primitives": [],
+      "id": "space-captain",
+      "intent_count": 1,
+      "intent_risk_counts": {
+        "read-only": 1
+      },
+      "mutation_intent_count": 0,
+      "open_finding_count": 1,
+      "planned_or_open_count": 7,
+      "primary_user_goal": "Observe a living game and inspect its actions in context.",
+      "prohibited_intent_count": 0,
+      "region_count": 1,
+      "runtime_check_count": 0,
+      "runtime_checks": [],
+      "source": {
+        "end_line": 28,
+        "file": "mcel_apps/space-captain/requirements.md",
+        "start_line": 5
+      },
+      "status": "specified",
+      "status_counts": {
+        "open": 1,
+        "specified": 6
+      },
+      "target_runtime_status": "full-application-semantic-runtime",
+      "title": "Space Captain",
+      "use_cases": [
+        {
+          "goal": "Navigate the map and inspect economic, military, diplomatic and captain activity.",
+          "id": "space-captain.use-case.observe",
+          "status": "specified"
+        }
+      ]
+    },
+    {
+      "adapter_status_counts": {},
       "app": "task-manager",
       "block_type_counts": {
         "mcel-acceptance": 1,
@@ -4954,6 +5086,7 @@
       "onlyoffice",
       "revision-control",
       "slh",
+      "space-captain",
       "task-manager",
       "terminal",
       "wallet",
@@ -4971,6 +5104,7 @@
       "onlyoffice": 6,
       "revision-control": 9,
       "slh": 8,
+      "space-captain": 7,
       "task-manager": 6,
       "terminal": 6,
       "wallet": 7,
@@ -4978,26 +5112,26 @@
       "worker": 7
     },
     "block_type_counts": {
-      "mcel-acceptance": 30,
-      "mcel-app": 15,
-      "mcel-finding": 21,
+      "mcel-acceptance": 31,
+      "mcel-app": 16,
+      "mcel-finding": 22,
       "mcel-form-primitive": 28,
       "mcel-grammar": 18,
-      "mcel-intent": 44,
+      "mcel-intent": 45,
       "mcel-layout-pattern": 1,
-      "mcel-region": 43,
-      "mcel-requirement": 49,
+      "mcel-region": 44,
+      "mcel-requirement": 51,
       "mcel-runtime-check": 15,
       "mcel-source-binding": 2,
       "mcel-test-binding": 2,
-      "mcel-use-case": 19
+      "mcel-use-case": 20
     },
     "error_count": 0,
     "pretty_docs_root": "pretty_docs",
     "registry_version": "mcel-requirements-registry-v1",
     "repo_root": "/tmp/b4f/main_computer_test",
     "strict_schema_ready": true,
-    "total_blocks": 287,
+    "total_blocks": 295,
     "valid": true,
     "warning_count": 0
   },

@@ -4,6 +4,7 @@ Live paid work is evidenced separately by validated R03A receipts. This
 command never starts a live marketplace, signs against a public Hub, or spends.
 """
 from __future__ import annotations
+from main_computer.release_diagnostics import exception_detail
 import hashlib
 from pathlib import Path
 import sys
@@ -96,7 +97,7 @@ def run():
             row['status'] = 'PASS'
     except Exception as exc:
         row['reason'] = 'GUARD_EXECUTION_FAILED'
-        row['error_class'] = type(exc).__name__
+        row.update(exception_detail(exc))
     row['finished_at'] = campaign.stamp()
     campaign.save(path, row)
     print('FA10B native-worker', row['status'], row.get('reason',''), 'report='+str(path), flush=True)

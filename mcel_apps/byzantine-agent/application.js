@@ -4,10 +4,12 @@ module.exports=mcel.defineApp({id:'byzantine-agent',title:'Byzantine Agent'},dsl
  const text=dsl.field.text(), integer=dsl.field.integer(), bool=dsl.field.boolean();
  const defaults={
   "environment": "simulation",
-  "design": "ba-taguchi",
+  "checkpoint": "",
+  "executionMode": "interactive",
+  "design": "checkpoint-review",
   "action": "preview",
-  "seedLevels": "62028421, 62028422, 62028423, 62028424, 62028425",
-  "rounds": 1000,
+  "seedLevels": "62028421",
+  "rounds": 40,
   "trustIncreaseLevels": "0.5, 1, 2",
   "trustReductionLevels": "0.5, 1, 2",
   "discrepancyPriorityLevels": "1, 2, 4",
@@ -27,8 +29,16 @@ module.exports=mcel.defineApp({id:'byzantine-agent',title:'Byzantine Agent'},dsl
   "recordReplay": true
 };
  const fields=Object.fromEntries(Object.keys(defaults).map(k=>[k,text]));
- Object.assign(fields,{environment:text.oneOf(['simulation','hub-mock','hub-real','mixed']),design:text.oneOf(['ba-taguchi','ba-factorial','wec-taguchi','wec-factorial','wec-single']),action:text.oneOf(['preview','run']),rounds:integer,criticalPct:dsl.field.number(),evidenceAvailabilityPct:dsl.field.number(),recordReplay:bool});
- const rows=dsl.field.list(dsl.field.record({id:text,title:text,detail:text,value:text}),{key:'id'});
+ Object.assign(fields,{executionMode:text.oneOf(['interactive','speed-run']),environment:text.oneOf(['simulation','hub-mock','hub-real','mixed']),design:text.oneOf(['ba-taguchi','ba-factorial','wec-taguchi','wec-factorial','wec-single','checkpoint-review']),action:text.oneOf(['preview','run']),rounds:integer,criticalPct:dsl.field.number(),evidenceAvailabilityPct:dsl.field.number(),recordReplay:bool});
+ // Typed semantic circumstances, not presentation coordinates or colors.
+ const metric=dsl.field.record({id:text,label:text,value:dsl.field.number(),maximum:dsl.field.number(),unit:text});
+ const profileField=dsl.field.record({id:text,label:text,value:text});
+ const rows=dsl.field.list(dsl.field.record({id:text,title:text,detail:text,value:text,
+   kind:text,status:text,source:text,assurance:text,visibility:text,eligibility:text,
+   trustKnown:bool,trust:dsl.field.number(),thresholdKnown:bool,threshold:dsl.field.number(),
+   previousKnown:bool,previousTrust:dsl.field.number(),responseStep:integer,acceptance:text,reviewStatus:text,reviewDetail:text,canVerify:bool,metrics:dsl.field.list(metric,{key:'id'}),profile:dsl.field.list(profileField,{key:'id'})}),{key:'id'});
+ const view=dsl.state.rendererLocal('view',text.oneOf(['experimental-setup','live-observation-and-replay','design-preview','campaign-control']),{initial:'experimental-setup'});
+ const switchView=dsl.intent.selectView('switch-workspace',view);
  const result=dsl.state.derived('results',rows,{initial:[]});
  const evidence=dsl.state.derived('evidence',rows,{initial:[]});
  const lab=dsl.capability.external('experiment-lab',{risk:'consequential',description:'Explicit bounded offline fixture campaign; no live inference or execution authority'});
@@ -39,15 +49,21 @@ module.exports=mcel.defineApp({id:'byzantine-agent',title:'Byzantine Agent'},dsl
  const controlFields={campaign:text,operation:text.oneOf(['pause','resume','cancel'])};
  const lifecycle=dsl.capability.external('campaign-lifecycle',{risk:'consequential',description:'Pause, resume or cancel a bounded synthetic campaign only'});
  lifecycle.operation('control','controlCampaign',{inputs:controlFields,result:rows});
+ const advanceFields={campaign:text,expectedCommitted:integer,decision:text.oneOf(['next','provisional','manual','verify-local','verify-ring0','reference-check'])};
+ lifecycle.operation('advance','advanceExperiment',{inputs:advanceFields,result:rows});
+ const advance=dsl.intent.capabilityRequest('advance-experiment',lifecycle,{operation:'advance',inputs:advanceFields,resultTo:result,confirmationRequired:false});
  const control=dsl.intent.capabilityRequest('control-campaign',lifecycle,{operation:'control',inputs:controlFields,resultTo:result});
  const configure=dsl.intent.capabilityRequest('configure-experiment',lab,{operation:'configure',inputs:fields,resultTo:result});
  const inspect=dsl.intent.capabilityRequest('inspect-experiment',read,{operation:'inspect',inputs:replayFields,resultTo:evidence});
  const collection=(name,state)=>dsl.surface.collection(name,{state,key:'id',fields:['title','detail','value']});
  const surface=dsl.surface.bindHtml('application',{bindings:{
+  views:[dsl.surface.action('choose-workspace',{intent:switchView})],
   setup:[dsl.surface.form('experiment-setup',{fields,defaults,intent:configure,submitLabel:'Preview design'})],
   results:[collection('experiment-results',result)],
-  replay:[dsl.surface.form('experiment-replay',{fields:replayFields,defaults:{campaign:'',run:'',step:0,operation:'live'},intent:inspect,submitLabel:'Follow latest'}),collection('recorded-evidence',evidence)],
+  replay:[dsl.surface.form('experiment-replay',{fields:replayFields,defaults:{campaign:'',run:'',step:0,operation:'live'},intent:inspect,submitLabel:'Follow latest'})],
+  advance:[dsl.surface.form('experiment-next',{fields:advanceFields,defaults:{campaign:'',expectedCommitted:0,decision:'next'},intent:advance,submitLabel:'Next query'})],
+  observations:[collection('recorded-evidence',evidence)],
   controls:[dsl.surface.form('campaign-control',{fields:controlFields,defaults:{campaign:'',operation:'pause'},intent:control,submitLabel:'Apply campaign control'})],status:[dsl.surface.receipt('receipts',{})]
  }});
- return {states:[result,evidence],capabilities:[lab,read,lifecycle],intents:[configure,inspect,control],surfaces:[surface]};
+ return {states:[view,result,evidence],capabilities:[lab,read,lifecycle],intents:[switchView,configure,inspect,control,advance],surfaces:[surface]};
 });

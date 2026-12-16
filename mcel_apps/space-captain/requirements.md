@@ -10,6 +10,21 @@ current_runtime_status: paired-source-compiled
 target_runtime_status: full-application-semantic-runtime
 dominant_object: Native star system, captain and committed action identities
 primary_user_goal: Observe a living game and inspect its actions in context.
+current_sources:
+  - mcel_apps/space-captain/application.html
+  - mcel_apps/space-captain/application.js
+  - mcel_apps/space-captain/instruments.json
+  - main_computer/mcel_space_captain_host.py
+  - main_computer/web/applications/scripts/mcel-space-captain-visualization.js
+  - tools/mcel_space_captain_smoke.py
+  - tools/mcel_space_captain_origins_replay.py
+  - tools/mcel_space_captain_game_surface.py
+verification:
+  - mcel_apps/space-captain/tests/test_source_contract.py
+  - tests/test_mcel_space_captain_origins_replay.py
+  - tests/test_mcel_space_captain_game_surface.py
+  - tools/mcel_space_captain_smoke.py
+  - tools/mcel_space_captain_origins_replay.py
 ```
 
 ```mcel-use-case
@@ -47,7 +62,7 @@ id: space-captain.intent.read-observation
 app: space-captain
 status: specified
 intent: Read a selected immutable native game frame
-risk: external-read
+risk: read-only
 requires: Existing SC28A receipt and map identity
 produces: Typed system, civilization and activity observations.
 ```

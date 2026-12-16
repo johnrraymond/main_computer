@@ -20,6 +20,8 @@ def _repo(root: Path) -> Path:
         dest = root / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text('initial source for ' + path, encoding='utf-8')
+    # Standard install includes the release-pinned service encoder, not the research tree.
+    (root / 'docker/nanojev/affine_rewrite.py').write_text('fixture encoder', encoding='utf-8')
     return root / 'docker-compose.nanojev.yml'
 
 

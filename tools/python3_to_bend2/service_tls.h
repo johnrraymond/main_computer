@@ -87,15 +87,16 @@ static inline void so_tls_socket_free(void *ssl){TLS_FN(f,"SSL_free",void,void *
  * mask and any SIGPIPE already pending before the call. */
 static inline ssize_t so_tls_socket_io(void *ssl,int mode,void *buf,size_t n){
     TLS_FN(connect_,"SSL_connect",int,void *);
+    TLS_FN(accept_,"SSL_accept",int,void *);
     TLS_FN(read_,"SSL_read",int,void *,void *,int);
     TLS_FN(write_,"SSL_write",int,void *,const void *,int);
     TLS_FN(error_,"SSL_get_error",int,const void *,int);
     TLS_FN(clear_,"ERR_clear_error",void,void);
-    if(!connect_||!read_||!write_||!error_||!clear_||n>INT_MAX){errno=EIO;return -1;}
+    if(!connect_||!accept_||!read_||!write_||!error_||!clear_||n>INT_MAX){errno=EIO;return -1;}
     sigset_t set,old,pending;sigemptyset(&set);sigaddset(&set,SIGPIPE);
     if(pthread_sigmask(SIG_BLOCK,&set,&old)){errno=EIO;return -1;}
     int already_pending=sigpending(&pending)==0&&sigismember(&pending,SIGPIPE);
-    clear_();int rc=mode==0?connect_(ssl):mode==1?read_(ssl,buf,(int)n):write_(ssl,buf,(int)n);
+    clear_();int rc=mode==0?connect_(ssl):mode==3?accept_(ssl):mode==1?read_(ssl,buf,(int)n):write_(ssl,buf,(int)n);
     int e=rc>0?0:error_(ssl,rc);
     if(!already_pending&&!sigismember(&old,SIGPIPE)&&sigpending(&pending)==0&&sigismember(&pending,SIGPIPE)){
         struct timespec zero={0,0};(void)sigtimedwait(&set,NULL,&zero);
@@ -124,7 +125,7 @@ static inline SORef so_tls_wrap_socket(SOValue *ctx,SOValue *sock,SOValue *host,
     SORef r=so_new(PY3_SOBJ_TCP_SOCKET);SOValue *out=so_get(r);
     if(!out){so_tls_socket_free(ssl);return 0;}
     /* Transfer ownership, as CPython's wrap_socket detaches the raw socket. */
-    sock->transport=NULL;out->transport=w;w->tls=ssl;w->tls_inspect=inspect;w->tls_observed=0;w->tls_handshake=0;w->deadline=so_ws_clock()+h->timeout_ms;
+    sock->transport=NULL;out->transport=w;snprintf(w->tls_peer_name,sizeof w->tls_peer_name,"%s",host->text);w->tls=ssl;w->tls_inspect=inspect;w->tls_observed=0;w->tls_handshake=0;w->deadline=so_ws_clock()+h->timeout_ms;
     return r;
 }
 static inline SORef so_tls_wrap_poll(SOValue *sock,int *pending){
@@ -143,6 +144,41 @@ static inline SORef so_tls_socket_peer(SOValue *sock,SOValue *binary){
     unsigned char *buf=malloc((size_t)len),*at=buf;if(!buf){free_(cert);return 0;}
     int actual=der_(cert,&at);free_(cert);SORef r=actual==len?so_bytes_new(buf,(size_t)len):so_err("SSLError","certificate serialization failed");free(buf);
     if(r&&so_get(r)->kind==PY3_SOBJ_BYTES)w->tls_observed=1;return r;
+}
+/* The linked HTTP adapter owns the accepted descriptor. Keep that wire
+ * identity, transfer the socket wrapper, and never enable HTTP I/O until
+ * SSL_accept succeeds. The old wrapper is detached, as in CPython. */
+static inline SOWire *so_tls_server_wire(SOValue *sock){
+    if(!sock||sock->kind!=PY3_SOBJ_OBJECT||!sock->tag)return NULL;
+    SOValue *wire=so_get(so_named(sock,"wire"));SOWire *w=so_ws_wire(wire);
+    return w&&w->http&&w->http->linked&&!w->listener&&so_named(wire,"__so_http_socket")==sock->identity?w:NULL;
+}
+static inline SORef so_tls_server_wrap(SOValue *ctx,SOValue *sock,SOValue *suppress){
+    SOWire *w=so_tls_server_wire(sock);SOHTTP *h=w?w->http:NULL;
+    if(!ctx||ctx->kind!=PY3_SOBJ_TLS_CONTEXT||ctx->num!=17||!w||!h||h->phase||w->count||w->tls||w->fd<0||h->raw_read_active||h->raw_send_active||!suppress||suppress->kind!=PY3_SOBJ_BOOL)return so_err("TypeError","server SSLContext and unconsumed accepted HTTP socket required");
+    if(h->timeout_ms<=0||h->timeout_ms>120000)return so_err("ValueError","server handshake requires finite positive timeout");
+    TLS_FN(new_,"SSL_new",void *,void *);TLS_FN(fd_,"SSL_set_fd",int,void *,int);
+    TLS_FN(check_,"SSL_CTX_check_private_key",int,const void *);TLS_FN(options_,"SSL_set_options",uint64_t,void *,uint64_t);
+    if(!new_||!fd_||!check_||!options_||!so_tls_symbol("SSL_free")||check_(ctx->tls_ctx)!=1)return so_err("OSError","server TLS identity unavailable");
+    void *ssl=new_(ctx->tls_ctx);if(!ssl)return so_err("OSError","server TLS socket allocation failed");
+    if(fd_(ssl,w->fd)!=1){so_tls_socket_free(ssl);return so_err("OSError","server TLS socket configuration failed");}
+    if(suppress->num)options_(ssl,UINT64_C(1)<<7);
+    SORef wire=so_named(sock,"wire"),r=so_new(PY3_SOBJ_OBJECT),nil=so_new(PY3_SOBJ_NONE);SOValue *out=so_get(r);size_t len=strlen(sock->tag)+1;
+    if(!out||!nil||len>SO_MAX_HEAP_BYTES-so_bytes){so_tls_socket_free(ssl);return 0;}
+    out->tag=strdup(sock->tag);if(!out->tag){so_tls_socket_free(ssl);return 0;}so_bytes+=len;
+    if(!so_put_name(out,"wire",wire)){so_tls_socket_free(ssl);return 0;}
+    /* Both following assignments replace existing keys, so no allocation is needed. */
+    if(!so_put_name(so_get(wire),"__so_http_socket",r)||!so_put_name(sock,"wire",nil)){so_tls_socket_free(ssl);so_ws_close_fd(w);return 0;}
+    w->tls=ssl;w->tls_handshake=0;w->tls_inspect=0;w->tls_observed=0;w->deadline=so_ws_clock()+h->timeout_ms;
+    return r;
+}
+static inline SORef so_tls_server_handshake(SOValue *sock,int *pending){
+    SOWire *w=so_tls_server_wire(sock);if(!w||!w->tls||w->fd<0)return so_err("OSError","server TLS socket closed");
+    if(w->tls_handshake)return so_new(PY3_SOBJ_NONE);
+    if(so_ws_clock()>=w->deadline){so_ws_close_fd(w);return so_err("TimeoutError","server TLS handshake timed out");}
+    if(so_tls_socket_io(w->tls,3,NULL,0)==1){w->tls_handshake=1;w->deadline=so_ws_clock()+w->http->header_ms;return so_new(PY3_SOBJ_NONE);}
+    if(errno==EAGAIN){*pending=1;return 0;}
+    so_ws_close_fd(w);return so_err("OSError","server TLS handshake failed");
 }
 #undef TLS_FN
 #endif

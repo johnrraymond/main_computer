@@ -112,15 +112,34 @@ def primary_preserved(r):
 
 def run_tests(targets):
     # Backend tests do not need the repository-wide generated-browser build hook.
+    from main_computer.release_diagnostics import redact, exception_detail
     with tempfile.TemporaryDirectory(prefix='fa04-pytest-') as temp:
         xml=Path(temp)/'results.xml'
         cmd=[sys.executable,'-m','pytest','-q','--confcutdir=tests','-o','junit_family=xunit2','--junitxml',str(xml),*targets]
-        proc=subprocess.run(cmd,cwd=ROOT,timeout=600,check=False)
-        result={'targets':list(targets),'returncode':proc.returncode,'cases':[]}
+        result={'targets':list(targets),'command':cmd,'working_directory':str(ROOT),
+                'python_version':sys.version,'platform':sys.platform,'timeout_seconds':600,
+                'returncode':None,'cases':[]}
+        try:
+            proc=subprocess.run(cmd,cwd=ROOT,timeout=600,check=False)
+            result['returncode']=proc.returncode
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            result.update(exception_detail(exc))
+            result['returncode']=124 if isinstance(exc,subprocess.TimeoutExpired) else 126
         if xml.is_file():
-            for c in ET.parse(xml).getroot().iter('testcase'):
-                outcome=next((x.tag for x in c if x.tag in ('failure','error','skipped')),'passed')
-                result['cases'].append({'module':c.get('classname'),'name':c.get('name'),'outcome':outcome})
+            try:
+                for c in ET.parse(xml).getroot().iter('testcase'):
+                    outcome=next((x.tag for x in c if x.tag in ('failure','error','skipped')),'passed')
+                    case={'module':c.get('classname'),'name':c.get('name'),'outcome':outcome}
+                    if outcome!='passed':
+                        bad=c.find(outcome)
+                        case.update(message=redact(bad.get('message','')), detail=redact(bad.text or ''))
+                        for tag in ('system-out','system-err'):
+                            if c.find(tag) is not None: case[tag]=redact(c.findtext(tag,''))
+                    result['cases'].append(case)
+            except (ET.ParseError, OSError) as exc:
+                result['junit_error']=exception_detail(exc)
+        else:
+            result['junit_missing']=True
         return result
 
 

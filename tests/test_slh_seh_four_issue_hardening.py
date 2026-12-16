@@ -245,7 +245,7 @@ def test_authenticated_tunnel_is_not_a_claim_of_settlement():
 def test_canonical_fallback_binding_reads_fresh_mother_state_and_signer(tmp_path, monkeypatch):
     from cryptography.hazmat.primitives import serialization
     from tools.slh_seh_connector import service_identity
-    from tools.seh_control import git_deployment as git
+    from tools.seh_control import runtime_authority as git
     from main_computer.slh.organization_state import save_config, DEFAULTS
     state_dir = tmp_path / 'slh'
     service_identity(state_dir, create=True)

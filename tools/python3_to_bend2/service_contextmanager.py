@@ -46,6 +46,47 @@ def marked(fn):
     return hasattr(fn,'_so_contextmanager_yield')
 
 
+def exact_receiver(c,receiver,sc):
+    """Prove a concrete class from a direct constructor or dominated local.
+
+    Do not infer types from annotation spelling or from a field/method name.
+    The local form requires a unique assignment in the function's outer suite
+    before the statement containing the use; closures/rebindings are excluded.
+    """
+    node=receiver
+    if isinstance(receiver,ast.Name) and sc.local(receiver.id):
+        ancestor=receiver;child=receiver
+        while ancestor is not None and not isinstance(ancestor,ast.FunctionDef):
+            child=ancestor;ancestor=c.parents.get(ancestor)
+        if ancestor is None or child not in ancestor.body:return None
+        name=receiver.id
+        if any(isinstance(x,ast.arg) and x.arg==name or isinstance(x,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and x.name==name or isinstance(x,ast.MatchMapping) and x.rest==name or isinstance(x,(ast.Global,ast.Nonlocal)) and name in x.names or isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and x.name==name or isinstance(x,ast.alias) and (x.asname or x.name.split('.')[0])==name for x in ast.walk(ancestor)):
+            return None
+        writes=[x for x in ast.walk(ancestor) if isinstance(x,ast.Name) and x.id==name and isinstance(x.ctx,(ast.Store,ast.Del))]
+        if len(writes)!=1:return None
+        assignment=c.parents.get(writes[0])
+        if not isinstance(assignment,ast.Assign) or assignment.targets!=writes or assignment not in ancestor.body[:ancestor.body.index(child)]:return None
+        node=assignment.value
+    if not isinstance(node,ast.Call):return None
+    ref=c.lookup_binding(node.func,sc)
+    if ref and ref[0] in ('class','local_export'):
+        mod=c.modules[ref[1]];cls=ref[2]
+        if cls in mod.classes:return mod,cls
+    return None
+
+
+def receiver_owners(c,receiver,name,sc):
+    """Return possible lexical method owners, or None for unknown receivers."""
+    cls=getattr(sc,'cls',None)
+    if cls and isinstance(receiver,ast.Name) and receiver.id=='self':
+        family=c.class_family(sc.module,cls)
+    else:
+        exact=exact_receiver(c,receiver,sc)
+        if exact is None:return None
+        family=[exact]
+    return [c.method_owner(m,k,name) for m,k in family]
+
+
 def resolve(c, ctx, sc):
     if not isinstance(ctx,ast.Call):return None
     ref=c.lookup_binding(ctx.func,sc)
@@ -53,18 +94,24 @@ def resolve(c, ctx, sc):
         mod=c.modules[ref[1]];fn=mod.functions.get(ref[2])
         if fn is not None and marked(fn):return mod,None,fn,None
     if isinstance(ctx.func,ast.Attribute):
-        receiver=ctx.func.value;cls=getattr(sc,'cls',None)
-        if cls and isinstance(receiver,ast.Name) and receiver.id=='self':
-            owner=c.method_owner(sc.module,cls,ctx.func.attr)
-            if owner and marked(owner[2]):
-                if len(c.class_family(sc.module,cls))!=1 or owner[0] is not sc.module or owner[1]!=cls:
-                    c.fail(ctx,'contextmanager virtual inheritance not linked',sc.module)
-                return *owner,receiver
+        receiver=ctx.func.value
+        owners=receiver_owners(c,receiver,ctx.func.attr,sc)
+        if owners and any(o and marked(o[2]) for o in owners):
+            first=owners[0]
+            if not first or not marked(first[2]) or any(not o or o[0] is not first[0] or o[1:]!=first[1:] for o in owners):
+                c.fail(ctx,'contextmanager virtual inheritance not linked',sc.module)
+            return *first,receiver
     return None
 
 
+def potentially_marked(c,receiver,name,sc):
+    owners=receiver_owners(c,receiver,name,sc)
+    if owners is not None:return any(o and marked(o[2]) for o in owners)
+    return any(marked(f) for _,_,_,_,f in c.method_rows(name))
+
+
 def reject_call(c,n,sc):
-    if resolve(c,n,sc) or isinstance(n.func,ast.Attribute) and any(marked(f) for _,_,_,_,f in c.method_rows(n.func.attr)):
+    if resolve(c,n,sc) or isinstance(n.func,ast.Attribute) and potentially_marked(c,n.func.value,n.func.attr,sc):
         c.fail(n,'contextmanager requires a direct with invocation',sc.module)
 
 

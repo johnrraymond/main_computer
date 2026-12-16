@@ -1,0 +1,17 @@
+# NJHE10J — Native game smoke from the HE research laboratory
+
+Run from the main_computer repository root after NJHE10I has completed and retained its report and shortlisted NPZ files:
+
+```powershell
+python -u nanojev/docker/njhe10i/game_smoke.py
+```
+
+The default is one directed round, seed 62028800, two challenger pairs per stage, mathematical control followed by the highest-confirmation-accuracy saved affine candidate and highest-confirmation-accuracy benchmark-qualified candidate from the latest completed real NJHE10I run. Override using `--report PATH`, repeated `--candidate ID`, `--seeds 62028801 62028802`, `--turns 3`, `--pairs 4`. No model export, training, network download or full Qwen forward. The checkpoint's frozen token embedding and tokenizer are read locally, verified against source hashes. Artifact hashes and shapes are checked before use. No fallback to unverified candidates.
+
+Each world uses the existing SC27J resident native runner and planner, SC27M strategic/execution decomposition, real SC27K prompts and existing bounded neutral preference composition. The candidates use the NJHE10I chat-template and token bin encoding, one scale at 100%, phase channel, both orientations. The frozen scorer's antisymmetric margin is treated as an experimental neutral signal, not a calibrated Fast-3 logit. No donor interventions, temporal sampling equivalence or calibrated Fast-3 performance is claimed. Existing native game authority and replay checks remain in force. Only polity 0 uses the experimental selector, consistent with SC27J; opponents retain their existing policies. No changes to live game, application, scheduler, saved games or existing research runners. The source report is read-only and new results go to runtime/reports/nanojev-he/NJHE10J/run-*/.
+
+Optional `--he-pairs 2` takes the first two actual complete mirrored question pairs from each candidate world and executes the existing OpenFHE kernel in a separate network-disabled container after the clear games. This is actual encrypted replay, not encrypted closed-loop play. Both orientations are measured, numerical differential checked, and pair sign agreement reported. Docker is not required for the default clear run. HE failure is surfaced separately and gives a nonzero exit; it cannot affect the completed trajectories. Use `--he-timeout 900` to bound the HE subprocess.
+
+Report: independent native trajectory, replay receipts and verification, capital continuity, final civilization statistics, comparison against mathematics, selected artifact identities, actual game prompts, scores, bounded preferences, logical request count and scorer/encoding time. Benchmark qualification is retained as evidence only, not game admission. Zero model coverage is incomplete, not success. No claim of strategic accuracy based on mere agreement with the mathematical control. Full closed-loop encrypted games and reference Fast-3 comparison remain future experiments.
+
+Validation in the patch environment: 8 focused Python tests passed (3 new adapter tests, 5 existing rewrite tests). The supplied snapshots omit the native game module `game_projects/webgl-demo/tools/gameplay-prototype/campaign/galaxy/laboratory/lab.js`; real native startup could not complete here. The actual saved NPZ artifacts and pinned local checkpoint also reside on the user's machine. The local smoke must establish the game result; no game-level qualification is claimed by this patch.

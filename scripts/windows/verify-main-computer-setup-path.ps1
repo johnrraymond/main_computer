@@ -6,7 +6,8 @@ param(
     [ValidateSet('docker','podman')][string]$ContainerRuntime = 'docker',
     [string]$BackupPath = '',
     [switch]$Apply,
-    [switch]$AllowFreshInstall
+    [switch]$AllowFreshInstall,
+    [switch]$ReleaseCandidate
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,32 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $reports = Join-Path $repo 'runtime\reports\setup-path-verification'
 New-Item -ItemType Directory -Path $reports -Force | Out-Null
 $reportPath = Join-Path $reports ($run + '.json')
+$detailRoot = Join-Path $reports $run
+if ($ReleaseCandidate) {
+    if ($operationKey -notin @('install','upgrade','revert') -or $AllowFreshInstall) {
+        throw 'Release lifecycle requires empty-slot Install, Upgrade, or Revert; fresh replacement is not clean installation.'
+    }
+    # Verify candidate provenance before launching the real Debug installer.
+    Push-Location -LiteralPath $repo
+    try {
+        $buildOutput = & python -m tools.release_certification_checks check-build --package $exe
+        if ($LASTEXITCODE -ne 0) { throw 'SETUP_RELEASE_BUILD_UNVERIFIED' }
+        $releaseBuild = ($buildOutput | Out-String | ConvertFrom-Json)
+    } finally { Pop-Location }
+    if ($operationKey -eq 'upgrade' -and (Get-Content -LiteralPath (Join-Path $root 'scripts/windows/post-install-manifest.json') -Raw | ConvertFrom-Json).build_id -eq $releaseBuild.build_id) {
+        throw 'SETUP_RELEASE_DISTINCT_PREDECESSOR_REQUIRED'
+    }
+    if ($operationKey -eq 'revert' -and (Get-Content -LiteralPath (Join-Path $root 'scripts/windows/post-install-manifest.json') -Raw | ConvertFrom-Json).build_id -ne $releaseBuild.build_id) {
+        throw 'SETUP_RELEASE_ROLLBACK_CANDIDATE_REQUIRED'
+    }
+    # Recovery journals contain local authority metadata and file inventories.
+    # Retain them only inside an existing-policy private evidence directory.
+    Push-Location -LiteralPath $repo
+    try {
+        & python -c "from pathlib import Path; import sys; from main_computer.bootstrap.data_recovery import private_dir; private_dir(Path(sys.argv[1]))" $detailRoot
+        if ($LASTEXITCODE -ne 0) { throw 'SETUP_RELEASE_PRIVATE_EVIDENCE_REQUIRED' }
+    } finally { Pop-Location }
+}
 $recoveryLogs = Join-Path $env:USERPROFILE '.main-computer-tools\setup-recovery'
 function Get-RecoveryReportPaths {
     if (Test-Path -LiteralPath $recoveryLogs -PathType Container) {
@@ -40,6 +67,14 @@ function Get-RecoveryReportPaths {
 }
 function Read-JsonFile([string]$Path) { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Get-Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Save-ReleaseDetail([string]$Name, [string]$Path) {
+    if (-not $ReleaseCandidate) { return }
+    $destination = Join-Path $detailRoot $Name
+    if (Test-Path -LiteralPath $destination) { throw 'SETUP_RELEASE_DETAIL_ALREADY_EXISTS' }
+    Copy-Item -LiteralPath $Path -Destination $destination -ErrorAction Stop
+    $record.release_details[$Name] = Get-Sha $destination
+    if ((Get-Sha $Path) -ne $record.release_details[$Name]) { throw 'SETUP_RELEASE_DETAIL_CHANGED' }
+}
 function Get-BuildId {
     (Read-JsonFile (Join-Path $root 'scripts\windows\post-install-manifest.json')).build_id
 }
@@ -57,6 +92,17 @@ $record = [ordered]@{schema='mc.setup-path-verification.v1'; status='FAIL'; mode
     started_at=(Get-Date).ToUniversalTime().ToString('o'); release_approval=$false; financial_replay=$false}
 $oldBuild = if ($before.Existing) { Get-BuildId } else { $null }
 $record['before_build'] = $oldBuild
+if ($ReleaseCandidate) {
+    $record['release_candidate'] = $true
+    $record['platform'] = 'win32'
+    $record['install_root'] = $root
+    $record['build_receipt_sha256'] = $releaseBuild.build_receipt.sha256
+    $record['release_details'] = [ordered]@{}
+    $record['before_manifest_sha256'] = if ($before.Existing) { Get-Sha (Join-Path $root 'scripts/windows/post-install-manifest.json') } else { $null }
+    if ($operationKey -eq 'revert' -and $record.before_manifest_sha256 -ne $releaseBuild.manifest_sha256) {
+        throw 'SETUP_RELEASE_ROLLBACK_MANIFEST_MISMATCH'
+    }
+}
 $oldPath = [Environment]::GetEnvironmentVariable('MC_SETUP_VERIFY_BACKUP_PATH','Process')
 try {
     if ($operationKey -in @('backup','restore')) {
@@ -136,6 +182,7 @@ try {
     $expected = "$short|debug|$operationKey|$expectedAction|$expectedRecovery"
     if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or (Get-Content -LiteralPath $receipt -Raw).TrimEnd([char[]]"`r`n") -cne $expected) { throw 'SETUP_VERIFY_OPERATION_RECEIPT_MISSING_OR_WRONG' }
     $record['setup_receipt'] = $receipt
+    Save-ReleaseDetail 'operation.txt' $receipt
     $after = Assert-DebugInstallTarget
     if (-not $after.Existing) { throw 'SETUP_VERIFY_DEBUG_INSTALLATION_MISSING' }
     $newBuild = Get-BuildId
@@ -146,6 +193,15 @@ try {
         $manifest = Read-JsonFile $manifestPath
         if ($manifest.build_id -ne $newBuild -or (Get-Sha (Join-Path $root 'scripts\windows\post-install-manifest.json')) -ne $manifestSha) { throw 'SETUP_VERIFY_WRONG_INSTALLED_PACKAGE' }
         $record['manifest_sha256'] = $manifestSha
+        if ($ReleaseCandidate) {
+            Push-Location -LiteralPath $repo
+            try {
+                $observedInventory = & python -m tools.release_certification_checks check-payload --stage $stage --package $exe
+                if ($LASTEXITCODE -ne 0) { throw 'SETUP_RELEASE_EXTRACTED_PAYLOAD_UNVERIFIED' }
+                $record['extracted_inventory_sha256'] = ($observedInventory | Out-String).Trim()
+                if ($record.extracted_inventory_sha256 -ne $releaseBuild.inventory_sha256) { throw 'SETUP_RELEASE_WRONG_INVENTORY' }
+            } finally { Pop-Location }
+        }
         $record['prior_preservation'] = Confirm-DebugPreservation -Before $before
         # Validate the actual package's critical files before executing its launcher.
         foreach ($property in $manifest.files.PSObject.Properties) {
@@ -153,6 +209,15 @@ try {
         }
         $installed = Read-JsonFile (Join-Path $root 'runtime\main-computer-install.json')
         if ($installed.install_action -ne $expectedAction) { throw 'SETUP_VERIFY_WRONG_INSTALL_ACTION' }
+        if ($ReleaseCandidate) {
+            Push-Location -LiteralPath $repo
+            try {
+                $installedInventory = & python -m tools.release_certification_checks check-installed --installed $root --package $exe
+                if ($LASTEXITCODE -ne 0) { throw 'SETUP_RELEASE_INSTALLED_PACKAGE_UNVERIFIED' }
+                $record['installed_inventory_sha256'] = ($installedInventory | Out-String).Trim()
+            } finally { Pop-Location }
+            Save-ReleaseDetail 'installed-package.json' (Join-Path $root 'runtime/install-lifecycle/package-files.json')
+        }
         if ($expectedAction -eq 'upgrade') {
             $record['upgrade_journal'] = $installed.upgrade_journal
             Push-Location -LiteralPath $root
@@ -161,6 +226,7 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw 'SETUP_VERIFY_UPGRADE_STATE_FAILED' }
             } finally { Pop-Location }
             $record['upgrade_state_verified'] = $true
+            Save-ReleaseDetail 'upgrade-journal.json' $installed.upgrade_journal
         }
         # Empty-slot Restore has already used the managed recovery start path.
         if ($expectedRecovery -ne 'portable') {
@@ -194,6 +260,15 @@ try {
         if ($operationKey -eq 'revert') {
             if ($r.root -ine $root -or $r.current_build -ne $oldBuild -or $r.target_build -ne $newBuild -or $r.startup_verified -ne $true -or $r.writes -ne $true -or -not (Test-Path -LiteralPath $r.displaced -PathType Container)) { throw 'SETUP_VERIFY_REVERT_RESULT_MISMATCH' }
             $record['state_files_preserved'] = $r.state_files_preserved
+            if ($ReleaseCandidate) {
+                $record['rollback_source_journal'] = $r.source_journal
+                foreach ($path in $paths) {
+                    $operationReport = Read-JsonFile $path
+                    $name = if ($operationReport.result.writes -eq $false) { 'rollback-preview.json' } else { 'rollback-apply.json' }
+                    Save-ReleaseDetail $name $path
+                }
+                Save-ReleaseDetail 'rollback-journal.json' $r.journal
+            }
         } elseif ($operationKey -eq 'backup') {
             $manifest = Read-JsonFile (Join-Path $r.backup 'manifest.json')
             if ($manifest.status -ne 'PASS' -or $manifest.identity.root -ine $root -or $manifest.identity.mode -ne 'debug' -or (Split-Path -Parent $r.backup) -ine $BackupPath -or $newBuild -ne $oldBuild) { throw 'SETUP_VERIFY_BACKUP_RESULT_MISMATCH' }
@@ -222,6 +297,25 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'SETUP_VERIFY_NATIVE_CHECK_FAILED' }
         $native = Read-JsonFile $nativeReport
         if ($native.status -ne 'PASS' -or $native.mode -ne 'debug' -or $native.build_id -ne $newBuild) { throw 'SETUP_VERIFY_NATIVE_RECEIPT_MISMATCH' }
+    }
+    if ($ReleaseCandidate) {
+        Save-ReleaseDetail 'native.json' $nativeReport
+        Save-ReleaseDetail 'installed-manifest.json' $installedManifest
+        $record['installed_manifest_sha256'] = $record.release_details['installed-manifest.json']
+        # Reuse the existing lane-aware stop authority, including its independent
+        # process/listener quiescence checks. This is explicitly authorized by -Apply.
+        $installed = Read-JsonFile (Join-Path $root 'runtime/main-computer-install.json')
+        Push-Location -LiteralPath $root
+        try {
+            & ([string]$installed.venv_python) -c "from pathlib import Path; from main_computer.bootstrap.upgrade import stop_selected_installation; stop_selected_installation(Path.cwd(), 'debug')"
+            $record['stop_exit_code'] = $LASTEXITCODE
+            if ($LASTEXITCODE -ne 0) { throw 'SETUP_RELEASE_STOP_FAILED' }
+        } finally { Pop-Location }
+        $record['stop_verified'] = $true
+        $record['setup_sha256_after'] = Get-Sha $exe
+        if ($record.setup_sha256_after -ne $record.setup_sha256 -or (Get-Sha "$exe.release.json") -ne $record.build_receipt_sha256) {
+            throw 'SETUP_RELEASE_CANDIDATE_CHANGED'
+        }
     }
     $record.status = 'PASS'
 } catch {

@@ -1,6 +1,7 @@
 """Experimental MCEL question arbitration. No game-specific operations or authority.
 A question provider owns legality, consequences and semantic group membership.
-The arbiter recommends a workspace; it does not select or execute an action.
+The arbiter recommends a workspace and orders simultaneously visible question cards;
+it does not select or execute an action.
 """
 from collections import Counter, defaultdict
 import json
@@ -63,6 +64,17 @@ class QuestionSurface:
                 winner=prior;reason='retention'
         since=old.get('since',clock) if prior==winner else clock
         self.prior[identity]=dict(winner=winner,since=since)
+        # Card order is an authority output, not a browser-side scoring policy.
+        # Respect the retained workspace for the first card only. All other
+        # questions compete individually; unknown scores sort after known scores.
+        ranked = sorted(zip(rows, scores), key=lambda item: (
+            item[1] is None, -(item[1] if item[1] is not None else 0), item[0]['id']))
+        first = next((item for item in ranked if item[0]['workspace'] == winner), None)
+        if first is not None:
+            ranked.remove(first)
+            ranked.insert(0, first)
+        card_order = [q['id'] for q, _ in ranked]
         # A recommendation may change within a clock; the player remains in control.
         return dict(policy=policy,dwell=dwell,winner=winner,strengths=strengths,reason=reason,
-                    scores=[dict(id=q['id'],score=v) for q,v in zip(rows,scores)])
+                    scores=[dict(id=q['id'],score=v) for q,v in zip(rows,scores)],
+                    cardOrder=card_order,recommendedQuestion=card_order[0] if card_order else None)

@@ -44,7 +44,7 @@ def test_source_and_assets():
 
 @pytest.mark.parametrize('source', [
     'import subprocess\ndef f():\n    return subprocess.Popen(["echo", "hi"])\n',
-    'import psutil\ndef f():\n    return psutil.Process(1)\n',
+    'import psutil\ndef f():\n    return psutil.Process(1).cmdline()\n',
     'import signal\ndef f():\n    return signal.signal(signal.SIGTERM, None)\n',
     'import os\ndef f():\n    return os.fdopen(3)\n',
 ])

@@ -553,12 +553,16 @@
         {detail:{appId,...detail}}));
     }
     let taskCsrfPromise = null;
+    let taskCsrfExpiresAt = 0;
     function taskCsrf(){
+      if(taskCsrfExpiresAt && Date.now()>=taskCsrfExpiresAt){taskCsrfPromise=null;taskCsrfExpiresAt=0;}
       if(!taskCsrfPromise)taskCsrfPromise=fetcher("/api/applications/task/authority/session",
         {method:"GET",credentials:"same-origin"}).then(async response=>{
           if(!response?.ok)err("task-local-authority-unavailable");
           const result=await response.json();
           if(typeof result.csrf!=="string")err("invalid-task-session");
+          const lifetime=Number(result.expires_in)||900;
+          taskCsrfExpiresAt=Date.now()+Math.max(1,Math.min(900,lifetime)-30)*1000;
           return result.csrf;
         }).catch(error=>{taskCsrfPromise=null;throw error;});
       return taskCsrfPromise;
@@ -578,6 +582,8 @@
         const response=await fetcher(url,{method:"POST",credentials:"same-origin",
           headers:{"Content-Type":"application/json",...(csrf?{"X-MCEL-Task-CSRF":csrf}:{})},body:JSON.stringify(sent)});
         status=Number(response?.status)||0;
+        // Never automatically replay a consequential action. Refresh authority on the next explicit action.
+        if(taskMutation && status===403){taskCsrfPromise=null;taskCsrfExpiresAt=0;}
         if(!response || !response.ok)err("backend-http-failed:"+url+":"+status);
         const payload=await response.json();
         if(!plain(payload) || payload.ok===false || typeof payload.error==="string")err("backend-refused:"+url);

@@ -15,9 +15,9 @@ def digest(s):
     return hashlib.sha256(json.dumps(s,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
 class World:
-    def __init__(self, seed, legacy=False):
+    def __init__(self, seed, legacy=False, *, shuttle_polity=None):
         self.native=Native();self.records=[]
-        try:self.initial=self.native.call('start',seed=seed,scenario='origins',originsVersion=1 if legacy else 2);self.state=self.initial;self.hash=self.native.call('captain-legal',state=self.state,polity=0)['stateHash']
+        try:self.initial=self.native.call('start',seed=seed,scenario='origins',originsVersion=1 if legacy else 2, **({} if shuttle_polity is None else {"shuttlePolity":shuttle_polity}));self.state=self.initial;self.hash=self.native.call('captain-legal',state=self.state,polity=0)['stateHash']
         except BaseException:self.native.close();raise
     def view(self,p):return self.native.call('captain-view',state=self.state,polity=p)
     def commit(self,op,**kw):
@@ -27,6 +27,7 @@ class World:
         self.state=r['state'];self.hash=r['stateHash'];return r
     def clock(self):
         self.commit('origins-clock')
+        if any(c.get("ship", {}).get("hull") == 0 for c in self.state["origins"]["captains"]):return
         if self.state['origins']['phase']=='institutions':
             # Mechanics-only control, explicitly NOT qualified early-game advice.
             for _ in range(18):
@@ -89,7 +90,12 @@ def run(folder,seed,clocks,play=False,polity=0,legacy=False):
         finally:w.close()
 
 def main():
-    p=argparse.ArgumentParser();g=p.add_mutually_exclusive_group(required=True);g.add_argument('--run',action='store_true');g.add_argument('--play',action='store_true');g.add_argument('--design',action='store_true');p.add_argument('--seed',type=int,default=62028417);p.add_argument('--clocks',type=int,default=8);p.add_argument('--polity',type=int,choices=range(3),default=0);args=p.parse_args()
+    import sys
+    if '--selftest' in sys.argv[1:]:
+        from tools.mcel_space_captain_inference_selftest import main as inference_selftest
+        args=list(sys.argv[1:]);args.remove('--selftest')
+        raise SystemExit(inference_selftest(args))
+    p=argparse.ArgumentParser(epilog='Use --selftest [--seeds SEED SEED ...] [--clocks N] for headless inference integrity smoke.');g=p.add_mutually_exclusive_group(required=True);g.add_argument('--run',action='store_true');g.add_argument('--play',action='store_true');g.add_argument('--design',action='store_true');p.add_argument('--seed',type=int,default=62028417);p.add_argument('--clocks',type=int,default=8);p.add_argument('--polity',type=int,choices=range(3),default=0);args=p.parse_args()
     if args.clocks<1:p.error('--clocks must be positive')
     folder=ROOT/'runtime/reports/space-captain/SC29A-origins'/datetime.now(timezone.utc).strftime('run-%Y%m%dT%H%M%S-%fZ')
     if args.design:folder.mkdir(parents=True);atomic_json(folder/'taguchi-design.json',design());print('SC29A DESIGN',folder/'taguchi-design.json');return

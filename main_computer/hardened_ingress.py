@@ -102,6 +102,8 @@ def admit(handler, method: str) -> bool:
         del handler.mc_wallet_owner_root
     if hasattr(handler, 'mc_navigation_owner'):
         del handler.mc_navigation_owner
+    if hasattr(handler, 'mc_task_owner'):
+        del handler.mc_task_owner
     if not enabled():
         return True
     path = urlsplit(handler.path).path
@@ -144,6 +146,11 @@ def admit(handler, method: str) -> bool:
     from main_computer.mcel_navigation_receipts import ROUTES as navigation_routes
     if path in navigation_routes:
         handler.mc_navigation_owner = hmac.new(verifier.authority.key, b'MC-NAVIGATION-OWNER-V1', hashlib.sha256).hexdigest()
+    from main_computer.task_http_authority import SESSION_ROUTE, MUTATION_ROUTES
+    if path == SESSION_ROUTE or path in MUTATION_ROUTES:
+        fields = json.loads(base64.urlsafe_b64decode(assertion.split('.')[0] + '==='))
+        handler.mc_task_owner = hmac.new(verifier.authority.key,
+            b'MC-TASK-SESSION-V1\0' + fields['s'].encode(), hashlib.sha256).hexdigest()
     # Bind ephemeral mail jobs to the verified browser session, never a client-supplied ID.
     if path == '/api/applications/email':
         fields = json.loads(base64.urlsafe_b64decode(assertion.split('.')[0] + '==='))

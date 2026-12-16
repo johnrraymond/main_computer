@@ -14,6 +14,7 @@ from typing import Any, Protocol
 
 from main_computer.foundationdb_native_client_activation import activate_native_client_directory
 
+from main_computer.stable_hub_ring0 import Ring0Registry, Ring0PassError
 from main_computer.hub_credit_indexer import wallet_account_id
 from main_computer.multisession_key_signing import (
     normalize_address,
@@ -99,6 +100,23 @@ class InMemoryStableMultiSessionKeyStore:
     def __init__(self, initial: dict[str, Any] | None = None) -> None:
         self._data = _normalize_store(initial)
         self._lock = threading.Lock()
+        self._ring0_records = {}
+
+    def ring0_transaction(self, scope, action):
+        with self._lock:
+            staged = dict(self._ring0_records)
+            def get(kind, key):
+                value = staged.get((*scope, kind, key))
+                return dict(value) if value else None
+            def put(kind, key, value):
+                k = (*scope, kind, key)
+                if value is None:
+                    staged.pop(k, None)
+                else:
+                    staged[k] = dict(value)
+            result = action(get, put)
+            self._ring0_records = staged
+            return result
 
     def load(self) -> dict[str, Any]:
         with self._lock:
@@ -332,6 +350,27 @@ class FoundationDbStableMultiSessionKeyStore:
 
             self._fdb = fdb
             self._opened = True
+
+    def ring0_transaction(self, scope, action, *, transaction=None):
+        self._open()
+        def key(kind, identity):
+            return self._fdb.tuple.pack((self.namespace, "stable-hub", "ring0-passes", *scope, kind, identity))
+        def apply(tr):
+            def get(kind, identity):
+                return _json_loads(tr[key(kind, identity)].wait())
+            def put(kind, identity, value):
+                if value is None:
+                    del tr[key(kind, identity)]
+                else:
+                    tr[key(kind, identity)] = _json_dumps(value)
+            return action(get, put)
+        if transaction is not None:
+            return apply(transaction)
+        @self._fdb.transactional
+        def _tx(tr):
+            _configure_fdb_transaction_safety(tr)
+            return apply(tr)
+        return _tx(self._db)
 
     def _legacy_key(self) -> bytes:
         self._open()
@@ -768,6 +807,7 @@ class StableHubMultiSessionKeyService:
         self.topology = topology
         self.hub_id = str(hub_id)
         self.store = store
+        self.ring0_registry = Ring0Registry(topology, store)
         self._lock = threading.Lock()
 
     @property
@@ -802,6 +842,17 @@ class StableHubMultiSessionKeyService:
         chain_id = normalize_chain_id(verification.get("chain_id"))
         request_id = str(verification.get("request_id") or "")
         account_id = wallet_account_id(wallet_address)
+        # A pass must be expressly authorized in the wallet-signed intent.
+        # Never save or echo the credential or put it inside the signed blob.
+        supplied_pass = body.get("ring0_pass")
+        signed_pass_id = message.get("ring0_pass_id")
+        if supplied_pass is not None or signed_pass_id is not None:
+            if not isinstance(supplied_pass, dict) or not isinstance(signed_pass_id, str) or supplied_pass.get("pass_id") != signed_pass_id:
+                raise StableHubMultiSessionKeyError("Ring 0 pass requires matching wallet-signed pass ID")
+            try:
+                self.ring0_registry.redeem(supplied_pass, authenticated_wallet=wallet_address)
+            except Ring0PassError as exc:
+                raise StableHubMultiSessionKeyError(str(exc)) from None
         signed_request_hash = _canonical_hash(signed_request)
         now = _utc_now()
         key_expires_at = (datetime.now(timezone.utc) + STABLE_MSK_KEY_LIFETIME).isoformat()
@@ -923,6 +974,7 @@ class StableHubMultiSessionKeyService:
             "hub_id": self.hub_id,
             "cluster_id": self.cluster_id,
             "verification": _public_verification(verification),
+            "assigned_ring": self.ring0_registry.assigned_ring(wallet_address),
             "key": _public_key_record(key_payload),
             "multisession_authorization": authorization,
         }
@@ -1056,6 +1108,7 @@ class StableHubMultiSessionKeyService:
             "cluster_id": self.cluster_id,
             "wallet_address": wallet_address,
             "account_id": account_id,
+            "assigned_ring": self.ring0_registry.assigned_ring(wallet_address),
             "multisession_key_id": key_id,
             "chain_id": requested_chain_id or record_chain_id,
             "key": _public_key_record(record),

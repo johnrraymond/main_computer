@@ -29,6 +29,7 @@ IMAGE_INPUTS = (
     "docker/nanojev/download_release.py",
     "docker/nanojev/entrypoint.py",
     "docker/nanojev/clef_service.py",
+    "docker/nanojev/affine_service.py",
     "tools/nanojev_three_backbone_clef_sized_live_train_smoke.py",
     "tools/nanojev_three_backbone_clef_sized_live_train.py",
     "tools/nanojev_three_backbone_clef_tinystories_structured_supervision_train.py",
@@ -37,9 +38,21 @@ IMAGE_INPUTS = (
 )
 
 
+def he_affine_mode() -> str:
+    # Keep explicitly selected legacy unified-games installations CLEF/legacy-only.
+    selector = os.environ.get("MAIN_COMPUTER_NANOJEV_CHECKPOINT", "champion").strip() or "champion"
+    mode = os.environ.get("MAIN_COMPUTER_NANOJEV_HE_AFFINE", "0" if selector == "unified-games-v1" else "1")
+    if mode not in {"0", "1"}:
+        raise RuntimeError("MAIN_COMPUTER_NANOJEV_HE_AFFINE must be 0 or 1")
+    return mode
+
+
 def source_fingerprint(root: Path, compose_file: Path) -> str:
     digest = hashlib.sha256()
-    for relative in IMAGE_INPUTS:
+    mode = he_affine_mode()
+    digest.update(b"he-affine-mode\0" + mode.encode() + b"\0")
+    inputs = IMAGE_INPUTS + (("docker/nanojev/affine_rewrite.py",) if mode == "1" else ())
+    for relative in inputs:
         path = compose_file if relative == "docker-compose.nanojev.yml" else root / relative
         if not path.is_file():
             raise RuntimeError(f"NanoJev build source missing: {path}")
@@ -207,8 +220,8 @@ def _ensure_container(
         log.write(f"[{_utc_now()}] Running: {command!r}\n")
         log.flush()
         try:
-            result = subprocess.run(command, cwd=root, stdout=log, stderr=subprocess.STDOUT,
-                                    timeout=create_timeout, check=False)
+            result = subprocess.run(command, cwd=root, env={**os.environ, "MAIN_COMPUTER_NANOJEV_HE_AFFINE": he_affine_mode()},
+                                    stdout=log, stderr=subprocess.STDOUT, timeout=create_timeout, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f"NanoJev Compose container creation failed: {exc}; see {log_path}") from exc
     if result.returncode != 0:
@@ -306,6 +319,7 @@ def run_bootstrap(
                     try:
                         build_env = dict(os.environ)
                         build_env["MAIN_COMPUTER_NANOJEV_SOURCE_SHA256"] = fingerprint
+                        build_env["MAIN_COMPUTER_NANOJEV_HE_AFFINE"] = he_affine_mode()
                         result = subprocess.run(command, cwd=root, env=build_env,
                                                 stdout=log, stderr=subprocess.STDOUT,
                                                 timeout=build_timeout, check=False)

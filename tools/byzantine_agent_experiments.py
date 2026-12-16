@@ -131,12 +131,53 @@ def profiles(level):
     factor={'weak':.7,'moderate':1.,'strong':1.1}[level]
     return tuple(replace(p,recall=tuple(min(.999,x*factor) for x in p.recall)) for p in wec.DEFAULT_PROFILES)
 
+TRUST_POLICY = 'fixture-trust-v1'
+TRUST_THRESHOLD = 90
+
+
+class FixtureTrust:
+    """Uncalibrated fixture scores, not actual Worker trust or authority.
+
+    Per-run account histories; no change to WEC routing. Fixed illustrative
+    pseudo-count prior and checker penalty; no evaluator labels are consumed.
+    """
+    def __init__(self):
+        self.accounts = {}
+
+    def observe(self, event):
+        account = event['completion']['account']
+        good, bad = self.accounts.get(account, (4, 1))
+        before = round(100 * good / (good + bad), 4)
+        decision = event['decision']
+        concern = any(not o['abstain'] and max(o['risk']) >= .5 for o in decision['observations'])
+        screened = max(0., before - (5 if concern else 0))
+        verdicts = {e['scope']: e['verdict'] for e in decision['evidence']}
+        if 'invalid' in verdicts.values():
+            bad += 1
+            after = 0.
+            reason = 'Synthetic scoped contradiction'
+        elif all(verdicts.get(scope) == 'valid' for scope in ('semantic', 'execution')):
+            good += 1
+            after = 100.
+            reason = 'Both synthetic scopes valid'
+        else:
+            after = screened
+            reason = 'Checker concern; unresolved' if concern else 'No conclusive evidence; unresolved'
+        self.accounts[account] = (good, bad)
+        return dict(policy=TRUST_POLICY, initial=before, screened=screened, current=after,
+                    workerBefore=before, workerAfter=round(100 * good / (good + bad), 4),
+                    threshold=TRUST_THRESHOLD, reason=reason)
+
+
 def evaluate(config, cell, event_sink=None):
+    estimator = FixtureTrust()
+    def record(event):
+        event_sink(dict(event, trustEstimate=estimator.observe(event)))
     scale=cell['evidenceCostLevels']
     return wec.run(cell['seed'],config['rounds'],cell['defectivePctLevels'],config['criticalPct'],
                    cell['correlationPctLevels']/100,config['evidenceAvailabilityPct']/100,
                    wec.AdaptivePolicy(name=cell['policy'],audit_pct=cell['auditPctLevels'],strict=cell['policy']=='strict'),
-                   profiles(cell['verifierLevels']),tuple(max(1,round(x*scale)) for x in (80,20)),event_sink=event_sink)
+                   profiles(cell['verifierLevels']),tuple(max(1,round(x*scale)) for x in (80,20)),event_sink=record if event_sink is not None else None)
 
 def write_json(path,value):
     tmp=path.with_suffix(path.suffix+'.tmp');tmp.write_text(encode(value)+'\n',encoding='utf-8');tmp.replace(path)
@@ -147,7 +188,7 @@ def execute(config, root=REPORT_ROOT):
     cells=list(configurations(p)); campaign='ba-'+uuid.uuid4().hex
     folder=root/campaign;folder.mkdir(parents=True,exist_ok=False)
     manifest=dict(schema='ba.campaign.v1',campaign=campaign,plan=p,configurationDigest=digest(config),
-                  status='RUNNING',results=[],evidenceClass='SYNTHETIC_WEC04B',engineDigest=hashlib.sha256(Path(wec.__file__).read_bytes()).hexdigest())
+                  status='RUNNING',results=[],trustPolicy=TRUST_POLICY,evidenceClass='SYNTHETIC_WEC04B',engineDigest=hashlib.sha256(Path(wec.__file__).read_bytes()).hexdigest())
     write_json(folder/'manifest.json',manifest)
     try:
         for index,cell in enumerate(cells):
@@ -185,4 +226,9 @@ def replay(root,campaign,run,step):
 def verify_record(root,campaign,run):
     m,r=load_run(root,campaign,run)
     events=[];result=evaluate(m['plan']['config'],r['cell'],events.append)
+    # Pre-BA05D records retain their original observations, without scores.
+    if 'trustPolicy' not in m:
+        events = [{k:v for k,v in event.items() if k != 'trustEstimate'} for event in events]
+    elif m['trustPolicy'] != TRUST_POLICY:
+        return False
     return digest(dict(r,result=result,events=events))==digest(r)

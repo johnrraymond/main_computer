@@ -6,6 +6,7 @@ services:
       context: .
       dockerfile: docker/nanojev/Dockerfile
       args:
+        NANOJEV_BASE: "managed-${MAIN_COMPUTER_NANOJEV_HE_AFFINE:-1}"
         MAIN_COMPUTER_NANOJEV_SOURCE_SHA256: "${MAIN_COMPUTER_NANOJEV_SOURCE_SHA256:-unset}"
     image: main-computer/nanojev:managed-v2
     container_name: main-computer-nanojev
@@ -13,6 +14,8 @@ services:
     ports:
       - "127.0.0.1:${MAIN_COMPUTER_NANOJEV_BIND_PORT:-9765}:9765"
     environment:
+      MAIN_COMPUTER_NANOJEV_HE_AFFINE: "${MAIN_COMPUTER_NANOJEV_HE_AFFINE:-1}"
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-0}"
       MAIN_COMPUTER_NANOJEV_CHECKPOINT: "${MAIN_COMPUTER_NANOJEV_CHECKPOINT:-champion}"
       MAIN_COMPUTER_NANOJEV_HF_REPO: "${MAIN_COMPUTER_NANOJEV_HF_REPO:-johnrraymond/NanoJev-CLEF}"
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"

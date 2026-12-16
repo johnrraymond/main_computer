@@ -407,7 +407,9 @@ def test_default_cli_is_functional_and_keeps_certification_report(case,monkeypat
     assert r.main(['--version',r.VERSION])==1
     assert r.sha(root/prior['path'])==prior['sha256']
     assert r.obj(root/r.BASE/'functional.json')['scope']=='functional-acceptance-only'
-    assert 'FUNCTIONAL_ACCEPTANCE' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert 'FUNCTIONAL_ACCEPTANCE' in output
+    assert output.splitlines()[-1] == str((root/r.BASE/'functional.json').resolve())
     with pytest.raises(SystemExit): r.main(['--version',r.VERSION,'--write-review-template'])
 
 
@@ -509,6 +511,7 @@ def test_certify_cli_emits_progress_before_report_write(case, monkeypatch, capsy
     output = capsys.readouterr().out
     assert 'WRITE REPORT BEGIN' in output and 'WRITE REPORT END' in output
     assert r.obj(root/r.BASE/'report.json')['status'] == 'NO_GO'
+    assert output.splitlines()[-1] == str((root/r.BASE/'report.json').resolve())
 
 
 def test_progress_heartbeat_and_interruption(monkeypatch):
@@ -542,11 +545,11 @@ def test_selective_refresh_reuses_admitted_and_runs_only_missing_producers(tmp_p
     initial = {k: {'path': k, 'sha256': 'a'*64} for k in required - missing}
     rejected = [{'key': 'fa10b-native-worker', 'command': ['python', 'untrusted.py']}]
     executed = []
-    def execute(argv, *, cwd, check, timeout):
+    def execute(argv, *, cwd, check, timeout, log_dir):
         assert cwd == tmp_path and check is False and timeout == r.REFRESH_TIMEOUT_SECONDS
         executed.append(argv)
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     refreshed = {**initial, 'fa10b-native-worker': {'path': 'new-worker'}, 'fa07-pinky-policy': {'path': 'new-pinky'}}
     discoveries = []
     def discover(root, **kwargs):
@@ -569,7 +572,7 @@ def test_selective_refresh_no_work_does_not_rediscover(tmp_path, monkeypatch):
     found = {k: {} for k in required}
     def unexpected(*a, **kw):
         pytest.fail('No producer or additional discovery is needed')
-    monkeypatch.setattr(r.subprocess, 'run', unexpected)
+    monkeypatch.setattr(r, 'run_observed', unexpected)
     monkeypatch.setattr(r, 'historical', unexpected)
     actual, rejected, rows = r.refresh_missing_proofs(tmp_path, found, [])
     assert actual == found and rejected == []
@@ -585,7 +588,7 @@ def test_selective_refresh_shared_command_runs_once_and_requires_receipt(tmp_pat
     def execute(argv, **kwargs):
         called.append(argv)
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     monkeypatch.setattr(r, 'historical', lambda root: ({'first': {'path': 'verified'}}, []))
     found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
     assert len(called) == 1 and set(found) == {'first'}
@@ -605,7 +608,7 @@ def test_selective_refresh_failure_is_not_admitted_and_other_commands_continue(t
                 raise OSError('fixture launch failure')
             return subprocess.CompletedProcess(argv, 2)
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     monkeypatch.setattr(r, 'historical', lambda root: ({'fa10b-native-worker': {}, 'fa11-native-requester': {}}, []))
     found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
     assert len(called) == 2 and set(found) == {'fa11-native-requester'}
@@ -624,7 +627,7 @@ def test_selective_readiness_requires_explicit_signing_authorization(tmp_path, m
     def execute(argv, **kwargs):
         called.append(argv)
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     monkeypatch.setattr(r, 'historical', lambda root: ({key: {'path': 'verified'}}, []))
     found, _, rows = r.refresh_missing_proofs(tmp_path, {}, [], authorize_testnet_org_signing=authorized)
     assert called == ([[sys.executable, '-u', *TESTNET_READINESS_REFRESH[1:]]] if authorized else [])
@@ -670,7 +673,7 @@ def test_selective_refresh_interrupt_propagates_without_retry(tmp_path, monkeypa
     def execute(argv, **kwargs):
         called.append(argv)
         raise KeyboardInterrupt
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     with pytest.raises(KeyboardInterrupt):
         r.refresh_missing_proofs(tmp_path, {}, [])
     assert len(called) == 1
@@ -691,7 +694,7 @@ def test_certify_rediscovery_removes_proof_gap_not_candidate_binding(case, monke
     def execute(argv, **kwargs):
         called.append(argv)
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     out = r.evaluate(root, review, revalidate=True)
     assert len(called) == 1 and not initial
     assert out['proof_revalidation_execution'][worker]['status'] == 'ADMITTED'
@@ -713,7 +716,7 @@ def test_refresh_present_but_stale(tmp_path, monkeypatch, stale):
     def execute(argv, **kwargs):
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     monkeypatch.setattr(r, 'historical', lambda root: ({key: {'matches_current_source': True}}, []))
     found, rejected, rows = r.refresh_missing_proofs(tmp_path, {key: stale}, [])
     assert len(calls) == 1 and '--write-report' in calls[0]
@@ -724,7 +727,7 @@ def test_refresh_present_but_stale(tmp_path, monkeypatch, stale):
 def test_scoped_equivalence_reused_without_execution(tmp_path, monkeypatch):
     key = 'fa10b-native-worker'
     monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
-    monkeypatch.setattr(r.subprocess, 'run', lambda *a, **kw: pytest.fail('unnecessary execution'))
+    monkeypatch.setattr(r, 'run_observed', lambda *a, **kw: pytest.fail('unnecessary execution'))
     item = {'matches_current_source': False, 'source_provenance': 'SCOPED_SOURCE_EQUIVALENT',
             'source_scope_comparison': {'equivalent': True}}
     found, _, rows = r.refresh_missing_proofs(tmp_path, {key: item}, [])
@@ -733,7 +736,7 @@ def test_scoped_equivalence_reused_without_execution(tmp_path, monkeypatch):
 
 def test_crash_alternative_resolved_before_execution(tmp_path, monkeypatch):
     monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': ('crash', 'fa02-durability')})
-    monkeypatch.setattr(r.subprocess, 'run', lambda *a, **kw: pytest.fail('unnecessary recovery'))
+    monkeypatch.setattr(r, 'run_observed', lambda *a, **kw: pytest.fail('unnecessary recovery'))
     existing = {'fa02-owner-death': {'path': 'recovery'}, 'fa02-durability': {'path': 'recovery'}}
     found, _, rows = r.refresh_missing_proofs(tmp_path, existing, [])
     assert found['crash'] == existing['fa02-owner-death']
@@ -746,7 +749,7 @@ def test_crash_and_durability_share_existing_isolated_producer(tmp_path, monkeyp
     def execute(argv, **kw):
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     monkeypatch.setattr(r, 'historical', lambda root: ({'fa02-owner-death': {'path': 'new'}, 'fa02-durability': {'path': 'new'}}, []))
     found, _, rows = r.refresh_missing_proofs(tmp_path, {}, [])
     assert len(calls) == 1 and calls[0][-2:] == ['--suite', 'recovery']
@@ -762,7 +765,7 @@ def test_timed_out_producer_not_admitted_and_independent_proof_runs(tmp_path, mo
         if len(calls) == 1:
             raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
         return subprocess.CompletedProcess(argv, 0)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     monkeypatch.setattr(r, 'historical', lambda root: ({'fa10b-native-worker': {}, 'source-preflight': {}}, []))
     found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
     assert len(calls) == 2 and 'fa10b-native-worker' not in found
@@ -773,7 +776,7 @@ def test_timed_out_producer_not_admitted_and_independent_proof_runs(tmp_path, mo
 def test_stale_receipt_after_success_is_not_admitted(tmp_path, monkeypatch):
     key = 'source-preflight'
     monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
-    monkeypatch.setattr(r.subprocess, 'run', lambda argv, **kw: subprocess.CompletedProcess(argv, 0))
+    monkeypatch.setattr(r, 'run_observed', lambda argv, **kw: subprocess.CompletedProcess(argv, 0))
     monkeypatch.setattr(r, 'historical', lambda root: ({key: {'matches_current_source': False}}, []))
     found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
     assert key not in found and rows[key]['status'] == 'RECEIPT_NOT_ADMITTED'
@@ -783,7 +786,7 @@ def test_stale_receipt_after_success_is_not_admitted(tmp_path, monkeypatch):
 def test_stale_consequential_receipt_never_replayed(tmp_path, monkeypatch):
     key = 'browser-work-cycle'
     monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
-    monkeypatch.setattr(r.subprocess, 'run', lambda *a, **kw: pytest.fail('unauthorized replay'))
+    monkeypatch.setattr(r, 'run_observed', lambda *a, **kw: pytest.fail('unauthorized replay'))
     found, _, rows = r.refresh_missing_proofs(tmp_path, {key: {'fresh': False}}, [])
     assert rows[key]['status'] == 'AUTHORIZATION_REQUIRED' and rows[key]['historical_only']
     assert found[key]['fresh'] is False
@@ -997,7 +1000,7 @@ def test_isolated_producer_source_drift_requires_fresh_valid_passing_tests(tmp_p
         if mode != 'stale':
             put(tmp_path, path, receipt)
         return subprocess.CompletedProcess(argv, 2)
-    monkeypatch.setattr(r.subprocess, 'run', execute)
+    monkeypatch.setattr(r, 'run_observed', execute)
     monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'G/a': (key,)})
     monkeypatch.setattr(r, 'historical', lambda root: ({key: {'path': 'not-admissible'}}, []))
     found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
@@ -1080,13 +1083,20 @@ def test_application_refresh_calls_only_existing_runner(tmp_path, monkeypatch, c
     put(tmp_path, 'main_computer/mcel_acceptance_runner.py', {})
     path = runner.DEFAULT_OUTPUT_DIR / 'mcel-acceptance-report.json'
     put(tmp_path, path, {'summary': {'pytestExecutionCount': 4}})
-    def main(args):
+    def main(args, *, diagnostic_path):
         assert args == ['--repo-root', str(tmp_path), '--refresh', '--check']
+        if code != 2:
+            put(tmp_path, diagnostic_path.relative_to(tmp_path), {'schema': runner.DIAGNOSTIC_SCHEMA, 'certificationEvidence': False, 'results': [{'stdout': 'traceback'}]})
         return code
     monkeypatch.setattr(runner, 'main', main)
     result = app_gate.refresh_acceptance(tmp_path)
     assert result['status'] == status and result['exit_code'] == code
     assert ('summary' in result) is (code in (0, 1))
+    if code != 2:
+        assert result['diagnostic']['results'][0]['stdout'] == 'traceback'
+        assert (tmp_path / result['diagnostic_path']).is_file()
+    else:
+        assert result['diagnostic_unavailable'] is True
 
 
 @pytest.mark.parametrize('ident',['PACKAGE/clean-install','PACKAGE/upgrade-rollback'])
@@ -1203,3 +1213,160 @@ def test_non_mcel_dispensations_do_not_carry_to_another_release():
     result = assess(*_dispensation_fixture(), release_version='0.2.0')
     assert result['status'] == 'BLOCKED'
     assert result['non_mcel_dispensations'] == []
+
+
+@pytest.mark.parametrize('clean', [False, True])
+def test_rehearsal_executes_safe_refresh_without_candidate_and_preserves_release_files(case, monkeypatch, capsys, clean):
+    from tools import release_application_gate as apps, release_proof_provenance as proofs
+    root, review, evidence = case
+    monkeypatch.setattr(r, 'ROOT', root)
+    monkeypatch.setattr(r, 'source_identity', lambda root: {**SOURCE, 'clean': clean, 'changed_entries': int(not clean)})
+    # A valid candidate/review must not turn a rehearsal into certification.
+    put(root, r.BASE/'review.json', review)
+    put(root, r.BASE/'report.json', {'status': 'previous-certification'})
+    put(root, r.BASE/'review.template.json', {'status': 'previous-template'})
+    original = {name: (root/r.BASE/name).read_bytes() for name in ('report.json', 'review.json', 'review.template.json')}
+    worker = 'fa10b-native-worker'
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'P0-10/wallet-msk': (worker,)})
+    discoveries = iter([({}, []), ({worker: evidence}, [])])
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: next(discoveries))
+    calls = []
+    def execute(argv, **kw):
+        calls.append(argv[2:]); return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(r, 'run_observed', execute)
+    monkeypatch.setattr(apps, 'refresh_acceptance', lambda root, **kw: {'status': 'PASS'})
+    monkeypatch.setattr(apps, 'audit', lambda root, **kw: {'status': 'PASS', 'blockers': []})
+    def forbidden(*a, **kw):
+        pytest.fail('Rehearsal must not validate a release candidate or review')
+    monkeypatch.setattr(r, 'candidate', forbidden)
+    monkeypatch.setattr(r, 'reviewed', forbidden)
+    assert r.main(['--version', r.VERSION, '--certify', '--dry-run']) == 0
+    out = r.obj(root/r.BASE/'rehearsal.json')
+    assert calls == [proofs.SAFE_REFRESH[worker][1:]]
+    assert out['schema'] == r.REHEARSAL_SCHEMA and out['mode'] == 'dry-run'
+    assert out['status'] == 'REHEARSAL_COMPLETE' and out['decision_fingerprint'] is None
+    assert out['approval']['status'] == 'NOT_RUN' and out['candidate']['reason'] == 'REHEARSAL_ONLY_NO_CANDIDATE'
+    assert out['source']['clean'] is clean and out['source_stability']['status'] == 'STABLE'
+    assert out['proof_revalidation_execution'][worker]['status'] == 'ADMITTED'
+    assert out['rehearsal']['application_status'] == 'PASS'
+    assert out['rehearsal']['scoped_evidence_available'] == 1
+    assert out['rehearsal']['release_approval_permitted'] is False
+    assert get(out, 'APPLICATIONS/authority-and-truth')['status'] == 'BLOCKED'
+    assert get(out, 'P0-10/wallet-msk')['status'] == 'BLOCKED'
+    assert all((root/r.BASE/name).read_bytes() == data for name, data in original.items())
+    output = capsys.readouterr().out
+    assert 'RELEASE_REHEARSAL REHEARSAL_COMPLETE' in output
+    assert output.splitlines()[-1] == str((root/r.BASE/'rehearsal.json').resolve())
+
+
+@pytest.mark.parametrize('extra', [
+    ['--report-only'], ['--write-review-template'], ['--review', 'some.json'],
+    ['--approve-release', 'a'*64, '--reviewer', 'operator'], ['--reviewer', 'operator'],
+    ['--authorize-testnet-org-signing'],
+])
+def test_rehearsal_refuses_candidate_and_mutation_options(extra, monkeypatch):
+    monkeypatch.setattr(r, 'evaluate', lambda *a, **kw: pytest.fail('Must reject before execution'))
+    with pytest.raises(SystemExit) as exc:
+        r.main(['--version', r.VERSION, '--certify', '--dry-run', *extra])
+    assert exc.value.code == 2
+
+
+def test_rehearsal_requires_certify():
+    with pytest.raises(SystemExit) as exc:
+        r.main(['--version', r.VERSION, '--dry-run'])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize('options', [{}, {'revalidate': True, 'approve': 'a'*64},
+                                    {'revalidate': True, 'reviewer': 'operator'},
+                                    {'revalidate': True, 'authorize_testnet_org_signing': True}])
+def test_rehearsal_evaluator_refuses_invalid_modes(tmp_path, options):
+    with pytest.raises(ValueError, match='REHEARSAL_REQUIRES_SAFE_EXECUTION'):
+        r.evaluate(tmp_path, {}, dry_run=True, **options)
+
+
+def test_rehearsal_distinguishes_failed_refresh_and_manual_proofs(case, monkeypatch):
+    from tools import release_application_gate as apps
+    root, review, evidence = case
+    worker, requester, signing, paid = 'fa10b-native-worker', 'fa11-native-requester', 'fa07-testnet-readiness', 'R03A'
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'P0-10/wallet-msk': (worker, requester, signing, paid)})
+    monkeypatch.setattr(r, 'source_identity', lambda root: {**SOURCE, 'clean': False})
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({requester: evidence}, []))
+    calls = []
+    def execute(argv, **kw):
+        calls.append(argv); return subprocess.CompletedProcess(argv, 2)
+    monkeypatch.setattr(r, 'run_observed', execute)
+    monkeypatch.setattr(apps, 'refresh_acceptance', lambda root, **kw: {'status': 'INCOMPLETE'})
+    monkeypatch.setattr(apps, 'audit', lambda root, **kw: {'status': 'PASS', 'blockers': []})
+    out = r.evaluate(root, review, revalidate=True, dry_run=True)
+    assert len(calls) == 1
+    summary = out['rehearsal']
+    assert out['status'] == 'REHEARSAL_INCOMPLETE'
+    assert summary['pending_proof_keys'] == sorted([worker, signing, paid])
+    assert summary['unsuccessful_refresh_keys'] == [worker]
+    assert summary['manual_proof_keys'] == sorted([signing, paid])
+    assert summary['scoped_evidence_available'] == 1
+    assert summary['application_status'] == 'BLOCKED'
+    assert {'code': 'APPLICATION_ACCEPTANCE_REFRESH_INCOMPLETE'} in summary['application_blockers']
+    assert out['next_action']['reason'] == 'REHEARSAL_PROOF_REFRESH_INCOMPLETE'
+    assert out['decision_fingerprint'] is None
+
+
+@pytest.mark.parametrize('unavailable', [False, True])
+def test_rehearsal_reports_unstable_or_unavailable_source_and_continues(case, monkeypatch, capsys, unavailable):
+    from tools import release_application_gate as apps
+    root, review, _ = case
+    monkeypatch.setattr(r, 'source_identity', lambda root: {**SOURCE, 'clean': False})
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {})
+    if unavailable:
+        monkeypatch.setattr(r, 'certification_source_snapshot', lambda *a, **kw: {'identity': SOURCE, 'error_class': 'OSError'})
+    executed = []
+    def refresh(root, found, rejected, **kw):
+        executed.append('proofs')
+        (root/'pyproject.toml').write_text('changed', encoding='utf-8')
+        return found, rejected, {}
+    monkeypatch.setattr(r, 'refresh_missing_proofs', refresh)
+    monkeypatch.setattr(apps, 'refresh_acceptance', lambda root, **kw: executed.append('apps') or {'status': 'PASS'})
+    monkeypatch.setattr(apps, 'audit', lambda root, **kw: {'status': 'PASS', 'blockers': []})
+    monkeypatch.setattr(r, 'ROOT', root)
+    assert r.main(['--version', r.VERSION, '--certify', '--dry-run']) == 1
+    out = r.obj(root/r.BASE/'rehearsal.json')
+    assert capsys.readouterr().out.splitlines()[-1] == str((root/r.BASE/'rehearsal.json').resolve())
+    assert executed == ['proofs', 'apps']
+    assert out['rehearsal']['execution_completed'] is True
+    assert out['source_stability']['status'] == ('UNVERIFIED' if unavailable else 'CHANGED')
+    assert out['status'] == 'REHEARSAL_INCOMPLETE' and out['decision_fingerprint'] is None
+    assert out['rehearsal']['application_status'] == 'SOURCE_UNVERIFIED'
+    assert out['next_action']['reason'] == out['source_stability']['reason']
+
+
+def test_rehearsal_retains_nonpassing_application_contract_despite_source_drift(case, monkeypatch, capsys):
+    from tools import release_application_gate as apps
+    root, review, _ = case
+    monkeypatch.setattr(r, 'source_identity', lambda root: {**SOURCE, 'clean': False})
+    monkeypatch.setattr(r, 'historical', lambda root, **kw: ({}, []))
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {})
+    def refresh(root, found, rejected, **kw):
+        (root/'pyproject.toml').write_text('changed', encoding='utf-8')
+        return found, rejected, {}
+    monkeypatch.setattr(r, 'refresh_missing_proofs', refresh)
+    failed = {'appId': 'file-explorer', 'contractId': 'file-explorer.acceptance.read-only-browse-preview',
+              'enforceable': True, 'status': 'fail', 'reason': 'bound tests failed',
+              'stdout': 'FAILED test_demo.py::test_preview - AssertionError', 'stderr': 'diagnostic',
+              'command': ['python', '-m', 'pytest', 'test_demo.py'], 'returnCode': 1}
+    diagnostic = {'summary': {'passedContractCount': 1, 'enforceableContractCount': 2},
+                  'results': [{'appId': 'file-explorer', 'contracts': [failed]}]}
+    monkeypatch.setattr(apps, 'refresh_acceptance', lambda root, **kw: {'status': 'SOURCE_INVALIDATED', 'diagnostic': diagnostic})
+    monkeypatch.setattr(apps, 'audit', lambda root, **kw: {'status': 'PASS', 'blockers': []})
+    monkeypatch.setattr(r, 'ROOT', root)
+    assert r.main(['--version', r.VERSION, '--certify', '--dry-run']) == 1
+    out = r.obj(root/r.BASE/'rehearsal.json')
+    assert out['application_acceptance_refresh']['diagnostic'] == diagnostic
+    assert out['rehearsal']['application_nonpassing_contracts'][0]['contractId'] == failed['contractId']
+    assert out['rehearsal']['application_functional_summary'] == diagnostic['summary']
+    assert out['rehearsal']['application_status'] == 'SOURCE_UNVERIFIED'
+    console = capsys.readouterr().out
+    assert 'RELEASE_REHEARSAL APPLICATION_CONTRACT file-explorer.acceptance.read-only-browse-preview fail' in console
+    assert console.splitlines()[-1] == str((root/r.BASE/'rehearsal.json').resolve())
+    assert out['decision_fingerprint'] is None

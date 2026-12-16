@@ -1204,6 +1204,11 @@ class BootstrapHandler(BaseHTTPRequestHandler):
                 names = ['Origin', 'Sec-Fetch-Site', 'Sec-Fetch-Dest', 'Sec-Fetch-Mode', 'Accept']
                 if method == 'POST':
                     names.append('Content-Type')
+                from main_computer.task_http_authority import MUTATION_ROUTES
+                if method == 'POST' and route in MUTATION_ROUTES:
+                    # Task CSRF is distinct from the MC browser cookie. The
+                    # backend binds it to the independently verified session.
+                    names.append('X-MCEL-Task-CSRF')
                 if route.startswith('/api/applications/slh/'):
                     # These are SLH's own credentials, NOT the MC session.
                     # Preserve presence even for invalid credentials, so the

@@ -19,7 +19,9 @@ def SOHttpLinked.accept_ready(bad: Bool,+server: String,+context: String,+conn: 
 def SOHttpLinked.accept_dispatch(stop: Bool,+server: String,+context: String,+conn: String) -> IO(String):
   match stop:
     case True{}:
-      SOWs.poll("ws_drain_poll",server)
+      do IO<String>:
+        flag : String <- Service.raw("http_raw_mode",server)
+        SOHttpLinked.drain(Service.flag(flag),server)
     case False{}:
       do IO<String>:
         cb : String <- Service.raw("ws_handler",conn)
@@ -72,3 +74,11 @@ def SOHttpLinked.route_kind(linked: Bool,+conn: String) -> IO(String):
         SOCallback.call2(context,cb,conn,peer)
     case False{}:
       SOHttp.connection(conn)
+
+
+def SOHttpLinked.drain(raw: Bool,server: String) -> IO(String):
+  match raw:
+    case True{}:
+      Service.raw("none","")
+    case False{}:
+      SOWs.poll("ws_drain_poll",server)

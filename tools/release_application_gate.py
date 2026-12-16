@@ -5,7 +5,10 @@ existing isolated acceptance runner; the existing MCEL truth gate remains
 the admission authority, not a separate list of PASS flags.
 """
 from __future__ import annotations
+from main_computer.release_diagnostics import exception_detail
 from pathlib import Path
+import json
+import uuid
 
 
 # Operator-authorized 0.1.0 policy, not a general exemption for legacy apps.
@@ -111,7 +114,7 @@ def assess(authority, truth, requirements, release_version='0.1.0'):
             'scope':'current-source-registry-and-admitted-functional-acceptance-evidence'}
 
 
-def refresh_acceptance(root: Path, *, progress=None):
+def refresh_acceptance(root: Path, *, progress=None, checkpoint=None):
     """Invoke the canonical runner, not a second acceptance authority."""
     update = progress or (lambda message: None)
     if not (root / 'main_computer/mcel_acceptance_runner.py').is_file():
@@ -119,17 +122,38 @@ def refresh_acceptance(root: Path, *, progress=None):
     update('refresh canonical acceptance (isolated tests; hosted receipt consumption only)')
     try:
         from main_computer import mcel_acceptance_runner as runner
-        code = runner.main(['--repo-root', str(root), '--refresh', '--check'])
+        diagnostic_path = root / runner.DEFAULT_OUTPUT_DIR / 'diagnostics' / uuid.uuid4().hex / 'observations.json'
+        if checkpoint:
+            checkpoint('application_acceptance_refresh', {'status': 'RUNNING', 'diagnostic_path': diagnostic_path.relative_to(root).as_posix(),
+                       'partial_path': diagnostic_path.with_name('partial.json').relative_to(root).as_posix()})
+        code = runner.main(['--repo-root', str(root), '--refresh', '--check'], diagnostic_path=diagnostic_path)
         result = {'exit_code': code, 'status': {0: 'PASS', 1: 'INCOMPLETE', 3: 'SOURCE_INVALIDATED'}.get(code, 'BLOCKED')}
         if code in (0, 1):
-            import json
             path = root / runner.DEFAULT_OUTPUT_DIR / 'mcel-acceptance-report.json'
             report = json.loads(path.read_text(encoding='utf-8'))
             result['path'] = path.relative_to(root).as_posix()
             result['summary'] = report['summary']
+        if not diagnostic_path.is_file() and diagnostic_path.with_name('partial.json').is_file():
+            diagnostic_path = diagnostic_path.with_name('partial.json')
+        if diagnostic_path.is_file():
+            diagnostic = json.loads(diagnostic_path.read_text(encoding='utf-8'))
+            if diagnostic.get('schema') != runner.DIAGNOSTIC_SCHEMA or diagnostic.get('certificationEvidence') is not False:
+                raise ValueError('INVALID_ACCEPTANCE_DIAGNOSTIC')
+            result['diagnostic_path'] = diagnostic_path.relative_to(root).as_posix()
+            result['diagnostic'] = diagnostic
+        else:
+            result['diagnostic_unavailable'] = True
         return result
     except Exception as exc:
-        return {'status': 'BLOCKED', 'reason': 'ACCEPTANCE_REFRESH_UNAVAILABLE', 'error_class': type(exc).__name__}
+        result = {'status': 'BLOCKED', 'reason': 'ACCEPTANCE_REFRESH_UNAVAILABLE', **exception_detail(exc)}
+        if 'diagnostic_path' in locals():
+            for path in (diagnostic_path, diagnostic_path.with_name('partial.json')):
+                if path.is_file():
+                    result['diagnostic_path'] = path.relative_to(root).as_posix()
+                    try: result['diagnostic'] = json.loads(path.read_text(encoding='utf-8'))
+                    except (OSError, ValueError): pass
+                    break
+        return result
 
 
 def audit(root: Path, *, progress=None):
@@ -163,4 +187,4 @@ def audit(root: Path, *, progress=None):
                                    for k,v in truth.get('evidenceInputs',{}).items() if k == 'acceptance'}
         return result
     except Exception as exc:
-        return {'status':'BLOCKED','reason':'APPLICATION_AUDIT_UNAVAILABLE','error_class':type(exc).__name__}
+        return {'status':'BLOCKED','reason':'APPLICATION_AUDIT_UNAVAILABLE',**exception_detail(exc)}

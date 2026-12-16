@@ -39,6 +39,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Validate or run the stable Hub dev topology contract.",
     )
+    trust = parser.add_mutually_exclusive_group()
+    trust.add_argument("--trust-initialize", metavar="SPEC",
+                       help="Capture offline synthetic trust fixtures; semicolon key=value, comma levels.")
+    trust.add_argument("--trust-list", action="store_true", help="List synthetic trust checkpoints.")
+    trust.add_argument("--trust-inspect", metavar="ID", help="Inspect observable checkpoint facts.")
+    trust.add_argument("--trust-restore", metavar="ID", help="Copy an offline fixture into a new isolated run.")
     parser.add_argument(
         "--topology",
         default=str(DEFAULT_TOPOLOGY),
@@ -137,6 +143,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Suppress live stress progress logging. JSON output is always progress-free.",
     )
+    parser.add_argument("--ring0-pass", type=Path,
+                        help="Registered wallet-bound pass file for --smoke-msk or --smoke-worker-live-session")
+    parser.add_argument("--verify-ring0-enrollment", action="store_true",
+                        help="Qualify the local shared FDB pass lifecycle using real harness subprocesses and MSK/Worker APIs")
     parser.add_argument(
         "--smoke-msk",
         action="store_true",
@@ -469,6 +479,8 @@ def build_stable_msk_smoke_result(
     user_slug: str = "",
     request_id: str = "",
     timeout: float = 10.0,
+    ring0_pass_path: str | Path | None = None,
+    expected_ring: int | None = None,
 ) -> dict[str, Any]:
     topology = load_stable_hub_topology(topology_path)
     request_hub = topology.hub_by_id(request_hub_id)
@@ -493,6 +505,14 @@ def build_stable_msk_smoke_result(
         "origin": origin,
         "user_slug": signed_user_slug,
     }
+    pass_record = None
+    if ring0_pass_path is not None:
+        from tools.hub_control.ring0_passes import read_pass, Ring0PassError
+        try:
+            pass_record = read_pass(Path(ring0_pass_path), network=str(network.get("network_key")))
+        except Ring0PassError as exc:
+            raise StableHubTopologyError(str(exc)) from None
+        message["ring0_pass_id"] = pass_record["pass_id"]
     signed_request = build_personal_sign_blob(
         message=message,
         private_key=private_key,
@@ -503,7 +523,10 @@ def build_stable_msk_smoke_result(
     issue_url = f"{request_hub.hub_url.rstrip('/')}/api/hub/v1/credits/multisession-keys/request"
     validate_url = f"{validate_hub.hub_url.rstrip('/')}/api/hub/v1/credits/multisession-keys/validate"
 
-    issued = _post_json_url(issue_url, {"signed_request": signed_request}, timeout=timeout)
+    issue_body = {"signed_request": signed_request}
+    if pass_record is not None:
+        issue_body["ring0_pass"] = pass_record
+    issued = _post_json_url(issue_url, issue_body, timeout=timeout)
     if issued.get("ok") is not True:
         raise StableHubTopologyError(f"MSK issue failed on {request_hub.hub_id}: {issued}")
 
@@ -544,6 +567,10 @@ def build_stable_msk_smoke_result(
         "cross_hub_validation": request_hub.hub_id != validate_hub.hub_id,
     }
 
+    if expected_ring is None and ring0_pass_path is not None:
+        expected_ring = 0
+    if expected_ring is not None:
+        proof["authoritative_ring_cross_hub"] = issued.get("assigned_ring") == validated.get("assigned_ring") == expected_ring
     ok = all(bool(value) for value in proof.values())
     return {
         "ok": ok,
@@ -562,6 +589,7 @@ def build_stable_msk_smoke_result(
         "issued_key": key,
         "validated_key": validated_key,
         "validated_wallet_address": validated_wallet,
+        "assigned_ring": validated.get("assigned_ring"),
         "proof": proof,
     }
 
@@ -578,6 +606,7 @@ def _render_msk_smoke_text(result: dict[str, Any]) -> str:
         f"Wallet: {result['wallet_address']}",
         f"Wallet file: {result['wallet_path']} ({'created' if result.get('wallet_created') else 'reused'})",
         f"MSK id: {result['multisession_key_id']}",
+        f"Hub-assigned ring: {result.get('assigned_ring', 'unknown')}",
         "Proof:",
         f"  signed user_slug: {'yes' if proof['signed_user_slug'] else 'no'}",
         f"  Hub added hub_slug: {'yes' if proof['hub_slug_added'] else 'no'}",
@@ -686,6 +715,8 @@ def build_worker_live_session_smoke_result(
     user_slug: str = "",
     request_id: str = "",
     timeout: float = 10.0,
+    ring0_pass_path: str | Path | None = None,
+    expected_ring: int | None = None,
 ) -> dict[str, Any]:
     topology = load_stable_hub_topology(topology_path)
     worker_hub = topology.hub_by_id(worker_hub_id)
@@ -701,6 +732,8 @@ def build_worker_live_session_smoke_result(
         user_slug=user_slug,
         request_id=request_id,
         timeout=timeout,
+        ring0_pass_path=ring0_pass_path,
+        expected_ring=expected_ring,
     )
     multisession_key_id = str(msk["multisession_key_id"])
 
@@ -717,7 +750,7 @@ def build_worker_live_session_smoke_result(
                     "multisession_key_id": multisession_key_id,
                 },
                 "market": {
-                    "rings": ["ring-2"],
+                    "rings": ["ring-0"] if (ring0_pass_path is not None or expected_ring is not None) else ["ring-2"],
                     "models": ["stable-hub-lab-smoke"],
                     "capabilities": ["python"],
                     "max_concurrency": 1,
@@ -760,6 +793,12 @@ def build_worker_live_session_smoke_result(
             "owner_record_live": owner.get("status") == "live",
             "owner_uses_msk_id": owner.get("multisession_key_id") == multisession_key_id,
         }
+        if expected_ring is None and ring0_pass_path is not None:
+            expected_ring = 0
+        if expected_ring is not None:
+            proof["authoritative_worker_ring"] = (msk.get("ok") is True and msk.get("assigned_ring") == accepted.get("assigned_ring") == expected_ring
+                and (accepted.get("market") or {}).get("assigned_ring") == expected_ring
+                and (accepted.get("market") or {}).get("rings") == [f"ring-{expected_ring}"])
         _ws_send_json(sock, {"type": "worker.close"})
     finally:
         if sock is not None:
@@ -776,6 +815,7 @@ def build_worker_live_session_smoke_result(
         "owner_check_hub": {"hub_id": owner_check_hub.hub_id, "hub_url": owner_check_hub.hub_url},
         "multisession_key_id": multisession_key_id,
         "connection_id": accepted.get("connection_id"),
+        "assigned_ring": accepted.get("assigned_ring"),
         "owner": owner,
         "msk": {
             "wallet_address": msk.get("wallet_address"),
@@ -797,6 +837,7 @@ def _render_worker_live_session_smoke_text(result: dict[str, Any]) -> str:
         f"Worker id: {result['worker_id']}",
         f"Connection id: {result['connection_id']}",
         f"MSK id: {result['multisession_key_id']}",
+        f"Hub-assigned ring: {result.get('assigned_ring', 'unknown')}",
         "Proof:",
         f"  websocket auth accepted: {'yes' if proof['websocket_auth_accepted'] else 'no'}",
         f"  Hub ping over open connection: {'yes' if proof['hub_ping_over_open_connection'] else 'no'}",
@@ -2288,7 +2329,29 @@ def _worker_cycle_local_gate() -> dict[str, Any]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if (args.trust_initialize is not None or args.trust_list
+            or args.trust_inspect is not None or args.trust_restore is not None):
+        # An offline checkpoint operation must never dispatch another lab mode.
+        defaults = vars(parser.parse_args([]))
+        excluded = {"trust_initialize", "trust_list", "trust_inspect", "trust_restore", "json"}
+        if any(value != defaults[key] for key, value in vars(args).items() if key not in excluded):
+            parser.error("trust checkpoint operations cannot be combined with other lab options")
+        from tools.stable_hub_lab.trust_checkpoints import run_command
+        try:
+            result = run_command(args)
+        except (ValueError, OSError) as exc:
+            print(f"Trust checkpoint failed: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    if args.ring0_pass is not None and (args.smoke_msk == args.smoke_worker_live_session or args.verify_ring0_enrollment):
+        parser.error("--ring0-pass requires exactly one MSK or Worker smoke mode")
     try:
+        if args.verify_ring0_enrollment:
+            from tools.stable_hub_lab.ring0_enrollment import verify_ring0_enrollment
+            result = verify_ring0_enrollment(topology_path=args.topology, timeout=args.startup_timeout)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0 if result["ok"] else 1
         if args.ring3_verification_adaptive:
             from tools.stable_hub_lab.ring3_verification_adaptive import run_cli
             return run_cli([], as_json=args.json)
@@ -2460,6 +2523,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 user_slug=args.user_slug,
                 request_id=args.request_id,
                 timeout=args.startup_timeout,
+                ring0_pass_path=args.ring0_pass,
             )
             if args.json:
                 print(json.dumps(result, indent=2, sort_keys=True))
@@ -2476,6 +2540,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 user_slug=args.user_slug,
                 request_id=args.request_id,
                 timeout=args.startup_timeout,
+                ring0_pass_path=args.ring0_pass,
             )
             if args.json:
                 print(json.dumps(result, indent=2, sort_keys=True))

@@ -19,10 +19,15 @@
     "currentMode": "paired-source-compiled",
     "targetMode": "semantic-runtime-proven",
     "missingBridges": [
-      "agent-engine-integration",
-      "hub-lab-adapter",
       "host-route-adoption",
       "browser-runtime-acceptance"
     ]
+  },
+  "promotion": {
+    "promotionExecuted": false
+  },
+  "projection": {
+    "hostBoundRuntimeActive": false,
+    "liveRuntimeChanged": false
   }
 }

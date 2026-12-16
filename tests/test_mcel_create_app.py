@@ -427,3 +427,32 @@ def test_mcel_cli_invalid_template_keeps_machine_readable_failure(tmp_path: Path
     )
     assert result.returncode == 2
     assert json.loads(result.stdout)["result_code"] == "invalid_input"
+
+
+@pytest.mark.parametrize("promotion, projection, accepted", [
+    ({"promotionExecuted": False}, {"hostBoundRuntimeActive": False, "liveRuntimeChanged": False}, True),
+    ({"promotionExecuted": True}, {"hostBoundRuntimeActive": False, "liveRuntimeChanged": False}, False),
+    ({"promotionExecuted": False}, {"hostBoundRuntimeActive": True, "liveRuntimeChanged": False}, False),
+    ({"promotionExecuted": False}, {"hostBoundRuntimeActive": False, "liveRuntimeChanged": True}, False),
+    ({"promotionExecuted": False}, {"hostBoundRuntimeActive": False, "liveRuntimeChanged": False, "mountMode": "host-bound"}, False),
+    ({"promotionExecuted": False}, {"hostBoundRuntimeActive": 0, "liveRuntimeChanged": False}, False),
+    (None, {"hostBoundRuntimeActive": False, "liveRuntimeChanged": False}, False),
+    ({"promotionExecuted": False}, {"hostBoundRuntimeActive": False}, False),
+    ({"promotionExecuted": False, "runtime": "other.js"}, {"hostBoundRuntimeActive": False, "liveRuntimeChanged": False}, False),
+])
+def test_paired_package_inactive_candidate_is_not_a_second_authority(promotion, projection, accepted):
+    from main_computer.mcel_application_authority import explicit_candidate
+
+    _, _, files = render_package_files(SAMPLE_APP_ID, SAMPLE_TITLE)
+    files = dict(files)
+    manifest = json.loads(files["mcel.app.json"])
+    if promotion is not None:
+        manifest["promotion"] = promotion
+    manifest["projection"] = projection
+    files["mcel.app.json"] = json.dumps(manifest, indent=2) + "\n"
+    result = validate_package_files(files)
+    assert result.ok is accepted, result.errors
+    if accepted:
+        assert explicit_candidate(manifest)
+    else:
+        assert "second-presentation-authority" in {issue.code for issue in result.errors}

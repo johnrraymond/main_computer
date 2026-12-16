@@ -4,12 +4,51 @@
 #ifndef PY3_SERVICE_OS_H
 #define PY3_SERVICE_OS_H
 #include <signal.h>
+#include <dirent.h>
 #define SO_OS_FD_LIMIT 1024
 static int so_os_fds[SO_OS_FD_LIMIT]; /* fd+1; zero = unused */
 static inline int so_os_fd_number(SOValue *v){return v&&v->kind==PY3_SOBJ_INT&&v->num>=0&&v->num<INT_MAX?(int)v->num:-1;}
 static inline int so_os_fd_slot(int fd){if(fd<0)return -1;for(int i=0;i<SO_OS_FD_LIMIT;i++)if(so_os_fds[i]==fd+1)return i;return -1;}
 static inline int so_os_live_fd(int fd){if(fd<0)return 0;if(so_os_fd_slot(fd)>=0)return 1;for(size_t i=0;i<SO_MAX_OBJECTS;i++){SOValue *v=so_values[i];if(v&&v->kind==PY3_SOBJ_FILE&&v->file&&fileno(v->file)==fd)return 1;}return 0;}
 static inline SORef so_os_error(int e,const char *msg){return so_file_error(e,msg);}
+/* Descriptor-relative directory removal. Never follow a final symlink or
+ * a symlink encountered within the opened tree. Verify directory identity
+ * before descending and again before removing its directory entry. */
+static inline int so_os_rmtree_at(int parent,const char *name,unsigned depth,int ignore,int root){
+    if(depth>128)return ignore?0:ELOOP;
+    struct stat before,opened,after;
+    if(fstatat(parent,name,&before,AT_SYMLINK_NOFOLLOW))return ignore?0:errno;
+    if(!S_ISDIR(before.st_mode)){
+        if(root)return ignore?0:(S_ISLNK(before.st_mode)?EINVAL:ENOTDIR);
+        return unlinkat(parent,name,0)&&!ignore?errno:0;
+    }
+    int fd=openat(parent,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return ignore?0:errno;
+    if(fstat(fd,&opened)||opened.st_dev!=before.st_dev||opened.st_ino!=before.st_ino){close(fd);return ignore?0:ESTALE;}
+    DIR *d=fdopendir(fd);if(!d){int e=errno;close(fd);return ignore?0:e;}
+    int e=0;
+    for(;;){errno=0;struct dirent *ent=readdir(d);if(!ent){e=errno;break;}
+        if(!strcmp(ent->d_name,".")||!strcmp(ent->d_name,".."))continue;
+        e=so_os_rmtree_at(fd,ent->d_name,depth+1,ignore,0);if(e&&!ignore)break;
+    }
+    if(!e||ignore){
+        if(fstatat(parent,name,&after,AT_SYMLINK_NOFOLLOW))e=errno;
+        else if(after.st_dev!=opened.st_dev||after.st_ino!=opened.st_ino||!S_ISDIR(after.st_mode))e=ESTALE;
+        else if(unlinkat(parent,name,AT_REMOVEDIR))e=errno;
+        else e=0;
+    }
+    closedir(d);return ignore?0:e;
+}
+static inline SORef so_os_rmtree(SOValue *path,SOValue *ignore){
+    if(!so_pathlike(path)||!ignore||ignore->kind!=PY3_SOBJ_BOOL)return so_err("TypeError","rmtree requires a path and boolean ignore_errors");
+    char *p=strdup(path->text);if(!p)return 0;size_t n=strlen(p);
+    while(n>1&&p[n-1]=='/')p[--n]=0;
+    char *slash=strrchr(p,'/');const char *name=slash?slash+1:p;
+    if(!*name||!strcmp(name,".")||!strcmp(name,"..")){free(p);return ignore->num?so_new(PY3_SOBJ_NONE):so_err("ValueError","rmtree root or dot target outside reviewed domain");}
+    const char *dir=".";if(slash){*slash=0;dir=slash==p?"/":p;}
+    int parent=open(dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC);int e=parent<0?errno:so_os_rmtree_at(parent,name,0,ignore->num!=0,1);
+    if(parent>=0)close(parent);free(p);return e&&!ignore->num?so_os_error(e,"rmtree failed"):so_new(PY3_SOBJ_NONE);
+}
 static inline SORef so_os_constant(const char *s){
 #define OSC(name) if(!strcmp(s,#name))return so_num(PY3_SOBJ_INT,name)
     OSC(O_RDONLY);OSC(O_WRONLY);OSC(O_RDWR);OSC(O_CREAT);OSC(O_EXCL);OSC(O_TRUNC);OSC(O_APPEND);OSC(O_DIRECTORY);OSC(O_NOFOLLOW);OSC(O_CLOEXEC);
@@ -72,5 +111,81 @@ static inline SORef so_os_pid_exists(SOValue *v){
     if(!v||v->kind!=PY3_SOBJ_INT||v->num>INT_MAX)return so_err("TypeError","expected PID integer");if(v->num<0)return so_num(PY3_SOBJ_BOOL,0);
     if(v->num==0)return so_err("ValueError","PID zero outside reviewed process domain");
     if(kill((pid_t)v->num,0)==0||errno==EPERM)return so_num(PY3_SOBJ_BOOL,1);if(errno==ESRCH)return so_num(PY3_SOBJ_BOOL,0);return so_os_error(errno,"PID liveness check failed");
+}
+/* Read-only process identity for the Linux native target. A PID alone is not
+ * an identity. Store the kernel start tick at construction and compare it on
+ * every liveness query. Do not send signals or expose foreign PID control. */
+#if defined(__linux__)
+static inline int so_os_process_start_ticks(int pid,unsigned long long *ticks){
+    char path[64],buf[8192];snprintf(path,sizeof path,"/proc/%d/stat",pid);
+    FILE *f=fopen(path,"r");if(!f)return errno;
+    size_t n=fread(buf,1,sizeof(buf)-1,f);int e=ferror(f)?(errno?errno:EIO):0;
+    if(n==sizeof(buf)-1&&!feof(f))e=EOVERFLOW;
+    fclose(f);if(e)return e;buf[n]=0;
+    /* comm can include spaces, closing parentheses, or newlines; locate the
+     * final closing parenthesis, not the first whitespace-separated token. */
+    char *p=strrchr(buf,')');if(!p||p[1]!=' '||!p[2]||p[3]!=' ')return EIO;
+    p+=4; /* field 4: ppid */
+    for(int field=4;field<=22;field++){
+        while(*p==' ')p++;
+        char *end=p;while(*end&&*end!=' '&&*end!='\n')end++;
+        if(end==p)return EIO;
+        if(field==22){
+            if(!isdigit((unsigned char)*p))return EIO;
+            errno=0;char *parsed=NULL;unsigned long long value=strtoull(p,&parsed,10);
+            if(errno||parsed!=end||value>SIZE_MAX)return EIO;
+            *ticks=value;return 0;
+        }
+        p=end;
+    }
+    return EIO;
+}
+static inline int so_os_process_boot_time(double *boot){
+    FILE *f=fopen("/proc/stat","r");if(!f)return errno;
+    char *line=NULL;size_t cap=0;int e=EIO;
+    while(getline(&line,&cap,f)>=0){
+        if(strncmp(line,"btime ",6))continue;
+        errno=0;char *end=NULL;unsigned long long sec=strtoull(line+6,&end,10);
+        if(!errno&&end!=line+6&&(*end=='\n'||!*end)&&sec>0){*boot=(double)sec;e=0;}
+        break;
+    }
+    free(line);fclose(f);return e;
+}
+#endif
+static inline SORef so_os_process_error(int e){
+    if(e==ENOENT||e==ESRCH)return so_err("NoSuchProcess","process does not exist");
+    /* An unreadable or malformed process observation is never evidence of
+     * absence or identity; fail closed in the caller's AccessDenied handler. */
+    return so_err("AccessDenied","process identity unavailable");
+}
+static inline SORef so_os_process_identity(SOValue *pid){
+    if(!pid||pid->kind!=PY3_SOBJ_INT)return so_err("TypeError","expected PID integer");
+    if(pid->num<=0||pid->num>INT_MAX)return so_err("ValueError","PID outside reviewed positive domain");
+#if defined(__linux__)
+    unsigned long long ticks,again;double boot;
+    int e=so_os_process_start_ticks((int)pid->num,&ticks);if(e)return so_os_process_error(e);
+    e=so_os_process_boot_time(&boot);if(e)return so_os_process_error(e);
+    long hz=sysconf(_SC_CLK_TCK);if(hz<=0)return so_os_process_error(EIO);
+    e=so_os_process_start_ticks((int)pid->num,&again);if(e)return so_os_process_error(e);
+    if(ticks!=again)return so_os_process_error(ESRCH);
+    SORef r=so_new(PY3_SOBJ_PROCESS_IDENTITY);SOValue *v=so_get(r);
+    if(v){v->num=pid->num;v->version=(size_t)ticks;v->real=boot+(double)ticks/(double)hz;}return r;
+#else
+    return so_os_process_error(ENOSYS);
+#endif
+}
+static inline SORef so_os_process_observe(const char *cmd,SOValue *v){
+    if(!v||v->kind!=PY3_SOBJ_PROCESS_IDENTITY)return so_err("AttributeError","not a process identity");
+    if(!strcmp(cmd,"os_process_create_time"))return so_real_new(PY3_SOBJ_FLOAT,v->real,0);
+#if defined(__linux__)
+    unsigned long long ticks;int e=so_os_process_start_ticks((int)v->num,&ticks);
+    if(e==ENOENT||e==ESRCH)return so_num(PY3_SOBJ_BOOL,0);
+    if(e)return so_os_process_error(e);
+    /* Match psutil.is_running semantics: a zombie retains its identity until
+     * reaped; this is not a service readiness or health check. */
+    return so_num(PY3_SOBJ_BOOL,ticks==v->version);
+#else
+    return so_os_process_error(ENOSYS);
+#endif
 }
 #endif

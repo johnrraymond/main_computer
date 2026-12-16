@@ -124,6 +124,48 @@ The Worker must be exclusively reserved for each job, removed from public availa
 
 **Selective proof revalidation:** `python -m tools.release_acceptance --version 0.1.0 --certify` reuses admissible evidence and invokes missing, rejected or explicitly stale proof-specific producers from the existing allowlist: native Worker/Requester, isolated requester/Pinky/ORG maintenance, public read-only chain and Hub verification, isolated quorum and network isolation, isolated accounting recovery, isolated SEH lifecycle, local secure gateway and Worker identity, isolated ORG passthrough and resident read-only preflight, and source preflight. Alternative crash proof is resolved before execution; identical commands run once per certification invocation. Source preflight must match the current source manifest. Historical receipts without current applicability metadata remain historical evidence, not candidate proof. Successful commands must still pass existing receipt validators. A producer has an outer execution limit and no automatic retry after failure or timeout. Separate Testnet readiness refresh requires `--authorize-testnet-org-signing`, authorizing only disposable Testnet MSK issuance/revocation, not payment, resident changes or other campaigns. Missing or stale proofs without a safe producer remain blockers. Use `--certify --report-only` for inspection; the default functional inventory, review-template generation and explicit approval remain non-executing. The certification report records outcomes under `proof_revalidation_execution`. This does not relax candidate binding, canonical application evidence, package validation or reviewer approval.
 
+**Release rehearsal (uncommitted working source):**
+
+```powershell
+python -u -m tools.release_acceptance --version 0.1.0 --certify --dry-run
+```
+
+This is an executing rehearsal, not `--report-only`. It uses the same selective
+proof refresh allowlist, receipt validators, canonical application refresh and
+truth audit as certification, but does not require clean Git status, a built
+installer or candidate review. Existing bounded source fingerprints are sampled
+before and after execution. Dirty Git, missing source baseline and observed
+drift are reported without suppressing safe remaining producers. The rehearsal
+separately records observed functional passes whose evidence cannot be admitted,
+including the installation fixture JUnit and preflight step results. A failed
+source binding still forbids proof admission and final certification. Only ordinary
+scoped receipts can be reused later under their existing admission rules. The
+full portable-source manifest uses the existing bounded scanner with its original
+inventory policy (120 seconds, 512 MiB, 30,000 files and 15,000 directories);
+limit/unsafe-path errors are reported, never treated as a partial manifest.
+Preflight tests continue if a manifest cannot be captured.
+There is no automatic Testnet signing, paid work, deployment, resident restart,
+installer build/install, release tag or publication. Isolated tests may create
+disposable local state and the existing secure gateway check may create/revoke
+its own disposable authentication session. Existing producers write their usual
+reports; the rehearsal itself writes `runtime/reports/release_acceptance/0.1.0/rehearsal.json`
+without replacing `report.json`, `review.json` or `review.template.json`.
+After writing the primary report, every release acceptance mode prints its
+absolute native filesystem path as the final standalone output line (including
+when the result is incomplete or blocked).
+
+`REHEARSAL_COMPLETE` (exit 0) means the observed bounded source was stable,
+required scoped evidence was admitted, and the application refresh and authority
+checks passed. It does not mean current deployment equivalence or release
+certification. `REHEARSAL_INCOMPLETE` (exit 1) distinguishes pending proof keys,
+unsuccessful refresh/admission, manually authorized or unavailable producers,
+application blockers and source instability. Candidate-only gaps remain explicit.
+The rehearsal never evaluates the operator's candidate review, emits a release
+approval fingerprint or returns GO; candidate binding, exact Setup.exe lifecycle
+verification, critical review and explicit release approval remain required.
+`--dry-run` requires `--certify` and rejects report-only, review/template,
+approval and signing options.
+
 **Application acceptance refresh:** Executing certification invokes the existing
 `main_computer.mcel_acceptance_runner --refresh --check` before application truth
 and candidate assessment. The report records `application_acceptance_refresh`.
@@ -323,10 +365,7 @@ skipped suite, changed source or modified XML cannot certify the fixture scope.
 `--certify` discovers/reuses this evidence when current, or runs the same
 producer once for both package criteria when missing or stale; report-only and
 approval remain non-executing. This is a prerequisite, not sufficient evidence
-for either package criterion. The exact candidate artifact is currently a source
-ZIP; it does not bind a Setup.exe. Clean install and native upgrade/rollback
-remain blocked pending exact executable/installed lifecycle validation, even
-when all fixtures pass. The critical-defect-review gate requires a separate candidate-bound review.
+for either package criterion. A portable source ZIP remains a source-only candidate identity. Clean install and native upgrade/rollback require the exact Setup.exe build receipt and lifecycle evidence described in F3F4B, even when all fixtures pass. The critical-defect-review gate requires a separate candidate-bound review.
 
 
 ### F3F1 — Proof-specific installation fixture scope
@@ -362,3 +401,56 @@ The existing `--certify --report-only --write-review-template` command includes 
 Complete this review only after the other mandatory criteria pass on the exact candidate. Use the template's `critical_context_sha256`, actual admitted evidence references and existing reviewer metadata. All open registry findings require an explicit `finding_dispositions` entry with the supplied finding hash, owner, reason, `resolved` or `noncritical` disposition, relevant passed gate IDs (including application authority), and confirmation that P0 is unaffected. Verified/deprecated findings remain visible; unresolved registry critical findings block regardless of review assertions. An open finding's reviewed disposition does not rewrite the source registry. Record other known findings in `additional_findings` (mapping of stable finding IDs to severity, problem, disposition, owner, reason, relevant passed gate IDs and `p0_unaffected`); use an empty object only after checking there are none. `unresolved_critical_defects` must explicitly be empty for PASS.
 
 Each `p1_reviews` area requires `status: verified`, owner, reason covering the actual advertised workflows, the specified gate IDs and `p0_unaffected: true`. The operator must inspect the referenced evidence and any additional required scoped evidence; gate PASS alone does not establish every advertised operation. The current release policy authorizes MCEL enrollment dispensations, not arbitrary feature restrictions. Nonempty `p1_exceptions` remain blocked until an actual restriction and P0 noninterference are established through a substantive verifier. The validator requires current, exact gate results and at least one linked admitted evidence reference; changing the candidate, relevant decisions or finding inventory invalidates the review. Existing final explicit approval remains separate. This is a structured review of known defects, not an independent test oracle or proof that unknown defects do not exist.
+
+
+### F3F4B — Exact Windows Setup.exe candidate evidence
+
+After all source corrections, commit the exact release tree and use a clean checkout. From that repository, with its Python environment available, build with the existing NSIS builder's opt-in `-ReleaseCandidate` switch and a new output directory under `release_reports`. It captures the existing source manifest and Git identity, verifies staged payload files against tracked checkout bytes, binds the generated NSIS definition, wrapper and package metadata, and checks source and staging again after compilation. The adjacent `<Setup.exe>.release.json` binds the build ID, package inventory, post-install manifest and executable SHA-256. Preserve both files; do not rebuild or replace the executable after lifecycle verification. Untracked staged files, drift or a missing receipt block candidate admission. The ordinary development build is unchanged.
+
+Use the existing `scripts/windows/verify-main-computer-setup-path.ps1` with `-ReleaseCandidate -Apply` and the same exact executable for `Install`, `Upgrade` and `Revert`. These are **real Debug-slot operations**, not fixtures; use a disposable supported Windows host or VM. Do not run against a Debug slot containing valuable data. Clean install requires an empty slot, not fresh replacement. Separately establish a different supported predecessor build with representative disposable state before Upgrade; the candidate must differ from the predecessor. Revert must restore that exact predecessor using the same candidate Setup.exe. No automatic installation, upgrade, rollback, deletion or financial replay is authorized by certification. The existing runner verifies the Setup operation receipt, extracted bytes, installed package inventory and bytes before startup, migration, native installed readiness, carried state and rollback preview/apply. It reuses the existing selected-installation stop authority to verify quiescence after each operation. The release-only path retains hash-bound subordinate reports and journals in a private per-run directory under `runtime/reports/setup-path-verification`; do not publish these local reports or include them in the installer. Keep the top-level `<run>.json` and its detail directory together.
+
+For release review, set `candidate.package.path` to the repository-relative Setup.exe and `candidate.package.sha256` to its exact hash. The validator reads the adjacent build receipt and includes its hash in the candidate identity. Retain the current installation-fixture report and its JUnit references in both package gate reviews. Add the exact release-mode Install report to `PACKAGE/clean-install` and the matching Upgrade and Revert reports to `PACKAGE/upgrade-rollback`, each as the existing `{path, sha256}` reference. Complete the normal reviewer metadata and candidate binding. The validator refuses missing or changed details, a source ZIP, a fresh replacement, failed installed readiness or stop, a different executable/build or an unlinked upgrade/rollback sequence. Review remains explicit; these local receipts are not signed third-party attestation and do not prove a clean OS or all Windows/runtime configurations. Installation fixture evidence remains a separate prerequisite, and the rest of the release gates and final approval are unchanged.
+
+### F3G1B4 — Retain observed application failures
+
+Every canonical acceptance refresh writes a unique diagnostic JSON under
+`runtime/reports/mcel-acceptance/diagnostics/<run-id>/observations.json`.
+The release report embeds that run's diagnostic in
+`application_acceptance_refresh.diagnostic`, including all contract outcomes,
+commands, timing, execution origin, and complete captured pytest stdout/stderr
+for nonpassing executions. Rehearsal additionally summarizes nonpassing
+contracts. Passing output retains the existing bounded tail. Reports are local
+diagnostics and may contain test output; review before sharing.
+
+Source drift or an unavailable final provenance scan never promotes these
+observations into canonical evidence. The prior canonical report remains
+unchanged and the existing nonzero exit and release blockers remain in force.
+The diagnostic schema and noncanonical scope are deliberately distinct from
+acceptance evidence. No test or live operation is replayed to obtain a traceback.
+
+### F3G1B5 — Proof-producer and interrupted campaign diagnostics
+
+Every executed proof producer has its own run directory under
+`runtime/reports/release_acceptance/0.1.0/diagnostics/<run-id>/command-XX/`.
+The two live streams are retained separately in `stdout.log` and `stderr.log`;
+`proof_revalidation_execution` records their paths, exact command, working
+folder, Python version, platform, duration, return code, exceptions and newly
+written receipt references and selected diagnostics. Non-admitted executions
+also include captured output. Shared isolated pytest producers retain failing
+JUnit case messages and details before temporary XML disappears. Installation
+fixture report/log/JUnit paths remain associated with the run. Portable source
+preflight receipts still exclude host-specific output; local step diagnostics
+are stored under `runtime/reports/release-preflight-diagnostics/`.
+
+The proof journal `proofs.json` and campaign `campaign.json` are atomically
+checkpointed during execution. Application refresh also checkpoints completed
+contracts in its own `partial.json`; the campaign records that location before
+execution. A controlled interrupt or unexpected evaluation error leaves the
+prior final release report untouched and prints the native campaign diagnostic
+path. These partial reports are not release evidence. No test is automatically
+retried. An abrupt process kill can still lose the active test's unflushed
+output; missing or incomplete capture is not a passing result. Logs are local
+and apply best-effort credential redaction (no environment or locals dump).
+Inspect before sharing; redaction cannot guarantee removal of arbitrary
+secrets printed by a child. Existing test, receipt, and final candidate
+admission requirements remain unchanged.
