@@ -160,6 +160,13 @@ checks passed. It does not mean current deployment equivalence or release
 certification. `REHEARSAL_INCOMPLETE` (exit 1) distinguishes pending proof keys,
 unsuccessful refresh/admission, manually authorized or unavailable producers,
 application blockers and source instability. Candidate-only gaps remain explicit.
+`rehearsal.proof_breakdown` partitions the outstanding proof obligations into
+mutually exclusive diagnostic categories, with counts, proof identities, affected
+criteria, current execution and evidence state, observed test counts (or null when
+unavailable), source errors/paths, report references and recommended next actions.
+Counts describe proof availability, not certified gates; overlapping test suites
+are not unique test counts. The breakdown is diagnostic only and does not change
+receipt admission, authorization, or candidate requirements.
 The rehearsal never evaluates the operator's candidate review, emits a release
 approval fingerprint or returns GO; candidate binding, exact Setup.exe lifecycle
 verification, critical review and explicit release approval remain required.
@@ -454,3 +461,107 @@ and apply best-effort credential redaction (no environment or locals dump).
 Inspect before sharing; redaction cannot guarantee removal of arbitrary
 secrets printed by a child. Existing test, receipt, and final candidate
 admission requirements remain unchanged.
+
+### RC05B10F3G1B8 — Receipt admission diagnostics and installation fixture scope
+
+The rehearsal runs the existing read-only receipt validators against newly
+written producer receipts immediately after each command, then repeats normal
+historical discovery for admission after the refresh batch. `receipt_validation_after_producer`
+and `receipt_validation` in `proof_revalidation_execution` retain validator decisions,
+source comparison, rejection details and references. The latter is also projected
+into the outstanding proof breakdown. A successful producer or diagnostic does
+not grant certification. Boolean-only validators report the failed validation
+boundary when they cannot identify a narrower predicate. No additional live
+operation is authorized.
+
+The disposable installation fixture validator retains the original complete v1
+source manifest and verifies its hash and JUnit witnesses as before. Reviewed
+existing Chat Console browser-controller and standalone game/agent campaign leaf
+revisions can be exempted in the *comparison* only. The full changed-path list,
+explicit exemptions and blocking paths are retained. Additions, deletions,
+unknown files, installer/export sources, shared runtime and test infrastructure
+remain blocking. The producer's before/after source guard is unchanged. No
+exemption applies to exact candidate package, native installed lifecycle or
+release approval. A valid historical but stale installation receipt is retained
+in the proof plan rather than described as missing.
+
+
+### RC05B10F3G1B9 — Portable preflight inventory correction
+
+The full portable-source manifest and working-source witness share virtual
+environment directory exclusions (including named `.venv-*`, `.venv_*`,
+`venv-*`, and `venv_*` environments). The root
+`graphify-vs-website-editor-rag-artifacts/` experiment output is explicitly
+pruned before traversal. No similarly named nested source tree is exempted.
+
+Preflight, portable ZIP verification and candidate source binding continue to
+use the full portable-source manifest; they do not adopt the narrower working-
+source roots. Unknown inputs, component source, real source changes, unsafe
+included paths, and scan limit failures retain their existing treatment. The
+exact package inventory must still match; excluded local outputs in a package
+are unexpected members. A fresh preflight receipt is needed after this policy
+and source change. Run `python -m tools.release_diagnosis --write-report
+--timeout 900` independently before another complete rehearsal.
+
+### RC05B10F3G1B9A — Shared generated-artifact inventory policy
+
+Both bounded scanners now use the same directory-pruning and generated-path
+rules in `tools/release_diagnosis.py`. The working-source witness advances to
+`mcel.release-harness-working-source.v5`. The full portable manifest keeps its
+broader source roots, including component and unclassified inputs. The narrower
+working witness retains its distinct scope and installation-owned configuration
+exclusions. Portable ZIP validation derives the exact expected inventory from
+the full manifest, so excluded dependency or report files cannot be added to
+an otherwise valid source ZIP.
+
+The shared policy prunes installed `node_modules`, Python packaging metadata
+(`*.egg-info`, `.eggs`), coverage output (`htmlcov`), local FoundationDB client
+cache, chat variable and spreadsheet state, named virtual environments and
+known generated browser acceptance output, contract build/transaction outputs,
+local-platform generated compose files, scheduler lab output, generated
+component-doc work/archive and metadata, Supercut output, and the named root
+Graphify report/archive family. A directory named `env` is excluded only with
+an ordinary `pyvenv.cfg` and a recognizable Windows or POSIX venv layout.
+Browser cache/report and project-specific paths are matched at their known
+locations; arbitrary `build`, `dist`, `cache`, `env` and similarly named source
+paths remain eligible. Dependency declarations, lockfiles, source fixtures and
+unclassified inputs remain covered. Native installed dependencies require their
+separate package/lifecycle verification; excluding a local download cache is
+not a native dependency certification.
+
+The Windows installer and test export are distinct package profiles, not the
+portable source ZIP. In particular, the test export intentionally preserves
+selected `runtime/websites` source, whereas the portable ZIP verifier and
+installer exclude runtime state. This patch does not silently change those
+package profiles or claim website certification. No generic installer/export
+exclusions for `build`, `dist` or `cache` are imported into the Python source
+scanner. Scan bounds and included-path safety checks are unchanged. Run fresh
+isolated preflight after applying this policy before relying on its receipt.
+
+### RC05B10F3G1B9B — Local state boundary and exact preflight drift
+
+The full portable source inventory and portable ZIP verifier use the same
+`build_source_manifest` authority. Both bounded source scanners now exclude
+confirmed root-local state (including wallet/session state, heartbeat output,
+worker session logs, smoke-run worktrees, root reports, nested test exports and
+patch metadata). Location-specific rules preserve similarly named source/test
+fixtures elsewhere. The reserved worker multi-session key cache name is excluded
+at every depth, as required by the repository ignore policy. No secret values
+are read or copied. Unclassified inputs and actual component sources remain
+covered. The working-source policy revision is v6; do not reinterpret earlier
+receipts as having been collected with the new policy.
+
+Preflight retains the bounded baseline manifest in memory until the final
+scan. `source_manifest_drift` records `UNCHANGED`, `CHANGED` with sorted
+`added_paths`, `removed_paths`, and `modified_paths`, or `UNVERIFIED` if either
+inventory is unavailable/invalid. A same-size byte change is a modification.
+The existing baseline digest and complete-step admission checks remain
+mandatory. The rehearsal retains these observations in the receipt validation
+and proof breakdown; valid historical preflight receipts also report current
+source differences. No additional full scan is needed to compute the diff.
+
+The native installer and component test exporter remain separate package
+profiles. Their actual staged payloads require independent lifecycle/package
+verification; this change does not silently alter their selection rules. The
+available exporter baseline differs from the live Windows manifest; reconcile
+its additional native staging rules only against its current source.

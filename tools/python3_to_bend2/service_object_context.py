@@ -65,9 +65,14 @@ def emit(c,n,sc,receiver,body,enter,exit_):
         if exceptional:binds.append((marker,'String',c.raw('true')))
         binds.append((result,'String',c.call(ex,'root',receiver,marker if exceptional else null,marker if exceptional else null,null)))
         return c.do('ServiceFlow',binds,[c.call(complete,'Service.is_error('+result+')',result,'SFError{err}' if exceptional else 'other')])
+    # Transfer pattern bindings to typed parameters before __exit__ can
+    # suspend. GC instrumentation can pin these explicit owners; it must
+    # not infer ownership of pattern-bound exception/flow handles.
+    error_exit=c.fn('ServiceFlow',['root',receiver,'err'],unwind(True))
+    ordinary_exit=c.fn('ServiceFlow',['root',receiver,('other','ServiceFlow',True)],unwind(False))
     after=c.fn('ServiceFlow',[(flow,'ServiceFlow',False),'root',receiver],[
-        'match '+flow+':','  case SFError{err}:',*c.indent(unwind(True),4),
-        '  case other:',*c.indent(unwind(False),4)])
+        'match '+flow+':','  case SFError{err}:','    '+c.call(error_exit,'root',receiver,'err'),
+        '  case other:','    '+c.call(ordinary_exit,'root',receiver,'other')])
     item=n.items[0]
     def run(root):
         # The helper has an explicit root parameter, but the generated name

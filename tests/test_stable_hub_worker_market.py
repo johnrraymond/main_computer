@@ -254,3 +254,35 @@ def test_selection_excludes_exact_rejected_lease_without_excluding_reconnected_w
     )
     selected = market.select_worker_for_work(work, excluded_connections={("worker-a", "conn_old", 1)})
     assert selected is not None and selected["connection_id"] == "conn_new"
+
+
+def test_requester_minimum_bridge_balance_and_maximum_price():
+    topology = load_stable_hub_topology(DEV_TOPOLOGY)
+    store = InMemoryStableWorkerSessionStore()
+    market = StableHubWorkerMarketDirectory(topology=topology, hub_id="dev-hub3", store=store)
+    entry = StableHubWorkerMarketDirectory(topology=topology, hub_id="dev-hub1", store=store)
+    for i, price, balance in [(1, "0.10", 10**19-1), (2, "0.25", 10**19), (3, "0.26", 10**21), (4, "0.05", None)]:
+        wallet = "0x" + str(i)*40
+        market.record_worker_live(worker_id=f"worker-{i}", owner=_owner(worker_id=f"worker-{i}", connection_id=f"conn_{i}"),
+            market_profile={"models":["model-alpha"],"rings":["ring-3"],"capabilities":["python"],"price":{"amount":price,"unit":"credit"}},
+            worker_msk_id=f"msk_{i}", worker_wallet_address=wallet, worker_account_id=wallet)
+        if balance is not None:
+            data = store.load()
+            data["payout_accounts"][wallet] = {"wallet_address":wallet,"available_credit_wei":str(balance),"bridge_completed_credit_wei":str(10**25)}
+            store.save(data)
+    work = {"ring":"ring-3","model":"model-alpha","capabilities":["python"],"max_price":{"amount":"0.25","unit":"credit"},"min_worker_bridge_credits":"10"}
+    chosen = entry.select_worker_for_work(work)
+    assert chosen["worker_id"] == "worker-2"
+    assert "available_credit_wei" not in chosen
+    assert entry.select_worker_for_work(dict(work,min_worker_bridge_credits="10.000000000000000001")) is None
+    assert entry.select_worker_for_work(dict(work,min_worker_bridge_credits="0"))["worker_id"] == "worker-4"
+    assert entry.select_worker_for_work(dict(work,max_price={"amount":"0.249999999999999999","unit":"credit"})) is None
+    for value in ("NaN", "-1", "1e1", "0.0000000000000000001", 10, None):
+        with pytest.raises(ValueError):
+            entry.select_worker_for_work(dict(work,min_worker_bridge_credits=value))
+    data=store.load()
+    wallet="0x"+"2"*40
+    data["payout_accounts"][wallet]["available_credit_wei"]=str(10**19-1)
+    store.save(data)
+    assert not entry.meets_worker_balance(store.load(),wallet,10**19)
+    assert entry.select_worker_for_work(work) is None

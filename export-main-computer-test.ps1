@@ -8,6 +8,7 @@ param(
   [string]$InstallerReHomeRoot = "",
   [Alias("f")]
   [switch]$Follow,
+  [switch]$GameOnly,
   [ValidateRange(1, 3600)]
   [int]$FollowCalmSeconds = 4,
   [Parameter(ValueFromRemainingArguments = $true)]
@@ -210,6 +211,58 @@ $excludedNanoJevResearchToolPaths = @(
   "tools/hawk_dove_head_smoke.py"
 )
 
+# Game ownership is independent of physical location. The SC29/SC30 tool
+# family contains the current native game mechanics; older native dependencies
+# are listed explicitly so NanoJev inference/training research stays NanoJev-owned.
+$gameNativeOwnedPaths = @(
+  "nanojev/tools/sc08b_gs04b3a.js",
+  "nanojev/tools/sc08b_gs04b3c.js",
+  "nanojev/tools/sc08b_smoke_game.js",
+  "nanojev/tools/sc08b_transform_game.js",
+  "nanojev/tools/sc13a_expanded_game.js",
+  "nanojev/tools/sc14b_network_flow.js",
+  "nanojev/tools/sc14b_network_trade.js",
+  "nanojev/tools/sc17a_competitive_probe.js",
+  "nanojev/tools/sc17b_security_v2_probe.js",
+  "nanojev/tools/sc17c_security_probe.js",
+  "nanojev/tools/sc17e_offense_probe.js",
+  "nanojev/tools/sc17f_relative_probe.js",
+  "nanojev/tools/sc17l_synthesis.js",
+  "nanojev/tools/sc27j_resident_game.js",
+  "nanojev/tools/sc28a_astrometric_adapter.js",
+  "nanojev/tools/sc28a_captain_surface.py",
+  "nanojev/tools/sc28a_smoke_hud.html",
+  "nanojev/tools/space_captain_security.js"
+)
+
+function Test-GameOwnedPath {
+  param([string]$RepoPath)
+  $p = Convert-ToRepoPath $RepoPath
+  return ($p -match '^(game_projects|mcel_apps/space-captain)(/|$)' -or
+    $p -match '^(main_computer|tools)/mcel_space_captain_[^/]+\.py$' -or
+    $p -match '^main_computer/web/applications/scripts/mcel-space-captain-[^/]+\.js$' -or
+    $p -match '^tests/test_mcel_space_captain[^/]*\.py$' -or
+    $p -match '^tests/fixtures/space_captain[^/]*\.json$' -or
+    $p -match '^pretty_docs/sc[0-9]{2}[^/]*\.md$' -or
+    $p -match '^nanojev/tools/sc(29|30)[^/]*\.(js|py|html|json)$' -or
+    $gameNativeOwnedPaths -contains $p)
+}
+
+function Test-GameExportPathAllowed {
+  param([string]$RepoPath, [bool]$IsDirectory = $false, [string]$ComponentName)
+  if ($RepoPath -eq "AGENTS.md") { return $true }
+  $owned = Test-GameOwnedPath $RepoPath
+  if ($ComponentName -eq "game") {
+    # Mixed-owner parent directories are traversable, never wholesale owned.
+    return ($owned -or ($IsDirectory -and $RepoPath -in @(
+      "main_computer", "main_computer/web", "main_computer/web/applications",
+      "main_computer/web/applications/scripts", "mcel_apps", "tools", "tests",
+      "tests/fixtures", "pretty_docs", "nanojev", "nanojev/tools"
+    )))
+  }
+  return (-not $owned)
+}
+
 function Test-NanoJevExportPathAllowed {
   param(
     [Parameter(Mandatory = $true)]
@@ -222,6 +275,8 @@ function Test-NanoJevExportPathAllowed {
   $repoPath = Convert-ToRepoPath $RepoPath
   $inNanoJevTree = ($repoPath -eq "nanojev" -or $repoPath.StartsWith("nanojev/", [System.StringComparison]::OrdinalIgnoreCase))
   if ($repoPath -eq "AGENTS.md") { return $true }
+  # Game paths have already passed the exclusive game ownership filter.
+  if ($ComponentName -eq "game") { return $true }
   if ($ComponentName -eq "nanojev") {
     # Only the NanoJev component may stage its development tree.
     return $inNanoJevTree
@@ -286,6 +341,10 @@ function Test-RepoPathAllowed {
 
   $repoPath = Convert-ToRepoPath $RepoPath
   $name = Split-Path -Leaf $repoPath
+
+  if (-not (Test-GameExportPathAllowed -RepoPath $repoPath -IsDirectory:$IsDirectory -ComponentName $ComponentName)) {
+    return $false
+  }
 
   if (-not (Test-Py2BendExportPathAllowed -RepoPath $repoPath -ComponentName $ComponentName)) {
     return $false
@@ -683,7 +742,11 @@ function Assert-CleanExportStage {
     $relative = $_.FullName.Substring($StageRoot.Length).TrimStart("\", "/")
     $repoPath = Convert-ToRepoPath $relative
 
-    # Defense in depth: reject NanoJev research files if staging rules change.
+    # Defense in depth: reject cross-component files if staging rules change.
+    if (-not (Test-GameExportPathAllowed -RepoPath $repoPath -IsDirectory:$_.PSIsContainer -ComponentName $ComponentName)) {
+      $bad.Add($repoPath)
+      return
+    }
     if (-not (Test-Py2BendExportPathAllowed -RepoPath $repoPath -ComponentName $ComponentName)) {
       $bad.Add($repoPath)
       return
@@ -789,6 +852,10 @@ function Assert-CleanExportStage {
 }
 
 $sourceFull = (Resolve-Path -LiteralPath $SourceRoot).Path
+
+if ($GameOnly -and $InstallerReHome) {
+  throw "-GameOnly cannot be combined with -InstallerReHome"
+}
 
 if ($Follow -and $InstallerReHome) {
   throw "--follow cannot be combined with -InstallerReHome because installer rehome export uses a one-shot extracted run root."
@@ -897,7 +964,13 @@ $mainExportItems = @(
 )
 
 $gameExportItems = @(
-  "game_projects"
+  "game_projects",
+  "mcel_apps/space-captain",
+  "main_computer",
+  "tools",
+  "tests",
+  "pretty_docs",
+  "nanojev/tools"
 )
 
 $nanojevExportItems = @(
@@ -929,10 +1002,7 @@ function Get-ExportComponentForRepoPath {
 
   $repoPath = Convert-ToRepoPath $RepoPath
 
-  if (
-    $repoPath -eq "game_projects" -or
-    $repoPath.StartsWith("game_projects/", [System.StringComparison]::OrdinalIgnoreCase)
-  ) {
+  if (Test-GameOwnedPath $repoPath) {
     return "game"
   }
 
@@ -1031,6 +1101,9 @@ function Get-FollowEventComponents {
 
     $component = Get-ExportComponentForRepoPath -RepoPath $repoPath
     $isDirectory = Test-Path -LiteralPath $eventPath -PathType Container
+    if ($isDirectory -and $eventArgs.ChangeType -eq [System.IO.WatcherChangeTypes]::Changed) {
+      continue
+    }
     if (-not (Test-RepoPathAllowed -RepoPath $repoPath -IsDirectory:$isDirectory -ComponentName $component)) {
       continue
     }
@@ -1047,6 +1120,10 @@ function Get-FollowEventComponents {
     }
   }
 
+  if ($GameOnly) {
+    if ($components.Contains("game")) { return "game" }
+    return @()
+  }
   return @($components)
 }
 
@@ -1183,7 +1260,8 @@ function Start-FollowExportLoop {
     Write-Host ("following export inputs under {0}" -f $sourceFull)
     Write-Host ("watchers: {0}" -f $watchers.Count)
     Write-Host ("quiet window: {0} second(s)" -f $FollowCalmSeconds)
-    Write-Host "component ownership: game_projects/** => game; nanojev/** => nanojev; compiler paths => py2bend; everything else => main"
+    Write-Host "component ownership: game_projects/** and game-owned paths => game; remaining nanojev/** => nanojev; compiler paths => py2bend; everything else => main"
+    if ($GameOnly) { Write-Host "game-only mode: other components will not be rebuilt" }
     Write-Host "press Ctrl+C to stop following"
 
     $pendingMainExport = $false
@@ -1529,9 +1607,13 @@ function Invoke-ExportSnapshot {
   }
 }
 
-# Every invocation starts with all four components. In -Follow mode, subsequent
-# exports are selective: only the ownership domains that changed are rebuilt.
-Invoke-ExportSnapshot -ExportMain -ExportGame -ExportNanoJev -ExportPy2Bend
+# Default startup retains the full snapshot contract (including installer rehome).
+# Game-only startup and follow mode never rebuild other component archives.
+if ($GameOnly) {
+  Invoke-ExportSnapshot -ExportGame
+} else {
+  Invoke-ExportSnapshot -ExportMain -ExportGame -ExportNanoJev -ExportPy2Bend
+}
 
 if ($Follow) {
   Start-FollowExportLoop

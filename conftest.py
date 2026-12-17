@@ -43,6 +43,12 @@ def pytest_ignore_collect(collection_path: Any, config: Any) -> bool:
     if _is_live_game_test_path(path, root):
         return False
 
+    # Permit pytest to reach game_projects/<project>/tests during root collection.
+    game_projects = root / "game_projects"
+    if path.is_dir() and _is_relative_to(path, game_projects):
+        if len(path.relative_to(game_projects).parts) <= 1:
+            return False
+
     # Keep this root conftest importable, but do not let pytest collect any other
     # top-level or generated test-looking files outside the live test roots.
     if path == root / "conftest.py":

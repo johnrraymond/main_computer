@@ -1,6 +1,6 @@
 # Byzantine Agent — Integrated Research, Implementation and Qualification Plan
 
-**Status:** BA03 plan. Governing [O](byzantine-agent-requirements.md), proposed [F](byzantine-agent-functionality.md), [M](byzantine-agent-modules.md) and [MCEL lab](byzantine-agent-mcel-lab.md). No stage beyond the documentation revision is certified by this document.
+**Status:** BA03 plan. Governing [O](byzantine-agent-requirements.md), proposed [F](byzantine-agent-functionality.md), [M](byzantine-agent-modules.md) and [MCEL lab](byzantine-agent-mcel-lab.md). The original roadmap remains a design; section 8 records later scoped laboratory evidence, not production certification.
 
 ## 1. Objective and experimental method
 
@@ -39,7 +39,7 @@ Stages may share a single engine incrementally. Do not wait until BA10 to expose
 
 ## 4. Acceptance matrix and evidence
 
-Every BA-A target is specified, not passed. The following is a minimum suite, not a security proof. Cases use isolated benign fixtures unless explicitly identified as a qualified live mode. Exact expected values for experimental scoring are fixture inputs, not production defaults.
+The BA-A targets below are specifications, not unconditional passes; later scoped evidence is recorded in section 8. The following is a minimum suite, not a security proof. Cases use isolated benign fixtures unless explicitly identified as a qualified live mode. Exact expected values for experimental scoring are fixture inputs, not production defaults.
 
 | ID | Observable case | Required evidence |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ Observe actual user-visible results and uncertainty. Check whether the user can 
 
 ### 5.5 Robust hyperparameter screening — Taguchi crossed arrays
 
-The shared laboratory shall support repeatable, offline, controlled simulation of defensive detection, containment and retrospective repair policies. The purpose is to identify robust candidate hyperparameters, not certify security or infer live Worker reliability. Independent authority, deterministic request rules, access controls and retention obligations are invariant constraints, not tunable security tradeoffs. The existing Space Captain L27 design precedent (`pretty_docs/sc29a-origins-and-taguchi.md`) and `tools/mcel_space_captain_origins_smoke.py` should be inspected for reusable orthogonal-array generation rather than importing game-specific logic into the Agent. NIST's description of crossed inner/outer arrays provides the methodological reference: https://www.itl.nist.gov/div898/handbook/pri/section5/pri56.htm.
+The shared laboratory shall support repeatable, offline, controlled simulation of defensive detection, containment and retrospective repair policies. The purpose is to identify robust candidate hyperparameters, not certify security or infer live Worker reliability. Independent authority, deterministic request rules, access controls and retention obligations are invariant constraints, not tunable security tradeoffs. The existing Space Captain L27 design precedent (`game_projects/webgl-demo/docs/space-captain/sc29a-origins-and-taguchi.md`) and `game_projects/space_captain/tools/mcel_space_captain_origins_smoke.py` should be inspected for reusable orthogonal-array generation rather than importing game-specific logic into the Agent. NIST's description of crossed inner/outer arrays provides the methodological reference: https://www.itl.nist.gov/div898/handbook/pri/section5/pri56.htm.
 
 Proposed inner L27: eight three-level control factors. The levels below are screening hypotheses, not production defaults. Gains are relative to a declared, bounded baseline evidence-update policy; the baseline and applicable trust dimensions must be fixed before the study. Ineligible evidence must never acquire authority merely because a gain is large.
 
@@ -137,3 +137,26 @@ Test the exact canonical MCEL source, typed form, CSV validation, backend caps, 
 ### BA04B live observation qualification
 
 Test receipt of an observation while the evaluator is deliberately blocked before completion; distinguish committed cases from completed cells. Pause at an event boundary, resume the same campaign and compare both the prefix and full reconstructed fixture. Cancel is terminal and blocked plans must return an explicit refusal without creating a campaign. Test observation journal consistency against the final record, exact source compilation, local HTTP authorization, sequential browser playback and historical selection. Direct browser-host acceptance on the user's machine remains necessary if the restricted browser test transport is used. The experiment cap and offline evidence classification remain unchanged; no real Hub Lab, financial or production qualification follows from these results.
+
+## 8. BA06D recovery milestone — observed laboratory evidence
+
+The 2026-12-16 BA06D4 operator run passed the bounded live Stable Hub/Btrfs
+recovery experiment. See the [lab closeout](byzantine-agent-mcel-lab.md#ba06d1d4--hub-lab-research-closeout-2026-12-16)
+and [Engineering Agent handoff](ba07-engineering-agent-handoff.md) for evidence,
+limitations and the next integration gate. This is a scoped BA06/BA08 research
+result, not completion of the full BA06 or BA08 stage exit gates. The existing
+roadmap and all A identifiers remain unchanged.
+
+| Acceptance target | Evidence contributed | Remaining scope |
+| --- | --- | --- |
+| A02 | Live bounded receipt and transaction association | General request/result lifecycle |
+| A06 | 16 corrected workspace restart boundaries; receipt reuse | Process/host interruption, coupled durable recovery, fencing |
+| A09 | Live disposable Hub lifecycle | Complete credit report review; production funding and liability |
+| A12, A15 | Sampled discrepancy, historical reassessment, dependent branch correction | General temporal trust, notification delivery and knowledge invalidation |
+| A08 | Lab controller isolation and typed fixture boundary by implementation | Production isolation and independent authority acceptance |
+
+These are evidence contributions, not unconditional PASS declarations for the
+full acceptance rows. General neural inference, arbitrary autonomous workload
+recovery, production permissions and release certification remain unqualified.
+Advance Engineering Agent integration using existing owners; do not wait for
+unrelated research features or reopen the completed bounded Hub Lab experiment.

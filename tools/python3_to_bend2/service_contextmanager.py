@@ -115,12 +115,12 @@ def reject_call(c,n,sc):
         c.fail(n,'contextmanager requires a direct with invocation',sc.module)
 
 
-def emit(c,n,sc,target):
+def emit(c,n,sc,target,*,bound=False,caller_body=None):
     mod,cls,fn,receiver=target
     if getattr(sc,'contextmanager_yield',None):c.fail(n,'nested generator contextmanager declaration use not linked',sc.module)
     if fn in getattr(c,'active_contextmanagers',set()):c.fail(n,'recursive contextmanager not linked',sc.module)
     item=n.items[0];ctx=item.context_expr
-    caller_body=c.block(n.body,sc)
+    caller_body=caller_body or c.block(n.body,sc)
     if item.optional_vars is not None:
         assign=c.fn('ServiceFlow',['frame','yielded'],c.assign(item.optional_vars,'yielded',sc,['frame','yielded']))
         caller_body=c.fn('ServiceFlow',['frame','yielded'],c.flow_then(c.call(assign,'frame','yielded'),['frame'],[c.call(caller_body,'frame')]))
@@ -134,9 +134,12 @@ def emit(c,n,sc,target):
         def put_tag():return c.check(c.rawtext('text',tag),'ServiceFlow',['frame'],lambda t:c.flow_action(c.raw('put:'+tag_key,['frame',t])))
         if value is None:return put_tag()
         return c.check(c.raw('put:'+value_key,['frame',value]),'ServiceFlow',['frame'],lambda _:put_tag())
+    # Bend pattern bindings are affine. Transfer the error handle once to a
+    # duplicable typed parameter before storing and returning it.
+    save_error=c.fn('ServiceFlow',['frame','err'],c.check(c.raw('put:'+error_key,['frame','err']),'ServiceFlow',['err'],lambda _:[c.pure('ServiceFlow','SFError{err}')]))
     save=c.fn('ServiceFlow',[('result','ServiceFlow',False),'frame'],['match result:',
         '  case SFNormal{}:','    '+c.pure('ServiceFlow','SFNormal{}'),
-        '  case SFError{err}:',*c.indent(c.check(c.raw('put:'+error_key,['frame','err']),'ServiceFlow',['err'],lambda _:[c.pure('ServiceFlow','SFError{err}')]),4),
+        '  case SFError{err}:','    '+c.call(save_error,'frame','err'),
         '  case SFReturn{value}:',*c.indent(spill('return','value'),4),
         '  case SFBreak{}:',*c.indent(spill('break'),4),
         '  case SFContinue{}:',*c.indent(spill('continue'),4)])
@@ -166,7 +169,10 @@ def emit(c,n,sc,target):
             k=c.fn('ServiceFlow',[('same','Bool',False),'err'],['match same:','  case True{}:','    '+c.pure('ServiceFlow','SFError{err}'),'  case False{}:',*c.indent(convert(),4)])
             return [c.call(k,'String.eq(err,'+saved+')','err')]
         return c.check(c.raw('erris:StopIteration',['err']),'ServiceFlow',['frame','err'],lambda flag:c.truth(flag,'ServiceFlow',['frame','err'],c.check(c.raw('get:'+error_key,['frame']),'ServiceFlow',['err'],compare,allow_error=True),[c.pure('ServiceFlow','SFError{err}')]))
-    finish=c.fn('ServiceFlow',[('result','ServiceFlow',False),'frame'],['match result:','  case SFNormal{}:',*c.indent(restore(),4),'  case SFError{err}:',*c.indent(boundary_error(),4),'  case other:','    '+c.pure('ServiceFlow','other')])
+    # Likewise, checking StopIteration and subsequently propagating the
+    # original exception requires a duplicable owner, not a pattern binding.
+    finish_error=c.fn('ServiceFlow',['frame','err'],boundary_error())
+    finish=c.fn('ServiceFlow',[('result','ServiceFlow',False),'frame'],['match result:','  case SFNormal{}:',*c.indent(restore(),4),'  case SFError{err}:','    '+c.call(finish_error,'frame','err'),'  case other:','    '+c.pure('ServiceFlow','other')])
     params,defaults,po,kw=c.params(fn,1 if receiver is not None else 0)
     nodes,order=c.bind_call(ctx,params,defaults,posonly=po,kwonly=kw,sc=sc)
     if receiver is not None:params=['self',*params]
@@ -180,4 +186,43 @@ def emit(c,n,sc,target):
                 return c.check(c.raw('put:'+caller_key,[gframe,'frame']),'ServiceFlow',caps,lambda _:c.check(c.rawtext('text','normal'),'ServiceFlow',[gframe],lambda tag:c.check(c.raw('put:'+tag_key,[gframe,tag]),'ServiceFlow',[gframe],lambda _:c.check(c.raw('none'),'ServiceFlow',[gframe],lambda null:c.check(c.raw('put:'+error_key,[gframe,null]),'ServiceFlow',[gframe],lambda _:c.do('ServiceFlow',[('result','ServiceFlow',c.call(body,gframe))],[c.call(finish,'result',gframe)]))))))
             return bind(0)
         return c.check(c.raw('module',['frame']),'ServiceFlow',['frame',*v],lambda root:c.check(c.raw('frame',[root]),'ServiceFlow',['frame',*v],frame_ready))
+    if bound:
+        return c.fn('ServiceFlow',['frame','receiver'],c.eval_nodes(nodes,sc,'ServiceFlow',['frame','receiver'],lambda v:launch(['receiver',*v])))
     return c.fn('ServiceFlow',['frame'],c.eval_nodes(([receiver] if receiver is not None else [])+nodes,sc,'ServiceFlow',['frame'],launch))
+
+
+def dynamic_rows(c, ctx, sc):
+    """Unknown receiver: dispatch by actual linked class, not annotations."""
+    if not isinstance(ctx,ast.Call) or not isinstance(ctx.func,ast.Attribute):return []
+    if receiver_owners(c,ctx.func.value,ctx.func.attr,sc) is not None:return []
+    rows=c.method_rows(ctx.func.attr)
+    if not any(marked(f) for _,_,_,_,f in rows):return []
+    if ctx.args or ctx.keywords:c.fail(ctx,'dynamic contextmanager requires zero explicit arguments',sc.module)
+    return rows
+
+
+def emit_dynamic(c,n,sc,rows):
+    ctx=n.items[0].context_expr
+    body=c.block(n.body,sc)
+    helpers={}
+    def dispatch(v):
+        receiver=v[0];cap=['frame',receiver]
+        def branch(i):
+            if i==len(rows):
+                return c.check(c.rawtext('text','unknown instance context method '+ctx.func.attr),'ServiceFlow',cap,lambda msg:c.flow_action(c.raw('error:AttributeError',[msg])))
+            m,cls,owner,oc,fn=rows[i]
+            key=(owner.name,oc,fn.name)
+            if key not in helpers:
+                if marked(fn):
+                    helpers[key]=emit(c,n,sc,(owner,oc,fn,ctx.func.value),bound=True,caller_body=body)
+                else:
+                    # Ordinary source methods may return a native or source context.
+                    p,d,po,kw=c.params(fn,1)
+                    nodes,order=c.bind_call(ctx,p,d,posonly=po,kwonly=kw,sc=sc)
+                    def ordinary(args):
+                        return c.check(c.raw('module',['frame']),'ServiceFlow',['frame','receiver',*args],lambda root:c.check(c.call(c.label(owner,oc+'.'+fn.name),root,'receiver',*[args[j] for j in order]),'ServiceFlow',['frame'],lambda value:c.enter_context(n,sc,value,body)))
+                    helpers[key]=c.fn('ServiceFlow',['frame','receiver'],c.eval_nodes(nodes,sc,'ServiceFlow',['frame','receiver'],ordinary))
+            yes=[c.call(helpers[key],'frame',receiver)]
+            return c.check(c.raw('isclass:'+m.name+'.'+cls,[receiver]),'ServiceFlow',cap,lambda flag:c.truth(flag,'ServiceFlow',cap,yes,branch(i+1)))
+        return branch(0)
+    return c.fn('ServiceFlow',['frame'],c.eval_nodes([ctx.func.value],sc,'ServiceFlow',['frame'],dispatch))

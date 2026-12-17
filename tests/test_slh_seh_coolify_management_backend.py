@@ -10,6 +10,7 @@ from http.client import HTTPConnection
 import pytest
 
 from main_computer.slh.api import SLHAPI
+from main_computer.slh.resident_api import ResidentSLHAPI
 from main_computer.slh.seh_deployment_management import (
     SLHSEHDeploymentManager, SEHManagementRefused, management_request,
 )
@@ -151,7 +152,7 @@ class _Authority:
 
 def test_local_api_requires_administrator_and_loopback(tmp_path):
     manager = SLHSEHDeploymentManager(root=root_state(tmp_path))
-    api = SLHAPI(_Authority(), seh_deployment_manager=manager)
+    api = ResidentSLHAPI(_Authority(), seh_deployment_manager=manager)
     for token, loopback, expected in [('', True, 200), ('good', False, 403), ('good', True, 200)]:
         code, reply = api.call('GET', '/v1/local/seh/deployment', token=token, loopback=loopback)
         assert code == expected, reply
@@ -182,7 +183,7 @@ def test_direct_org_management_available_but_same_request_relay_denied(tmp_path)
     from wsgiref.simple_server import make_server, WSGIRequestHandler
     import secrets
     key=secrets.token_bytes(32)
-    api=SLHAPI(_Authority(),seh_deployment_manager=manager,seh_ipc_key=key)
+    api=ResidentSLHAPI(_Authority(),seh_deployment_manager=manager,seh_ipc_key=key)
     lms=make_server('127.0.0.1',0,api.wsgi_app)
     lms_thread=threading.Thread(target=lms.serve_forever,daemon=True)
     lms_thread.start()

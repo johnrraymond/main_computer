@@ -367,3 +367,217 @@ def test_preflight_runs_all_steps_when_manifest_unavailable(tmp_path, monkeypatc
     assert evidence['source_manifest_unchanged'] is False
     assert 'SOURCE_SCAN_TIME_LIMIT' in evidence['source_manifest_baseline_error']
     assert 'SOURCE_SCAN_TIME_LIMIT' in evidence['source_manifest_final_error']
+
+
+def test_full_manifest_prunes_local_experiments_before_reading(tmp_path):
+    from tools.release_harness_source import scan
+    preflight = load_release_diagnosis()
+    inputs = ('main_computer/a.py', 'nanojev/weights.cfg', 'game_projects/game/config.json',
+              'py2bend/source.bend', 'unclassified-root/data.bin',
+              'tools/graphify-vs-website-editor-rag-artifacts/source.py')
+    for name in inputs:
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'abc')
+    baseline = scan(tmp_path, full_manifest=True, max_bytes=64, progress=lambda _: None)
+    artifacts = ('.venv-diagram/Lib/site-packages/scipy/data.bin',
+                 'tools/.venv-other/Lib/data.bin', 'VENV_research/Lib/data.bin',
+                 'graphify-vs-website-editor-rag-artifacts/run/baseline/model_call.json')
+    for name in artifacts:
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'x' * 128)
+        assert not preflight.should_include_in_source_manifest(p, tmp_path)
+    assert scan(tmp_path, full_manifest=True, max_bytes=64, progress=lambda _: None) == baseline
+    assert {row['path'] for row in baseline['files']} == set(inputs)
+    # Real package inputs must still change the digest, regardless of root.
+    for name in inputs:
+        p = tmp_path / name
+        p.write_bytes(b'xyz')
+        assert scan(tmp_path, full_manifest=True, max_bytes=64, progress=lambda _: None) != baseline
+        p.write_bytes(b'abc')
+    # Unknown large files still block; this is not the narrow working-source scan.
+    (tmp_path / 'unclassified-root/data.bin').write_bytes(b'x' * 128)
+    import pytest
+    with pytest.raises(ValueError, match='SOURCE_BYTE_LIMIT.*unclassified-root/data.bin'):
+        scan(tmp_path, full_manifest=True, max_bytes=64, progress=lambda _: None)
+
+
+def test_preflight_admits_stable_source_despite_local_artifact_churn(tmp_path, monkeypatch):
+    from tools import release_certification_checks as checks
+    preflight = load_release_diagnosis()
+    source = tmp_path / 'pyproject.toml'
+    source.write_text('[project]\n')
+    output = tmp_path / 'graphify-vs-website-editor-rag-artifacts/run/result.json'
+    output.parent.mkdir(parents=True)
+    output.write_text('before')
+    def execute(step, **kw):
+        output.write_text(step.name)
+        return preflight.StepResult(step.name, step.command, 0, '', '', 0.01)
+    monkeypatch.setattr(preflight, 'run_step', execute)
+    report = preflight.run_preflight(tmp_path, bind_source=True)
+    evidence = preflight.build_release_evidence(tmp_path, report)
+    assert evidence['source_manifest_unchanged'] is True
+    assert evidence['release_status'] == 'candidate-preflight-passed'
+    assert checks.valid_preflight(evidence, tmp_path)
+    source.write_text('[project]\nversion="0.1.0"\n')
+    changed = preflight.build_release_evidence(tmp_path, report)
+    assert changed['source_manifest_unchanged'] is False
+    assert not checks.valid_preflight(changed, tmp_path)
+
+
+# F3G1B9A: a single generated-artifact policy, not a narrower portable scope.
+def test_generated_artifact_policy_shared_by_both_scanners(tmp_path):
+    from tools.release_harness_source import scan
+    from tools import release_diagnosis as preflight
+
+    sources = (
+        'tools/worker_browser_acceptance/package.json',
+        'tools/worker_browser_acceptance/package-lock.json',
+        'tools/worker_browser_acceptance/test.mjs',
+        'tools/worker_browser_acceptance/fixtures/receipt.json',
+        'tools/build/source.py', 'tools/dist/source.py', 'tools/cache/source.py',
+        'tools/env/source.py', 'tools/.cache/source.py',
+        'tools/test-results/source.py', 'tools/playwright-report/source.py',
+        'contracts/src/contract.sol', 'deploy/local-platform/config.yml',
+    )
+    package_only = ('nanojev/source.py', 'game_projects/game/config.json',
+                    'py2bend/source.bend', 'unknown-root/data.bin')
+    artifacts = (
+        'tools/worker_browser_acceptance/node_modules/dependency/huge.js',
+        'tools/worker_browser_acceptance/NODE_MODULES/dependency/huge.js',
+        'tools/worker_browser_acceptance/.cache-synpress/wallet/cache.bin',
+        'tools/worker_browser_acceptance/.cache/browser.bin',
+        'tools/worker_browser_acceptance/test-results/result.json',
+        'tools/worker_browser_acceptance/playwright-report/index.html',
+        'tools/worker_browser_acceptance/blob-report/report.zip',
+        'tools/pkg.egg-info/PKG-INFO', 'tools/.eggs/cache.bin',
+        'tools/htmlcov/index.html', '.foundationdb/native-client/fdb.dll',
+        'tools/chat_console_shared_variables/local.json',
+        'tools/spreadsheets/local.bin',
+        'contracts/out/generated.json', 'contracts/broadcast/receipt.json',
+        'deploy/local-platform/generated/compose.yml',
+        'deploy/scheduler-lab/output/report.json',
+        'generated_component_docs/work/generated.md',
+        'generated_component_docs/archive/generated.md',
+        'generated_component_docs/graph.json',
+        'generated_component_docs/doc-build.json',
+        'generated_component_docs/doc-health.json',
+        'supercut_smoke_output/report.json',
+        'graphify-decision-suite-full-run-20260730T230049Z.zip',
+        'graphify-vs-website-editor-rag-report.json',
+        'tests/env/Lib/site-packages/local.bin',
+    )
+
+    def write(name, data):
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        return p
+
+    for name in sources + package_only:
+        write(name, b'x')
+    # A directory named env alone is not sufficient evidence of a venv.
+    baseline = scan(tmp_path, full_manifest=True, max_bytes=64, progress=lambda _: None)
+    working = scan(tmp_path, max_bytes=64, include_file_digests=True, progress=lambda _: None)
+    assert set(working['file_digests']) == set(sources)
+    assert {r['path'] for r in baseline['files']} == set(sources + package_only)
+    write('tests/env/pyvenv.cfg', b'home = test-fixture\n')
+    write('tests/env/Scripts/python.exe', b'fixture')
+    for name in artifacts:
+        write(name, b'x' * 128)
+    # A budget smaller than even one artifact proves we do not hash its bytes.
+    assert scan(tmp_path, full_manifest=True, max_bytes=64, progress=lambda _: None) == baseline
+    after = scan(tmp_path, max_bytes=64, include_file_digests=True, progress=lambda _: None)
+    assert after['file_digests'] == working['file_digests']
+    for name in artifacts + ('tests/env/pyvenv.cfg', 'tests/env/Scripts/python.exe'):
+        assert not preflight.should_include_in_source_manifest(tmp_path / name, tmp_path), name
+    for name in sources + package_only:
+        p = tmp_path / name
+        assert preflight.should_include_in_source_manifest(p, tmp_path), name
+        p.write_bytes(b'y')
+        assert scan(tmp_path, full_manifest=True, max_bytes=64, progress=lambda _: None) != baseline
+        p.write_bytes(b'x')
+
+
+def test_preflight_unknown_large_source_remains_blocking(tmp_path):
+    import pytest
+    from tools.release_harness_source import scan
+    for name in ('tools/build/source.bin', 'tools/dist/source.bin', 'tools/cache/source.bin',
+                 'tools/env/source.bin', 'tools/graphify-vs-website-editor-rag-report.json'):
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'x' * 128)
+        for full in (False, True):
+            with pytest.raises(ValueError, match='SOURCE_BYTE_LIMIT'):
+                scan(tmp_path, full_manifest=full, max_bytes=64, progress=lambda _: None)
+        p.unlink()
+
+
+def test_root_local_state_and_nested_exports_do_not_invalidate_preflight(tmp_path, monkeypatch):
+    from tools import release_diagnosis as d
+    from tools.release_harness_source import scan
+
+    def write(name, data='fixture'):
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(data)
+        return p
+
+    sources = ('main_computer/app.py', 'tests/fixtures/reports/example.json',
+               'tools/worker_settings.json', 'tools/worker_browser_acceptance/package-lock.json',
+               'nanojev/source.py', 'game_projects/game/source.py', 'unknown-root/source.bin')
+    for name in sources:
+        write(name)
+    local = ('.main-computer/stable-hub-lab/local.json', '.main_computer/local.json',
+             '.allfather-hub-propagate-checkpoints/mainnet.json', '.smoke-runs/run/worktree/app.py',
+             'aider_web_context/context.txt', 'main_computer_test/main_computer/app.py',
+             'reports/flog/report.json', 'patch_metadata/verification.json',
+             'worker_live_session_ai/run_fixture.log', 'compute_credits/session.json',
+             'local.secrets', 'worker_settings.json', 'main_computer_heartbeat.out.log',
+             'main_computer_viewport.err.log', 'fault-hook-trace.jsonl',
+             'ollama-provider-twiddle.jsonl', 'graphify-smoke-report.json',
+             'graphify-vs-website-editor-rag-report.zip', 'main_computer/worker_multisession_keys.json')
+    baseline = d.build_source_manifest(tmp_path)
+    def run(step, **kwargs):
+        for name in local:
+            write(name, 'generated')
+        return d.StepResult(step.name, step.command, 0, '', '', .01)
+    monkeypatch.setattr(d, 'run_step', run)
+    working = scan(tmp_path, include_file_digests=True, progress=lambda _: None)['file_digests']
+    report = d.run_preflight(tmp_path, bind_source=True)
+    evidence = d.build_release_evidence(tmp_path, report)
+    assert evidence['release_status'] == 'candidate-preflight-passed'
+    assert evidence['source_manifest'] == baseline
+    assert evidence['source_manifest_drift'] == {'status':'UNCHANGED', 'added_paths':[], 'removed_paths':[], 'modified_paths':[]}
+    assert scan(tmp_path, include_file_digests=True, progress=lambda _: None)['file_digests'] == working
+    for name in local:
+        assert not d.should_include_in_source_manifest(tmp_path/name, tmp_path)
+    assert {r['path'] for r in baseline['files']} == set(sources)
+
+
+def test_preflight_exact_drift_paths_and_unverified_baseline(tmp_path, monkeypatch):
+    from tools import release_diagnosis as d
+    import dataclasses
+    (tmp_path/'removed.py').write_text('removed')
+    (tmp_path/'modified.py').write_text('before')
+    (tmp_path/'unchanged.py').write_text('constant')
+    def run(step, **kwargs):
+        if step.name == 'source-health':
+            (tmp_path/'removed.py').unlink()
+            (tmp_path/'modified.py').write_text('after!')
+            (tmp_path/'added.py').write_text('added')
+        return d.StepResult(step.name, step.command, 0, '', '', .01)
+    monkeypatch.setattr(d, 'run_step', run)
+    report = d.run_preflight(tmp_path, bind_source=True)
+    evidence = d.build_release_evidence(tmp_path, report)
+    assert evidence['release_status'] == 'diagnostic-only'
+    assert evidence['source_manifest_unchanged'] is False
+    assert evidence['source_manifest_drift'] == {'status':'CHANGED', 'added_paths':['added.py'],
+                'removed_paths':['removed.py'], 'modified_paths':['modified.py']}
+    for incomplete in (dataclasses.replace(report, source_manifest_baseline=None),
+                       dataclasses.replace(report, source_manifest_before_sha256='0'*64)):
+        evidence = d.build_release_evidence(tmp_path, incomplete)
+        assert evidence['source_manifest_drift']['status'] == 'UNVERIFIED'
+        assert evidence['release_status'] == 'diagnostic-only'
+    assert d.source_manifest_drift({'files':[]}, evidence['source_manifest'])['status'] == 'UNVERIFIED'

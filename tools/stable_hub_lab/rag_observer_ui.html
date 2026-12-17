@@ -1,0 +1,143 @@
+<style>
+body.mcel-workbench-page{display:block!important;margin:0!important;padding:0!important;overflow:hidden;background:#101e2e;color:#e5f4ff}
+#ba-lab-shell{display:grid;grid-template-columns:220px minmax(0,1fr);height:100dvh;min-height:0;font-size:14px}
+#ba-lab-shell[data-collapsed=true]{grid-template-columns:54px minmax(0,1fr)}
+#ba-lab-nav{background:#0c1724;border-right:1px solid #344f66;padding:12px;overflow:auto;min-width:0}
+#ba-lab-nav h1{font-size:16px;margin:8px 0 20px}#ba-lab-nav h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#91b7cf;margin:20px 0 6px}
+#ba-lab-nav button,#ba-rag-page button,#ba-rag-page select{background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:7px 10px;cursor:pointer;font:inherit}
+#ba-lab-nav button:not(#ba-nav-collapse){display:block;width:100%;text-align:left;margin:3px 0}#ba-lab-nav button[aria-pressed=true],#ba-rag-page button[aria-pressed=true]{background:#175d49;border-color:#8fdfb0}#ba-rag-page button:disabled{opacity:.4;cursor:default}
+#ba-lab-shell [hidden]{display:none!important}#ba-lab-shell[data-collapsed=true] #ba-nav-content{display:none}#ba-nav-collapse{width:100%;text-align:center}
+#ba-lab-main{min-width:0;min-height:0;overflow:hidden}#ba-rag-page{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0}
+#ba-rag-toolbar{padding:12px 16px;border-bottom:1px solid #344f66;background:#132537}#ba-rag-toolbar h1{font-size:18px;margin:0 0 8px}#ba-rag-toolbar p{margin:5px 0}#ba-rag-toolbar .rag-controls,.rag-branch{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#ba-rag-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,24%);min-height:0;min-width:0}#ba-rag-center,#ba-rag-consequences{overflow:auto;min-width:0;min-height:0;padding:16px}#ba-rag-consequences{background:#102236;border-left:1px solid #344f66}#ba-rag-page h2{font-size:17px;margin:0 0 12px}#ba-rag-page h3{font-size:14px;margin:12px 0 8px}#ba-rag-page p{line-height:1.4}#ba-rag-page pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}#ba-rag-page .rag-card{border:1px solid #344f66;border-radius:7px;padding:12px;margin:10px 0;min-width:0}#ba-rag-page ol{padding-left:23px}#ba-rag-page li{margin:8px 0;overflow-wrap:anywhere}#ba-rag-page summary{cursor:pointer}#ba-rag-page select{max-width:100%}#ba-rag-page .rag-muted{color:#a9c2d3;font-size:12px}
+#ba-rag-timeline{padding:8px 16px;border-top:1px solid #344f66;background:#132537;overflow:auto;max-height:38vh}#ba-rag-timeline .rag-branch button{min-width:30px;padding:4px 7px}#ba-rag-timeline h3{display:inline-block;margin:4px 0;font-size:12px}#ba-rag-timeline [data-committed=true]{background:#145c50}#ba-rag-timeline [data-discarded=true]{background:#77512b}#ba-rag-timeline [data-invalid=true]{background:#842c34}#ba-rag-timeline button[aria-pressed=true]{outline:2px solid #b8e1ff;outline-offset:1px}
+#ba-legacy-page{position:relative;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr) auto;overflow:hidden}#ba-legacy-page #mcel-workbench-status{grid-column:1/-1;padding:8px 12px!important;margin:0;position:static}#ba-legacy-page #mcel-workbench,#ba-legacy-page #ba-monitor,#ba-legacy-page #ba-bastion{grid-column:1;grid-row:2;min-width:0;min-height:0;overflow:auto;margin:0!important;width:100%!important}#ba-legacy-page #ba-lab-sidecar{position:static;grid-column:2;grid-row:2;width:260px;max-height:none;overflow:auto}#ba-primary-nav{position:static!important;display:block!important}#ba-evaluator-open{position:static!important;font-size:inherit!important}
+@media(max-width:900px){#ba-lab-shell{grid-template-columns:175px minmax(0,1fr)}#ba-rag-body{grid-template-columns:minmax(0,1fr) minmax(135px,28%)}#ba-rag-center,#ba-rag-consequences{padding:9px}#ba-legacy-page #ba-lab-sidecar{width:180px}}
+@media(max-width:650px){#ba-lab-shell{grid-template-columns:135px minmax(0,1fr)}#ba-rag-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(70px,25%)}#ba-rag-consequences{border-left:0;border-top:1px solid #344f66}#ba-lab-nav{padding:6px}#ba-legacy-page #ba-lab-sidecar{width:115px}}
+/* The Agent view is a transcript, not an operator event log. */
+#ba-rag-chat{display:flex;flex-direction:column;gap:12px;margin:12px 0;min-width:0}
+#ba-rag-chat .rag-message{max-width:min(88%,740px);min-width:0;border:1px solid #456075;border-radius:9px;padding:10px 14px;overflow-wrap:anywhere;white-space:normal;background:#172b3f}
+#ba-rag-chat .rag-request{align-self:flex-end;background:#1c4054;border-color:#49798d}
+#ba-rag-chat .rag-response{align-self:flex-start;width:min(85%,740px);box-sizing:border-box}
+#ba-rag-chat .rag-notice{align-self:center;background:#112337;font-size:13px;max-width:94%}
+#ba-rag-chat .rag-rollback{border-color:#e18b88;background:#412934}
+#ba-rag-chat .rag-message[data-discarded=true]{border-color:#bd9257}
+#ba-rag-chat .rag-message[data-invalid=true]{border-color:#ed8a88;background:#412934}
+#ba-rag-chat .rag-message-head{font-size:12px;color:#b7d2e2;margin-bottom:6px}
+#ba-rag-chat .rag-message-value{font-size:18px;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
+#ba-rag-chat .rag-message-meta{font-size:12px;color:#bad0df;margin-top:8px}
+#ba-rag-chat details{margin-top:8px;font-size:12px}#ba-rag-chat pre{font-size:11px}
+#ba-rag-chat .rag-tool{align-self:stretch;width:auto;max-width:100%;border-radius:6px;background:#112337;box-sizing:border-box}
+#ba-rag-chat .rag-infrastructure{border-color:#456075;background:#101e2e}
+#ba-rag-chat .rag-infrastructure .rag-message-value{font-size:13px;white-space:pre-wrap}
+#ba-rag-chat .rag-tool .rag-message-value{font-size:14px;font-weight:500}
+#ba-rag-chat .rag-code .rag-message-value{font:13px/1.5 monospace;background:#0b1622;padding:10px;border-radius:4px;margin:4px 0;white-space:pre-wrap}
+#ba-rag-chat .rag-narrative{align-self:stretch;max-width:100%;border:0;background:transparent;padding:5px 2px}
+#ba-rag-chat .rag-narrative .rag-message-value{font-size:14px;font-weight:400}
+#ba-rag-chat .rag-tool[data-invalid=true]{border-color:#ed8a88;background:#412934}
+/* Keep the composer fixed below the scrolling transcript, not in the toolbar. */
+#ba-rag-main-column{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0}
+.ba-chat-composer{padding:10px 16px;border-top:1px solid #344f66;background:#132537}
+.ba-chat-composer-row{display:flex;align-items:center;gap:10px;border:1px solid #52768e;border-radius:12px;padding:8px 10px;background:#172b3f}
+#ba-rag-prompt{flex:1;min-width:0;background:#172b3f;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:8px;font:inherit}
+.ba-chat-draft{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:14px}
+.ba-chat-composer .ba-chat-send{background:#276b59;border-color:#8fdfb0;border-radius:50%;width:38px;height:38px;padding:0;font-size:22px;flex:none;line-height:1}
+.ba-chat-composer-hint{margin:6px 0 0;font-size:11px}
+#ba-rag-chat{max-width:860px;margin:12px auto;gap:9px}
+#ba-rag-chat .rag-tool{align-self:flex-start;width:min(92%,740px);max-width:100%}
+#ba-rag-chat .rag-notice:not(.rag-rollback){align-self:flex-start;border:0;background:transparent;padding:3px 8px;max-width:100%}
+#ba-rag-chat .rag-notice:not(.rag-rollback) .rag-message-value{font-size:13px;font-weight:500}
+#ba-rag-chat .rag-notice:not(.rag-rollback) .rag-message-head{display:none}
+#ba-rag-chat .rag-notice:not(.rag-rollback):not([data-discarded=true]) .rag-message-meta{display:none}
+#ba-rag-chat .rag-message-head{margin-bottom:4px}
+#ba-rag-page[data-view=agent] #ba-rag-summary{display:none}
+/* Shared conversation visual language; arithmetic retains its own evidence and authority. */
+#ba-lab-shell .ba-chat-composer{flex:none;box-sizing:border-box;width:100%;color:#e5f4ff}
+#ba-lab-shell .ba-chat-composer-row{max-width:820px;margin:auto;box-sizing:border-box}
+#ba-lab-shell .ba-chat-composer-hint{max-width:820px;margin:6px auto 0;color:#a9c2d3}
+#ba-lab-shell .ba-chat-composer .ba-chat-send{background:#276b59!important;color:#e5f4ff!important;border:1px solid #8fdfb0!important;border-radius:50%!important;width:38px!important;height:38px!important;min-height:38px!important;min-width:38px!important;padding:0!important;font-size:22px!important;flex:none;line-height:1!important;cursor:pointer}
+#ba-lab-shell .ba-chat-send:disabled{opacity:.4;cursor:default}
+#ba-rag-auto-run{flex:none;white-space:nowrap;font-size:12px!important;padding:8px 10px!important}
+#ba-arithmetic-acceptance{max-width:150px;background:#102236;color:#e5f4ff;border:1px solid #52768e;border-radius:6px;padding:6px}
+#ba-rag-chat{max-width:820px;padding:4px 10px 12px;box-sizing:border-box;gap:8px}
+#ba-rag-chat .rag-message{border-radius:10px;background:#14273d;border-color:#355571;padding:10px 12px}
+#ba-rag-chat .rag-request{background:#183447;border-color:#3c6075;max-width:84%}
+#ba-rag-chat .rag-response{border-inline-start:3px solid #526a82;width:min(100%,640px);max-width:96%}
+#ba-rag-chat .rag-tool{width:min(100%,640px);max-width:96%}
+#ba-rag-chat .rag-narrative{border:0;background:transparent}
+#ba-rag-chat .rag-message-head{font-weight:650;font-size:12px;color:#a9c1da}
+#ba-rag-chat .rag-message-value{font-size:15px;line-height:1.45}
+#ba-rag-chat .rag-code .rag-message-value{font-size:13px;line-height:1.5}
+#ba-rag-chat .rag-rollback,#ba-rag-chat .rag-message[data-invalid=true]{border-color:#ed8a88;background:#412934}
+#ba-rag-chat .rag-message[data-discarded=true]:not([data-invalid=true]){border-color:#bd9257}
+#ba-legacy-page #ba-arithmetic-composer{margin-top:auto;padding:8px 0 0;background:transparent}
+@media(max-width:650px){#ba-arithmetic-acceptance{max-width:105px}}
+/* The outer laboratory grid already reserves the sidecar column. */
+body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0!important;width:100%!important;max-width:none!important}
+#ba-legacy-page #ba-arithmetic-composer{display:block!important;min-height:0!important;max-height:none!important;flex:0 0 auto!important;width:100%!important;box-sizing:border-box}
+#ba-legacy-page #ba-arithmetic-composer[hidden]{display:none!important}
+#ba-legacy-page #ba-arithmetic-composer .ba-chat-composer-row{display:flex!important;flex-direction:row!important;align-items:center!important;flex-wrap:nowrap!important;min-width:0}
+#ba-legacy-page #ba-arithmetic-composer .ba-chat-draft{flex:1 1 0;min-width:0;overflow-wrap:normal}
+#ba-legacy-page #ba-arithmetic-acceptance{flex:0 1 140px;min-width:0;width:auto!important}
+#ba-legacy-page [data-mcel-mode-group="live-observation-and-replay"]:has(> [data-mcel-region]:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(190px,28%)!important}
+@media(max-width:760px){#ba-legacy-page [data-mcel-mode-group="live-observation-and-replay"]:has(> [data-mcel-region]:not([hidden])){grid-template-columns:minmax(0,1fr)!important}}
+/* One accordion per observed Agent turn; evidence remains in the nested cards. */
+#ba-rag-accordion-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;max-width:820px;margin:0 auto 6px;font-size:12px;color:#a9c2d3}
+#ba-rag-accordion-controls label{display:flex;align-items:center;gap:5px;margin-right:auto;cursor:pointer}
+#ba-rag-accordion-controls button{padding:4px 8px;font-size:12px}
+#ba-rag-chat .rag-turn-group{margin:0;border:1px solid #355571;border-radius:8px;background:#112337;min-width:0;width:100%;box-sizing:border-box}
+#ba-rag-chat .rag-turn-group>summary{padding:9px 12px;line-height:1.45;overflow-wrap:anywhere;color:#dcefff}
+#ba-rag-chat .rag-group-title{font-weight:650;margin-right:12px;font-size:13px}
+#ba-rag-chat .rag-group-meta{color:#a9c2d3;font-size:12px}
+#ba-rag-chat .rag-turn-group[open]>summary{border-bottom:1px solid #355571}
+#ba-rag-chat .rag-group-body{display:flex;flex-direction:column;gap:8px;padding:8px;min-width:0}
+#ba-rag-chat .rag-turn-group[data-status=invalid],#ba-rag-chat .rag-turn-group[data-status=fail],#ba-rag-chat .rag-turn-group[data-status=recovery]{border-color:#ed8a88}
+#ba-rag-chat .rag-turn-group[data-status=invalid]>summary,#ba-rag-chat .rag-turn-group[data-status=fail]>summary,#ba-rag-chat .rag-turn-group[data-status=recovery]>summary{background:#412934;border-radius:7px}
+#ba-rag-chat .rag-turn-group[data-status=discarded]{border-color:#bd9257}
+#ba-rag-chat .rag-turn-group[data-status=discarded] .rag-group-meta{color:#e4bd84}
+#ba-rag-chat .rag-turn-group[data-status=invalid] .rag-group-meta,#ba-rag-chat .rag-turn-group[data-status=fail] .rag-group-meta{color:#f3aaa8}
+
+/* Closed folds occupy one text line, not a card. History folds nest recursively. */
+#ba-rag-chat{gap:0}
+#ba-rag-chat .rag-fold{margin:0;padding:0;border:0;border-radius:0;background:transparent;width:100%;min-width:0;box-sizing:border-box}
+#ba-rag-chat .rag-fold>summary{display:block;list-style:none;cursor:pointer;padding:0 3px;line-height:20px;height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:#dcefff;border:0;border-radius:0;background:transparent}
+#ba-rag-chat .rag-fold>summary::-webkit-details-marker{display:none}
+#ba-rag-chat .rag-fold>summary::before{content:attr(data-marker);display:inline-block;margin-right:6px;color:#a9c2d3;font-family:monospace}
+#ba-rag-chat .rag-fold[open]>summary::before{content:'v'}
+#ba-rag-chat .rag-fold[data-status=invalid]>summary,#ba-rag-chat .rag-fold[data-status=fail]>summary,#ba-rag-chat .rag-fold[data-status=recovery]>summary{color:#f3aaa8;background:transparent}
+#ba-rag-chat .rag-fold[data-status=discarded]>summary{color:#e4bd84}
+#ba-rag-chat .rag-group-title,#ba-rag-chat .rag-group-meta{font-size:12px}
+#ba-rag-chat .rag-group-body,#ba-rag-chat .rag-history-body{display:flex;flex-direction:column;gap:0;padding:0 0 0 12px;min-width:0}
+#ba-rag-chat .rag-fold:not([open])>div,#ba-rag-chat .rag-fold:not([open])>article{display:none}
+#ba-rag-chat .rag-widget-fold[open]>article{margin:3px 0 6px}
+</style>
+<div id="ba-lab-shell" data-collapsed="false">
+<nav id="ba-lab-nav" aria-label="Laboratory navigation">
+<button id="ba-nav-collapse" type="button" aria-label="Collapse navigation" aria-expanded="true" aria-controls="ba-nav-content">☰</button>
+<div id="ba-nav-content"><h1>Byzantine Agent Lab</h1><h2>Experiments</h2>
+<button id="ba-rag-open" type="button" aria-pressed="false">Bastioned RAG recovery</button>
+<button id="ba-arithmetic-open" type="button" aria-pressed="false">Arithmetic verification</button>
+<div id="ba-rag-nav" hidden><h2>Current experiment</h2>
+<button data-rag-view="configuration" type="button">Configuration</button>
+<button data-rag-view="overview" type="button">Execution overview</button>
+<button data-rag-view="agent" type="button">Agent</button>
+<button data-rag-view="monitor" type="button">Monitor</button>
+<button data-rag-view="hub" type="button">Stable Hub</button>
+<button data-rag-view="workspace" type="button">Workspace</button>
+<h2>Results</h2><button data-rag-view="evaluator" type="button">Lab evaluator</button><button data-rag-view="qualification" type="button">Qualification</button><button data-rag-view="economics" type="button">Economics</button><button data-rag-view="history" type="button">Run history</button></div>
+<div id="ba-arithmetic-nav" hidden><h2>Current experiment</h2><!-- BA_LEGACY_NAV --></div></div></nav>
+<main id="ba-lab-main">
+<section id="ba-rag-page" aria-label="Live Byzantine recovery simulation" hidden>
+<header id="ba-rag-toolbar"><h1>Bastioned RAG command recovery · BA06D7</h1><div class="rag-controls"><button id="ba-rag-start" type="button">Start stepped run</button><button id="ba-rag-pause" type="button" disabled>Pause</button><button id="ba-rag-resume" type="button" disabled>Auto-run</button><button id="ba-rag-step" type="button" disabled>Step event</button><strong id="ba-rag-status" role="status">Idle</strong></div>
+<p><span class="rag-muted">Live execution: </span><strong id="ba-rag-progress">—</strong> · <span id="ba-rag-counts">—</span> · <span id="ba-rag-cost">—</span></p></header>
+<div id="ba-rag-body"><div id="ba-rag-main-column"><section id="ba-rag-center" aria-label="Selected observation perspective"><h2 id="ba-rag-view-title">Agent conversation</h2><p id="ba-rag-position" class="rag-muted">Following live observations</p>
+<section data-rag-panel="configuration" hidden><p>Owner-only lab. Actual disposable Hub / FoundationDB / Docker / Btrfs execution. Deterministic Agent, not neural inference.</p><p>Fixed 15-step guide-command fixture; no arbitrary shell. Enter the example mission in the Agent composer and Send once to run automatically through recovery and return control. Sampled independent verification, retrospective reassessment and checkpoint recovery. No configurable production topology or arbitrary queries.</p><p>Starts paused at the first real checkpoint. Send in the Agent conversation advances to the next checkpoint or rollback. Auto-run beside Send continues through all remaining boundaries until paused or finished; Step event in other views advances one internal boundary. Pause takes effect at the next observation boundary; Monitor activity already in flight can finish. Pauses time out after five minutes. Starting again is available only after the active run ends.</p></section>
+<section data-rag-panel="overview agent monitor hub evaluator economics history"><p id="ba-rag-perspective-note" class="rag-muted"></p><div id="ba-rag-summary" class="rag-card"></div><div id="ba-rag-accordion-controls" aria-label="Conversation display" hidden><label><input id="ba-rag-auto-shrink" type="checkbox" checked> Auto-shrink completed groups</label><button id="ba-rag-expand-all" type="button">Expand all</button><button id="ba-rag-collapse-all" type="button">Collapse all</button></div><div id="ba-rag-chat" role="region" aria-label="Agent conversation" hidden></div><div id="ba-rag-raw-events"><h3>Observed events</h3><ol id="ba-rag-events"></ol></div></section>
+<section data-rag-panel="workspace" hidden><div class="rag-card"><h3>Workspace at selected checkpoint</h3><select id="ba-rag-file" aria-label="Generated file"></select><p id="ba-rag-workspace-meta">—</p><pre id="ba-rag-preview"></pre><details><summary>File hash manifest</summary><pre id="ba-rag-manifest"></pre></details></div></section>
+<section data-rag-panel="qualification" hidden><h3>Qualification and economic report</h3><pre id="ba-rag-result"></pre></section>
+</section><form id="ba-rag-composer" class="ba-chat-composer" aria-label="Agent conversation controls" hidden><div id="ba-rag-composer-row" class="ba-chat-composer-row"><input id="ba-rag-prompt" type="text" maxlength="512" aria-label="Deterministic mission prompt" placeholder="Build the travel guide and prepare it for review."><button id="ba-rag-example" type="button">Use example</button><div id="ba-rag-draft" class="ba-chat-draft" aria-live="polite">Start the fixed laboratory mission.</div><button id="ba-rag-auto-run" type="button" aria-label="Auto-run conversation" aria-pressed="false" title="Continue automatically through remaining Agent turns" disabled>▶ Auto-run</button><button id="ba-rag-send" class="ba-chat-send" type="submit" aria-label="Send next turn" title="Send next turn">↑</button></div><p id="ba-rag-composer-hint" class="rag-muted ba-chat-composer-hint">Fixed experiment · no free-form commands.</p></form></div><aside id="ba-rag-consequences" aria-label="Consequences — operator observation"><h2>Consequences</h2><p class="rag-muted">Operator observation · not Agent evidence</p><ol id="ba-rag-consequence-events"></ol></aside></div>
+<footer id="ba-rag-timeline" aria-label="Shared checkpoint timeline"><div class="rag-controls"><strong>Observation timeline</strong> <button id="ba-rag-follow" type="button" aria-pressed="true">Follow live</button> <select id="ba-rag-checkpoint" aria-label="Checkpoint"></select></div>
+<h3>Original branch</h3><div class="rag-branch" id="ba-rag-original"></div><h3>Recovered branch</h3><div class="rag-branch" id="ba-rag-recovered"></div><p class="rag-muted">Green: committed · amber: discarded · red: invalidated. Selecting a checkpoint changes observation only, not execution.</p></footer>
+</section>
+<!-- BA_LEGACY_VIEW -->
+</main></div>

@@ -117,3 +117,12 @@ def credit_wei_product(tokens: Any, credits_per_token_wei: Any) -> int:
     except (TypeError, ValueError):
         clean_tokens = 0
     return max(0, clean_tokens) * positive_credit_wei(credits_per_token_wei)
+
+
+def exact_selection_credit_wei(value: Any, *, field_name: str) -> int:
+    """Strict decimal text for requester economic limits, including zero."""
+    import re
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,18})?", value):
+        raise CreditUnitError(f"{field_name}: expected nonnegative decimal credits (up to 10 whole and 18 fractional digits)")
+    whole, _, fraction = value.partition(".")
+    return int(whole) * CREDIT_WEI_PER_CREDIT + int(fraction.ljust(18, "0"))

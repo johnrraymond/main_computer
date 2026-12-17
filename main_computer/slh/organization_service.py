@@ -22,7 +22,7 @@ from .api import SLHAPI
 from .authority import SLHAuthority, SLHError
 from .managed_gateway import SLHManagedGateway, SLHMarketplaceProxy, transport_identity
 from .organization_state import read_config, save_config, OrganizationConfigError
-from .organization_process import registered_process
+from .organization_process_state import registered_process
 from .organization_failure import record_listener_bind_failure
 from .storage import slh_state_dir
 from .marketplace_auto import AutomaticMarketplace, read_settings

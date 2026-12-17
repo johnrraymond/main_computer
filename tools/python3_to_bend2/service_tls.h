@@ -145,6 +145,18 @@ static inline SORef so_tls_socket_peer(SOValue *sock,SOValue *binary){
     int actual=der_(cert,&at);free_(cert);SORef r=actual==len?so_bytes_new(buf,(size_t)len):so_err("SSLError","certificate serialization failed");free(buf);
     if(r&&so_get(r)->kind==PY3_SOBJ_BYTES)w->tls_observed=1;return r;
 }
+/* Reuse the native SSLContext and nonblocking SSL_accept machinery. */
+static inline int so_tls_server_context_ready(SOValue *ctx){
+    TLS_FN(check_,"SSL_CTX_check_private_key",int,const void *);
+    return ctx&&ctx->kind==PY3_SOBJ_TLS_CONTEXT&&ctx->num==17&&ctx->tls_ctx&&check_&&check_(ctx->tls_ctx)==1&&so_tls_symbol("SSL_new")&&so_tls_symbol("SSL_set_fd")&&so_tls_symbol("SSL_free")&&so_tls_symbol("SSL_accept");
+}
+static inline int so_tls_ws_attach(SOValue *ctx,SOWire *w){
+    TLS_FN(new_,"SSL_new",void *,void *);TLS_FN(fd_,"SSL_set_fd",int,void *,int);
+    if(!w||w->listener||w->tls||w->fd<0||!so_tls_server_context_ready(ctx)||!new_||!fd_)return 0;
+    void *ssl=new_(ctx->tls_ctx);if(!ssl)return 0;
+    if(fd_(ssl,w->fd)!=1){so_tls_socket_free(ssl);return 0;}
+    w->tls=ssl;w->tls_handshake=0;return 1;
+}
 /* The linked HTTP adapter owns the accepted descriptor. Keep that wire
  * identity, transfer the socket wrapper, and never enable HTTP I/O until
  * SSL_accept succeeds. The old wrapper is detached, as in CPython. */

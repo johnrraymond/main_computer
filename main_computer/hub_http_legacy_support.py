@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from main_computer.models import ChatAttachment, ChatMessage
-from main_computer.multisession_key_signing import normalize_chain_id
+from main_computer.hub_multisession_protocol import HUB_MULTISESSION_KEY_EXPECTED_CHAIN_ID
 
 DEFAULT_HUB_PORT = 8770
 ALLFATHER_HUB_REMOTE_MANIFEST_PATH = Path(__file__).resolve().parent / "config" / "allfather_hub_remote_manifest.json"
@@ -65,7 +65,6 @@ def load_allfather_hub_remote_manifest() -> dict[str, Any]:
     payload.setdefault("path", str(path))
     return payload
 
-HUB_MULTISESSION_KEY_EXPECTED_CHAIN_ID = normalize_chain_id("0x28757b2")
 HUB_MULTISESSION_KEY_MAX_AGE_MINUTES = 15
 
 class HubPaymentRequired(ValueError):

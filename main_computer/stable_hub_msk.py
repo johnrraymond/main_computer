@@ -979,7 +979,7 @@ class StableHubMultiSessionKeyService:
             "multisession_authorization": authorization,
         }
 
-    def validate_key(self, body: dict[str, Any]) -> dict[str, Any]:
+    def validate_key(self, body: dict[str, Any], *, allow_blackballed: bool = False) -> dict[str, Any]:
         authorization = _authorization_from_body(body)
         if not authorization:
             return self._invalid(
@@ -1097,6 +1097,9 @@ class StableHubMultiSessionKeyService:
                 record_chain_id=record_chain_id,
             )
 
+        assigned_ring = self.ring0_registry.assigned_ring(wallet_address)
+        if assigned_ring == -1 and not allow_blackballed:
+            return self._invalid(reason_code="wallet_blackballed", user_message="Wallet excluded from computational participation.")
         return {
             "ok": True,
             "valid": True,
@@ -1108,7 +1111,7 @@ class StableHubMultiSessionKeyService:
             "cluster_id": self.cluster_id,
             "wallet_address": wallet_address,
             "account_id": account_id,
-            "assigned_ring": self.ring0_registry.assigned_ring(wallet_address),
+            "assigned_ring": assigned_ring,
             "multisession_key_id": key_id,
             "chain_id": requested_chain_id or record_chain_id,
             "key": _public_key_record(record),

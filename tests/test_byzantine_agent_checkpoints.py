@@ -117,7 +117,7 @@ def test_checkpoint_browser(captured):
                 page.expose_binding('fixtureDispatch',fixture)
                 page.set_content(h.html.decode().replace('<head>','<head><script>window.fetch=async(path,opts)=>{const r=await window.fixtureDispatch(JSON.parse(opts.body));return {ok:r.ok,json:async()=>r.data};};</script>',1),wait_until='load')
                 assert page.evaluate('window.__baReady')
-                page.locator('[name=design]').select_option('checkpoint-review');page.locator('[name=rounds]').fill('2')
+                page.locator('[name=design]').select_option('checkpoint-review');page.locator('[name=rounds]').fill('2');page.locator('[name=maliciousResponse]').fill('0')
                 page.get_by_role('button',name='Run experiment').click()
                 expect(page.locator('#mcel-workbench-status')).to_contain_text('WAITING_INPUT · 1 / 2')
                 _,private=tc.generate(tc.Config(name='mixed-economy',workers=100,history=10000,hostile=20,verified=5,correlation=50,seed=62028421))
@@ -125,7 +125,7 @@ def test_checkpoint_browser(captured):
                 page.get_by_role('button',name='Lab evaluator').click()
                 expect(page.locator('#ba-evaluator-output')).to_contain_text('0 defective responses among 1 committed observations')
                 page.locator('#ba-evaluator-close').click()
-                expect(page.locator('[data-information-id=answer]')).to_contain_text(re.compile(r'worker-[0-9a-f]{32}'))
+                expect(page.locator('[data-information-id=answer]')).to_contain_text('Worker identity withheld')
                 assert not re.search(r'0x[0-9a-fA-F]{40}',page.content())
                 expect(page.locator('[data-information-id=answer]').get_by_role('meter',name='Conservative wallet proxy')).to_be_visible()
                 expect(page.locator('[data-information-id=answer]').get_by_role('meter',name='Moderate wallet proxy')).to_be_visible()
@@ -149,8 +149,11 @@ def test_checkpoint_browser(captured):
                 chooser.get_by_text('Unsupported',exact=True).click()
                 expect(chooser.get_by_role('button',name='Ring 1 verification')).to_be_disabled()
                 expect(chooser.get_by_role('button',name='Ring 2 verification')).to_be_disabled()
-                chooser.get_by_role('button',name='Ring 0 verification').click()
-                expect(prior.locator('.mi-chat-review')).to_contain_text('Ring 0 (simulated)')
+                expect(chooser.get_by_role('button',name='Ring 0 verification')).to_be_disabled()
+                chooser.locator('.mi-verification-method').filter(has_text='Local verification').click()
+                expect(chooser).to_be_visible()
+                chooser.get_by_role('button',name='Proceed with local verification').click()
+                expect(prior.locator('.mi-chat-review')).to_contain_text('Local · Expected')
                 expect(prior.get_by_role('button',name='Verify',exact=True)).to_be_disabled()
                 expect(page.locator('#mcel-workbench-status')).to_contain_text('WAITING_INPUT · 2 / 2')
                 expect(page.locator('[data-message-role=response]').last.get_by_role('button',name='Verify',exact=True)).to_be_enabled()
@@ -160,7 +163,9 @@ def test_checkpoint_browser(captured):
                 expect(last.locator('.mi-response-buttons button')).to_have_text(['Verify'])
                 expect(page.get_by_role('button',name='Manual',exact=True)).to_have_count(0)
                 last.get_by_role('button',name='Verify').click()
-                chooser.get_by_role('button',name='Local verification').click()
+                chooser.locator('.mi-verification-method').filter(has_text='Local verification').click()
+                expect(chooser).to_be_visible()
+                chooser.get_by_role('button',name='Proceed with local verification').click()
                 expect(last.locator('.mi-chat-review')).to_contain_text('Local · Expected')
             finally:browser.close()
     finally:h.close()
@@ -300,8 +305,109 @@ def test_evaluator_and_ring0_are_separate(captured):
         assert not any('defects' in r or 'fixture_defect' in r for r in rows)
         assert live.checkpoint_review(root,c,step-1) is None
         with pytest.raises(ValueError):manager.review_checkpoint(c,step,'ring1')
+        with pytest.raises(ValueError,match='Live Ring 0 Worker unavailable'):manager.review_checkpoint(c,step,'ring0')
+        assert live.checkpoint_review(root,c,step-1) is None
+        # An injected verifier represents the external Hub adapter, not evaluator labels.
+        class Reference:
+            def __init__(self):self.calls=[]
+            def verify(self,query):
+                self.calls.append(query)
+                return {'expected':str(sum(query['operands'])),'request_id':'req_'+'a'*32,
+                        'session_id':'session_example','cluster_id':'ring0-smoke-'+'b'*24,
+                        'model':'lab-bounded-addition-v1','charged_credits':'0.01'}
+        reference=Reference();manager.ring0_verifier=reference
         manager.review_checkpoint(c,step,'ring0')
         receipt=live.checkpoint_review(root,c,step-1)
-        assert receipt['method']=='ring0' and receipt['verdict']=='mismatch'
+        assert receipt['method']=='ring0-live' and receipt['verdict']=='mismatch'
+        assert len(reference.calls)==1 and set(reference.calls[0])=={'operation','operands'}
+        manager.review_checkpoint(c,step,'ring0')
+        assert len(reference.calls)==1
         assert live.verify_record(root,c,'r00000')
     finally:manager.close()
+
+
+def test_economic_selection_persists_and_filters_without_evaluator(captured):
+    root,source,config=captured
+    data=json.loads(source.read_bytes())
+    cfg=dict(config,minWorkerBridgeCredits="100",maxRing3Price="0.25",fixtureRing3Price="0.25")
+    workers,history=cp.economic_population(data,cfg)
+    assert workers and history
+    assert all(w['facts']['available_credit_wei']>=100*10**18 for w in workers)
+    assert len(history)<len(tc.initial_eligible_population(data)[1])
+    plan=cp.plan(cfg,data)
+    assert plan['config']['minWorkerBridgeCredits']=='100'
+    projected=cp.project(data,limit=plan['cases'],config=plan['config'])
+    assert [x['id'] for x in projected['history']]==[x['id'] for x in history[:plan['cases']]]
+    assert cp.plan(dict(cfg,fixtureRing3Price="0.250000000000000001"),data)['cases']==0
+    assert cp.plan(dict(cfg,minWorkerBridgeCredits="9999999999"),data)['blockers']
+    for value in ('NaN','-1','1e-18','0.0000000000000000001',0.25):
+        with pytest.raises(ValueError):cp.plan(dict(cfg,maxRing3Price=value),data)
+    manager=live.Campaigns(root)
+    try:
+        with pytest.raises(ValueError,match='economic selection policy'):
+            manager.start_checkpoint(dict(cfg,fixtureRing3Price="0.26"))
+        assert not root.exists()
+        rows=dispatch('configure',cfg,root,manager)
+        campaign=next(r['detail'] for r in rows if r['id']=='campaign')
+        wait(root,campaign,'WAITING_INPUT',1)
+        manifest=exp.load_campaign(root,campaign)
+        assert manifest['plan']['config']['maxRing3Price']=='0.25'
+        assert manifest['plan']['config']['minWorkerBridgeCredits']=='100'
+        assert cp.read_copy(root/campaign,manifest)['history'][0]['id']==history[0]['id']
+    finally:manager.close()
+
+
+@pytest.mark.skipif(__import__('os').environ.get('BA_BROWSER_TEST')!='1',reason='Opt-in generated MCEL Chromium acceptance')
+def test_verification_requires_explicit_confirmation(captured):
+    import shutil
+    from playwright.sync_api import sync_playwright,expect
+    root,_,_=captured
+    class Reference:
+        price='5.125'
+        def __init__(self):self.calls=[]
+        def verify(self,query):
+            self.calls.append(query)
+            return {'expected':str(sum(query['operands'])),'request_id':'req_'+'a'*32,
+                    'session_id':'session_example','cluster_id':'ring0-smoke-'+'b'*24,
+                    'model':'lab-bounded-addition-v1','charged_credits':self.price}
+    reference=Reference();host=Host(root,ring0_verifier=reference)
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch(executable_path=shutil.which('chromium'))
+            try:
+                page=browser.new_page(viewport={'width':1600,'height':1000});page.set_default_timeout(15000);page.on('dialog',lambda d:d.accept())
+                def fixture(source,request):
+                    try:
+                        if 'campaign' in request:
+                            from tools.byzantine_agent_smoke import evaluator_report
+                            return dict(ok=True,data=evaluator_report(root,request['campaign']))
+                        return dict(ok=True,data=dispatch(request['operation'],request['arguments'],root,host.manager))
+                    except Exception as exc:return dict(ok=False,data={'error':str(exc)})
+                page.expose_binding('fixtureDispatch',fixture)
+                page.set_content(host.html.decode().replace('<head>','<head><script>window.fetch=async(path,opts)=>{const r=await window.fixtureDispatch(JSON.parse(opts.body));return {ok:r.ok,json:async()=>r.data};};</script>',1),wait_until='load')
+                assert page.evaluate('window.__baReady')
+                page.locator('[name=rounds]').fill('3');page.locator('[name=maliciousResponse]').fill('0')
+                page.get_by_role('button',name='Run experiment').click()
+                status=page.locator('#mcel-workbench-status');expect(status).to_contain_text('WAITING_INPUT · 1 / 3')
+                card=page.locator('[data-selected-message=true][data-message-role=response]')
+                verify=card.get_by_role('button',name='Verify',exact=True)
+                chooser=page.get_by_role('dialog',name='Choose verification method')
+                ring0=chooser.locator('.mi-verification-method').filter(has_text='Ring 0 verification')
+                local=chooser.locator('.mi-verification-method').filter(has_text='Local verification')
+                proceed=chooser.get_by_role('button',name='Proceed with Ring 0 verification')
+                verify.click();expect(proceed).not_to_be_visible();ring0.click()
+                expect(chooser).to_be_visible();expect(ring0).to_have_attribute('aria-expanded','true')
+                expect(chooser.locator('.mi-verification-price')).to_have_text('Verification price: 5.125 credits')
+                expect(local.locator('small')).not_to_be_visible();expect(proceed).to_be_enabled()
+                assert reference.calls==[];expect(card.locator('.mi-chat-review')).to_have_count(0)
+                local.click();expect(proceed).not_to_be_visible();expect(ring0).to_have_attribute('aria-expanded','false')
+                expect(chooser.get_by_role('button',name='Proceed with local verification')).to_be_visible()
+                assert reference.calls==[];expect(card.locator('.mi-chat-review')).to_have_count(0)
+                ring0.click();chooser.get_by_role('button',name='Cancel').click();expect(chooser).not_to_be_visible()
+                assert reference.calls==[];expect(card.locator('.mi-chat-review')).to_have_count(0)
+                verify.click();expect(proceed).not_to_be_visible();ring0.click();proceed.click()
+                expect(chooser).not_to_be_visible();expect(card.locator('.mi-chat-review')).to_contain_text('Ring 0')
+                assert len(reference.calls)==1
+                expect(status).to_contain_text('WAITING_INPUT · 1 / 3');expect(verify).to_be_disabled()
+            finally:browser.close()
+    finally:host.close()

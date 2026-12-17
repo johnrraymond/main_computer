@@ -46,15 +46,13 @@ def _db_admission(path):
         return lock
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_OBSERVATION_AGE_SECONDS = 120
-_SHA256 = re.compile(r'^[a-f0-9]{64}$')
-_NONNEGATIVE = re.compile(r'^(0|[1-9][0-9]*)$')
 
 
 def _nonnegative_wei(value, field):
     if isinstance(value, bool) or not isinstance(value, (str, int)):
         raise SLHError('INVALID_HUB_BALANCE', 502)
     raw = str(value)
-    if len(raw) > 78 or not _NONNEGATIVE.fullmatch(raw):
+    if len(raw) > 78 or not (raw == '0' or re.fullmatch(r'[1-9][0-9]*', raw)):
         raise SLHError('INVALID_HUB_BALANCE', 502)
     return int(raw)
 
@@ -152,7 +150,7 @@ class HubCreditReader:
         self.scheme = parsed.scheme
         self.tls_sha256 = tls_sha256
         if tls_sha256 is not None and (not isinstance(tls_sha256, str) or
-                                       not _SHA256.fullmatch(tls_sha256)):
+                                       not re.fullmatch(r'^[a-f0-9]{64}$', tls_sha256)):
             raise SLHError('INVALID_HUB_TLS_PIN', 400)
         if self.scheme == 'http' and (self.host not in ('127.0.0.1', '::1', 'localhost') or tls_sha256):
             raise SLHError('UNTRUSTED_HUB_ORIGIN', 409)

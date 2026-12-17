@@ -73,6 +73,10 @@ $replacement.SetSecurityDescriptorSddlForm($sddl, [System.Security.AccessControl
 
 
 def _run(path, script):
+    # This is exclusively a Windows DACL adapter. Never invoke PowerShell as
+    # a substitute for POSIX ownership/mode checks on the Linux resident.
+    if os.name != 'nt':
+        raise PermissionError('ORG_SIGNER_ACL_OPERATION_FAILED')
     try:
         return subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
                               env={**os.environ, 'MCEL_R01_ACL_PATH': str(path)},

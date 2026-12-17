@@ -345,11 +345,14 @@ def candidate(root, source, review):
         return {'status':'BLOCKED','reason':str(exc) if isinstance(exc,ValueError) and str(exc).isupper() else 'CANDIDATE_MANIFEST_INCOMPLETE'}
 
 
-def historical(root, *, include_release=True, progress=None):
+def historical(root, *, include_release=True, progress=None, only_keys=None):
     """Discover existing scoped proof; no invocation of any test or live operation."""
     found={}; rejected=[]
     update = progress or (lambda message: None)
+    def wanted(*keys):
+        return only_keys is None or bool(set(keys).intersection(only_keys))
     def load(key, path, validator, *, diagnose=None):
+        if not wanted(key): return
         p=root/path
         update(f"evidence {key} BEGIN")
         if not p.is_file():
@@ -360,7 +363,8 @@ def historical(root, *, include_release=True, progress=None):
             found[key]={'path':path.as_posix(),'sha256':sha(p),'disposition':'HISTORICAL_SCOPED_ONLY'}
             outcome = "ADMITTED_HISTORICAL"
         except Exception as exc:
-            entry={'key':key,'path':path.as_posix(),'reason':'SCOPED_REPORT_NOT_VERIFIED'}
+            entry={'key':key,'path':path.as_posix(),'reason':'SCOPED_REPORT_NOT_VERIFIED',
+                   'detail_reason':'VALIDATOR_POSTCONDITIONS_NOT_VERIFIED'}
             if not (isinstance(exc, ValueError) and str(exc) == 'SCOPED_REPORT_NOT_VERIFIED'):
                 entry.update(exception_detail(exc))
             if diagnose is not None:
@@ -424,11 +428,12 @@ def historical(root, *, include_release=True, progress=None):
     # not trust its aggregate PASS string or call its optional live runner.
     update("worker consolidated receipt discovery")
     try:
-        from tools import worker_consolidated_acceptance as r06
-        lanes, bad=r06.discover(root)
-        for key, value in lanes.items():
-            found[key]={**value,'disposition':'HISTORICAL_SCOPED_ONLY'}
-        rejected.extend(bad)
+        if wanted('R03A','R03B','R03C','R04','R05'):
+            from tools import worker_consolidated_acceptance as r06
+            lanes, bad=r06.discover(root)
+            for key, value in lanes.items():
+                found[key]={**value,'disposition':'HISTORICAL_SCOPED_ONLY'}
+            rejected.extend(bad)
     except Exception as exc:
         rejected.append({'key':'R06','reason':'HISTORICAL_VALIDATOR_UNAVAILABLE','error_class':type(exc).__name__})
     from tools import fa10b_native_worker as native_worker
@@ -442,7 +447,7 @@ def historical(root, *, include_release=True, progress=None):
          diagnose=lambda r:native_scope_diagnostic(r,native_requester.manifest))
     update("browser historical receipts")
     browser_path=p/'mcel-worker-live-functional/report.json'
-    if (root/browser_path).is_file():
+    if wanted("browser-requester-enforcement", "browser-work-cycle", "browser-wallet-msk", "browser-offer-registration", "fa05-wallet-msk", "fa05-offer-registration") and (root/browser_path).is_file():
         try:
             from tools import mcel_worker_live_functional_acceptance as live
             browser=obj(root/browser_path)
@@ -480,7 +485,7 @@ def historical(root, *, include_release=True, progress=None):
     # Late cleanup is separate evidence, never a fabricated browser PASS.
     update("late cleanup recovery receipts")
     from tools.fa12_reconcile_completed import validate_recovery
-    for archive in sorted((root/browser_path.parent/'fa12').glob('*/late-cleanup-recovery-v2'),reverse=True):
+    for archive in sorted((root/browser_path.parent/'fa12').glob('*/late-cleanup-recovery-v2'),reverse=True) if wanted('browser-work-cycle','fa05-wallet-msk','fa05-offer-registration') else ():
         proof=validate_recovery(root,archive)
         if proof is None:
             rejected.append({'key':'fa12-late-cleanup','reason':'RECOVERY_WITNESS_INVALID','path':archive.relative_to(root).as_posix()})
@@ -490,12 +495,14 @@ def historical(root, *, include_release=True, progress=None):
         break
     update("source preflight receipt discovery")
     from tools.release_certification_checks import valid_preflight
-    from tools.release_diagnosis import build_source_manifest
+    from tools.release_diagnosis import build_source_manifest, source_manifest_drift
     current_manifest = None
     manifest_error = None
     historical_preflight = None
-    for path in sorted((root/'release_reports').glob('*.json'),key=lambda x:x.stat().st_mtime_ns,reverse=True) if include_release else ():
-        load('source-preflight',path.relative_to(root),lambda r:valid_preflight(r,root))
+    for path in sorted((root/'release_reports').glob('*.json'),key=lambda x:x.stat().st_mtime_ns,reverse=True) if include_release and wanted('source-preflight') else ():
+        load('source-preflight',path.relative_to(root),lambda r:valid_preflight(r,root),
+             diagnose=lambda r: {'detail_reason': ('SOURCE_PREFLIGHT_MANIFEST_CHANGED' if (r.get('source_manifest_drift') or {}).get('status') == 'CHANGED' else 'SOURCE_PREFLIGHT_MANIFEST_UNVERIFIED') if r.get('source_manifest_unchanged') is not True else 'SOURCE_PREFLIGHT_POSTCONDITIONS_INVALID',
+                 'source_baseline_error': r.get('source_manifest_baseline_error'), 'source_final_error': r.get('source_manifest_final_error'), 'source_manifest_drift': r.get('source_manifest_drift')})
         if 'source-preflight' in found:
             if current_manifest is None and manifest_error is None:
                 try:
@@ -508,6 +515,7 @@ def historical(root, *, include_release=True, progress=None):
                 found['source-preflight']['current_scope_verified'] = False
                 found['source-preflight']['source_comparison_error'] = manifest_error
             found['source-preflight']['matches_current_source'] = matched
+            found['source-preflight']['current_source_manifest_drift'] = source_manifest_drift(obj(path).get('source_manifest'), current_manifest)
             if matched:
                 break
             if historical_preflight is None:
@@ -515,7 +523,7 @@ def historical(root, *, include_release=True, progress=None):
             found.pop('source-preflight')
     if 'source-preflight' not in found and historical_preflight is not None:
         found['source-preflight'] = historical_preflight
-    if include_release:
+    if include_release and wanted('install-release-fixtures'):
         from tools.install_recovery_smoke import RELEASE_BASE
         from tools.release_certification_checks import installation_fixture_proof
         paths = sorted((root/RELEASE_BASE).glob('*/report.json'),
@@ -548,7 +556,7 @@ def historical(root, *, include_release=True, progress=None):
     }
     update("historical failed-work and cancellation receipt discovery")
     seen=set()
-    for path in sorted((root/p/'mcel_worker_employment_acceptance').glob('*/report.json'), key=lambda x:x.stat().st_mtime_ns, reverse=True):
+    for path in sorted((root/p/'mcel_worker_employment_acceptance').glob('*/report.json'), key=lambda x:x.stat().st_mtime_ns, reverse=True) if wanted('fa02-failed-work','fa02-cancelled-offer') else ():
         try: row=obj(path)
         except Exception: continue
         lane=negative_lanes.get(row.get('scope'))
@@ -913,6 +921,7 @@ def producer_diagnostic(root, key, prior_paths):
                                    or receipt.get('source_manifest_final_error') else 'SOURCE_PREFLIGHT_MANIFEST_CHANGED'),
                         'source_baseline_error': receipt.get('source_manifest_baseline_error'),
                         'source_final_error': receipt.get('source_manifest_final_error'),
+                        'source_manifest_drift': receipt.get('source_manifest_drift'),
                         'diagnostic_report': path.relative_to(root).as_posix()}
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError, SyntaxError):
         return None
@@ -970,7 +979,7 @@ def receipt_observations(root, key, prior):
             # Do not copy arbitrary live receipts (they may contain authority material).
             allowed = ('status','reason','receipt_blocker','error','error_class','error_message','traceback',
                        'functional_result','exit_code','changed_paths_during_run','source_baseline_error','source_fingerprint','source_fingerprint_after','source_before','source_after','regressions','cleanup_error_class','cleanup_diagnostic',
-                       'source_final_error','tests','failures','skipped','passed','total','junit','log')
+                       'source_final_error','source_manifest_drift','tests','failures','skipped','passed','total','junit','log')
             row['observed'] = sanitized({k: receipt[k] for k in allowed if k in receipt})
             if key == 'source-preflight':
                 detail = root/'runtime/reports/release-preflight-diagnostics'/path.stem/'observations.json'
@@ -982,6 +991,27 @@ def receipt_observations(root, key, prior):
             row['read_error'] = exception_detail(exc)
         observations.append(row)
     return observations
+
+
+def proof_receipt_validation(key, found, rejected):
+    """Project the existing validators' decision; never admit from diagnostics."""
+    from tools.release_proof_provenance import needs_refresh
+    proof = found.get(key)
+    failures = [bad for bad in rejected if bad.get('key') == key]
+    if proof is not None:
+        scope = proof.get('source_scope_comparison', {})
+        current = not needs_refresh(proof)
+        reason = ('SCOPED_SOURCE_EQUIVALENT' if scope.get('equivalent') is True
+                  else scope.get('reason') if not current and scope.get('reason')
+                  else 'CURRENT_SCOPE_VERIFIED' if proof.get('matches_current_source') is True
+                  else 'HISTORICAL_SCOPE_VALID' if current else 'CURRENT_APPLICABILITY_UNVERIFIED')
+        return sanitized({'status': 'VALID' if current else 'SCOPE_BLOCKED',
+                          'reason': reason, 'validator_result': proof,
+                          'rejected_receipts': failures, 'certification_evidence': False})
+    return sanitized({'status': 'REJECTED' if failures else 'MISSING',
+                      'reason': (failures[0].get('detail_reason') or failures[0].get('reason'))
+                                if failures else 'NO_VALIDATED_RECEIPT_FOUND',
+                      'rejected_receipts': failures, 'certification_evidence': False})
 
 
 def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signing=False, progress=False, checkpoint=None):
@@ -1023,6 +1053,8 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
                 if key in found:
                     rows[key]['historical_only'] = True
                 update(f"proof {key} {rows[key]['status']}")
+        for key, row in rows.items():
+            row['receipt_validation'] = proof_receipt_validation(key, found, rejected)
         update(f"commands={len(groups)} reused={sum(row['status']=='REUSED' for row in rows.values())}")
         for index, (command, keys) in enumerate(groups.items(), 1):
             update(f"command {index}/{len(groups)} proofs={','.join(keys)} BEGIN {' '.join(command)}")
@@ -1072,6 +1104,19 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
                     if observation:
                         rows[key].update(observation)
             save_observations()
+            # Validate new receipt bytes with the normal proof validators now,
+            # before subsequent campaigns can obscure the source mismatch.
+            # Only targeted discovery; never invoke any producer here.
+            if any(rows[key]['producer_receipts'] for key in keys):
+                try:
+                    immediate_found, immediate_rejected = historical(root, only_keys=set(keys))
+                    immediate_found = resolve_alternative_proofs(immediate_found)
+                    for key in keys:
+                        rows[key]['receipt_validation_after_producer'] = proof_receipt_validation(key, immediate_found, immediate_rejected)
+                except Exception as exc:
+                    for key in keys:
+                        rows[key]['receipt_validation_after_producer'] = {'status':'ERROR', 'reason':'VALIDATION_EXCEPTION', **exception_detail(exc)}
+                save_observations()
             command_status = ','.join(sorted({rows[key]['status'] for key in keys}))
             update(f"command {index}/{len(groups)} {command_status} elapsed={result['elapsed_seconds']:.1f}s")
         if groups:
@@ -1081,13 +1126,15 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
             # even if an apparently admissible receipt exists after execution.
             found, rejected = dict(resolve_alternative_proofs(found)), list(rejected)
             for key, row in rows.items():
+                row['receipt_validation'] = proof_receipt_validation(key, found, rejected)
                 if row['status'] == 'REUSED' and needs_refresh(found.get(key)):
                     row['status'] = 'REUSE_NO_LONGER_ADMITTED'
                     row.pop('applicability', None)
                     update(f'proof {key} REUSE_NO_LONGER_ADMITTED')
                 if row['status'] == 'PENDING_ADMISSION':
                     row['status'] = 'ADMITTED' if not needs_refresh(found.get(key)) else 'RECEIPT_NOT_ADMITTED'
-                if row['status'] in ('EXECUTION_FAILED', 'RECEIPT_NOT_ADMITTED', 'SOURCE_INVALIDATED'):
+                if row['status'] in ('EXECUTION_FAILED', 'RECEIPT_NOT_ADMITTED', 'SOURCE_INVALIDATED', 'REUSE_NO_LONGER_ADMITTED'):
+                    row.setdefault('reason', row['receipt_validation']['reason'])
                     found.pop(key, None)
                 if row['status'] in ('EXECUTION_FAILED', 'RECEIPT_NOT_ADMITTED', 'SOURCE_INVALIDATED'):
                     if not any(bad.get('key') == key for bad in rejected):
@@ -1104,6 +1151,147 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
                f"receipt_not_admitted={sum(row['status']=='RECEIPT_NOT_ADMITTED' for row in rows.values())} "
                f"source_invalidated={sum(row['status']=='SOURCE_INVALIDATED' for row in rows.values())}")
     return found, rejected, rows
+
+
+_PROOF_LABELS = {
+    'fa06-requester-isolated': 'Requester policy enforcement',
+    'fa07-org-maintenance': 'Organizational SLH maintenance',
+    'fa07-pinky-policy': 'Pinky policy enforcement',
+    'fa10b-native-worker': 'Native Worker operations',
+    'fa11-native-requester': 'Native Requester operations',
+    'install-release-fixtures': 'Installation, recovery and rollback fixtures',
+    'source-preflight': 'Release source and package preflight',
+    'browser-requester-enforcement': 'Browser requester enforcement',
+    'browser-work-cycle': 'Browser paid work cycle',
+    'fa04-remote-ui': 'Remote SEH UI',
+    'fa05-offer-registration': 'Browser offer registration',
+    'fa05-wallet-msk': 'Wallet multisession-key authorization',
+    'fa07-testnet-readiness': 'Organizational Testnet readiness',
+    'fa09-reserve-sweep': 'Organizational reserve sweep',
+    'fa09-resident-requester': 'Resident SLH requester operations',
+}
+
+
+def _observed_proof_tests(key, row):
+    """Summarize fresh diagnostic observations, never infer test PASS from process exit.
+
+    Use producer-owned structured results; preflight's pytest step has only a
+    terminal summary. Duplicate copies of that step are counted once. Conflicting
+    counts remain unknown. These observations are not receipt admission checks.
+    """
+    candidates = []
+    for receipt in row.get('producer_receipts', []):
+        if not isinstance(receipt, dict):
+            continue
+        observed = receipt.get('observed', {})
+        if not isinstance(observed, dict):
+            continue
+        tests = observed.get('tests', {})
+        cases = tests.get('cases') if isinstance(tests, dict) else None
+        if isinstance(cases, list) and cases and all(isinstance(case, dict) for case in cases):
+            outcomes = [case.get('outcome') for case in cases]
+            if all(o in ('passed', 'failure', 'failed', 'error', 'skipped') for o in outcomes):
+                candidates.append(dict(passed=outcomes.count('passed'), failed=outcomes.count('failed')+outcomes.count('failure'),
+                                       errors=outcomes.count('error'), skipped=outcomes.count('skipped')))
+        if key == 'install-release-fixtures':
+            passed, failed, skipped = (observed.get(k) for k in ('passed', 'failures', 'skipped'))
+            if (type(passed) is int and passed >= 0 and isinstance(failed, list)
+                    and isinstance(skipped, list) and observed.get('total') == passed + len(failed) + len(skipped)):
+                candidates.append(dict(passed=passed, failed=len(failed), errors=0, skipped=len(skipped)))
+        if key == 'source-preflight':
+            preflight = observed.get('preflight_diagnostic', observed)
+            if not isinstance(preflight, dict) or not isinstance(preflight.get('steps'), list):
+                continue
+            for step in preflight['steps']:
+                if not isinstance(step, dict) or step.get('name') != 'release-critical-tests' or not isinstance(step.get('stdout'), str):
+                    continue
+                # Only a terminal pytest summary from the actual test step, not
+                # arbitrary producer output or a successful subprocess exit.
+                lines = step.get('stdout', '').strip().splitlines()
+                if not lines:
+                    continue
+                match = re.fullmatch(r'=*\s*((?:\d+ (?:passed|failed|errors?|skipped|warnings?)(?:, )?)+) in \d+(?:\.\d+)?s(?: \([^)]*\))?\s*=*', lines[-1])
+                if match:
+                    counts = {name: int(n) for n, name in re.findall(r'(\d+) (\w+)', match[1])}
+                    if any(k in counts for k in ('passed','failed','error','errors','skipped')):
+                        candidates.append(dict(passed=counts.get('passed', 0), failed=counts.get('failed', 0),
+                                               errors=counts.get('error', 0)+counts.get('errors', 0), skipped=counts.get('skipped', 0)))
+    return candidates[0] if candidates and all(c == candidates[0] for c in candidates) else None
+
+
+def rehearsal_proof_breakdown(plan, execution, pending):
+    """A disjoint, exhaustive diagnostic partition of the pending proof keys."""
+    definitions = {
+        'source_invalidated_functional_pass': ('Successful tests invalidated by source changes',
+            'Revalidate against stable relevant source; inspect proof-specific source scope.'),
+        'source_preflight_inventory': ('Source preflight inventory or scan limit',
+            'Correct the inventory scope or scan error, then refresh preflight evidence.'),
+        'historical_evidence_qualification': ('Historical evidence requiring qualification',
+            'Establish current source and deployed-artifact applicability before separately authorizing any necessary replay.'),
+        'observed_test_failure': ('Observed test failures', 'Inspect retained test failures and tracebacks; reproduce the failing scope.'),
+        'source_invalidated_unverified': ('Source-invalidated evidence, functional result unverified',
+            'Inspect producer observations and revalidate relevant source.'),
+        'functional_pass_evidence_blocked': ('Successful tests, evidence not admitted',
+            'Inspect receipt validation and provenance; do not treat admission failure as a product defect.'),
+        'producer_execution_failed': ('Producer execution failed or interrupted',
+            'Inspect the command exit, exception and logs; distinguish test failures from execution failures.'),
+        'manual_evidence_required': ('Manual evidence or authorization required',
+            'Identify the required evidence and obtain separate authorization where necessary.'),
+        'other_evidence_gap': ('Other evidence gaps', 'Inspect the proof plan and rejected receipts.'),
+    }
+    groups = {key: {'category': key, 'label': label, 'recommended_action': action, 'proofs': []}
+              for key, (label, action) in definitions.items()}
+    for key in pending:
+        item, row = plan[key], execution.get(key, {})
+        status = row.get('status', 'NOT_RUN')
+        tests = _observed_proof_tests(key, row)
+        if tests and (tests['failed'] or tests['errors']):
+            functional = 'FAIL'
+        elif row.get('execution_tests_passed') is True or (tests and tests['passed'] > 0 and row.get('exit_code') == 0):
+            functional = 'PASS'
+        else:
+            functional = 'UNVERIFIED'
+        if functional == 'FAIL':
+            category = 'observed_test_failure'
+        elif key == 'source-preflight' and (row.get('source_baseline_error') or row.get('source_final_error')):
+            category = 'source_preflight_inventory'
+        elif status == 'SOURCE_INVALIDATED' or (key == 'source-preflight' and row.get('reason') == 'SOURCE_PREFLIGHT_MANIFEST_CHANGED'):
+            category = 'source_invalidated_functional_pass' if functional == 'PASS' else 'source_invalidated_unverified'
+        elif status in ('AUTHORIZATION_REQUIRED', 'NO_AUTOMATIC_PRODUCER', 'NOT_RUN'):
+            category = ('historical_evidence_qualification' if item['state'] == 'HISTORICAL_VALID_CURRENT_SCOPE_UNVERIFIED'
+                        else 'manual_evidence_required')
+        elif functional == 'PASS':
+            category = 'functional_pass_evidence_blocked'
+        elif status in ('EXECUTION_FAILED', 'INTERRUPTED'):
+            category = 'producer_execution_failed'
+        else:
+            category = 'other_evidence_gap'
+        entry = {'proof_key': key, 'label': _PROOF_LABELS.get(key, key), 'criteria': item.get('criteria', []),
+                 'evidence_state': item['state'], 'execution_status': status, 'functional_result': functional,
+                 'test_counts': tests, 'reason': row.get('reason'),
+                 'invalidating_paths': row.get('invalidating_paths', []), 'blocking_paths': item.get('blocking_paths', []),
+                 'recommended_action': groups[category]['recommended_action']}
+        for field in ('source_baseline_error', 'source_final_error', 'source_manifest_drift', 'diagnostic_report', 'stdout_path', 'stderr_path', 'exit_code', 'receipt_validation', 'receipt_validation_after_producer'):
+            if field in row:
+                entry[field] = row[field]
+        for field in ('evidence', 'authorization_required', 'isolated_refresh_command', 'financial_replay_authorized'):
+            if field in item:
+                entry[field] = item[field]
+        entry['producer_report_paths'] = [r['path'] for r in row.get('producer_receipts', []) if isinstance(r, dict) and 'path' in r]
+        groups[category]['proofs'].append(entry)
+    categories = []
+    for group in groups.values():
+        if group['proofs']:
+            group['count'] = len(group['proofs'])
+            group['functional_pass_count'] = sum(p['functional_result'] == 'PASS' for p in group['proofs'])
+            group['functional_failure_count'] = sum(p['functional_result'] == 'FAIL' for p in group['proofs'])
+            categories.append(group)
+    available = len(plan) - len(pending)
+    return {'schema': 'main-computer.rehearsal-proof-breakdown.v1', 'total': len(plan),
+            'available': available, 'pending': len(pending),
+            'available_percent': round(100 * available / len(plan), 2) if plan else None,
+            'categories': categories,
+            'counting_note': 'Counts are proof obligations, not certified release gates. Per-proof test counts may overlap; null means unavailable. Functional observations do not admit evidence.'}
 
 
 def summarize_rehearsal(report, application):
@@ -1146,6 +1334,7 @@ def summarize_rehearsal(report, application):
         'proof_obligations': len(plan),
         'scoped_evidence_available': len(plan) - len(pending),
         'pending_proof_keys': pending,
+        'proof_breakdown': rehearsal_proof_breakdown(plan, execution, pending),
         'unsuccessful_refresh_keys': failed,
         'manual_proof_keys': manual,
         'application_status': application_status if stable else 'SOURCE_UNVERIFIED',
@@ -1299,6 +1488,11 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
         from tools.release_proof_provenance import historic_core, proof_plan
         update("validate historical receipts and source scopes")
         stale = historic_core(root, rejected)
+        # An authenticated but source-stale installation receipt is not missing.
+        # Keep its actual validator comparison for the plan and drift classifier.
+        install_validation = (refresh or {}).get('install-release-fixtures', {}).get('receipt_validation', {})
+        if install_validation.get('status') == 'SCOPE_BLOCKED':
+            stale['install-release-fixtures'] = install_validation['validator_result']
         update(f"historical valid but not current={len(stale)}; build revalidation plan")
         report['historical_but_not_current'] = stale
         report['proof_revalidation_plan'] = proof_plan(found, rejected, stale, REQUIRED_PROOFS)
@@ -1686,6 +1880,8 @@ def main(argv=None):
         for changed in report['source_stability']['changed_paths']:
             print('RELEASE_REHEARSAL SOURCE_CHANGED', changed, flush=True)
         print('RELEASE_REHEARSAL NEXT', json.dumps(report['next_action']), flush=True)
+        for group in summary['proof_breakdown']['categories']:
+            print('RELEASE_REHEARSAL PROOF_CATEGORY', group['category'], f"count={group['count']}", flush=True)
         for key in summary['pending_proof_keys']:
             print('RELEASE_REHEARSAL PENDING', key, report['proof_revalidation_plan'][key]['state'])
         print('RELEASE_REHEARSAL RELEASE_APPROVAL_NOT_PERMITTED', flush=True)

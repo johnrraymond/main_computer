@@ -39,6 +39,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Validate or run the stable Hub dev topology contract.",
     )
+    parser.add_argument("--verify-bastion-recovery", action="store_true",
+                        help="Qualify offline Bastioned Agent checkpoint rollback and restart.")
+    parser.add_argument("--verify-bastion-cow", action="store_true",
+                        help="Qualify Docker execution with native Btrfs workspace snapshots and recovery.")
+    parser.add_argument("--verify-bastion-rag", action="store_true",
+                        help="Qualify monitored document-driven workspace recovery and restart in Docker/Btrfs.")
+    parser.add_argument("--verify-bastion-rag-live", action="store_true",
+                        help="Qualify monitored RAG recovery with disposable real Hubs and Docker/Btrfs.")
+    parser.add_argument("--btrfs-root", help=argparse.SUPPRESS)
     trust = parser.add_mutually_exclusive_group()
     trust.add_argument("--trust-initialize", metavar="SPEC",
                        help="Capture offline synthetic trust fixtures; semicolon key=value, comma levels.")
@@ -2329,6 +2338,44 @@ def _worker_cycle_local_gate() -> dict[str, Any]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.verify_bastion_rag_live:
+        defaults=vars(parser.parse_args([]))
+        if any(v!=defaults[k] for k,v in vars(args).items() if k not in {"verify_bastion_rag_live","json"}):
+            parser.error("Live Bastion RAG qualification cannot be combined with other lab options")
+        from tools.stable_hub_lab.rag_live import qualify
+        result=qualify()
+        print(json.dumps(result,indent=2))
+        return 0 if result["ok"] else 1
+    if args.verify_bastion_rag:
+        defaults = vars(parser.parse_args([]))
+        if any(v != defaults[k] for k, v in vars(args).items() if k not in {"verify_bastion_rag", "json"}):
+            parser.error("Bastion RAG qualification cannot be combined with other lab options")
+        from tools.stable_hub_lab.bastion_rag import qualify
+        result = qualify()
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    if args.verify_bastion_cow:
+        defaults = vars(parser.parse_args([]))
+        if any(v != defaults[k] for k,v in vars(args).items() if k not in {"verify_bastion_cow", "btrfs_root", "json"}):
+            parser.error("Bastion CoW qualification cannot be combined with other lab options")
+        from tools.stable_hub_lab.bastion_cow import qualify
+        result = qualify(args.btrfs_root)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    if args.btrfs_root is not None:
+        parser.error("--btrfs-root requires --verify-bastion-cow")
+    if args.verify_bastion_recovery:
+        defaults = vars(parser.parse_args([]))
+        if any(v != defaults[k] for k,v in vars(args).items() if k not in {"verify_bastion_recovery", "json"}):
+            parser.error("Bastion recovery qualification cannot be combined with other lab options")
+        from tools.stable_hub_lab.bastion_recovery import qualify
+        try:
+            result = qualify()
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f"Bastion recovery failed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
     if (args.trust_initialize is not None or args.trust_list
             or args.trust_inspect is not None or args.trust_restore is not None):
         # An offline checkpoint operation must never dispatch another lab mode.

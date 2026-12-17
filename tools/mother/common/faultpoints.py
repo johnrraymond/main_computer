@@ -89,13 +89,12 @@ class FaultpointController:
             return self._counts.get(name, 0)
 
 
-_PRODUCTION = FaultpointController.production()
-
-
 def hit(name: str, context: Any = None) -> None:
     """Production hook: a true no-op."""
 
-    return _PRODUCTION.hit(name, context)
+    if not isinstance(name, str) or not name:
+        raise ValueError("faultpoint name must be a non-empty string")
+    return None
 
 
 __all__ = ["FaultpointController", "SimulatedInterruption", "hit"]

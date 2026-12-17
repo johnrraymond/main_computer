@@ -177,7 +177,103 @@ static inline SORef so_url_request(SOValue *url,SOValue *data,SOValue *headers,S
  * classification also includes documentation/reserved ranges depending on
  * CPython version; those are not usable Hub VPN routes. */
 static inline int so_private_v4(const char *text){struct in_addr a;if(inet_pton(AF_INET,text,&a)!=1)return 0;uint32_t v=ntohl(a.s_addr);return (v>>24)==10||(v>>20)==0xac1||(v>>16)==0xc0a8;}
-static inline SORef so_ip_address(SOValue *text){if(!so_is_text(text))return so_err("ValueError","address must be text");struct in_addr v4;struct in6_addr v6;int ver=inet_pton(AF_INET,text->text,&v4)==1?4:inet_pton(AF_INET6,text->text,&v6)==1?6:0;if(!ver)return so_err("ValueError","invalid IP address");char out[INET6_ADDRSTRLEN];if(!inet_ntop(ver==4?AF_INET:AF_INET6,ver==4?(void*)&v4:(void*)&v6,out,sizeof out))return 0;uint32_t v=ver==4?ntohl(v4.s_addr):0;SORef r=so_url_obj("native.ip.address");SOValue *a=so_get(r);if(!a||!so_url_field(r,"compressed",out)||!so_put_name(a,"version",so_num(PY3_SOBJ_INT,ver))||!so_put_name(a,"is_private",so_num(PY3_SOBJ_BOOL,ver==4&&so_private_v4(out)))||!so_put_name(a,"is_loopback",so_num(PY3_SOBJ_BOOL,ver==4&&(v>>24)==127))||!so_put_name(a,"is_link_local",so_num(PY3_SOBJ_BOOL,ver==4&&(v>>16)==0xa9fe)))return 0;return r;}
+/* Classification matches the CPython 3.12.10 special-purpose prefix tables;
+ * the separate RFC1918-only Hub transport admission check remains unchanged. */
+typedef struct {unsigned bits;unsigned char bytes[16];} SOIPPrefix;
+static inline int so_ip_in(const unsigned char *a,const SOIPPrefix *p,size_t count){
+    for(size_t i=0;i<count;i++){
+        unsigned n=p[i].bits/8,b=p[i].bits%8;
+        if(!memcmp(a,p[i].bytes,n)&&(!b||!((a[n]^p[i].bytes[n])&(0xffu<<(8-b)))))return 1;
+    }
+    return 0;
+}
+static const SOIPPrefix so_ip4_private[]={
+    {8,{0x00}},
+    {8,{0x0a}},
+    {8,{0x7f}},
+    {16,{0xa9,0xfe}},
+    {12,{0xac,0x10}},
+    {24,{0xc0,0x00,0x00}},
+    {31,{0xc0,0x00,0x00,0xaa}},
+    {24,{0xc0,0x00,0x02}},
+    {16,{0xc0,0xa8}},
+    {15,{0xc6,0x12}},
+    {24,{0xc6,0x33,0x64}},
+    {24,{0xcb,0x00,0x71}},
+    {4,{0xf0}},
+    {32,{0xff,0xff,0xff,0xff}},
+};
+static const SOIPPrefix so_ip4_except[]={
+    {32,{0xc0,0x00,0x00,0x09}},
+    {32,{0xc0,0x00,0x00,0x0a}},
+};
+static const SOIPPrefix so_ip6_private[]={
+    {128,{0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01}},
+    {128,{0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}},
+    {96,{0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xff}},
+    {48,{0x00,0x64,0xff,0x9b,0x00,0x01}},
+    {64,{0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00}},
+    {23,{0x20,0x01,0x00}},
+    {32,{0x20,0x01,0x0d,0xb8}},
+    {16,{0x20,0x02}},
+    {20,{0x3f,0xff,0x00}},
+    {7,{0xfc}},
+    {10,{0xfe,0x80}},
+};
+static const SOIPPrefix so_ip6_except[]={
+    {128,{0x20,0x01,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01}},
+    {128,{0x20,0x01,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x02}},
+    {32,{0x20,0x01,0x00,0x03}},
+    {48,{0x20,0x01,0x00,0x04,0x01,0x12}},
+    {28,{0x20,0x01,0x00,0x20}},
+    {28,{0x20,0x01,0x00,0x30}},
+};
+#define SO_IP_IN(a,t) so_ip_in(a,t,sizeof(t)/sizeof((t)[0]))
+static inline int so_ip4_is_private(const unsigned char *a){return SO_IP_IN(a,so_ip4_private)&&!SO_IP_IN(a,so_ip4_except);}
+static inline int so_ip6_is_private(const unsigned char *a){return SO_IP_IN(a,so_ip6_private)&&!SO_IP_IN(a,so_ip6_except);}
+#undef SO_IP_IN
+/* Canonical hexadecimal IPv6 spelling (Python 3.12). */
+static inline void so_ip6_compressed(const unsigned char *a,char out[INET6_ADDRSTRLEN]){
+    unsigned h[8];int best=-1,len=1;
+    for(int i=0;i<8;i++)h[i]=((unsigned)a[2*i]<<8)|a[2*i+1];
+    for(int i=0;i<8;){if(h[i]){i++;continue;}int j=i;while(j<8&&!h[j])j++;if(j-i>len){best=i;len=j-i;}i=j;}
+    size_t n=0;
+    for(int i=0;i<8;){
+        if(i==best){out[n++]=':';out[n++]=':';i+=len;continue;}
+        if(n&&out[n-1]!=':')out[n++]=':';
+        n+=(size_t)snprintf(out+n,INET6_ADDRSTRLEN-n,"%x",h[i++]);
+    }
+    out[n]=0;
+}
+static inline SORef so_ip_address(SOValue *text){
+    if(!so_is_text(text))return so_err("ValueError","address must be text");
+    const char *raw=text->text,*scope=strchr(raw,'%');
+    size_t base=scope?(size_t)(scope-raw):strlen(raw);
+    char literal[INET6_ADDRSTRLEN],out[INET6_ADDRSTRLEN];
+    if(!base||base>=sizeof literal||strchr(raw,'/')||(scope&&(!scope[1]||strchr(scope+1,'%'))))return so_err("ValueError","invalid IP address");
+    memcpy(literal,raw,base);literal[base]=0;
+    struct in_addr v4;struct in6_addr v6;
+    int ver=!scope&&inet_pton(AF_INET,literal,&v4)==1?4:inet_pton(AF_INET6,literal,&v6)==1?6:0;
+    if(!ver)return so_err("ValueError","invalid IP address");
+    int priv,loop,link;
+    if(ver==4||IN6_IS_ADDR_V4MAPPED(&v6)){
+        const unsigned char *a=ver==4?(const unsigned char*)&v4:v6.s6_addr+12;
+        priv=so_ip4_is_private(a);loop=a[0]==127;link=a[0]==169&&a[1]==254;
+    }else{
+        priv=so_ip6_is_private(v6.s6_addr);loop=IN6_IS_ADDR_LOOPBACK(&v6);link=IN6_IS_ADDR_LINKLOCAL(&v6);
+    }
+    if(ver==4){if(!inet_ntop(AF_INET,&v4,out,sizeof out))return 0;}
+    else so_ip6_compressed(v6.s6_addr,out);
+    SORef r=so_url_obj("native.ip.address");if(!r)return 0;
+    SOBuf canonical={0};
+    int ok=so_bs(&canonical,out)&&(!scope||so_bs(&canonical,scope))&&so_url_field(r,"compressed",canonical.p);
+    free(canonical.p);
+    if(!ok||!so_put_name(so_get(r),"version",so_num(PY3_SOBJ_INT,ver))||
+       !so_put_name(so_get(r),"is_private",so_num(PY3_SOBJ_BOOL,priv))||
+       !so_put_name(so_get(r),"is_loopback",so_num(PY3_SOBJ_BOOL,loop))||
+       !so_put_name(so_get(r),"is_link_local",so_num(PY3_SOBJ_BOOL,link)))return 0;
+    return r;
+}
 static inline SORef so_url_start_mode(SOValue *request,SOValue *timeout,SOValue *private_ip,SOValue *client,int stage){double seconds,imag;if(!so_real_parts(timeout,&seconds,&imag)||imag||seconds<=0||seconds>120)return so_err("ValueError","explicit timeout must be in (0,120] seconds");SOValue *url=request,*data=NULL,*headers=NULL,*method=NULL;if(so_url_tag(request,"native.url.request")){url=so_get(so_named(request,"full_url"));data=so_get(so_named(request,"data"));headers=so_get(so_named(request,"headers"));method=so_get(so_named(request,"method"));}if(!so_is_text(url)||strlen(url->text)>SO_URL_LIMIT||strpbrk(url->text,"\r\n\t \\")|| (strncmp(url->text,"http://",7)&&strncmp(url->text,"https://",8)))return so_err("URLError","only bounded HTTP(S) URLs admitted");
  /* The ordinary binding must never accidentally bypass deployed private routing. */
  const char *required=getenv("MAIN_COMPUTER_HUB_REQUIRE_PRIVATE_HTTPS_ROUTES"),*routes=getenv("MAIN_COMPUTER_HUB_PRIVATE_HTTPS_ROUTES");if(!private_ip&&((required&&*required&&strcmp(required,"0"))||(routes&&*routes)))return so_err("URLError","private HTTPS routing needs linked pinned opener");

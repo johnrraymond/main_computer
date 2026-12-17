@@ -1306,6 +1306,9 @@ def test_rehearsal_distinguishes_failed_refresh_and_manual_proofs(case, monkeypa
     assert summary['unsuccessful_refresh_keys'] == [worker]
     assert summary['manual_proof_keys'] == sorted([signing, paid])
     assert summary['scoped_evidence_available'] == 1
+    assert summary['proof_breakdown']['available'] == 1
+    assert summary['proof_breakdown']['pending'] == 3
+    assert sum(g['count'] for g in summary['proof_breakdown']['categories']) == 3
     assert summary['application_status'] == 'BLOCKED'
     assert {'code': 'APPLICATION_ACCEPTANCE_REFRESH_INCOMPLETE'} in summary['application_blockers']
     assert out['next_action']['reason'] == 'REHEARSAL_PROOF_REFRESH_INCOMPLETE'
@@ -1370,3 +1373,112 @@ def test_rehearsal_retains_nonpassing_application_contract_despite_source_drift(
     assert 'RELEASE_REHEARSAL APPLICATION_CONTRACT file-explorer.acceptance.read-only-browse-preview fail' in console
     assert console.splitlines()[-1] == str((root/r.BASE/'rehearsal.json').resolve())
     assert out['decision_fingerprint'] is None
+
+
+def test_rehearsal_proof_breakdown_distinguishes_tests_and_admission():
+    historical = 'HISTORICAL_VALID_CURRENT_SCOPE_UNVERIFIED'
+    missing = 'EVIDENCE_MISSING_OR_INVALID'
+    keys = ['fa06-requester-isolated', 'install-release-fixtures', 'source-preflight',
+            'browser-work-cycle', 'failed-test', 'failed-producer', 'unknown-source',
+            'successful-rejected', 'missing-manual', 'unknown-receipt']
+    plan = {k: {'state': historical if k == 'browser-work-cycle' else missing,
+                'criteria': ['P0-11/enforcement']} for k in keys}
+    plan['browser-work-cycle'].update(authorization_required='paid browser work', financial_replay_authorized=False)
+    plan['already-available'] = {'state': 'HISTORICAL_VALID_CANDIDATE_PROVENANCE_REQUIRED'}
+    def receipt(*outcomes):
+        return [{'path': 'receipt.json', 'observed': {'tests': {'returncode': 0,
+                    'cases': [{'outcome': o} for o in outcomes]}}}]
+    preflight = {'steps': [{'name': 'release-critical-tests', 'stdout': '411 passed, 1 skipped, 2 warnings in 108.67s (0:01:48)\n'}]}
+    execution = {
+        keys[0]: {'status': 'SOURCE_INVALIDATED', 'exit_code': 0, 'invalidating_paths': ['tests/changed.py'],
+                  'producer_receipts': receipt('passed', 'passed', 'skipped')},
+        keys[1]: {'status': 'SOURCE_INVALIDATED', 'exit_code': 1, 'execution_tests_passed': True,
+                  'producer_receipts': [{'observed': {'passed': 243, 'failures': [], 'skipped': [], 'total': 243}}]},
+        keys[2]: {'status': 'RECEIPT_NOT_ADMITTED', 'execution_tests_passed': True,
+                  'source_baseline_error': 'SOURCE_SCAN_TIME_LIMIT', 'source_final_error': 'SOURCE_BYTE_LIMIT',
+                  'producer_receipts': [{'observed': {'preflight_diagnostic': preflight}}, {'observed': preflight}]},
+        keys[3]: {'status': 'AUTHORIZATION_REQUIRED'},
+        keys[4]: {'status': 'SOURCE_INVALIDATED', 'execution_tests_passed': True, 'producer_receipts': receipt('passed', 'failure', 'error')},
+        keys[5]: {'status': 'EXECUTION_FAILED', 'exit_code': 2},
+        keys[6]: {'status': 'SOURCE_INVALIDATED', 'exit_code': 0},
+        keys[7]: {'status': 'RECEIPT_NOT_ADMITTED', 'exit_code': 0, 'producer_receipts': receipt('passed')},
+        keys[8]: {'status': 'NO_AUTOMATIC_PRODUCER'},
+        keys[9]: {'status': 'RECEIPT_NOT_ADMITTED', 'exit_code': 0, 'producer_receipts': [{'observed': None}]},
+    }
+    b = r.rehearsal_proof_breakdown(plan, execution, keys)
+    groups = {g['category']: g for g in b['categories']}
+    assert (b['total'], b['available'], b['pending']) == (11, 1, 10)
+    assert sum(g['count'] for g in groups.values()) == 10
+    assert sorted(p['proof_key'] for g in groups.values() for p in g['proofs']) == sorted(keys)
+    assert groups['source_invalidated_functional_pass']['count'] == 2
+    assert groups['source_invalidated_functional_pass']['proofs'][0]['test_counts'] == {'passed': 2, 'failed': 0, 'errors': 0, 'skipped': 1}
+    assert groups['source_preflight_inventory']['proofs'][0]['test_counts']['passed'] == 411
+    assert groups['source_preflight_inventory']['proofs'][0]['test_counts']['skipped'] == 1
+    assert groups['historical_evidence_qualification']['proofs'][0]['financial_replay_authorized'] is False
+    assert groups['observed_test_failure']['proofs'][0]['test_counts']['failed'] == 1
+    assert groups['observed_test_failure']['proofs'][0]['test_counts']['errors'] == 1
+    assert groups['producer_execution_failed']['proofs'][0]['functional_result'] == 'UNVERIFIED'
+    assert groups['source_invalidated_unverified']['proofs'][0]['test_counts'] is None
+    assert groups['functional_pass_evidence_blocked']['count'] == 1
+    assert groups['manual_evidence_required']['count'] == 1
+    assert groups['other_evidence_gap']['count'] == 1
+
+
+def test_rehearsal_breakdown_empty_and_conflicting_observations():
+    assert r.rehearsal_proof_breakdown({}, {}, [])['available_percent'] is None
+    row = {'producer_receipts': [{'observed': {'tests': {'cases': [{'outcome': 'passed'}]}}},
+                                 {'observed': {'tests': {'cases': [{'outcome': 'failure'}]}}}]}
+    assert r._observed_proof_tests('x', row) is None
+
+
+@pytest.mark.parametrize('key', ['fa10b-native-worker','fa11-native-requester','fa07-pinky-policy','source-preflight','install-release-fixtures'])
+def test_proof_validation_reports_exact_existing_validator_result(key):
+    scope = {'equivalent':False, 'changed_paths':['a.py','b.py'], 'blocking_paths':['a.py'],
+             'scope_exemptions':{'b.py':'REVIEWED_LEAF'}, 'reason':'RELEVANT_OR_UNCLASSIFIED_SOURCE_CHANGED'}
+    item = {'path':'runtime/reports/report.json', 'sha256':'a'*64,
+            'source_provenance':'ORIGINAL_MANIFEST_VERIFIED', 'matches_current_source':False,
+            'source_scope_comparison':scope}
+    result = r.proof_receipt_validation(key, {key:item}, [])
+    assert result['status'] == 'SCOPE_BLOCKED'
+    assert result['validator_result'] == item
+    assert result['reason'] == scope['reason'] and result['certification_evidence'] is False
+    rejected = [{'key':key,'path':item['path'],'reason':'SCOPED_REPORT_NOT_VERIFIED','detail_reason':'MISSING_REQUIRED_WITNESS'}]
+    result = r.proof_receipt_validation(key, {}, rejected)
+    assert result['status'] == 'REJECTED' and result['reason'] == 'MISSING_REQUIRED_WITNESS'
+    assert result['rejected_receipts'] == rejected
+    assert r.proof_receipt_validation(key, {}, [])['status'] == 'MISSING'
+
+
+def test_rehearsal_breakdown_carries_receipt_validation():
+    key = 'install-release-fixtures'
+    validation = {'status':'SCOPE_BLOCKED','reason':'RELEVANT_OR_UNCLASSIFIED_SOURCE_CHANGED',
+                  'validator_result':{'source_scope_comparison':{'blocking_paths':['installer.py']}}}
+    plan = {key:{'state':'HISTORICAL_VALID_CURRENT_SCOPE_UNVERIFIED', 'blocking_paths':['installer.py']}}
+    execution = {key:{'status':'RECEIPT_NOT_ADMITTED','execution_tests_passed':True,
+                      'reason':validation['reason'],'receipt_validation':validation,
+                      'receipt_validation_after_producer':{'status':'VALID'}}}
+    entry = r.rehearsal_proof_breakdown(plan, execution, [key])['categories'][0]['proofs'][0]
+    assert entry['receipt_validation'] == validation
+    assert entry['receipt_validation_after_producer'] == {'status':'VALID'}
+    assert entry['functional_result'] == 'PASS'
+
+
+def test_preflight_drift_reaches_producer_diagnostic_and_breakdown(tmp_path, monkeypatch):
+    from tools import release_diagnosis as d
+    (tmp_path/'a.py').write_text('before')
+    def run(step, **kwargs):
+        (tmp_path/'a.py').write_text('after')
+        return d.StepResult(step.name, step.command, 0, '', '', .01)
+    monkeypatch.setattr(d, 'run_step', run)
+    report = d.run_preflight(tmp_path, bind_source=True)
+    path = d.write_release_evidence_report(tmp_path, report)
+    key = 'source-preflight'
+    diag = r.producer_diagnostic(tmp_path, key, set())
+    assert diag['reason'] == 'SOURCE_PREFLIGHT_MANIFEST_CHANGED'
+    assert diag['source_manifest_drift']['modified_paths'] == ['a.py']
+    obs = r.receipt_observations(tmp_path, key, {})
+    assert next(x for x in obs if x['path'] == path.relative_to(tmp_path).as_posix())['observed']['source_manifest_drift'] == diag['source_manifest_drift']
+    breakdown = r.rehearsal_proof_breakdown({key:{'state':'EVIDENCE_MISSING_OR_INVALID'}}, {key:diag}, [key])
+    group = breakdown['categories'][0]
+    assert group['category'] == 'source_invalidated_functional_pass'
+    assert group['proofs'][0]['source_manifest_drift'] == diag['source_manifest_drift']

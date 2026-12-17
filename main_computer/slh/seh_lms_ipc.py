@@ -17,6 +17,7 @@ import re
 import secrets
 import threading
 import time
+from typing import Callable
 
 from .ports import DEFAULT_SLH_API_PORT
 
@@ -106,14 +107,17 @@ class ForwardAdmission:
 class LMSManagementClient:
     """Only exact deployment-management operations, never arbitrary proxying."""
     def __init__(self, *, port: int | None = None, key: bytes | None = None,
-                 connection_factory=None):
+                 connection_factory: Callable | None = None):
         if port is None:
             port=int(os.environ.get('MAIN_COMPUTER_SLH_LOCAL_PORT',DEFAULT_SLH_API_PORT))
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('Invalid LMS port')
         self.port = port
         self.key = key
-        self.connection_factory = connection_factory or http.client.HTTPConnection
+        self.connection_factory = connection_factory or self._default_connection
+
+    def _default_connection(self, host, port, *, timeout):
+        return http.client.HTTPConnection(host, port, timeout=timeout)
 
     def request(self, method: str, path: str, body: dict | None = None,
                 *, principal: str | None = None) -> dict:

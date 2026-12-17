@@ -21,14 +21,6 @@ AUTHORITY_EFFECTS = frozenset(
     }
 )
 
-_SECRET_PATTERNS = (
-    re.compile(
-        r"(?i)\b(password|passwd|secret|token|api[_-]?key|private[_-]?key|credential)"
-        r"\s*[:=]\s*([^\s,;]+)"
-    ),
-    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
-)
-
 _NAMESPACE_EXIT_CODES = {
     "MOTHER_INPUT_": 2,
     "MOTHER_SCHEMA_": 3,
@@ -50,14 +42,13 @@ def _redact_text(value: str, secret_values: Iterable[str] = ()) -> str:
     for secret in secret_values:
         if secret:
             rendered = rendered.replace(str(secret), "[REDACTED]")
-    for pattern in _SECRET_PATTERNS:
-        if pattern.pattern.startswith("(?i)\\bBearer"):
-            rendered = pattern.sub("Bearer [REDACTED]", rendered)
-        else:
-            rendered = pattern.sub(
-                lambda match: f"{match.group(1)}=[REDACTED]",
-                rendered,
-            )
+    rendered = re.sub(
+        r"(?i)\b(password|passwd|secret|token|api[_-]?key|private[_-]?key|credential)"
+        r"\s*[:=]\s*([^\s,;]+)",
+        r"\g<1>=[REDACTED]",
+        rendered,
+    )
+    rendered = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", rendered)
     return rendered
 
 

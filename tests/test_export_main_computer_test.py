@@ -1,4 +1,11 @@
 import json
+import hashlib
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import zipfile
 import unittest
 from pathlib import Path
 
@@ -369,6 +376,173 @@ class ExportMainComputerTestTests(unittest.TestCase):
                 self.assertIn(particle["parentId"], objects)
         self.assertFalse(any(obj["type"] == "mesh-actor" for obj in objects.values()))
         self.assertFalse({"player-capsule", "hero-mesh"} & objects.keys())
+
+
+    def test_game_ownership_is_used_in_staging_validation_and_follow(self) -> None:
+        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        self.assertIn("function Test-GameOwnedPath {", script)
+        self.assertIn("function Test-GameExportPathAllowed {", script)
+        for start, end in (("function Test-RepoPathAllowed {", "function Copy-ExportFile {"),
+                           ("function Assert-CleanExportStage {", "$sourceFull =")):
+            self.assertIn("Test-GameExportPathAllowed", script.split(start, 1)[1].split(end, 1)[0])
+        router = script.split("function Get-ExportComponentForRepoPath {", 1)[1].split("function Test-PathInsideRoot {", 1)[0]
+        self.assertLess(router.index("Test-GameOwnedPath"), router.index('$repoPath -eq "nanojev"'))
+        for root in ('"mcel_apps/space-captain"', '"nanojev/tools"', '"tools"', '"tests"'):
+            self.assertIn(root, script.split("$gameExportItems = @(", 1)[1].split("\n)", 1)[0])
+        self.assertIn("[switch]$GameOnly", script)
+        self.assertIn("if ($GameOnly) {\n  Invoke-ExportSnapshot -ExportGame", script)
+
+
+POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
+
+
+@unittest.skipUnless(POWERSHELL, "PowerShell required for real ZIP and FileSystemWatcher integration tests")
+class GameExportIntegrationTests(unittest.TestCase):
+    # A small repository makes these tests fast; they exercise the real exporter,
+    # including its staging rules and its live FileSystemWatcher loop.
+    GAME = (
+        "game_projects/space_captain/mcel_space_captain_play.py",
+        "game_projects/space_captain/tools/mcel_space_captain_game_surface.py",
+        "game_projects/space_captain/tests/test_mcel_space_captain_relocation.py",
+        "game_projects/space_captain/tests/fixtures/space_captain_live_votes_v1.json",
+        "game_projects/webgl-demo/web/scripts/mcel-space-captain-holodeck.js",
+        "mcel_apps/space-captain/application.js",
+        "mcel_apps/space-captain/tests/test_source_contract.py",
+        "main_computer/mcel_space_captain_play.py",
+        "main_computer/web/applications/scripts/mcel-space-captain-play.js",
+        "tools/mcel_space_captain_game_surface.py",
+        "tools/mcel_space_captain_inference_selftest.py",
+        "tests/test_mcel_space_captain_institutional_inactivity.py",
+        "tests/fixtures/space_captain_live_votes_v1.json",
+        "pretty_docs/sc30d3-institutional-inactivity.md",
+        "nanojev/tools/sc27j_resident_game.js",
+        "nanojev/tools/sc29i_economy.js",
+        "nanojev/tools/sc29b_mathematics.py",
+        "nanojev/tools/sc30d_future_game.py",
+        "nanojev/tools/space_captain_security.js",
+    )
+    MAIN = ("main_computer/mcel_app_compile.py", "main_computer/game_web_loader.py",
+            "tools/platform_tool.py", "tests/test_platform_tool.py",
+            "deploy/seh/Dockerfile", "deploy/seh/target.example.json")
+    NANOJEV = ("nanojev/tools/sc28g_live_advisers.py", "nanojev/tools/sc28h_captain_preferences.py",
+               "nanojev/tools/nanojev_sc27m_matched_games.py", "nanojev/tools/space_captain_preferences.py",
+               "nanojev/docker/njhe10i/gameplay_residual.py")
+    COMPILER = ("tools/python3_to_bend2/__main__.py", "tests/fixtures/python3_to_bend2/sample.py",
+                "tests/test_python3_to_bend2_cli.py", "deploy/py2bend/Dockerfile",
+                "deploy/py2bend/smoke.sh", "deploy/py2bend/requirements-toolchain.txt")
+    BLOCKED = ("game_projects/webgl-demo/__pycache__/game.pyc",
+               "mcel_apps/space-captain/node_modules/example.js",
+               "nanojev/tools/sc29i_economy.tmp")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "repo"
+        self.archives = Path(self.tmp.name) / "archives"
+        self.archives.mkdir()
+        for path in self.GAME + self.MAIN + self.NANOJEV + self.COMPILER + self.BLOCKED + ("AGENTS.md",):
+            self.write(path, "fixture: " + path)
+        self.command = [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-File", str(ROOT / "export-main-computer-test.ps1"),
+                        "-SourceRoot", str(self.root), "-ArchiveRoot", str(self.archives)]
+
+    def write(self, path, content):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    def snapshots(self):
+        result = {name: {} for name in ("main", "game", "nanojev", "py2bend")}
+        for path in self.archives.glob("*.zip"):
+            match = re.fullmatch(r"main_computer_test(?:-(game|nanojev|py2bend))?-\d{8}-\d{6}\.zip", path.name)
+            if match:
+                result[match.group(1) or "main"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return result
+
+    def entries(self, component):
+        snapshot = self.snapshots()[component]
+        self.assertTrue(snapshot, component)
+        with zipfile.ZipFile(self.archives / max(snapshot)) as archive:
+            return {name.replace("\\", "/").split("/", 1)[1] for name in archive.namelist()
+                    if not name.endswith(("/", "\\"))}
+
+    def wait_for(self, predicate, proc, log, timeout=60):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                self.fail(f"Exporter stopped: {log.read_text(errors='replace')}")
+            try:
+                if predicate():
+                    return
+            except (OSError, zipfile.BadZipFile):
+                pass  # Compress-Archive may still be writing.
+            time.sleep(0.2)
+        self.fail(f"Timed out waiting for exporter: {log.read_text(errors='replace')}")
+
+    def start_follow(self, *options):
+        log = Path(self.tmp.name) / "follow.log"
+        handle = log.open("w", encoding="utf-8")
+        self.addCleanup(handle.close)
+        proc = subprocess.Popen(self.command + ["-Follow", "-FollowCalmSeconds", "1", *options],
+                                stdout=handle, stderr=subprocess.STDOUT)
+        def stop():
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        self.addCleanup(stop)
+        self.wait_for(lambda: "press Ctrl+C to stop following" in log.read_text(errors="replace"), proc, log)
+        return proc, log
+
+    def assert_selective_edit(self, proc, log, path, component, *, delete=False):
+        before = self.snapshots()
+        # Archive filenames have second resolution; separate consecutive snapshots.
+        time.sleep(1.1)
+        if delete:
+            (self.root / path).unlink()
+        else:
+            self.write(path, "changed game export fixture " + str(time.time_ns()))
+        def complete():
+            current = self.snapshots()
+            if len(current[component]) <= len(before[component]):
+                return False
+            return (path not in self.entries(component)) if delete else (path in self.entries(component))
+        self.wait_for(complete, proc, log)
+        time.sleep(2)  # allow any incorrectly routed queued events to finish
+        after = self.snapshots()
+        for name in before:
+            if name != component:
+                self.assertEqual(after[name], before[name], (path, name))
+        self.assertEqual(len(after[component]), len(before[component]) + 1)
+
+    def test_real_archive_partition_and_selective_follow(self):
+        proc, log = self.start_follow()
+        expected = {"game": self.GAME, "main": self.MAIN, "nanojev": self.NANOJEV, "py2bend": self.COMPILER}
+        for component, paths in expected.items():
+            self.assertEqual(self.entries(component), set(paths) | {"AGENTS.md"})
+        for path, component in ((self.GAME[0], "game"), (self.GAME[2], "game"),
+                                (self.GAME[6], "game"), (self.GAME[8], "game"),
+                                (self.GAME[12], "game"), (self.MAIN[0], "main"),
+                                (self.NANOJEV[0], "nanojev"), (self.COMPILER[0], "py2bend")):
+            self.assert_selective_edit(proc, log, path, component)
+        self.assert_selective_edit(proc, log, self.GAME[8], "game", delete=True)
+
+    def test_game_only_startup_and_follow_leave_other_archives_untouched(self):
+        subprocess.run(self.command, check=True, capture_output=True, timeout=120)
+        before = self.snapshots()
+        time.sleep(1.1)
+        proc, log = self.start_follow("-GameOnly")
+        after = self.snapshots()
+        self.assertEqual(len(after["game"]), len(before["game"]) + 1)
+        for name in ("main", "nanojev", "py2bend"):
+            self.assertEqual(before[name], after[name])
+        self.write(self.MAIN[0], "platform-only change")
+        time.sleep(3)
+        self.assertEqual(after, self.snapshots())
+        self.assert_selective_edit(proc, log, self.GAME[6], "game")
 
 
 if __name__ == "__main__":

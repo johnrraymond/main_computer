@@ -42,5 +42,37 @@
       "request_id": "p36_3b47d1621e414e02b07125b00cf5d1e2",
       "outcome": "command-returned"
     }
+  },
+  "manual_7cd82b42259d4760bc22272627ee39a3": {
+    "key": "e15368aea4d733dbfa96cc20460a4c21b2b925f86346f959f76ba68bdfae6c6f",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 18464 handled via kill_pid.",
+      "pid": 18464,
+      "verified_created_at": "2026-12-16T19:06:08.878+00:00",
+      "request_id": "manual_7cd82b42259d4760bc22272627ee39a3",
+      "outcome": "command-returned"
+    }
+  },
+  "manual_de5156a76a2a46d182bcc6f52808b3d7": {
+    "key": "e15368aea4d733dbfa96cc20460a4c21b2b925f86346f959f76ba68bdfae6c6f",
+    "receipt": {
+      "ok": false,
+      "outcome": "unknown",
+      "action": "kill_pid",
+      "request_id": "manual_de5156a76a2a46d182bcc6f52808b3d7",
+      "message": "Outcome unverified; automatic replay refused."
+    }
+  },
+  "manual_8230ccf520b04ebb9c772933004de39e": {
+    "key": "a42bd866d9ac961e28967dd9b56d69d4064dd653a822f924c9ebe9c336c598cd",
+    "receipt": {
+      "ok": false,
+      "outcome": "unknown",
+      "action": "kill_pid",
+      "request_id": "manual_8230ccf520b04ebb9c772933004de39e",
+      "message": "Outcome unverified; automatic replay refused."
+    }
   }
 }

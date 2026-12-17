@@ -30,23 +30,31 @@ static inline SORef so_dt_parse(SOValue *x){
     return so_dt_new((long long)epoch*1000000LL+us-(offset==SO_DT_NAIVE?0:(long long)offset*60000000LL),offset);
 invalid:return so_err("ValueError","invalid or unsupported ISO datetime");
 }
-static inline SORef so_dt_iso(SOValue *v){
+static inline SORef so_dt_iso_format(SOValue *v,int seconds_only){
     int offset=so_dt_offset(v);long long local=v->num+(offset==SO_DT_NAIVE?0:(long long)offset*60000000LL);
     long long sec=local/1000000,us=local%1000000;if(us<0){sec--;us+=1000000;}
     time_t t=(time_t)sec;struct tm tm;if(!gmtime_r(&t,&tm))return 0;
     char out[80];int n=snprintf(out,sizeof out,"%04d-%02d-%02dT%02d:%02d:%02d",tm.tm_year+1900,tm.tm_mon+1,tm.tm_mday,tm.tm_hour,tm.tm_min,tm.tm_sec);
-    if(us)n+=snprintf(out+n,sizeof out-n,".%06lld",us);
+    if(us&&!seconds_only)n+=snprintf(out+n,sizeof out-n,".%06lld",us);
     if(offset!=SO_DT_NAIVE){int a=abs(offset);snprintf(out+n,sizeof out-n,"%c%02d:%02d",offset<0?'-':'+',a/60,a%60);}return so_text(PY3_SOBJ_STR,out);
 }
+static inline SORef so_dt_iso(SOValue *v){return so_dt_iso_format(v,0);}
 static inline SORef so_dt_dispatch(const char *cmd,SORef *args,size_t n,int *handled){
     SOValue *x=n?so_get(args[0]):NULL,*y=n>1?so_get(args[1]):NULL;*handled=1;
     #define DT(s) (!strcmp(cmd,s))
     if(DT("datetime_utc")&&!n)return so_num(PY3_SOBJ_TIMEZONE,0);
     if(DT("datetime_now")&&n==1&&x->kind==PY3_SOBJ_TIMEZONE){struct timespec t;if(clock_gettime(CLOCK_REALTIME,&t))return so_err("OSError","clock unavailable");return so_dt_new((long long)t.tv_sec*1000000LL+t.tv_nsec/1000,(int)x->num);}
     if(DT("datetime_parse")&&n==1)return so_dt_parse(x);
+    if(DT("datetime_format_ymd")&&n==1&&x->kind!=PY3_SOBJ_DATETIME)return so_err("TypeError","date formatting requires datetime");
     if(DT("timedelta")&&n==7){long double us=0;const long long units[]={86400000000LL,1000000LL,1,1000,60000000LL,3600000000LL,604800000000LL};for(size_t i=0;i<n;i++){SOValue *a=so_get(args[i]);double r,im;if(!so_real_parts(a,&r,&im)||im!=0||!isfinite(r))return so_err("TypeError","unsupported duration");us+=(long double)r*units[i];}if(us<LLONG_MIN||us>LLONG_MAX)return so_err("OverflowError","duration outside native microsecond domain");return so_num(PY3_SOBJ_DURATION,(long long)nearbyintl(us));}
     if(x&&x->kind==PY3_SOBJ_DATETIME){int offset=so_dt_offset(x);
-        if(DT("isoformat")&&n==1)return so_dt_iso(x);
+        if((DT("isoformat")||DT("isoformat_seconds"))&&n==1)return so_dt_iso_format(x,DT("isoformat_seconds"));
+        if(DT("datetime_format_ymd")&&n==1){
+            long long local=x->num+(offset==SO_DT_NAIVE?0:(long long)offset*60000000LL);
+            time_t t=(time_t)(local/1000000-(local%1000000<0));struct tm tm;
+            if(!gmtime_r(&t,&tm))return so_err("OverflowError","date value out of range");
+            char out[16];snprintf(out,sizeof out,"%02d-%02d-%02d",(tm.tm_year+1900)%100,tm.tm_mon+1,tm.tm_mday);return so_text(PY3_SOBJ_STR,out);
+        }
         if(DT("attr:tzinfo")&&n==1)return offset==SO_DT_NAIVE?so_new(PY3_SOBJ_NONE):so_num(PY3_SOBJ_TIMEZONE,offset);
         if((DT("astimezone")||DT("datetime_replace_tz"))&&n==2&&y->kind==PY3_SOBJ_TIMEZONE){if(DT("astimezone")&&offset==SO_DT_NAIVE)return so_err("ValueError","local timezone conversion is not admitted");return so_dt_new(x->num+(DT("datetime_replace_tz")?(long long)((offset==SO_DT_NAIVE?0:offset)-y->num)*60000000LL:0),(int)y->num);}
         if(n==2&&y->kind==PY3_SOBJ_DURATION&&(DT("add")||DT("sub"))){long long t;int bad=DT("add")?__builtin_add_overflow(x->num,y->num,&t):__builtin_sub_overflow(x->num,y->num,&t);return bad?so_err("OverflowError","date value out of range"):so_dt_new(t,offset);}

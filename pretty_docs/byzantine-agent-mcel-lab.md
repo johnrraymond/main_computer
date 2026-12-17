@@ -189,3 +189,590 @@ Checkpoint review places **Verify**, **Manual**, **Provisional** together in tha
 ## WEC05BF7 — Verification method selection and evaluator view
 
 Verify opens a method chooser for the selected committed response. Ring 0 (simulated independent arithmetic reference) and Local are available. Ring 1 and Ring 2 are disabled under collapsed Unsupported. Neither method reads evaluator ground truth or advances the campaign. Ring 0 receipts identify their simulated method; existing local receipts retain their format. The separate Lab evaluator operator dialog reads committed case labels from the evaluator-only capture and displays response ordinals, not wallet identities or future labels. It is outside the MCEL capability/state path and does not produce verification receipts. This is logical separation in a local smoke host, not an independent security boundary against browser inspection. Real Hub verification and exclusion remain unimplemented.
+
+
+## R0E05A — Live Ring 0 verification in the disposable lab
+
+With local Docker Desktop running, launch the existing Agent smoke with its optional live verifier:
+
+```powershell
+python -u -m tools.byzantine_agent_smoke --run --open --ring0-worker
+```
+
+This reuses the self-contained Ring 0 smoke provisioner (disposable FDB and two loopback Hubs). Before opening the UI, it creates and registers a wallet-bound pass through the actual mutation harness, redeems it through signed MSK enrollment, checks authoritative Ring 0 admission, connects a single lab arithmetic Worker, and executes a real startup addition request. The Worker remains connected for the interactive session. It only accepts bounded addition requests with the exact lab capability and model, after durable Hub execution authorization. The requester uses a separate disposable Ring 3 wallet and the normal authenticated session continuation. Each work request costs the configured Ring 0 price, including the startup check (R0E05B1; 10 disposable lab credits by default). No chain funds or production Hubs are involved.
+
+In the Verify dialog, Ring 0 uses that Worker for current or historical unverified cards, sending only the arithmetic query. Local verification remains independent and offline. Ring 1 and Ring 2 remain under Unsupported. Without `--ring0-worker`, Ring 0 is disabled; the backend also rejects the request rather than substituting simulated or local arithmetic. Previously recorded simulated receipts retain their original label and replay compatibility.
+
+Live receipts retain the reference answer, verdict, observation digest, scoped work request/session/cluster identifiers, model and actual charge, not wallet addresses, MSKs, pass credentials, continuation tokens or evaluator labels. Replaying these records validates the local observation binding and receipt structure, not a new paid request or an independent cryptographic execution attestation. A failed request records no verification and does not advance the campaign. Successful verification also leaves the acceptance frontier unchanged.
+
+Ctrl+C closes the Agent, disconnects the Worker, revokes the disposable pass and invokes the existing smoke cleanup. The lab startup report is under `runtime/reports/stable-hub-ring0-smoke/`; campaign receipts remain in the existing Agent report journal. Production Worker deployment, model execution attestation, blackballing and retrospective trust repair remain out of scope.
+
+## R0E05B1 — Configurable lab Ring 0 price
+
+Launch with `python -u -m tools.byzantine_agent_smoke --run --open --ring0-worker --ring0-price 5` to override the canonical 10-credit default for this disposable cluster. The lab uses the existing authorized operator harness to persist the override and read back the effective price before enrollment. Both the offer and requester maximum use that price; the settled amount must match. The price is fixed for the session. Historical receipts remain replayable at their recorded actual price, including earlier 0.01-credit receipts. Public pricing discovery, live repricing, verification dialog changes and financial settlement policy are deferred.
+
+
+## R0E05B2 — Requester economic selection
+
+Checkpoint campaign setup has minimum Worker current available bridge-ledger credits (interactive default 10) and maximum Ring 3 price (0.25). Historical captures do not contain asking prices: the separately editable simulated asking price (default 0.25) is a prospective fixture assumption, not historical evidence or a charge. Filter observed eligible wallets and chronological outstanding responses before pseudonymous projection, without evaluator labels. If no responses satisfy the constraints, block execution; never relax them. Persist the policy in the campaign plan. Legacy statistical sweep designs do not apply these controls. Existing captures need not be regenerated.
+
+The Stable Hub accepts optional decimal-text `min_worker_bridge_credits` on the work object, alongside existing `max_price`. Selection uses the wallet-owned available credit ledger balance and rechecks it at durable acceptance, not advertised Worker facts or cumulative deposits. No positive minimum means no additional balance filter. Current balance is not locked collateral. The current Agent checkpoint campaign does not submit live Ring 3 work; live Ring 0 verification is unaffected. No withdrawal, refund or bounty changes.
+
+## R0E05B3 — Incremental campaign selection and operator sidecar
+
+New interactive campaigns launched from the MCEL setup use incremental lab selection. The checkpoint initializes the available synthetic response population; the lab selects one unused, eligible response at a time under the current requester policy. The configured response count is an upper bound, not a preselected sequence. The lab does not project an entire future response list into the Agent campaign. Responses are still drawn from the existing recorded arithmetic fixture, not generated by a newly executing Ring 3 Worker. The fixture's asking price is an experiment assumption set at initialization, not an actual historical charge.
+
+The live workspace provides **Minimum bridged credits**, **Maximum Ring 3 price** and **Apply to next request**. Applying a change persists a new economic policy revision; earlier response cards, acceptance decisions, verification receipts and their selection policy remain unchanged. The committed response still requires the ordinary acceptance decision. If no unused response satisfies the policy, the campaign enters `WAITING_POLICY`. A valid policy change can resume selection without restarting the campaign. No constraint is silently relaxed. The policy changes and observation journal support pause, resume and replay; completed replay checks reconstruct the selections under their recorded policy revisions. Archived fixed-sequence campaigns are unchanged; older programmatic configuration without `unfold` continues to use fixed review.
+
+The operator-only Stable Hub Lab sidecar shows current policy revision, fixture asking price, eligible wallets, unused responses satisfying the policy, remaining pool, committed selections and any evaluator-known defective committed response numbers. It does not show future defect labels or feed evaluator knowledge to the Agent. Missing evaluator data is reported as unavailable, not interpreted as zero defects. Campaign-scoped aliases are derived using a lab-side random key outside the Agent campaign directory, under the same logical local-host separation as the existing evaluator. Exact Worker balances and wallet IDs remain outside the Agent projection. The source capture remains immutable. This phase does not add live Ring 3 work generation, evolving Worker balances, automatic blackballing, withdrawal protection or financial settlement.
+
+The setup field **Lab only: malicious response number** selects a one-based committed response ordinal (default 3; 0 = no forced fault). Resetting the setup restores the default of 3. For example, 3 guarantees the third committed bounded-addition response is incorrect; rejected selections, policy waits and verification operations do not consume ordinals. The lab substitutes the sum plus one after normal economic selection, never modifies the source capture, and never attaches a fault label to the Agent response. Natural captured defects may still occur at other ordinals. The private target is stored alongside the lab alias key outside the Agent campaign; the operator sidecar marks pending and committed injected faults. Pause/resume and completed replay preserve the target. A target outside the available campaign limit is rejected. This is synthetic fault injection only, not live Worker behavior or evidence of real malice.
+
+## R0E05B3B — Explicit verification authorization
+
+Verify opens the method chooser; selecting Ring 0 or Local expands that card and compacts the other. Selection, switching methods and cancellation never submit verification. Only the Proceed button inside the expanded card executes the selected method. Ring 0 displays the configured lab price read back during startup (fixed for the session, not a live price quote), and warns that the completed verification charge is nonrefundable. Original-request refunds and bounties are planned policy, not implemented settlement. If no configured price is available, paid confirmation is disabled. Local verification requires its own Proceed action and carries no Hub charge. Unsupported methods remain collapsed and disabled. Acceptance and the campaign frontier are unaffected.
+
+## R0E06A — Shared evidence-backed blackball authority
+
+New unfolding checkpoint campaigns exclude the campaign-scoped participant after a qualified live Ring 0 mismatch. The user verification operation and host-internal Monitor verification entry point share one journal transaction. A local comparison is not exclusion authority; a later Ring 0 comparison can supersede it while retaining the local receipt. Later selections exclude that participant, and replay checks the exclusion boundary and evidence. The operator sidecar reports the exclusion without exposing a real wallet. Synthetic checkpoint records must never be submitted as live wallet evidence. Existing campaigns without the new policy do not retroactively acquire it; start a new campaign for qualification. The Monitor UI, separate worker banks, and continuous scheduler are not included in this patch.
+
+For real Stable Hub work, the Ring 0 request may carry `work.verification_of` naming a durable original completed Ring 3 session. The ordinary requester must own the original session and authorize the full configured Ring 0 price; an authenticated Ring 0 requester can verify other sessions. The Hub binds that privilege, the original session and price at acceptance, then evaluates the two server-owned results inside the same FoundationDB transaction as terminal settlement. Only the qualified `lab-bounded-addition-v1` / `lab.addition` exact integer contract is currently admitted for automatic exclusion. The reference must reproduce the original input and return the canonical mathematically correct answer. Malformed, missing, mismatched-contract, unqualified or revoked-reference evidence cannot cause exclusion. Arbitrary model disagreements are not automatic proof of cheating. No caller-supplied wallet, verdict or evaluator receipt authorizes a ban. The original session must still have its retained payload.
+
+A qualified discrepancy writes the first wallet exclusion into the existing shared Ring 0 registry scope; duplicate findings do not change it. Both requesting and supplying new work are denied by MSK computational validation and an acceptance-transaction fence. Ring 0 pass redemption cannot restore a blackballed wallet. Normal wallet identity and internal financial authorization are distinct from computation; this patch does not confiscate funds or implement refunds. Public work results expose only the scoped verification outcome, never the offending wallet. Monitoring funding remains unimplemented; the normal paid work settlement still applies to either initiator. Real Hub evidence and checkpoint alias evidence remain strictly separate. Live Ring 3 original execution and deployed FDB qualification are not yet demonstrated by the Agent smoke; the regression uses seeded original session records with a real loopback verification worker and a transactional FDB test double.
+
+## R0E06B — Continuous Ring 0 Monitor
+
+Run `python -u -m tools.byzantine_agent_smoke --run --open --ring0-worker`.
+The disposable cluster starts one on-demand arithmetic Worker and, by default,
+one additional monitoring Worker. `--monitor-workers 4` provisions four
+monitoring Workers; `--monitor-workers 0` disables the monitor bank for manual
+verification experiments. The bounded lab supports 1–8 monitoring Workers.
+`--ring0-price` still configures the shared lab price.
+
+Agent and Monitor are primary navigation areas. Agent retains the existing MCEL
+workspace and its subordinate tabs; Monitor presents readiness, concurrent
+work, verification history and campaign blackballs. Navigation does not start,
+pause or stop monitoring. The host-owned Monitor starts enabled when its bank
+is enrolled, waits without generating work when no committed observations are
+available, and continues while the browser shows Agent. Pause drains in-flight
+requests without dispatching new ones; Resume enables new selections. The
+concurrency setting limits simultaneous work to the enrolled bank size. Failed
+or ambiguous attempts are not automatically retried; an explicit Resume allows
+another attempt. Shutdown drains monitoring tasks before closing the campaign
+and disposable Hubs. Session monitoring activity is bounded in memory; review
+receipts, initiator records and exclusions are in the campaign journal.
+
+The monitoring requester authenticates through a separately registered,
+wallet-bound Ring 0 pass and MSK. Each monitoring Worker has its own pass,
+connection and lab capability, and shares the Monitor's requester MSK. The
+on-demand verifier retains a separate requester and Worker. Capability-based
+routing is a separation mechanism for this isolated lab, not a newly enforced
+production-wide Worker bank authorization policy. Each adapter must pass a
+real arithmetic round trip before the browser opens. Monitoring charges the
+Monitor's disposable requester wallet at the configured lab price; ordinary
+paid verification uses the separate requester wallet. No production funding,
+refund or bounty authority is added.
+
+The queue considers only committed unfolding-campaign observations with no live
+Ring 0 receipt and skips already-excluded participants. No evaluator labels or
+future responses are consulted. A host-local reservation prevents duplicate
+concurrent verification of the same response by either initiator. The campaign
+lock is released during network execution and reacquired for the receipt and
+shared blackball commit. Existing receipt schemas and replay validation remain
+unchanged. Local reviews may be upgraded to live Ring 0 evidence. The monitor
+can verify a committed response without advancing or authorizing its acceptance.
+Disqualification is scoped to the simulated checkpoint economy; actual Hub
+exclusion remains subject to R0E06A's durable original-session evidence rules.
+This patch does not add a production-wide historical session discovery queue or
+cross-host monitoring lease protocol.
+
+Qualification: focused concurrent monitoring and navigation tests, shared
+blackball regressions, and real loopback Hub HTTP/WebSocket tests with a
+transactional FoundationDB test double. The self-contained command must still
+be exercised against actual FoundationDB on the operator's machine.
+
+### R0E06C — Free suspicion reporting
+
+In an unfolding checkpoint campaign, every eligible historical or current response card offers **Suspicious**, with response, Worker, or both scopes. This records a free operational report, without advancing the campaign, changing acceptance, granting verification assurance, or establishing a trust violation. The lab resolves the participant from the committed observation; the Agent cannot supply a wallet identifier. Reports are idempotent per campaign and scope and remain in the observation journal across pause/resume. Worker reports prioritize all outstanding responses of that participant. Already blackballed participants and Ring 0-verified responses are not queued again. Monitor history shows the dispatch reason. Explicit response reports precede Worker reports, then ordinary oldest-first work; after three priority dispatches the scheduler reserves one routine dispatch when unflagged work is available. This is an initial bounded scheduling policy, not calibrated trust mathematics. Reports do not preempt in-flight verification or consume the on-demand Worker bank. Actual Ring 0 verification and the existing blackball evidence authority remain unchanged. The smoke host's existing authenticated token scopes the reporting operation to the single lab Requester; production multi-Requester report authority, rate limits, and randomized sampling are not implemented by this change.
+
+
+### R0E06D — Owner-side Monitor intelligence (laboratory only)
+
+Ring 0 Monitor is the Hub owner's operational view. Ordinary checkpoint response
+cards carry a transaction identifier rather than the participant alias and can
+flag only the individual transaction. Repeated flags on the same transaction
+are deduplicated. The Monitor internally prioritizes other outstanding transactions
+from the reported wallet without exposing that relationship to the Requester.
+New reports after qualified Ring 0 verification or wallet
+exclusion are refused. Previously recorded worker-scope flags remain readable
+for replay and legacy scheduling; the new Requester interface does not issue them.
+
+The Monitor exposes synthetic wallet identities, exact captured available credit
+balances (exact credit decimal strings, not protected collateral), transaction/report history and
+qualified verification outcomes in its owner inspection tables. The lab has a
+single authenticated local Requester. Its provisional reporting effectiveness is
+confirmed flagged Ring 0 mismatches / distinct flagged transactions, including
+unresolved flags in the denominator without labeling them false. Per-wallet
+candidate value is effectiveness multiplied by the confirmed flagged defects
+for that wallet. Legacy reports are counted by distinct recorded source steps.
+No actual payouts or retrospective scoring guarantees are implemented.
+
+Operational identities are resolved from the integrity-checked observable
+checkpoint and committed transaction identities; evaluator-only ground truth
+is never used. Intelligence is fetched only in the Monitor view and requires
+an enabled Monitor bank in this local smoke host. This is owner-side logical
+separation, not a production remote authorization boundary: the same local
+operator controls both views. No private signing keys, pass credentials or
+real-world wallet records are returned. Production multi-Requester reporting,
+Ring 0 administrative access controls and settlement remain future work.
+
+### BA06A — Bastioned work checkpoint and recovery qualification
+
+This is a bounded, offline Stable Hub Lab exercise, not a replacement for the
+existing LRA02 read-only engineering-fact Bastion and not a live Hub or MCEL UI
+integration. The Bastion maintains a durable, integrity-checked work ledger;
+the Bastioned Agent owns the reasoning, verification and reconstruction.
+The fixture Hub owns wallet identities, work receipts and verification evidence.
+Its Agent-facing notices identify affected transactions, not wallets.
+
+Run from the repository root:
+
+```powershell
+python -u -m tools.stable_hub_lab.run_lab --verify-bastion-recovery
+```
+
+The six-node bounded addition assignment propagates an erroneous B into D and F.
+The fixture Monitor checks B after the first complete product, excludes the
+simulated Worker, and the Agent retrospectively checks C (which was correct).
+A, C and E survive unchanged; B, D and F are rebuilt. The final graph is
+independently checked. The evaluator's expected result is not used for Agent
+decisions. Every committed checkpoint is copied and resumed in a new Python
+process; each is also rolled back to from the completed run, using a new branch
+with the existing bans, findings and immutable historical checkpoints retained.
+The test suite includes a forced process exit before a transaction commits.
+
+Reports and SQLite databases are stored under
+`runtime/reports/stable-hub-lab/bastion-recovery/<run-id>/`. For manual inspection
+and control (use a new path for initialize):
+
+```powershell
+$db = 'runtime/reports/stable-hub-lab/bastion-recovery/manual/work.sqlite3'
+python -m tools.stable_hub_lab.bastion_recovery initialize $db
+python -m tools.stable_hub_lab.bastion_recovery step $db
+python -m tools.stable_hub_lab.bastion_recovery inspect $db
+python -m tools.stable_hub_lab.bastion_recovery finish $db
+python -m tools.stable_hub_lab.bastion_recovery rollback $db --checkpoint 3
+python -m tools.stable_hub_lab.bastion_recovery finish $db
+```
+
+Rollback moves only the active work branch; historical receipts and findings
+are not reversed. SQLite atomicity here covers local simulated work and
+verification, not distributed payment or network-side effects. Restart and
+rollback are qualified at committed work boundaries only; real Hub dispatch
+reconciliation, financial accounting, arbitrary work graphs, parallel work,
+trusted Bastion authorization and the interactive Bastion work area remain
+separate qualifications. No production behavior or existing Ring 0 workflow is
+changed.
+
+### BA06B2 — Docker-only native Btrfs workspace qualification
+
+From PowerShell with Docker Desktop running in Linux container mode:
+
+```powershell
+python -u -m tools.stable_hub_lab.run_lab --verify-bastion-cow
+```
+
+The host launcher calls Docker directly. It does not launch a WSL distribution,
+request sudo, require host Linux packages, bind the repository into the running
+container, or change the Docker storage driver. The build context contains only
+fixed fixture modules and a generated Dockerfile installing Btrfs utilities.
+The first build requires access to the base image and package repository.
+
+A disposable trusted controller container has mount privileges (`--privileged`)
+solely for this fixed lab fixture. It runs with networking disabled, no host bind
+mounts and no Docker socket. It formats a new 512 MiB regular-file image inside
+its container and mounts it as Btrfs. It does not select or format a host disk.
+The fixture executes in fresh non-root processes with capabilities dropped and
+no-new-privileges within that container. The controller owns the snapshots and
+ledger. This does not establish a production security boundary or separate
+Agent containers. It must not execute untrusted Agent code. The Docker Linux
+kernel must support Btrfs and loop mounts; failure is explicit, not a copy
+fallback. The former `--btrfs-root` host-path option is no longer supported.
+
+The smoke retains the 24 committed checkpoint checks, read-only parent hashes,
+shared versus exclusive extent accounting, writable recovery branches, preserved
+bans and findings, and independent final workspace evaluation. It verifies
+native Btrfs from inside each fixture process. Restart here means a new fixture
+process, not a separate container. Checkpoint atomicity with external Hub/RAG
+operations and production isolation remain separate qualifications.
+
+A JSON report is retained on the Windows/Linux host under
+`runtime/reports/stable-hub-lab/bastion-cow/`. The disposable controller and its
+uniquely tagged image are removed after execution; base image/build layers may
+remain cached. Reports distinguish container count from fixture process count.
+
+### BA06C — Bastioned Agent interactive workspace integration
+
+With Docker Desktop in Linux container mode, the existing smoke command now
+starts an independent, disposable native Btrfs controller:
+
+```powershell
+python -u -m tools.byzantine_agent_smoke --run --open --ring0-worker
+```
+
+`--no-bastion` retains the earlier Ring 0 smoke without a work filesystem.
+`--bastion` can explicitly attach the workspace to the offline smoke, but
+qualified Ring 0 corrections require the live verifier. No WSL invocation,
+host mount, Docker socket mount or host sudo is required. The trusted controller
+formats a new regular-file image inside Docker. The fixed arithmetic work
+steps run as fresh non-root, capability-dropped processes. This is not a
+production sandbox for arbitrary Agent-generated commands.
+
+The Bastion navigation area displays the work ledger, running total, checkpoint
+history, verification status, pending reassessment and latest rollback. The
+initial work product is deliberately simple: a dependent running total across
+explicitly accepted checkpoint responses. The immutable initial filesystem
+checkpoint precedes the first accepted result; each subsequent accepted work
+step ends with a read-only Btrfs snapshot. Unaccepted observations do not change
+work. Speed runs without explicit acceptance do not materialize a work product.
+The Monitor runs independently and does not acquire a workspace.
+
+A qualified Ring 0 correction from either verification pathway updates the
+Agent's effective input, restores the snapshot before the earliest changed
+transaction, and replays the affected dependent suffix with retained inputs.
+Unchanged earlier checkpoints and the original historical branch are retained
+for the lifetime of the controller. Other outstanding transactions from an
+excluded wallet remain eligible for retrospective Ring 0 checks, rather than
+being silently removed from the monitoring queue. Unresolved affected work is
+marked for reassessment. A local mismatch does not automatically replace the
+input or blackball a wallet. The ordinary Agent/Bastion projection contains
+opaque transaction digests, values and evidence status, not wallet identities
+or evaluator truth. A running total with any provisional or manual unverified
+inputs is not a certified answer.
+
+Acceptance, verification, bans and policy are durable in the existing journal
+outside the filesystem. Workspace updates happen before the waiting Agent is
+released to the next request. On an error, the workspace is reported blocked;
+recorded acceptance and verification facts are not undone. Status is written to
+`bastion-status.json` in the campaign report directory. The controller refuses
+non-Btrfs execution and stops on a partially applied filesystem operation.
+After host restart, explicitly resuming a campaign reconstructs the effective
+accepted work from durable receipts in a new disposable controller. Native
+snapshot branches are retained only during that controller's lifetime; they
+are not durable across host/container destruction. Full crash-atomic coupling
+of the journal and snapshot lifecycle, general RAG/inference integration,
+persistent snapshot volumes, and production sandbox isolation remain separate
+qualification objectives.
+
+To observe actual rollback rather than correction before incorporation, start
+with `--monitor-workers 0`, accept the third (default injected faulty) response
+provisionally, and then select Verify / Ring 0 / Proceed on that historical
+response. The Bastion view should report the restored checkpoint and rebuilt
+suffix. Repeat with monitoring enabled to exercise continuous recovery. The
+qualification tests use a directory double and the existing reference adapter;
+native Docker/Btrfs behavior must be checked using the actual smoke command.
+
+## BA06D1/D2 — Document-driven workspace and transactional checkpoints
+
+Run the standalone bounded RAG workspace qualification from the repository root:
+
+```powershell
+python -u -m tools.byzantine_agent_smoke --verify-rag-workspace
+```
+
+The same qualification is exposed as `python -u -m tools.stable_hub_lab.run_lab --verify-bastion-rag`. It uses the BA06B2 Docker-only controller and native Btrfs; neither command starts a WSL distribution, prompts for sudo, nor substitutes filesystem copies when Docker/Btrfs is unavailable. The existing interactive BA06C arithmetic campaign is unchanged. Reports are stored under `runtime/reports/stable-hub-lab/bastion-rag/`.
+
+The fixed experimental assignment creates a small field-guide website using 15 typed exact-key document retrievals against a pinned immutable corpus. The sixth receipt contains an incorrect classification; receipts 7–9 consequently request inland rather than coastal information, and the workspace contains `inland.html`. An explicit lab invalidation after step 9 permits branching from checkpoint 5. The Agent requests the corrected classification, replans the remaining document requests, and produces the coastal guide. This explicit invalidation is a fixture action, not a Ring 0 finding. The evaluator independently checks the completed file set and expected knowledge/content. The writer consumes only bounded typed receipts, never executable model output. No real Hub wallet or account is affected.
+
+Every committed checkpoint contains the filesystem, execution position, pinned corpus revision, receipt identities, next query and file-to-transaction dependencies. The SQLite ledger lives outside the snapshot filesystem: it reserves transaction identities before dispatch, retains completed receipts and invalidations, and publishes checkpoint metadata and branch heads atomically. The active writable branch is derived from the prior immutable checkpoint; its read-only snapshot is verified before publication. A stale branch head or invalidated receipt prevents publication. A failed edit cannot advance the committed head, and completed receipts can be reused on restart. A pending deterministic fixture retrieval can be retried with the same transaction identity; exactly-once live Hub transport is not claimed. At committed boundaries there is no pending operation in the filesystem state; pending reservations are reconciled against the external ledger.
+
+Qualification exercises the original trajectory through nine committed results, corrected continuation through fifteen, and a fresh Agent/ledger/provider handle resuming one step from each of the sixteen corrected committed boundaries (including the initial and final states). It checks unchanged historical snapshots, no reissue of completed retrievals, and the continued presence of the invalidation after rollback. Unit tests exercise interruption after receipt creation, pending reservation retry, stale publication and invalidation during editing. Directory-backed test doubles are explicitly not native CoW evidence.
+
+BA06D1/D2 does **not** yet start the concurrent Monitor, use live Ring 0 verification of document retrieval, deliver asynchronous Hub invalidation notices, or expose this workload in interactive navigation. Those are BA06D3–D6. The first fixture uses fixed experiment parameters and exact-key retrieval instead of a model or production RAG service. Snapshot and ledger persistence are scoped to the disposable controller's lifetime; the report is retained after cleanup. Non-root fixture processes in a trusted controller are not a production Bastion security boundary.
+
+
+## BA06D3 — Concurrent sampled Monitor in the RAG workspace qualification
+
+Run the same standalone Docker/Btrfs command:
+
+```powershell
+python -u -m tools.byzantine_agent_smoke --verify-rag-workspace
+```
+
+BA06D3 replaces the explicit D1/D2 invalidation shortcut with the existing Monitor dispatcher and a bounded RAG reference adapter. Sampling uses the monotonic committed transaction count, including reconstructed work. The fixture samples every third committed result. A controlled delivery gate makes each sample eligible for independent reference checking after three further commits. At a due boundary, the Agent waits for the Monitor finding rather than racing past it. Transaction 3 is checked after commit 6; transaction 6 is checked after commit 9. The latter finding comes from a separate Monitor worker thread reading the original pinned corpus document, not from the injected fault setting or final evaluator. The reference comparison and transaction invalidation are persisted together in the external SQLite ledger. The Agent finds the earliest invalidated receipt in its committed state and restores the preceding checkpoint; the laboratory asserts (but does not select) checkpoint 5. It replans the remaining queries, flushes outstanding sampled reviews before final evaluation, and reuses completed receipts when testing corrected restart boundaries.
+
+The report schema is `ba06d3.rag-monitor.v1`. It contains the sampled transaction ordinals, original/reference values, pinned reference digest, verdict, and number of committed transactions when each finding was delivered. Expected defaults: 9 original commits, 5 preserved prefix transactions, 15 final logical work steps, 19 total commits and 6 independent reviews. The sampling delay is a deterministic experimental gate, not a measured network latency.
+
+Scope: the scheduler is reused, but the reference adapter runs offline in the trusted Docker controller. No live Ring 0 enrollment or Hub RAG verification, wallet blackball, settlement, or multi-actor identity authority is claimed by this standalone RAG workload. The existing interactive live arithmetic Monitor continues to use its normal review path. The new RAG adapter has no evaluator API or fault label input; the isolation is logical within the laboratory controller, not a production security boundary. Actual Docker/Btrfs execution must be qualified separately from directory-backed tests.
+
+## BA06D4 — Live Stable Hub mediated recovery
+
+Run the complete local Hub Lab experiment with Docker Desktop running:
+
+```powershell
+python -u -m tools.byzantine_agent_smoke --verify-live-rag-workspace
+```
+
+The equivalent standalone Hub Lab operation is `python -u -m tools.stable_hub_lab.run_lab --verify-bastion-rag-live`. The offline BA06D3 commands remain available. The new mode starts and cleans up its own FoundationDB and two Hub processes using the existing Ring 0 smoke lifecycle. It enrolls two real Ring 3 document Workers, an independent Ring 0 requester and an enrolled Ring 0 reference Worker. It does not require a manually launched WSL distribution or a production Hub.
+
+The trusted host laboratory routes the bounded fixture's retrievals to the two Ring 3 Workers. The deliberately defective Worker supplies correct answers for original transactions 2 and 8 and the incorrect classification at transaction 6. These are fixture assignments, not Agent or Monitor inputs. Original work and verification use real authenticated work requests, durable Worker authorization, result settlement and continuation retrieval. The pinned document verification contract is explicitly restricted to the disposable loopback `dev`/`smoke` topology; it is not an arbitrary RAG or neural inference blackball authority. The existing arithmetic contract is unchanged. The Hub checks the original durable session, reference contract, requester authority, independent verifier membership and settled charge before automatic exclusion. No direct accusation endpoint is introduced.
+
+The Btrfs controller remains network-disabled, with no host bind mounts or Docker socket. It exchanges bounded JSON retrieval and review messages with the trusted host over the subprocess stream. The host checks the actual Hub session records. Wallet identities and MSKs remain host-side. At the ninth committed result the existing Monitor's sixth-transaction review triggers the Hub's atomic wallet exclusion. The host resolves the other historical work transactions from authoritative original-session wallet associations and verifies them individually. The experiment checks existing MSK refusal and actual marketplace rejection on both Hubs. It delivers transaction-scoped findings to the external workspace ledger. The Bastioned Agent preserves the valid prefix, restores checkpoint 5, and replans the remaining queries. Correct retrospective matches remain valid; matching the original query does not make abandoned-branch work appropriate to the corrected branch.
+
+Expected qualification: 19 settled Ring 3 retrievals, six scheduled plus two retrospective Ring 0 checks, one excluded wallet, two rejected post-ban routing probes, five preserved prefix steps, fifteen final logical steps, sixteen corrected restart boundaries with no new retrievals, and independent final-content correctness. Default test expenditure is 4.75 disposable Ring 3 credits and 80 disposable Ring 0 credits. Monitoring funding remains the normal laboratory credit settlement; refunds, bounties and retention are not introduced. The report at `runtime/reports/stable-hub-lab/bastion-rag-live/<run>/report.json` includes original and reference session IDs, charges, verification outcomes, reassessment, workspace hashes and the nested Hub lifecycle report. It cannot qualify live Ring 0 unless both the native Docker/Btrfs controller and the disposable Hub smoke succeed.
+
+Scope: fixed deterministic document corpus, controlled sampling gate and laboratory host session mapping; not a general multi-Requester notification API, arbitrary model verification, host-crash persistence or production sandbox qualification. The controller and host mapping last for this disposable run. Loopback HTTP/WebSocket tests use transactional FDB and directory-backed filesystem doubles; the standalone command is the real FoundationDB/Docker/Btrfs qualification.
+
+## BA06D1–D4 — Hub Lab research closeout (2026-12-16)
+
+**PASS — bounded live Hub recovery; research milestone closed.** The operator's
+2026-12-16 transcript for `--verify-live-rag-workspace` reports
+`ba06d4.live-rag-recovery.v1`, `ok: true`, native Docker/Btrfs qualification,
+and PASS for Worker enrollment, live RAG recovery, cross-Hub blackball and
+retrospective verification. Two local Hubs and a disposable FoundationDB
+7.4.6 cluster were used. The Hub lifecycle report is
+`runtime/reports/stable-hub-ring0-smoke/7dfd21c6eabc4ea64807b3ea/report.json`.
+
+| Observable | Observed result |
+| --- | --- |
+| Scheduled Monitor reviews (transaction ordinals / committed attempts) | 3/6 MATCH; 6/9 MISMATCH; 9/12 MATCH; 12/15 MATCH; 15/18 MATCH; 18/19 MATCH |
+| Invalidated logical step / restoration | 6 / 5 |
+| Original / corrected committed logical steps | 9 / 15 |
+| Preserved original steps | 5 |
+| Retrieval requests / invalidated / pending | 19 / 1 / 0 |
+| Additional retrievals vs fault-free 15-step workload | 4 (26.7% retrieval-count overhead) |
+| Restart boundaries / receipt reuse | 16/16 / 16/16; zero new retrieval calls |
+| Original / recovered route | Forest trail / Harbor trail |
+| Final content | All seven final file SHA-256 values match the standalone BA06D1/D2 reference run |
+
+The correct coastal branch replaces the inland branch; subsequent queries change,
+not just a stored value. Earlier valid checkpoints remain intact. The complete
+corrected workspace digest is recorded in the standalone reference report as
+`64e004509576e38056c64ecf4201c7940bd30916ad835fd361e0c6c54a5e6a45`;
+the live transcript's final digest line is truncated, so equivalence is established
+here by the seven complete per-file hashes and the final restart hash, not by
+an independently recovered top-level report. The standalone reference is
+`runtime/reports/stable-hub-lab/bastion-rag/da42e67c263649d9b67346b4b979cd83/report.json`.
+The supplied earlier BA06D3 result establishes controlled concurrent recovery.
+
+Six scheduled reviews are visible. Cross-Hub exclusion and retrospective review
+are reported PASS. The precise retrospective review count, routing rejection
+count and settled credit totals remain expected rather than independently
+confirmed in this closeout: the supplied live transcript ends before its nested
+Hub evidence. Consult the original complete reports for those totals. Retrieval
+count overhead is not total economic overhead or an inference speed benchmark.
+
+No new Hub Lab feature is required for this milestone. Keep the three existing
+workspace qualification modes as regression gates. Do not promote the loopback
+fixture comparator, laboratory notification mapping or controller to production.
+The next implementation phase is the bounded Engineering Agent integration
+specified in [BA07 Engineering Agent handoff](ba07-engineering-agent-handoff.md).
+This does not close the wider BA requirements or authorize live production work.
+
+### BA06D6 — Observe the qualified live recovery in Agent Smoke
+
+Launch `python -u -m tools.byzantine_agent_smoke --run --open` with Docker Desktop
+in Linux container mode. **RAG recovery** opens by default; select **Start fresh
+run** to provision the disposable lab. Select **Arithmetic verification** in
+the left navigation to access the earlier arithmetic simulation, or select
+**Bastioned RAG recovery** to return. This launches the same disposable BA06D4 Hub/FDB and
+native Btrfs qualification, with separate operator-only observations. There is
+no need to start the separate arithmetic Ring 0 bank (`--ring0-worker`).
+
+The run starts paused at the initial committed checkpoint. Step one boundary
+or run continuously. Pause is a request to stop at the next observed controller
+boundary, not a suspension of in-flight Hub settlement or the Monitor thread.
+The Monitor still uses the original controlled sampling and lag. Individual
+Ring 0 and retrospective findings are visible as they settle, before the
+controller's durable finding/rollback observations. Historical original and
+recovered snapshots can be selected to inspect actual file contents and hashes;
+these are text previews, not a second execution engine. Credit totals come from
+settled sessions; final acceptance requires the original qualification to pass
+and the disposable Hub/FDB lifecycle to clean up.
+
+The view uses the smoke host's existing loopback origin and session token.
+It accepts only fixed lifecycle actions, not arbitrary Worker queries, paths,
+credentials or topology. The trusted controller emits bounded observations;
+Agent inputs, retrieval decisions, verification and evaluation are unchanged.
+The live history is retained in the UI host for the current run; the existing
+qualification report is written under `runtime/reports/byzantine-agent/rag-live`.
+Switching experiments leaves the run active; Ctrl+C closes the host and unwinds the
+owned qualification. A pause expires after five minutes, and the existing
+bounded Docker run deadline still applies. No production isolation or model
+inference qualification is implied by this UI.
+
+### BA06D6B — Persistent laboratory shell
+
+The laboratory, rather than either experiment, owns the application navigation.
+The default CLI opens Bastioned RAG recovery in a full-page workspace, not a
+modal. The collapsible left navigation selects an experiment and then its
+observation perspective. The older arithmetic MCEL workbench retains its
+existing forms, campaign controls, Monitor and evaluator inspection.
+
+The RAG workspace has persistent live execution controls, an observation
+region, an operator-only consequences region and a shared original/recovered
+checkpoint timeline. Configuration describes the fixed fixture. Overview, Agent,
+Monitor, Stable Hub, Workspace, Lab evaluator, Qualification, Economics and
+Run history present the same actual event stream from different perspectives.
+The participant views are filtered operator observations, not independent
+participant security principals. The Agent perspective does not display the
+Hub or evaluator event payloads as Agent evidence.
+
+Selecting a historical checkpoint limits perspective events and consequences
+to that observed sequence; the toolbar continues to show the live execution
+frontier and the timeline retains all known checkpoints. Follow live returns
+to the current frontier. Navigation and historical inspection never issue
+execution-control commands. A running experiment stays active when arithmetic
+is selected. Start fresh run replaces the current in-memory run only after the
+previous run ends; historical qualification files remain on disk. There is no
+mid-run reset/cancel action or cross-run report browser in this change.
+
+BA06D6B is a presentation-only change. It does not alter Hub, Agent, Monitor,
+Btrfs or recovery qualification semantics. The existing loopback HTTP controls
+and participant/evaluator authority boundaries remain unchanged.
+
+### BA06D6C — Agent conversation default
+
+Bastioned RAG recovery opens on the Agent conversation, not the operator event
+log. The transcript presents actual settled retrieval keys as right-aligned
+Agent requests, actual returned values as left-aligned Worker responses, and
+workspace commits and recovery notices inline. A planned next query comes
+from the latest observed checkpoint and is explicitly distinguished from a
+settled request. Receipt details are available on response cards.
+
+The conversation is a read-only projection of the existing deterministic
+fixture's events, not generated dialogue. Invalidation and discarded workspace
+annotations only appear after the corresponding rollback is observable. Other
+receipts on the discarded branch are not automatically labeled invalid. The
+operator-only Monitor findings and wallet exclusion remain in their respective
+perspectives and the consequences panel. Execution overview and Run history
+retain the raw event stream. Historical observation and all controls retain
+their existing semantics. No change to the native qualification is made.
+
+### BA06D7 — Command-driven Bastioned RAG recovery
+
+The interactive RAG recovery experiment now requests a bounded `guide-set`
+operation from each Worker. The paid Hub response contains canonical structured
+arguments (`argv`) rather than only a retrieved value. A command has the form
+`guide-set <requested-guide-field> <value>`. The isolated writer validates the
+operation and exact requested field before modifying the workspace. It does not
+launch arbitrary executable names, interpret shell syntax, accept filesystem
+paths or access the network. The existing guide materializer is the bounded
+command handler; its actual writes and measured before/after file hashes are
+returned with the execution result. This is a deterministic command language,
+not a general shell or neural Worker.
+
+The command-mode query is explicitly bound to the pinned document contract;
+Ring 0 compares the settled command with the canonical reference command for
+that same query. The injected command at transaction six sets the classification
+to inland; it executes successfully but is semantically incorrect. The Agent
+continues through checkpoint nine, receives the invalidation, restores checkpoint
+five and obtains the corrected coastal command. The original and recovered
+branches remain observable. Valid receipts are reused during restart tests.
+
+The Agent transcript distinguishes the fixed user instruction, deterministic
+Agent narrative, structured RAG queries and command responses, execution output,
+file changes and checkpoint notices. The Monitor perspective displays its own
+reference responses and findings. Historical views retain the observation
+boundary and do not show later Agent invalidation notices prematurely. The
+operator can inspect raw transaction and execution details. No actual user text
+entry or model-generated dialogue is implied by the fixed lab instruction.
+
+The existing `--verify-live-rag-workspace` headless qualification remains the
+BA06D4 value-retrieval regression baseline. The interactive native controller
+selects the new BA06D7 command mode and reports its distinct schema. No
+production integration or general-purpose execution authority is introduced.
+The command-mode loopback test uses transactional FDB and filesystem doubles;
+Chromium projection tests use fixture observations. Native Docker/FDB/Btrfs
+execution of the new mode requires operator qualification.
+
+
+### BA06D7A — Shared conversation interaction
+
+The RAG Agent view uses a fixed bottom composer: send advances to the next
+committed checkpoint or rollback rather than each internal observation. The
+operator can still step individual events in other views. Pending requests are
+shown in the composer, not represented as settled conversation history.
+Arithmetic uses the same composer treatment and conversation styling, but
+retains its existing arithmetic evidence cards and typed acceptance authority.
+Select Manual or Provisional explicitly before sending at an acceptance boundary;
+verification and suspicion actions remain on the response card. The non-RAG
+experiment does not show RAG commands or execution cards. Historical observations
+cannot advance either experiment. The arithmetic workbench's advanced policy
+and replay controls remain available. No new command authority is introduced.
+
+### BA06D7B — QEMU-backed shared conversation checkpoint
+
+BA07A1 qualified persistent Btrfs on `/dev/vda` across three independent
+Docker/QEMU boots. BA06D7B changes the actual interactive BA06D7A RAG Agent
+backend, not its conversation or retrieval logic. Start the existing lab with
+`python -u -m tools.byzantine_agent_smoke --run --open`, then Start fresh run.
+For unattended qualification use `python -u -m tools.byzantine_agent_smoke
+--verify-qemu-rag-workspace` (one command on a single line).
+
+A single networkless QEMU guest runs the existing `Agent`, bounded guide
+command writer (non-root), Btrfs, Ledger, and sampled Monitor scheduling
+adapter. The original and corrected trajectories use read-only native
+Btrfs checkpoints on a dedicated 512 MiB virtual disk. Docker is an
+unprivileged, capability-dropped, read-only carrier; the runtime mount is
+read-only and the only writable host bind is the run-specific disk directory.
+The guest does not mount any host directory. The Hub, settlement, actual Ring 0
+verification, wallet authority and UI observation gate remain host-side. The
+existing bounded JSON bridge runs over a dedicated virtio serial channel;
+serial console diagnostics are recorded separately.
+
+The guest ledger is root-owned outside the checkpointed subvolumes (on the
+same private disk, not outside the VM). The Monitor's authoritative Hub
+findings are not reverted by filesystem rewind. The original bad branch is
+retained, the recovery chooses its ancestor using invalidated transaction
+evidence, and subsequent requests are recomputed from the restored state.
+The same 9 → 5 → 15 acceptance and 16 logical restart checks still apply.
+The UI labels measured guest execution and checkpoints with the actual
+filesystem UUID. `native_qemu_btrfs_qualified` is distinct from
+`native_docker_btrfs_qualified` and no fallback can satisfy it.
+
+Each RAG run retains `qemu-bastion/disk/workspace.img` and
+`qemu-bastion/disk/guest-console.log` alongside `qemu-bastion/backend.json`
+under its existing report directory. A successful run deletes generated
+runtime/build files, not the disk; each retained raw image is 512 MiB logical
+size. A new run allocates a new disk and never formats a retained disk.
+Failed runs retain available diagnostics. The headless BA06D4 value-retrieval
+and arithmetic experiments retain their existing Docker backend as regression
+baselines. This does not yet qualify VM restart/resumption of the full Agent,
+crash recovery, hostile guest isolation, or general-purpose execution. The
+16 restart checks reopen the logical Agent inside one guest, not 16 VM boots.
+
+### BA06D7C — Live infrastructure observations in the conversation
+
+The shared RAG conversation displays host-originated, non-boundary infrastructure observations during Docker/FDB preflight, native client bootstrap, disposable FDB startup and Hub readiness, Worker enrollment, QEMU guest build and runtime extraction, carrier build, virtual disk allocation, boot, qualification and cleanup. The existing status polling carries the events while these operations are running; the current startup stage and elapsed time are visible without waiting for checkpoint zero. These observations do not consume an Agent turn, advance COW state, change verification authority, or expose arbitrary subprocess logs. Explicit local resource identities and failure classes are reported; raw exception text remains in local diagnostics. Terminal output is retained. No live QEMU qualification is implied by host-side UI tests.
+
+
+### BA06D7D — Conversation turn accordion
+
+The Agent perspective groups observed infrastructure events, mission and checkpoint zero, each retrieval/receipt/execution/checkpoint transaction, and rollback notices into independently expandable groups. Auto-shrink is enabled by default: the newest group remains open and earlier groups collapse to a summary. Operators may override an individual group, expand or collapse all, or disable auto-shrink; manual group and nested evidence selections survive live event updates and view changes within a run. Re-enabling auto-shrink resets group overrides. New runs clear previous group selections. Original and recovered transactions remain distinct; collapsed summaries retain invalidated/discarded/recovery status based on the observed recovery notice, not private Monitor findings. Historical checkpoint selection still restricts the underlying observations. This is a presentation-only change: no changes to Agent execution, QEMU, COW, settlement or verification.
+
+### BA06D7E — Recursive conversation compression and authority reconciliation
+
+The Agent conversation is a lossless presentation tree over existing observed
+records, not a second event store or a model-context compactor. Closed widgets
+occupy one 20-pixel text line (`>`); a turn or infrastructure section is a
+second-level fold (`>>`). Four adjacent completed historical turns with the
+same branch and disposition form a higher-level fold. Repeat the rule at each
+level without a fixed depth limit. Do not group across gaps, recovery boundaries,
+branch changes, invalidation/discard disposition changes or the active turn.
+Manual selections persist across polling, and the newest turn is open by
+default. Expand all and collapse all operate at every level. The original
+observations, receipt identities, execution details, checkpoint identities and
+historical cutoff remain unchanged. The grouping factor of four is a UI policy,
+not a trust, verification or recovery parameter. The fixed 15-step workload is
+unchanged; longer histories in browser tests are synthetic projection fixtures.
+
+The lab remains a bounded command retrieval experiment, not a substitute for
+mounted RAG V4 or the Engineering Agent. See the [RAG integration gap and
+qualification gates](agent-rag-evaluation.md#ba06d7e-integration-gap-and-qualification-gates).
+
+### BA08A — deterministic prompt-to-completion mission
+
+Launch the same laboratory with `python -u -m tools.byzantine_agent_smoke --run --open`. In the Agent conversation, enter `Build the travel guide and prepare it for review.` (or choose **Use example**) and press Send once. This is an explicitly bounded natural-language mission alias for the existing guide-command fixture, not general intent classification or live neural inference. Unsupported prompts are rejected before infrastructure starts. The existing Start stepped run / empty Send diagnostic remains available. A prompt starts the existing server runner in continuous mode; the user need not release each checkpoint. The existing Pause controls retain their diagnostic meaning.
+
+The unchanged BA06D7 live runner owns actual disposable local FDB, Hub, deterministic Worker receipts and settlement, independent Ring 0 verification, QEMU guest execution and native Btrfs COW. The experimental fault is the wrong classification command at step six. The Monitor's delayed finding invalidates the transaction after checkpoint nine; the Agent branches at five, rederives its dependent queries and completes corrected checkpoint fifteen. The mission controller does not provide an answer key or a second recovery algorithm. It requires the runner's positive live qualification, the observed rewind and corrected final checkpoint, and a matching independently evaluated workspace digest before returning a success response. Logical restart/receipt reuse remains part of the existing qualification. Failure also returns control, with a diagnostic rather than a fabricated success. The user prompt and terminal outcome are projected into the same recursively compressed conversation; the terminal result stays visible until a successor replaces it. The next prompt begins a fresh disposable mission, not a continuation of the prior VM. Mission metadata and terminal result are stored in `runtime/reports/byzantine-agent/rag-live/ba08-*/mission.json`; underlying runner reports and retained disk are in that mission directory. This is not general RAG V4 integration, production security qualification, or a demonstration of recovery across guest process death. Host and browser fixture tests do not count as a live Hub/QEMU pass.

@@ -14,6 +14,7 @@
 #include <ctype.h>
 #include <regex.h>
 #include <glob.h>
+#include <dirent.h>
 #include <locale.h>
 #include <fenv.h>
 #include <fcntl.h>
@@ -31,9 +32,9 @@
 #define SO_MAX_TEXT (4u*1024u*1024u+16384u) /* SEH JSON/base64 envelope plus diagnostic encoding */
 #define SO_MAX_HEAP_BYTES (64u*1024u*1024u)
 typedef unsigned SORef;
-enum SOKind { PY3_SOBJ_NONE, PY3_SOBJ_BOOL, PY3_SOBJ_INT, PY3_SOBJ_STR, PY3_SOBJ_PATH, PY3_SOBJ_LIST, PY3_SOBJ_TUPLE, PY3_SOBJ_DICT, PY3_SOBJ_SET, PY3_SOBJ_FRAME, PY3_SOBJ_OBJECT, PY3_SOBJ_LOCK, PY3_SOBJ_VIEW, PY3_SOBJ_ITER, PY3_SOBJ_EXC, PY3_SOBJ_ERROR, PY3_SOBJ_PARSER, PY3_SOBJ_QUEUE, PY3_SOBJ_BIGINT, PY3_SOBJ_ENUMERATE, PY3_SOBJ_BYTES, PY3_SOBJ_KEY, PY3_SOBJ_EVENT, PY3_SOBJ_THREAD, PY3_SOBJ_FILE, PY3_SOBJ_FLOAT, PY3_SOBJ_COMPLEX, PY3_SOBJ_CALLBACK, PY3_SOBJ_DATETIME, PY3_SOBJ_TIMEZONE, PY3_SOBJ_DURATION, PY3_SOBJ_WS_SERVER, PY3_SOBJ_WS_CONNECTION, PY3_SOBJ_WS_RESPONSE, PY3_SOBJ_FDB_DATABASE, PY3_SOBJ_FDB_TRANSACTION, PY3_SOBJ_FDB_FUTURE, PY3_SOBJ_WS_SEND, PY3_SOBJ_LAB_ID_PATTERN, PY3_SOBJ_FDB_MODULE, PY3_SOBJ_FDB_TUPLE_MODULE, PY3_SOBJ_TASK_LOCAL, PY3_SOBJ_FDB_METHOD, PY3_SOBJ_ENV, PY3_SOBJ_RANDOM, PY3_SOBJ_DECIMAL, PY3_SOBJ_GENERATOR, PY3_SOBJ_MODULE, PY3_SOBJ_CONDITION, PY3_SOBJ_SYNC_WAIT, PY3_SOBJ_REGEX, PY3_SOBJ_MATCH, PY3_SOBJ_BYTEARRAY, PY3_SOBJ_WTEXT, PY3_SOBJ_SQL_CONNECTION, PY3_SOBJ_SQL_CURSOR, PY3_SOBJ_SQL_ROW, PY3_SOBJ_SQL_ROW_FACTORY, PY3_SOBJ_UUID, PY3_SOBJ_STAT, PY3_SOBJ_TLS_CONTEXT, PY3_SOBJ_AESGCM, PY3_SOBJ_X509_NAME_ATTR, PY3_SOBJ_X509_NAME, PY3_SOBJ_X509_BASIC, PY3_SOBJ_X509_BUILDER, PY3_SOBJ_X509_CERT, PY3_SOBJ_CONTEXT_VAR, PY3_SOBJ_CONTEXT, PY3_SOBJ_CONTEXT_TOKEN, PY3_SOBJ_CONTEXT_ENTRY, PY3_SOBJ_WEAKREF, PY3_SOBJ_WEAK_VALUES, PY3_SOBJ_TCP_SOCKET, PY3_SOBJ_BOUNDED_SEMAPHORE, PY3_SOBJ_DATACLASS_FIELD, PY3_SOBJ_DATACLASS_MISSING, PY3_SOBJ_MAPPING_PROXY, PY3_SOBJ_TYPE_REF, PY3_SOBJ_ENUM_MEMBER, PY3_SOBJ_ANNOTATION, PY3_SOBJ_TYPEVAR, PY3_SOBJ_ELLIPSIS, PY3_SOBJ_FROZENSET, PY3_SOBJ_PURE_POSIX_PATH, PY3_SOBJ_PROCESS_IDENTITY };
+enum SOKind { PY3_SOBJ_NONE, PY3_SOBJ_BOOL, PY3_SOBJ_INT, PY3_SOBJ_STR, PY3_SOBJ_PATH, PY3_SOBJ_LIST, PY3_SOBJ_TUPLE, PY3_SOBJ_DICT, PY3_SOBJ_SET, PY3_SOBJ_FRAME, PY3_SOBJ_OBJECT, PY3_SOBJ_LOCK, PY3_SOBJ_VIEW, PY3_SOBJ_ITER, PY3_SOBJ_EXC, PY3_SOBJ_ERROR, PY3_SOBJ_PARSER, PY3_SOBJ_QUEUE, PY3_SOBJ_BIGINT, PY3_SOBJ_ENUMERATE, PY3_SOBJ_BYTES, PY3_SOBJ_KEY, PY3_SOBJ_EVENT, PY3_SOBJ_THREAD, PY3_SOBJ_FILE, PY3_SOBJ_FLOAT, PY3_SOBJ_COMPLEX, PY3_SOBJ_CALLBACK, PY3_SOBJ_DATETIME, PY3_SOBJ_TIMEZONE, PY3_SOBJ_DURATION, PY3_SOBJ_WS_SERVER, PY3_SOBJ_WS_CONNECTION, PY3_SOBJ_WS_RESPONSE, PY3_SOBJ_FDB_DATABASE, PY3_SOBJ_FDB_TRANSACTION, PY3_SOBJ_FDB_FUTURE, PY3_SOBJ_WS_SEND, PY3_SOBJ_LAB_ID_PATTERN, PY3_SOBJ_FDB_MODULE, PY3_SOBJ_FDB_TUPLE_MODULE, PY3_SOBJ_TASK_LOCAL, PY3_SOBJ_FDB_METHOD, PY3_SOBJ_ENV, PY3_SOBJ_RANDOM, PY3_SOBJ_DECIMAL, PY3_SOBJ_GENERATOR, PY3_SOBJ_MODULE, PY3_SOBJ_CONDITION, PY3_SOBJ_SYNC_WAIT, PY3_SOBJ_REGEX, PY3_SOBJ_MATCH, PY3_SOBJ_BYTEARRAY, PY3_SOBJ_WTEXT, PY3_SOBJ_SQL_CONNECTION, PY3_SOBJ_SQL_CURSOR, PY3_SOBJ_SQL_ROW, PY3_SOBJ_SQL_ROW_FACTORY, PY3_SOBJ_UUID, PY3_SOBJ_STAT, PY3_SOBJ_TLS_CONTEXT, PY3_SOBJ_AESGCM, PY3_SOBJ_X509_NAME_ATTR, PY3_SOBJ_X509_NAME, PY3_SOBJ_X509_BASIC, PY3_SOBJ_X509_BUILDER, PY3_SOBJ_X509_CERT, PY3_SOBJ_CONTEXT_VAR, PY3_SOBJ_CONTEXT, PY3_SOBJ_CONTEXT_TOKEN, PY3_SOBJ_CONTEXT_ENTRY, PY3_SOBJ_WEAKREF, PY3_SOBJ_WEAK_VALUES, PY3_SOBJ_TCP_SOCKET, PY3_SOBJ_BOUNDED_SEMAPHORE, PY3_SOBJ_DATACLASS_FIELD, PY3_SOBJ_DATACLASS_MISSING, PY3_SOBJ_MAPPING_PROXY, PY3_SOBJ_TYPE_REF, PY3_SOBJ_ENUM_MEMBER, PY3_SOBJ_ANNOTATION, PY3_SOBJ_TYPEVAR, PY3_SOBJ_ELLIPSIS, PY3_SOBJ_FROZENSET, PY3_SOBJ_PURE_POSIX_PATH, PY3_SOBJ_PROCESS_IDENTITY, PY3_SOBJ_SHA256_STATE };
 typedef struct { SORef k,v; } SOPair;
-typedef struct { enum SOKind kind; long long num; double real, imag; char *text; char *tag; SOPair *items; size_t count,cap,version,cursor,binary_capacity; int exhausted; pthread_mutex_t lock; pthread_cond_t cond; int held; Py3Queue *queue; void *key; FILE *file; int file_binary,file_ascii,file_descriptor_name; SORef identity; int mark; int sync_ready; int frozen_record,record_pending; int exception_record,slotted_record,enum_type; SORef exception_args,exception_message,exception_payload,exception_cause,exception_trace; unsigned exception_trace_frame; int exception_trace_truncated; SORef mapping_slots,ordinary_slots,dict_base,post_init_owner; int mapping_declared_hash,defaultdict_factory; void *transport; void *fdb_handle; void *tls_ctx; int tls_min; int tls_roots,tls_verify,tls_hostname; void *http_easy; int http_explicit,http_pin_mode,http_peer_observed; unsigned fdb_options, fdb_iteration; SORef task_owner, thread_descriptor, thread_name_ref; unsigned thread_ident; int thread_daemon,task_context,recursive_lock,timer,timer_cancelled,timer_fired; long long timer_ms,timer_due; } SOValue;
+typedef struct { enum SOKind kind; long long num; double real, imag; char *text; char *tag; SOPair *items; size_t count,cap,version,cursor,binary_capacity; int exhausted; pthread_mutex_t lock; pthread_cond_t cond; int held; Py3Queue *queue; void *key; void *hash_ctx; FILE *file; int file_binary,file_ascii,file_descriptor_name; SORef identity; int mark; int sync_ready; int frozen_record,record_pending; int exception_record,slotted_record,enum_type; SORef exception_args,exception_message,exception_payload,exception_cause,exception_trace; unsigned exception_trace_frame; int exception_trace_truncated; SORef mapping_slots,ordinary_slots,dict_base,post_init_owner; int mapping_declared_hash,defaultdict_factory; void *transport; void *fdb_handle; void *tls_ctx; int tls_min; int tls_roots,tls_verify,tls_hostname; void *http_easy; int http_explicit,http_pin_mode,http_peer_observed; unsigned fdb_options, fdb_iteration; SORef task_owner, thread_descriptor, thread_name_ref; unsigned thread_ident; int thread_daemon,task_context,recursive_lock,timer,timer_cancelled,timer_fired; long long timer_ms,timer_due; } SOValue;
 static SOValue *so_values[SO_MAX_OBJECTS];
 static SORef so_next=1;
 static size_t so_bytes=0,so_live_objects=0;
@@ -236,7 +237,7 @@ static inline int so_hashable(SOValue *v,unsigned depth){
     if(!v||depth>64)return 0;
     if(v->kind==PY3_SOBJ_ANNOTATION)return v->count==2&&so_hashable(so_get(v->items[0].v),depth+1)&&so_hashable(so_get(v->items[1].v),depth+1);
     if(v->kind==PY3_SOBJ_TUPLE||v->kind==PY3_SOBJ_FROZENSET){for(size_t i=0;i<v->count;i++)if(!so_hashable(so_get(v->items[i].v),depth+1))return 0;return 1;}
-    return v->kind==PY3_SOBJ_NONE||so_text_value(v)||v->kind==PY3_SOBJ_BYTES||v->kind==PY3_SOBJ_UUID||v->kind==PY3_SOBJ_TYPE_REF||v->kind==PY3_SOBJ_ENUM_MEMBER||v->kind==PY3_SOBJ_ELLIPSIS||v->kind==PY3_SOBJ_TYPEVAR||so_integer(v)||so_real_kind(v);
+    return v->kind==PY3_SOBJ_NONE||so_text_value(v)||so_lexical_path(v)||v->kind==PY3_SOBJ_BYTES||v->kind==PY3_SOBJ_UUID||v->kind==PY3_SOBJ_TYPE_REF||v->kind==PY3_SOBJ_ENUM_MEMBER||v->kind==PY3_SOBJ_ELLIPSIS||v->kind==PY3_SOBJ_TYPEVAR||so_integer(v)||so_real_kind(v);
 }
 static inline SORef so_named(SOValue *v,const char *k);
 /* A source Mapping delegate is an ordinary object with a checked native
@@ -602,6 +603,7 @@ static inline SORef so_str(SORef id,int repr){
         if(!repr)return so_text(PY3_SOBJ_STR,canonical);
         snprintf(buf,sizeof buf,"UUID('%s')",canonical);return so_text(PY3_SOBJ_STR,buf);
     }
+    if(!repr&&v->kind==PY3_SOBJ_OBJECT&&v->tag&&!strcmp(v->tag,"native.ip.address"))return so_named(v,"compressed");
     if(v->kind==PY3_SOBJ_NONE)return so_text(PY3_SOBJ_STR,"None");
     if(v->kind==PY3_SOBJ_BOOL)return so_text(PY3_SOBJ_STR,v->num?"True":"False");
     if(v->kind==PY3_SOBJ_BIGINT)return so_text(PY3_SOBJ_STR,v->text);
@@ -1850,39 +1852,77 @@ static inline SORef so_scalar_adapter(unsigned op,SORef *args,size_t n){
     }
     free(out);return result;
 }
-static inline SORef so_argadd(SOValue *p,SORef *a){
+static inline SORef so_float_convert(SOValue *v);
+static inline int so_argname(const char *name){
+    if(!strncmp(name,"--",2))name+=2;
+    if(!((*name>='A'&&*name<='Z')||(*name>='a'&&*name<='z')))return 0;
+    for(name++;*name;name++)if(!((*name>='A'&&*name<='Z')||(*name>='a'&&*name<='z')||(*name>='0'&&*name<='9')||*name=='_'||*name=='-'))return 0;
+    return 1;
+}
+static inline SORef so_argadd(SOValue *p,SORef *a,size_t n){
     SOValue *flag=so_get(a[1]),*type=so_get(a[2]),*required=so_get(a[4]),*action=so_get(a[5]),*help=so_get(a[6]);
-    if(p->kind!=PY3_SOBJ_PARSER||p->count>=64||!so_is_text(flag)||strncmp(flag->text,"--",2)||!flag->text[2]||!so_is_text(type)||required->kind!=PY3_SOBJ_BOOL||!so_is_text(action)||(help->kind!=PY3_SOBJ_NONE&&!so_is_text(help)))return 0;
-    if(strcmp(type->text,"str")&&strcmp(type->text,"int"))return 0;
+    SORef choices=n==8?a[7]:so_new(PY3_SOBJ_NONE);SOValue *ch=so_get(choices);
+    if(p->kind!=PY3_SOBJ_PARSER||p->count>=64||!so_is_text(flag)||!so_argname(flag->text)||!so_is_text(type)||!required||required->kind!=PY3_SOBJ_BOOL||!so_is_text(action)||!help||(help->kind!=PY3_SOBJ_NONE&&!so_is_text(help))||!ch)return 0;
+    int positional=strncmp(flag->text,"--",2)!=0;
+    if(strcmp(type->text,"str")&&strcmp(type->text,"int")&&strcmp(type->text,"float")&&strcmp(type->text,"Path"))return 0;
     if(strcmp(action->text,"store")&&strcmp(action->text,"store_true"))return 0;
-    if(!strcmp(action->text,"store_true")&&strcmp(type->text,"str"))return 0;
+    if(positional&&(required->num||strcmp(action->text,"store")))return 0;
+    if(!strcmp(action->text,"store_true")&&(strcmp(type->text,"str")||ch->kind!=PY3_SOBJ_NONE))return 0;
+    if(ch->kind!=PY3_SOBJ_NONE&&ch->kind!=PY3_SOBJ_LIST&&ch->kind!=PY3_SOBJ_TUPLE)return 0;
     if(so_lookup(p,a[1]))return 0;
     SORef spec=so_new(PY3_SOBJ_TUPLE);SOValue *s=so_get(spec);if(!s)return 0;
     for(size_t i=2;i<=5;i++)if(!so_add(s,0,a[i]))return 0;
+    if(!so_add(s,0,choices))return 0;
     return so_add(p,a[1],spec)?so_new(PY3_SOBJ_NONE):0;
+}
+static inline SORef so_argconvert(char kind,SORef ref){
+    SOValue *v=so_get(ref);if(!v)return 0;
+    if(!so_is_text(v))return ref; /* Non-string defaults keep their type and identity. */
+    if(kind=='I')return so_parse_int(v->text);
+    if(kind=='F')return so_float_convert(v);
+    if(kind=='P')return so_path_from_kind(ref,PY3_SOBJ_PATH);
+    return ref;
+}
+typedef struct {SOValue *parser;const char *kinds;SORef converted[64];} SOArgVisit;
+static inline int so_argvisit(void *context,size_t i,const char *value){
+    SOArgVisit *ctx=context;char kind=ctx->kinds[i];
+    SORef v=kind=='B'?so_num(PY3_SOBJ_BOOL,1):so_argconvert(kind,so_text(PY3_SOBJ_STR,value));
+    SOValue *converted=so_get(v);if(!converted||converted->kind==PY3_SOBJ_ERROR)return 0;
+    SOValue *s=so_get(ctx->parser->items[i].v),*choices=so_get(s->items[4].v);
+    if(choices->kind!=PY3_SOBJ_NONE){
+        int found=0;for(size_t j=0;j<choices->count;j++)if(so_eq(v,choices->items[j].v)){found=1;break;}
+        if(!found)return 0;
+    }
+    ctx->converted[i]=v;return 1;
 }
 static inline SORef so_argparse(SOValue *p,SOValue *input){
     if(p->kind!=PY3_SOBJ_PARSER)return 0;
     const char *flags[64],*values[64];char kinds[64];const char **argv=NULL;char *storage=NULL;size_t argc=0;SORef result=0;
     for(size_t i=0;i<p->count;i++){
         flags[i]=so_get(p->items[i].k)->text;SOValue *s=so_get(p->items[i].v);
-        kinds[i]=!strcmp(so_get(s->items[3].v)->text,"store_true")?'B':!strcmp(so_get(s->items[0].v)->text,"int")?'I':'S';
+        const char *type=so_get(s->items[0].v)->text;
+        kinds[i]=!strcmp(so_get(s->items[3].v)->text,"store_true")?'B':!strcmp(type,"int")?'I':!strcmp(type,"float")?'F':!strcmp(type,"Path")?'P':'S';
     }
     if(input->kind==PY3_SOBJ_NONE){if(!py3_process_argv(&storage,&argv,&argc))return 0;}
     else if(input->kind==PY3_SOBJ_LIST||input->kind==PY3_SOBJ_TUPLE){
         argc=input->count;argv=malloc((argc?argc:1)*sizeof(*argv));if(!argv)return 0;
         for(size_t i=0;i<argc;i++){SOValue *v=so_get(input->items[i].v);if(!so_is_text(v))goto done;argv[i]=v->text;}
     }else return 0;
-    if(!py3_scan_flags(flags,kinds,p->count,argv,argc,values))goto done;
+    SOArgVisit ctx={.parser=p,.kinds=kinds};
+    if(!py3_scan_args(flags,kinds,p->count,argv,argc,values,so_argvisit,&ctx))goto done;
     SORef obj=so_new(PY3_SOBJ_OBJECT);SOValue *ns=so_get(obj);if(!ns)goto done;
     for(size_t i=0;i<p->count;i++){
         SOValue *s=so_get(p->items[i].v);SORef v=s->items[1].v;
-        if(!values[i]&&so_get(s->items[2].v)->num)goto done;
-        if(values[i])v=kinds[i]=='B'?so_num(PY3_SOBJ_BOOL,1):kinds[i]=='I'?so_parse_int(values[i]):so_text(PY3_SOBJ_STR,values[i]);
-        else if(kinds[i]=='I'&&so_is_text(so_get(v)))v=so_parse_int(so_get(v)->text);
-        char *field=strdup(flags[i]+2);if(!field)goto done;for(char *q=field;*q;q++)if(*q=='-')*q='_';
+        int positional=strncmp(flags[i],"--",2)!=0;
+        if(!values[i]&&(positional||so_get(s->items[2].v)->num))goto done;
+        if(values[i])v=ctx.converted[i];
+        else v=so_argconvert(kinds[i],v);
+        SOValue *converted=so_get(v);if(!converted||converted->kind==PY3_SOBJ_ERROR)goto done;
+        char *field=strdup(flags[i]+(positional?0:2));if(!field)goto done;
+        /* argparse normalizes option destinations, but not positional names. */
+        if(!positional)for(char *q=field;*q;q++)if(*q=='-')*q='_';
         /* Refuse ambiguous destination aliases rather than overwrite them. */
-        int ok=v&&!so_named(ns,field)&&so_put_name(ns,field,v);free(field);if(!ok)goto done;
+        int ok=!so_named(ns,field)&&so_put_name(ns,field,v);free(field);if(!ok)goto done;
     }
     result=obj;
  done:free(argv);free(storage);return result;
@@ -1949,6 +1989,40 @@ static inline int so_mark_push(SORef r,SORef *work,size_t *count){
     if(!r)return 1;SOValue *v=so_get(r);if(!v)return 0;if(v->mark)return 1;
     if(*count>=SO_MAX_OBJECTS)return 0;v->mark=1;work[(*count)++]=r;return 1;
 }
+/* Streaming SHA-256: the native object owns a digest context. Finalize a
+ * copy so repeated digest() and later update() preserve hashlib semantics. */
+static inline void so_hash_ctx_free(void *ctx){
+    void (*release)(void *)=(void (*)(void *))py3_p256_symbol("EVP_MD_CTX_free");
+    if(ctx&&release)release(ctx);
+}
+static inline SORef so_sha256_state_new(SOValue *data){
+    if(!so_binary(data))return so_err("TypeError","SHA-256 requires bytes-like input");
+    void *(*alloc)(void)=(void *(*)(void))py3_p256_symbol("EVP_MD_CTX_new");
+    const void *(*algorithm)(void)=(const void *(*)(void))py3_p256_symbol("EVP_sha256");
+    int (*init)(void *,const void *,void *)=(int (*)(void *,const void *,void *))py3_p256_symbol("EVP_DigestInit_ex");
+    int (*update)(void *,const void *,size_t)=(int (*)(void *,const void *,size_t))py3_p256_symbol("EVP_DigestUpdate");
+    if(!alloc||!algorithm||!init||!update||!py3_p256_symbol("EVP_MD_CTX_free"))return so_err("RuntimeError","SHA-256 binding unavailable");
+    void *ctx=alloc();if(!ctx)return so_err("RuntimeError","SHA-256 allocation failed");
+    if(init(ctx,algorithm(),NULL)!=1||update(ctx,data->text,(size_t)data->num)!=1){so_hash_ctx_free(ctx);return so_err("RuntimeError","SHA-256 initialization failed");}
+    SORef r=so_new(PY3_SOBJ_SHA256_STATE);SOValue *v=so_get(r);if(!v){so_hash_ctx_free(ctx);return 0;}v->hash_ctx=ctx;return r;
+}
+static inline SORef so_sha256_state_method(const char *cmd,SOValue *v,SOValue *data){
+    if(!v||v->kind!=PY3_SOBJ_SHA256_STATE||!v->hash_ctx)return so_err("TypeError","expected SHA-256 object");
+    if(!strcmp(cmd,"sha256_state_update")){
+        if(!so_binary(data))return so_err("TypeError","SHA-256 requires bytes-like input");
+        int (*update)(void *,const void *,size_t)=(int (*)(void *,const void *,size_t))py3_p256_symbol("EVP_DigestUpdate");
+        return update&&update(v->hash_ctx,data->text,(size_t)data->num)==1?so_new(PY3_SOBJ_NONE):so_err("RuntimeError","SHA-256 update failed");
+    }
+    void *(*alloc)(void)=(void *(*)(void))py3_p256_symbol("EVP_MD_CTX_new");
+    int (*copy)(void *,const void *)=(int (*)(void *,const void *))py3_p256_symbol("EVP_MD_CTX_copy_ex");
+    int (*finish)(void *,unsigned char *,unsigned int *)=(int (*)(void *,unsigned char *,unsigned int *))py3_p256_symbol("EVP_DigestFinal_ex");
+    if(!alloc||!copy||!finish)return so_err("RuntimeError","SHA-256 binding unavailable");
+    void *ctx=alloc();unsigned char out[64];unsigned int len=0;if(!ctx)return so_err("RuntimeError","SHA-256 allocation failed");
+    int ok=copy(ctx,v->hash_ctx)==1&&finish(ctx,out,&len)==1&&len==32;so_hash_ctx_free(ctx);
+    if(!ok)return so_err("RuntimeError","SHA-256 finalization failed");
+    if(!strcmp(cmd,"sha256_state_digest"))return so_bytes_new(out,32);
+    char hex[65];static const char digits[]="0123456789abcdef";for(size_t i=0;i<32;i++){hex[2*i]=digits[out[i]>>4];hex[2*i+1]=digits[out[i]&15];}hex[64]=0;return so_text(PY3_SOBJ_STR,hex);
+}
 static inline int so_collect_roots_impl(const SORef *roots,size_t nroots){
     if(so_pending_waits)return 0;
     SORef *work=malloc(SO_MAX_OBJECTS*sizeof(*work));if(!work)return 0;
@@ -1977,6 +2051,7 @@ static inline int so_collect_roots_impl(const SORef *roots,size_t nroots){
     for(size_t i=0;i<SO_MAX_OBJECTS;i++){SOValue *v=so_values[i];if(!v)continue;
         if(ok&&!v->mark){if(v->queue){pq_destroy(v->queue);so_queue_count--;}
             if(v->key)py3_p256_free(v->key);
+            if(v->hash_ctx)so_hash_ctx_free(v->hash_ctx);
             if(v->tls_ctx)so_tls_free(v->tls_ctx);
             if(v->http_easy)so_url_easy_free(v->http_easy);
             if(v->file)fclose(v->file);
@@ -2206,6 +2281,7 @@ static inline SORef so_file_write(SOValue *v,SOValue *value){
 #include "service_datetime.h"
 static inline SORef so_primitive(const char *cmd,SORef *args,size_t n);
 #include "service_url.h"
+#include "service_ws_open.h"
 /* Process environment adapter. A live handle, not a captured dictionary.
  * All mutations and lookups occur inside the native object-store mutex.
  * Snapshot enumeration is restricted to ASCII entries (fail closed otherwise).
@@ -2478,7 +2554,7 @@ static inline int so_regex_reviewed(const char *p){
     if(*p=='^')p++;int atoms=0;
     while(*p&&*p!='$'&&strcmp(p,"\\Z")){
         if(*p=='['){p++;const char *start=p;while(*p&&(so_re_atomchar((unsigned char)*p)||*p=='.'))p++;if(p==start||*p!=']')return 0;p++;}
-        else if(*p=='\\'&&(p[1]=='.'||p[1]=='\\'))p+=2;
+        else if(*p=='\\'&&(p[1]=='.'||p[1]=='\\'||p[1]=='n'||p[1]=='r'||p[1]=='t'))p+=2;
         else if(so_re_atomchar((unsigned char)*p))p++;else return 0;
         atoms++;
         if(*p=='+'||*p=='*'||*p=='?')p++;
@@ -2488,34 +2564,400 @@ static inline int so_regex_reviewed(const char *p){
     }
     return atoms&&(!*p||!strcmp(p,"$")||!strcmp(p,"\\Z"));
 }
+/* Anchored identifier capture followed by an optional literal suffix. */
+static inline int so_regex_capture_reviewed(const char *p){
+    if(!p||strlen(p)>512||*p++!='^')return 0;
+    const char *start=p;while(so_re_atomchar((unsigned char)*p))p++;
+    const char *head="([A-Za-z0-9][A-Za-z0-9_.-]{0,";
+    if(p==start||strncmp(p,head,strlen(head)))return 0;p+=strlen(head);
+    if(*p<'1'||*p>'9')return 0;unsigned digits=0;
+    while(*p>='0'&&*p<='9'){if(++digits>3)return 0;p++;}
+    if(strncmp(p,"})(",3))return 0;p+=3;
+    for(unsigned arms=0;;arms++){
+        if(arms>=16||*p++!='/')return 0;
+        start=p;while(so_re_alnum((unsigned char)*p)||*p=='_'||*p=='-')p++;
+        if(p==start)return 0;
+        if(*p=='|'){p++;continue;}
+        return !strcmp(p,")?$");
+    }
+}
 static inline int so_regex_translate(const char *pattern,char *out){
-    if(!so_regex_reviewed(pattern))return 0;
-    size_t n=strlen(pattern);memcpy(out,pattern,n+1);
-    if(n>=2&&out[n-2]=='\\'&&out[n-1]=='Z'){size_t i=n-1;while(i&&out[i-1]=='\\')i--;if((n-1-i)%2){out[n-2]='$';out[n-1]=0;}}return 1;
+    if(!so_regex_reviewed(pattern)&&!so_regex_capture_reviewed(pattern))return 0;
+    size_t j=0;
+    for(size_t i=0;pattern[i];i++){
+        if(pattern[i]=='\\'){
+            char c=pattern[++i];
+            if(c=='n'||c=='r'||c=='t')out[j++]=c=='n'?'\n':c=='r'?'\r':'\t';
+            else if(c=='Z')out[j++]='$';
+            else{out[j++]='\\';out[j++]=c;}
+        }else out[j++]=pattern[i];
+    }
+    out[j]=0;return 1;
+}
+/* Fixed legacy ownership-marker pattern; no extra metadata forms admitted. */
+static inline int so_regex_legacy_marker(const char *p){return p&&!strcmp(p,"main-computer-seh:git-v(?:1|2|3) target=([A-Za-z0-9_.-]+)(?: org=[A-Za-z0-9_.-]+)?(?: slh=[A-Za-z0-9_.-]+)?\\Z");}
+static inline size_t so_regex_legacy_id(const char *p,size_t n){size_t i=0;while(i<n&&(so_re_alnum((unsigned char)p[i])||p[i]=='_'||p[i]=='.'||p[i]=='-'))i++;return i;}
+static inline SORef so_regex_legacy_fullmatch(SOValue *input){
+    if(!so_text_value(input))return so_err("TypeError","legacy marker requires text");
+    const char *p=input->text,*prefix="main-computer-seh:git-v";size_t n=so_text_size(input),i=strlen(prefix);
+    if(n<i+9||memcmp(p,prefix,i)||p[i]<'1'||p[i]>'3'||memcmp(p+i+1," target=",8))return so_new(PY3_SOBJ_NONE);
+    i+=9;size_t target=i,len=so_regex_legacy_id(p+i,n-i);if(!len)return so_new(PY3_SOBJ_NONE);i+=len;
+    const char *optional[]={" org="," slh="};for(size_t j=0;j<2;j++)if(n-i>=5&&!memcmp(p+i,optional[j],5)){i+=5;size_t k=so_regex_legacy_id(p+i,n-i);if(!k)return so_new(PY3_SOBJ_NONE);i+=k;}
+    if(i!=n)return so_new(PY3_SOBJ_NONE);
+    SORef r=so_new(PY3_SOBJ_MATCH),all=so_text_span(p,n),group=so_text_span(p+target,len);SOValue *v=so_get(r);
+    return v&&all&&group&&so_add(v,0,all)&&so_add(v,0,group)?r:0;
 }
 static inline SORef so_regex_compile(SOValue *pattern){
+    if(so_is_text(pattern)&&so_regex_legacy_marker(pattern->text))return so_text(PY3_SOBJ_REGEX,pattern->text);
     char posix[513];if(!so_is_text(pattern)||!so_regex_translate(pattern->text,posix))return so_err("ValueError","regex outside reviewed ASCII subset");
     regex_t re;locale_t loc=newlocale(LC_ALL_MASK,"C",(locale_t)0);if(!loc)return 0;locale_t old=uselocale(loc);
     int rc=regcomp(&re,posix,REG_EXTENDED);if(!rc)regfree(&re);uselocale(old);freelocale(loc);
     return rc?so_err("ValueError","invalid regex pattern"):so_text(PY3_SOBJ_REGEX,pattern->text);
 }
+/* Fullmatch-only extension: literal prefix + decimal run + repeated
+ * hyphen-separated decimal runs. Python str \d means Unicode Nd, not
+ * POSIX C-locale [0-9]. The table follows the existing Unicode 15.1 runtime. */
+static inline int so_re_decimal(uint32_t cp){
+    static const uint32_t starts[]={
+    0x30,0x660,0x6F0,0x7C0,0x966,0x9E6,0xA66,0xAE6,
+    0xB66,0xBE6,0xC66,0xCE6,0xD66,0xDE6,0xE50,0xED0,
+    0xF20,0x1040,0x1090,0x17E0,0x1810,0x1946,0x19D0,0x1A80,
+    0x1A90,0x1B50,0x1BB0,0x1C40,0x1C50,0xA620,0xA8D0,0xA900,
+    0xA9D0,0xA9F0,0xAA50,0xABF0,0xFF10,0x104A0,0x10D30,0x11066,
+    0x110F0,0x11136,0x111D0,0x112F0,0x11450,0x114D0,0x11650,0x116C0,
+    0x11730,0x118E0,0x11950,0x11C50,0x11D50,0x11DA0,0x11F50,0x16A60,
+    0x16AC0,0x16B50,0x1D7CE,0x1D7D8,0x1D7E2,0x1D7EC,0x1D7F6,0x1E140,
+    0x1E2F0,0x1E4F0,0x1E950,0x1FBF0,
+    };
+    for(size_t i=0;i<sizeof(starts)/sizeof(starts[0]);i++){
+        if(cp<starts[i])return 0;
+        if(cp-starts[i]<10)return 1;
+    }
+    return 0;
+}
+static inline int so_re_decimal_runs_pattern(const char *pattern,size_t *prefix,unsigned *minimum){
+    const char *p=pattern;
+    if(!p||strlen(p)>512)return 0;
+    while(so_re_atomchar((unsigned char)*p))p++;
+    if(p==pattern||strncmp(p,"\\d+(?:-\\d+){",12))return 0;
+    *prefix=(size_t)(p-pattern);p+=12;
+    if(*p<'1'||*p>'9')return 0;
+    unsigned n=0,k=0;
+    while(*p>='0'&&*p<='9'){if(++k>3)return 0;n=n*10+(*p++-'0');}
+    if(strcmp(p,",}"))return 0;
+    *minimum=n;return 1;
+}
+static inline SORef so_re_decimal_runs_match(SOValue *input,const char *pattern,size_t prefix,unsigned minimum){
+    if(!so_text_value(input))return so_err("TypeError","regex pattern and input must have matching supported types");
+    size_t len=so_text_size(input),i=prefix;
+    const unsigned char *text=(const unsigned char*)input->text;
+    if(len<prefix||memcmp(text,pattern,prefix))return so_new(PY3_SOBJ_NONE);
+    unsigned groups=0;
+    for(;;){
+        size_t start=i;
+        while(i<len){
+            uint32_t cp;int valid;size_t k=so_utf8_one(text+i,len-i,&cp,&valid);
+            if(!valid||!so_re_decimal(cp))break;
+            i+=k;
+        }
+        if(i==start)return so_new(PY3_SOBJ_NONE);
+        if(i==len)break;
+        if(text[i++]!='-')return so_new(PY3_SOBJ_NONE);
+        groups++;
+    }
+    if(groups<minimum)return so_new(PY3_SOBJ_NONE);
+    return so_text(PY3_SOBJ_MATCH,input->text);
+}
+/* Restricted anchored named-segment grammar. Validate the whole expression
+ * before matching. Literal segments and whole nonempty captures only. */
+static inline int so_re_lower(char c){return c>='a'&&c<='z';}
+static inline SORef so_regex_named_segments_sub(SOValue *input){
+    if(!so_text_value(input))return so_err("TypeError","regex substitution requires text");
+    SOBuf out={0};size_t n=so_text_size(input);const char *p=input->text;SORef r=0;
+    for(size_t i=0;i<n;){
+        if(p[i]=='{'&&i+1<n&&so_re_lower(p[i+1])){
+            size_t j=i+2;while(j<n&&so_re_lower(p[j]))j++;
+            if(j<n&&p[j]=='}'){
+                if(!so_bs(&out,"(?P<")||!so_buf(&out,p+i+1,j-i-1)||!so_bs(&out,">[^/]+)"))goto done;
+                i=j+1;continue;
+            }
+        }
+        if(!so_bc(&out,p[i++]))goto done;
+    }
+    r=so_text_span(out.p?out.p:"",out.n);
+    done:free(out.p);return r;
+}
+typedef struct {const char *p;size_t n;int capture;} SORegexSegment;
+static inline SORef so_regex_named_segments_match(SOValue *pattern,SOValue *input){
+    if(!so_text_value(pattern)||!so_text_value(input))return so_err("TypeError","regex pattern and input must be text");
+    const char *p=pattern->text;size_t pn=so_text_size(pattern);
+    if(pn<3||pn>512||p[0]!='^'||p[1]!='/'||p[pn-1]!='$')goto unsupported;
+    SORegexSegment segments[512];size_t count=0,i=2,end=pn-1;
+    for(;;){
+        if(count==512)goto unsupported;
+        size_t start=i;
+        if(end-i>=4&&!memcmp(p+i,"(?P<",4)){
+            i+=4;start=i;while(i<end&&so_re_lower(p[i]))i++;
+            size_t n=i-start;
+            if(!n||end-i<7||memcmp(p+i,">[^/]+)",7))goto unsupported;
+            for(size_t j=0;j<count;j++)if(segments[j].capture&&segments[j].n==n&&!memcmp(segments[j].p,p+start,n))goto unsupported;
+            segments[count++]=(SORegexSegment){p+start,n,1};i+=7;
+        }else{
+            while(i<end&&p[i]!='/'){
+                if(!so_re_atomchar((unsigned char)p[i]))goto unsupported;
+                i++;
+            }
+            segments[count++]=(SORegexSegment){p+start,i-start,0};
+        }
+        if(i==end)break;
+        if(p[i++]!='/')goto unsupported;
+    }
+    const char *text=input->text;size_t n=so_text_size(input),at=0,starts[512],lengths[512];
+    for(size_t j=0;j<count;j++){
+        if(at>=n||text[at++]!='/')return so_new(PY3_SOBJ_NONE);
+        size_t start=at;while(at<n&&text[at]!='/')at++;
+        size_t length=at-start;SORegexSegment seg=segments[j];
+        if(seg.capture){if(!length)return so_new(PY3_SOBJ_NONE);}
+        else {
+            /* Python $ permits one final LF; a greedy capture consumes it. */
+            if(j+1==count&&at==n&&length==seg.n+1&&text[at-1]=='\n'){length--;at--;}
+            if(length!=seg.n||memcmp(text+start,seg.p,length))return so_new(PY3_SOBJ_NONE);
+        }
+        starts[j]=start;lengths[j]=length;
+    }
+    if(at!=n&&!(at+1==n&&text[at]=='\n'))return so_new(PY3_SOBJ_NONE);
+    SORef r=so_new(PY3_SOBJ_MATCH);SOValue *m=so_get(r);
+    SORef full=so_text_span(text,at);if(!m||!full||!so_add(m,0,full))return 0;
+    for(size_t j=0;j<count;j++)if(segments[j].capture){
+        SORef k=so_text_span(segments[j].p,segments[j].n),v=so_text_span(text+starts[j],lengths[j]);
+        if(!k||!v||!so_add(m,k,v))return 0;
+    }
+    return r;
+    unsupported:return so_err("ValueError","regex outside reviewed named-segment subset");
+}
+static inline SORef so_regex_groupdict(SOValue *m){
+    if(m->kind!=PY3_SOBJ_MATCH)return so_err("AttributeError","object has no groupdict");
+    SORef r=so_new(PY3_SOBJ_DICT);SOValue *d=so_get(r);if(!d)return 0;
+    for(size_t i=1;i<m->count;i++)if(m->items[i].k&&!so_add(d,m->items[i].k,m->items[i].v))return 0;
+    return r;
+}
 static inline SORef so_regex_match(SOValue *pattern,SOValue *input,int full){
-    if(!pattern||(pattern->kind!=PY3_SOBJ_REGEX&&pattern->kind!=PY3_SOBJ_STR)||!so_is_text(input))return so_err("TypeError","regex requires pattern and string");
+    if(pattern&&(pattern->kind==PY3_SOBJ_REGEX||pattern->kind==PY3_SOBJ_STR)&&so_regex_legacy_marker(pattern->text))return full==1?so_regex_legacy_fullmatch(input):so_err("ValueError","legacy ownership marker supports only fullmatch");
+    size_t prefix;unsigned minimum;
+    if(full==1&&pattern&&pattern->kind==PY3_SOBJ_STR&&so_re_decimal_runs_pattern(pattern->text,&prefix,&minimum))
+        return so_re_decimal_runs_match(input,pattern->text,prefix,minimum);
+    int binary=pattern&&pattern->kind==PY3_SOBJ_BYTES;
+    int capture=pattern&&!binary&&(pattern->kind==PY3_SOBJ_REGEX||pattern->kind==PY3_SOBJ_STR)&&so_regex_capture_reviewed(pattern->text);
+    if(!pattern||(binary?(full!=1||!so_binary(input)):
+       ((pattern->kind!=PY3_SOBJ_REGEX&&pattern->kind!=PY3_SOBJ_STR)||!((capture||full==1)?so_text_value(input):so_is_text(input)))))
+        return so_err("TypeError","regex pattern and input must have matching supported types");
+    if(binary&&(memchr(pattern->text,0,(size_t)pattern->num)||so_regex_capture_reviewed(pattern->text)))return so_err("ValueError","regex outside reviewed ASCII subset");
     char posix[513];if(!so_regex_translate(pattern->text,posix))return so_err("ValueError","regex outside reviewed ASCII subset");
-    regex_t re;regmatch_t m;locale_t loc=newlocale(LC_ALL_MASK,"C",(locale_t)0);if(!loc)return 0;locale_t old=uselocale(loc);
+    /* The reviewed grammar cannot match NUL. POSIX regexec uses a C string;
+     * reject embedded NUL rather than accepting a truncated byte sequence. */
+    if(binary&&memchr(input->text,0,(size_t)input->num))return so_new(PY3_SOBJ_NONE);
+    size_t count=capture?3:1;
+    if(!binary&&(capture||full==1)&&memchr(input->text,0,so_text_size(input)))return so_new(PY3_SOBJ_NONE);
+    regex_t re;regmatch_t groups[3]={{0}};locale_t loc=newlocale(LC_ALL_MASK,"C",(locale_t)0);if(!loc)return 0;locale_t old=uselocale(loc);
     int rc=regcomp(&re,posix,REG_EXTENDED);if(rc){uselocale(old);freelocale(loc);return so_err("ValueError","invalid regex pattern");}
-    size_t len=strlen(input->text),pn=strlen(pattern->text);rc=regexec(&re,input->text,1,&m,0);
+    size_t len=binary?(size_t)input->num:strlen(input->text),pn=strlen(pattern->text);rc=regexec(&re,input->text,count,groups,0);
+    regmatch_t m=groups[0];
     /* Python $ also matches immediately before a final LF. A fullmatch
      * must consume the entire string, so this exception is match-only. */
     if(full!=1&&len&&input->text[len-1]=='\n'&&pn&&pattern->text[pn-1]=='$'){
-        regmatch_t candidate;char *tmp=strndup(input->text,len-1);if(!tmp){regfree(&re);uselocale(old);freelocale(loc);return 0;}
-        int alt=regexec(&re,tmp,1,&candidate,0);free(tmp);
-        if(!alt&&(rc==REG_NOMATCH||(!rc&&candidate.rm_so<m.rm_so))){rc=0;m=candidate;}
+        regmatch_t candidates[3];char *tmp=strndup(input->text,len-1);if(!tmp){regfree(&re);uselocale(old);freelocale(loc);return 0;}
+        int alt=regexec(&re,tmp,count,candidates,0);free(tmp);
+        if(!alt&&(rc==REG_NOMATCH||(!rc&&candidates[0].rm_so<m.rm_so))){rc=0;m=candidates[0];memcpy(groups,candidates,count*sizeof(regmatch_t));}
         else if(alt&&alt!=REG_NOMATCH)rc=alt;}
     regfree(&re);uselocale(old);freelocale(loc);
     if(rc==REG_NOMATCH||(!rc&&((full!=2&&m.rm_so!=0)||(full==1&&(size_t)m.rm_eo!=len))))return so_new(PY3_SOBJ_NONE);
     if(rc)return so_err("RuntimeError","native regex execution failed");
-    char *matched=strndup(input->text+m.rm_so,(size_t)(m.rm_eo-m.rm_so));if(!matched)return 0;SORef r=so_text(PY3_SOBJ_MATCH,matched);free(matched);return r;
+    if(capture){
+        SORef r=so_new(PY3_SOBJ_MATCH);SOValue *v=so_get(r);if(!v)return 0;
+        for(size_t i=0;i<count;i++){SORef val=groups[i].rm_so<0?so_new(PY3_SOBJ_NONE):so_text_span(input->text+groups[i].rm_so,(size_t)(groups[i].rm_eo-groups[i].rm_so));if(!val||!so_add(v,0,val))return 0;}
+        return r;
+    }
+    char *matched=strndup(input->text+m.rm_so,(size_t)(m.rm_eo-m.rm_so));if(!matched)return 0;SORef r=so_text(PY3_SOBJ_MATCH,matched);free(matched);SOValue *v=so_get(r);if(v)v->num=binary;return r;
+}
+/* Exact fixed-pattern redaction for the two Mother error-envelope regexes.
+ * Unicode 15.1 Python word characters, generated from str.isalnum plus '_'.
+ * No general regex execution or replacement callback is admitted. */
+static inline int so_redact_word(uint32_t cp){
+    static const uint32_t ranges[][2]={
+    {0x30,0x39},{0x41,0x5A},{0x5F,0x5F},{0x61,0x7A},{0xAA,0xAA},{0xB2,0xB3},
+    {0xB5,0xB5},{0xB9,0xBA},{0xBC,0xBE},{0xC0,0xD6},{0xD8,0xF6},{0xF8,0x2C1},
+    {0x2C6,0x2D1},{0x2E0,0x2E4},{0x2EC,0x2EC},{0x2EE,0x2EE},{0x370,0x374},{0x376,0x377},
+    {0x37A,0x37D},{0x37F,0x37F},{0x386,0x386},{0x388,0x38A},{0x38C,0x38C},{0x38E,0x3A1},
+    {0x3A3,0x3F5},{0x3F7,0x481},{0x48A,0x52F},{0x531,0x556},{0x559,0x559},{0x560,0x588},
+    {0x5D0,0x5EA},{0x5EF,0x5F2},{0x620,0x64A},{0x660,0x669},{0x66E,0x66F},{0x671,0x6D3},
+    {0x6D5,0x6D5},{0x6E5,0x6E6},{0x6EE,0x6FC},{0x6FF,0x6FF},{0x710,0x710},{0x712,0x72F},
+    {0x74D,0x7A5},{0x7B1,0x7B1},{0x7C0,0x7EA},{0x7F4,0x7F5},{0x7FA,0x7FA},{0x800,0x815},
+    {0x81A,0x81A},{0x824,0x824},{0x828,0x828},{0x840,0x858},{0x860,0x86A},{0x870,0x887},
+    {0x889,0x88E},{0x8A0,0x8C9},{0x904,0x939},{0x93D,0x93D},{0x950,0x950},{0x958,0x961},
+    {0x966,0x96F},{0x971,0x980},{0x985,0x98C},{0x98F,0x990},{0x993,0x9A8},{0x9AA,0x9B0},
+    {0x9B2,0x9B2},{0x9B6,0x9B9},{0x9BD,0x9BD},{0x9CE,0x9CE},{0x9DC,0x9DD},{0x9DF,0x9E1},
+    {0x9E6,0x9F1},{0x9F4,0x9F9},{0x9FC,0x9FC},{0xA05,0xA0A},{0xA0F,0xA10},{0xA13,0xA28},
+    {0xA2A,0xA30},{0xA32,0xA33},{0xA35,0xA36},{0xA38,0xA39},{0xA59,0xA5C},{0xA5E,0xA5E},
+    {0xA66,0xA6F},{0xA72,0xA74},{0xA85,0xA8D},{0xA8F,0xA91},{0xA93,0xAA8},{0xAAA,0xAB0},
+    {0xAB2,0xAB3},{0xAB5,0xAB9},{0xABD,0xABD},{0xAD0,0xAD0},{0xAE0,0xAE1},{0xAE6,0xAEF},
+    {0xAF9,0xAF9},{0xB05,0xB0C},{0xB0F,0xB10},{0xB13,0xB28},{0xB2A,0xB30},{0xB32,0xB33},
+    {0xB35,0xB39},{0xB3D,0xB3D},{0xB5C,0xB5D},{0xB5F,0xB61},{0xB66,0xB6F},{0xB71,0xB77},
+    {0xB83,0xB83},{0xB85,0xB8A},{0xB8E,0xB90},{0xB92,0xB95},{0xB99,0xB9A},{0xB9C,0xB9C},
+    {0xB9E,0xB9F},{0xBA3,0xBA4},{0xBA8,0xBAA},{0xBAE,0xBB9},{0xBD0,0xBD0},{0xBE6,0xBF2},
+    {0xC05,0xC0C},{0xC0E,0xC10},{0xC12,0xC28},{0xC2A,0xC39},{0xC3D,0xC3D},{0xC58,0xC5A},
+    {0xC5D,0xC5D},{0xC60,0xC61},{0xC66,0xC6F},{0xC78,0xC7E},{0xC80,0xC80},{0xC85,0xC8C},
+    {0xC8E,0xC90},{0xC92,0xCA8},{0xCAA,0xCB3},{0xCB5,0xCB9},{0xCBD,0xCBD},{0xCDD,0xCDE},
+    {0xCE0,0xCE1},{0xCE6,0xCEF},{0xCF1,0xCF2},{0xD04,0xD0C},{0xD0E,0xD10},{0xD12,0xD3A},
+    {0xD3D,0xD3D},{0xD4E,0xD4E},{0xD54,0xD56},{0xD58,0xD61},{0xD66,0xD78},{0xD7A,0xD7F},
+    {0xD85,0xD96},{0xD9A,0xDB1},{0xDB3,0xDBB},{0xDBD,0xDBD},{0xDC0,0xDC6},{0xDE6,0xDEF},
+    {0xE01,0xE30},{0xE32,0xE33},{0xE40,0xE46},{0xE50,0xE59},{0xE81,0xE82},{0xE84,0xE84},
+    {0xE86,0xE8A},{0xE8C,0xEA3},{0xEA5,0xEA5},{0xEA7,0xEB0},{0xEB2,0xEB3},{0xEBD,0xEBD},
+    {0xEC0,0xEC4},{0xEC6,0xEC6},{0xED0,0xED9},{0xEDC,0xEDF},{0xF00,0xF00},{0xF20,0xF33},
+    {0xF40,0xF47},{0xF49,0xF6C},{0xF88,0xF8C},{0x1000,0x102A},{0x103F,0x1049},{0x1050,0x1055},
+    {0x105A,0x105D},{0x1061,0x1061},{0x1065,0x1066},{0x106E,0x1070},{0x1075,0x1081},{0x108E,0x108E},
+    {0x1090,0x1099},{0x10A0,0x10C5},{0x10C7,0x10C7},{0x10CD,0x10CD},{0x10D0,0x10FA},{0x10FC,0x1248},
+    {0x124A,0x124D},{0x1250,0x1256},{0x1258,0x1258},{0x125A,0x125D},{0x1260,0x1288},{0x128A,0x128D},
+    {0x1290,0x12B0},{0x12B2,0x12B5},{0x12B8,0x12BE},{0x12C0,0x12C0},{0x12C2,0x12C5},{0x12C8,0x12D6},
+    {0x12D8,0x1310},{0x1312,0x1315},{0x1318,0x135A},{0x1369,0x137C},{0x1380,0x138F},{0x13A0,0x13F5},
+    {0x13F8,0x13FD},{0x1401,0x166C},{0x166F,0x167F},{0x1681,0x169A},{0x16A0,0x16EA},{0x16EE,0x16F8},
+    {0x1700,0x1711},{0x171F,0x1731},{0x1740,0x1751},{0x1760,0x176C},{0x176E,0x1770},{0x1780,0x17B3},
+    {0x17D7,0x17D7},{0x17DC,0x17DC},{0x17E0,0x17E9},{0x17F0,0x17F9},{0x1810,0x1819},{0x1820,0x1878},
+    {0x1880,0x1884},{0x1887,0x18A8},{0x18AA,0x18AA},{0x18B0,0x18F5},{0x1900,0x191E},{0x1946,0x196D},
+    {0x1970,0x1974},{0x1980,0x19AB},{0x19B0,0x19C9},{0x19D0,0x19DA},{0x1A00,0x1A16},{0x1A20,0x1A54},
+    {0x1A80,0x1A89},{0x1A90,0x1A99},{0x1AA7,0x1AA7},{0x1B05,0x1B33},{0x1B45,0x1B4C},{0x1B50,0x1B59},
+    {0x1B83,0x1BA0},{0x1BAE,0x1BE5},{0x1C00,0x1C23},{0x1C40,0x1C49},{0x1C4D,0x1C7D},{0x1C80,0x1C88},
+    {0x1C90,0x1CBA},{0x1CBD,0x1CBF},{0x1CE9,0x1CEC},{0x1CEE,0x1CF3},{0x1CF5,0x1CF6},{0x1CFA,0x1CFA},
+    {0x1D00,0x1DBF},{0x1E00,0x1F15},{0x1F18,0x1F1D},{0x1F20,0x1F45},{0x1F48,0x1F4D},{0x1F50,0x1F57},
+    {0x1F59,0x1F59},{0x1F5B,0x1F5B},{0x1F5D,0x1F5D},{0x1F5F,0x1F7D},{0x1F80,0x1FB4},{0x1FB6,0x1FBC},
+    {0x1FBE,0x1FBE},{0x1FC2,0x1FC4},{0x1FC6,0x1FCC},{0x1FD0,0x1FD3},{0x1FD6,0x1FDB},{0x1FE0,0x1FEC},
+    {0x1FF2,0x1FF4},{0x1FF6,0x1FFC},{0x2070,0x2071},{0x2074,0x2079},{0x207F,0x2089},{0x2090,0x209C},
+    {0x2102,0x2102},{0x2107,0x2107},{0x210A,0x2113},{0x2115,0x2115},{0x2119,0x211D},{0x2124,0x2124},
+    {0x2126,0x2126},{0x2128,0x2128},{0x212A,0x212D},{0x212F,0x2139},{0x213C,0x213F},{0x2145,0x2149},
+    {0x214E,0x214E},{0x2150,0x2189},{0x2460,0x249B},{0x24EA,0x24FF},{0x2776,0x2793},{0x2C00,0x2CE4},
+    {0x2CEB,0x2CEE},{0x2CF2,0x2CF3},{0x2CFD,0x2CFD},{0x2D00,0x2D25},{0x2D27,0x2D27},{0x2D2D,0x2D2D},
+    {0x2D30,0x2D67},{0x2D6F,0x2D6F},{0x2D80,0x2D96},{0x2DA0,0x2DA6},{0x2DA8,0x2DAE},{0x2DB0,0x2DB6},
+    {0x2DB8,0x2DBE},{0x2DC0,0x2DC6},{0x2DC8,0x2DCE},{0x2DD0,0x2DD6},{0x2DD8,0x2DDE},{0x2E2F,0x2E2F},
+    {0x3005,0x3007},{0x3021,0x3029},{0x3031,0x3035},{0x3038,0x303C},{0x3041,0x3096},{0x309D,0x309F},
+    {0x30A1,0x30FA},{0x30FC,0x30FF},{0x3105,0x312F},{0x3131,0x318E},{0x3192,0x3195},{0x31A0,0x31BF},
+    {0x31F0,0x31FF},{0x3220,0x3229},{0x3248,0x324F},{0x3251,0x325F},{0x3280,0x3289},{0x32B1,0x32BF},
+    {0x3400,0x4DBF},{0x4E00,0xA48C},{0xA4D0,0xA4FD},{0xA500,0xA60C},{0xA610,0xA62B},{0xA640,0xA66E},
+    {0xA67F,0xA69D},{0xA6A0,0xA6EF},{0xA717,0xA71F},{0xA722,0xA788},{0xA78B,0xA7CA},{0xA7D0,0xA7D1},
+    {0xA7D3,0xA7D3},{0xA7D5,0xA7D9},{0xA7F2,0xA801},{0xA803,0xA805},{0xA807,0xA80A},{0xA80C,0xA822},
+    {0xA830,0xA835},{0xA840,0xA873},{0xA882,0xA8B3},{0xA8D0,0xA8D9},{0xA8F2,0xA8F7},{0xA8FB,0xA8FB},
+    {0xA8FD,0xA8FE},{0xA900,0xA925},{0xA930,0xA946},{0xA960,0xA97C},{0xA984,0xA9B2},{0xA9CF,0xA9D9},
+    {0xA9E0,0xA9E4},{0xA9E6,0xA9FE},{0xAA00,0xAA28},{0xAA40,0xAA42},{0xAA44,0xAA4B},{0xAA50,0xAA59},
+    {0xAA60,0xAA76},{0xAA7A,0xAA7A},{0xAA7E,0xAAAF},{0xAAB1,0xAAB1},{0xAAB5,0xAAB6},{0xAAB9,0xAABD},
+    {0xAAC0,0xAAC0},{0xAAC2,0xAAC2},{0xAADB,0xAADD},{0xAAE0,0xAAEA},{0xAAF2,0xAAF4},{0xAB01,0xAB06},
+    {0xAB09,0xAB0E},{0xAB11,0xAB16},{0xAB20,0xAB26},{0xAB28,0xAB2E},{0xAB30,0xAB5A},{0xAB5C,0xAB69},
+    {0xAB70,0xABE2},{0xABF0,0xABF9},{0xAC00,0xD7A3},{0xD7B0,0xD7C6},{0xD7CB,0xD7FB},{0xF900,0xFA6D},
+    {0xFA70,0xFAD9},{0xFB00,0xFB06},{0xFB13,0xFB17},{0xFB1D,0xFB1D},{0xFB1F,0xFB28},{0xFB2A,0xFB36},
+    {0xFB38,0xFB3C},{0xFB3E,0xFB3E},{0xFB40,0xFB41},{0xFB43,0xFB44},{0xFB46,0xFBB1},{0xFBD3,0xFD3D},
+    {0xFD50,0xFD8F},{0xFD92,0xFDC7},{0xFDF0,0xFDFB},{0xFE70,0xFE74},{0xFE76,0xFEFC},{0xFF10,0xFF19},
+    {0xFF21,0xFF3A},{0xFF41,0xFF5A},{0xFF66,0xFFBE},{0xFFC2,0xFFC7},{0xFFCA,0xFFCF},{0xFFD2,0xFFD7},
+    {0xFFDA,0xFFDC},{0x10000,0x1000B},{0x1000D,0x10026},{0x10028,0x1003A},{0x1003C,0x1003D},{0x1003F,0x1004D},
+    {0x10050,0x1005D},{0x10080,0x100FA},{0x10107,0x10133},{0x10140,0x10178},{0x1018A,0x1018B},{0x10280,0x1029C},
+    {0x102A0,0x102D0},{0x102E1,0x102FB},{0x10300,0x10323},{0x1032D,0x1034A},{0x10350,0x10375},{0x10380,0x1039D},
+    {0x103A0,0x103C3},{0x103C8,0x103CF},{0x103D1,0x103D5},{0x10400,0x1049D},{0x104A0,0x104A9},{0x104B0,0x104D3},
+    {0x104D8,0x104FB},{0x10500,0x10527},{0x10530,0x10563},{0x10570,0x1057A},{0x1057C,0x1058A},{0x1058C,0x10592},
+    {0x10594,0x10595},{0x10597,0x105A1},{0x105A3,0x105B1},{0x105B3,0x105B9},{0x105BB,0x105BC},{0x10600,0x10736},
+    {0x10740,0x10755},{0x10760,0x10767},{0x10780,0x10785},{0x10787,0x107B0},{0x107B2,0x107BA},{0x10800,0x10805},
+    {0x10808,0x10808},{0x1080A,0x10835},{0x10837,0x10838},{0x1083C,0x1083C},{0x1083F,0x10855},{0x10858,0x10876},
+    {0x10879,0x1089E},{0x108A7,0x108AF},{0x108E0,0x108F2},{0x108F4,0x108F5},{0x108FB,0x1091B},{0x10920,0x10939},
+    {0x10980,0x109B7},{0x109BC,0x109CF},{0x109D2,0x10A00},{0x10A10,0x10A13},{0x10A15,0x10A17},{0x10A19,0x10A35},
+    {0x10A40,0x10A48},{0x10A60,0x10A7E},{0x10A80,0x10A9F},{0x10AC0,0x10AC7},{0x10AC9,0x10AE4},{0x10AEB,0x10AEF},
+    {0x10B00,0x10B35},{0x10B40,0x10B55},{0x10B58,0x10B72},{0x10B78,0x10B91},{0x10BA9,0x10BAF},{0x10C00,0x10C48},
+    {0x10C80,0x10CB2},{0x10CC0,0x10CF2},{0x10CFA,0x10D23},{0x10D30,0x10D39},{0x10E60,0x10E7E},{0x10E80,0x10EA9},
+    {0x10EB0,0x10EB1},{0x10F00,0x10F27},{0x10F30,0x10F45},{0x10F51,0x10F54},{0x10F70,0x10F81},{0x10FB0,0x10FCB},
+    {0x10FE0,0x10FF6},{0x11003,0x11037},{0x11052,0x1106F},{0x11071,0x11072},{0x11075,0x11075},{0x11083,0x110AF},
+    {0x110D0,0x110E8},{0x110F0,0x110F9},{0x11103,0x11126},{0x11136,0x1113F},{0x11144,0x11144},{0x11147,0x11147},
+    {0x11150,0x11172},{0x11176,0x11176},{0x11183,0x111B2},{0x111C1,0x111C4},{0x111D0,0x111DA},{0x111DC,0x111DC},
+    {0x111E1,0x111F4},{0x11200,0x11211},{0x11213,0x1122B},{0x1123F,0x11240},{0x11280,0x11286},{0x11288,0x11288},
+    {0x1128A,0x1128D},{0x1128F,0x1129D},{0x1129F,0x112A8},{0x112B0,0x112DE},{0x112F0,0x112F9},{0x11305,0x1130C},
+    {0x1130F,0x11310},{0x11313,0x11328},{0x1132A,0x11330},{0x11332,0x11333},{0x11335,0x11339},{0x1133D,0x1133D},
+    {0x11350,0x11350},{0x1135D,0x11361},{0x11400,0x11434},{0x11447,0x1144A},{0x11450,0x11459},{0x1145F,0x11461},
+    {0x11480,0x114AF},{0x114C4,0x114C5},{0x114C7,0x114C7},{0x114D0,0x114D9},{0x11580,0x115AE},{0x115D8,0x115DB},
+    {0x11600,0x1162F},{0x11644,0x11644},{0x11650,0x11659},{0x11680,0x116AA},{0x116B8,0x116B8},{0x116C0,0x116C9},
+    {0x11700,0x1171A},{0x11730,0x1173B},{0x11740,0x11746},{0x11800,0x1182B},{0x118A0,0x118F2},{0x118FF,0x11906},
+    {0x11909,0x11909},{0x1190C,0x11913},{0x11915,0x11916},{0x11918,0x1192F},{0x1193F,0x1193F},{0x11941,0x11941},
+    {0x11950,0x11959},{0x119A0,0x119A7},{0x119AA,0x119D0},{0x119E1,0x119E1},{0x119E3,0x119E3},{0x11A00,0x11A00},
+    {0x11A0B,0x11A32},{0x11A3A,0x11A3A},{0x11A50,0x11A50},{0x11A5C,0x11A89},{0x11A9D,0x11A9D},{0x11AB0,0x11AF8},
+    {0x11C00,0x11C08},{0x11C0A,0x11C2E},{0x11C40,0x11C40},{0x11C50,0x11C6C},{0x11C72,0x11C8F},{0x11D00,0x11D06},
+    {0x11D08,0x11D09},{0x11D0B,0x11D30},{0x11D46,0x11D46},{0x11D50,0x11D59},{0x11D60,0x11D65},{0x11D67,0x11D68},
+    {0x11D6A,0x11D89},{0x11D98,0x11D98},{0x11DA0,0x11DA9},{0x11EE0,0x11EF2},{0x11F02,0x11F02},{0x11F04,0x11F10},
+    {0x11F12,0x11F33},{0x11F50,0x11F59},{0x11FB0,0x11FB0},{0x11FC0,0x11FD4},{0x12000,0x12399},{0x12400,0x1246E},
+    {0x12480,0x12543},{0x12F90,0x12FF0},{0x13000,0x1342F},{0x13441,0x13446},{0x14400,0x14646},{0x16800,0x16A38},
+    {0x16A40,0x16A5E},{0x16A60,0x16A69},{0x16A70,0x16ABE},{0x16AC0,0x16AC9},{0x16AD0,0x16AED},{0x16B00,0x16B2F},
+    {0x16B40,0x16B43},{0x16B50,0x16B59},{0x16B5B,0x16B61},{0x16B63,0x16B77},{0x16B7D,0x16B8F},{0x16E40,0x16E96},
+    {0x16F00,0x16F4A},{0x16F50,0x16F50},{0x16F93,0x16F9F},{0x16FE0,0x16FE1},{0x16FE3,0x16FE3},{0x17000,0x187F7},
+    {0x18800,0x18CD5},{0x18D00,0x18D08},{0x1AFF0,0x1AFF3},{0x1AFF5,0x1AFFB},{0x1AFFD,0x1AFFE},{0x1B000,0x1B122},
+    {0x1B132,0x1B132},{0x1B150,0x1B152},{0x1B155,0x1B155},{0x1B164,0x1B167},{0x1B170,0x1B2FB},{0x1BC00,0x1BC6A},
+    {0x1BC70,0x1BC7C},{0x1BC80,0x1BC88},{0x1BC90,0x1BC99},{0x1D2C0,0x1D2D3},{0x1D2E0,0x1D2F3},{0x1D360,0x1D378},
+    {0x1D400,0x1D454},{0x1D456,0x1D49C},{0x1D49E,0x1D49F},{0x1D4A2,0x1D4A2},{0x1D4A5,0x1D4A6},{0x1D4A9,0x1D4AC},
+    {0x1D4AE,0x1D4B9},{0x1D4BB,0x1D4BB},{0x1D4BD,0x1D4C3},{0x1D4C5,0x1D505},{0x1D507,0x1D50A},{0x1D50D,0x1D514},
+    {0x1D516,0x1D51C},{0x1D51E,0x1D539},{0x1D53B,0x1D53E},{0x1D540,0x1D544},{0x1D546,0x1D546},{0x1D54A,0x1D550},
+    {0x1D552,0x1D6A5},{0x1D6A8,0x1D6C0},{0x1D6C2,0x1D6DA},{0x1D6DC,0x1D6FA},{0x1D6FC,0x1D714},{0x1D716,0x1D734},
+    {0x1D736,0x1D74E},{0x1D750,0x1D76E},{0x1D770,0x1D788},{0x1D78A,0x1D7A8},{0x1D7AA,0x1D7C2},{0x1D7C4,0x1D7CB},
+    {0x1D7CE,0x1D7FF},{0x1DF00,0x1DF1E},{0x1DF25,0x1DF2A},{0x1E030,0x1E06D},{0x1E100,0x1E12C},{0x1E137,0x1E13D},
+    {0x1E140,0x1E149},{0x1E14E,0x1E14E},{0x1E290,0x1E2AD},{0x1E2C0,0x1E2EB},{0x1E2F0,0x1E2F9},{0x1E4D0,0x1E4EB},
+    {0x1E4F0,0x1E4F9},{0x1E7E0,0x1E7E6},{0x1E7E8,0x1E7EB},{0x1E7ED,0x1E7EE},{0x1E7F0,0x1E7FE},{0x1E800,0x1E8C4},
+    {0x1E8C7,0x1E8CF},{0x1E900,0x1E943},{0x1E94B,0x1E94B},{0x1E950,0x1E959},{0x1EC71,0x1ECAB},{0x1ECAD,0x1ECAF},
+    {0x1ECB1,0x1ECB4},{0x1ED01,0x1ED2D},{0x1ED2F,0x1ED3D},{0x1EE00,0x1EE03},{0x1EE05,0x1EE1F},{0x1EE21,0x1EE22},
+    {0x1EE24,0x1EE24},{0x1EE27,0x1EE27},{0x1EE29,0x1EE32},{0x1EE34,0x1EE37},{0x1EE39,0x1EE39},{0x1EE3B,0x1EE3B},
+    {0x1EE42,0x1EE42},{0x1EE47,0x1EE47},{0x1EE49,0x1EE49},{0x1EE4B,0x1EE4B},{0x1EE4D,0x1EE4F},{0x1EE51,0x1EE52},
+    {0x1EE54,0x1EE54},{0x1EE57,0x1EE57},{0x1EE59,0x1EE59},{0x1EE5B,0x1EE5B},{0x1EE5D,0x1EE5D},{0x1EE5F,0x1EE5F},
+    {0x1EE61,0x1EE62},{0x1EE64,0x1EE64},{0x1EE67,0x1EE6A},{0x1EE6C,0x1EE72},{0x1EE74,0x1EE77},{0x1EE79,0x1EE7C},
+    {0x1EE7E,0x1EE7E},{0x1EE80,0x1EE89},{0x1EE8B,0x1EE9B},{0x1EEA1,0x1EEA3},{0x1EEA5,0x1EEA9},{0x1EEAB,0x1EEBB},
+    {0x1F100,0x1F10C},{0x1FBF0,0x1FBF9},{0x20000,0x2A6DF},{0x2A700,0x2B739},{0x2B740,0x2B81D},{0x2B820,0x2CEA1},
+    {0x2CEB0,0x2EBE0},{0x2EBF0,0x2EE5D},{0x2F800,0x2FA1D},{0x30000,0x3134A},{0x31350,0x323AF},
+    };
+    size_t lo=0,hi=sizeof(ranges)/sizeof(ranges[0]);
+    while(lo<hi){size_t mid=lo+(hi-lo)/2;if(cp<ranges[mid][0])hi=mid;else if(cp>ranges[mid][1])lo=mid+1;else return 1;}return 0;
+}
+static inline uint32_t so_redact_fold(uint32_t cp){
+    if(cp>='A'&&cp<='Z')return cp+32;
+    if(cp==0x130||cp==0x131)return 'i';
+    if(cp==0x17f)return 's';if(cp==0x212a)return 'k';return cp;
+}
+static inline size_t so_redact_literal(const unsigned char *p,size_t n,const char *literal){
+    size_t i=0;for(;*literal;literal++){
+        if(i>=n)return 0;uint32_t cp;int valid;size_t k=so_utf8_one(p+i,n-i,&cp,&valid);
+        if(!valid||so_redact_fold(cp)!=(unsigned char)*literal)return 0;i+=k;
+    }return i;
+}
+static inline size_t so_redact_key(const unsigned char *p,size_t n){
+    const char *keys[]={"password","passwd","secret","token","api","private","credential"};
+    for(size_t j=0;j<sizeof(keys)/sizeof(keys[0]);j++){
+        size_t k=so_redact_literal(p,n,keys[j]);if(!k)continue;
+        if(j==4||j==5){if(k<n&&(p[k]=='_'||p[k]=='-'))k++;size_t end=so_redact_literal(p+k,n-k,"key");if(!end)continue;k+=end;}
+        return k;
+    }return 0;
+}
+static inline size_t so_redact_spaces(const unsigned char *p,size_t n){
+    size_t i=0;while(i<n){uint32_t cp;int valid;size_t k=so_utf8_one(p+i,n-i,&cp,&valid);if(!valid||!so_unicode_space(cp))break;i+=k;}return i;
+}
+static inline int so_redact_bearer_char(uint32_t cp){
+    cp=so_redact_fold(cp);return (cp>='a'&&cp<='z')||(cp>='0'&&cp<='9')||(cp<128&&strchr("._~+/=-",(int)cp)!=NULL&&cp!=0);
+}
+static inline SORef so_regex_redact(SOValue *input,int bearer){
+    if(!so_text_value(input))return so_err("TypeError","redaction requires text");
+    const unsigned char *p=(const unsigned char*)input->text;size_t n=so_text_size(input),i=0,last=0;int word=0;SOBuf out={0};SORef result=0;
+    while(i<n){uint32_t cp;int valid;size_t k=so_utf8_one(p+i,n-i,&cp,&valid);if(!valid){result=so_err("UnicodeError","invalid redaction input");goto done;}
+        size_t key=word?0:bearer?so_redact_literal(p+i,n-i,"bearer"):so_redact_key(p+i,n-i);
+        if(key){size_t j=i+key,spaces=so_redact_spaces(p+j,n-j);j+=spaces;int admitted=0;
+            if(bearer)admitted=spaces>0;else if(j<n&&(p[j]==':'||p[j]=='=')){j++;j+=so_redact_spaces(p+j,n-j);admitted=1;}
+            if(admitted){size_t start=j;int endword=0;while(j<n){uint32_t c;int ok;size_t z=so_utf8_one(p+j,n-j,&c,&ok);if(!ok){result=so_err("UnicodeError","invalid redaction input");goto done;}
+                    if(bearer?!so_redact_bearer_char(c):(so_unicode_space(c)||c==','||c==';'))break;endword=so_redact_word(c);j+=z;}
+                if(j>start){if(!so_buf(&out,(const char*)p+last,i-last))goto overflow;
+                    if(bearer){if(!so_bs(&out,"Bearer [REDACTED]"))goto overflow;}
+                    else if(!so_buf(&out,(const char*)p+i,key)||!so_bs(&out,"=[REDACTED]"))goto overflow;
+                    last=i=j;word=endword;continue;}
+            }
+        }word=so_redact_word(cp);i+=k;
+    }
+    if(!so_buf(&out,(const char*)p+last,n-last))goto overflow;
+    result=so_text_span(out.p?out.p:"",out.n);goto done;
+    overflow:result=so_err("OverflowError","redaction output exceeds native bound");
+    done:free(out.p);return result;
 }
 static inline SORef so_regex_sub_literal(SOValue *pattern,SOValue *replacement,SOValue *input){
     if(!pattern||pattern->kind!=PY3_SOBJ_REGEX||!so_is_text(replacement)||!so_is_text(input))return so_err("TypeError","compiled regex substitution requires ASCII strings");
@@ -2545,8 +2987,44 @@ static inline SORef so_round_digits(SOValue *x,SOValue *n){
     char buf[384];int size=snprintf(buf,sizeof buf,"%.*f",(int)n->num,x->real);double v=size>=0&&size<(int)sizeof buf?strtod(buf,NULL):NAN;
     uselocale(old);freelocale(loc);return isfinite(v)?so_real_new(PY3_SOBJ_FLOAT,v,0):so_err("OverflowError","round result outside native domain");
 }
+/* Bounded Unicode literal-class and decimal-capture regex adapters. */
+static inline int so_literal_class_contains(SOValue *alphabet,uint32_t cp){
+    size_t len=so_text_size(alphabet);for(size_t i=0;i<len;){uint32_t a;int valid;size_t k=so_utf8_one((unsigned char*)alphabet->text+i,len-i,&a,&valid);if(!valid)return 0;if(a==cp)return 1;i+=k;}return 0;
+}
+static inline SORef so_regex_class_decimal(SOValue *alphabet,SOValue *input,long long minimum,int capture){
+    if(!so_text_value(alphabet)||!so_text_value(input)||minimum<0)return so_err("TypeError","invalid literal-class regex operands");
+    size_t len=so_text_size(input),i=0,start=0,count=0;const unsigned char *p=(const unsigned char*)input->text;
+    if(capture){if(!len)return so_new(PY3_SOBJ_NONE);uint32_t cp;int valid;size_t k=so_utf8_one(p,len,&cp,&valid);if(!valid||!so_literal_class_contains(alphabet,cp))return so_new(PY3_SOBJ_NONE);i=start=k;}
+    while(i<len){uint32_t cp;int valid;size_t k=so_utf8_one(p+i,len-i,&cp,&valid);if(!valid||!(capture?so_re_decimal(cp):so_literal_class_contains(alphabet,cp)))return so_new(PY3_SOBJ_NONE);i+=k;count++;}
+    if(count<(size_t)minimum)return so_new(PY3_SOBJ_NONE);
+    SORef r=so_new(PY3_SOBJ_MATCH);SOValue *m=so_get(r);if(!m||!so_add(m,0,input->identity))return 0;
+    if(capture){SORef group=so_text_span(input->text+start,len-start);if(!group||!so_add(m,0,group))return 0;}return r;
+}
+static inline SORef so_regex_split_cspace(SOValue *input){
+    if(!so_text_value(input))return so_err("TypeError","regex split requires text");SORef r=so_new(PY3_SOBJ_LIST);SOValue *out=so_get(r);if(!out)return 0;
+    size_t n=so_text_size(input),i=0,start=0;const unsigned char *p=(const unsigned char*)input->text;int run=0;
+    while(i<n){uint32_t cp;int valid;size_t k=so_utf8_one(p+i,n-i,&cp,&valid);if(!valid)return so_err("UnicodeError","invalid text");int sep=cp==','||cp==';'||so_unicode_space(cp);if(sep&&!run){SORef t=so_text_span(input->text+start,i-start);if(!t||!so_add(out,0,t))return 0;}if(sep)start=i+k;run=sep;i+=k;}
+    SORef t=so_text_span(input->text+start,n-start);return t&&so_add(out,0,t)?r:0;
+}
+/* Directory snapshot for immediate consumption. Never follow nested symlinks;
+ * traversal failures are explicit, including unreadable and non-ASCII names. */
+static inline int so_path_scan_fd(int fd,const char *base,SOValue *out,int recursive,unsigned depth){
+    if(depth>128){close(fd);return EOVERFLOW;}DIR *dir=fdopendir(fd);if(!dir){int e=errno;close(fd);return e;}int e=0;
+    for(;;){errno=0;struct dirent *ent=readdir(dir);if(!ent){e=errno;break;}const char *name=ent->d_name;if(!strcmp(name,".")||!strcmp(name,".."))continue;
+        if(!so_ascii_text(name)){e=EILSEQ;break;}char *path=NULL;const char *prefix=!strcmp(base,".")?"":base;size_t len=strlen(prefix);
+        if(asprintf(&path,"%s%s%s",prefix,len&&prefix[len-1]!='/'?"/":"",name)<0){e=ENOMEM;break;}
+        SORef item=so_text(PY3_SOBJ_PATH,path);if(!item||!so_add(out,0,item)){free(path);e=EOVERFLOW;break;}
+        if(recursive){struct stat st;if(fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW)){e=errno;free(path);break;}
+            if(S_ISDIR(st.st_mode)){int child=openat(fd,name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(child<0){e=errno;free(path);break;}e=so_path_scan_fd(child,path,out,1,depth+1);if(e){free(path);break;}}}
+        free(path);
+    }closedir(dir);return e;
+}
+static inline SORef so_path_scan(SOValue *base,int recursive){
+    if(base->kind!=PY3_SOBJ_PATH)return so_err("TypeError","directory enumeration requires Path");int fd=open(base->text,O_RDONLY|O_DIRECTORY|O_CLOEXEC);if(fd<0)return so_file_error(errno,"directory open failed");
+    SORef r=so_new(PY3_SOBJ_LIST);SOValue *out=so_get(r);if(!out){close(fd);return 0;}int e=so_path_scan_fd(fd,base->text,out,recursive,0);return e==EILSEQ?so_err("UnicodeError","directory name outside ASCII path domain"):e?so_file_error(e,"directory enumeration failed"):r;
+}
 static inline int so_isinstance_kind(SOValue *x,const char *k){
-    return (!strcmp(k,"Enum")&&x->kind==PY3_SOBJ_ENUM_MEMBER)||(!strcmp(k,"type")&&so_annotation_class(x))||(!strcmp(k,"SSLContext")&&x->kind==PY3_SOBJ_TLS_CONTEXT)||(!strcmp(k,"str")&&so_text_value(x))||(!strcmp(k,"int")&&so_integer(x))||(!strcmp(k,"bool")&&x->kind==PY3_SOBJ_BOOL)||(!strcmp(k,"dict")&&(x->kind==PY3_SOBJ_DICT||x->dict_base))||(!strcmp(k,"Mapping")&&(x->kind==PY3_SOBJ_DICT||x->kind==PY3_SOBJ_MAPPING_PROXY||x->mapping_slots))||(!strcmp(k,"list")&&x->kind==PY3_SOBJ_LIST)||(!strcmp(k,"tuple")&&x->kind==PY3_SOBJ_TUPLE)||(!strcmp(k,"set")&&x->kind==PY3_SOBJ_SET)||(!strcmp(k,"frozenset")&&x->kind==PY3_SOBJ_FROZENSET)||(!strcmp(k,"Path")&&x->kind==PY3_SOBJ_PATH)||(!strcmp(k,"PurePosixPath")&&so_lexical_path(x))||(!strcmp(k,"bytes")&&x->kind==PY3_SOBJ_BYTES)||(!strcmp(k,"bytearray")&&x->kind==PY3_SOBJ_BYTEARRAY)||(!strcmp(k,"float")&&x->kind==PY3_SOBJ_FLOAT)||(!strcmp(k,"complex")&&x->kind==PY3_SOBJ_COMPLEX)||(!strcmp(k,"Sequence")&&(so_text_value(x)||x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE||so_binary(x)));
+    return (!strcmp(k,"Enum")&&x->kind==PY3_SOBJ_ENUM_MEMBER)||(!strcmp(k,"type")&&so_annotation_class(x))||(!strcmp(k,"SSLContext")&&x->kind==PY3_SOBJ_TLS_CONTEXT)||(!strcmp(k,"str")&&so_text_value(x))||(!strcmp(k,"int")&&so_integer(x))||(!strcmp(k,"bool")&&x->kind==PY3_SOBJ_BOOL)||(!strcmp(k,"dict")&&(x->kind==PY3_SOBJ_DICT||x->dict_base))||(!strcmp(k,"Mapping")&&(x->kind==PY3_SOBJ_DICT||x->kind==PY3_SOBJ_MAPPING_PROXY||x->mapping_slots))||(!strcmp(k,"list")&&x->kind==PY3_SOBJ_LIST)||(!strcmp(k,"tuple")&&x->kind==PY3_SOBJ_TUPLE)||(!strcmp(k,"set")&&x->kind==PY3_SOBJ_SET)||(!strcmp(k,"frozenset")&&x->kind==PY3_SOBJ_FROZENSET)||(!strcmp(k,"Path")&&x->kind==PY3_SOBJ_PATH)||(!strcmp(k,"PathLike")&&so_lexical_path(x))||(!strcmp(k,"PurePosixPath")&&so_lexical_path(x))||(!strcmp(k,"bytes")&&x->kind==PY3_SOBJ_BYTES)||(!strcmp(k,"bytearray")&&x->kind==PY3_SOBJ_BYTEARRAY)||(!strcmp(k,"float")&&x->kind==PY3_SOBJ_FLOAT)||(!strcmp(k,"complex")&&x->kind==PY3_SOBJ_COMPLEX)||(!strcmp(k,"Sequence")&&(so_text_value(x)||x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE||so_binary(x)));
 }
 /* Scoped POSIX path glob: ordinary relative components, no recursive **,
  * escaping, brackets or symlink traversal guarantees beyond pathlib's
@@ -2640,6 +3118,38 @@ static inline SORef so_native_integer(const char *op,SOValue *x,SOValue *y){
 #include "service_eth_legacy.h"
 #include "service_common.h"
 #include "service_os.h"
+/* Service signals are deferred to the main logical listener task. The OS
+ * handler never allocates, locks, accesses the arena or executes callbacks.
+ * Lock-free atomics avoid lost updates across native OS threads. */
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2,"signal flags must be lock-free");
+static _Atomic unsigned so_signal_pending=0;
+static SORef so_signal_root=0;
+static inline unsigned so_signal_bit(int signum){return signum==SIGINT?1u:signum==SIGTERM?2u:0u;}
+static inline const char *so_signal_key(int signum){return signum==SIGINT?"__so_signal_int":"__so_signal_term";}
+static void so_signal_handler(int signum){
+    atomic_fetch_or_explicit(&so_signal_pending,so_signal_bit(signum),memory_order_relaxed);
+}
+static inline SORef so_signal_register(SOValue *frame,SOValue *number,SORef cb){
+    SOValue *root=so_global_frame(frame),*callback=so_get(cb);
+    if(!root||so_module_context(frame)!=root->identity)return so_err("ValueError","signal only works in main task");
+    if(!number||number->kind!=PY3_SOBJ_INT||(number->num!=SIGINT&&number->num!=SIGTERM))return so_err("ValueError","unsupported service signal");
+    if(!callback||callback->kind!=PY3_SOBJ_CALLBACK)return so_err("TypeError","signal handler must be a source callback");
+    if(so_signal_root&&so_signal_root!=root->identity)return so_err("RuntimeError","signal registration already owned by another root");
+    int signum=(int)number->num;struct sigaction action={0},previous;
+    action.sa_handler=so_signal_handler;sigemptyset(&action.sa_mask);action.sa_flags=SA_RESTART;
+    if(sigaction(signum,&action,&previous))return so_os_error(errno,"signal registration failed");
+    if(!so_put_name(root,so_signal_key(signum),cb)){sigaction(signum,&previous,NULL);return 0;}
+    so_signal_root=root->identity;return so_new(PY3_SOBJ_NONE);
+}
+static inline SORef so_signal_take(SOValue *frame,SOValue *number){
+    SOValue *root=so_global_frame(frame);
+    if(!number||number->kind!=PY3_SOBJ_INT||(number->num!=SIGINT&&number->num!=SIGTERM))return so_err("ValueError","unsupported service signal");
+    if(!root||root->identity!=so_signal_root||so_module_context(frame)!=root->identity)return so_new(PY3_SOBJ_NONE);
+    int signum=(int)number->num;SORef cb=so_named(root,so_signal_key(signum));unsigned bit=so_signal_bit(signum);
+    if(cb&&(atomic_fetch_and_explicit(&so_signal_pending,~bit,memory_order_relaxed)&bit))return cb;
+    return so_new(PY3_SOBJ_NONE);
+}
+
 #include "service_process.h"
 #include "service_crypto_extra.h"
 static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
@@ -2736,6 +3246,35 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         if(CMD("iter")||CMD("keys")||CMD("values")||CMD("items")||CMD("dictcopy")||CMD("dict_update"))return so_err("TypeError","weak mapping operation not reviewed");
     }
     if(CMD("in")&&n==2&&y&&y->kind==PY3_SOBJ_WEAK_VALUES){if(!so_hashable(x,0))return so_err("TypeError","unhashable key");return BOOL(so_lookup(y,a)!=0);}
+    if(CMD("itemdel")&&n==2&&x&&x->kind==PY3_SOBJ_LIST){
+        if(!so_integer(y))return so_err("TypeError","list index must be integer");
+        if(y->kind==PY3_SOBJ_BIGINT)return so_err("IndexError","list deletion index out of range");
+        long long i=y->num;if(i<0)i+=(long long)x->count;
+        if(i<0||(size_t)i>=x->count)return so_err("IndexError","list deletion index out of range");
+        memmove(x->items+i,x->items+i+1,(x->count-(size_t)i-1)*sizeof(SOPair));x->count--;x->version++;return so_new(PY3_SOBJ_NONE);
+    }
+    if(CMD("list_slice_delete")&&n==4){
+        SOValue *step=so_get(args[3]);
+        if(x->kind!=PY3_SOBJ_LIST)return so_err("TypeError","slice deletion requires list");
+        SOValue *bounds[]={y,z,step};long long values[3]={0,0,1};
+        for(size_t j=0;j<3;j++){
+            SOValue *v=bounds[j];if(!v)return 0;if(v->kind==PY3_SOBJ_NONE)continue;
+            if(!so_integer(v))return so_err("TypeError","slice indices must be integers or None");
+            values[j]=v->kind==PY3_SOBJ_BIGINT?(v->text[0]=='-'?LLONG_MIN:LLONG_MAX):v->num;
+        }
+        long long size=(long long)x->count,k=values[2];if(!k)return so_err("ValueError","slice step cannot be zero");
+        long long lo=y->kind==PY3_SOBJ_NONE?(k>0?0:size-1):values[0],hi=z->kind==PY3_SOBJ_NONE?(k>0?size:-1):values[1];
+        if(y->kind!=PY3_SOBJ_NONE&&lo<0)lo+=size;if(z->kind!=PY3_SOBJ_NONE&&hi<0)hi+=size;
+        long long floor=k>0?0:-1,ceil=k>0?size:size-1;
+        if(lo<floor)lo=floor;if(lo>ceil)lo=ceil;if(hi<floor)hi=floor;if(hi>ceil)hi=ceil;
+        if((k>0&&lo>=hi)||(k<0&&lo<=hi))return so_new(PY3_SOBJ_NONE);
+        /* Compact once, preserving survivor order and all object identities. */
+        size_t w=0;for(long long i=0;i<size;i++){
+            int remove=k>0?(i>=lo&&i<hi&&(i-lo)%k==0):(i<=lo&&i>hi&&(lo-i)%k==0);
+            if(!remove)x->items[w++]=x->items[i];
+        }
+        x->count=w;x->version++;return so_new(PY3_SOBJ_NONE);
+    }
     if(CMD("itemdel")&&n==2&&x&&x->kind==PY3_SOBJ_DICT){
         if(!so_hashable(y,0))return so_err("TypeError","unhashable key");
         for(size_t i=0;i<x->count;i++)if(so_eq(x->items[i].k,b)){
@@ -2756,6 +3295,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("isascii")&&n==1&&(so_is_text(x)||so_binary(x))){size_t k=so_binary(x)?(size_t)x->num:strlen(x->text);for(size_t i=0;i<k;i++)if((unsigned char)x->text[i]>127)return BOOL(0);return BOOL(1);}
     if(PREFIX("os_const:")&&!n)return so_os_constant(cmd+9);
     if(CMD("os_mkdir_mode")&&n==4&&x->kind==PY3_SOBJ_PATH&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL){SOValue *mode=so_get(args[3]);if(mode->kind!=PY3_SOBJ_INT||mode->num<0||mode->num>07777)return so_err("ValueError","mkdir mode outside reviewed domain");return so_mkdir(x->text,(int)y->num,(int)z->num,(mode_t)mode->num);}
+    if(CMD("tempfile_gettempdir")&&n==0)return so_tempfile_gettempdir();
     if(CMD("os_mkstemp")&&n==3)return so_os_mkstemp(x,y,z);
     if(CMD("os_open")&&n==3)return so_os_open(x,y,z);
     if(CMD("os_fdopen")&&n==3)return so_os_fdopen(x,y,z);
@@ -2765,10 +3305,12 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if((CMD("os_stat")||CMD("os_lstat")||CMD("os_is_symlink")||CMD("os_is_dir")||CMD("os_lexists")||CMD("os_exists")||CMD("os_getsize"))&&n==1)return so_os_stat(cmd,x);
     if((CMD("stat_S_ISDIR")||CMD("stat_S_ISREG")||CMD("stat_S_ISLNK"))&&n==1)return so_os_mode_test(cmd,x);
     if(CMD("shutil_rmtree")&&n==2)return so_os_rmtree(x,y);
+    if(CMD("os_mkdir_one")&&n==1&&so_pathlike(x)){if(mkdir(x->text,0777))return so_file_error(errno,"mkdir failed");return so_new(PY3_SOBJ_NONE);}
+    if(CMD("os_link")&&n==2&&so_pathlike(x)&&so_pathlike(y)){if(link(x->text,y->text))return so_file_error(errno,"link failed");return so_new(PY3_SOBJ_NONE);}
     if(CMD("os_unlink")&&n==1&&so_pathlike(x)){if(unlink(x->text))return so_file_error(errno,"unlink failed");return so_new(PY3_SOBJ_NONE);}
     if(CMD("os_pid_exists")&&n==1)return so_os_pid_exists(x);
     if(CMD("os_process_identity")&&n==1)return so_os_process_identity(x);
-    if((CMD("os_process_create_time")||CMD("os_process_is_running"))&&n==1)return so_os_process_observe(cmd,x);
+    if((CMD("os_process_create_time")||CMD("os_process_is_running")||CMD("os_process_cmdline")||CMD("os_process_status")||CMD("os_process_ppid"))&&n==1)return so_os_process_observe(cmd,x);
     if(CMD("os_getpid")&&!n)return so_num(PY3_SOBJ_INT,getpid());
     if(CMD("os_geteuid")&&!n)return so_num(PY3_SOBJ_INT,(long long)geteuid());
     if(CMD("stat_S_IMODE")&&n==1){if(!so_integer(x))return so_err("TypeError","expected integer mode");if(x->kind==PY3_SOBJ_BIGINT||x->num<0||(unsigned long long)x->num>UINT_MAX)return so_err("OverflowError","mode outside native unsigned range");return so_num(PY3_SOBJ_INT,(long long)(x->num&07777));}
@@ -2783,6 +3325,10 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         for(size_t i=0;i<40;i++){int k=so_hex((unsigned char)p[i]);if(k<0)return so_err("ValueError","invalid Ethereum address digit");out[i+2]=digits[k];}out[42]=0;
         so_keccak256((unsigned char*)out+2,40,hash);for(size_t i=0;i<40;i++){unsigned h=i%2?hash[i/2]&15:hash[i/2]>>4;if(h>=8&&out[i+2]>='a')out[i+2]-=32;}
         return so_text(PY3_SOBJ_STR,out);}
+    if(CMD("sha256_state_new")&&n==1)return so_sha256_state_new(x);
+    if(CMD("sha256_state_update")&&n==2)return so_sha256_state_method(cmd,x,y);
+    if((CMD("sha256_state_digest")||CMD("sha256_state_hexdigest"))&&n==1)return so_sha256_state_method(cmd,x,NULL);
+    if(CMD("crypto:sha256_bytes")&&n==1&&so_binary(x)){SO_CRYPTO_FN(sha,"SHA256",unsigned char *,const unsigned char *,size_t,unsigned char *);unsigned char out[32];return sha&&sha((unsigned char*)x->text,(size_t)x->num,out)?so_bytes_new(out,32):so_err("RuntimeError","SHA256 binding unavailable");}
     if(CMD("crypto:sha1_bytes")&&n==1&&so_binary(x)){SO_CRYPTO_FN(sha,"SHA1",unsigned char *,const unsigned char *,size_t,unsigned char *);unsigned char out[20];return sha&&sha((unsigned char*)x->text,(size_t)x->num,out)?so_bytes_new(out,20):so_err("RuntimeError","SHA1 binding unavailable");}
     if(CMD("secret_compare_digest")&&n==2){int t=so_is_text(x)&&so_is_text(y),b=so_binary(x)&&so_binary(y);if(!t&&!b)return so_err("TypeError","compare_digest requires matching text or binary values");size_t a=t?strlen(x->text):(size_t)x->num,m=t?strlen(y->text):(size_t)y->num;if(t&&(!so_ascii_text(x->text)||!so_ascii_text(y->text)))return so_err("TypeError","non-ASCII text not supported");if(a!=m)return BOOL(0);SO_CRYPTO_FN(cmp,"CRYPTO_memcmp",int,const void *,const void *,size_t);return cmp?BOOL(cmp(x->text,y->text,a)==0):so_err("RuntimeError","constant-time binding unavailable");}
     if(CMD("secret_randbelow")&&n==1)return so_secure_randbelow(x);
@@ -2796,12 +3342,32 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     }
     if(CMD("deepcopy_builtin")&&n==1)return so_deepcopy_builtin(a);
     if(CMD("secret_token_hex")&&n==1&&so_is_number(x)&&x->num>=0&&x->num<=4096){SO_CRYPTO_FN(random,"RAND_bytes",int,unsigned char *,int);unsigned char buf[4096];char out[8193];static const char h[]="0123456789abcdef";size_t k=(size_t)x->num;if(k&&(!random||random(buf,(int)k)!=1))return so_err("RuntimeError","secure random source unavailable");for(size_t i=0;i<k;i++){out[i*2]=h[buf[i]>>4];out[i*2+1]=h[buf[i]&15];}out[2*k]=0;return so_text(PY3_SOBJ_STR,out);}
+    if(CMD("path_rmdir")&&n==1&&x->kind==PY3_SOBJ_PATH){if(rmdir(x->text))return so_file_error(errno,"rmdir failed");return so_new(PY3_SOBJ_NONE);}
+    if((CMD("path_iterdir")||CMD("path_rglob_all"))&&n==1){SORef snapshot=so_path_scan(x,CMD("path_rglob_all"));SOValue *v=so_get(snapshot);return v&&v->kind==PY3_SOBJ_LIST?so_primitive("iter",&snapshot,1):snapshot;}
     if(CMD("path_glob_scoped")&&n==2)return so_path_glob_scoped(x,y);
     if(CMD("path_stat_mode")&&n==1&&x->kind==PY3_SOBJ_PATH){struct stat st;if(stat(x->text,&st))return so_file_error(errno,"Path.stat failed");return so_num(PY3_SOBJ_INT,(long long)st.st_mode);}
     if(CMD("pow_mod_positive")&&n==3)return so_pow_mod_positive(x,y,z);
     if(CMD("add")&&n==2&&x->kind==PY3_SOBJ_BYTES&&y->kind==PY3_SOBJ_BYTES){size_t n=(size_t)x->num,m=(size_t)y->num;if(n+m>SO_MAX_TEXT)return so_err("OverflowError","binary concatenation exceeds native domain");char *buf=malloc(n+m+1);if(!buf)return 0;memcpy(buf,x->text,n);memcpy(buf+n,y->text,m);SORef r=so_bytes_new(buf,n+m);free(buf);return r;}
+    if(CMD("path_absolute")&&n==1){
+        if(x->kind!=PY3_SOBJ_PATH)return so_err("TypeError","absolute requires Path");
+        if(x->text[0]=='/')return a;
+        char *cwd=NULL,*joined=NULL;size_t k=0,len=0;
+        if(!py3_path_cwd(&cwd,&k))return so_err("OSError","working directory unavailable");
+        int ok=py3_path_join(cwd,k,x->text,strlen(x->text),&joined,&len);free(cwd);
+        if(!ok)return so_err("ValueError","path outside native domain");
+        SORef r=so_text(PY3_SOBJ_PATH,joined);free(joined);return r;
+    }
     if(CMD("path_resolve")&&n==2)return so_path_resolve(x,y);
     if(CMD("path_relative_to")&&n==2)return so_path_relative_to(x,y);
+    if(CMD("path_with_suffix")&&n==2){
+        if(!so_lexical_path(x)||!so_is_text(y))return so_err("TypeError","with_suffix requires native Path and ASCII suffix");
+        const char *suffix=y->text,*path=x->text,*name=strrchr(path,'/');name=name?name+1:path;
+        if(!*name||!strcmp(name,"."))return so_err("ValueError","path has an empty name");
+        if(*suffix&&(*suffix!='.'||!suffix[1]||strchr(suffix,'/')))return so_err("ValueError","invalid suffix");
+        const char *dot=strrchr(name,'.');size_t k=strlen(path),m=strlen(suffix);if(dot&&dot!=name&&dot[1])k=(size_t)(dot-path);
+        if(!m&&k-(size_t)(name-path)==1&&*name=='.')return so_err("ValueError","invalid path name");
+        if(k+m>SO_MAX_TEXT)return so_err("OverflowError","path too long");char *buf=malloc(k+m+1);if(!buf)return 0;memcpy(buf,path,k);memcpy(buf+k,suffix,m+1);SORef r=so_text(x->kind,buf);free(buf);return r;
+    }
     if(CMD("windows_path_is_absolute")&&n==1){
         if(!so_text_value(x))return so_err("TypeError","PureWindowsPath requires text in this domain");
         const unsigned char *p=(const unsigned char*)x->text;size_t len=so_text_size(x);
@@ -2827,7 +3393,26 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         return so_err("ValueError","invalid HTTP status value");
     }
     if(CMD("regex_compile")&&n==1)return so_regex_compile(x);
+    if((CMD("regex_redact_assignment")||CMD("regex_redact_bearer"))&&n==1)return so_regex_redact(x,CMD("regex_redact_bearer"));
     if(CMD("regex_sub_compiled")&&n==3)return so_regex_sub_literal(x,y,z);
+    if(CMD("regex_optional_fullmatch")&&n==2){
+        if(x->kind!=PY3_SOBJ_LIST||x->count!=2||!so_text_value(y))return so_err("TypeError","optional fullmatch requires two patterns and text");
+        /* Positive ASCII arms cannot consume non-ASCII or embedded NUL. */
+        for(size_t i=0;i<so_text_size(y);i++)if(!(unsigned char)y->text[i]||(unsigned char)y->text[i]>127)return so_new(PY3_SOBJ_NONE);
+        for(size_t i=0;i<x->count;i++){SOValue *pat=so_get(x->items[i].v);SORef ref=so_regex_match(pat,y,1);SOValue *v=so_get(ref);if(!v||v->kind!=PY3_SOBJ_NONE)return ref;}
+        return so_new(PY3_SOBJ_NONE);
+    }
+    if((CMD("regex_sub_space_run")||CMD("regex_sub_non_upper_alnum"))&&n==2){
+        if(!so_text_value(x)||!so_text_value(y))return so_err("TypeError","regex substitution requires text");
+        SOBuf out={0};size_t i=0,len=so_text_size(y);int in_run=0;SORef r=0;
+        while(i<len){uint32_t cp;int valid;size_t k=so_utf8_one((const unsigned char*)y->text+i,len-i,&cp,&valid);if(!valid)goto sub_done;
+            int match=CMD("regex_sub_space_run")?so_unicode_space(cp):!((cp>='A'&&cp<='Z')||(cp>='0'&&cp<='9'));
+            if(match){if(!in_run&&!so_buf(&out,x->text,so_text_size(x)))goto sub_done;}
+            else if(!so_buf(&out,y->text+i,k))goto sub_done;
+            in_run=match;i+=k;}
+        r=so_text_span(out.p?out.p:"",out.n);
+        sub_done:free(out.p);return r;
+    }
     if(CMD("regex_first_match")&&n==2){
         if(x->kind!=PY3_SOBJ_LIST||!x->count||x->count>16)return so_err("TypeError","regex alternatives require a bounded list");
         for(size_t i=0;i<x->count;i++){SOValue *pat=so_get(x->items[i].v);SORef ref=so_regex_match(pat,y,0);SOValue *v=so_get(ref);if(!v||v->kind!=PY3_SOBJ_NONE)return ref;}
@@ -2835,7 +3420,35 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     }
     if(CMD("regex_fullmatch")&&n==2)return so_regex_match(x,y,1);
     if((CMD("regex_fullmatch_compiled")||CMD("regex_match_compiled"))&&n==2){if(x->kind!=PY3_SOBJ_REGEX)return so_err("TypeError","receiver is not a compiled regex");return so_regex_match(x,y,CMD("regex_fullmatch_compiled"));}
-    if(CMD("regex_group")&&n==2){if(x->kind!=PY3_SOBJ_MATCH)return so_err("AttributeError","object has no match group");if(!so_integer(y)||y->kind==PY3_SOBJ_BIGINT||y->num)return so_err("IndexError","no such group");return so_text(PY3_SOBJ_STR,x->text);}
+    if(CMD("regex_named_segments_sub")&&n==1)return so_regex_named_segments_sub(x);
+    if(CMD("regex_named_segments_match")&&n==2)return so_regex_named_segments_match(x,y);
+    if(CMD("regex_decimal_capture")&&n==2)return so_regex_class_decimal(x,y,1,1);
+    if(CMD("regex_class_run")&&n==3&&y->kind==PY3_SOBJ_INT)return so_regex_class_decimal(x,z,y->num,0);
+    if(CMD("regex_split_comma_semicolon_space")&&n==1)return so_regex_split_cspace(x);
+    if(CMD("regex_groupdict")&&n==1)return so_regex_groupdict(x);
+    if(CMD("regex_groups")&&n==1){
+        if(x->kind!=PY3_SOBJ_MATCH)return so_err("AttributeError","object has no groups");
+        SORef r=so_new(PY3_SOBJ_TUPLE);SOValue *v=so_get(r);if(!v)return 0;
+        for(size_t i=1;i<x->count;i++)if(!so_add(v,0,x->items[i].v))return 0;
+        return r;
+    }
+    if(CMD("regex_group")&&n==2){
+        if(x->kind!=PY3_SOBJ_MATCH)return so_err("AttributeError","object has no match group");
+        if(x->count){
+            if(so_text_value(y)){SORef r=so_lookup(x,b);return r?r:so_err("IndexError","no such group");}
+            if(!so_integer(y)||y->kind==PY3_SOBJ_BIGINT||y->num<0||(size_t)y->num>=x->count)return so_err("IndexError","no such group");
+            return x->items[y->num].v;
+        }
+        if(!so_integer(y)||y->kind==PY3_SOBJ_BIGINT||y->num)return so_err("IndexError","no such group");
+        return x->num?so_bytes_new(x->text,strlen(x->text)):so_text_span(x->text,strlen(x->text));
+    }
+    if(CMD("format_fixed")&&n==2){
+        if((!so_integer(x)&&x->kind!=PY3_SOBJ_FLOAT)||!so_is_number(y)||y->num<0||y->num>20)return so_err("TypeError","fixed formatting outside native domain");
+        if(fegetround()!=FE_TONEAREST)return so_err("RuntimeError","native rounding mode is not nearest-even");
+        locale_t loc=newlocale(LC_NUMERIC_MASK,"C",(locale_t)0);if(!loc)return 0;locale_t old=uselocale(loc);
+        double value,im;int valid=so_real_parts(x,&value,&im)&&isfinite(value);char buf[384];int count=valid?snprintf(buf,sizeof buf,"%.*f",(int)y->num,value):-1;
+        uselocale(old);freelocale(loc);return count>=0&&(size_t)count<sizeof buf?so_text(PY3_SOBJ_STR,buf):so_err("OverflowError","fixed formatting outside native domain");
+    }
     if(CMD("format_general")&&n==1){
         if(!so_integer(x)&&x->kind!=PY3_SOBJ_FLOAT)return so_err("TypeError","general formatting requires real number");
         if(fegetround()!=FE_TONEAREST)return so_err("RuntimeError","native rounding mode is not nearest-even");
@@ -2844,8 +3457,24 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         uselocale(old);freelocale(loc);return count>=0&&(size_t)count<sizeof buf?so_text(PY3_SOBJ_STR,buf):so_err("OverflowError","general formatting outside native domain");
     }
     if(CMD("int_hex")&&n==1)return so_integer(x)?so_format_hex(x,0,1):so_err("TypeError","hex requires integer");
+    if((CMD("format_decimal_width")||CMD("format_decimal_dynamic_width"))&&n==2){
+        if(CMD("format_decimal_dynamic_width")&&y->kind!=PY3_SOBJ_INT)return so_err("TypeError","dynamic width requires a bounded integer");
+        if(!so_integer(x)||!so_integer(y)||y->kind==PY3_SOBJ_BIGINT||y->num<0||y->num>999)return so_err("TypeError","decimal formatting outside native domain");
+        char small[32],out[SO_MAX_INT_DIGITS+1002];const char *p=x->kind==PY3_SOBJ_BIGINT?x->text:small;
+        if(x->kind!=PY3_SOBJ_BIGINT)snprintf(small,sizeof small,"%lld",x->num);
+        size_t j=0;if(*p=='-'){out[j++]='-';p++;}size_t len=strlen(p);
+        while(j+len<(size_t)y->num)out[j++]='0';memcpy(out+j,p,len+1);
+        return so_text(PY3_SOBJ_STR,out);
+    }
     if(CMD("format_hex_width")&&n==2)return so_integer(x)&&so_integer(y)&&y->kind!=PY3_SOBJ_BIGINT&&y->num>=0&&y->num<=999?so_format_hex(x,(size_t)y->num,0):so_err("TypeError","hex formatting outside native domain");
     if(CMD("round_digits")&&n==2)return so_round_digits(x,y);
+    if(CMD("str_partition")&&n==2){
+        if(!so_text_value(x)||!so_text_value(y))return so_err("TypeError","partition requires str operands");
+        size_t xn=so_text_size(x),yn=so_text_size(y);if(!yn)return so_err("ValueError","empty separator");
+        size_t i=0;for(;yn<=xn&&i<=xn-yn;i++)if(!memcmp(x->text+i,y->text,yn))break;
+        int found=yn<=xn&&i<=xn-yn;SORef empty=so_text_span("",0),left=found?so_text_span(x->text,i):a,mid=found?b:empty,right=found?so_text_span(x->text+i+yn,xn-i-yn):empty;
+        SORef r=so_new(PY3_SOBJ_TUPLE);SOValue *v=so_get(r);return v&&left&&mid&&right&&so_add(v,0,left)&&so_add(v,0,mid)&&so_add(v,0,right)?r:0;
+    }
     if((CMD("str_rjust")||CMD("str_ljust"))&&n==3){
         if(!so_is_text(x)||!so_integer(y)||!so_is_text(z)||strlen(z->text)!=1)return so_err("TypeError","padding requires integer width and single fill character");
         size_t len=strlen(x->text);if(y->kind==PY3_SOBJ_BIGINT)return y->text[0]=='-'?a:so_err("OverflowError","padding exceeds native domain");
@@ -2912,6 +3541,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("open_binary")&&n==1)return so_file_open(x,1);
     if(CMD("tempfile")&&n==2)return so_tempfile_mode(x,y,NULL,1);
     if(CMD("tempfile_text")&&n==3)return so_tempfile_mode(x,y,z,0);
+    if(CMD("tempfile_ascii")&&n==3){SORef r=so_tempfile_mode(x,y,z,0);SOValue *v=so_get(r);if(v&&v->kind==PY3_SOBJ_FILE)v->file_ascii=1;return r;}
     if(CMD("file_close")&&n==1)return so_file_close(x);
     if(CMD("file_read")&&n==1)return so_file_read(x);
     if(CMD("file_write")&&n==2)return so_file_write(x,y);
@@ -2946,7 +3576,30 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("encode")&&n==1&&so_text_value(x))return so_bytes_new(x->text,so_text_size(x));
     if(CMD("encode_ascii")&&n==1&&so_text_value(x)){size_t k=so_text_size(x);for(size_t i=0;i<k;i++)if((unsigned char)x->text[i]>127)return so_err("UnicodeEncodeError","non-ASCII codepoint");return so_bytes_new(x->text,k);}
     if(CMD("encode_latin1_replace")&&n==1&&so_text_value(x)){SOBuf out={0};size_t i=0,k=so_text_size(x);while(i<k){uint32_t cp;int valid;size_t z=so_utf8_one((unsigned char*)x->text+i,k-i,&cp,&valid);if(!valid||!so_bc(&out,cp<=255?(char)cp:'?')){free(out.p);return 0;}i+=z;}SORef r=so_bytes_new(out.p?out.p:"",out.n);free(out.p);return r;}
+    if((CMD("decode_ascii_ignore")||CMD("decode_utf8_ignore"))&&n==1){
+        if(!so_binary(x))return so_err("TypeError","decode requires bytes or bytearray");
+        SOBuf out={0};size_t i=0,len=(size_t)x->num;SORef r=0;
+        while(i<len){size_t k=1;int valid=(unsigned char)x->text[i]<128;uint32_t cp;
+            if(CMD("decode_utf8_ignore"))k=so_utf8_one((const unsigned char*)x->text+i,len-i,&cp,&valid);
+            if(valid&&!so_buf(&out,x->text+i,k))goto ignore_done;i+=k;}
+        r=so_text_span(out.p?out.p:"",out.n);
+        ignore_done:free(out.p);return r;}
     if((CMD("decode")||CMD("decode_utf8_replace"))&&n==1&&so_binary(x))return so_utf8_decode(x->text,(size_t)x->num,CMD("decode_utf8_replace"));
+    if(CMD("decode_latin1")&&n==1&&so_binary(x)){
+        SOBuf out={0};for(size_t i=0;i<(size_t)x->num;i++){unsigned char ch=x->text[i];char pair[2]={(char)(0xc0|(ch>>6)),(char)(0x80|(ch&63))};if(!(ch<128?so_bc(&out,(char)ch):so_buf(&out,pair,2))){free(out.p);return 0;}}
+        SORef r=so_text_span(out.p?out.p:"",out.n);free(out.p);return r;
+    }
+    if(CMD("isspace")&&n==1){
+        if(so_binary(x)){size_t n=(size_t)x->num;if(!n)return BOOL(0);for(size_t i=0;i<n;i++){unsigned char ch=x->text[i];if(!(ch==32||(ch>=9&&ch<=13)))return BOOL(0);}return BOOL(1);}
+        if(!so_text_value(x))return so_err("TypeError","isspace receiver must be text or binary");
+        size_t n=so_text_size(x);if(!n)return BOOL(0);for(size_t i=0;i<n;){uint32_t cp;int valid;size_t k=so_utf8_one((unsigned char*)x->text+i,n-i,&cp,&valid);if(!valid||!so_unicode_space(cp))return BOOL(0);i+=k;}return BOOL(1);
+    }
+    if((CMD("removeprefix")||CMD("removesuffix"))&&n==2){
+        int binary=so_binary(x);if(binary?!so_binary(y):!so_text_value(x)||!so_text_value(y))return so_err("TypeError","prefix/suffix requires compatible text or binary");
+        size_t k=binary?(size_t)x->num:so_text_size(x),m=binary?(size_t)y->num:so_text_size(y);size_t start=0,end=k;
+        if(m&&m<=k&&!memcmp(x->text+(CMD("removeprefix")?0:k-m),y->text,m)){if(CMD("removeprefix"))start=m;else end=k-m;}
+        if(binary){SORef r=so_bytes_new(x->text+start,end-start);if(r&&x->kind==PY3_SOBJ_BYTEARRAY){SOValue *v=so_get(r);v->kind=PY3_SOBJ_BYTEARRAY;v->binary_capacity=end-start;}return r;}return so_text_span(x->text+start,end-start);
+    }
     if(CMD("decode_ascii")&&n==1&&so_binary(x)){for(size_t i=0;i<(size_t)x->num;i++)if((unsigned char)x->text[i]>127)return so_err("UnicodeDecodeError","non-ASCII byte");return so_text_span(x->text,(size_t)x->num);}
     if(CMD("len")&&n==1&&x->kind==PY3_SOBJ_WTEXT)return so_num(PY3_SOBJ_INT,(long long)so_codepoints(x->text,so_text_size(x)));
     if((CMD("strip")||CMD("strip_chars")||CMD("rstrip")||CMD("lstrip"))&&(n==1||n==2)){
@@ -2967,7 +3620,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("intpair")&&(n==1||n==2))return BOOL(so_integer(x)&&(n==1||so_integer(y)));
     if(CMD("int")&&n==1){if(x->kind==PY3_SOBJ_BIGINT)return a;if(so_is_number(x))return so_num(PY3_SOBJ_INT,x->num);if(x->kind==PY3_SOBJ_FLOAT){char b[384];int k=snprintf(b,sizeof b,"%.0f",trunc(x->real));if(k<1||(size_t)k>SO_MAX_INT_DIGITS+(b[0]=='-'))return so_err("OverflowError","integer exceeds native domain");SORef r=so_exact_int(b);return r?r:so_err("OverflowError","integer exceeds native domain");}if(so_is_text(x)){SORef r=so_parse_int(x->text);return r?r:so_err("ValueError","invalid literal for int()");}return so_err("TypeError","int() requires number or string");}
     if(CMD("argparser")&&n==3&&(x->kind==PY3_SOBJ_NONE||so_is_text(x))&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL)return so_new(PY3_SOBJ_PARSER);
-    if(CMD("argadd")&&n==7)return so_argadd(x,args);
+    if(CMD("argadd")&&(n==7||n==8))return so_argadd(x,args,n);
     if(CMD("argparse")&&n==2)return so_argparse(x,y);
     if((CMD("queue")||CMD("deque"))&&n==1)return so_queue_new(x,CMD("deque"));
     if(x&&x->kind==PY3_SOBJ_QUEUE&&(!strcmp(cmd,"put_nowait")||!strcmp(cmd,"get_nowait")||!strcmp(cmd,"append")||!strcmp(cmd,"appendleft")||!strcmp(cmd,"pop")||!strcmp(cmd,"popleft")||!strcmp(cmd,"qsize")||!strcmp(cmd,"empty")||!strcmp(cmd,"full")||!strcmp(cmd,"task_done")||!strcmp(cmd,"len")))return so_queue_method(cmd,x,args,n);
@@ -2976,6 +3629,8 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("condition")&&n==1)return so_condition_new(x);
     if(n&&x->kind==PY3_SOBJ_EVENT){if(CMD("is_set")&&n==1)return BOOL(x->held);if((CMD("set")||CMD("clear"))&&n==1){x->held=CMD("set");if(x->held){long long now=so_ws_clock();if(now<0)return 0;so_sync_notify(x,now);}return so_new(PY3_SOBJ_NONE);}}
     if(CMD("thread_name")&&n==1)return so_text_value(x)||x->kind==PY3_SOBJ_NONE?so_new(PY3_SOBJ_NONE):so_err("TypeError","thread name must be text");
+    if(CMD("signal_register")&&n==3)return so_signal_register(x,y,c);
+    if(CMD("signal_take")&&n==2)return so_signal_take(x,y);
     if(CMD("thread_current")&&n==1&&x->kind==PY3_SOBJ_FRAME)return so_thread_current(so_get(so_module_context(x)));
     if(CMD("thread_main")&&n==1&&x->kind==PY3_SOBJ_FRAME)return so_thread_current(so_global_frame(x));
     if(CMD("thread_join_check")&&n==2&&x->kind==PY3_SOBJ_FRAME){
@@ -3061,6 +3716,16 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         SORef t=so_new(PY3_SOBJ_TUPLE);if(!t||!so_add(so_get(t),0,b))return 0;
         x->exception_args=t;x->exception_message=b;return so_new(PY3_SOBJ_NONE);
     }
+    if(CMD("raise_exception_value")&&(n==1||n==2)){
+        if(n==2&&y->kind!=PY3_SOBJ_EXC&&!y->exception_record&&y->kind!=PY3_SOBJ_NONE)return so_err("TypeError","exception cause must be an exception or None");
+        if(x->exception_record)return so_primitive("record_exception_raise",args,n);
+        if(x->kind!=PY3_SOBJ_EXC||!x->count)return so_err("TypeError","exceptions must derive from BaseException");
+        SORef r=x->items[0].v;SOValue *e=so_get(r);
+        if(!e||e->kind!=PY3_SOBJ_ERROR)return so_err("TypeError","invalid exception carrier");
+        if(n==2)e->exception_cause=b;
+        e->exception_payload=a;
+        return r;
+    }
     if(CMD("record_exception_raise")&&(n==1||n==2)){
         if(!x->exception_record||!x->exception_message)return so_err("TypeError","raise requires an initialized exception record");
         if(n==2&&y->kind!=PY3_SOBJ_EXC&&!y->exception_record&&y->kind!=PY3_SOBJ_NONE)return so_err("TypeError","exception cause must be an exception or None");
@@ -3076,7 +3741,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(PREFIX("record_mutable:")){SORef r=so_record_new(cmd+15,args,n);if(r)so_get(r)->frozen_record=2;return r;}
     if(PREFIX("record_type_declare:")&&n==2){
         char *end=NULL;long flags=strtol(cmd+20,&end,10);
-        if(!end||*end!=':'||flags<1||flags>15||y->kind!=PY3_SOBJ_CALLBACK)return 0;
+        if(!end||*end!=':'||flags<1||flags>31||!(flags&3)||(flags&3)==3||y->kind!=PY3_SOBJ_CALLBACK)return 0;
         const char *tag=end+1;if(!so_type_fields(x,tag))return so_err("TypeError","record schema not declared");
         SORef r=so_type_ref(x,tag);SOValue *t=so_get(r);if(!t||t->num)return so_err("RuntimeError","record type already declared");
         if(!so_put_name(t,"__init__",b))return 0;t->num=flags;return so_new(PY3_SOBJ_NONE);
@@ -3152,6 +3817,35 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         return so_record_fields(x,y->tag,names,y->count);
     }
     if(CMD("record_asdict")&&n==1)return so_record_asdict(a);
+    /* Build constructor keywords from declared fields, not arbitrary instance
+     * attributes. Explicit changes win; the live constructor validates extra
+     * keywords. Never mutate either input. */
+    if(CMD("record_replace_arguments")&&n==3){
+        SOValue *changes=so_get(args[2]);
+        if(!y||y->kind!=PY3_SOBJ_OBJECT||!y->frozen_record||y->record_pending||y->exception_record||!y->tag)
+            return so_err("TypeError","replace() requires an initialized ordinary dataclass instance");
+        if(!changes||changes->kind!=PY3_SOBJ_DICT)return so_err("TypeError","replacement keywords must be a dictionary");
+        SOValue *type=so_get(so_type_ref(x,y->tag));
+        if(!type||!type->num)return so_err("TypeError","record class not initialized");
+        if(type->num&16)return so_err("TypeError","replace with InitVar records needs constructor argument linkage");
+        SOValue *schema=so_get(so_type_fields(x,y->tag));
+        if(!schema||schema->kind!=PY3_SOBJ_TUPLE)return so_err("TypeError","record schema not declared");
+        SORef r=so_new(PY3_SOBJ_DICT);SOValue *out=so_get(r);if(!out)return 0;
+        for(size_t i=0;i<changes->count;i++){
+            SOValue *key=so_get(changes->items[i].k);
+            if(!key||key->kind!=PY3_SOBJ_STR)return so_err("TypeError","replacement keywords must be strings");
+            if(!so_add(out,changes->items[i].k,changes->items[i].v))return 0;
+        }
+        for(size_t i=0;i<schema->count;i++){
+            SOValue *field=so_get(schema->items[i].v);
+            if(!field||field->kind!=PY3_SOBJ_DATACLASS_FIELD||!field->text)return 0;
+            if(so_named(out,field->text))continue;
+            SORef value=so_named(y,field->text);
+            if(!value)return so_err("AttributeError","dataclass field missing from instance");
+            if(!so_put_name(out,field->text,value))return 0;
+        }
+        return r;
+    }
     if(CMD("record_replace")&&n>=1)return so_record_replace(x,args+1,n-1);
     if(CMD("record_replace_map")&&n==2&&x->kind==PY3_SOBJ_LIST&&x->count==1&&y->kind==PY3_SOBJ_DICT){
         if(y->count>SO_MAX_SLOTS/2)return so_err("OverflowError","too many replacement fields");SORef changes[SO_MAX_SLOTS];for(size_t i=0;i<y->count;i++){changes[i*2]=y->items[i].k;changes[i*2+1]=y->items[i].v;}
@@ -3219,6 +3913,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if((PREFIX("del:")||PREFIX("delg:"))&&n==1&&x->kind==PY3_SOBJ_FRAME){int global=cmd[3]=='g';SOValue *f=global?so_global_frame(x):x;if(!f)return 0;const char *name=cmd+(global?5:4);for(size_t i=0;i<f->count;i++){SOValue *key=so_get(f->items[i].k);if(key&&key->kind==PY3_SOBJ_STR&&!strcmp(key->text,name)){memmove(f->items+i,f->items+i+1,(f->count-i-1)*sizeof(SOPair));f->count--;f->version++;break;}}return so_new(PY3_SOBJ_NONE);}
     if((PREFIX("get:")||PREFIX("getg:"))&&n==1&&x->kind==PY3_SOBJ_FRAME){int global=cmd[3]=='g';SOValue *f=global?so_global_frame(x):x;if(!f)return 0;SORef r=so_named(f,cmd+(global?5:4));return r?r:so_err(global?"NameError":"UnboundLocalError","unbound name");}
     if((PREFIX("put:")||PREFIX("putg:"))&&n==2&&x->kind==PY3_SOBJ_FRAME){int global=cmd[3]=='g';SOValue *f=global?so_global_frame(x):x;if(!f)return 0;return so_put_name(f,cmd+(global?5:4),b)?so_new(PY3_SOBJ_NONE):0;}
+    if(CMD("attr:pid")&&n==1&&x->kind==PY3_SOBJ_PROCESS_IDENTITY)return so_num(PY3_SOBJ_INT,x->num);
     if(PREFIX("attr:")&&n==1){if(x->kind==PY3_SOBJ_CALLBACK){SORef meta=so_named(x,cmd+5);return meta?meta:so_err("AttributeError","callback metadata outside supported domain");}
         if(x->kind==PY3_SOBJ_TYPEVAR&&!strcmp(cmd+5,"__name__"))return so_text(PY3_SOBJ_STR,x->text);
         if(x->kind==PY3_SOBJ_ENUM_MEMBER){if(!strcmp(cmd+5,"name")||!strcmp(cmd+5,"value")){SORef r=so_named(x,cmd+5);if(r)return r;}return so_err("AttributeError","enum member attribute outside admitted domain");}
@@ -3254,6 +3949,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         }
         return so_put_name(x,name,b)?so_new(PY3_SOBJ_NONE):0;
     }
+    if(PREFIX("attrset:")&&n==2&&x->kind==PY3_SOBJ_EXC&&x->count){SOValue *e=so_get(x->items[0].v);const char *name=cmd+8;if(!e||e->kind!=PY3_SOBJ_ERROR||!strcmp(name,"args")||!strncmp(name,"__",2))return so_err("AttributeError","exception attribute outside ordinary domain");return so_put_name(e,name,b)?so_new(PY3_SOBJ_NONE):0;}
     if(PREFIX("attrset:")&&n==2&&x->kind==PY3_SOBJ_OBJECT){if(x->frozen_record==1){char msg[1024];if(snprintf(msg,sizeof(msg),"cannot assign to field '%s'",cmd+8)>=(int)sizeof(msg))return 0;return so_err("FrozenInstanceError",msg);}if(x->frozen_record==2&&!so_named(x,cmd+8))return 0;return so_put_name(x,cmd+8,b)?so_new(PY3_SOBJ_NONE):0;}
     if(PREFIX("isclass:")&&n==1)return BOOL(x->kind==PY3_SOBJ_OBJECT&&x->tag&&!strcmp(x->tag,cmd+8));
     /* Native source trace: innermost statement per execution frame. Keep
@@ -3279,18 +3975,18 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         trace_done:free(out.p);return result;
     }
     if(CMD("catch")&&n==1&&x->kind==PY3_SOBJ_ERROR){if(x->exception_payload)return x->exception_payload;SORef r=so_message_new(PY3_SOBJ_EXC,x->text,so_message_size(x));return r&&so_add(so_get(r),0,a)?r:0;}
-    if((PREFIX("source_error:")||PREFIX("source_error_from:"))&&n>=1){
+    if((PREFIX("source_error:")||PREFIX("source_error_from:")||PREFIX("source_error_value:"))&&n>=1){
         int cause=PREFIX("source_error_from:");size_t end=n-(size_t)cause;
         if(!end||(end-1)%2)return 0;
         if(cause&&so_get(args[n-1])->kind!=PY3_SOBJ_EXC&&!so_get(args[n-1])->exception_record&&so_get(args[n-1])->kind!=PY3_SOBJ_NONE)return so_err("TypeError","exception cause must be an exception or None");
         SORef msg=so_str(a,0);SOValue *m=so_get(msg);if(!so_text_value(m))return 0;
-        SORef r=so_err_text(cmd+(cause?18:13),m);SOValue *e=so_get(r);if(!e)return 0;
+        SORef r=so_err_text(cmd+(cause?18:PREFIX("source_error_value:")?19:13),m);SOValue *e=so_get(r);if(!e)return 0;
         for(size_t i=1;i<end;i+=2){SOValue *k=so_get(args[i]);if(!k||k->kind!=PY3_SOBJ_STR||!so_add(e,args[i],args[i+1]))return 0;}
-        if(cause)e->exception_cause=args[n-1];return r;
+        if(cause)e->exception_cause=args[n-1];return PREFIX("source_error_value:")?so_primitive("catch",&r,1):r;
     }
     if(PREFIX("error_from:")&&n==2&&so_text_value(x)){if(y->kind!=PY3_SOBJ_EXC&&!y->exception_record&&y->kind!=PY3_SOBJ_NONE)return so_err("TypeError","exception cause must be an exception or None");SORef r=so_err_text(cmd+11,x);if(r)so_get(r)->exception_cause=b;return r;}
     if(PREFIX("error:")&&n==1&&so_text_value(x))return so_err_text(cmd+6,x);
-    if(PREFIX("erris:")&&n==1&&x->kind==PY3_SOBJ_ERROR){const char *k=cmd+6;return BOOL(!strcmp(k,x->tag)||(!strcmp(k,"SubprocessError")&&(!strcmp(x->tag,"TimeoutExpired")||!strcmp(x->tag,"CalledProcessError")))||(!strcmp(k,"SQLiteError")&&!strncmp(x->tag,"SQLite",6))||(!strcmp(k,"SQLiteDatabaseError")&&(!strcmp(x->tag,"SQLiteOperationalError")||!strcmp(x->tag,"SQLiteIntegrityError")||!strcmp(x->tag,"SQLiteProgrammingError")))||(!strcmp(k,"Exception")&&strcmp(x->tag,"KeyboardInterrupt"))||!strcmp(k,"BaseException")||(!strcmp(k,"ConnectionClosed")&&(!strcmp(x->tag,"ConnectionClosedOK")||!strcmp(x->tag,"ConnectionClosedError")))||(!strcmp(k,"ImportError")&&!strcmp(x->tag,"ModuleNotFoundError"))||(!strcmp(k,"LookupError")&&(!strcmp(x->tag,"KeyError")||!strcmp(x->tag,"IndexError")))||(!strcmp(k,"NameError")&&!strcmp(x->tag,"UnboundLocalError"))||(!strcmp(k,"AttributeError")&&!strcmp(x->tag,"FrozenInstanceError"))||(!strcmp(k,"ValueError")&&(!strcmp(x->tag,"JSONDecodeError")||!strcmp(x->tag,"BinasciiError")||(!strcmp(x->tag,"UnicodeDecodeError")||!strcmp(x->tag,"UnicodeEncodeError"))))||(!strcmp(k,"UnicodeError")&&(!strcmp(x->tag,"UnicodeDecodeError")||!strcmp(x->tag,"UnicodeEncodeError")))||(!strcmp(k,"URLError")&&!strcmp(x->tag,"HTTPError"))||(!strcmp(k,"OSError")&&(!strcmp(x->tag,"SSLError")||!strcmp(x->tag,"URLError")||!strcmp(x->tag,"HTTPError")||!strcmp(x->tag,"FileNotFoundError")||!strcmp(x->tag,"FileExistsError")||!strcmp(x->tag,"PermissionError")||!strcmp(x->tag,"NotADirectoryError")||!strcmp(x->tag,"IsADirectoryError")||!strcmp(x->tag,"TimeoutError")||!strcmp(x->tag,"ConnectionError")||!strcmp(x->tag,"BlockingIOError")||!strcmp(x->tag,"InterruptedError")||!strcmp(x->tag,"BrokenPipeError")||!strcmp(x->tag,"ConnectionResetError")||!strcmp(x->tag,"ConnectionAbortedError")||!strcmp(x->tag,"ConnectionRefusedError")))||(!strcmp(k,"ConnectionError")&&(!strcmp(x->tag,"BrokenPipeError")||!strcmp(x->tag,"ConnectionResetError")||!strcmp(x->tag,"ConnectionAbortedError")||!strcmp(x->tag,"ConnectionRefusedError"))));}
+    if(PREFIX("erris:")&&n==1&&x->kind==PY3_SOBJ_ERROR){const char *k=cmd+6;return BOOL(!strcmp(k,x->tag)||(!strcmp(k,"SubprocessError")&&(!strcmp(x->tag,"TimeoutExpired")||!strcmp(x->tag,"CalledProcessError")))||(!strcmp(k,"SQLiteError")&&!strncmp(x->tag,"SQLite",6))||(!strcmp(k,"SQLiteDatabaseError")&&(!strcmp(x->tag,"SQLiteOperationalError")||!strcmp(x->tag,"SQLiteIntegrityError")||!strcmp(x->tag,"SQLiteProgrammingError")))||(!strcmp(k,"Exception")&&strcmp(x->tag,"KeyboardInterrupt"))||!strcmp(k,"BaseException")||(!strcmp(k,"ConnectionClosed")&&(!strcmp(x->tag,"ConnectionClosedOK")||!strcmp(x->tag,"ConnectionClosedError")))||(!strcmp(k,"ImportError")&&!strcmp(x->tag,"ModuleNotFoundError"))||(!strcmp(k,"ArithmeticError")&&(!strcmp(x->tag,"ZeroDivisionError")||!strcmp(x->tag,"OverflowError")||!strcmp(x->tag,"FloatingPointError")||!strcmp(x->tag,"InvalidOperation")))||(!strcmp(k,"LookupError")&&(!strcmp(x->tag,"KeyError")||!strcmp(x->tag,"IndexError")))||(!strcmp(k,"NameError")&&!strcmp(x->tag,"UnboundLocalError"))||(!strcmp(k,"AttributeError")&&!strcmp(x->tag,"FrozenInstanceError"))||(!strcmp(k,"ValueError")&&(!strcmp(x->tag,"JSONDecodeError")||!strcmp(x->tag,"BinasciiError")||(!strcmp(x->tag,"UnicodeDecodeError")||!strcmp(x->tag,"UnicodeEncodeError"))))||(!strcmp(k,"UnicodeError")&&(!strcmp(x->tag,"UnicodeDecodeError")||!strcmp(x->tag,"UnicodeEncodeError")))||(!strcmp(k,"URLError")&&!strcmp(x->tag,"HTTPError"))||(!strcmp(k,"OSError")&&(!strcmp(x->tag,"SSLError")||!strcmp(x->tag,"URLError")||!strcmp(x->tag,"HTTPError")||!strcmp(x->tag,"FileNotFoundError")||!strcmp(x->tag,"FileExistsError")||!strcmp(x->tag,"PermissionError")||!strcmp(x->tag,"NotADirectoryError")||!strcmp(x->tag,"IsADirectoryError")||!strcmp(x->tag,"TimeoutError")||!strcmp(x->tag,"ConnectionError")||!strcmp(x->tag,"BlockingIOError")||!strcmp(x->tag,"InterruptedError")||!strcmp(x->tag,"BrokenPipeError")||!strcmp(x->tag,"ConnectionResetError")||!strcmp(x->tag,"ConnectionAbortedError")||!strcmp(x->tag,"ConnectionRefusedError")))||(!strcmp(k,"ConnectionError")&&(!strcmp(x->tag,"BrokenPipeError")||!strcmp(x->tag,"ConnectionResetError")||!strcmp(x->tag,"ConnectionAbortedError")||!strcmp(x->tag,"ConnectionRefusedError"))));}
     if(CMD("protocol_repr_result")&&n==1)return so_text_value(x)?a:so_err("TypeError","__repr__ returned non-string");
     if(CMD("protocol_hash_result")&&n==1){if(!so_integer(x))return so_err("TypeError","__hash__ returned non-int");if(x->kind==PY3_SOBJ_INT&&x->num!=-1)return a;long long h;return so_builtin_hash(x,0,&h)?so_num(PY3_SOBJ_INT,h):so_err("TypeError","unsupported hash result");}
     if(CMD("hash")&&n==1){long long h;return so_builtin_hash(x,0,&h)?so_num(PY3_SOBJ_INT,h):so_err("TypeError","hash outside admitted native value domain");}
@@ -3311,7 +4007,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if((PREFIX("isinstance_any:")||PREFIX("exception_is:"))&&n==1){
         int ex=PREFIX("exception_is:");const char *p=cmd+(ex?13:15);SOValue *err=ex&&x->kind==PY3_SOBJ_EXC&&x->count?so_get(x->items[0].v):NULL;
         while(*p){const char *end=strchr(p,',');size_t k=end?(size_t)(end-p):strlen(p);char name[256];if(!k||k>=sizeof name)return 0;memcpy(name,p,k);name[k]=0;
-            if(ex?(err&&err->tag&&!strcmp(err->tag,name)):so_isinstance_kind(x,name))return BOOL(1);if(!end)break;p=end+1;}
+            if(ex){if(err&&err->kind==PY3_SOBJ_ERROR){char check[280];snprintf(check,sizeof check,"erris:%s",name);SORef ref=err->identity;SOValue *match=so_get(so_primitive(check,&ref,1));if(!match)return 0;if(so_truth(match))return BOOL(1);}else if(x->exception_record&&x->tag){const char *shortname=strrchr(x->tag,'.');if(!strcmp(shortname?shortname+1:x->tag,name))return BOOL(1);}}else if(so_isinstance_kind(x,name))return BOOL(1);if(!end)break;p=end+1;}
         return BOOL(0);}
 
     if(CMD("is")&&n==2){if(a==b)return BOOL(1);if(x->kind==PY3_SOBJ_ANNOTATION||y->kind==PY3_SOBJ_ANNOTATION||x->kind==PY3_SOBJ_TYPEVAR||y->kind==PY3_SOBJ_TYPEVAR||x->kind==PY3_SOBJ_ELLIPSIS||y->kind==PY3_SOBJ_ELLIPSIS||x->kind==PY3_SOBJ_ENUM_MEMBER||y->kind==PY3_SOBJ_ENUM_MEMBER||x->kind==PY3_SOBJ_TYPE_REF||y->kind==PY3_SOBJ_TYPE_REF||x->kind==PY3_SOBJ_MAPPING_PROXY||y->kind==PY3_SOBJ_MAPPING_PROXY)return BOOL(0);if(x->kind==PY3_SOBJ_DATACLASS_MISSING||y->kind==PY3_SOBJ_DATACLASS_MISSING||x->kind==PY3_SOBJ_DATACLASS_FIELD||y->kind==PY3_SOBJ_DATACLASS_FIELD||x->kind==PY3_SOBJ_BOUNDED_SEMAPHORE||y->kind==PY3_SOBJ_BOUNDED_SEMAPHORE)return BOOL(0);if((x->kind==PY3_SOBJ_OBJECT&&x->tag&&!strcmp(x->tag,"builtins.object"))||(y->kind==PY3_SOBJ_OBJECT&&y->tag&&!strcmp(y->tag,"builtins.object")))return BOOL(0);if(x->kind==PY3_SOBJ_NONE||y->kind==PY3_SOBJ_NONE)return BOOL(x->kind==y->kind);if(x->kind==PY3_SOBJ_BOOL||y->kind==PY3_SOBJ_BOOL)return BOOL(x->kind==y->kind&&x->num==y->num);if(so_is_container(x)||x->kind==PY3_SOBJ_OBJECT||x->kind==PY3_SOBJ_LOCK||x->kind==PY3_SOBJ_QUEUE||x->kind==PY3_SOBJ_PARSER||x->kind==PY3_SOBJ_EVENT||x->kind==PY3_SOBJ_CONDITION||x->kind==PY3_SOBJ_THREAD||x->kind==PY3_SOBJ_KEY||x->kind==PY3_SOBJ_CALLBACK||x->kind==PY3_SOBJ_GENERATOR||x->kind==PY3_SOBJ_REGEX||x->kind==PY3_SOBJ_MATCH||x->kind==PY3_SOBJ_MODULE||x->kind==PY3_SOBJ_ITER||x->kind==PY3_SOBJ_WS_CONNECTION||x->kind==PY3_SOBJ_WS_SERVER||x->kind==PY3_SOBJ_TCP_SOCKET||x->kind==PY3_SOBJ_FILE)return BOOL(a==b);return 0;}
@@ -3381,6 +4077,20 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if((CMD("add")||CMD("sub")||CMD("mul"))&&n==2){if(so_real_kind(x)||so_real_kind(y))return so_real_arithmetic(cmd,x,y);if(so_is_number(x)&&so_is_number(y)){long long v;int bad=CMD("add")?__builtin_add_overflow(x->num,y->num,&v):CMD("sub")?__builtin_sub_overflow(x->num,y->num,&v):__builtin_mul_overflow(x->num,y->num,&v);return bad?0:so_num(PY3_SOBJ_INT,v);}
         if(CMD("mul")&&so_is_text(x)&&so_is_number(y)){size_t size=strlen(x->text);long long k=y->num;if(k<=0||!size)return so_text(PY3_SOBJ_STR,"");if((unsigned long long)k>SO_MAX_TEXT/size)return 0;char *buf=malloc(size*(size_t)k+1);if(!buf)return 0;for(long long i=0;i<k;i++)memcpy(buf+i*size,x->text,size);buf[size*k]=0;SORef r=so_text(PY3_SOBJ_STR,buf);free(buf);return r;}
         if(CMD("add")&&so_text_value(x)&&so_text_value(y)){SOBuf buf={0};SORef r=so_buf(&buf,x->text,so_text_size(x))&&so_buf(&buf,y->text,so_text_size(y))?so_text_span(buf.p?buf.p:"",buf.n):0;free(buf.p);return r;}return so_err("TypeError","unsupported operands");}
+    /* Numeric abs: no lossy integer conversion or signed-minimum overflow. */
+    if(CMD("abs")&&n==1){
+        if(so_integer(x)){
+            if(x->kind==PY3_SOBJ_BOOL)return so_num(PY3_SOBJ_INT,x->num);
+            char small[32];const char *p=so_order_integer_text(x,small);
+            return *p=='-'?so_exact_int(p+1):a;
+        }
+        if(x&&x->kind==PY3_SOBJ_FLOAT)return so_real_new(PY3_SOBJ_FLOAT,fabs(x->real),0);
+        if(x&&x->kind==PY3_SOBJ_COMPLEX){
+            double magnitude=hypot(x->real,x->imag);
+            return isfinite(magnitude)?so_real_new(PY3_SOBJ_FLOAT,magnitude,0):so_err("OverflowError","absolute value too large");
+        }
+        return so_err("TypeError","bad operand type for abs");
+    }
     if(CMD("neg")&&n==1&&so_real_kind(x))return so_real_new(x->kind,-x->real,x->kind==PY3_SOBJ_COMPLEX?-x->imag:0);
     if(CMD("neg")&&n==1&&so_is_number(x))return x->num==LLONG_MIN?0:so_num(PY3_SOBJ_INT,-x->num);
     if((CMD("max")||CMD("min"))&&n==2){int cmp;if(!so_numeric_extrema_order(x,y,&cmp))return so_err("TypeError","min/max operands outside native ordering domain");return (CMD("max")?cmp>=0:cmp<=0)?a:b;}
@@ -3602,6 +4312,17 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         while(remaining&&(hit=strstr(p,y->text))){char *part=strndup(p,(size_t)(hit-p));if(!part)return 0;SORef item=so_text(PY3_SOBJ_STR,part);free(part);if(!item||!so_add(v,0,item))return 0;p=hit+sep;if(remaining>0)remaining--;}
         SORef tail=so_text(PY3_SOBJ_STR,p);return tail&&so_add(v,0,tail)?r:0;}
     if((CMD("items")||CMD("keys")||CMD("values"))&&n==1&&x->kind==PY3_SOBJ_DICT){SORef r=so_num(PY3_SOBJ_VIEW,a);if(r)so_get(r)->held=CMD("keys")?1:CMD("values")?2:0;return r;}
+    /* Native sequence iterators are lazy and hold the original containers.
+     * Arbitrary generators and custom iterator protocols remain unsupported. */
+    if(CMD("sequence_reversed")&&n==1){
+        if(x->kind!=PY3_SOBJ_LIST&&x->kind!=PY3_SOBJ_TUPLE)return so_err("TypeError","reversed outside native list/tuple domain");
+        SORef r=so_num(PY3_SOBJ_ITER,a);SOValue *it=so_get(r);if(it){it->held=-1;it->cursor=x->count;}return r;
+    }
+    if(CMD("sequence_zip")){
+        for(size_t j=0;j<n;j++){SOValue *v=so_get(args[j]);if(!v||(v->kind!=PY3_SOBJ_LIST&&v->kind!=PY3_SOBJ_TUPLE))return so_err("TypeError","zip outside native list/tuple domain");}
+        SORef r=so_num(PY3_SOBJ_ITER,0);SOValue *it=so_get(r);if(!it)return 0;it->held=-2;
+        for(size_t j=0;j<n;j++)if(!so_add(it,0,args[j]))return 0;return r;
+    }
     if(CMD("iter")&&n==1){if(x->kind==PY3_SOBJ_QUEUE&&x->queue&&x->queue->deque){SORef r=so_num(PY3_SOBJ_ITER,a);SOValue *v=so_get(r);if(v)v->version=x->version;return r;}if(x->kind==PY3_SOBJ_ENUMERATE||x->kind==PY3_SOBJ_WS_CONNECTION||x->kind==PY3_SOBJ_ITER||x->kind==PY3_SOBJ_GENERATOR)return a;if(x->kind!=PY3_SOBJ_VIEW&&x->kind!=PY3_SOBJ_LIST&&x->kind!=PY3_SOBJ_TUPLE&&x->kind!=PY3_SOBJ_DICT&&!so_set_kind(x)&&x->kind!=PY3_SOBJ_STR&&!so_binary(x))return so_err("TypeError","object is not iterable");SORef r=so_num(PY3_SOBJ_ITER,a);SOValue *v=so_get(r);if(v)v->version=x->kind==PY3_SOBJ_VIEW?so_get((SORef)x->num)->version:x->version;return r;}
     if(CMD("unpack_star")&&n==3&&so_is_number(y)&&so_is_number(z)&&y->num>=0&&z->num>=0){
         if(x->kind!=PY3_SOBJ_TUPLE&&x->kind!=PY3_SOBJ_LIST)return so_err("TypeError","cannot unpack object");
@@ -3618,6 +4339,13 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         if(x->kind!=PY3_SOBJ_TUPLE&&x->kind!=PY3_SOBJ_LIST&&!so_binary(x))return so_err("TypeError","cannot unpack object");
         size_t count=so_binary(x)?(size_t)x->num:x->count;
         return y->num>=0&&count==(size_t)y->num?a:so_err("ValueError","wrong number of values to unpack");}
+    if(CMD("container_copy")&&n==1){
+        if(x->kind==PY3_SOBJ_FROZENSET)return a;
+        if(x->kind!=PY3_SOBJ_LIST&&x->kind!=PY3_SOBJ_DICT&&x->kind!=PY3_SOBJ_SET)return so_err("AttributeError","object has no supported copy method");
+        SORef r=so_new(x->kind);SOValue *v=so_get(r);if(!v)return 0;v->defaultdict_factory=x->defaultdict_factory;
+        for(size_t i=0;i<x->count;i++)if(!so_add(v,x->items[i].k,x->items[i].v))return 0;
+        return r;
+    }
     if(CMD("dictcopy")&&n==1){SORef r=so_new(PY3_SOBJ_DICT);SOValue *v=so_get(r);if(!v)return 0;if(x->kind==PY3_SOBJ_DICT){for(size_t i=0;i<x->count;i++)if(!so_set(v,x->items[i].k,x->items[i].v))return 0;return r;}if(x->kind==PY3_SOBJ_VIEW){if(x->held)return so_err("TypeError","dict conversion requires pair view");SOValue *d=so_get((SORef)x->num);for(size_t i=0;i<d->count;i++)if(!so_set(v,d->items[i].k,d->items[i].v))return 0;return r;}if(x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE){for(size_t i=0;i<x->count;i++){SOValue *p=so_get(x->items[i].v);if(!p||(p->kind!=PY3_SOBJ_LIST&&p->kind!=PY3_SOBJ_TUPLE)||p->count!=2)return so_err("ValueError","invalid dict pair");if(!so_is_text(so_get(p->items[0].v))||!so_set(v,p->items[0].v,p->items[1].v))return 0;}return r;}return so_err("TypeError","dict input not iterable");}
     if(CMD("merge")&&n==2&&x->kind==PY3_SOBJ_DICT&&y->kind==PY3_SOBJ_DICT){for(size_t i=0;i<y->count;i++)if(!so_set(x,y->items[i].k,y->items[i].v))return 0;return a;}
     if(CMD("sort_begin")&&n==3){
@@ -3638,6 +4366,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         int failed=!r||r->kind==PY3_SOBJ_ERROR;so_sort_swap(x,failed?y:r);x->held=0;x->cursor=0;
         if(failed)return result;if(modified)return so_err("ValueError","list modified during sort");return so_new(PY3_SOBJ_NONE);
     }
+    if((CMD("extrema_lt")||CMD("extrema_gt"))&&n==2){int cmp;if(!so_order_key(a,b,0,&cmp))return so_err("TypeError","extremum keys outside native ordering domain");return BOOL(CMD("extrema_lt")?cmp<0:cmp>0);}
     if(CMD("sorted")&&n==1){SORef r=so_primitive("list_from",args,1);SOValue *v=so_get(r);if(!v||v->kind==PY3_SOBJ_ERROR)return r;return so_sort_order(v,v,0);}
 
     if(CMD("path_as_posix")&&n==1)return so_lexical_path(x)?so_text(PY3_SOBJ_STR,x->text):so_err("TypeError","as_posix requires native Path");
@@ -3645,7 +4374,18 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("pure_posix_path")&&n==1)return so_path_from_kind(a,PY3_SOBJ_PURE_POSIX_PATH);
     if(CMD("join")&&n==2)return so_path_op(26,a,b);
     if(CMD("with_name")&&n==2)return so_path_op(28,a,b);
-    if(CMD("read_text")&&n==2&&x->kind==PY3_SOBJ_PATH&&so_is_text(y)){char *s=NULL;size_t k=0;int missing=0;if(!py3_path_read_impl(x->text,y->text,strlen(y->text),&s,&k,&missing))return missing?so_err("FileNotFoundError","file not found"):0;SORef r=so_text(PY3_SOBJ_STR,s);free(s);return r;}
+    if(CMD("read_text")&&n==2&&x->kind==PY3_SOBJ_PATH){
+        /* Default/None uses the existing deterministic ASCII subset of UTF-8.
+         * Explicit ASCII has the identical accepted text domain. Never strip
+         * a BOM unless utf-8-sig was requested, or fall back to another codec. */
+        if(!y||(y->kind!=PY3_SOBJ_NONE&&!so_is_text(y)))return so_err("TypeError","encoding must be text or None");
+        if(so_is_text(y)&&memchr(y->text,0,so_text_size(y)))return so_err("ValueError","embedded NUL in encoding");
+        const char *enc=y->kind==PY3_SOBJ_NONE?"utf-8":y->text;
+        if(!strcmp(enc,"ascii"))enc="utf-8";
+        char *s=NULL;size_t k=0;int missing=0;
+        if(!py3_path_read_impl(x->text,enc,strlen(enc),&s,&k,&missing))return missing?so_err("FileNotFoundError","file not found"):0;
+        SORef r=so_text(PY3_SOBJ_STR,s);free(s);return r;
+    }
     if(CMD("write_text")&&n==3&&x->kind==PY3_SOBJ_PATH&&so_is_text(y)&&so_is_text(z)&&!strcmp(z->text,"utf-8")){char *s=NULL;size_t k=0;if(!py3_path_write(x->text,y->text,strlen(y->text),&s,&k))return 0;free(s);return so_num(PY3_SOBJ_INT,(long long)strlen(y->text));}
     if(CMD("is_file")&&n==1&&x->kind==PY3_SOBJ_PATH){struct stat st;if(!stat(x->text,&st))return BOOL(S_ISREG(st.st_mode));if(errno==ENOENT||errno==ENOTDIR||errno==ELOOP||errno==EBADF)return BOOL(0);return 0;}
     if(CMD("mkdir")&&n==3&&x->kind==PY3_SOBJ_PATH&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL)return so_mkdir(x->text,(int)y->num,(int)z->num,0777);
@@ -3873,7 +4613,20 @@ static inline int py3_service_objects(const char *cmd,size_t n,const char *paylo
     if(!strcmp(cmd,"next")&&count==1){SOValue *it=so_get(args[0]);if(it->kind==PY3_SOBJ_SQL_CURSOR){r=so_sql_fetch(it);SOValue *v=so_get(r);if(v&&v->kind==PY3_SOBJ_NONE){ok=py3_copy("n",1,out,len);goto done;}goto result;}if(it->kind==PY3_SOBJ_ENUMERATE){SOValue *v=so_get(it->items[0].v);size_t size=so_binary(v)?(size_t)v->num:so_is_text(v)?strlen(v->text):v->count;size_t index=it->cursor;if(it->exhausted||index>=size){it->exhausted=1;ok=py3_copy("n",1,out,len);goto done;}
         long long counter;if(index>LLONG_MAX||__builtin_add_overflow(it->num,(long long)index,&counter))goto done;SORef item;if(so_is_text(v)){char t[2]={v->text[index],0};item=so_text(PY3_SOBJ_STR,t);}else if(so_binary(v))item=so_num(PY3_SOBJ_INT,(unsigned char)v->text[index]);else item=v->items[index].v;
         r=so_new(PY3_SOBJ_TUPLE);SOValue *t=so_get(r);SORef number=so_num(PY3_SOBJ_INT,counter);if(!t||!number||!item||!so_add(t,0,number)||!so_add(t,0,item))r=0;else it->cursor++;goto result;}
-        if(it->kind!=PY3_SOBJ_ITER){r=so_err("TypeError","object is not an iterator");goto result;}SOValue *v=so_get((SORef)it->num);int view=v->kind==PY3_SOBJ_VIEW?1+v->held:0;if(view)v=so_get((SORef)v->num);
+        if(it->kind!=PY3_SOBJ_ITER){r=so_err("TypeError","object is not an iterator");goto result;}
+        if(it->held==-2){
+            if(it->exhausted||!it->count){it->exhausted=1;ok=py3_copy("n",1,out,len);goto done;}
+            for(size_t j=0;j<it->count;j++){SOValue *seq=so_get(it->items[j].v);if(!seq)goto done;if(it->cursor>=seq->count){it->exhausted=1;ok=py3_copy("n",1,out,len);goto done;}}
+            r=so_new(PY3_SOBJ_TUPLE);SOValue *tuple=so_get(r);if(!tuple)goto done;
+            for(size_t j=0;j<it->count;j++)if(!so_add(tuple,0,so_get(it->items[j].v)->items[it->cursor].v)){r=0;goto result;}
+            it->cursor++;goto result;
+        }
+        if(it->held==-1){
+            SOValue *seq=so_get((SORef)it->num);if(!seq)goto done;
+            if(it->exhausted||!it->cursor||it->cursor>seq->count){it->exhausted=1;ok=py3_copy("n",1,out,len);goto done;}
+            r=seq->items[--it->cursor].v;goto result;
+        }
+        SOValue *v=so_get((SORef)it->num);int view=v->kind==PY3_SOBJ_VIEW?1+v->held:0;if(view)v=so_get((SORef)v->num);
         if(v->kind==PY3_SOBJ_QUEUE&&v->queue&&v->queue->deque){Py3Queue *q=v->queue;if(it->version!=v->version){r=so_err("RuntimeError","deque mutated during iteration");goto result;}pthread_mutex_lock(&q->lock);if(it->exhausted||it->cursor>=q->count){it->exhausted=1;pthread_mutex_unlock(&q->lock);ok=py3_copy("n",1,out,len);goto done;}PQItem *item=&q->items[(q->head+it->cursor++)%q->cap];int good=so_ref(item->data,&r);pthread_mutex_unlock(&q->lock);if(!good)r=0;goto result;}
         if(!it->exhausted&&(v->kind==PY3_SOBJ_DICT||v->kind==PY3_SOBJ_SET)&&it->version!=v->version){r=so_err("RuntimeError","dictionary changed during iteration");goto result;}
         size_t size=so_binary(v)?(size_t)v->num:v->kind==PY3_SOBJ_STR?strlen(v->text):v->count;if(it->exhausted||it->cursor>=size){it->exhausted=1;ok=py3_copy("n",1,out,len);goto done;}size_t i=it->cursor++;
@@ -3895,6 +4648,10 @@ static inline int py3_service_objects(const char *cmd,size_t n,const char *paylo
         struct timespec now;if(clock_gettime(CLOCK_MONOTONIC,&now))goto done;
         if((long long)now.tv_sec*1000+now.tv_nsec/1000000>=deadline->num){r=so_err("Empty","");goto result;}
         ok=py3_copy("n",1,out,len);goto done;}
+    if((!strcmp(cmd,"file_flock_ex_poll")||!strcmp(cmd,"file_flock_unlock"))&&count==1){
+        int pending=0;r=so_file_flock(so_get(args[0]),!strcmp(cmd,"file_flock_ex_poll"),&pending);
+        if(pending){ok=py3_copy("n",1,out,len);goto done;}goto result;
+    }
     if(!strcmp(cmd,"duration_deadline")&&count==1){SOValue *v=so_get(args[0]);double sec,im;if(!so_real_parts(v,&sec,&im)||im||!isfinite(sec)||sec<0||sec>86400){r=so_err("ValueError","invalid duration");goto result;}r=so_num(PY3_SOBJ_INT,so_ws_clock()+(long long)ceil(sec*1000));goto result;}
     if(!strcmp(cmd,"sleep_poll")&&count==1){SOValue *d=so_get(args[0]);if(!so_is_number(d))goto done;if(so_ws_clock()<d->num){ok=py3_copy("n",1,out,len);goto done;}r=so_new(PY3_SOBJ_NONE);goto result;}
     if(!strcmp(cmd,"timer_poll")&&count==1){SOValue *t=so_get(args[0]);if(t->kind!=PY3_SOBJ_THREAD||t->held!=1)goto done;if(t->timer&&!t->timer_cancelled&&so_ws_clock()<t->timer_due){ok=py3_copy("n",1,out,len);goto done;}int fire=!t->timer||!t->timer_cancelled;t->timer_fired=fire;r=so_num(PY3_SOBJ_BOOL,fire);goto result;}
@@ -3966,6 +4723,7 @@ static inline int py3_service_objects(const char *cmd,size_t n,const char *paylo
     {int handled=0;r=so_http_header_object_dispatch(cmd,args,count,&handled);if(handled)goto result;}
     {int handled=0,pending=0;r=so_process_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     {int handled=0,pending=0;r=so_url_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
+    {int handled=0,pending=0;r=so_ws_open_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     {int handled=0,pending=0;r=so_tcp_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     {int handled=0,pending=0;r=so_http_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}
     {int handled=0,pending=0;r=so_ws_dispatch(cmd,args,count,&handled,&pending);if(pending){ok=py3_copy("n",1,out,len);goto done;}if(handled)goto result;}

@@ -25,7 +25,7 @@ def method(c,n,sc,name):
     if c.expanded_call(n):c.fail(n,'SQLite method argument expansion not linked',sc.module)
     explicit=[*n.args,*(k.value for k in n.keywords)]
     rows=c.method_rows(name)
-    if name=='commit' and c.has_fdb_domain():c.fail(n,'SQLite/FDB commit dispatch not yet linked',sc.module)
+    fdb_commit=name=='commit' and c.has_fdb_domain()
     def dispatch(v):
         receiver=v[0];cap=['frame',*v]
         def bad(kind,msg):return c.check(c.rawtext('text',msg),'String',cap,lambda r:[c.raw('error:'+kind,[r])])
@@ -43,7 +43,11 @@ def method(c,n,sc,name):
             return c.check(c.raw('isclass:'+m.name+'.'+cls,[receiver]),'String',cap,lambda flag:c.truth(flag,'String',cap,yes,branch(i+1)))
         p,d=METHODS[name]
         yes=bind(p,d,p,[],lambda args:[c.raw('sqlite_'+name,[receiver,*args])])
-        return c.check(c.raw('sqlite_is_resource',[receiver]),'String',cap,lambda flag:c.truth(flag,'String',cap,yes,branch(0)))
+        other=branch(0)
+        if fdb_commit:
+            fdb_yes=bind([],{},[],[],lambda args:[c.raw('fdb_commit',[receiver,*args])])
+            other=c.check(c.raw('is_fdb_transaction',[receiver]),'String',cap,lambda flag:c.truth(flag,'String',cap,fdb_yes,other))
+        return c.check(c.raw('sqlite_is_resource',[receiver]),'String',cap,lambda flag:c.truth(flag,'String',cap,yes,other))
     return c.fn('String',['frame'],c.eval_nodes([n.func.value,*explicit],sc,'String',['frame'],dispatch))
 
 

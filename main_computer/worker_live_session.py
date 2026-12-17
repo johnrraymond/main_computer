@@ -5,7 +5,6 @@ This module must never import viewport pages or game assets.
 from __future__ import annotations
 
 import base64
-from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -83,6 +82,16 @@ def _worker_runtime_public_redacted(value: Any) -> Any:
     if isinstance(value, list):
         return [_worker_runtime_public_redacted(item) for item in value]
     return value
+
+
+class _NoopIOGuard:
+    """No-op context for the explicitly selected diagnostic I/O mode."""
+
+    def __enter__(self):
+        return None
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return None
 
 
 class _WorkerHubLiveSessionClient:
@@ -930,7 +939,7 @@ class _WorkerHubLiveSessionClient:
         The baseline mode is an explicit diagnostic-only A/B control.
         """
         lock = getattr(self, "_tls_io_lock", None)
-        return lock if lock is not None and getattr(self, "tls_io_mode", "serialized") == "serialized" else nullcontext()
+        return lock if lock is not None and getattr(self, "tls_io_mode", "serialized") == "serialized" else _NoopIOGuard()
 
     def _send_frame(self, *, opcode: int, payload: bytes) -> None:
         sock = self._socket

@@ -45,7 +45,7 @@ def test_real_wec_fixture_campaign_and_replay(tmp_path):
 def test_paired_head_compiles():
     html,r=generate('test-only');assert r['status']=='pass'
     assert b'McelSemanticOperationalRuntime.mount' in html
-    assert {i['id'] for i in r['normalizedIr']['intents']}=={'intent:configure-experiment','intent:inspect-experiment','intent:control-campaign','intent:switch-workspace','intent:advance-experiment'}
+    assert {i['id'] for i in r['normalizedIr']['intents']}=={'intent:configure-experiment','intent:inspect-experiment','intent:control-campaign','intent:switch-workspace','intent:advance-experiment','intent:update-economic-policy'}
 
 def test_http_authority_and_preview(tmp_path):
     from urllib.request import Request,urlopen

@@ -73,5 +73,57 @@ class ChatConsoleFunctionalParityTests(unittest.TestCase):
         self.assertFalse(result['promotion_authorized'])
 
 
+class ChatConsoleNewThreadFocusTests(unittest.TestCase):
+    def test_new_thread_does_not_steal_later_search_focus(self):
+        from playwright.sync_api import sync_playwright
+        from tools.mcel_chat_console_layout_oracle import _launch
+
+        marker = 'UNIQUE_NEW_THREAD_FOCUS_WITNESS'
+        with sync_playwright() as playwright:
+            browser = _launch(playwright)
+            try:
+                for semantic in (False, True):
+                    with self.subTest(semantic=semantic):
+                        page, witness = frob._new_page(browser, semantic)
+                        try:
+                            page.locator('#chat-console-notebook textarea').first.fill(marker)
+                            original_id = witness.read('() => chatConsoleState.id')
+                            # Create and focus Search in one browser task. Drain the
+                            # next timer turn, so the former deferred focus callback
+                            # cannot escape the assertion due to scheduler timing.
+                            focus = page.evaluate("""async () => {
+                                document.querySelector('#chat-thread-new').click();
+                                const notebook = document.querySelector('#chat-console-notebook textarea');
+                                const search = document.querySelector('#chat-thread-search');
+                                const initial = document.activeElement === notebook;
+                                const newId = chatConsoleState.id;
+                                search.focus();
+                                const searchBeforeTimer = document.activeElement === search;
+                                await new Promise(resolve => window.setTimeout(resolve, 0));
+                                return {initial, newId, searchBeforeTimer,
+                                    searchAfterTimer: document.activeElement === search};
+                            }""")
+                            self.assertNotEqual(focus['newId'], original_id)
+                            self.assertTrue(focus['searchBeforeTimer'], focus)
+                            self.assertTrue(focus['searchAfterTimer'], focus)
+                            self.assertTrue(focus['initial'], focus)
+                            # Type into the actual focused element, not a locator that
+                            # would silently repair the focus bug by focusing Search.
+                            page.keyboard.insert_text(marker)
+                            self.assertEqual(page.locator('#chat-thread-search').input_value(), marker)
+                            self.assertEqual(witness.read('() => chatConsoleState.cells[0].source'), '')
+                            rows = page.locator('#chat-thread-list .chat-thread-row')
+                            self.assertEqual(rows.count(), 1)
+                            self.assertEqual(rows.first.get_attribute('data-chat-thread-id'), original_id)
+                            rows.first.click()
+                            self.assertEqual(witness.read('() => chatConsoleState.id'), original_id)
+                            self.assertEqual(witness.read('() => chatConsoleState.cells[0].source'), marker)
+                            self.assertEqual(witness.page_errors, [])
+                        finally:
+                            page.close()
+            finally:
+                browser.close()
+
+
 if __name__=='__main__':
     unittest.main()

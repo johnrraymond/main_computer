@@ -18,7 +18,7 @@ def enabled(c):
     for mod in c.modules.values():
         for n in ast.walk(mod.tree):
             if isinstance(n, (ast.Yield, ast.YieldFrom)): return True
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ('next', 'iter'): return True
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ('next', 'iter', 'zip', 'reversed'): return True
             if isinstance(n, ast.GeneratorExp):
                 parent=c.parents.get(n)
                 immediate=(isinstance(parent,ast.Call) and (isinstance(parent.func,ast.Name) and parent.func.id in ('all','any','sum','list','tuple','set','dict','sorted') or isinstance(parent.func,ast.Attribute) and parent.func.attr=='join'))

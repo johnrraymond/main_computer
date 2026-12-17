@@ -18,10 +18,10 @@ from main_computer.multisession_key_signing import normalize_address
 from main_computer.stable_hub_ring0 import (
     SCHEMA, SLUG_RE, ID_RE, CREDENTIAL_RE, WALLET_RE, FIELDS,
     Ring0PassError, pass_id as _pass_id, public_pass as _public, validate_pass,
-    Ring0Registry,
+    Ring0Registry, parse_ring0_price_wei,
 )
 
-OPERATIONS = ("create-ring0-pass", "register-ring0-pass", "revoke-ring0-pass")
+OPERATIONS = ("create-ring0-pass", "register-ring0-pass", "revoke-ring0-pass", "set-ring0-price", "get-ring0-price")
 MAX_FILE_BYTES = 16 * 1024
 
 
@@ -122,6 +122,39 @@ def resolve_revocation(reference: str, *, network: str) -> dict[str, Any]:
     raise Ring0PassError("expected a full pass ID, six-character slug or pass file path")
 
 
+def _run_price(args: Any, execute: bool, topology_path) -> int:
+    from main_computer.credit_units import credit_wei_to_decimal_text
+    setting = args.operation == "set-ring0-price"
+    if args.wallet is not None or args.pass_reference is not None:
+        raise Ring0PassError("Ring 0 price commands do not accept wallet or pass reference")
+    if setting:
+        wei = parse_ring0_price_wei(args.price)
+    elif args.price is not None or execute:
+        raise Ring0PassError("get-ring0-price is read-only; no --price or mutation flags")
+    network, chain = _scope(args.network)
+    result = {"operation": args.operation, "network": network, "chain_id": chain}
+    topology = local_ring0_topology(topology_path, network=args.network) if topology_path else None
+    if topology:
+        result["cluster_id"] = topology.cluster_id
+    if setting and not execute:
+        result.update(status="PLAN_ONLY", registry_verified=False, price_credit_wei=str(wei),
+                      price_credits=credit_wei_to_decimal_text(wei))
+    else:
+        if topology is None:
+            raise Ring0PassError("remote pricing transport not implemented; explicit --ring0-topology required for local qualification; no Hub mutation performed")
+        from main_computer.stable_hub_msk import stable_multisession_store_from_topology
+        try:
+            registry = Ring0Registry(topology, stable_multisession_store_from_topology(topology))
+            row = registry.set_price(args.price) if setting else registry.get_price()
+        except Ring0PassError:
+            raise
+        except Exception as exc:
+            raise Ring0PassError(f"local shared pricing operation failed: {type(exc).__name__}") from None
+        result.update(row, status="configured" if setting else "read", registry_verified=True)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
 def run(args: Any) -> int:
     if args.hub or args.allow_full_deletion or not args.force_git or args.require_hub_route:
         raise Ring0PassError("Hub lifecycle options do not apply to Ring 0 pass commands")
@@ -130,6 +163,10 @@ def run(args: Any) -> int:
     if execute != confirmed:
         raise Ring0PassError("requires both mutation authorization flags or neither")
     topology_path = getattr(args, "ring0_topology", None)
+    if args.operation in {"set-ring0-price", "get-ring0-price"}:
+        return _run_price(args, execute, topology_path)
+    if getattr(args, "price", None) is not None:
+        raise Ring0PassError("--price applies only to set-ring0-price")
     if args.operation == "create-ring0-pass":
         if args.pass_reference is not None or not args.wallet or execute or topology_path:
             raise Ring0PassError("creation requires --wallet and no positional reference or mutation flags")

@@ -17,7 +17,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from main_computer.slh.seh_transport import SLHSEHConnector, _endpoint
+from main_computer.slh.seh_resident_transport import SLHSEHConnector, _endpoint
 from main_computer.seh.relay import LAB_ID
 
 _FILENAME = 'seh-connection.json'
@@ -147,9 +147,8 @@ class SEHAutoConnection:
             raise ValueError('Canonical SEH deployment was disabled')
         # A changed key file is not equivalent to the loaded signer in memory.
         current_key = _load_service_signer(self.state_dir)
-        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-        loaded = self.signer.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
-        disk = current_key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+        loaded = self.signer.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        disk = current_key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
         if loaded != disk:
             raise ValueError('Local SEH signing identity changed')
         return (record['deployment']['application_uuid'], *_operational_binding(record), loaded)

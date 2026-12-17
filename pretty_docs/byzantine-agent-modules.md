@@ -41,7 +41,7 @@ Cross-cutting requirements: BA-M02 retains admission ownership, BA-M03 delegates
 | `tools/stable_hub_lab/run_lab.py` | Existing topology, cluster lifecycle, verification and worker/market stress helpers | Reuse the lab lifecycle and existing authorized Requester path; no replacement Hub or new live funding |
 | `mcel_apps/space-captain/mcel.app.json`, `application.html`, `application.js`, `requirements.md` | Canonical paired-source candidate using typed state, external capabilities and HTML bindings | Follow package format; do not copy the game presentation or game engine |
 | `main_computer/mcel_space_captain_host.py`, `mcel_space_captain_play.py` | Generated observation host, playable session around native authority, browser host | Reuse host/session separation and committed observations; specialized game JS is not a required pattern for new general semantics |
-| `tools/mcel_space_captain_play_test.py` | Browser functional checks and revision waits | Reuse test structure for real generated app and state revisions |
+| `game_projects/space_captain/tools/mcel_space_captain_play_test.py` | Browser functional checks and revision waits | Reuse test structure for real generated app and state revisions |
 | `main_computer/mcel_app_compile.py`, `mcel_knowledge/semantic_template_pipeline.py`, `mcel_semantic_generated_host.py`, `mcel_semantic_application_shell.py` | Existing compilation, semantic planning and host machinery | Use canonical compiler and runtime; confirm each proposed capability rather than assume supported |
 | `main_computer/mcel_applications_registry.py`, `viewport_routes_mcel.py`, `tools/mcel_requirements_registry.py` | Existing application/route/requirements authority machinery | Eventual registration and acceptance only after evidence; no early production exposure |
 | `pretty_docs/agent-rag-module-map.md` | Existing mounted/shared retrieval and provider ownership map | Preserve actual owners, resolve precise provider call interfaces in BA04 before integration |
@@ -104,3 +104,24 @@ BA-A08 (independent authority) applies across the matrix. Qualification must rep
 ### BA04B implementation ownership
 
 `tools/byzantine_agent_live.py` owns the bounded offline campaign lifecycle, SQLite observation journal, per-campaign OS writer lease and deterministic prefix reconciliation. `tools/byzantine_agent_experiments.py` remains the experiment planner and WEC evaluator adapter. `tools/byzantine_agent_smoke.py` owns local host/session authority and the polling transport through canonical typed semantic intents. `mcel_apps/byzantine-agent/application.{html,js}` owns the semantic regions/forms. The shared operational renderer supports host-supplied enum submit variants and row-based operation messages without introducing a second frontend or an application-specific policy engine. Reports stay within the existing campaign directory; `observations.sqlite3` is an incremental journal and final run JSON/manifest formats remain compatible. Actual Stable Hub Lab adapters and longitudinal Agent state remain unimplemented.
+
+## BA06D4 — qualified laboratory ownership and integration boundary
+
+The [BA06D closeout](byzantine-agent-mcel-lab.md#ba06d1d4--hub-lab-research-closeout-2026-12-16)
+records bounded live recovery on 2026-12-16. The following is observed source
+ownership (not a new production module map):
+
+| Existing owner | Scope |
+| --- | --- |
+| `tools/stable_hub_lab/bastion_cow.py` | Disposable native Btrfs controller |
+| `tools/stable_hub_lab/bastion_rag.py` | Bounded typed retrieval workspace, checkpoint and receipt lifecycle |
+| `tools/stable_hub_lab/rag_live.py` | Lab-only live session association and transaction findings |
+| `main_computer/stable_hub_blackball.py` | Hub-owned evidence-based exclusion, with scoped reference contracts |
+| `main_computer/stable_hub_lab_rag_contract.py` | Loopback laboratory deterministic reference contract |
+| `main_computer/ai/rag/agent_bastion.py` | Existing Engineering Agent verified-admission authority; unchanged |
+| `tools/lra04d_documentation_integration.py`, `tools/lra05a_requester_documentation.py`, `tools/lra05b_acceptance.py` | Existing bounded review and acceptance seams; integration pending |
+
+Reuse these boundaries in the [BA07 handoff](ba07-engineering-agent-handoff.md).
+Do not import lab-only routing, fixture truth or evaluation identities as
+operational authority. No new wallet, alternate knowledge authority or
+production runner is established by this closeout.

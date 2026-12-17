@@ -11,6 +11,7 @@ from wsgiref.simple_server import make_server
 
 import pytest
 from main_computer.slh.api import SLHAPI
+from main_computer.slh.resident_api import ResidentSLHAPI
 from main_computer.slh.organization_service import OrganizationHTTPServer, OrganizationHTTPHandler
 from main_computer.slh.seh_lms_ipc import (LMSManagementClient, LMSForwardingError,
     signature, local_path)
@@ -24,7 +25,7 @@ class Services:
         self.root=root_state(tmp_path)
         self.manager=SLHSEHDeploymentManager(root=self.root,state_dir=tmp_path/'slh')
         self.key=secrets.token_bytes(32)
-        self.api=SLHAPI(_Authority(),seh_deployment_manager=self.manager,seh_ipc_key=self.key)
+        self.api=ResidentSLHAPI(_Authority(),seh_deployment_manager=self.manager,seh_ipc_key=self.key)
         self.lms=make_server('127.0.0.1',0,self.api.wsgi_app)
         self.lms_thread=threading.Thread(target=self.lms.serve_forever,daemon=True)
         self.lms_thread.start()

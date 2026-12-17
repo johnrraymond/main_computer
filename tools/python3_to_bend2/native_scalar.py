@@ -43,6 +43,7 @@ def assets(code):
         template=template.replace('#include "service_sort.h"',(ROOT/'service_sort.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_integer_bits_random.h"',(ROOT/'service_integer_bits_random.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_url.h"',(ROOT/'service_url.h').read_text(encoding='utf8'))
+        template=template.replace('#include "service_ws_open.h"',(ROOT/'service_ws_open.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_sqlite.h"',(ROOT/'service_sqlite.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_crypto_extra.h"',(ROOT/'service_crypto_extra.h').read_text(encoding='utf8'))
         template=template.replace('#include "service_tls.h"',(ROOT/'service_tls.h').read_text(encoding='utf8'))

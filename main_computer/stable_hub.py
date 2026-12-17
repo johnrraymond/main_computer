@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 from main_computer.config import MainComputerConfig
+from main_computer import stable_hub_blackball as blackball
 from main_computer.hub_resource_limits import (
     HubHTTPResourceError, HubWebSocketResourceError, DEFAULT_RESOURCE_POLICY,
     load_hub_resource_policy, validate_http_headers, http_content_length,
@@ -146,6 +147,9 @@ def _public_work_session(record: dict[str, Any]) -> dict[str, Any]:
             reason = "worker_failed"
         public["worker_failure"] = {"reason_code": reason}
     public["payout"] = _public_payout(record.get("payout"))
+    outcome = (record.get("payout") or {}).get("verification_outcome")
+    if outcome in {"match", "blackballed", "already_blackballed", "unqualified"}:
+        public["verification_outcome"] = outcome
     return public
 
 
@@ -1130,6 +1134,13 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                             "payment_status": "charged", "settlement_status": "earned",
                             "direct_spend": False, "released_credits": "0",
                         })
+                    if final_payout.get("verification_authority") is not None:
+                        terminal = {**accepted_session, "status": "succeeded", "payout": final_payout,
+                                    "worker_result": {"type": message_type, "result": result_payload}}
+                        final_payout["verification_outcome"] = blackball.settle(
+                            terminal, self.server.accepted_work_session_directory,
+                            self.server.multisession_key_service.ring0_registry, self.server.worker_session_store,
+                        )
                     return self.server.accepted_work_session_directory.record_succeeded(
                         session_id=session_id, worker_connection_id=connection_id,
                         worker_result={"type": message_type, "result": result_payload}, payout=final_payout,
@@ -1734,7 +1745,7 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
     def _validate_worker_payout_authorization(self, worker_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         worker_id = normalize_worker_id(worker_id)
         validation = self.server.multisession_key_service.validate_key(
-            {"multisession_authorization": body.get("multisession_authorization")}
+            {"multisession_authorization": body.get("multisession_authorization")}, allow_blackballed=True
         )
         if validation.get("valid") is not True:
             raise StableHubWorkerSessionError("worker_payout_msk_invalid")
@@ -1876,6 +1887,11 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
             return
 
         requester_account_id = str(validation.get("account_id") or "")
+        try:
+            blackball.preflight(work, self.server.accepted_work_session_directory, validation)
+        except (ValueError, KeyError, TypeError):
+            self._send_json(400, {"ok": False, "error": "verification_target_unavailable_or_unqualified"})
+            return
         self._work_diagnostic_stage("idempotency_lookup.begin")
         existing_session = self.server.accepted_work_session_directory.get_session_for_request(
             requester_account_id=requester_account_id,
@@ -2267,6 +2283,20 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
         # atomically with accepted-session creation; failures release the hold.
         created_reservation: dict[str, Any] = {}
         def _record_acceptance() -> dict[str, Any]:
+            registry = self.server.multisession_key_service.ring0_registry
+            for admitted_wallet in (validation.get("wallet_address"), worker_key_valid.get("wallet_address")):
+                registry.require_eligible_for_acceptance(str(admitted_wallet or ""), self.server.worker_session_store)
+            verification_authority = blackball.authorize(
+                work, self.server.accepted_work_session_directory, registry,
+                self.server.worker_session_store, validation,
+                worker_key_valid.get("wallet_address"), selected_worker.get("price") or {},
+            )
+            minimum = normalize_request_market_constraints(work)["min_worker_bridge_credit_wei"]
+            if minimum and not self.server.worker_market_directory.meets_worker_balance(
+                self.server.payout_ledger_directory.store.load(),
+                str(worker_key_valid.get("wallet_address") or ""), minimum,
+            ):
+                raise StableHubWorkerSessionError("worker_minimum_bridge_balance_not_met")
             if partition == "ring-0":
                 registry = self.server.multisession_key_service.ring0_registry
                 if registry.assigned_ring_for_acceptance(
@@ -2299,7 +2329,8 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                 payout={
                     "unit": str(price.get("unit") or "credit"),
                     "pricing_mode": "stable_market_price",
-                    "worker_account_id": wallet_account_id(selected_worker.get("worker_wallet_address")),
+                    "worker_account_id": wallet_account_id(worker_key_valid.get("wallet_address")),
+                    **({"verification_authority": verification_authority} if verification_authority else {}),
                     "selected_price": price,
                     "requester_max_price": dict(work.get("max_price") or {}),
                     "hold_id": str(reservation["hold_id"]), "hold_status": "held",
@@ -2554,7 +2585,7 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
             validation = self.server.multisession_key_service.validate_key({
                 "multisession_authorization": {"kind": "multisession_key",
                                                "multisession_key_id": key_id},
-            })
+            }, allow_blackballed=True)
         except (ValueError, TypeError):
             return False
         return (validation.get("valid") is True
