@@ -20,7 +20,10 @@ def service_identity(state_dir:Path, *, create=False, directory_protector=None):
             raise RuntimeError('SLH_STATE_NOT_FRESH: refusing to generate a missing signing key alongside existing state')
         # The resident SLH supplies its selected machine-state protector here.
         # Direct CLI use retains the production protector.
-        (directory_protector or secure_machine_state_dir)(root)
+        if directory_protector:
+            directory_protector(root)
+        else:
+            secure_machine_state_dir(root)
         private=ec.generate_private_key(ec.SECP256R1())
         bits=private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,
                                    serialization.NoEncryption())

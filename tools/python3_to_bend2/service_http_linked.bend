@@ -21,7 +21,8 @@ def SOHttpLinked.accept_dispatch(stop: Bool,+server: String,+context: String,+co
     case True{}:
       do IO<String>:
         flag : String <- Service.raw("http_raw_mode",server)
-        SOHttpLinked.drain(Service.flag(flag),server)
+        raw : Bool <- Service.flag(flag)
+        SOHttpLinked.drain(raw,server)
     case False{}:
       do IO<String>:
         cb : String <- Service.raw("ws_handler",conn)

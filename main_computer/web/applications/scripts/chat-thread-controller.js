@@ -203,7 +203,7 @@
           if (options.afterThreadChange) options.afterThreadChange(active, {reason: "create", ...context});
           render();
           status(context.message || "new chat ready");
-          if (options.focusAfterNew) window.setTimeout(options.focusAfterNew, 0);
+          if (options.focusAfterNew) options.focusAfterNew();
           return active;
         }
 

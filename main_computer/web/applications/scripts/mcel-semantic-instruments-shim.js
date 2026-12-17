@@ -176,7 +176,7 @@ function mountCircumstances(root,ir,app,spec){
     if(compactAgent){
      const card=message.querySelector('.mi-circ-card');const facts=[...card.querySelectorAll(request?'.mi-circ-source,.mi-circ-value,.mi-circ-fact':'.mi-circ-value,.mi-circ-fact')];
      if(request&&readableRequest(r)){const detail=card.querySelector('.mi-circ-detail');facts.push(el(doc,'p','mi-circ-fact','Recorded request: '+r.detail));detail.textContent=readableRequest(r);detail.classList.add('mi-primary-query');}
-     if(!request&&r.profile?.length){const source=card.querySelector('.mi-circ-source'),answer=card.querySelector('.mi-circ-detail');if(source){facts.push(source);const short=r.source.match(/worker-[0-9a-f]{32}/);const label=el(doc,'p','mi-participant-id','Ring 3 · '+(short?short[0].slice(0,15)+'…':'Pseudonymous participant'));card.querySelector('.mi-circ-head').after(label);}if(answer){answer.classList.add('mi-primary-answer');const caption=el(doc,'p','mi-answer-caption','Returned answer');answer.before(caption);}}
+     if(!request&&r.profile?.length){const source=card.querySelector('.mi-circ-source'),answer=card.querySelector('.mi-circ-detail');if(source){facts.push(source);const label=el(doc,'p','mi-participant-id','Ring 3 · Worker identity withheld');card.querySelector('.mi-circ-head').after(label);}if(answer){answer.classList.add('mi-primary-answer');const caption=el(doc,'p','mi-answer-caption','Returned answer');answer.before(caption);}}
      if(facts.length){const provenance=el(doc,'details','mi-chat-provenance');provenance.append(el(doc,'summary','','Provenance and limits'),...facts);card.append(provenance);}
     }
    }
@@ -186,6 +186,11 @@ function mountCircumstances(root,ir,app,spec){
     if(!canAccept){const accepted=el(doc,'span','mi-response-acceptance',r.acceptance?'Accepted: '+r.acceptance+(r.reviewStatus?'':' · verification outstanding'):'Acceptance not recorded');actions.append(accepted);}
     const buttons=el(doc,'div','mi-response-buttons');buttons.setAttribute('role','group');buttons.setAttribute('aria-label','Response actions');actions.append(buttons);
     if(r.reviewStatus){const notice=el(doc,'p','mi-chat-review');notice.append(el(doc,'strong','','Verification: '+r.reviewStatus+' · '),doc.createTextNode(r.reviewDetail));card.append(notice);}
+    if(r.canReportSuspicion&&typeof spec.onResponseSuspicion==='function'){
+     const flag=el(doc,'button','mi-response-verify mi-response-suspicion','⚑ Suspicious');flag.type='button';flag.disabled=r.responseSuspicious;flag.title='Report this transaction for monitoring — free of charge';
+     flag.onclick=async()=>{if(flag.disabled)return;flag.disabled=true;try{await spec.onResponseSuspicion(r.responseStep,'response',campaign);}finally{if(flag.isConnected)flag.disabled=r.responseSuspicious;}};buttons.append(flag);
+    }
+    if(r.responseSuspicious)card.append(el(doc,'p','mi-suspicion-status','⚑ Transaction reported for monitoring'));
     const button=el(doc,'button','mi-response-verify','Verify');button.type='button';button.disabled=!r.canVerify||typeof spec.onResponseVerify!=='function';button.title=r.reviewStatus?'Verification already recorded':'Choose a verification method';button.onclick=()=>openVerification(r,campaign,button);buttons.append(button);
     if(canAccept){for(const [decision,label] of [['manual','Manual'],['provisional','Provisional']]){
      const accept=el(doc,'button','mi-response-accept',label);accept.type='button';accept.dataset.acceptance=decision;
@@ -204,9 +209,23 @@ function mountCircumstances(root,ir,app,spec){
  function openVerification(r,campaign,trigger){
   verificationDialog.replaceChildren();const header=el(doc,'header','mi-dialog-head');const close=el(doc,'button','mi-close','Cancel');close.type='button';close.onclick=()=>verificationDialog.close();header.append(el(doc,'h2','','Verify response #'+r.responseStep),close);verificationDialog.append(header);
   const choices=el(doc,'div','mi-verification-choices');verificationDialog.append(choices);
-  for(const [method,label,detail] of [['ring0','Ring 0 verification','Simulated trusted Ring 0 reference'],['local','Local verification','Independent local arithmetic comparison']]){
-   const b=el(doc,'button','mi-verification-method',label);b.type='button';b.append(el(doc,'small','',detail));b.onclick=async()=>{verificationDialog.close();trigger.disabled=true;try{await spec.onResponseVerify(r.responseStep,method,campaign);}finally{if(trigger.isConnected)trigger.disabled=!r.canVerify;}};choices.append(b);
+  const cards=[];let submitted=false;
+  function selectMethod(selected){
+   for(const item of cards){const active=item.method===selected;item.card.dataset.selected=String(active);item.button.setAttribute('aria-expanded',String(active));item.summary.hidden=!active&&selected!==null;item.body.hidden=!active;}
   }
+  for(const [method,label,detail] of [['ring0','Ring 0 verification',spec.ring0Available?'Enrolled live lab Ring 0 Worker':'Start the Agent smoke with --ring0-worker'],['local','Local verification','Independent local arithmetic comparison']]){
+   const card=el(doc,'div','mi-verification-card');const b=el(doc,'button','mi-verification-method',label);b.type='button';b.disabled=method==='ring0'&&!spec.ring0Available;b.setAttribute('aria-expanded','false');
+   const summary=el(doc,'small','mi-verification-summary',detail);b.append(summary);card.append(b);
+   const body=el(doc,'div','mi-verification-detail');body.hidden=true;
+   const price=typeof spec.ring0Price==='string'&&spec.ring0Price.length?spec.ring0Price:null;
+   if(method==='ring0'){
+    body.append(el(doc,'p','','Send a paid verification request to the enrolled Ring 0 Worker through the Hub.'),el(doc,'p','mi-verification-price',price===null?'Verification price unavailable':'Verification price: '+price+' credits'),el(doc,'p','mi-verification-warning','The completed verification charge is nonrefundable, even if it reveals an incorrect response.'),el(doc,'p','','Planned policy: a confirmed bad actor may trigger an original-request refund and possible bounty. Refunds, confiscation and bounties are not implemented in this lab.'));
+   }else body.append(el(doc,'p','','Independently reproduce the arithmetic answer on this machine. No Hub request or Hub charge.'));
+   const proceed=el(doc,'button','mi-verification-proceed',method==='ring0'?'Proceed with Ring 0 verification':'Proceed with local verification');proceed.type='button';proceed.disabled=method==='ring0'&&(!spec.ring0Available||price===null);
+   proceed.onclick=async()=>{if(submitted||proceed.disabled||body.hidden||!verificationDialog.open||!trigger.isConnected||trigger.disabled)return;submitted=true;proceed.disabled=true;trigger.disabled=true;verificationDialog.close();try{await spec.onResponseVerify(r.responseStep,method,campaign);}finally{if(trigger.isConnected)trigger.disabled=!r.canVerify;}};
+   body.append(proceed);card.append(body);choices.append(card);cards.push({method,card,button:b,summary,body});b.onclick=()=>{if(!submitted&&!b.disabled)selectMethod(method);};
+  }
+  selectMethod(null);
   const unsupported=el(doc,'details','mi-verification-unsupported');unsupported.append(el(doc,'summary','','Unsupported'));
   for(const label of ['Ring 1 verification','Ring 2 verification']){const b=el(doc,'button','mi-verification-method',label);b.type='button';b.disabled=true;unsupported.append(b);}verificationDialog.append(unsupported);verificationDialog.showModal();
  }

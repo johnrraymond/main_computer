@@ -12,6 +12,7 @@ import json
 import re
 from typing import Any
 
+from main_computer.credit_units import CREDIT_WEI_PER_CREDIT, credit_wei_to_decimal_text
 from main_computer.multisession_key_signing import normalize_address, normalize_chain_id
 
 SCHEMA = "main-computer.ring0-pass.v1"
@@ -24,6 +25,29 @@ FIELDS = frozenset({"schema", "ring", "network", "chain_id", "wallet_address", "
 
 class Ring0PassError(ValueError):
     """Safe, credential-free error."""
+
+
+# One default, in the same exact units used by the credit ledger.
+DEFAULT_RING0_PRICE_WEI = 10 * CREDIT_WEI_PER_CREDIT
+
+
+def parse_ring0_price_wei(value: str) -> int:
+    """Positive exact decimal credits; no rounding, exponent or float input.
+
+    Bound atomic amounts to 28 digits to stay exact in the existing Decimal
+    market/accounting pathway (standard decimal precision).
+    """
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,18})?", value):
+        raise Ring0PassError("Ring 0 price must be a positive decimal with at most 10 whole and 18 fractional digits")
+    whole, _, fraction = value.partition(".")
+    wei = int(whole) * CREDIT_WEI_PER_CREDIT + int(fraction.ljust(18, "0"))
+    if wei <= 0:
+        raise Ring0PassError("Ring 0 price must be positive")
+    return wei
+
+
+def _price_record(wei: int, source: str) -> dict[str, str]:
+    return {"price_credit_wei": str(wei), "price_credits": credit_wei_to_decimal_text(wei), "source": source}
 
 
 def pass_id(record: dict[str, Any]) -> str:
@@ -73,6 +97,24 @@ class Ring0Registry:
         except Exception as exc:
             raise RuntimeError(f"Ring 0 registry unavailable: {type(exc).__name__}") from None
 
+    def get_price(self):
+        def action(get, put):
+            row = get("policy", "verification-price")
+            if row is None:
+                return _price_record(DEFAULT_RING0_PRICE_WEI, "default")
+            raw = row.get("price_credit_wei")
+            if not isinstance(raw, str) or not re.fullmatch(r"[1-9][0-9]{0,27}", raw):
+                raise Ring0PassError("Invalid stored Ring 0 price")
+            return _price_record(int(raw), "configured")
+        return self._transaction(action)
+
+    def set_price(self, price: str):
+        wei = parse_ring0_price_wei(price)
+        def action(get, put):
+            put("policy", "verification-price", {"price_credit_wei": str(wei)})
+            return _price_record(wei, "configured")
+        return self._transaction(action)
+
     def _pass(self, record):
         if not self.chain.isdecimal():
             raise Ring0PassError("Ring 0 registry chain identity unavailable")
@@ -105,6 +147,8 @@ class Ring0Registry:
             row = get("pass", pid)
             if not row or row.get("status") not in {"registered", "redeemed"} or any(row.get(k) != v for k, v in public.items()):
                 raise Ring0PassError("pass is not registered and active in this cluster")
+            if get("blackball", wallet):
+                raise Ring0PassError("wallet_blackballed")
             member = get("wallet", wallet)
             if row["status"] == "redeemed":
                 if not member or member.get("pass_id") != pid:
@@ -143,6 +187,8 @@ class Ring0Registry:
     def _assignment_action(wallet):
         wallet = normalize_address(wallet)
         def action(get, put):
+            if get("blackball", wallet):
+                return -1
             member = get("wallet", wallet)
             row = get("pass", member["pass_id"]) if member else None
             return 0 if row and row.get("status") == "redeemed" and row.get("wallet_address") == wallet else 3
@@ -166,3 +212,20 @@ class Ring0Registry:
                 or not callable(getattr(self.store, "ring0_transaction", None))):
             return 3
         return self._transaction(self._assignment_action(wallet))
+
+    def acceptance_transaction(self, worker_store, action):
+        join = getattr(worker_store, "current_ring0_acceptance_transaction", None)
+        tr = join(self.store) if callable(join) else None
+        if tr is None:
+            raise Ring0PassError("shared verification transaction unavailable")
+        return self.store.ring0_transaction((self.cluster, self.network, self.chain), action, transaction=tr)
+
+    def require_eligible_for_acceptance(self, wallet, worker_store):
+        # Legacy stores have no durable blackball authority. They cannot write
+        # real bans; shared FDB must read the ban key in the acceptance commit.
+        if not callable(getattr(worker_store, "current_ring0_acceptance_transaction", None)):
+            if self.assigned_ring(wallet) == -1:
+                raise Ring0PassError("wallet_blackballed")
+            return
+        if self.acceptance_transaction(worker_store, self._assignment_action(wallet)) == -1:
+            raise Ring0PassError("wallet_blackballed")

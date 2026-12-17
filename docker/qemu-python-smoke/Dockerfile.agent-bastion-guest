@@ -1,0 +1,11 @@
+# BA06D7B: same guest runtime construction as BA07A1; fixed lab modules only.
+ARG PYTHON_MAJOR_MINOR=3.12
+FROM python:${PYTHON_MAJOR_MINOR}-alpine
+RUN apk add --no-cache linux-virt cpio btrfs-progs findmnt setpriv
+COPY build_guest_runtime.sh /usr/local/bin/build-main-computer-qemu-python-runtime
+COPY agent_bastion_init.sh /sbin/mc-qemu-agent-init
+COPY agent_bastion_guest.py bastion_rag.py bastion_cow.py bastion_recovery.py byzantine_agent_monitor.py /opt/fixture/
+RUN chmod 0755 /sbin/mc-qemu-agent-init /usr/local/bin/build-main-computer-qemu-python-runtime \
+    && chmod 0755 /opt/fixture \
+    && chmod 0644 /opt/fixture/*.py
+ENTRYPOINT ["/usr/local/bin/build-main-computer-qemu-python-runtime"]

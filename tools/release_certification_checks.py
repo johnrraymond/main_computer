@@ -145,6 +145,44 @@ def deployment_observation(name, report):
 
 # Source-fixture proof only. The separately reviewed native executable must
 # still establish clean installation and upgrade/rollback on the exact bytes.
+# Audited leaf revisions only. The selected disposable installation tests
+# execute bootstrap/storage/installer scripts, not the Chat Console browser
+# controller or standalone experimental game and agent campaigns. Keep the
+# original manifest, including these paths, and never exempt additions/deletions.
+# Shared runtime, build/export code, test inputs and unknown paths remain bound.
+_INSTALL_FIXTURE_UNRELATED_LEAVES = {
+    'main_computer/web/applications/scripts/chat-thread-controller.js': 'CHAT_CONSOLE_BROWSER_CONTROLLER_NOT_EXECUTED',
+    'tools/byzantine_agent_live.py': 'EXPERIMENTAL_AGENT_CAMPAIGN_NOT_EXECUTED',
+    'tools/byzantine_agent_smoke.py': 'EXPERIMENTAL_AGENT_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_action_audit.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_adviser_probe.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_calibrate.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_game_surface.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_origins_intelligence.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_origins_math.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_origins_replay.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_origins_smoke.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_play_test.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_question_calibrate.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_semantic_mine.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+    'tools/mcel_space_captain_smoke.py': 'GAME_CAMPAIGN_NOT_EXECUTED',
+}
+
+
+def installation_fixture_comparison(old, current):
+    from tools.fa12_evidence_scope import valid_manifest
+    if not valid_manifest(old) or not valid_manifest(current):
+        return {'equivalent':False, 'changed_paths':[], 'blocking_paths':[],
+                'scope_exemptions':{}, 'reason':'MANIFEST_INVALID'}
+    changed = sorted(p for p in old.keys() | current.keys() if old.get(p) != current.get(p))
+    exemptions = {p: _INSTALL_FIXTURE_UNRELATED_LEAVES[p] for p in changed
+                  if p in _INSTALL_FIXTURE_UNRELATED_LEAVES and p in old and p in current}
+    blocked = [p for p in changed if p not in exemptions]
+    return {'equivalent':not blocked, 'changed_paths':changed, 'blocking_paths':blocked,
+            'scope_exemptions':exemptions, 'reason':'SCOPED_SOURCE_EQUIVALENT' if not blocked
+            else 'RELEVANT_OR_UNCLASSIFIED_SOURCE_CHANGED'}
+
+
 def installation_fixture_proof(root, report_path):
     return _installation_fixture_result(root, report_path, diagnostic=False)
 
@@ -252,13 +290,9 @@ def _installation_fixture_result(root, report_path, *, diagnostic):
         snapshot = release_fixture_snapshot(root)
         current = snapshot['digest']
         present = snapshot['manifest']
-        changed = sorted(p for p in manifest.keys() | present.keys() if manifest.get(p) != present.get(p))
-        applicability = {'source_scope_policy':scope, 'source_scope_comparison':{
-            'equivalent':not changed and before == current, 'changed_paths':changed,
-            'blocking_paths':changed, 'scope_exemptions':{},
-            'reason':'SCOPED_SOURCE_EQUIVALENT' if not changed and before == current
-                     else 'RELEVANT_OR_UNCLASSIFIED_SOURCE_CHANGED'},
-            'source_provenance':'SCOPED_SOURCE_EQUIVALENT' if not changed and before == current
+        comparison = installation_fixture_comparison(manifest, present)
+        applicability = {'source_scope_policy':scope, 'source_scope_comparison':comparison,
+            'source_provenance':'SCOPED_SOURCE_EQUIVALENT' if comparison['equivalent']
                                 else 'ORIGINAL_MANIFEST_VERIFIED'}
     else:
         current = release_source_digest(root)

@@ -248,7 +248,7 @@ class PrivateRequests:
         if work['input'].get('kind') == 'echo':
             raise SLHError('PRIVATE_ECHO_NOT_ALLOWED',400)
         from main_computer.model_execution_contract import request_contract, ModelContractError
-        from main_computer.providers.nanojev import CLEF_MODEL, CLEF_CAPABILITIES
+        from main_computer.nanojev_clef_protocol import CLEF_MODEL, CLEF_CAPABILITIES
         try:
             requested_model, operation, required = request_contract(work)
             if requested_model != model:
@@ -380,7 +380,7 @@ class PrivateRequests:
                 return self._update(requester,req,'OUTCOME_UNKNOWN',failure_code='EXECUTION_OUTCOME_UNCERTAIN')
             if result.get('status') != 'success' or result.get('debug_echo'):
                 return self._update(requester,req,'FAILED',failure_code='INVALID_WORKER_RESULT')
-            from main_computer.model_execution_contract import verify_execution_result, ModelContractError
+            from main_computer.model_execution_contract import verify_execution_result
             try:
                 verify_execution_result(work, result)
             except ModelContractError:

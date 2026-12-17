@@ -13,7 +13,7 @@ def test_action_vocabulary_matches_native_executor():
     import json,re,subprocess
     repo=Path(__file__).resolve().parents[3]
     lab=repo/'game_projects/webgl-demo/tools/gameplay-prototype/campaign/galaxy/laboratory/lab.js'
-    vis=repo/'main_computer/web/applications/scripts/mcel-space-captain-visualization.js'
+    vis=repo/'game_projects/webgl-demo/web/scripts/mcel-space-captain-visualization.js'
     kinds=set(re.findall(r"case'([^']+)'",lab.read_text(encoding='utf-8').split('function execute(',1)[1].split('function tick(',1)[0]))
     actual=json.loads(subprocess.check_output(['node','-e','require(process.argv[1]);console.log(JSON.stringify(globalThis.McelSpaceCaptainVisualization.actionKinds))',str(vis)],text=True))
     assert set(actual)==kinds

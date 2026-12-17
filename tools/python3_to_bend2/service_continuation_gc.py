@@ -85,7 +85,7 @@ def instrument(source: str) -> str:
     # effects themselves call the scheduler. Only explicit poll waits do.
     calls={name:set().union(*(_tokens(s) for s in lines[a+1:b])) & functions.keys() for name,(a,b,_) in functions.items()}
     yielding={name for name,(a,b,_) in functions.items() if any('Chan.try_recv(' in s for s in lines[a+1:b])}
-    reviewed={'SOJoin.decide':'target','SOQueue.decide':'q ++ "," ++ deadline','SOWs.poll_decide':'payload','SOAsync.poll_decide':'payload','SOFdb.wait_choose':'future'}
+    reviewed={'SOJoin.decide':'target','SOQueue.decide':'q ++ "," ++ deadline','SOWs.poll_decide':'payload','SOAsync.poll_decide':'payload','SOFdb.wait_choose':'future','SOSignal.accept_poll_decide':'server ++ "," ++ context'}
     if yielding-reviewed.keys():raise ValueError(f'unreviewed continuation suspension: {yielding-reviewed.keys()}')
     known_spawns={'IO.spawn(Unit,SOWs.connection_task(conn))','IO.spawn(Unit,SOWs.pump(conn))','IO.spawn(Unit,SOThread.run(thread))'}
     for line in lines:

@@ -4,6 +4,7 @@ No real Hub, inference, commands, RAG admission or evaluator-only access.
 """
 from pathlib import Path
 import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -12,6 +13,7 @@ from tools.stable_hub_lab import trust_checkpoints as cp
 from main_computer.stable_hub_wallet_trust import WalletFacts, estimate_three
 from tools import byzantine_agent_experiments as exp
 from main_computer import stable_hub_participant_profile as disclosure
+from main_computer.credit_units import exact_selection_credit_wei
 
 ROOT = exp.ROOT / cp.ROOT
 SCOPE = 'SYNTHETIC_CHECKPOINT_REVIEW'
@@ -25,6 +27,23 @@ def load(identifier, root=None):
     return cp._read(root, cp._resolve(root, identifier))
 
 
+# Older API callers omitted these fields; preserve their zero-balance /
+# unrestricted historical review. The interactive form supplies its own values.
+ECONOMIC_DEFAULTS = dict(minWorkerBridgeCredits="0", maxRing3Price="0.25", fixtureRing3Price="0.25")
+
+
+def economic_population(data, config):
+    policy = {k: config.get(k, v) for k, v in ECONOMIC_DEFAULTS.items()}
+    minimum, maximum, asking = (exact_selection_credit_wei(policy[k], field_name=k) for k in ECONOMIC_DEFAULTS)
+    workers, history = cp.initial_eligible_population(data)
+    eligible = [w for w in workers if minimum == 0 or
+                (type(w['facts'].get('available_credit_wei')) is int and w['facts']['available_credit_wei'] >= minimum)]
+    if asking > maximum:
+        eligible = []
+    wallets = {w['facts']['wallet'] for w in eligible}
+    return eligible, [r for r in history if r['wallet'] in wallets]
+
+
 def plan(config, data):
     if config['environment'] != 'simulation' or config['design'] != 'checkpoint-review':
         raise ValueError('Checkpoint review is an offline simulation only')
@@ -32,12 +51,16 @@ def plan(config, data):
         raise ValueError('Expected 1..10000 historical responses and preview or run')
     if config['recordReplay'] is not True:
         raise ValueError('Checkpoint review requires recorded replay')
-    _, eligible_history = cp.initial_eligible_population(data)
+    config = dict(ECONOMIC_DEFAULTS, **config)
+    eligible_workers, eligible_history = economic_population(data, config)
     count = len(eligible_history)
-    rounds = min(count, config['rounds'])
+    unfold = config.get('unfold', False)
+    if type(unfold) is not bool:raise ValueError('Invalid unfolding mode')
+    pool_count = len(cp.initial_eligible_population(data)[1]) if unfold else count
+    rounds = min(pool_count, config['rounds'])
     return dict(schema='ba.experiment-plan.v1',design='checkpoint-review',innerCount=1,outerCount=1,runs=1,cases=rounds,
-                blockers=[] if rounds else ['No outstanding responses from eligible participants in this checkpoint'],inactive=[k for k in exp.DEFAULTS if k not in ('environment','design','action','rounds','recordReplay')],
-                config=dict(config,rounds=rounds,checkpoint=data['checkpoint_id']),checkpointDigest=cp.digest(cp.encoded(data)),temperature=0)
+                blockers=[] if rounds else ['No outstanding responses meet the eligibility and economic selection policy'],inactive=[k for k in exp.DEFAULTS if k not in ('environment','design','action','rounds','recordReplay')],
+                eligibleWorkerCount=len(eligible_workers), config=dict(config,rounds=rounds,checkpoint=data['checkpoint_id']),checkpointDigest=cp.digest(cp.encoded(data)),temperature=0)
 
 
 def public_estimates(estimates):
@@ -55,7 +78,7 @@ def _query(query):
     return {'operation': 'add', 'operands': list(operands)}
 
 
-def project(data, limit=None):
+def project(data, limit=None, config=None):
     """Lab-host boundary: compute from private wallet facts, then drop them.
 
     Generate one independent random alias per wallet per campaign. Persist only
@@ -69,7 +92,7 @@ def project(data, limit=None):
     aliases = {}
     used = set()
     workers = []
-    eligible_workers, eligible_history = cp.initial_eligible_population(data)
+    eligible_workers, eligible_history = economic_population(data, config or {})
     for worker in eligible_workers:
         facts = WalletFacts(**worker['facts'])
         if facts.wallet in aliases:
@@ -107,6 +130,48 @@ def project(data, limit=None):
     return dict(schema=PROJECTION, checkpoint_id=data['checkpoint_id'],
                 scope='offline_synthetic_arithmetic_only', production_admitted=False,
                 workers=workers, history=history)
+
+
+def fault_response_number(value, rounds, unfold):
+    """An operator-only, one-based synthetic fault target; zero disables injection."""
+    if type(value) is not int or not 0 <= value <= rounds:
+        raise ValueError('Malicious response number must be 0 or between 1 and the campaign response limit')
+    if value and not unfold:
+        raise ValueError('Malicious response injection requires an unfolding lab campaign')
+    return value
+
+
+def participant_alias(alias_key, wallet):
+    return 'worker-' + hmac.new(alias_key, wallet.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def select_next(data, policy, consumed, alias_key, *, inject_fault=False, excluded=()):
+    """Lab-only selection of ONE outstanding fixture, under current policy.
+
+    No evaluator labels are consulted. Only the chosen response is projected.
+    The private alias key is held outside the Agent campaign directory.
+    """
+    workers, history = economic_population(data, policy)
+    excluded = set(excluded)
+    item = next((x for x in history if x['id'] not in consumed
+                 and participant_alias(alias_key, x['wallet']) not in excluded), None)
+    if item is None:return None
+    worker = next(w for w in workers if w['facts']['wallet'] == item['wallet'])
+    facts = WalletFacts(**worker['facts'])
+    estimates = [asdict(e) for e in estimate_three(facts)]
+    if estimates != worker['estimates']:raise ValueError('Checkpoint estimator version or facts changed')
+    alias = participant_alias(alias_key, facts.wallet)
+    history_counts = {key: worker['fixture_observed_history'][key] for key in HISTORY_FIELDS}
+    if any(type(v) is not int or v < 0 for v in history_counts.values()):raise ValueError('Invalid fixture history counts')
+    if not re.fullmatch(r'case-[0-9]{7}', item['id']) or not isinstance(item['response'], str) or not re.fullmatch(r'[0-9]{1,3}', item['response']):raise ValueError('Invalid arithmetic fixture result')
+    projected = dict(schema=PROJECTION,checkpoint_id=data['checkpoint_id'],workers=[dict(participant=alias,estimates=public_estimates(estimates),profile=disclosure.participant_profile(facts,history_counts))],history=[dict(id=item['id'],participant=alias,query=_query(item['query']),response=item['response'])])
+    if inject_fault:
+        # Test-only fault injection, after economic selection. No source mutation,
+        # evaluator lookup, defect flag or trust metadata in the Agent observation.
+        response=projected['history'][0]
+        response['response']=str(sum(response['query']['operands'])+1)
+    result=[];evaluate(projected,1,result.append)
+    return result[0]
 
 
 def require_projected(manifest):
@@ -161,4 +226,4 @@ def check(event):
 
 def engine_digest():
     import main_computer.stable_hub_wallet_trust as est
-    return exp.digest({Path(m.__file__).name:hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest() for m in (__import__(__name__,fromlist=['']),cp,est,disclosure)})
+    return exp.digest({Path(m.__file__).name:hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest() for m in (__import__(__name__,fromlist=['']),cp,est,disclosure, __import__('tools.stable_hub_lab.blackball',fromlist=['']))})

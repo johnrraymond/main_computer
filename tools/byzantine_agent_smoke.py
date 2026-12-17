@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tools import byzantine_agent_experiments as exp
 from tools import byzantine_agent_live as live
+from tools.byzantine_agent_monitor import Monitor, DEFAULT_MONITOR_WORKERS, MAX_MONITOR_WORKERS
 
 ROOT=exp.ROOT
 
@@ -19,7 +20,7 @@ def row(id,title,detail,value='',**circumstances):
     return dict(dict(id=id,title=title,detail=str(detail),value=str(value),
         kind='context',status='',source='',assurance='',visibility='',eligibility='',
         trustKnown=False,trust=0,thresholdKnown=False,threshold=0,
-        previousKnown=False,previousTrust=0,responseStep=0,acceptance='',reviewStatus='',reviewDetail='',canVerify=False,metrics=[],profile=[]),**circumstances)
+        previousKnown=False,previousTrust=0,responseStep=0,acceptance='',reviewStatus='',reviewDetail='',canVerify=False,canReportSuspicion=False,responseSuspicious=False,workerSuspicious=False,metrics=[],profile=[]),**circumstances)
 
 
 def score_metrics(values,prefix):
@@ -40,7 +41,7 @@ def observation_rows(event,cost):
         estimates=c['estimates'];metrics=[dict(id=e['policy']['name'],label=e['policy']['name'].capitalize()+' wallet proxy',value=e['proxy_bps']/100,maximum=100,unit='%') for e in estimates if e['proxy_bps'] is not None]
         labels=' · '.join(e['policy']['name'].capitalize()+': '+(f"~{e['proxy_bps']/100:g}%" if e['proxy_bps'] is not None else 'unknown') for e in estimates)
         return [row('query','Historical query',item['prompt'],item['case_id'],kind='query',source=c['id'],assurance='Recorded synthetic input'),
-                row('answer','Historical response',item['answer'],item['account'],kind='result',status='Unverified',source='Synthetic Ring 3 participant '+item['account']+' · '+labels,assurance=scope,visibility='Laboratory inspection',eligibility='No execution or RAG authority',metrics=metrics,profile=c['profile']),
+                row('answer','Historical response',item['answer'],item['case_id'],kind='result',status='Unverified',source='Synthetic Ring 3 response · '+labels,assurance=scope,visibility='Laboratory inspection',eligibility='No execution or RAG authority',metrics=metrics,profile=c['profile']),
                 row('wallet-history','Participant profile','Bucketed captured history; fixture checks are not consumed by WEC05BC proxies. Age and verification recency unavailable.',kind='assessment',source='Coarse disclosure policy'),
                 row('cost','Historical review expenditure','No automatic verification performed',0,kind='cost',assurance='Synthetic review units only')]
     item=event['completion'];d=event['decision'];disposition=d['disposition']
@@ -105,23 +106,34 @@ def dispatch(op,args,root=exp.REPORT_ROOT,manager=None):
         if manager is None or set(args) not in ({'campaign','expectedCommitted'},{'campaign','expectedCommitted','decision'}):raise ValueError('Invalid Next request')
         decision=args.get('decision','next')
         if decision in ('reference-check','verify-local','verify-ring0'):return campaign_rows(manager.review_checkpoint(args['campaign'],args['expectedCommitted'],'ring0' if decision=='verify-ring0' else 'local'))
+        if decision=='suspect-response':return campaign_rows(manager.report_suspicion(args['campaign'],args['expectedCommitted'],'response'))
         if decision not in ('next','manual','provisional'):raise ValueError('Invalid decision')
         return campaign_rows(manager.advance(args['campaign'],args['expectedCommitted'],decision))
+    if op=='policy':
+        if manager is None or set(args)!={'campaign','minimum','maximum','revision'}:raise ValueError('Invalid policy update')
+        return campaign_rows(manager.update_policy(args['campaign'],args['minimum'],args['maximum'],args['revision']))
     if op=='control':
         if manager is None or set(args)!={'campaign','operation'}:raise ValueError('Invalid campaign control')
         return campaign_rows(manager.control(args['campaign'] or latest_campaign(root),args['operation']))
     if op=='configure':
         args=dict(args);mode=args.pop('executionMode','speed-run')
         if mode not in ('interactive','speed-run'):raise ValueError('Invalid execution mode')
-        checkpoint=args.pop('checkpoint','')
+        checkpoint=args.pop('checkpoint','');unfold=args.pop('unfold',False);fault=args.pop('maliciousResponse',0)
+        if type(unfold) is not bool:raise ValueError('Invalid unfolding mode')
+        from tools.byzantine_agent_checkpoint import ECONOMIC_DEFAULTS
+        economic={k:args.pop(k) for k in ECONOMIC_DEFAULTS if k in args}
         if args.get('design')=='checkpoint-review':
             from tools import byzantine_agent_checkpoint as cp
             if set(args)!=set(exp.DEFAULTS):raise ValueError('Invalid checkpoint configuration')
-            cfg=dict(args,checkpoint=checkpoint);data=cp.load(checkpoint);p=cp.plan(cfg,data)
-            result=[row('plan','Design','Historical checkpoint review',p['runs']),row('cases','Workload','Outstanding historical responses (chronological)',p['cases']),row('checkpoint','Checkpoint',data['checkpoint_id'],p['checkpointDigest']),row('eligibility','Execution eligibility','; '.join(p['blockers']) or 'Offline synthetic arithmetic review only','BLOCKED' if p['blockers'] else 'READY'),row('inactive','Inactive parameters','All WEC sweep parameters; no new inference','No automated checking')]
+            cfg=dict(args,checkpoint=checkpoint,**economic);
+            if unfold:cfg['unfold']=True
+            data=cp.load(checkpoint);p=cp.plan(cfg,data)
+            fault=cp.fault_response_number(fault,p['cases'],unfold)
+            result=[row('plan','Design','Incremental lab selection' if unfold else 'Historical checkpoint review',p['runs']),row('cases','Workload','Maximum responses; selected one at a time' if unfold else 'Outstanding historical responses (chronological)',p['cases']),row('checkpoint','Checkpoint',data['checkpoint_id'],p['checkpointDigest']),row('eligibility','Execution eligibility','; '.join(p['blockers']) or 'Offline synthetic arithmetic review only','BLOCKED' if p['blockers'] else 'READY'),row('inactive','Inactive parameters','All WEC sweep parameters; no new inference','No automated checking')]
+            result.append(row('economic-policy','Economic selection',f"Minimum balance {p['config']['minWorkerBridgeCredits']} credits · maximum Ring 3 price {p['config']['maxRing3Price']} · simulated asking price {p['config']['fixtureRing3Price']}",f"{p['eligibleWorkerCount']} eligible wallets"))
             if args['action']=='run':
                 if manager is None:raise ValueError('Checkpoint review requires the smoke host')
-                result+=campaign_rows(manager.start_checkpoint(cfg,mode=mode))
+                result+=campaign_rows(manager.start_checkpoint(dict(cfg,maliciousResponse=fault),mode=mode))
             return result
         p=exp.plan(args)
         result=[row('plan','Design',p['design'],p['runs']),row('inner','Inner array','Policy cells',p['innerCount']),row('outer','Outer array','Environment cells',p['outerCount']),row('cases','Workload','Synthetic fixture cases (not paid requests)',p['cases']),row('eligibility','Execution eligibility','; '.join(p['blockers']) or 'Offline synthetic WEC only','BLOCKED' if p['blockers'] else 'READY'),row('inactive','Inactive parameters',', '.join(p['inactive']) or 'Full BA planning only','Models are labels; no real inference'),row('temperature','Temperature','Fixed by design; no inference in this mode',0)]
@@ -159,6 +171,10 @@ def dispatch(op,args,root=exp.REPORT_ROOT,manager=None):
         result=[row('campaign','Campaign',c,m['status']),row('progress','Committed observations',f"{len(m['results'])} / {m['plan']['runs']} runs complete",f"{total} / {m['plan']['cases']}"),row('mode','Observation mode','Recorded synthetic observations; no real inference','Following latest' if following else 'Sequential playback' if playing else 'Historical playback')]
         if m.get('error'):result.append(row('error','Campaign error',m['error'],'INCOMPLETE'))
         execution=row('execution-mode','Execution mode','Checkpoint acceptance releases one observation; legacy Next and Speed Run remain available',m.get('executionMode','speed-run'))
+        if m['plan']['config'].get('unfold'):
+            rev,policy=live.current_policy(root,c,m)
+            result.append(row('live-policy','Current economic selection',policy['minWorkerBridgeCredits'],policy['maxRing3Price'],responseStep=rev,status=m['status']))
+            if m['status']=='WAITING_POLICY':result.append(row('policy-blocked','Waiting for eligible Worker','No remaining response satisfies the current constraints. Change policy to continue.','WAITING_POLICY'))
         if obs is None:return result+[execution]
         e=obs['event'];r=obs['run'];step=obs['step'];item=e['completion'];d=e['decision']
         if playing or following:
@@ -169,25 +185,31 @@ def dispatch(op,args,root=exp.REPORT_ROOT,manager=None):
         # Receipts are later annotations; the original profile is never rewritten.
         checkpoint='checkpoint' in e
         acceptances,reviews=live.checkpoint_decisions(root,c,step) if checkpoint else ({},{})
-        def decorate(message,i):
+        bans={b['participant'] for b in live.checkpoint_blackballs(root,c)} if checkpoint and m.get('blackballPolicy') else set()
+        reported,workers=live.checkpoint_suspicions(root,c) if checkpoint and m.get('blackballPolicy') else (set(),set())
+        def decorate(message,i,participant):
             if not checkpoint or message['kind'] not in ('result','prior-result'):return
             accepted=acceptances.get(i);receipt=reviews.get(i)
-            message.update(responseStep=i+1,acceptance=accepted['decision'].capitalize() if accepted else '',canVerify=receipt is None)
+            message.update(responseStep=i+1,acceptance=accepted['decision'].capitalize() if accepted else '',canVerify=receipt is None or bool(receipt.get('method','local')=='local' and m.get('blackballPolicy') and manager and manager.ring0_verifier))
+            message.update(canReportSuspicion=bool(m.get('blackballPolicy') and participant not in bans and (not receipt or receipt.get('method')!='ring0-live')),responseSuspicious=i+1 in reported,workerSuspicious=False)
             if receipt:
-                message.update(status='Later arithmetic review: '+receipt['verdict'].upper(),reviewStatus=receipt['verdict'].upper(),reviewDetail=f"{'Ring 0 (simulated)' if receipt.get('method')=='ring0' else 'Local'} · Expected {receipt['expected']} · observed {receipt['observed']} · 1 synthetic review unit. Wallet proxies unchanged.")
+                method=receipt.get('method','local')
+                label={'ring0':'Ring 0 (simulated)','ring0-live':'Ring 0 (live lab)'}.get(method,'Local')
+                cost_detail=f"{receipt['hub']['charged_credits']} lab credits" if method=='ring0-live' else '1 synthetic review unit'
+                message.update(status='Later arithmetic review: '+receipt['verdict'].upper(),reviewStatus=receipt['verdict'].upper(),reviewDetail=f"{label} · Expected {receipt['expected']} · observed {receipt['observed']} · {cost_detail}. Wallet proxies unchanged." + (' Participant blackballed in lab.' if receipt['participant'] in bans else ''))
         for prior in obs['history']:
             prefix=f"history-{r}-{prior['step']}-"
             for message in observation_rows(prior['event'],0)[:2]:
                 message['id']=prefix+message['id'];message['kind']='prior-'+message['kind']
-                decorate(message,prior['step']);result.append(message)
+                decorate(message,prior['step'],prior['event']['completion']['account']);result.append(message)
         current=observation_rows(e,cost)
-        for message in current:decorate(message,step)
+        for message in current:decorate(message,step,item['account'])
         result.extend(current)
         if checkpoint:
-            result.append(row('checkpoint-mode','Checkpoint review','Captured history; no automatic verification',e['checkpoint']['id']))
+            result.append(row('checkpoint-mode','Checkpoint review','Captured history; verification may be user-requested or monitored',e['checkpoint']['id']))
             receipt=reviews.get(step)
             if receipt:
-                result.append(row('checkpoint-review','Explicit arithmetic review',f"Expected {receipt['expected']} · observed {receipt['observed']} · 1 synthetic review unit. Recorded after original observation; wallet proxies unchanged.",receipt['verdict'].upper(),kind='evidence',status='valid' if receipt['verdict']=='match' else 'invalid',source='User-requested arithmetic comparison',assurance=receipt['scope']))
+                result.append(row('checkpoint-review','Explicit arithmetic review',f"Expected {receipt['expected']} · observed {receipt['observed']} · {receipt['hub']['charged_credits']+' lab credits' if receipt.get('method')=='ring0-live' else '1 synthetic review unit'}. Recorded after original observation; wallet proxies unchanged.",receipt['verdict'].upper(),kind='evidence',status='valid' if receipt['verdict']=='match' else 'invalid',source='Recorded arithmetic comparison',assurance=receipt['scope']))
         return result+[execution]
     raise ValueError('unknown operation')
 
@@ -196,20 +218,42 @@ def evaluator_report(root,campaign):
     from tools import byzantine_agent_checkpoint as cp
     m,obs,_,_,total=live.snapshot(Path(root),campaign,history_limit=10000)
     if m.get('evidenceClass')!=cp.SCOPE:raise ValueError('Evaluator report requires checkpoint review')
-    capture=cp.read_copy(Path(root)/campaign,m);cid=capture['checkpoint_id']
-    source=cp.cp._read(cp.ROOT,cid)
-    private=json.loads((cp.ROOT/'evaluator-only'/(cid+'.json')).read_bytes())
+    dynamic=m['plan']['config'].get('unfold')
+    if dynamic:
+        source=cp.load(m['plan']['config']['checkpoint']);cid=source['checkpoint_id']
+        if cp.cp.digest(cp.cp.encoded(source))!=m['plan']['checkpointDigest']:raise ValueError('Lab source changed')
+        events=[x['event'] for x in obs['history']]+[obs['event']] if obs else []
+        committed=[dict(id=e['completion']['case_id'],query=e['checkpoint']['query'],response=e['completion']['answer'],selection=e['checkpoint']['selection']) for e in events]
+        rev,policy=live.current_policy(root,campaign,m)
+        workers,history=cp.economic_population(source,policy);used={x['id'] for x in committed}
+        bans=live.checkpoint_blackballs(root,campaign);excluded={b['participant'] for b in bans};key=live.lab_key(root,campaign)
+        workers=[w for w in workers if cp.participant_alias(key,w['facts']['wallet']) not in excluded]
+        history=[x for x in history if cp.participant_alias(key,x['wallet']) not in excluded]
+        fault=live.lab_fault(root,campaign,rounds=m['plan']['cases'])
+        activity=dict(blackballs=bans,maliciousResponse=fault,status=m['status'],revision=rev,policy=policy,eligibleWorkers=len(workers),remainingEligible=sum(x['id'] not in used for x in history),remainingPool=len(cp.cp.initial_eligible_population(source)[1])-len(used),selections=[dict(response=i,revision=x['selection']['revision'],minimum=x['selection']['policy']['minWorkerBridgeCredits'],maximum=x['selection']['policy']['maxRing3Price']) for i,x in enumerate(committed,1)])
+    else:
+        capture=cp.read_copy(Path(root)/campaign,m);cid=capture['checkpoint_id'];source=cp.cp._read(cp.ROOT,cid)
+        committed=capture['history'][:total];activity=None;fault=0
+    truth_path=cp.ROOT/'evaluator-only'/(cid+'.json')
+    def injected(item,i):
+        return dict(response=i,query=item['query']['operands'],answer=item['response'],injected=True)
+    if dynamic and not truth_path.exists():
+        defects=[injected(item,i) for i,item in enumerate(committed,1) if i==fault]
+        return dict(campaign=campaign,committed=total,defects=defects,truthAvailable=False,activity=activity,scope='Operator-only lab activity; captured evaluator labels unavailable')
+    private=json.loads(truth_path.read_bytes())
     if (private.get('schema')!='wec05bd.evaluator.v1' or private.get('checkpoint_id')!=cid or private.get('observable_sha256')!=cp.cp.digest(cp.cp.encoded(source))):raise ValueError('Evaluator capture integrity mismatch')
     truth={x['id']:x for x in private['cases']}
     defects=[]
-    for i,item in enumerate(capture['history'][:total],1):
+    for i,item in enumerate(committed,1):
         t=truth[item['id']]
-        if t['previously_undetected']:
+        if i==fault:
+            defects.append(injected(item,i))
+        elif t['previously_undetected']:
             defects.append(dict(response=i,query=item['query']['operands'],answer=item['response']))
-    return dict(campaign=campaign,committed=total,defects=defects,scope='Operator-only fixture ground truth; not verification evidence')
+    return dict(campaign=campaign,committed=total,defects=defects,truthAvailable=True,activity=activity,scope='Operator-only fixture ground truth; not verification evidence')
 
 
-def generate(token):
+def generate(token,ring0_available=False,ring0_price=None,bastion_available=False,*,default_rag=False):
     from tools import byzantine_agent_checkpoint as checkpoint_adapter
     from tools.byzantine_agent_checkpoint_catalog import discover
     catalog=discover(checkpoint_adapter.ROOT)
@@ -265,29 +309,94 @@ def generate(token):
     #mcel-workbench form:has([name=expectedCommitted]) button[hidden]{display:none!important}
     #mcel-workbench form:has([name=expectedCommitted]) [data-ba-next-hint]{margin:0;flex:1}
     #ba-evaluator-open{position:fixed;top:4px;right:10px;z-index:11;background:#263d50;color:#fff;border:1px solid #779dbb;border-radius:5px;padding:4px 8px;font-size:12px} #ba-evaluator-open[hidden]{display:none} body:has(#ba-evaluator-open:not([hidden])) #mcel-workbench-status{padding-right:130px}
+    #ba-lab-sidecar{position:fixed;right:0;top:36px;bottom:0;width:280px;padding:12px;overflow:auto;background:#102236;border-left:1px solid #29445e;z-index:9;color:#e2efff;font-size:13px}
+    #ba-lab-sidecar[hidden]{display:none!important} #ba-lab-sidecar h2{font-size:16px;margin:0 0 8px} #ba-lab-sidecar p{margin:6px 0} #ba-lab-sidecar ol{padding-left:24px} #ba-lab-sidecar li{margin:5px 0} #ba-lab-sidecar .defect{color:#ffc08b}
+    body:has(#ba-lab-sidecar:not([hidden])) #mcel-workbench{margin-right:280px!important;width:calc(100% - 280px)!important}
+    @media(max-width:900px){#ba-lab-sidecar{position:relative;top:auto;width:100%;max-height:240px;grid-column:1/-1}body:has(#ba-lab-sidecar:not([hidden])) #mcel-workbench{margin-right:0!important;width:100%!important}}
+    [data-mcel-semantic-operational="byzantine-agent"] [data-mcel-region="interface-region:byzantine-agent.policy"]{grid-area:decision!important;min-width:0!important;padding:10px!important}
+    #mcel-workbench form:has([name=revision]) label:is([data-field=campaign],[data-field=revision]),#mcel-workbench form:has([name=revision]) button[type=reset]{display:none!important}
+    #mcel-workbench form:has([name=revision]){display:flex;flex-wrap:wrap;gap:8px;align-items:end} #mcel-workbench form:has([name=revision]) label{flex:1 1 9rem} #mcel-workbench [data-mcel-region][data-ba-policy-inactive]{display:none!important}
     #mcel-workbench form:has([name=step]) label{flex:1 1 12rem}
     #mcel-workbench form:has([name=step]){margin-bottom:14px}
     #mcel-workbench [data-mcel-mode-group]:not(:has([data-mcel-region]:not([hidden]))){display:none}
 
     """
-    page='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Byzantine Agent · Experimental Setup</title><style>'+css+'</style></head><body class="mcel-workbench-page"><p id="mcel-workbench-status" role="status" aria-live="polite">Mounting MCEL…</p><button id="ba-evaluator-open" type="button" hidden>Lab evaluator</button><dialog id="ba-evaluator-dialog" class="mi-dialog" aria-label="Lab evaluator — operator only"><header class="mi-dialog-head"><h2>Lab evaluator — operator only</h2><button type="button" id="ba-evaluator-close">Close</button></header><p>Fixture ground truth. Not available to Agent decision logic and not verification evidence.</p><div id="ba-evaluator-output"></div></dialog><div id="mcel-workbench"></div>'
-    for k,v in [('ir',ir),('plan',plan),('token',token),('checkpoints',catalog),('form',dict(order=['environment','executionMode','checkpoint',*[k for k in exp.DEFAULTS if k!='environment']],multiline=[k for k in exp.DEFAULTS if k.endswith('Levels')],labels={'checkpoint':'Trust checkpoint name or exact ID','executionMode':'Execution mode','defectivePctLevels':'Defective fixture percentage (not Worker population)','modelLevels':'Model candidates (planning only)','trustIncreaseLevels':'Trust increase multiplier (BA plan only)','trustReductionLevels':'Trust reduction multiplier (BA plan only)','discrepancyPriorityLevels':'Discrepancy priority (BA plan only)','ragThresholdLevels':'RAG threshold (BA plan only)','checkerTrustLevels':'Checker threshold (BA plan only)','retrospectivePctLevels':'Retrospective sampling (BA plan only)','budgetPctLevels':'Verification budget (BA plan only)'}))]:
+    css+="""
+    #ba-primary-nav{position:fixed;right:136px;top:3px;z-index:12;display:flex;gap:4px}
+    #ba-primary-nav button,#ba-monitor button{background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:5px 12px;font-weight:650;cursor:pointer}
+    #ba-primary-nav button[aria-pressed=true]{background:#175d49;border-color:#8fdfb0}
+    body #mcel-workbench-status{padding-right:440px!important}
+    #mcel-workbench[hidden],#ba-monitor[hidden],#ba-bastion[hidden]{display:none!important}
+    #ba-bastion{grid-row:2;overflow:auto;min-height:0;padding:16px;background:#101e2e;color:#e5f4ff;border:1px solid #344b60;border-radius:8px} #ba-bastion pre{white-space:pre-wrap;overflow-wrap:anywhere} #ba-bastion li{margin:6px 0}
+    #ba-monitor{grid-row:2;overflow:auto;min-height:0;padding:16px;background:#101e2e;color:#e5f4ff;border:1px solid #344b60;border-radius:8px}
+    body:has(#ba-lab-sidecar:not([hidden])) #ba-monitor{margin-right:280px}
+    #ba-monitor h2{margin:0 0 8px;font-size:18px} #ba-monitor p{margin:6px 0}
+    #ba-monitor .ba-monitor-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0}
+    #ba-monitor .ba-monitor-metrics div{padding:12px;background:#20374e;border:1px solid #344f66;border-radius:6px}
+    #ba-monitor .ba-monitor-metrics strong{display:block;font-size:22px;margin-top:4px}
+    #ba-monitor input{width:70px;background:#14273d;color:#fff;border:1px solid #52768e;border-radius:4px;padding:6px}
+    #ba-monitor button:disabled{opacity:.45;cursor:not-allowed}
+    #ba-monitor ul{padding-left:20px} #ba-monitor li{padding:5px 0}
+    #ba-monitor-wallets,#ba-monitor-transactions{overflow:auto;max-height:360px}
+    #ba-monitor table{border-collapse:collapse;width:100%;font-size:.85rem} #ba-monitor td,#ba-monitor th{padding:6px;text-align:left;border-bottom:1px solid #344f66;overflow-wrap:anywhere} #ba-monitor th{position:sticky;top:0;background:#20374e}
+    @media(max-width:900px){body:has(#ba-lab-sidecar:not([hidden])) #ba-monitor{margin-right:0} }
+    """
+    page='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Byzantine Agent · Experimental Setup</title><style>'+css+'</style></head><body class="mcel-workbench-page"><p id="mcel-workbench-status" role="status" aria-live="polite">Mounting MCEL…</p><nav id="ba-primary-nav" aria-label="Agent areas"><button id="ba-agent-nav" type="button" aria-pressed="true">Agent</button><button id="ba-bastion-nav" type="button" aria-pressed="false" hidden>Bastion</button><button id="ba-monitor-nav" type="button" aria-pressed="false">Monitor</button></nav><button id="ba-evaluator-open" type="button" hidden>Lab evaluator</button><dialog id="ba-evaluator-dialog" class="mi-dialog" aria-label="Lab evaluator — operator only"><header class="mi-dialog-head"><h2>Lab evaluator — operator only</h2><button type="button" id="ba-evaluator-close">Close</button></header><p>Fixture ground truth. Not available to Agent decision logic and not verification evidence.</p><div id="ba-evaluator-output"></div></dialog><div id="mcel-workbench"></div><section id="ba-bastion" hidden aria-label="Bastion workspace"><h2>Bastion workspace</h2><p id="ba-bastion-state" role="status">Ready</p><p>Native Btrfs · accepted arithmetic responses and dependent running total · provisional work is not a certified result.</p><pre id="ba-bastion-summary"></pre><h3>Latest recovery</h3><pre id="ba-bastion-recovery"></pre><h3>Transaction assurance</h3><ul id="ba-bastion-assurance"></ul><h3>Checkpoint history</h3><ul id="ba-bastion-checkpoints"></ul></section><section id="ba-monitor" hidden aria-label="Ring 0 Monitor"><h2>Ring 0 Monitor</h2><p id="ba-monitor-state" role="status">Loading Monitor status…</p><p>Separate enrolled Ring 0 Worker bank · lab credits · committed arithmetic observations only</p><div><label>Concurrent verifications <input id="ba-monitor-concurrency" type="number" min="1" step="1" value="1"></label> <button id="ba-monitor-apply" type="button">Apply</button> <button id="ba-monitor-pause" type="button">Pause monitoring</button> <button id="ba-monitor-resume" type="button">Resume monitoring</button></div><div class="ba-monitor-metrics" id="ba-monitor-metrics"></div><h3>Active verifications</h3><ul id="ba-monitor-active"></ul><h3>Verification history</h3><ul id="ba-monitor-history"></ul><h3>Requester intelligence · owner inspection</h3><p id="ba-monitor-reporter"></p><p>Candidate value = confirmed defects / distinct flags × confirmed flagged defects for this wallet. No payouts implemented. Only qualified Ring 0 findings count.</p><h3>Worker identities and value added</h3><div id="ba-monitor-wallets"></div><h3>Transaction report history</h3><div id="ba-monitor-transactions"></div><p id="ba-monitor-error" role="alert"></p></section><aside id="ba-lab-sidecar" aria-label="Stable Hub Lab — operator only" hidden><h2>Stable Hub Lab</h2><p>Operator only · not Agent evidence</p><div id="ba-lab-activity"></div></aside>'
+    if bastion_available:page=page.replace('aria-pressed="false" hidden>Bastion','aria-pressed="false">Bastion')
+    # The laboratory owns navigation. Keep the original MCEL workbench mounted
+    # in its own experiment region; switching views never changes its authority.
+    rag_view=(ROOT/'tools/stable_hub_lab/rag_observer_ui.html').read_text(encoding='utf-8')
+    if default_rag:rag_view=rag_view.replace('id="ba-rag-page"','id="ba-rag-page" data-default-view="true"',1)
+    head,legacy=page.split('<body class="mcel-workbench-page">',1)
+    nav_start=legacy.index('<nav id="ba-primary-nav"');nav_end=legacy.index('</nav>',nav_start)+len('</nav>')
+    nav=legacy[nav_start:nav_end].replace('<nav ','<div ',1).replace('</nav>','</div>')
+    legacy=legacy[:nav_start]+legacy[nav_end:]
+    evaluator='<button id="ba-evaluator-open" type="button" hidden>Lab evaluator</button>'
+    legacy=legacy.replace(evaluator,'',1)
+    page=head+'<body class="mcel-workbench-page">'+rag_view.replace('<!-- BA_LEGACY_NAV -->',nav+evaluator).replace('<!-- BA_LEGACY_VIEW -->','<section id="ba-legacy-page" aria-label="Arithmetic verification" hidden>'+legacy+'</section>')
+    for k,v in [('ir',ir),('plan',plan),('token',token),('checkpoints',catalog),('form',dict(order=['environment','executionMode','checkpoint','minWorkerBridgeCredits','maxRing3Price','fixtureRing3Price','maliciousResponse','unfold',*[k for k in exp.DEFAULTS if k!='environment']],multiline=[k for k in exp.DEFAULTS if k.endswith('Levels')],labels={'maliciousResponse':'Lab only: malicious response number (0 = no forced fault)','minWorkerBridgeCredits':'Minimum Worker bridged balance (credits)','maxRing3Price':'Maximum Ring 3 request price (credits)','fixtureRing3Price':'Simulated Ring 3 asking price (credits)','checkpoint':'Trust checkpoint name or exact ID','executionMode':'Execution mode','defectivePctLevels':'Defective fixture percentage (not Worker population)','modelLevels':'Model candidates (planning only)','trustIncreaseLevels':'Trust increase multiplier (BA plan only)','trustReductionLevels':'Trust reduction multiplier (BA plan only)','discrepancyPriorityLevels':'Discrepancy priority (BA plan only)','ragThresholdLevels':'RAG threshold (BA plan only)','checkerTrustLevels':'Checker threshold (BA plan only)','retrospectivePctLevels':'Retrospective sampling (BA plan only)','budgetPctLevels':'Verification budget (BA plan only)'}))]:
         page+=f'<script type="application/json" id="ba-{k}">{safe(v)}</script>'
     for path in assets:
         source=(ROOT/path).read_text(encoding='utf-8');assert '</script' not in source.lower();page+='<script>\n'+source+'\n</script>'
     page+='''<script>
 const load=k=>JSON.parse(document.getElementById('ba-'+k).textContent);
 const variants=(field,actions)=>({field,actions:actions.map(([value,label])=>({value,label}))});
-const allowed={configure:['experiment-lab','configure-experiment','configureExperiment','consequential'],inspect:['recorded-experiments','inspect-experiment','inspectExperiment','external-read'],control:['campaign-lifecycle','control-campaign','controlCampaign','consequential'],advance:['campaign-lifecycle','advance-experiment','advanceExperiment','consequential']};
+const allowed={configure:['experiment-lab','configure-experiment','configureExperiment','consequential'],inspect:['recorded-experiments','inspect-experiment','inspectExperiment','external-read'],control:['campaign-lifecycle','control-campaign','controlCampaign','consequential'],advance:['campaign-lifecycle','advance-experiment','advanceExperiment','consequential'],policy:['campaign-lifecycle','update-economic-policy','updateEconomicPolicy','consequential']};
 const permitted=r=>{const a=allowed[r.operation];return r.appId==='byzantine-agent'&&a&&r.capabilityId==='capability:'+a[0]&&r.intentId==='intent:'+a[1]&&r.effectId==='effect:'+a[1]+'.request'&&r.runtimeMethod===a[2]&&r.risk===a[3];};
 let following=false,campaign='',timer=null,polling=false,revision=0,followMode='live',cursor=0,atFrontier=false;
 const status=document.getElementById('mcel-workbench-status');
 const root=document.getElementById('mcel-workbench');
 const replayForm=()=>root.querySelector('form:has([name=step])');
-const controlForm=()=>root.querySelector('form:has([name=campaign]):not(:has([name=step])):not(:has([name=expectedCommitted]))');
+const controlForm=()=>root.querySelector('form:has([name=campaign]):not(:has([name=step])):not(:has([name=expectedCommitted])):not(:has([name=revision]))');
+const policyForm=()=>root.querySelector('form:has([name=revision])');
 const nextForm=()=>root.querySelector('form:has([name=expectedCommitted])');
-let interactive=false,nextAllowed=false,checkpointMode=false,lastInspect='live';
-function nextState(enabled,count=0,reviewed=false){nextAllowed=enabled;const f=nextForm();if(!f)return;f.elements.campaign.value=campaign;f.elements.expectedCommitted.value=count;for(const button of f.querySelectorAll('button[type=submit]')){const action=button.dataset.mcelSubmitValue;button.hidden=checkpointMode?action==='next':action!=='next';button.disabled=!enabled;button.setAttribute('aria-disabled',String(button.disabled));}f.hidden=!interactive||checkpointMode;f.querySelector('[data-ba-next-hint]').textContent=enabled?('Review the response, then advance one query.'):'Waiting for the current observation, or campaign is not at a decision boundary.';}
+let interactive=false,nextAllowed=false,checkpointMode=false,lastInspect='live',policyIdentity='',sidecarEpoch=0,agentBusy=0;
+const sidecar=document.getElementById('ba-lab-sidecar');
+const sidecarActivity=document.getElementById('ba-lab-activity');
+function showPolicy(data,c){
+ const form=policyForm(),entry=data.find(x=>x.id==='live-policy');if(!form)return;
+ form.closest('[data-mcel-region]').toggleAttribute('data-ba-policy-inactive',!entry);
+ sidecar.hidden=!entry;if(!entry)return;
+ const identity=c+':'+entry.responseStep;if(identity!==policyIdentity){policyIdentity=identity;form.elements.campaign.value=c;form.elements.revision.value=entry.responseStep;form.elements.minimum.value=entry.detail;form.elements.maximum.value=entry.value;}
+ for(const button of form.querySelectorAll('button[type=submit]'))button.disabled=['COMPLETE','PAUSED','CANCELLED','INCOMPLETE'].includes(entry.status);
+ refreshSidecar(c);
+}
+async function refreshSidecar(c){
+ const epoch=++sidecarEpoch;try{const response=await fetch('/api/lab-evaluator',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify({campaign:c})});const data=await response.json();if(!response.ok)throw Error(data.error);if(epoch!==sidecarEpoch||c!==campaign||sidecar.hidden)return;
+ const a=data.activity;if(!a)return;const lines=[a.status,`Policy revision ${a.revision} · minimum ${a.policy.minWorkerBridgeCredits} credits · maximum ${a.policy.maxRing3Price} credits`,`Lab asking price ${a.policy.fixtureRing3Price} credits`,`${a.eligibleWorkers} eligible wallets · ${a.remainingEligible} matching unused responses`,`${a.remainingPool} total unused responses`,`${(a.blackballs||[]).length} blackballed wallets`,a.maliciousResponse?`Forced malicious response #${a.maliciousResponse} · ${data.committed>=a.maliciousResponse?'committed':'pending'}`:'No forced malicious response',data.truthAvailable?`${data.defects.length} defective among ${data.committed} committed responses`:'Evaluator truth unavailable'];
+ const content=lines.map(x=>{const p=document.createElement('p');p.textContent=x;return p;});const list=document.createElement('ol');const defects=new Set(data.defects.map(x=>x.response));const injected=new Set(data.defects.filter(x=>x.injected).map(x=>x.response));for(const item of a.selections.slice().reverse()){const li=document.createElement('li');li.textContent=`Response #${item.response} · policy ${item.revision}`+(injected.has(item.response)?' · Injected defect':defects.has(item.response)?' · Defective':'');if(defects.has(item.response))li.className='defect';list.append(li);}sidecarActivity.replaceChildren(...content,list);
+ }catch(e){if(epoch===sidecarEpoch&&!sidecar.hidden)sidecarActivity.textContent='Lab activity unavailable: '+e.message;}
+}
+function syncArithmeticComposer(){
+ const box=document.getElementById('ba-arithmetic-composer');if(!box)return;
+ const chooser=document.getElementById('ba-arithmetic-acceptance'),send=document.getElementById('ba-arithmetic-send');
+ chooser.hidden=!checkpointMode;chooser.disabled=!nextAllowed;
+ box.hidden=!interactive;
+ send.disabled=!nextAllowed||(checkpointMode&&!chooser.value);
+ document.getElementById('ba-arithmetic-draft').textContent=!nextAllowed?'Waiting for the current observation…':checkpointMode?'Accept the current response and request the next calculation.':'Request the next calculation.';
+ document.getElementById('ba-arithmetic-composer-hint').textContent=checkpointMode?'Choose an acceptance policy. Verification remains available on the response card.':'Send advances one query; historical observations cannot advance execution.';
+}
+function nextState(enabled,count=0,reviewed=false){nextAllowed=enabled;const f=nextForm();if(!f)return;f.elements.campaign.value=campaign;f.elements.expectedCommitted.value=count;for(const button of f.querySelectorAll('button[type=submit]')){const action=button.dataset.mcelSubmitValue;button.hidden=checkpointMode?action==='next':action!=='next';button.disabled=!enabled;button.setAttribute('aria-disabled',String(button.disabled));}f.hidden=!interactive||checkpointMode;f.querySelector('[data-ba-next-hint]').textContent=enabled?('Review the response, then advance one query.'):'Waiting for the current observation, or campaign is not at a decision boundary.';syncArithmeticComposer();}
 function setCampaign(c){campaign=c;document.getElementById('ba-evaluator-open').hidden=!c;for(const f of [replayForm(),controlForm()])if(f)f.elements.campaign.value=c;}
 const evaluatorDialog=document.getElementById('ba-evaluator-dialog');
 const evaluatorOutput=document.getElementById('ba-evaluator-output');
@@ -313,6 +422,7 @@ window.__baReady=(async()=>{try{
   window.__baApp=McelSemanticOperationalRuntime.mount(root,load('ir'),{expectedAppId:'byzantine-agent',presentation:'expert',workspacePlan:load('plan'),observationRefreshIntents:['intent:inspect-experiment'],formPresentation:{
     'experiment-setup':{...load('form'),submitVariants:variants('action',[['preview','Preview design'],['run','Run experiment']]),resultMessageRows:['campaign','eligibility']},
     'experiment-replay':{labels:{campaign:'Campaign ID (blank = latest recorded campaign)',run:'Run ID (blank = latest)',step:'Event index (zero-based)'},submitVariants:variants('operation',[['playback','Inspect event / pause display'],['live','Follow latest'],['play','Play from selected event'],['campaign-results','Campaign results'],['fixture-replay-check','Verify completed fixture']])},
+    'economic-policy':{labels:{minimum:'Minimum bridged credits',maximum:'Maximum Ring 3 price (credits)'}},
     'experiment-next':{submitVariants:variants('decision',[['next','Next query'],['provisional','Provisional'],['manual','Manual']])},
     'campaign-control':{submitVariants:variants('operation',[['pause','Pause campaign'],['resume','Resume campaign'],['cancel','Cancel campaign']])}},
     capabilities:{authorize:async r=>Boolean(permitted(r)),invoke:async r=>{
@@ -320,24 +430,25 @@ window.__baReady=(async()=>{try{
       if(r.operation==='inspect'&&!auto)stopFollow();if(r.operation==='inspect')lastInspect=args.operation;
       const epoch=revision;
       if(!auto)report('Processing '+(args.action||args.operation||r.operation)+'…');
-      try{
+      agentBusy++;try{
         const response=await fetch('/api/experiment',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify({operation:r.operation,arguments:args})});
         const data=await response.json();if(!response.ok)throw Error(data.error);
         const entry=data.find(x=>x.id==='campaign');
         if(auto&&epoch!==revision)throw Error('Historical view selected; live read superseded');
         if(r.operation==='configure'&&args.action==='run'&&entry){checkpointMode=args.design==='checkpoint-review';report('Campaign started: '+entry.detail);afterOperation(r.intentId,'live-observation-and-replay',()=>{interactive=args.executionMode==='interactive';begin(entry.detail,interactive?'live':'play');});}
         else if(r.operation==='configure'){const eligible=data.find(x=>x.id==='eligibility');report('Preview only · '+eligible.value+' · '+eligible.detail,eligible.value==='BLOCKED');afterOperation(r.intentId,'design-preview');}
-        else if(r.operation==='advance'&&entry){if(['verify-local','verify-ring0','reference-check'].includes(args.decision)){report('Arithmetic review recorded…');}else{nextState(false);report('Acceptance recorded · advancing…');afterOperation(r.intentId,'live-observation-and-replay',()=>begin(entry.detail,'live'));}}
+        else if(r.operation==='advance'&&entry){if(['verify-local','verify-ring0','reference-check'].includes(args.decision)){report('Arithmetic review recorded…');}else if(args.decision.startsWith('suspect-')){report('Suspicion recorded · no charge');}else{nextState(false);report('Acceptance recorded · advancing…');afterOperation(r.intentId,'live-observation-and-replay',()=>begin(entry.detail,'live'));}}
+        else if(r.operation==='policy'&&entry){report('Economic policy updated for subsequent requests');afterOperation(r.intentId,'live-observation-and-replay',()=>begin(entry.detail,'live'));}
         else if(r.operation==='control'&&entry){report('Campaign control requested: '+args.operation);afterOperation(r.intentId,'live-observation-and-replay',()=>begin(entry.detail,'live'));}
         else if(r.operation==='inspect'&&['live','play'].includes(args.operation)&&entry){setCampaign(entry.detail);const position=data.find(x=>x.id==='position');const f=replayForm();if(position&&f){f.elements.run.value=position.detail;f.elements.step.value=Number(position.value.split(' ')[0])-1;}const timeline=data.find(x=>x.id==='cursor');const progress=data.find(x=>x.id==='progress')?.value||'';const terminal=['COMPLETE','CANCELLED','PAUSED','INCOMPLETE'].includes(entry.value);const end=timeline?Number(timeline.detail)+1>=Number(progress.split(' ')[0]):true;
           interactive=data.find(x=>x.id==='execution-mode')?.value==='interactive';
-          checkpointMode=Boolean(data.find(x=>x.id==='checkpoint-mode'));const review=data.find(x=>x.id==='checkpoint-review');nextState(interactive&&entry.value==='WAITING_INPUT'&&end&&Boolean(timeline),Number(progress.split(' ')[0]),Boolean(review));
+          showPolicy(data,entry.detail);checkpointMode=Boolean(data.find(x=>x.id==='checkpoint-mode')||data.find(x=>x.id==='live-policy'));const review=data.find(x=>x.id==='checkpoint-review');nextState(interactive&&entry.value==='WAITING_INPUT'&&end&&Boolean(timeline),Number(progress.split(' ')[0]),Boolean(review));
           report('Campaign '+entry.value+' · '+progress+(entry.value==='WAITING_INPUT'&&end?(checkpointMode?' · Choose acceptance':' · Review response and click Next query')+(review?' · Arithmetic '+review.value:''):args.operation==='play'&&!end?' · replay '+timeline.value:''));
           followMode=args.operation;cursor=timeline?Number(timeline.detail)+1:args.step;atFrontier=end;
           if((terminal&&(args.operation==='live'||end))||(interactive&&entry.value==='WAITING_INPUT'&&end))stopFollow();else if(!auto){following=true;schedule();}}
         else {nextState(false);if(entry)setCampaign(entry.detail);const check=data.find(x=>x.id==='check');const selected=data.find(x=>x.id==='verified-run');if(selected){setCampaign(selected.value);replayForm().elements.run.value=selected.detail;}report(check?'Fixture verification: '+check.value:args.operation==='campaign-results'?'Campaign results loaded · '+entry.value:'Historical event displayed · live following paused',check?.value==='MISMATCH');}
         return data;
-      }catch(e){if(!auto||epoch===revision){report(e.message,true);if(auto)stopFollow();}throw e;}
+      }catch(e){if(!auto||epoch===revision){report(e.message,true);if(auto)stopFollow();}throw e;}finally{agentBusy--;}
     }}});
   root.addEventListener('mcel:parity-operation',event=>{
     if(event.detail?.phase!=='settled'||!nextView||nextView.intentId!==event.detail.intentId)return;
@@ -347,7 +458,7 @@ window.__baReady=(async()=>{try{
     setTimeout(async()=>{try{const receipt=await showView(pending.view);if(receipt.disposition!=='completed')throw Error('Workspace transition refused');pending.start?.();}catch(e){report(e.message,true);}},0);
   });
   root.addEventListener('mcel:view-transition',event=>{
-    if(event.detail?.stateId==='state:view'&&event.detail.value!=='live-observation-and-replay')stopFollow();
+    if(event.detail?.stateId==='state:view'&&event.detail.value!=='live-observation-and-replay'){stopFollow();sidecar.hidden=true;}
   });
   const evidenceNode=load('ir').surfaces.flatMap(s=>s.nodes||[]).find(n=>n.sourceName==='recorded-evidence'&&n.nodeKind==='collection');
   if(!evidenceNode)throw Error('Missing semantic evidence collection');
@@ -359,13 +470,21 @@ window.__baReady=(async()=>{try{
     const f=nextForm(),button=f.querySelector(`[data-mcel-submit-value="${decision}"]`);
     if(button&&!button.disabled)f.requestSubmit(button);
   };
-  const circumstances=McelSemanticInstrumentsShim.mountCircumstances(root,load('ir'),window.__baApp,{schema:'mcel.semantic-circumstances.v1',collection:evidenceNode.id,presentation:'conversation',canAcceptResponse,onResponseAccept:acceptResponse,onResponseVerify:async (step,method,observedCampaign)=>{if(!campaign||polling||campaign!==observedCampaign||!['local','ring0'].includes(method))return;const c=campaign;const f=replayForm();const selected=Number(f.elements.step.value);const run=f.elements.run.value;const wasFollowing=following;const wasMode=followMode;const viewMode=lastInspect;stopFollow();const result=await window.__baApp.execute('intent:advance-experiment',{campaign:c,expectedCommitted:step,decision:method==='ring0'?'verify-ring0':'verify-local'});if(result.disposition!=='completed')return;if(viewMode==='live'||viewMode==='play'&&atFrontier){await window.__baApp.execute('intent:inspect-experiment',{campaign:c,run:'',step:0,operation:'live'});}else{await window.__baApp.execute('intent:inspect-experiment',{campaign:c,run,step:selected,operation:'playback'});if(wasFollowing)begin(c,wasMode);}}});
+  const reviewOrReport=async (step,decision,observedCampaign)=>{if(!campaign||polling||campaign!==observedCampaign)return;const c=campaign;const f=replayForm();const selected=Number(f.elements.step.value);const run=f.elements.run.value;const wasFollowing=following;const wasMode=followMode;const viewMode=lastInspect;stopFollow();const result=await window.__baApp.execute('intent:advance-experiment',{campaign:c,expectedCommitted:step,decision});if(result.disposition!=='completed')return;if(viewMode==='live'||viewMode==='play'&&atFrontier){await window.__baApp.execute('intent:inspect-experiment',{campaign:c,run:'',step:0,operation:'live'});}else{await window.__baApp.execute('intent:inspect-experiment',{campaign:c,run,step:selected,operation:'playback'});if(wasFollowing)begin(c,wasMode);}};
+  const circumstances=McelSemanticInstrumentsShim.mountCircumstances(root,load('ir'),window.__baApp,{schema:'mcel.semantic-circumstances.v1',collection:evidenceNode.id,presentation:'conversation',ring0Available:__RING0_AVAILABLE__,ring0Price:__RING0_PRICE__,canAcceptResponse,onResponseAccept:acceptResponse,onResponseVerify:(step,method,c)=>['local','ring0'].includes(method)?reviewOrReport(step,method==='ring0'?'verify-ring0':'verify-local',c):undefined,onResponseSuspicion:(step,scope,c)=>scope==='response'?reviewOrReport(step,'suspect-response',c):undefined});
   window.__baApp.onDispose(()=>{stopFollow();circumstances.dispose();});
   // Presentation-only annotations on generated semantic controls. The backend
   // still validates every operation and owns all execution eligibility.
+  policyForm().closest('[data-mcel-region]').setAttribute('data-ba-policy-inactive','');
   const nf=nextForm();
   const nh=document.createElement('p');nh.dataset.baNextHint='';nh.setAttribute('role','note');nf.prepend(nh);
-  nf.addEventListener('submit',e=>{if(!nextAllowed){e.preventDefault();e.stopImmediatePropagation();return;}stopFollow();nextAllowed=false;for(const b of nf.querySelectorAll('button[type=submit]'))b.setAttribute('aria-disabled','true');},true);
+  nf.addEventListener('submit',e=>{if(!nextAllowed){e.preventDefault();e.stopImmediatePropagation();return;}stopFollow();nextAllowed=false;syncArithmeticComposer();for(const b of nf.querySelectorAll('button[type=submit]'))b.setAttribute('aria-disabled','true');},true);
+  const conversationRegion=root.querySelector('[data-mcel-region="interface-region:byzantine-agent.observations"] [data-presentation=conversation]');
+  const composer=document.createElement('form');composer.id='ba-arithmetic-composer';composer.className='ba-chat-composer';composer.hidden=true;composer.setAttribute('aria-label','Agent conversation controls');
+  composer.innerHTML='<div class="ba-chat-composer-row"><div id="ba-arithmetic-draft" class="ba-chat-draft" aria-live="polite"></div><select id="ba-arithmetic-acceptance" aria-label="Acceptance policy"><option value="">Choose acceptance</option><option value="manual">Manual</option><option value="provisional">Provisional</option></select><button id="ba-arithmetic-send" class="ba-chat-send" type="submit" aria-label="Send next turn" title="Send next turn" disabled>↑</button></div><p id="ba-arithmetic-composer-hint" class="ba-chat-composer-hint"></p>';
+  if(conversationRegion)conversationRegion.append(composer);
+  const chooser=composer.querySelector('select');chooser.onchange=syncArithmeticComposer;
+  composer.onsubmit=e=>{e.preventDefault();if(!nextAllowed||!interactive||composer.hidden)return;const decision=checkpointMode?chooser.value:'next';if(!['manual','provisional','next'].includes(decision))return;const f=nextForm(),button=f?.querySelector(`[data-mcel-submit-value="${decision}"]`);if(!button||button.disabled)return;f.requestSubmit(button);syncArithmeticComposer();};
   nextState(false);
   const setup=root.querySelector('form:has([name=design])');
   const hint=document.createElement('p');hint.dataset.baHint='';hint.setAttribute('role','note');setup.prepend(hint);
@@ -403,17 +522,17 @@ window.__baReady=(async()=>{try{
   checkpointPicker.value=catalog.selected;
   const advanced=document.createElement('optgroup');advanced.label='Advanced · legacy statistical experiments';
   const primary=Array.from(design.options).find(o=>o.value==='checkpoint-review');
-  primary.textContent='Trust checkpoint — historical review';
+  primary.textContent='Trust checkpoint — unfolding lab campaign';
   for(const option of Array.from(design.options))if(option!==primary)advanced.append(option);
   design.replaceChildren(primary,advanced);design.value='checkpoint-review';
-  const visibleFields=new Set(['environment','executionMode','design','checkpoint','rounds','recordReplay','action']);
+  const visibleFields=new Set(['environment','executionMode','design','checkpoint','rounds','minWorkerBridgeCredits','maxRing3Price','fixtureRing3Price','maliciousResponse','recordReplay','action']);
   function refreshCheckpointSetup(){
     const active=design.value==='checkpoint-review';
     setup.toggleAttribute('data-ba-checkpoint-first',active);
     checkpointPicker.value=checkpointField.value;
     for(const label of setup.querySelectorAll('label[data-field]')){
       const name=label.dataset.field;
-      label.hidden=active?!visibleFields.has(name):name==='checkpoint';
+      label.hidden=active?!visibleFields.has(name):['checkpoint','minWorkerBridgeCredits','maxRing3Price','fixtureRing3Price','maliciousResponse','unfold'].includes(name);
     }
     const run=setup.querySelector('[data-mcel-submit-value="run"]');
     const preview=setup.querySelector('[data-mcel-submit-value="preview"]');
@@ -426,7 +545,7 @@ window.__baReady=(async()=>{try{
       hint.textContent=catalog.entries.length?'Select a captured economy before starting.':'No usable trust checkpoint. Initialize one and restart the smoke host: '+catalog.initialize;
       run.title=hint.textContent;
     }else if(active){
-      hint.textContent=selected.workers+' wallets · '+selected.outstanding+' outstanding responses. Review the unverified response before requesting a check.'+(catalog.rejected.length?' '+catalog.rejected.length+' invalid capture(s) excluded.':'');
+      hint.textContent=selected.workers+' wallets · '+selected.outstanding+' outstanding responses. Responses are selected as the campaign unfolds; edit the economic policy during the run.'+(catalog.rejected.length?' '+catalog.rejected.length+' invalid capture(s) excluded.':'');
     }
   }
   checkpointPicker.addEventListener('change',()=>{checkpointField.value=checkpointPicker.value;refreshSetup();refreshCheckpointSetup();});
@@ -447,15 +566,83 @@ window.__baReady=(async()=>{try{
   replayForm().addEventListener('reset',()=>{stopFollow();setTimeout(()=>{campaign='';report('Replay selection reset. Blank campaign selects latest recorded campaign.');},0);});
   const tips={preview:'Calculate workload only; never start computation',playback:'Pause display and inspect the selected event',live:'Jump to newest committed event and follow new observations',play:'Play sequentially from the selected event', 'campaign-results':'Display committed campaign summaries','fixture-replay-check':'Reconstruct selected completed fixture (blank run: latest completed)',pause:'Pause computation at an observation boundary',resume:'Resume a paused campaign',cancel:'Cancel computation; preserve committed observations'};
   for(const button of root.querySelectorAll('[data-mcel-submit-value]'))if(tips[button.dataset.mcelSubmitValue])button.title=tips[button.dataset.mcelSubmitValue];
+  // Primary navigation is a presentation switch, never a lifecycle command.
+  const monitorPane=document.getElementById('ba-monitor');
+  const agentNav=document.getElementById('ba-agent-nav'),monitorNav=document.getElementById('ba-monitor-nav');
+  const monitorState=document.getElementById('ba-monitor-state'),monitorInput=document.getElementById('ba-monitor-concurrency');
+  const monitorError=document.getElementById('ba-monitor-error');
+  let monitorPoll=null,monitorBusy=false,monitorSequence=-1,agentMonitorSequence=-1,monitorCampaign='',monitorConfigured=false;
+  function renderIntelligence(data){
+    const r=data.reporter;
+    document.getElementById('ba-monitor-reporter').textContent=r?`${r.identity} · ${r.flags} distinct flags · ${r.confirmedDefects} confirmed defects · ${r.verifiedMatches} matches · ${r.unresolved} unresolved · effectiveness ${r.effectiveness}`:'No active campaign';
+    function table(id,headers,rows){const t=document.createElement('table');const head=t.createTHead().insertRow();for(const h of headers){const th=document.createElement('th');th.textContent=h;head.append(th);}const body=t.createTBody();for(const row of rows){const tr=body.insertRow();for(const value of row)tr.insertCell().textContent=String(value);}document.getElementById(id).replaceChildren(t);}
+    table('ba-monitor-wallets',['Synthetic wallet','Captured balance (credits)','Transactions','Flags','Confirmed flagged defects','Candidate value','Eligibility'],data.workers.map(w=>[w.wallet,w.availableCredits??'Unknown',w.transactions,w.flags,w.confirmedDefects,w.valueAdded,w.blackballed?'Blackballed':'Eligible']));
+    table('ba-monitor-transactions',['Response','Transaction','Synthetic wallet','Reported','Ring 0 outcome','Initiator'],data.transactions.map(t=>[t.response,t.transaction,t.wallet,t.flagged?'Yes':'No',t.verdict,t.initiator??'—']));
+  }
+  async function monitorRequest(action='status',concurrency=null){
+    const response=await fetch('/api/monitor',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify(action==='configure'?{action,concurrency}:{action})});
+    const data=await response.json();if(!response.ok)throw Error(data.error);return data;
+  }
+  function renderMonitor(data){
+    monitorState.textContent=data.state+(data.requesterRing===0?' · Ring 0 requester enrolled':' · Start with --ring0-worker');
+    monitorInput.max=String(data.workers||1);if(!monitorConfigured){monitorInput.value=String(data.concurrency||1);monitorConfigured=true;}
+    for(const [id,disabled] of [['ba-monitor-apply',!data.workers],['ba-monitor-pause',!data.workers||data.state==='Paused'],['ba-monitor-resume',!data.workers||data.state!=='Paused']])document.getElementById(id).disabled=disabled;
+    monitorInput.disabled=!data.workers;
+    const metrics=[['Monitoring Workers',data.workers],['On-demand Workers',__RING0_AVAILABLE__?1:0],['In progress',data.active.length],['Outstanding',data.outstanding],['Verified this session',data.completed],['Failed attempts',data.failed],['Wallets blackballed (campaign)',data.blackballs],['Reported responses',data.priorities['Reported response']],['Reported Workers (outstanding responses)',data.priorities['Reported Worker']],['Routine outstanding',data.priorities.Routine]];
+    document.getElementById('ba-monitor-metrics').replaceChildren(...metrics.map(([label,value])=>{const d=document.createElement('div'),b=document.createElement('strong');d.textContent=label;b.textContent=value;d.append(b);return d;}));
+    function list(id,items){document.getElementById(id).replaceChildren(...(items.length?items:['None']).map(x=>{const li=document.createElement('li');li.textContent=x;return li;}));}
+    list('ba-monitor-active',data.active.map(x=>`Worker ${x.worker} · response #${x.response} · ${x.reason} · ${x.campaign.slice(-8)}`));
+    list('ba-monitor-history',data.recent.map(x=>`${x.campaign.slice(-8)} · response #${x.response} · Worker ${x.worker} · ${x.reason} · ${x.verdict}${x.charge?' · '+x.charge+' lab credits':''}${x.error?' · '+x.error:''}`));
+    monitorError.textContent=data.error||'';monitorSequence=data.sequence;monitorCampaign=data.campaign;
+  }
+  async function refreshMonitor(action='status',value=null){
+    if(monitorBusy){if(action==='status')return;setTimeout(()=>refreshMonitor(action,value),100);return;}monitorBusy=true;
+    try{const data=await monitorRequest(action,value);renderMonitor(data);if(!monitorPane.hidden&&data.requesterRing===0){const intelligence=await monitorRequest('intelligence');if(!monitorPane.hidden)renderIntelligence(intelligence);}
+      // Refresh only the live frontier, not a historical replay or an open verification modal.
+      if(!root.hidden&&monitorCampaign===campaign&&monitorSequence!==agentMonitorSequence&&lastInspect==='live'&&atFrontier&&!agentBusy&&!polling&&!document.querySelector('dialog[open]')&&root.querySelector('[data-mcel-region]:not([hidden]) form:has([name=step])')){
+        agentMonitorSequence=monitorSequence;
+        await window.__baApp.execute('intent:inspect-experiment',{campaign,run:'',step:0,operation:'live'},'observation-follow');
+      }
+      if(!monitorPane.hidden&&campaign&&!sidecar.hidden)refreshSidecar(campaign);
+    }catch(e){monitorError.textContent=e.message;}finally{monitorBusy=false;}
+  }
+  const bastionPane=document.getElementById('ba-bastion'),bastionNav=document.getElementById('ba-bastion-nav');
+  let bastionBusy=false;
+  async function refreshBastion(){
+    if(bastionPane.hidden||bastionBusy)return;bastionBusy=true;
+    try{
+      const response=await fetch('/api/bastion',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify({action:'status'})});
+      const data=await response.json();if(!response.ok)throw Error(data.error||'Workspace unavailable');
+      document.getElementById('ba-bastion-state').textContent=data.state+(data.error?' · '+data.error:'');
+      document.getElementById('ba-bastion-summary').textContent=`Accepted responses: ${data.accepted??0} · Running total: ${data.total??0} · Checkpoints: ${data.checkpointCount??0} · Rollbacks: ${data.rollbacks??0}\nWorkspace SHA256: ${data.workspaceSha256??'—'}\nPending reassessment: ${(data.pending||[]).join(', ')||'None'}`;
+      const recovery=data.lastRecovery;document.getElementById('ba-bastion-recovery').textContent=recovery?`Restored before response #${recovery.beforeResponse} · Replaced: ${recovery.replaced.join(', ')} · Replayed: ${recovery.replayedResponses.join(', ')} · Preserved prefix: ${recovery.preservedPrefix}`:'No rollback yet';
+      const list=(id,rows)=>document.getElementById(id).replaceChildren(...rows.map(text=>{const li=document.createElement('li');li.textContent=text;return li;}));
+      list('ba-bastion-assurance',(data.assurance||[]).map(x=>`Response #${x.response} · ${x.status}`));
+      list('ba-bastion-checkpoints',(data.checkpoints||[]).map(x=>`Checkpoint ${x.checkpoint} · ${x.accepted} accepted · ${(x.seconds*1000).toFixed(1)} ms · ${x.workspaceSha256.slice(0,16)}`));
+    }catch(e){document.getElementById('ba-bastion-state').textContent=e.message;}finally{bastionBusy=false;}
+  }
+  function primaryArea(area){const isMonitor=area==='monitor',isBastion=area==='bastion';root.hidden=area!=='agent';monitorPane.hidden=!isMonitor;bastionPane.hidden=!isBastion;if(!isMonitor)for(const id of ['ba-monitor-reporter','ba-monitor-wallets','ba-monitor-transactions'])document.getElementById(id).replaceChildren();agentNav.setAttribute('aria-pressed',String(area==='agent'));monitorNav.setAttribute('aria-pressed',String(isMonitor));bastionNav.setAttribute('aria-pressed',String(isBastion));refreshMonitor();refreshBastion();}
+  agentNav.onclick=()=>primaryArea('agent');monitorNav.onclick=()=>primaryArea('monitor');bastionNav.onclick=()=>primaryArea('bastion');
+  const bastionPoll=setInterval(refreshBastion,750);window.__baApp.onDispose(()=>clearInterval(bastionPoll));
+  document.getElementById('ba-monitor-apply').onclick=()=>refreshMonitor('configure',Number(monitorInput.value));
+  document.getElementById('ba-monitor-pause').onclick=()=>refreshMonitor('pause');
+  document.getElementById('ba-monitor-resume').onclick=()=>refreshMonitor('resume');
+  if(__RING0_AVAILABLE__){monitorPoll=setInterval(()=>refreshMonitor(),750);refreshMonitor();}
+  window.__baApp.onDispose(()=>clearInterval(monitorPoll));
   refreshSetup();refreshCheckpointSetup();report('Ready · Checkpoint-first interactive review.');return true;
 }catch(e){status.textContent='MCEL mount refused: '+e.message;throw e;}})();
 </script></body></html>'''
-    return page.encode('utf-8'),result.report
+    rag_js=(ROOT/'tools/stable_hub_lab/rag_observer_ui.js').read_text(encoding='utf-8')
+    page=page.replace('</body></html>','<script>\n'+rag_js+'\n</script></body></html>')
+    return page.replace('__RING0_AVAILABLE__','true' if ring0_available else 'false').replace('__RING0_PRICE__',safe(ring0_price)).encode('utf-8'),result.report
 
 class Host:
-    def __init__(self,root=exp.REPORT_ROOT):
-        self.root=Path(root);self.token=secrets.token_urlsafe(32);self.lock=threading.Lock();self.manager=live.Campaigns(self.root)
-        self.html,self.compile_report=generate(self.token);outer=self
+    def __init__(self,root=exp.REPORT_ROOT,ring0_verifier=None,monitor_verifiers=(),bastion=None,*,default_rag=False):
+        self.root=Path(root);self.token=secrets.token_urlsafe(32);self.lock=threading.Lock();self.manager=live.Campaigns(self.root,ring0_verifier,bastion=bastion)
+        self.html,self.compile_report=generate(self.token,ring0_verifier is not None,getattr(ring0_verifier,'price',None),bastion is not None,default_rag=default_rag);outer=self
+        self.monitor=Monitor(self.manager,monitor_verifiers)
+        from tools.stable_hub_lab.rag_observer import RagSimulation
+        self.rag_simulation=RagSimulation(self.root/'rag-live')
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args): pass
             def send(self,status,value,kind='application/json'):
@@ -467,11 +654,28 @@ class Host:
                 self.send(404,{'error':'unknown route'})
             def do_POST(self):
                 if not self.local() or self.headers.get('Origin')!=f'http://127.0.0.1:{self.server.server_port}' or self.headers.get('X-BA-Token')!=outer.token:return self.send(403,{'error':'invalid local session authority'})
-                if self.path not in ('/api/experiment','/api/lab-evaluator'):return self.send(404,{'error':'unknown route'})
+                if self.path not in ('/api/experiment','/api/lab-evaluator','/api/monitor','/api/bastion','/api/rag-simulation'):return self.send(404,{'error':'unknown route'})
                 try:
                     length=int(self.headers.get('Content-Length','0'))
                     if not 0<length<=32768 or self.headers.get('Content-Type')!='application/json':raise ValueError('invalid request body')
                     data=json.loads(self.rfile.read(length))
+                    if self.path=='/api/rag-simulation':
+                        if not isinstance(data,dict) or not isinstance(data.get('action'),str):raise ValueError('Invalid recovery simulation request')
+                        if data['action']=='mission' and set(data)=={'action','prompt'}:
+                            return self.send(200,outer.rag_simulation.control('mission',data['prompt']))
+                        if set(data)!={'action'}:raise ValueError('Invalid recovery simulation request')
+                        return self.send(200,outer.rag_simulation.control(data['action']))
+                    if self.path=='/api/bastion':
+                        if data!={'action':'status'}:raise ValueError('Invalid Bastion request')
+                        return self.send(200,outer.manager.bastion_status())
+                    if self.path=='/api/monitor':
+                        if not isinstance(data,dict):raise ValueError('Invalid Monitor request')
+                        if data=={'action':'status'}:return self.send(200,outer.monitor.status())
+                        if data=={'action':'intelligence'}:return self.send(200,outer.monitor.intelligence())
+                        action=data.get('action')
+                        if (action in ('pause','resume') and set(data)=={'action'}) or (action=='configure' and set(data)=={'action','concurrency'}):
+                            return self.send(200,outer.monitor.control(action,data.get('concurrency')))
+                        raise ValueError('Invalid Monitor operation')
                     if self.path=='/api/lab-evaluator':
                         if not isinstance(data,dict) or set(data)!={'campaign'}:raise ValueError('Invalid evaluator request')
                         return self.send(200,evaluator_report(outer.root,data['campaign']))
@@ -486,12 +690,37 @@ class Host:
     def close(self):
         # Reject new campaigns and pause the current writer before tearing down
         # the HTTP host. The journal remains available for explicit resume.
-        try:self.manager.close()
+        try:
+            self.rag_simulation.close()
+            self.monitor.close()
+            self.manager.close()
         finally:
             self.server.shutdown();self.server.server_close();self.thread.join()
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true',help='host canonical MCEL head');p.add_argument('--open',action='store_true');p.add_argument('--config',type=Path,help='run or preview an explicit JSON configuration');p.add_argument('--defaults',action='store_true',help='print editable default configuration');a=p.parse_args(argv)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true',help='host canonical MCEL head');p.add_argument('--open',action='store_true');p.add_argument('--config',type=Path,help='run or preview an explicit JSON configuration');p.add_argument('--defaults',action='store_true',help='print editable default configuration');p.add_argument('--ring0-worker',action='store_true',help='start a disposable real Hub/FDB cluster with one enrolled verifier');p.add_argument('--ring0-price',help='Override the disposable Hub Ring 0 price in credits (requires --ring0-worker)');p.add_argument('--monitor-workers',type=int,default=None,help='Number of separate Ring 0 monitoring Workers (default 1; 0 disables; maximum 8)');p.add_argument('--bastion',action=argparse.BooleanOptionalAction,default=None,help='Native Docker/Btrfs workspace (default enabled with --ring0-worker)')
+    p.add_argument('--verify-rag-workspace', action='store_true', help='Run BA06D3 monitored deterministic RAG workspace qualification headlessly');p.add_argument('--verify-live-rag-workspace',action='store_true',help='Run BA06D4 with disposable real Hubs, Ring 0 Monitor and Docker/Btrfs');p.add_argument('--verify-qemu-rag-workspace',action='store_true',help='Run BA06D7B command recovery in one QEMU guest with live disposable Hubs');a=p.parse_args(argv)
+    if a.verify_qemu_rag_workspace:
+        defaults=vars(p.parse_args([]))
+        if any(v!=defaults[k] for k,v in vars(a).items() if k!='verify_qemu_rag_workspace'):p.error('--verify-qemu-rag-workspace is a standalone qualification')
+        from tools.stable_hub_lab.rag_live import qualify
+        result=qualify(observe=lambda event, **kwargs: None);print(json.dumps(result,indent=2));return 0 if result['ok'] else 1
+    if a.verify_live_rag_workspace:
+        defaults=vars(p.parse_args([]))
+        if any(v!=defaults[k] for k,v in vars(a).items() if k!='verify_live_rag_workspace'):p.error('--verify-live-rag-workspace is a standalone qualification')
+        from tools.stable_hub_lab.rag_live import qualify
+        result=qualify();print(json.dumps(result,indent=2));return 0 if result['ok'] else 1
+    if a.verify_rag_workspace:
+        defaults=vars(p.parse_args([]))
+        if any(v!=defaults[k] for k,v in vars(a).items() if k!='verify_rag_workspace'):p.error('--verify-rag-workspace is a standalone qualification')
+        from tools.stable_hub_lab.bastion_rag import qualify
+        result=qualify();print(json.dumps(result,indent=2));return 0 if result['ok'] else 1
+    if a.monitor_workers is not None and (not a.ring0_worker or not a.run or a.config or a.defaults or not 0<=a.monitor_workers<=MAX_MONITOR_WORKERS):p.error('--monitor-workers requires --run --ring0-worker and a count from 0 to 8')
+    if a.ring0_price is not None:
+        from main_computer.stable_hub_ring0 import parse_ring0_price_wei
+        if not a.ring0_worker or not a.run or a.config or a.defaults:p.error('--ring0-price requires --run --ring0-worker')
+        try:parse_ring0_price_wei(a.ring0_price)
+        except ValueError as e:p.error(str(e))
     if a.defaults:print(json.dumps(exp.DEFAULTS,indent=2));return 0
     if a.config:
         config=json.loads(a.config.read_text(encoding='utf-8'))
@@ -499,11 +728,52 @@ def main(argv=None):
         except ValueError as e:print(str(e));return 1
         print(json.dumps(result,indent=2));return 0
     if not a.run:p.error('choose --run, --config or --defaults')
-    h=Host()
+    if a.ring0_worker:
+        from tools import stable_hub_ring0_smoke as ring0_smoke
+        from tools.stable_hub_lab.ring0_verifier import Ring0Verifier
+        def interactive(path,directory,timeout,progress):
+            from contextlib import ExitStack
+            verifier=Ring0Verifier(path,directory,timeout=timeout,price=a.ring0_price)
+            with ExitStack() as cleanup:
+                cleanup.callback(verifier.close)
+                verifier.start();progress('ring0_worker_enrolled_and_connected',True)
+                print('RING0_SMOKE configured Ring 0 price:',verifier.price,'credits',flush=True)
+                # A real completed work request is required before advertising availability.
+                proof=verifier.verify({'operation':'add','operands':[1,11]})
+                progress('ring0_worker_arithmetic_roundtrip',proof['expected']=='12')
+                progress('ring0_worker_configured_price_charged',proof['charged_credits']==verifier.price)
+                if proof['expected']!='12':raise ValueError('Ring 0 Worker startup check failed')
+                monitors=[]
+                count=DEFAULT_MONITOR_WORKERS if a.monitor_workers is None else a.monitor_workers
+                for i in range(count):
+                    monitor=Ring0Verifier(path,Path(directory)/f'monitor-worker-{i+1}',timeout=timeout,monitor=True,
+                                           requester_key=monitors[0].requester_key if monitors else None)
+                    cleanup.callback(monitor.close);monitor.start()
+                    check=monitor.verify({'operation':'add','operands':[1,11]})
+                    if check['expected']!='12':raise ValueError('Monitor Worker startup check failed')
+                    monitors.append(monitor);progress(f'monitor_worker_{i+1}_roundtrip',True)
+                print(f'RING0_SMOKE Monitoring bank: {len(monitors)} · on-demand bank: 1',flush=True)
+                if a.bastion is not False:
+                    from tools.stable_hub_lab.agent_workspace import DockerBastion
+                    bastion=DockerBastion();cleanup.callback(bastion.close);bastion.start()
+                    _serve(a.open,verifier,monitors,bastion=bastion)
+                else:_serve(a.open,verifier,monitors)
+            return {'ok':True}
+        return 0 if ring0_smoke.run(interactive_session=interactive)['ok'] else 1
+    if a.bastion:
+        from tools.stable_hub_lab.agent_workspace import DockerBastion
+        bastion=DockerBastion()
+        try:bastion.start();return _serve(a.open,bastion=bastion)
+        finally:bastion.close()
+    return _serve(a.open)
+
+
+def _serve(open_browser,ring0_verifier=None,monitor_verifiers=(),bastion=None):
+    h=Host(ring0_verifier=ring0_verifier,monitor_verifiers=monitor_verifiers,bastion=bastion,default_rag=True)
     try:
         print('BYZANTINE AGENT MCEL',h.url,flush=True);print('REPORTS',exp.REPORT_ROOT,flush=True)
         print('Press Ctrl+C to stop the laboratory (active campaigns are paused).',flush=True)
-        if a.open:webbrowser.open(h.url)
+        if open_browser:webbrowser.open(h.url)
         # An indefinite threading.Event.wait() can block delivery of SIGINT
         # on Windows. Keep the main thread in a short, interruptible sleep.
         while True:time.sleep(0.2)

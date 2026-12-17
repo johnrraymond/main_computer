@@ -272,6 +272,7 @@ def test_failed_state_commit_reconciles_missing_uuid_without_duplicate_delete(tm
 
 def test_undeploy_admin_api_relay_cannot_reach_harness(tmp_path):
     from main_computer.slh.api import SLHAPI
+    from main_computer.slh.resident_api import ResidentSLHAPI
     from main_computer.slh.seh_deployment_management import management_request
     from tests.test_slh_seh_coolify_management_backend import _Authority
     root, _, _ = make_fixture(tmp_path)
@@ -279,7 +280,7 @@ def test_undeploy_admin_api_relay_cannot_reach_harness(tmp_path):
         assert args.operation == 'undeploy-seh'
         return {'status': 'PLAN_ONLY', 'remote_mutation': False}
     manager = SLHSEHDeploymentManager(root=root, harness_runner=runner)
-    api=SLHAPI(_Authority(), seh_deployment_manager=manager)
+    api=ResidentSLHAPI(_Authority(), seh_deployment_manager=manager)
     path='/v1/local/seh/deployment/harness'
     body={'action':'undeploy-seh', 'execute':False, 'expected_generation':None,'confirm':None}
     assert api.call('POST', path, body, token='', loopback=True)[0] == 200

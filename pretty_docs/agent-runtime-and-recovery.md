@@ -124,3 +124,21 @@ Initial release scope excludes candidate code execution and free-form semantic c
 - Evidence status: source-inspected documentation.
 - Model-backed verification: not run for documentation generation.
 - Authority rule: mounted implementation and focused tests override this guide when they disagree.
+
+## December 16 — BA06D to Engineering Agent integration
+
+The [Hub Lab closeout](byzantine-agent-mcel-lab.md#ba06d1d4--hub-lab-research-closeout-2026-12-16)
+qualifies bounded retrospective correction and native checkpoint restoration
+using live disposable Hub verification. It adds a recovery capability, not a
+new authority to admit knowledge, execute commands or spend credits.
+
+Keep `AgentBastion` as the independent verified-admission boundary. Provisional
+inputs and their dependent artifacts belong only to an isolated, bounded
+review workspace; a checkpoint does not make them verified knowledge. Existing
+review, financial, scope and human approval boundaries remain unchanged.
+The first integration workload is the fixed benign LRA documentation review,
+with a host-owned deterministic evaluator and no source mutation or external
+side effects. The [BA07 handoff](ba07-engineering-agent-handoff.md) establishes
+the next acceptance gate and the distinction between laboratory recovery and
+production admission. The earlier LRA consolidation table remains historical
+planning, not a claim that the integration has shipped.

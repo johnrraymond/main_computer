@@ -13,7 +13,8 @@ from main_computer.mcel_slh_application import render_slh_page
 from main_computer.mcel_slh_first_run import SlhFirstRunController, FirstRunError
 from main_computer.slh.organization_state import read_config, save_config, DEFAULTS
 from main_computer.slh.organization_controller import OrganizationController
-from main_computer.slh.api import ENDPOINTS, SLHAPI
+from main_computer.slh.api import ENDPOINTS
+from main_computer.slh.resident_api import ResidentSLHAPI
 from main_computer.slh.authority import SLHError
 
 
@@ -117,7 +118,7 @@ def test_reconfigure_endpoint_is_an_authorized_loopback_operation():
     class Controller:
         def reconfigure_and_enable(self, changes):
             raise AssertionError('unauthorized mutation')
-    api = SLHAPI(Authority(), organization_controller=Controller())
+    api = ResidentSLHAPI(Authority(), organization_controller=Controller())
     status, failure = api.call('POST', route.path, {'host': '127.0.0.1', 'api_port': 9001},
                                loopback=True)
     assert status == 401 and failure['error']['code'] == 'AUTH_REQUIRED'

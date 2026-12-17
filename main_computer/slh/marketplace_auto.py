@@ -285,8 +285,7 @@ class AutomaticMarketplace:
         """Administrator-only caller; obtain an MSK without exposing its ID."""
         from .pinky_sweep import load_organization_signer
         from .organization_wallet import HubCreditReader, discover_financial_network
-        from main_computer.hub_cli_live_session import issue_cli_multisession_authorization
-        from types import SimpleNamespace
+        from main_computer.hub_multisession_client import issue_cli_multisession_authorization, MultisessionWallet
         with self._lock:
             if self.wallet_service is None:
                 raise SLHError('ORG_WALLET_SERVICE_UNAVAILABLE', 503)
@@ -303,7 +302,7 @@ class AutomaticMarketplace:
             reader = HubCreditReader(url, pin)
             identity, _, hub, cluster, chain = discover_financial_network(reader, url, binding)
             auth = issue_cli_multisession_authorization(url,
-                wallet=SimpleNamespace(address=signer, private_key=secret), stable_identity=identity,
+                wallet=MultisessionWallet(address=signer, private_key=secret), stable_identity=identity,
                 post_json=lambda path, body: reader.request('POST', path, body), origin='org-slh')
             kid = auth['multisession_key_id']
             proof = self.wallet_service._validate(reader, kid, cluster_id=cluster, chain_id=chain)

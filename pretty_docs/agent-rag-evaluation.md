@@ -117,3 +117,44 @@ Run `python -m tools.lra03b_workload_benchmark --cases 128` for a local directed
 Run `python -u -m tools.lra03c_ai_discovery --calls 8` explicitly to sample the existing local Ollama provider (`gemma4:26b-a4b-it-q4_K_M`, loopback, no tools or fallback). Each call receives the reviewed single-file requester packet and a host-defined search focus. The model returns the existing bounded trace envelope, with no executable code or authority fields. The raw final response is submitted to the existing Bastion against a pre-recorded request identity; there is no JSON repair or partial promotion. Empty results, false witnesses and malformed responses do not create knowledge. A provider failure terminates the run without automatic retry.
 
 The diagnostic arm separately replays each distinct valid candidate and compares it with the same number of seeded baseline candidates. Individual diagnostic witnesses from a rejected batch are **not admitted knowledge**. Report unused slots, malformed/invalid responses, duplicates, elapsed discovery/admission/replay time, and provider-reported token counts separately. These comparisons are conditional on valid candidate count, not equal cost or exhaustive coverage. The report's `completed` status denotes completed provider attempts, not evidence of intelligence superiority. The isolated lab has no real settlements, and economic advantage remains unestablished. The source identity is the reviewed one-file lab manifest, not a Git release identity. Live provider performance must be measured on the operator's machine. The local inference server is assumed to be a trusted transport; production hostile transport resource limits and OS/deployment qualification remain separate obligations.
+
+## BA06D7E integration gap and qualification gates
+
+Source audit: December 16, 2026 repository export `main_computer_test-20261216-184710.zip`
+with BA07A1 and BA06D7A–D overlays. This is a scoped audit, not a fresh production
+certification or a complete call-graph review. The lab's deterministic `guide-set`
+command vocabulary and pinned reference document remain controlled fixtures.
+The QEMU disk smoke passed on the operator's machine; full Agent VM restart,
+crash durability, and adversarial isolation are not implied. A browser fold
+neither admits knowledge nor changes the Agent's computational history.
+
+| Boundary | Existing authority | Remaining gate |
+| --- | --- | --- |
+| Retrieval and orchestration | `rag_retriever.py`, `rag_harness.py`, `ai/rag/orchestration.py` | Use the mounted scoped RAG path in a separately qualified bounded workload; compare exact-source grounding and terminal correctness. |
+| Knowledge admission | `ai/rag/agent_bastion.py` | Reuse approved source, quarantine and verified admission for provisional review artifacts; demonstrate no invalidated evidence enters authoritative context. |
+| Paid request reconciliation | `slh/public_requests.py`, requester spend guard, Hub ledger | Review changed gateway identity and qualify existing oracle/admission suite; then verify stable request identity, budget and receipt reconciliation without duplicate settlement. |
+| Execution and rewind | `tools/stable_hub_lab/bastion_rag.py`, `bastion_cow.py`, QEMU backend | Run integrated native qualification; demonstrate restart of the entire VM and reconciliation of persistent checkpoints against external authority. Logical Agent reopen inside one guest is not a VM restart. |
+| Engineering mission | LRA04/LRA05 review lifecycle, `ba07-engineering-agent-handoff.md` | Complete clean/corrected bounded documentation review and retain REVIEW_PENDING; independently evaluate artifacts and preserve human approval. |
+| Presentation | BA06D7 observer; existing MCEL requirements BA-A21/A22 | Qualify projection and generated host parity independently; no browser state grants authority. UI folding does not replace model-context packing or provenance. |
+
+### Current regression evidence
+
+A focused host-side run of 13 test modules yielded 146 passes and 44 failures.
+All failures were in `tests/test_lra03b_requester_workload.py`, where the exact
+reviewed-source identity gate rejected the supplied gateway. The expected
+SHA-256 of `main_computer/slh/public_requests.py` is
+`a18b6513a190da1473b4901ac433c72ae826d6f34498a5d580dfe11b738ce473`;
+the supplied bytes hash to
+`7581f2f81042bdc5f1548da243d7103073c28387234d67a2e1b7443ead6b6795`.
+Neither LF nor CRLF normalization reconciled the hashes. The gateway behavior
+was not reached by these rejected cases. Do not replace the reviewed digest
+merely to clear this gate: recover the previously reviewed revision, review the
+semantic diff, and rerun the bounded oracle and admission tests against the
+candidate before recording a new qualification identity. No hash, gateway or
+admission policy was changed by BA06D7E.
+
+Five targeted Chromium fixture tests passed, including recursive folding and
+historical observation boundaries. Docker was unavailable in the audit runtime;
+no live Hub/QEMU acceptance is claimed. Preserve the existing BA-A matrix and
+its evidence classes; the first integration target is the bounded Engineering
+Agent handoff, not a new general-purpose command or retrieval engine.

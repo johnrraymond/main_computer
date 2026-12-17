@@ -13322,6 +13322,19 @@
         });
       }
 
+      // SC29J7D: share the existing WebGL primitive writer, camera and shader
+      // without instantiating the shuttle's combat/scheduling subsystems.
+      window.MainComputerEncounterGraphics = Object.freeze({
+        createGeometry: () => new Shuttle3dGeometryWriter(),
+        perspective: shuttle3dPerspectiveMatrix,
+        lookAt: shuttle3dLookAtMatrix,
+        compile(gl) {
+          const context = {gl};
+          Shuttle3dVertexRenderer.prototype.compile.call(context);
+          return {program: context.program, locations: context.locations};
+        }
+      });
+
       window.MainComputerSceneViewer = {
         resolveScene,
         renderSceneSurface,

@@ -24,11 +24,14 @@ def test_facade_still_owns_only_its_two_server_entrypoints(report):
     assert report["facade_is_entrypoint_only"]
 
 
-def test_live_cli_still_imports_hub_compatibility_surface(report):
+def test_live_cli_uses_shared_authorization_without_hub_server_facade(report):
     callers = {x["symbol"]: x for x in report["historical_symbol_callers"]}
     assert "main_computer/cli.py" in callers["serve_hub"]["production_callers"]
     assert "main_computer/cli.py" in callers["register_worker_with_hub"]["production_callers"]
-    assert "main_computer/hub_cli_live_session.py" in callers["HUB_MULTISESSION_KEY_EXPECTED_CHAIN_ID"]["production_callers"]
+    assert "main_computer/hub_cli_live_session.py" not in callers.get("HUB_MULTISESSION_KEY_EXPECTED_CHAIN_ID", {}).get("production_callers", [])
+    edges = {row["source"]: set(row["direct_imports"]) for row in report["important_module_dependencies"]}
+    assert "main_computer.hub_multisession_client" in edges["main_computer/hub_cli_live_session.py"]
+    assert "main_computer.hub" not in edges["main_computer/hub_cli_live_session.py"]
 
 
 def test_legacy_worker_rest_still_has_harness_callers(report):

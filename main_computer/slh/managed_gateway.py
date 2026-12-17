@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from main_computer.worker_live_session import _WorkerHubLiveSessionClient
 from main_computer.model_execution_contract import (
     advertised_models, advertised_operations, request_contract, market_supports,
     verify_execution_result, ModelContractError,
@@ -654,7 +655,8 @@ class SLHManagedGateway:
     def serve(self):
         from websockets.sync.server import serve
         if not self.authority.initialized():raise RuntimeError('SLH administrator bootstrap required before worker listener')
-        with serve(self.handler,self.host,self.port,ssl=self.ssl_context,
+        # Disable optional permessage-deflate for consistent native and Python transport.
+        with serve(self.handler,self.host,self.port,ssl=self.ssl_context,compression=None,
                    max_size=2*1024*1024,max_queue=4,open_timeout=8) as server:
             self._server=server
             self.port=server.socket.getsockname()[1]
@@ -720,6 +722,79 @@ class SLHManagedGateway:
             self._thread.join(timeout=5)
 
 
+class _MarketplaceSlot(_WorkerHubLiveSessionClient):
+    def _handle_hub_message(self, message):
+        kind = str(message.get('type') or '')
+        if kind == 'hub.worker.closed':
+            # Hub sends this only after its owner/market/hold close
+            # commits. A different connection must not release ours.
+            expected = str(self.accepted.get('connection_id') or '')
+            exp_private_slot = (self.accepted.get('service') == 'main_computer.exp_fdb_hub'
+                                and not expected and 'connection_id' not in message)
+            if (self._slh_close_requested and message.get('ok') is True
+                    and (expected and str(message.get('connection_id') or '') == expected
+                         or exp_private_slot)):
+                self._slh_closed_confirmed = True
+            self._slh_close_ack.set()
+            return
+        if kind == 'hub.work.denied':
+            self._slh_scheduler.release(str(message.get('session_id') or ''))
+        if kind == 'hub.error' and self._slh_close_requested:
+            self._slh_close_ack.set()  # no success; fail closed
+        super()._handle_hub_message(message)
+
+    def _execute_work_offer(self, offer):
+        # Never use the upstream client's local debug-echo fast path.
+        result = self._slh_scheduler.execute_authorized(offer)
+        if not isinstance(result, dict):
+            raise RuntimeError('Managed worker returned invalid result')
+        result.setdefault('status', 'success')
+        result.setdefault('transport', 'slh-managed-worker')
+        return result
+
+    def _handle_work_offer(self, offer):
+        sid = str(offer.get('session_id') or '')
+        try:
+            # A mismatched Hub offer must never reserve this Worker.
+            # Closing the upstream session allows the Hub to release
+            # the accepted hold without authorizing wrong-model work.
+            self._slh_scheduler.reserve_public(sid, device_id=self._slh_device_id,
+                                     work=offer.get('work'))
+        except RuntimeError:
+            if not market_supports(self._slh_market, offer.get('work')):
+                self._request_hub_retirement()
+                return
+            # There is no Hub work-decline frame. Close gracefully so
+            # any Hub-side pending hold is settled by its existing
+            # durable close procedure. Never execute this offer.
+            if self._slh_device_id in self._slh_scheduler.withdrawals():
+                self._request_hub_retirement()
+                return
+            raise
+        try:
+            super()._handle_work_offer(offer)
+        except BaseException:
+            self._slh_scheduler.release(sid)
+            raise
+
+    def _request_hub_retirement(self):
+        with self._state_lock:
+            if self._slh_close_requested:
+                return
+            self._slh_close_requested = True
+        try:
+            self._send_json({'type': 'worker.close',
+                             'reason': 'slh_worker_bank_withdrawal'})
+        except (OSError, ConnectionError, RuntimeError):
+            # A lost socket is not proof of durable Hub settlement.
+            self._slh_close_ack.set()
+
+    def retire_with_hub_ack(self, timeout: float = 5.0) -> bool:
+        self._request_hub_retirement()
+        self._slh_close_ack.wait(timeout)
+        return self._slh_closed_confirmed
+
+
 class SLHMarketplaceProxy:
     """One Hub-acknowledged upstream session per live local Worker generation.
 
@@ -734,7 +809,6 @@ class SLHMarketplaceProxy:
         self._lock = threading.RLock()
 
     def connect_device(self, device_id: str, *, hub_url: str, auth: dict):
-        from main_computer.worker_live_session import _WorkerHubLiveSessionClient
         scheduler = self.gateway.scheduler
         if (not isinstance(auth, dict) or auth.get('kind') != 'multisession_key'
                 or not auth.get('multisession_key_id')):
@@ -753,86 +827,17 @@ class SLHMarketplaceProxy:
             if device_id in self.sessions:
                 raise RuntimeError('Upstream slot already exists')
 
-        class Slot(_WorkerHubLiveSessionClient):
-            def _handle_hub_message(self, message):
-                kind = str(message.get('type') or '')
-                if kind == 'hub.worker.closed':
-                    # Hub sends this only after its owner/market/hold close
-                    # commits. A different connection must not release ours.
-                    expected = str(self.accepted.get('connection_id') or '')
-                    exp_private_slot = (self.accepted.get('service') == 'main_computer.exp_fdb_hub'
-                                        and not expected and 'connection_id' not in message)
-                    if (self._slh_close_requested and message.get('ok') is True
-                            and (expected and str(message.get('connection_id') or '') == expected
-                                 or exp_private_slot)):
-                        self._slh_closed_confirmed = True
-                    self._slh_close_ack.set()
-                    return
-                if kind == 'hub.work.denied':
-                    scheduler.release(str(message.get('session_id') or ''))
-                if kind == 'hub.error' and self._slh_close_requested:
-                    self._slh_close_ack.set()  # no success; fail closed
-                super()._handle_hub_message(message)
-
-            def _execute_work_offer(self, offer):
-                # Never use the upstream client's local debug-echo fast path.
-                result = scheduler.execute_authorized(offer)
-                if not isinstance(result, dict):
-                    raise RuntimeError('Managed worker returned invalid result')
-                result.setdefault('status', 'success')
-                result.setdefault('transport', 'slh-managed-worker')
-                return result
-
-            def _handle_work_offer(self, offer):
-                sid = str(offer.get('session_id') or '')
-                try:
-                    # A mismatched Hub offer must never reserve this Worker.
-                    # Closing the upstream session allows the Hub to release
-                    # the accepted hold without authorizing wrong-model work.
-                    scheduler.reserve_public(sid, device_id=device_id,
-                                             work=offer.get('work'))
-                except RuntimeError:
-                    if not market_supports(market, offer.get('work')):
-                        self._request_hub_retirement()
-                        return
-                    # There is no Hub work-decline frame. Close gracefully so
-                    # any Hub-side pending hold is settled by its existing
-                    # durable close procedure. Never execute this offer.
-                    if device_id in scheduler.withdrawals():
-                        self._request_hub_retirement()
-                        return
-                    raise
-                try:
-                    super()._handle_work_offer(offer)
-                except BaseException:
-                    scheduler.release(sid)
-                    raise
-
-            def _request_hub_retirement(self):
-                with self._state_lock:
-                    if self._slh_close_requested:
-                        return
-                    self._slh_close_requested = True
-                try:
-                    self._send_json({'type': 'worker.close',
-                                     'reason': 'slh_worker_bank_withdrawal'})
-                except (OSError, ConnectionError, RuntimeError):
-                    # A lost socket is not proof of durable Hub settlement.
-                    self._slh_close_ack.set()
-
-            def retire_with_hub_ack(self, timeout: float = 5.0) -> bool:
-                self._request_hub_retirement()
-                self._slh_close_ack.wait(timeout)
-                return self._slh_closed_confirmed
-
         message = {'type': 'worker.auth', 'execution_protocol': 'durable-authorization-v1',
                    'multisession_authorization': auth, 'market': market,
                    'model': (market.get('models') or [''])[0],
                    'models': market.get('models', []), 'status': 'available',
                    'max_concurrency': 1}
-        client = Slot(hub_url=hub_url, worker_id='slh-' + device_id,
+        client = _MarketplaceSlot(hub_url=hub_url, worker_id='slh-' + device_id,
                       auth_message=message, work_executor=scheduler.execute_authorized,
                       timeout_s=8)
+        client._slh_scheduler = scheduler
+        client._slh_device_id = device_id
+        client._slh_market = market
         client._slh_generation = generation
         client._slh_close_ack = threading.Event()
         client._slh_close_requested = False

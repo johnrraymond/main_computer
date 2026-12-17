@@ -82,25 +82,53 @@ static inline int py3_decimal(const char *p){
     return 1;
 }
 /* Shared argv scanner. The caller owns the vector and supplies defaults.
- * S/I are value options; B is store_true. Strict long-option domain: no
- * abbreviations, positionals, help or argparse exit/usage emulation. */
-static inline int py3_scan_flags(const char *const *flags,const char *kinds,size_t count,
-                                const char *const *argv,size_t argc,const char **values){
-    for(size_t i=0;i<count;i++)values[i]=NULL;
+ * S/I/F/P are value arguments; B is store_true. Non-option schema names
+ * consume one positional token in declaration order. The scalar caller
+ * still supplies only long options and retains its original strict domain. */
+typedef int (*Py3ArgVisit)(void *,size_t,const char *);
+static inline int py3_scan_args(const char *const *flags,const char *kinds,size_t count,
+                                const char *const *argv,size_t argc,const char **values,
+                                Py3ArgVisit visit,void *context){
+    size_t positional=0;int has_positional=0,end_options=0;
+    for(size_t i=0;i<count;i++){values[i]=NULL;if(strncmp(flags[i],"--",2))has_positional=1;}
     for(size_t pos=0;pos<argc;){
         const char *arg=argv[pos++];size_t k=strlen(arg);
-        if(!py3_ascii(arg,k)||!strcmp(arg,"--"))return 0;
-        const char *eq=strchr(arg,'=');size_t name_len=eq?(size_t)(eq-arg):k;
-        size_t i=0;for(;i<count;i++)if(strlen(flags[i])==name_len&&!memcmp(flags[i],arg,name_len))break;
-        if(i==count)return 0;
-        if(kinds[i]=='B'){if(eq)return 0;values[i]="1";continue;}
-        const char *value;
-        if(eq)value=eq+1;
-        else{if(pos>=argc)return 0;value=argv[pos++];if(value[0]=='-'&&value[1]&&!py3_decimal(value))return 0;}
-        if(!py3_ascii(value,strlen(value))||(kinds[i]=='I'&&!py3_decimal(value)))return 0;
-        values[i]=value;
+        if(!py3_ascii(arg,k))return 0;
+        if(!end_options&&!strcmp(arg,"--")){if(!has_positional)return 0;end_options=1;continue;}
+        if(!end_options&&!strncmp(arg,"--",2)){
+            const char *eq=strchr(arg,'=');size_t name_len=eq?(size_t)(eq-arg):k;
+            size_t i=0;for(;i<count;i++)if(strlen(flags[i])==name_len&&!memcmp(flags[i],arg,name_len))break;
+            if(i==count)return 0;
+            if(kinds[i]=='B'){if(eq||(visit&&!visit(context,i,"1")))return 0;values[i]="1";continue;}
+            const char *value;
+            if(eq)value=eq+1;
+            else{
+                if(pos>=argc)return 0;
+                value=argv[pos++];
+                if(value[0]=='-'&&value[1]&&!py3_decimal(value)){
+                    /* Permit negative float tokens only for float converters;
+                     * the existing conversion routine validates the value. */
+                    if(kinds[i]!='F'||(value[1]!='.'&&(value[1]<'0'||value[1]>'9')))return 0;
+                }
+            }
+            if(!py3_ascii(value,strlen(value))||(kinds[i]=='I'&&!py3_decimal(value)))return 0;
+            if(visit&&!visit(context,i,value))return 0;
+            values[i]=value;
+        }else{
+            while(positional<count&&!strncmp(flags[positional],"--",2))positional++;
+            if(positional==count)return 0;
+            if(!end_options&&arg[0]=='-'&&arg[1]&&!py3_decimal(arg)&&
+                !(kinds[positional]=='F'&&(arg[1]=='.'||(arg[1]>='0'&&arg[1]<='9'))))return 0;
+            if(kinds[positional]=='I'&&!py3_decimal(arg))return 0;
+            if(visit&&!visit(context,positional,arg))return 0;
+            values[positional++]=arg;
+        }
     }
     return 1;
+}
+static inline int py3_scan_flags(const char *const *flags,const char *kinds,size_t count,
+                                const char *const *argv,size_t argc,const char **values){
+    return py3_scan_args(flags,kinds,count,argv,argc,values,NULL,NULL);
 }
 /* Obtain exactly the process argument vector, excluding argv[0]. */
 static inline int py3_process_argv(char **storage,const char ***args,size_t *argc){

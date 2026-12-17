@@ -18,6 +18,7 @@ from main_computer.foundationdb_native_client_activation import activate_native_
 
 from main_computer.credit_units import (
     credit_decimal_text_to_wei,
+    exact_selection_credit_wei,
     credit_wei_to_decimal_text,
     credit_wei_to_whole_credits_floor,
 )
@@ -38,8 +39,12 @@ STABLE_WORKER_SESSION_FDB_VALUE_CHUNK_BYTES = int(
 STABLE_HUB_DEV_ACCOUNT_CREDITS = Decimal(os.environ.get("MAIN_COMPUTER_STABLE_HUB_DEV_ACCOUNT_CREDITS", "1000"))
 
 
-class StableHubWorkerSessionError(ValueError):
-    """Raised when a stable Hub worker live-session request is malformed."""
+from main_computer.worker_market_contract import (
+    StableHubWorkerSessionError, _normalize_market_token, _normalize_market_tokens,
+    _decimal_from_value, _decimal_to_string, normalize_price,
+    normalize_worker_market_profile, normalize_request_market_constraints,
+    stable_partition_key_for_work,
+)
 
 
 _SHARED_STORE_LOCKS_GUARD = threading.Lock()
@@ -188,137 +193,6 @@ def stable_temporal_execution_metadata(
         "task_queue": task_queue,
         "status": "accepted",
     }
-
-
-def _normalize_market_token(value: Any, *, field_name: str, max_length: int = 128) -> str:
-    text = str(value or "").strip()
-    if not text:
-        raise StableHubWorkerSessionError(f"{field_name} is required.")
-    if len(text) > max_length:
-        raise StableHubWorkerSessionError(f"{field_name} must be at most {max_length} characters.")
-    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")
-    if any(ch not in allowed for ch in text):
-        raise StableHubWorkerSessionError(
-            f"{field_name} may only contain letters, digits, dot, underscore, colon, and dash."
-        )
-    return text
-
-
-def _normalize_market_tokens(value: Any, *, field_name: str) -> list[str]:
-    if value is None or value == "":
-        return []
-    raw_values = value if isinstance(value, list) else [value]
-    tokens: list[str] = []
-    seen: set[str] = set()
-    for item in raw_values:
-        token = _normalize_market_token(item, field_name=field_name)
-        if token not in seen:
-            seen.add(token)
-            tokens.append(token)
-    return tokens
-
-
-def _decimal_from_value(value: Any, *, field_name: str) -> Decimal:
-    text = str(value).strip()
-    if not text:
-        raise StableHubWorkerSessionError(f"{field_name} is required.")
-    try:
-        number = Decimal(text)
-    except (InvalidOperation, ValueError) as exc:
-        raise StableHubWorkerSessionError(f"{field_name} must be a decimal number.") from exc
-    if number < Decimal("0"):
-        raise StableHubWorkerSessionError(f"{field_name} must be zero or greater.")
-    return number
-
-
-def _decimal_to_string(value: Decimal) -> str:
-    if value == value.to_integral_value():
-        return str(value.quantize(Decimal("1")))
-    return format(value.normalize(), "f")
-
-
-def normalize_price(value: Any, *, field_name: str = "price", default_amount: str = "0") -> dict[str, str]:
-    if value is None or value == "":
-        amount = _decimal_from_value(default_amount, field_name=f"{field_name}.amount")
-        unit = "credit"
-    elif isinstance(value, dict):
-        amount = _decimal_from_value(value.get("amount", default_amount), field_name=f"{field_name}.amount")
-        unit = str(value.get("unit") or "credit").strip().lower()
-    else:
-        amount = _decimal_from_value(value, field_name=f"{field_name}.amount")
-        unit = "credit"
-    if not unit:
-        raise StableHubWorkerSessionError(f"{field_name}.unit is required.")
-    unit = _normalize_market_token(unit, field_name=f"{field_name}.unit", max_length=32).lower()
-    return {"amount": _decimal_to_string(amount), "unit": unit}
-
-
-def normalize_worker_market_profile(value: Any | None) -> dict[str, Any]:
-    profile = dict(value) if isinstance(value, dict) else {}
-    rings = _normalize_market_tokens(
-        profile.get("rings", profile.get("ring", profile.get("partitions", profile.get("partition", "ring-1")))),
-        field_name="worker market ring",
-    )
-    if not rings:
-        rings = ["ring-1"]
-    capabilities = _normalize_market_tokens(profile.get("capabilities", []), field_name="worker capability")
-    try:
-        models = advertised_models(profile)
-        advertised_operations({"capabilities": capabilities})
-    except ModelContractError as exc:
-        raise StableHubWorkerSessionError(str(exc)) from exc
-    raw_max_concurrency = profile.get("max_concurrency", 1)
-    max_concurrency = int(raw_max_concurrency if raw_max_concurrency is not None else 1)
-    if max_concurrency < 1:
-        raise StableHubWorkerSessionError("worker market max_concurrency must be at least 1.")
-    raw_active_sessions = profile.get("active_sessions", 0)
-    active_sessions = int(raw_active_sessions if raw_active_sessions is not None else 0)
-    if active_sessions < 0:
-        raise StableHubWorkerSessionError("worker market active_sessions must be zero or greater.")
-    if active_sessions > max_concurrency:
-        raise StableHubWorkerSessionError("worker market active_sessions cannot exceed max_concurrency.")
-    price = normalize_price(profile.get("price"), field_name="worker market price")
-    return {
-        "rings": rings,
-        "partitions": list(rings),
-        "capabilities": capabilities,
-        "models": models,
-        "model": models[0] if models else "",
-        "price": price,
-        "max_concurrency": max_concurrency,
-        "active_sessions": active_sessions,
-    }
-
-
-def normalize_request_market_constraints(work: Any) -> dict[str, Any]:
-    request = dict(work) if isinstance(work, dict) else {}
-    ring = _normalize_market_token(
-        request.get("ring", request.get("partition", "ring-1")),
-        field_name="request work ring",
-    )
-    capabilities = _normalize_market_tokens(
-        request.get("capabilities", request.get("required_capabilities", [])),
-        field_name="request capability",
-    )
-    try:
-        model, operation, required_operations = request_contract(request)
-    except ModelContractError as exc:
-        raise StableHubWorkerSessionError(str(exc)) from exc
-    max_price_raw = request.get("max_price")
-    max_price = normalize_price(max_price_raw, field_name="request max_price") if max_price_raw is not None else None
-    return {
-        "ring": ring,
-        "partition": ring,
-        "capabilities": capabilities,
-        "model": model,
-        "operation": operation,
-        "required_operations": list(required_operations),
-        "max_price": max_price,
-    }
-
-
-def stable_partition_key_for_work(work: Any) -> str:
-    return str(normalize_request_market_constraints(work)["partition"])
 
 
 def _price_decimal(price: dict[str, Any]) -> Decimal:
@@ -2879,6 +2753,22 @@ class StableHubWorkerMarketDirectory:
             self.store.save(data)
             return dict(record)
 
+    @staticmethod
+    def meets_worker_balance(data: dict[str, Any], wallet: str, minimum: int) -> bool:
+        if minimum == 0:
+            return True
+        try:
+            account_id = wallet_account_id(wallet)
+            account = data.get("payout_accounts", {}).get(account_id)
+            if not isinstance(account, dict) or normalize_address(account.get("wallet_address") or "") != account_id:
+                return False
+            raw = account.get("available_credit_wei")
+            if type(raw) is int:
+                return raw >= minimum
+            return isinstance(raw, str) and raw.isascii() and raw.isdecimal() and int(raw) >= minimum
+        except (ValueError, TypeError):
+            return False
+
     def select_worker_for_work(
         self,
         work: Any,
@@ -2894,7 +2784,19 @@ class StableHubWorkerMarketDirectory:
         required_model = constraints["model"]
         required_operations = set(constraints["required_operations"])
         candidates: list[dict[str, Any]] = []
-        for record in self.list_workers():
+        minimum = constraints["min_worker_bridge_credit_wei"]
+        # One authoritative snapshot for balance and market selection; no exact
+        # wallet balance is attached to the selected record.
+        if minimum:
+            with self._lock:
+                data = self.store.load()
+            records = [dict(r) for r in data.get("market_workers", {}).values() if isinstance(r, dict)]
+        else:
+            data = {}
+            records = self.list_workers()
+        for record in records:
+            if not self.meets_worker_balance(data, record.get("worker_wallet_address", ""), minimum):
+                continue
             if worker_market_identity(record) in excluded:
                 continue
             if record.get("status") != "live":

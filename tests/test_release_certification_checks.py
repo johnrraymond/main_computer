@@ -169,6 +169,8 @@ def test_preflight_discovery_distinguishes_historical_and_current_source(tmp_pat
     found, _ = r.historical(tmp_path)
     assert found['source-preflight']['sha256'] == old_ref['sha256']
     assert needs_refresh(found['source-preflight'])
+    assert found['source-preflight']['current_source_manifest_drift'] == {
+        'status':'CHANGED', 'added_paths':[], 'removed_paths':[], 'modified_paths':['pyproject.toml']}
     current = d.build_release_evidence(tmp_path, d.run_preflight(tmp_path, bind_source=True))
     new_ref = put(tmp_path, 'release_reports/current.json', current)
     # Even a more recently copied historical report must not shadow exact proof.
@@ -620,3 +622,137 @@ def test_revalidation_continues_after_fixture_drift_and_preflight_unbound(tmp_pa
     assert not rows[fixture]['evidence_admitted'] and not rows[preflight]['evidence_admitted']
     assert {x['key'] for x in rejected}=={fixture,preflight}
     assert r.producer_diagnostic(tmp_path,fixture,r.diagnostic_report_paths(tmp_path,fixture)) is None
+
+
+# F3G1B8: compare complete original manifests; exemptions are existing leaf
+# revisions only and never change the original receipt's fingerprint.
+@pytest.mark.parametrize('relative', sorted(checks._INSTALL_FIXTURE_UNRELATED_LEAVES))
+def test_install_fixture_reviewed_leaf_revision_reuses_proof(tmp_path, monkeypatch, installation_fixture_receipt, relative):
+    from tools import install_recovery_smoke as smoke
+    from tools.release_proof_provenance import needs_refresh
+    leaf = tmp_path/relative
+    leaf.parent.mkdir(parents=True, exist_ok=True)
+    leaf.write_text('original leaf')
+    path, row = _scoped_installation_receipt(tmp_path, monkeypatch, installation_fixture_receipt)
+    original = path.read_bytes()
+    leaf.write_text('revised leaf')
+    proof = checks.installation_fixture_proof(tmp_path, path)
+    assert proof['matches_current_source'] is False
+    assert proof['source_provenance'] == 'SCOPED_SOURCE_EQUIVALENT'
+    assert proof['source_scope_comparison']['changed_paths'] == [relative]
+    assert proof['source_scope_comparison']['blocking_paths'] == []
+    assert proof['source_scope_comparison']['scope_exemptions'] == {relative: checks._INSTALL_FIXTURE_UNRELATED_LEAVES[relative]}
+    assert not needs_refresh(proof)
+    assert path.read_bytes() == original
+    assert proof['native_installed_lifecycle'] is False
+
+
+@pytest.mark.parametrize('mode', ['add', 'delete', 'mixed', 'unknown-sibling'])
+def test_install_fixture_exemptions_are_narrow(tmp_path, monkeypatch, installation_fixture_receipt, mode):
+    from tools.release_proof_provenance import needs_refresh
+    relative = 'tools/mcel_space_captain_smoke.py'
+    leaf = tmp_path/relative
+    leaf.parent.mkdir(parents=True)
+    if mode != 'add': leaf.write_text('original')
+    path, row = _scoped_installation_receipt(tmp_path, monkeypatch, installation_fixture_receipt)
+    if mode == 'delete': leaf.unlink()
+    else: leaf.write_text('new')
+    blocked = relative
+    if mode == 'mixed':
+        blocked = 'main_computer/bootstrap/upgrade.py'
+        (tmp_path/blocked).write_text('different')
+    elif mode == 'unknown-sibling':
+        blocked = 'tools/mcel_space_captain_new.py'
+        (tmp_path/blocked).write_text('different')
+    proof = checks.installation_fixture_proof(tmp_path, path)
+    assert needs_refresh(proof)
+    assert proof['source_scope_comparison']['blocking_paths'] == [blocked]
+
+
+def test_targeted_installation_validation_retains_original_and_final_scope(tmp_path, monkeypatch, installation_fixture_receipt):
+    from tools.install_recovery_smoke import RELEASE_BASE
+    from tools.release_proof_provenance import SAFE_REFRESH
+    from subprocess import CompletedProcess
+    key = 'install-release-fixtures'
+    path, row = _scoped_installation_receipt(tmp_path, monkeypatch, installation_fixture_receipt)
+    # Start without a receipt. The producer writes an authenticated fixture
+    # result; later development changes a relevant source path.
+    def execute(argv, **kwargs):
+        new = tmp_path/RELEASE_BASE/'new'; new.mkdir()
+        (new/'report.json').write_bytes(path.read_bytes())
+        (new/'pytest.xml').write_bytes((path.parent/'pytest.xml').read_bytes())
+        return CompletedProcess(argv,0)
+    monkeypatch.setattr(r, 'REQUIRED_PROOFS', {'PACKAGE/clean-install': (key,)})
+    monkeypatch.setattr(r, 'run_observed', execute)
+    original_historical = r.historical
+    discoveries = []
+    def discover(root, **kw):
+        discoveries.append(kw.get('only_keys'))
+        if kw.get('only_keys') is None:
+            (root/'main_computer/bootstrap/upgrade.py').write_text('changed after producer')
+        return original_historical(root, **kw)
+    monkeypatch.setattr(r, 'historical', discover)
+    found, rejected, rows = r.refresh_missing_proofs(tmp_path, {}, [])
+    assert discoveries == [{key}, None]
+    observed = rows[key]
+    assert observed['receipt_validation_after_producer']['status'] == 'VALID'
+    assert observed['receipt_validation_after_producer']['validator_result']['tests_passed'] == row['passed']
+    assert observed['receipt_validation']['status'] == 'SCOPE_BLOCKED'
+    assert observed['receipt_validation']['validator_result']['source_scope_comparison']['blocking_paths'] == ['main_computer/bootstrap/upgrade.py']
+    assert observed['reason'] == 'RELEVANT_OR_UNCLASSIFIED_SOURCE_CHANGED'
+    assert observed['status'] == 'RECEIPT_NOT_ADMITTED' and key not in found
+    assert observed['receipt_validation']['certification_evidence'] is False
+
+
+@pytest.mark.parametrize('artifact', [
+    '.venv-diagram/Lib/data.bin',
+    'graphify-vs-website-editor-rag-artifacts/run/result.json',
+    'tools/worker_browser_acceptance/node_modules/dependency/index.js',
+    'tools/worker_browser_acceptance/.cache-synpress/cache.bin',
+    'tools/worker_browser_acceptance/.cache/browser.bin',
+    'tools/worker_browser_acceptance/test-results/report.json',
+    'tools/worker_browser_acceptance/playwright-report/index.html',
+    'tools/worker_browser_acceptance/blob-report/report.zip',
+    'tools/pkg.egg-info/PKG-INFO',
+    'tools/.eggs/cache.bin',
+    'tools/htmlcov/index.html',
+    '.foundationdb/native-client/fdb.dll',
+    'contracts/out/generated.json',
+    'contracts/broadcast/receipt.json',
+    'deploy/local-platform/generated/compose.yml',
+    'deploy/scheduler-lab/output/report.json',
+    'generated_component_docs/work/report.md',
+    'generated_component_docs/doc-build.json',
+    'graphify-decision-suite-full-run-20260730T230049Z.zip',
+    'graphify-vs-website-editor-rag-report.json',
+])
+def test_portable_zip_excludes_local_artifacts_and_rejects_packaged_copy(tmp_path, artifact):
+    package = source(tmp_path)
+    output = tmp_path / artifact
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(b'local only')
+    build_zip(tmp_path, package)
+    assert checks.verify_source_zip(tmp_path, package)['files'] == 2
+    output.write_bytes(b'changed local output')
+    assert checks.verify_source_zip(tmp_path, package)['files'] == 2
+    with zipfile.ZipFile(package, 'a') as archive:
+        archive.writestr(artifact, output.read_bytes())
+    with pytest.raises(ValueError, match='PACKAGE_SOURCE_INVENTORY_MISMATCH'):
+        checks.verify_source_zip(tmp_path, package)
+
+
+@pytest.mark.parametrize('artifact', ['local.secrets', '.main-computer/lab/state.json',
+    '.smoke-runs/run/worktree/app.py', 'reports/smoke.json', 'main_computer_test/app.py',
+    'worker_live_session_ai/run_fixture.log', 'patch_metadata/verification.json',
+    'main_computer/worker_multisession_keys.json'])
+def test_portable_package_excludes_root_local_artifacts(tmp_path, artifact):
+    package = source(tmp_path)
+    path = tmp_path/artifact
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('disposable fixture')
+    build_zip(tmp_path, package)
+    assert checks.verify_source_zip(tmp_path, package)['files'] == 2
+    with zipfile.ZipFile(package, 'a') as z:
+        z.writestr(artifact, 'disposable fixture')
+    with pytest.raises(ValueError, match='PACKAGE_SOURCE_INVENTORY_MISMATCH'):
+        checks.verify_source_zip(tmp_path, package)

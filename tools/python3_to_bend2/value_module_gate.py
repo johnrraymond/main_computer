@@ -65,6 +65,11 @@ def credit_cases():
         ('credit_decimal_text_to_wei',('1',),{'maximum_wei':-5}),
         ('credit_decimal_text_to_wei',('1',),{'minimum_wei':'bad'}),
         *[('credit_wei_product',x) for x in [(0,1),(3,unit+1),(-2,1),(True,unit),('bad',1),(2,'bad'),(2**96,2**96),('123','456')]],
+        *[('exact_selection_credit_wei',(x,),{'field_name':'price'}) for x in (
+            '0','1','0000000001','10','0.25','1.2','1.000000000000000001',
+            '0.000000000000000001','9999999999.999999999999999999',
+            '10000000000','1.0000000000000000000','1.','.1','1..2','1.2.3',
+            '-1','+1','1e2',' 1','1 ','1\n','١','1.٢','',None,True,1)],
     ]
 
 

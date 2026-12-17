@@ -143,6 +143,55 @@ def DN.rjust(v: DValue,width: DValue,fill: DValue) -> DResult:
     case _ _ _:
       DErr{"NativeDomainError","rjust argument domain"}
 
+# Right padding uses the same reviewed bound as left padding.
+def DN.ljust(v: DValue,width: DValue,fill: DValue) -> DResult:
+  match v width fill:
+    case DStr{+s} DInt{n} DStr{SCon{c,SNil{}}}:
+      DN.lpad_bound(s,c,PyInt.sub(n,PyInt.positive(PyMag.from_nat(String.length(s)))))
+    case DStr{+s} DBool{b} DStr{SCon{c,SNil{}}}:
+      DN.lpad_bound(s,c,PyInt.sub(D.bool_int(b),PyInt.positive(PyMag.from_nat(String.length(s)))))
+    case _ _ _:
+      DErr{"TypeError","ljust requires str, integer width and one-character fill"}
+
+def DN.lpad_bound(s: String,c: Char,+n: PyInt) -> DResult:
+  match PyInt.is_gt(n,PyPos{[0,0,0,0,1]}):
+    case True{}:
+      DErr{"NativeDomainError","padding exceeds reviewed 10000 character bound"}
+    case False{}:
+      DOk{DStr{s ++ DN.pad("",c,n)}}
+
+# Python partition returns the original string and two empty strings when
+# the separator does not occur. Search by codepoint, at the first match.
+def DN.partition(v: DValue,sep: DValue) -> DResult:
+  match v sep:
+    case DStr{s} DStr{+p}:
+      match p:
+        case SNil{}:
+          DErr{"ValueError","empty separator"}
+        case SCon{c,tail}:
+          DN.partition_find(s,SCon{c,tail},"")
+    case _ _:
+      DErr{"TypeError","partition requires string arguments"}
+
+@unsafe def DN.partition_find(+s: String,+p: String,+prefix: String) -> DResult:
+  match String.starts_with(s,p):
+    case True{}:
+      DOk{DTuple{[DStr{DN.reverse(prefix,"")},DStr{p},DStr{String.drop(s,String.length(p))}]}}
+    case False{}:
+      match s:
+        case SNil{}:
+          DOk{DTuple{[DStr{DN.reverse(prefix,"")},DStr{""},DStr{""}]}}
+        case SCon{c,rest}:
+          DN.partition_find(rest,p,SCon{c,prefix})
+
+# Evaluate the subject once, testing two complete literal regex alternatives.
+def DN.fullmatch_either(first: DValue,second: DValue,+v: DValue) -> DResult:
+  match D.fullmatch(first,v):
+    case DOk{DNone{}}:
+      D.fullmatch(second,v)
+    case other:
+      other
+
 # ASCII decimal parser; non-ASCII numeric input fails closed, not ValueError.
 def DN.int(v: DValue) -> DResult:
   match v:

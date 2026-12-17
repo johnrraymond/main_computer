@@ -100,6 +100,13 @@ def main(argv=None):
     report={'schema':'py2bend.docker.guest.v1','status':'RUNNING','module':module,
             'args':args,'image_id':env.get('PY2BEND_IMAGE_ID'),'production_promotion':False,
             'started_epoch':time.time()}
+    # Linux-only: record the inherited OS limit and requested JSC allowance.
+    # The latter is a configuration value, not proof that Bun honors it.
+    import resource
+    soft,hard=resource.getrlimit(resource.RLIMIT_STACK)
+    report['checker_stack']={'os_soft_bytes':soft,'os_hard_bytes':hard,
+                             'jsc_requested_bytes':env.get('BUN_JSC_maxPerThreadStackUsage')}
+    print('PY2BEND_DOCKER CHECKER_STACK',json.dumps(report['checker_stack'],sort_keys=True),flush=True)
     atomic_json(folder/'guest.json',report)
     stats={}; stop=threading.Event(); worker=threading.Thread(target=monitor,args=(folder,stop),kwargs={'stats':stats},daemon=True)
     worker.start(); child=None

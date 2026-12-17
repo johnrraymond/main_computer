@@ -1,0 +1,65 @@
+{
+  "cultures": {
+    "compact": {
+      "offer": 3,
+      "accept": 6,
+      "trade": 3,
+      "accept-trade": 3,
+      "break": -7
+    },
+    "archive": {
+      "research": 4,
+      "recon": 2,
+      "offer": 1,
+      "accept": 4
+    },
+    "continuity": {
+      "relief": 3,
+      "repair": 3,
+      "accept": 5,
+      "recruit": 1
+    }
+  },
+  "captains": [
+    {
+      "name": "Rowan",
+      "culture": "compact",
+      "goals": {
+        "range": 1.15,
+        "reform": 4,
+        "accept": 3,
+        "repair": 2
+      },
+      "curiosity": 0.75,
+      "caution": 1.3,
+      "memory": 1
+    },
+    {
+      "name": "Iri",
+      "culture": "archive",
+      "goals": {
+        "range": 1.15,
+        "reform": 4,
+        "accept": 3,
+        "repair": 2,
+        "offer": 3
+      },
+      "curiosity": 0.75,
+      "caution": 1.3,
+      "memory": 1.5
+    },
+    {
+      "name": "Venn",
+      "culture": "continuity",
+      "goals": {
+        "range": 1.15,
+        "reform": 4,
+        "accept": 3,
+        "repair": 2
+      },
+      "curiosity": 0.75,
+      "caution": 1.3,
+      "memory": 1
+    }
+  ]
+}

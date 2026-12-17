@@ -12,7 +12,7 @@ GAME_ROOT = ROOT / "game_projects" / "webgl-demo"
 GAME_TOOLS = GAME_ROOT / "tools"
 SMOKE = GAME_TOOLS / "space_captain_differentiable_smoke.py"
 REPLAY = GAME_TOOLS / "space_captain_snapshot_replay.py"
-LIVE_FIXTURE = ROOT / "tests" / "fixtures" / "space_captain_live_votes_v1.json"
+LIVE_FIXTURE = ROOT / "game_projects" / "space_captain" / "tests" / "fixtures" / "space_captain_live_votes_v1.json"
 
 
 def _run(*extra: str) -> dict:

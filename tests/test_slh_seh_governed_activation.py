@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from main_computer.slh.api import SLHAPI
+from main_computer.slh.resident_api import ResidentSLHAPI
 from main_computer.slh.authority import SLHError
 from main_computer.slh.organization_controller import OrganizationController
 from main_computer.slh.organization_state import save_config, read_config
@@ -222,7 +223,7 @@ def test_partial_activation_returns_incomplete_and_idempotent_retry(tmp_path, mo
 
 def test_local_admin_api_refuses_unauthorized_activation(tmp_path, monkeypatch):
     root, directory, controller, resolver = ready(tmp_path, monkeypatch)
-    api = SLHAPI(Authority(directory), organization_controller=controller)
+    api = ResidentSLHAPI(Authority(directory), organization_controller=controller)
     code, body = api.call('POST','/v1/local/seh/activate',
                           {'execute': True}, loopback=True)
     assert code == 401
@@ -651,7 +652,7 @@ def test_unhandled_recovery_exception_is_structured_incomplete_without_secrets(t
         def activate_seh(self, **kwargs):
             raise AttributeError('bearer-secret-NEVER-PRINT')
 
-    api = SLHAPI(Authority(tmp_path), organization_controller=BrokenController())
+    api = ResidentSLHAPI(Authority(tmp_path), organization_controller=BrokenController())
     statuses = []
     headers = []
     body = json.dumps({'execute': True}).encode()

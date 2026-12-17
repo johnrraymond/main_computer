@@ -18,6 +18,7 @@ PATHWAY_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_stable_hub_multisession_keys.py",
         "tests/test_hub_ring0_pass_harness.py",
         "tests/test_stable_hub_ring0_enrollment.py",
+        "tests/test_stable_hub_ring0_smoke.py",
         "tests/test_stable_hub_topology.py",
         "tests/test_stable_hub_worker_live_session.py",
         "tests/test_hub_private_https_routes.py",

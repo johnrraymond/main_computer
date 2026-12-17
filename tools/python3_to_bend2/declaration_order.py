@@ -45,27 +45,36 @@ def reorder_bend_declarations(source: str) -> str:
         edge.update(types[token] for token in tokens if token in types and types[token] != name)
         deps[name] = edge
     ordered = []
-    visiting = set()
+    # Explicit DFS frames preserve the former recursive traversal, including
+    # deterministic neighbor order and back-edge handling, without consuming
+    # one Python stack frame per generated continuation.
     visited = set()
     in_cycle = set()
     trail = []
-    def visit(name):
-        if name in visited:
-            return
-        if name in visiting:
-            if name in trail:
-                in_cycle.update(trail[trail.index(name):])
-            return
-        visiting.add(name)
-        trail.append(name)
-        for neighbor in sorted(deps[name]):
-            visit(neighbor)
-        trail.pop()
-        visiting.remove(name)
-        visited.add(name)
-        ordered.append(name)
-    for name in decls:
-        visit(name)
+    active_index = {}
+    for root in decls:
+        if root in visited:
+            continue
+        active_index[root] = len(trail)
+        trail.append(root)
+        stack = [(root, iter(sorted(deps[root])))]
+        while stack:
+            name, neighbors = stack[-1]
+            neighbor = next(neighbors, None)
+            if neighbor is None:
+                stack.pop()
+                trail.pop()
+                del active_index[name]
+                visited.add(name)
+                ordered.append(name)
+            elif neighbor in visited:
+                continue
+            elif neighbor in active_index:
+                in_cycle.update(trail[active_index[neighbor]:])
+            else:
+                active_index[neighbor] = len(trail)
+                trail.append(neighbor)
+                stack.append((neighbor, iter(sorted(deps[neighbor]))))
     # Cyclic datatypes cannot simply be marked unsafe; force an explicit
     # diagnostic instead of generating order-dependent nonsense.
     for name in in_cycle:

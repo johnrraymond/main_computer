@@ -11,11 +11,10 @@ import os
 from pathlib import Path
 import stat
 import time
-from tools.release_diagnosis import (MANIFEST_EXCLUDED_DIR_NAMES,
-    MANIFEST_EXCLUDED_FILE_NAMES, MANIFEST_EXCLUDED_FILE_SUFFIXES,
-    is_manifest_excluded_path, source_manifest_digest)
+from tools.release_diagnosis import (MANIFEST_EXCLUDED_FILE_NAMES, MANIFEST_EXCLUDED_FILE_SUFFIXES,
+    is_manifest_excluded_directory, is_manifest_excluded_path, source_manifest_digest)
 
-POLICY='mcel.release-harness-working-source.v4'
+POLICY='mcel.release-harness-working-source.v6'
 WINDOWS=os.name=='nt'
 # Instrumentation source roots, derived from the Main Computer export layout.
 # Do not traverse arbitrary sibling projects, local environments or reports.
@@ -38,13 +37,9 @@ def _root_source_file(name):
             or Path(folded).suffix in ROOT_SOURCE_SUFFIXES)
 
 
-def _generated_dir(name):
-    folded=name.casefold()
-    return (folded in DIR_EXCLUSIONS or folded.endswith('.egg-info')
-            or folded.startswith(('.venv-','.venv_','venv-','venv_')))
-
-DIR_EXCLUSIONS=frozenset(n.casefold() for n in MANIFEST_EXCLUDED_DIR_NAMES) | {'node_modules','.egg-info','chat_console_shared_variables','spreadsheets','.foundationdb','env','.eggs','htmlcov','.main-computer','.main_computer'}
-PATH_EXCLUSIONS={('contracts','out'),('contracts','broadcast'),('deploy','local-platform','generated')}
+# Preserve the existing narrower working-only rule for nested installation
+# configuration trees. Root-local state is now excluded by the shared policy.
+WORKING_ONLY_DIR_EXCLUSIONS=frozenset({'.main-computer','.main_computer'})
 MAX_BYTES=512*1024*1024
 MAX_FILES=30000
 MAX_DIRS=15000
@@ -104,9 +99,8 @@ def scan(root, *, progress=print, max_bytes=MAX_BYTES, max_files=MAX_FILES,
             child=rel/name; parts=tuple(p.casefold() for p in child.parts)
             if (not full_manifest and len(parts)==1 and parts[0] not in SOURCE_ROOTS):
                 outside_root.append(child.as_posix()+'/'); excluded+=1; continue
-            if ((name in MANIFEST_EXCLUDED_DIR_NAMES if full_manifest else
-                    (_generated_dir(name) or parts[:1] in {(x,) for x in ROOT_EXCLUSIONS}
-                    or parts in PATH_EXCLUSIONS)) or is_manifest_excluded_path(child)):
+            if (is_manifest_excluded_directory(child, root)
+                    or (not full_manifest and parts[-1] in WORKING_ONLY_DIR_EXCLUSIONS)):
                 excluded+=1; continue
             _safe_stat(root/child,directory=True)
             kept.append(name)

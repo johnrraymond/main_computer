@@ -20,9 +20,9 @@ def test_credit_units_entire_unchanged_module(tmp_path):
     assert row['source_sha256']==hashlib.sha256(before).hexdigest()
     assert source.read_bytes()==before
     funcs={n.name for n in ast.parse(before).body if isinstance(n,ast.FunctionDef)}
-    assert len(funcs)==10
+    assert len(funcs)==11
     assert {c[0] for c in credit_cases()}==funcs
-    assert len(row['oracle'])==len(credit_cases())==119
+    assert len(row['oracle'])==len(credit_cases())==146
     assert not match_structure_violations(code)
     assert all('def DExport.'+name+'(' in code for name in funcs)
     assert 'DC.precision_shift(' in code and 'DC.half_even(' in code
@@ -31,6 +31,11 @@ def test_credit_units_entire_unchanged_module(tmp_path):
     assert expected[('credit_decimal_text_to_wei',repr(('1e-19',)),repr({}))]=='OK:I1;'
     assert expected[('credit_decimal_text_to_wei',repr(('1e-19',)),repr({'round_up':False}))].startswith('ERR:CreditUnitError:')
     assert expected[('credit_wei_product',repr((2**96,2**96)),repr({}))]==f'OK:I{2**192};'
+    for value, amount in [('0',0),('10',10**19),('0.25',25*10**16),('0.000000000000000001',1),('9999999999.999999999999999999',10**28-1)]:
+        assert expected[('exact_selection_credit_wei',repr((value,)),repr({'field_name':'price'}))]==f'OK:I{amount};'
+    for value in ['1.','1.2.3','1.0000000000000000000','1\n','١',None]:
+        assert expected[('exact_selection_credit_wei',repr((value,)),repr({'field_name':'price'}))].startswith('ERR:CreditUnitError:price:')
+    assert 'DN.ljust(' in code and 'DN.partition(' in code and 'DN.fullmatch_either(' in code
 
 
 def test_previous_certified_model_emission_unchanged():
@@ -98,3 +103,32 @@ def test_both_new_runtimes_pass_structural_normalization():
     normalized=lower_value_matches(source)
     assert not value_linearity_violations(normalized)
     assert not match_structure_violations(normalized)
+
+
+def test_immutable_padding_partition_and_optional_regex():
+    source = r'''import re
+def pad(s,w):
+    return s.ljust(w)
+def pad_fill(s,w,c):
+    return s.ljust(w,c)
+def parts(s,p):
+    return s.partition(p)
+def valid(s):
+    import re as rx
+    return rx.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,18})?",s) is not None
+'''
+    code=translate_module(source,cases=[('pad',['abc',5]),('pad_fill',['',18,'0']),('parts',['a.b.c','.']),('valid',['1.25'])])
+    for operation in ('DN.ljust','DN.partition','DN.fullmatch_either'):
+        assert f'{operation}(' in code
+    assert not match_structure_violations(code)
+
+
+@pytest.mark.parametrize('source',[
+    'def f(x):\n    import re\n    return re.fullmatch(r"a(?:bc|de)?",x)\n',
+    'def f(x):\n    import re\n    return re.fullmatch(r"a(bc)?",x)\n',
+    'def f(x):\n    import re\n    return re.fullmatch(x,x)\n',
+    'def f(x):\n    if x:\n        import re\n    return re.fullmatch("a",x)\n',
+    'def f(re):\n    import re\n    return re.fullmatch("a","a")\n',
+])
+def test_immutable_regex_refuses_unreviewed_imports_and_patterns(source):
+    with pytest.raises(TranslationError):translate_module(source)

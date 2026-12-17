@@ -17,10 +17,9 @@ from urllib.request import Request, urlopen
 from main_computer.models import ChatMessage, ChatResponse
 from main_computer.providers.base import LLMProvider
 
-CLEF_EVALUATE = "nanojev.clef.evaluate.v1"
-CLEF_PAIRWISE = "nanojev.clef.pairwise-batch.v1"
-CLEF_CAPABILITIES = (CLEF_EVALUATE, CLEF_PAIRWISE)
-CLEF_MODEL = "nanojev-clef"
+from main_computer.nanojev_clef_protocol import (
+    CLEF_EVALUATE, CLEF_PAIRWISE, CLEF_CAPABILITIES, CLEF_MODEL,
+)
 HE_AFFINE_MODEL = "nanojev-he-affine"
 HE_AFFINE_ENCRYPTED = "nanojev.he-affine.encrypted.v1"
 HE_AFFINE_SHA = "3ca420c6656989b56bb848e7306434c727a8722b31dd5f73016cc3eb64ab041e"

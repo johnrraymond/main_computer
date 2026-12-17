@@ -81,3 +81,26 @@ def test_compiler_probe_and_native_assets(tmp_path):
     assert smoke.digest(dest/'native_scalar_effects.c')==hashes['native_scalar_effects.c']
     (dest/'probe.py').write_text(EXTRA)
     assert len(oracle(dest/'probe.py','',cases,dest,60))==3
+
+
+@pytest.mark.parametrize('tamper',[None,'source','bend','service','profile','entry','integrity','abi','manifest'])
+def test_retained_slh(tmp_path,tamper):
+    rel='main_computer/slh/organization_service.py'
+    src=tmp_path/rel;src.parent.mkdir(parents=True);src.write_bytes(b'pass\n')
+    prior=tmp_path/'runtime/reports/python3_to_bend2_b03d/slh';(prior/'actual_slh').mkdir(parents=True)
+    code=b'def main():\n  0\n';bend=prior/'actual_slh/program.bend';bend.write_bytes(code)
+    entry={'entry_abi':'service-none-return-v1','source_sha256':{rel:h(src.read_bytes())},'bend_sha256':h(code)}
+    report={'schema':'py3-bend2.b03d-compile.v1','service':'slh','entry':rel,'source_integrity':'PASS','actual_entry':entry}
+    if tamper=='source':src.write_bytes(b'changed')
+    if tamper=='bend':bend.write_bytes(code+b' ')
+    if tamper=='service':report['service']='unknown'
+    if tamper=='profile':entry['profile']='STABLE_HUB_WITHOUT_TEMPORAL'
+    if tamper=='entry':report['entry']='wrong.py'
+    if tamper=='integrity':report['source_integrity']='FAIL'
+    if tamper=='abi':entry['entry_abi']='differential-probe-v1'
+    if tamper=='manifest':entry['source_sha256']={'wrong.py':h(b'pass\n')}
+    (prior/'report.json').write_text(json.dumps(report))
+    if tamper:
+        with pytest.raises(ValueError):smoke.retained(tmp_path,prior)
+    else:
+        raw,actual,verify=smoke.retained(tmp_path,prior);assert raw==code;assert actual==entry;verify()

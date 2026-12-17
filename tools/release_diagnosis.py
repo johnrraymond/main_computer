@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 import platform
+import re
+import stat
 import subprocess
 import sys
 import time
@@ -29,6 +31,7 @@ RELEASE_CRITICAL_TESTS = (
     "tests/test_export_main_computer_test.py",
     "tests/test_project_health_check.py",
     "tests/test_release_preflight.py",
+    "tests/test_f3g1b9d_release_candidate.py",
     "tests/test_release_acceptance.py",
     "tests/test_release_certification_checks.py",
     "tests/test_executor_preflight.py",
@@ -83,6 +86,12 @@ MANIFEST_EXCLUDED_DIR_NAMES = {
     "revision_control",
     "runtime",
     "venv",
+    "node_modules",
+    ".eggs",
+    "htmlcov",
+    ".foundationdb",
+    "chat_console_shared_variables",
+    "spreadsheets",
 }
 
 MANIFEST_EXCLUDED_FILE_SUFFIXES = {
@@ -99,14 +108,96 @@ MANIFEST_EXCLUDED_FILE_NAMES = {
 }
 
 
+# Generated paths confirmed by the repository's export/installer rules,
+# Git ignores, and Windows preflight logs. Do not use generic build/dist/cache
+# names: some of those directories may contain actual portable inputs.
+GENERATED_PATH_PREFIXES = frozenset({
+    ("graphify-vs-website-editor-rag-artifacts",),
+    # Root-local state and experimental outputs observed in Windows preflight.
+    # Keep these location-specific: tests may contain similarly named fixtures.
+    (".main-computer",),
+    (".main_computer",),
+    (".allfather-hub-propagate-checkpoints",),
+    (".smoke-runs",),
+    ("aider_web_context",),
+    ("main_computer_test",),
+    ("reports",),
+    ("patch_metadata",),
+    ("worker_live_session_ai",),
+    ("compute_credits",),
+    ("contracts", "cache"),
+    ("contracts", "out"),
+    ("contracts", "broadcast"),
+    ("tools", "patching"),
+    ("deploy", "local-platform", "generated"),
+    ("deploy", "scheduler-lab", "output"),
+    ("generated_component_docs", "work"),
+    ("generated_component_docs", "archive"),
+    ("supercut_smoke_output",),
+    *(("tools", "worker_browser_acceptance", name) for name in (
+        ".cache-synpress", ".cache", "test-results", "playwright-report", "blob-report"
+    )),
+})
+GENERATED_EXACT_PATHS = frozenset({
+    ("graphify-vs-website-editor-rag-report.json",),
+    ("graphify-vs-website-editor-rag-report.zip",),
+    ("graphify-smoke-report.json",),
+    ("local.secrets",),
+    ("worker_settings.json",),
+    ("main_computer_heartbeat.err.log",),
+    ("main_computer_heartbeat.out.log",),
+    ("main_computer_viewport.err.log",),
+    ("main_computer_viewport.out.log",),
+    ("fault-hook-trace.jsonl",),
+    ("ollama-provider-twiddle.jsonl",),
+    *(("generated_component_docs", name) for name in (
+        "graph.json", "doc-build.json", "doc-health.json"
+    )),
+})
+GRAPHIFY_RUN_ARCHIVE = re.compile(r"graphify-decision-suite-full-run-\d{8}t\d{6}z\.zip")
+
+
+def is_manifest_excluded_directory_name(name: str) -> bool:
+    """Names reserved for local/generated state in both inventory modes."""
+    folded = name.casefold()
+    return (folded in MANIFEST_EXCLUDED_DIR_NAMES
+            or folded.endswith(".egg-info")
+            or folded.startswith((".venv-", ".venv_", "venv-", "venv_")))
+
+
 def is_manifest_excluded_path(relative: Path) -> bool:
-    """Return True for local/debug artifact paths that are not release evidence."""
-    parts = relative.parts
-    if parts[:2] == ("contracts", "cache"):
+    """Known generated outputs, not similarly named source paths elsewhere."""
+    parts = tuple(part.casefold() for part in relative.parts)
+    return (bool(parts) and parts[-1] == "worker_multisession_keys.json"
+            or parts in GENERATED_EXACT_PATHS
+            or any(parts[:len(prefix)] == prefix for prefix in GENERATED_PATH_PREFIXES)
+            or (len(parts) == 1 and GRAPHIFY_RUN_ARCHIVE.fullmatch(parts[0]) is not None))
+
+
+def _ordinary_entry(path: Path, *, directory: bool) -> bool:
+    """Recognize a real venv layout, not a symlink or Windows reparse point."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return False
+    return (not (getattr(st, "st_file_attributes", 0) & 0x400)
+            and (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)))
+
+
+def is_manifest_excluded_directory(relative: Path, repo_root: Path) -> bool:
+    """Shared directory-pruning authority, evaluated before traversal."""
+    if is_manifest_excluded_directory_name(relative.name) or is_manifest_excluded_path(relative):
         return True
-    if parts[:2] == ("tools", "patching"):
-        return True
-    return False
+    if relative.name.casefold() != "env":
+        return False
+    # Unlike .venv/venv, an ordinary source directory named env is not
+    # reserved. Require a real Python environment marker and interpreter tree.
+    path = repo_root / relative
+    return (_ordinary_entry(path, directory=True)
+            and _ordinary_entry(path / "pyvenv.cfg", directory=False)
+            and any(_ordinary_entry(path / folder, directory=True)
+                    and _ordinary_entry(path / folder / executable, directory=False)
+                    for folder, executable in (("Scripts", "python.exe"), ("bin", "activate"))))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -137,6 +228,7 @@ class PreflightReport:
     steps: tuple[StepResult, ...]
     source_manifest_before_sha256: str | None = None
     source_manifest_baseline_error: str | None = None
+    source_manifest_baseline: dict[str, Any] | None = None
 
 
 def repo_root_from_args(value: str | Path) -> Path:
@@ -257,11 +349,13 @@ def run_preflight(
     update = progress or (lambda message: None)
     before = None
     baseline_error = None
+    baseline = None
     if bind_source:
         update("source manifest baseline BEGIN")
         manifest_started = time.perf_counter()
         try:
-            before = source_manifest_digest(build_source_manifest(root, progress=update))
+            baseline = build_source_manifest(root, progress=update)
+            before = source_manifest_digest(baseline)
         except (OSError, ValueError, RuntimeError) as exc:
             baseline_error = f"{type(exc).__name__}: {exc}"
             update(f"source manifest baseline UNVERIFIED {baseline_error}; continuing tests")
@@ -271,7 +365,7 @@ def run_preflight(
         update(f"{step.name} BEGIN")
         result = run_step(step, cwd=root, timeout=timeout)
         completed.append(result)
-        if checkpoint: checkpoint(PreflightReport(False, str(root), round(time.perf_counter()-started,4), tuple(completed), before, baseline_error))
+        if checkpoint: checkpoint(PreflightReport(False, str(root), round(time.perf_counter()-started,4), tuple(completed), before, baseline_error, baseline))
         update(f"{step.name} {'PASS' if result.ok else 'FAIL'} elapsed={result.elapsed_s:.1f}s")
     results = tuple(completed)
     ok = bool(results) and all(result.ok for result in results)
@@ -282,6 +376,7 @@ def run_preflight(
         steps=results,
         source_manifest_before_sha256=before,
         source_manifest_baseline_error=baseline_error,
+        source_manifest_baseline=baseline,
     )
 
 
@@ -349,7 +444,8 @@ def should_include_in_source_manifest(path: Path, repo_root: Path) -> bool:
         return False
     if is_manifest_excluded_path(relative):
         return False
-    if any(part in MANIFEST_EXCLUDED_DIR_NAMES for part in relative.parts[:-1]):
+    if any(is_manifest_excluded_directory(parent, repo_root)
+           for parent in relative.parents if parent != Path(".")):
         return False
     if path.name in MANIFEST_EXCLUDED_FILE_NAMES:
         return False
@@ -410,6 +506,32 @@ def source_manifest_digest(manifest):
     return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def source_manifest_drift(before, after):
+    """Report path-level differences without copying source contents or hashes.
+
+    A missing/incomplete inventory is not evidence of an empty inventory.
+    This diagnostic never substitutes for the existing digest admission check.
+    """
+    if before is None or after is None:
+        return {"status": "UNVERIFIED", "reason": "SOURCE_MANIFEST_UNAVAILABLE"}
+    try:
+        def index(manifest):
+            rows = manifest["files"]
+            result = {r["path"]: (r["bytes"], r["sha256"]) for r in rows}
+            if (len(result) != len(rows) or manifest["file_count"] != len(rows)
+                    or manifest["total_bytes"] != sum(r["bytes"] for r in rows)):
+                raise ValueError("invalid manifest")
+            return result
+        old, new = index(before), index(after)
+    except (KeyError, TypeError, ValueError):
+        return {"status": "UNVERIFIED", "reason": "SOURCE_MANIFEST_INVALID"}
+    added = sorted(new.keys() - old.keys())
+    removed = sorted(old.keys() - new.keys())
+    modified = sorted(p for p in old.keys() & new.keys() if old[p] != new[p])
+    return {"status": "CHANGED" if added or removed or modified else "UNCHANGED",
+            "added_paths": added, "removed_paths": removed, "modified_paths": modified}
+
+
 def complete_preflight_steps(pre, root):
     if not isinstance(pre, dict) or pre.get('ok') is not True or pre.get('repo_root') != '.':
         return False
@@ -446,6 +568,11 @@ def build_release_evidence(
     before = report.source_manifest_before_sha256
     source_unchanged = (before is not None and manifest is not None
                         and not report.source_manifest_baseline_error and before == source_manifest_digest(manifest))
+    baseline = report.source_manifest_baseline
+    drift = source_manifest_drift(
+        baseline if (baseline is not None and before == source_manifest_digest(baseline)
+                     and not report.source_manifest_baseline_error) else None,
+        manifest if not final_error else None)
     preflight = preflight_report_to_evidence(report)
     complete = report.ok and source_unchanged and complete_preflight_steps(preflight,root)
     return {
@@ -456,6 +583,7 @@ def build_release_evidence(
         "source_manifest_unchanged": source_unchanged,
         "source_manifest_baseline_error": report.source_manifest_baseline_error,
         "source_manifest_final_error": final_error,
+        "source_manifest_drift": drift,
         "functional_result": "PASS" if report.ok and complete_preflight_steps(preflight,root) else "INCOMPLETE_OR_FAILED",
         "repo": {
             "name": root.name,
@@ -471,7 +599,7 @@ def build_release_evidence(
         "source_manifest_scope": "clean-source-exclusions-applied",
         "source_manifest_policy": {
             "name": "clean-release-source",
-            "description": "Hashes portable source files and skips local state, generated reports, debug captures, and virtual environments.",
+            "description": "Hashes portable source files using shared generated-artifact exclusions for local state, installed dependencies, virtual environments, and known build, browser, and experiment outputs, including verified root-local state and nested exports. Retains dependency declarations and unclassified inputs.",
         },
         "source_manifest": manifest,
     }

@@ -48,13 +48,13 @@ def val(x):
     raise ValueError('unsupported literal ABI value: '+type(x).__name__)
 
 
-def regex_literal(pattern):
+def regex_literal(pattern, *, tokens_override=None):
     # Parse syntax only. No application regex is executed by the translator.
     # Accept flags=Unicode default only; ranges operate on Unicode codepoints.
     from re import _parser as parser, _constants as c
     parsed=parser.parse(pattern,0)
     if parsed.state.flags!=re.UNICODE:raise ValueError('regex flags unsupported')
-    tokens=list(parsed)
+    tokens=list(parsed) if tokens_override is None else list(tokens_override)
     if tokens and tokens[0]==(c.AT,c.AT_BEGINNING):tokens.pop(0)
     if tokens and tokens[-1] in ((c.AT,c.AT_END),(c.AT,c.AT_END_STRING)):tokens.pop()
     parts=[]
@@ -78,10 +78,28 @@ def regex_literal(pattern):
     return 'DPattern{['+','.join(parts)+']}'
 
 
+def fullmatch_patterns(pattern):
+    """Reviewed concatenations with at most one optional trailing group.
+
+    Expand the group into two complete alternatives, never an approximation
+    of its individual characters. All branches use the existing regex engine.
+    """
+    from re import _parser as parser, _constants as c
+    parsed=parser.parse(pattern,0)
+    tokens=list(parsed)
+    if tokens and tokens[-1][0] in (c.MAX_REPEAT,c.MIN_REPEAT):
+        lo,hi,inner=tokens[-1][1]
+        if (lo,hi)==(0,1) and len(inner)>1:
+            # Noncapturing group only (capturing groups remain unsupported).
+            return [regex_literal(pattern,tokens_override=tokens[:-1]),
+                    regex_literal(pattern,tokens_override=tokens[:-1]+list(inner))]
+    return [regex_literal(pattern)]
+
+
 class Compiler:
     def __init__(self, source, filename='<input>'):
         self.filename=filename;self.tree=ast.parse(source,filename);compile(source,filename,'exec')
-        self.defs=[];self.serial=0;self.globals={};self.functions={};self.errors=dict(ERRORS);self.regex_aliases=set();self.locals=set();self.defaults={};self.numeric=False;self.decimal=False;self.cause_names=set();self.decimal_constructor=None;self.iteration=False;self.loop_depth=0
+        self.defs=[];self.serial=0;self.globals={};self.functions={};self.errors=dict(ERRORS);self.regex_aliases=set();self.locals=set();self.defaults={};self.numeric=False;self.decimal=False;self.cause_names=set();self.decimal_constructor=None;self.iteration=False;self.loop_depth=0;self.local_regex_aliases=set()
     def fail(self,n,msg):raise TranslationError('immutable value module: '+msg,n,self.filename)
     def fresh(self):self.serial+=1;return 'd'+str(self.serial)
     def define(self,kind,args,body,name=None):
@@ -333,7 +351,15 @@ class Compiler:
         if isinstance(f,ast.Attribute):
             if f.attr=='strip' and not args:return self.advanced([f.value],lambda a:f'DN.strip({a[0]})')
             if f.attr=='rstrip' and len(args)==1:return self.advanced([f.value,*args],lambda a:f'DN.rstrip({a[0]},{a[1]})')
-            if f.attr=='rjust' and len(args)==2:return self.advanced([f.value,*args],lambda a:f'DN.rjust({a[0]},{a[1]},{a[2]})')
+            if (f.attr=='ljust' and len(args) in (1,2)) or (f.attr=='rjust' and len(args)==2):
+                return self.advanced([f.value,*args],lambda a:f'DN.{f.attr}({a[0]},{a[1]},{a[2] if len(a)==3 else val(" ")})')
+            if f.attr=='partition' and len(args)==1:
+                return self.advanced([f.value,*args],lambda a:f'DN.partition({a[0]},{a[1]})')
+            if isinstance(f.value,ast.Name) and f.value.id in self.regex_aliases|self.local_regex_aliases and f.value.id not in self.locals and f.attr=='fullmatch' and len(args)==2 and isinstance(args[0],ast.Constant) and type(args[0].value) is str:
+                try:patterns=fullmatch_patterns(args[0].value)
+                except (ValueError,re.error) as exc:self.fail(n,str(exc))
+                if len(patterns)==1:return self.apply(args[1:],lambda a:f'D.fullmatch({patterns[0]},{a[0]})')
+                return self.advanced(args[1:],lambda a:f'DN.fullmatch_either({patterns[0]},{patterns[1]},{a[0]})')
             if isinstance(f.value,ast.Name) and f.value.id=='dict' and f.value.id not in self.locals and f.attr=='fromkeys' and len(args)==1:return self.apply(args,lambda a:f'D.convert_iter(3,{a[0]})')
             if f.attr=='get' and len(args) in (1,2):return self.apply([f.value,*args],lambda a:f'D.get({a[0]},{a[1]},{a[2] if len(a)==3 else "DNone{}"})')
             if f.attr=='issubset' and len(args)==1:return self.apply([f.value,*args],lambda a:f'D.is_subset({a[0]},{a[1]})')
@@ -444,7 +470,18 @@ class Compiler:
         for s in n.body:Locals().visit(s)
         if any(isinstance(x,(ast.Global,ast.Nonlocal,ast.Lambda,ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) for s in n.body for x in ast.walk(s)):self.fail(n,'nested/dynamic binding not supported')
         if self.locals & (set(self.functions)|set(self.errors)|BUILTINS|self.regex_aliases|({self.decimal_constructor} if self.decimal_constructor else set())):self.fail(n,'local shadows static callable or type')
-        body=self.suite(n.body);params=[f'+p{i}: DValue' for i,_ in enumerate(self.formals(n))]
+        body_nodes=list(n.body);self.local_regex_aliases=set()
+        if body_nodes and isinstance(body_nodes[0],ast.Expr) and isinstance(body_nodes[0].value,ast.Constant) and isinstance(body_nodes[0].value.value,str):
+            body_nodes=body_nodes[1:]
+        while body_nodes and isinstance(body_nodes[0],ast.Import) and all(a.name=='re' for a in body_nodes[0].names):
+            st=body_nodes.pop(0)
+            for a in st.names:
+                alias=a.asname or a.name
+                if alias in self.locals|set(self.functions)|set(self.globals)|set(self.errors)|BUILTINS|self.regex_aliases|self.local_regex_aliases|{self.decimal_constructor}:self.fail(st,'local regex binding collision')
+                self.local_regex_aliases.add(alias)
+        # Imported modules are not values in the immutable ABI. Only direct
+        # literal fullmatch calls are lowered; every other use remains rejected.
+        body=self.suite(body_nodes);params=[f'+p{i}: DValue' for i,_ in enumerate(self.formals(n))]
         env='['+','.join(v for i,a in enumerate(self.formals(n)) for v in (val(a.arg),f'p{i}'))+']'
         self.define('DResult',','.join(params),[f'D.finish({body}({env}))'],name='DExport.'+n.name)
     def compile(self,cases=None):

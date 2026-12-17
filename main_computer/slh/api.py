@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import re
-from typing import Any
+from typing import Any, Callable
 from .authority import SLHAuthority, SLHError
 from .control import SLHControlBackend
 from .schemas import AUTH_REQUESTS, KNOWN_RESPONSES
@@ -136,19 +136,19 @@ def _match(pattern, path):
 
 
 class SLHAPI:
-    def __init__(self, authority: SLHAuthority, *, control=None, local_status_provider=None,
-                 local_authenticator=None, organization_controller=None, local_root_registration=None, wallet_service=None, private_requests=None, pinky_sweeper=None, root_api_enabled=False, seh_deployment_manager=None, seh_ipc_key=None):
+    def __init__(self, authority: SLHAuthority, *, control=None, local_status_provider: Callable[[], Any] | None = None,
+                 local_authenticator=None, local_control_provider: Callable[..., Any] | None = None, local_root_registration=None, wallet_service=None, private_requests=None, pinky_sweeper=None, root_api_enabled=False, deployment_provider: Callable[..., Any] | None = None, seh_ipc_key=None):
         self.authority=authority
         self.control=control or SLHControlBackend()
         self.local_status_provider=local_status_provider
         self.local_authenticator=local_authenticator or LocalAuthenticatorAPI()
         self.local_root_registration=local_root_registration
-        self.organization_controller=organization_controller
+        self.local_control_provider=local_control_provider
         self.wallet_service=wallet_service
         self.private_requests=private_requests
         self.pinky_sweeper=pinky_sweeper
         self.root_api_enabled=root_api_enabled
-        self.seh_deployment_manager=seh_deployment_manager
+        self.deployment_provider=deployment_provider
         from .seh_lms_ipc import ForwardAdmission
         self.seh_forward_admission=ForwardAdmission(seh_ipc_key) if seh_ipc_key else None
 
@@ -221,16 +221,10 @@ class SLHAPI:
             elif e.access=='optional_key' and not body.get('enrollment_key') and not body.get('one_time_code'):
                 identity=self.authority.authenticate(token,admin=True)
             if e.handler == 'local_seh_management':
-                # The shared router contains no deployment executor. The LMS
-                # supplies the manager; the organization listener forwards via IPC.
-                from .seh_management_api import management_request, SEHManagementRefused
-                if self.seh_deployment_manager is None:
+                # Only the resident LMS injects the deployment executor.
+                if self.deployment_provider is None:
                     raise SLHError('SEH_MANAGEMENT_UNAVAILABLE', 503)
-                try:
-                    return 200, management_request(self.seh_deployment_manager,
-                                                   method, path, body)
-                except SEHManagementRefused as exc:
-                    raise SLHError(exc.code, exc.status) from None
+                return 200, self.deployment_provider(method, path, body)
             if e.state=='unimplemented' or (self.wallet_service is None and
                     e.handler in ('org_wallets','org_credits','org_reconcile','org_transfer','org_portfolio','org_managed_transfer','org_transfer_status','org_managed_transfer_status')) or (
                     self.pinky_sweeper is None and e.handler in ('pinky_sweep_status','pinky_sweep_now')) or (
@@ -287,25 +281,9 @@ class SLHAPI:
             return a.activate_bootstrap_without_totp(p['id'], secret=b.get('bootstrap_secret') or token,
                                                     explicit_defer=b.get('defer_totp') is True)
         if op.startswith('local_org_') or op.startswith('local_seh_') or op=='local_services':
-            if self.organization_controller is None:
+            if self.local_control_provider is None:
                 raise SLHError('ORGANIZATION_CONTROLLER_UNAVAILABLE', 503)
-            c=self.organization_controller
-            if op=='local_services':return {'organization_service':c.status(),'local_service':'running'}
-            if op=='local_org_config':return c.config()
-            if op=='local_org_configure':return c.configure(b)
-            if op=='local_org_reconfigure_enable':return c.reconfigure_and_enable(b)
-            if op=='local_org_enable':return c.enable()
-            if op=='local_org_disable':return c.disable()
-            if op=='local_org_stop':return c.stop()
-            if op=='local_org_restart':return c.restart()
-            if op=='local_seh_activate':return c.activate_seh(
-                execute=b.get('execute') is True,
-                expected_generation=b.get('approve_generation'), token=token)
-            if op=='local_seh_status':return c.seh_status()
-            if op=='local_seh_disconnect':
-                if b:
-                    raise SLHError('INVALID_SEH_CONNECTION_OPERATION', 400)
-                return c.disconnect_seh()
+            return self.local_control_provider(op,b,token)
         if op=='bootstrap_admin':return a.bootstrap(b,loopback=loopback)
         if op=='capabilities':return {'schema':'main-computer.slh-capabilities.v1','operations':[
             {'method':e.method,'path':e.path,'status':e.state,'access':e.access} for e in ENDPOINTS]}

@@ -5,6 +5,7 @@
 #define PY3_SERVICE_OS_H
 #include <signal.h>
 #include <dirent.h>
+#include <sys/file.h>
 #define SO_OS_FD_LIMIT 1024
 static int so_os_fds[SO_OS_FD_LIMIT]; /* fd+1; zero = unused */
 static inline int so_os_fd_number(SOValue *v){return v&&v->kind==PY3_SOBJ_INT&&v->num>=0&&v->num<INT_MAX?(int)v->num:-1;}
@@ -75,6 +76,44 @@ static inline SORef so_os_mkstemp(SOValue *dir,SOValue *prefix,SOValue *suffix){
     if(!number||!path||!out||!so_add(out,0,number)||!so_add(out,0,path)){close(fd);unlink(name);free(name);return 0;}
     so_os_fds[slot]=fd+1;free(name);return r;
 }
+/* POSIX tempfile.gettempdir: same ordered candidate policy as Python.
+ * Test a real exclusive temporary file, not merely access(W_OK).
+ * The object-store lock serializes first selection; cache only a success. */
+static inline SORef so_tempfile_gettempdir(void){
+    static char *cached=NULL;
+    if(cached)return so_text(PY3_SOBJ_STR,cached);
+    char *cwd=getcwd(NULL,0);
+    const char *candidates[]={getenv("TMPDIR"),getenv("TEMP"),getenv("TMP"),"/tmp","/var/tmp","/usr/tmp",cwd};
+    for(size_t i=0;i<sizeof(candidates)/sizeof(*candidates);i++){
+        const char *candidate=candidates[i];if(!candidate||!*candidate)continue;
+        char *absolute=NULL;if(candidate[0]=='/')absolute=strdup(candidate);
+        else if(cwd&&asprintf(&absolute,"%s/%s",cwd,candidate)<0)absolute=NULL;
+        if(!absolute)continue;
+        char *normalized=NULL;size_t length=0;
+        if(!py3_path(absolute,strlen(absolute),1,&normalized,&length)){free(absolute);continue;}free(absolute);
+        char *probe=NULL;if(asprintf(&probe,"%s/.py3-temp-XXXXXX",normalized)<0){free(normalized);continue;}
+        extern int mkostemp(char *,int);
+        int fd=mkostemp(probe,O_CLOEXEC);
+        if(fd<0){free(probe);free(normalized);continue;}
+        const char data[]="blat";ssize_t wrote;do{wrote=write(fd,data,sizeof(data)-1);}while(wrote<0&&errno==EINTR);
+        int closed=close(fd),removed=unlink(probe);free(probe);
+        if(wrote==(ssize_t)(sizeof(data)-1)&&!closed&&!removed){cached=normalized;free(cwd);return so_text(PY3_SOBJ_STR,cached);}
+        free(normalized);
+    }
+    free(cwd);return so_err("FileNotFoundError","no usable temporary directory found");
+}
+/* Owned regular-file descriptors only. A blocking flock must yield the Bend
+ * scheduler; native acquisition is attempted nonblocking on every poll. */
+static inline SORef so_file_flock(SOValue *v,int acquire,int *pending){
+    int fd=so_os_fd_number(v);*pending=0;
+    if(so_os_fd_slot(fd)<0)return so_os_error(EBADF,"descriptor not owned by native os.open");
+    struct stat st;if(fstat(fd,&st))return so_os_error(errno,"flock fstat failed");
+    if(!S_ISREG(st.st_mode))return so_err("ValueError","flock requires regular file");
+    int rc;do{rc=flock(fd,acquire?(LOCK_EX|LOCK_NB):LOCK_UN);}while(rc<0&&errno==EINTR);
+    if(!rc)return so_new(PY3_SOBJ_NONE);
+    if(acquire&&(errno==EWOULDBLOCK||errno==EAGAIN)){*pending=1;return 0;}
+    return so_os_error(errno,"flock failed");
+}
 static inline SORef so_os_fdopen(SOValue *v,SOValue *mode,SOValue *encoding){
     int fd=so_os_fd_number(v),slot=so_os_fd_slot(fd);if(slot<0)return so_os_error(EBADF,"descriptor not owned by native os.open");
     if(!so_is_text(mode))return so_err("TypeError","fdopen mode must be text");
@@ -116,7 +155,7 @@ static inline SORef so_os_pid_exists(SOValue *v){
  * an identity. Store the kernel start tick at construction and compare it on
  * every liveness query. Do not send signals or expose foreign PID control. */
 #if defined(__linux__)
-static inline int so_os_process_start_ticks(int pid,unsigned long long *ticks){
+static inline int so_os_process_stat_fields(int pid,unsigned long long *ticks,char *state,int *ppid){
     char path[64],buf[8192];snprintf(path,sizeof path,"/proc/%d/stat",pid);
     FILE *f=fopen(path,"r");if(!f)return errno;
     size_t n=fread(buf,1,sizeof(buf)-1,f);int e=ferror(f)?(errno?errno:EIO):0;
@@ -125,11 +164,16 @@ static inline int so_os_process_start_ticks(int pid,unsigned long long *ticks){
     /* comm can include spaces, closing parentheses, or newlines; locate the
      * final closing parenthesis, not the first whitespace-separated token. */
     char *p=strrchr(buf,')');if(!p||p[1]!=' '||!p[2]||p[3]!=' ')return EIO;
+    if(state)*state=p[2];
     p+=4; /* field 4: ppid */
     for(int field=4;field<=22;field++){
         while(*p==' ')p++;
         char *end=p;while(*end&&*end!=' '&&*end!='\n')end++;
         if(end==p)return EIO;
+        if(field==4&&ppid){
+            errno=0;char *parsed=NULL;long value=strtol(p,&parsed,10);
+            if(errno||parsed!=end||value<0||value>INT_MAX)return EIO;*ppid=(int)value;
+        }
         if(field==22){
             if(!isdigit((unsigned char)*p))return EIO;
             errno=0;char *parsed=NULL;unsigned long long value=strtoull(p,&parsed,10);
@@ -140,6 +184,7 @@ static inline int so_os_process_start_ticks(int pid,unsigned long long *ticks){
     }
     return EIO;
 }
+static inline int so_os_process_start_ticks(int pid,unsigned long long *ticks){return so_os_process_stat_fields(pid,ticks,NULL,NULL);}
 static inline int so_os_process_boot_time(double *boot){
     FILE *f=fopen("/proc/stat","r");if(!f)return errno;
     char *line=NULL;size_t cap=0;int e=EIO;
@@ -178,12 +223,38 @@ static inline SORef so_os_process_observe(const char *cmd,SOValue *v){
     if(!v||v->kind!=PY3_SOBJ_PROCESS_IDENTITY)return so_err("AttributeError","not a process identity");
     if(!strcmp(cmd,"os_process_create_time"))return so_real_new(PY3_SOBJ_FLOAT,v->real,0);
 #if defined(__linux__)
-    unsigned long long ticks;int e=so_os_process_start_ticks((int)v->num,&ticks);
-    if(e==ENOENT||e==ESRCH)return so_num(PY3_SOBJ_BOOL,0);
+    unsigned long long ticks;char state=0;int parent=0;int e=so_os_process_stat_fields((int)v->num,&ticks,&state,&parent);
+    int running=!strcmp(cmd,"os_process_is_running");
+    if(e==ENOENT||e==ESRCH)return running?so_num(PY3_SOBJ_BOOL,0):so_os_process_error(e);
     if(e)return so_os_process_error(e);
-    /* Match psutil.is_running semantics: a zombie retains its identity until
-     * reaped; this is not a service readiness or health check. */
-    return so_num(PY3_SOBJ_BOOL,ticks==v->version);
+    if(ticks!=v->version)return running?so_num(PY3_SOBJ_BOOL,0):so_os_process_error(ESRCH);
+    /* A zombie retains its identity until reaped. */
+    if(running)return so_num(PY3_SOBJ_BOOL,1);
+    if(!strcmp(cmd,"os_process_ppid"))return so_num(PY3_SOBJ_INT,parent);
+    if(!strcmp(cmd,"os_process_status")){
+        const char *text="?";switch(state){case 'R':text="running";break;case 'S':text="sleeping";break;case 'D':text="disk-sleep";break;case 'T':text="stopped";break;case 't':text="tracing-stop";break;case 'Z':text="zombie";break;case 'X':case 'x':text="dead";break;case 'K':text="wake-kill";break;case 'W':text="waking";break;case 'I':text="idle";break;case 'P':text="parked";break;}
+        return so_text(PY3_SOBJ_STR,text);
+    }
+    if(!strcmp(cmd,"os_process_cmdline")){
+        char path[64];snprintf(path,sizeof path,"/proc/%d/cmdline",(int)v->num);
+        FILE *f=fopen(path,"rb");if(!f)return so_os_process_error(errno);
+        SOBuf buf={0};char chunk[4096];size_t got;int err=0;
+        while((got=fread(chunk,1,sizeof chunk,f))!=0){if(got>SO_MAX_TEXT-buf.n||!so_buf(&buf,chunk,got)){err=EOVERFLOW;break;}}
+        if(!err&&ferror(f))err=errno?errno:EIO;fclose(f);
+        if(!err){err=so_os_process_stat_fields((int)v->num,&ticks,&state,NULL);if(!err&&ticks!=v->version)err=ESRCH;}
+        if(err){free(buf.p);return so_os_process_error(err);}
+        if(!buf.n&&state=='Z'){free(buf.p);return so_err("ZombieProcess","process is a zombie");}
+        SORef r=so_new(PY3_SOBJ_LIST);SOValue *out=so_get(r);if(!out){free(buf.p);return 0;}
+        if(buf.n){
+            /* Native service identity accepts kernel NUL-separated argv only.
+             * Noncanonical setproctitle data is not proof of identity. */
+            if(buf.p[buf.n-1]!=0){free(buf.p);return so_os_process_error(EIO);}
+            for(size_t start=0;start<buf.n;){size_t k=strlen(buf.p+start);SORef arg=so_utf8_decode(buf.p+start,k,0);SOValue *value=so_get(arg);
+                if(!value||!so_text_value(value)||!so_add(out,0,arg)){free(buf.p);return so_os_process_error(EIO);}start+=k+1;}
+        }
+        free(buf.p);return r;
+    }
+    return so_err("AttributeError","unsupported process observation");
 #else
     return so_os_process_error(ENOSYS);
 #endif

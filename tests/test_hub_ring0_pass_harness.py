@@ -126,3 +126,57 @@ def test_reference_errors_and_ambiguity(generated, capsys):
 def test_legacy_operation_refuses_pass_options(capsys):
     rc, _, err = invoke(capsys, 'inspect', '--wallet', WALLET)
     assert rc == 2 and 'only' in err
+
+
+@pytest.mark.parametrize('price', ['', '0', '-1', 'NaN', 'Infinity', '1e2', '0.0000000000000000001', '10000000000'])
+def test_invalid_ring0_prices(capsys, price):
+    rc, result, err = invoke(capsys, 'set-ring0-price', '--price', price)
+    assert rc == 2 and result is None and 'price' in err.lower()
+
+
+def test_ring0_price_plan_and_authorization(capsys):
+    rc, plan, err = invoke(capsys, 'set-ring0-price', '--price', '10.000000000000000001')
+    assert rc == 0, err
+    assert plan['price_credit_wei'] == '10000000000000000001'
+    assert plan['status'] == 'PLAN_ONLY' and not plan['registry_verified']
+    for args in [('set-ring0-price', '--price', '10', *FLAGS), ('get-ring0-price',)]:
+        rc, result, err = invoke(capsys, *args)
+        assert rc == 2 and result is None and 'remote pricing transport not implemented' in err
+    for args in [('set-ring0-price', '--price', '5', FLAGS[0]), ('get-ring0-price', *FLAGS),
+                 ('get-ring0-price', '--price', '5'), ('inspect', '--price', '5'),
+                 ('create-ring0-pass', '--wallet', WALLET, '--price', '5')]:
+        rc, result, err = invoke(capsys, *args)
+        assert rc == 2 and result is None and err
+
+
+def test_ring0_price_shared_storage_read_write(tmp_path, monkeypatch, capsys):
+    from main_computer import stable_hub_msk as msk
+    from main_computer.stable_hub_ring0 import Ring0Registry
+    from main_computer.stable_hub_topology import load_stable_hub_topology
+    from dataclasses import replace
+    from tools import stable_hub_ring0_smoke as smoke
+    from test_stable_hub_fdb_atomic_accounting import _FakeDatabase, _FakeFdb
+    path = smoke._write_topology(tmp_path, 'price-test', tmp_path/'local.cluster', [18870,18871],18872)
+    database, fdb = _FakeDatabase(), _FakeFdb()
+    def store_for(topology):
+        store = msk.FoundationDbStableMultiSessionKeyStore(cluster_file=str(tmp_path/'local.cluster'), namespace=topology.storage['namespace'])
+        store._opened, store._fdb, store._db = True, fdb, database
+        return store
+    monkeypatch.setattr(msk, 'stable_multisession_store_from_topology', store_for)
+    common = ['--network','dev','--ring0-topology',str(path)]
+    rc, result, err = invoke(capsys, 'get-ring0-price', *common)
+    assert rc == 0, err
+    assert result['price_credits'] == '10' and result['source'] == 'default'
+    rc, result, err = invoke(capsys, 'set-ring0-price', '--price', '2.000000000000000001', *common, *FLAGS)
+    assert rc == 0, err
+    assert result['price_credit_wei'] == '2000000000000000001' and result['registry_verified']
+    rc, result, err = invoke(capsys, 'get-ring0-price', *common)
+    assert rc == 0, err
+    assert result['price_credits'] == '2.000000000000000001' and result['source'] == 'configured'
+    topology = load_stable_hub_topology(path)
+    assert Ring0Registry(topology,store_for(topology)).get_price()['price_credits'] == result['price_credits']
+    other = replace(topology, cluster_id='other-price-scope')
+    assert Ring0Registry(other,store_for(other)).get_price()['price_credits'] == '10'
+    # A dry run must not overwrite the configured value.
+    assert invoke(capsys, 'set-ring0-price', '--price', '8', *common)[1]['status'] == 'PLAN_ONLY'
+    assert invoke(capsys, 'get-ring0-price', *common)[1]['price_credits'] == result['price_credits']

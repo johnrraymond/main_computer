@@ -18,7 +18,7 @@ from typing import Callable
 from wsgiref.simple_server import make_server
 
 from main_computer.slh.local_status import local_status
-from main_computer.slh.api import SLHAPI
+from main_computer.slh.resident_api import ResidentSLHAPI
 from main_computer.slh.authenticator_store import LocalIdentityStore
 from main_computer.slh.local_authenticator_api import LocalAuthenticatorAPI
 from main_computer.slh.local_root_registration import LocalRootAdministratorRegistration
@@ -74,7 +74,7 @@ def create_server(*, state_dir: Path, port: int = DEFAULT_SLH_API_PORT,
     seh_deployment_manager = seh_deployment_manager or SLHSEHDeploymentManager(state_dir=directory)
     bound_port = [port]
     authenticator = LocalAuthenticatorAPI(resolved_identity_dir)
-    api = SLHAPI(authority, local_status_provider=lambda: local_status(authority, bound_port[0], controller),
+    api = ResidentSLHAPI(authority, local_status_provider=lambda: local_status(authority, bound_port[0], controller),
                  organization_controller=controller,
                  seh_deployment_manager=seh_deployment_manager,
                  seh_ipc_key=controller.seh_ipc_key,

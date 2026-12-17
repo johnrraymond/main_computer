@@ -314,6 +314,7 @@ def test_org_slh_failed_start_rolls_back_policy(tmp_path):
 
 def test_local_seh_disconnect_requires_admin_and_preserves_org_service(tmp_path):
     from main_computer.slh.api import SLHAPI
+    from main_computer.slh.resident_api import ResidentSLHAPI
     from main_computer.slh.authority import SLHError
     from main_computer.slh.organization_controller import OrganizationController
     from main_computer.slh.organization_state import save_config, read_config
@@ -333,7 +334,7 @@ def test_local_seh_disconnect_requires_admin_and_preserves_org_service(tmp_path)
         def initialized(self):
             return True
     controller = OrganizationController(Auth(), automatic_start=False)
-    api = SLHAPI(Auth(), organization_controller=controller)
+    api = ResidentSLHAPI(Auth(), organization_controller=controller)
     try:
         assert api.call('POST','/v1/local/seh/disconnect',{},token='',loopback=True)[0] == 401
         assert api.call('POST','/v1/local/seh/disconnect',{'host':'another'},

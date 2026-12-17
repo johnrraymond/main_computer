@@ -563,29 +563,11 @@ def _prepare_temp(
 
         temp_path = Path(raw_path)
         try:
-            handle = os.fdopen(raw_fd, "wb", closefd=True)
-        except OSError as exc:
-            close_error: OSError | None = None
-            try:
-                os.close(raw_fd)
-            except OSError as caught:
-                close_error = caught
-            finally:
+            # fdopen owns the descriptor by default (closefd=True). Keep the
+            # ownership marker until the freshly opened file has entered its
+            # context, so a wrapping failure still closes the original fd.
+            with os.fdopen(raw_fd, "wb") as handle:
                 raw_fd = None
-            cause = close_error if close_error is not None else exc
-            raise _mother_error(
-                operation,
-                "MOTHER_STATE_DURABLE_WRITE_FAILED",
-                "failed to wrap or close the temporary-file descriptor",
-                retry_class="same-request",
-                cause=cause,
-            ) from exc
-
-        # Ownership transferred to the file object. Its context-manager close is
-        # part of the prepublication write boundary and must also be translated.
-        raw_fd = None
-        try:
-            with handle:
                 written = handle.write(data)
                 if written != len(data):
                     raise OSError(
@@ -595,6 +577,22 @@ def _prepare_temp(
                 _faultpoint(controller, "immutable.after_temp_write")
                 os.fsync(handle.fileno())
         except OSError as exc:
+            if raw_fd is not None:
+                close_error: OSError | None = None
+                try:
+                    os.close(raw_fd)
+                except OSError as caught:
+                    close_error = caught
+                finally:
+                    raw_fd = None
+                cause = close_error if close_error is not None else exc
+                raise _mother_error(
+                    operation,
+                    "MOTHER_STATE_DURABLE_WRITE_FAILED",
+                    "failed to wrap or close the temporary-file descriptor",
+                    retry_class="same-request",
+                    cause=cause,
+                ) from exc
             raise _mother_error(
                 operation,
                 "MOTHER_STATE_DURABLE_WRITE_FAILED",

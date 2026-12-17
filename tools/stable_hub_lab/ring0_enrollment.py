@@ -12,7 +12,7 @@ from tools.hub_control.ring0_passes import local_ring0_topology, Ring0PassError
 from tools.stable_hub_lab import run_lab as lab
 
 
-def verify_ring0_enrollment(*, topology_path, timeout):
+def verify_ring0_enrollment(*, topology_path, timeout, progress=None):
     root = Path(__file__).resolve().parents[2]
     topology_path = Path(topology_path).resolve()
     try:
@@ -26,6 +26,8 @@ def verify_ring0_enrollment(*, topology_path, timeout):
     checks = {}
     def require(name, condition):
         checks[name] = bool(condition)
+        if progress is not None:
+            progress(name, checks[name])
         if not condition:
             raise StableHubTopologyError(f"Ring 0 qualification failed: {name}")
     def harness(operation, *args, cwd=root, mutate=False):

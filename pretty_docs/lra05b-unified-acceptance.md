@@ -13,3 +13,13 @@ This is a consolidation of local acceptance and offline Requester contract
 checks, not live Hub dispatch or settlement qualification. The report always
 labels live Hub and settlement NOT_TESTED; no paid requests are made. No
 arbitrary repository traversal, model-directed tool execution or source edits.
+
+## BA06D4 relationship and next gate (2026-12-16)
+
+The separate BA06D4 live disposable Hub experiment passed; see the
+[lab closeout](byzantine-agent-mcel-lab.md#ba06d1d4--hub-lab-research-closeout-2026-12-16).
+This does not change the LRA05B evidence classification or command behavior.
+The Engineering Agent has not yet consumed that recovery mechanism in its
+own qualified workload. The [BA07 Engineering Agent handoff](ba07-engineering-agent-handoff.md)
+defines the next bounded documentation-workload integration and acceptance gate.
+Do not report LRA05B as live Hub qualified on the strength of a separate fixture.

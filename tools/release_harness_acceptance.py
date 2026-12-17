@@ -24,6 +24,7 @@ BASE=Path('runtime/reports/release-harness-acceptance')
 SCHEMA='mcel.release-harness-acceptance.v1'
 TARGETS=(
     'tests/test_rc01_harness.py',
+    'tests/test_f3g1b9d_release_candidate.py',
     'tests/test_release_acceptance.py',
     'tests/test_release_preflight.py',
     'tests/test_release_certification_checks.py',

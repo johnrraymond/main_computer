@@ -751,8 +751,8 @@ def _validate_security(paths: PrivateStatePaths, operation: OperationIdentity) -
     while pending:
         current = pending.pop()
         try:
-            with os.scandir(current) as entries:
-                children = tuple(entries)
+            # Only child paths are used; keep the snapshot inside the error boundary.
+            children = tuple(current.iterdir())
         except OSError as exc:
             raise _error(
                 operation,
@@ -760,8 +760,7 @@ def _validate_security(paths: PrivateStatePaths, operation: OperationIdentity) -
                 "private-state recovery tree could not be enumerated",
                 cause=exc,
             ) from exc
-        for entry in children:
-            child = Path(entry.path)
+        for child in children:
             is_directory = _validate_existing_path(
                 child,
                 operation,
@@ -1503,8 +1502,9 @@ def _secure_private_path(
 
     try:
         metadata = path.lstat()
-        expected_type = stat.S_ISDIR if is_directory else stat.S_ISREG
-        if stat.S_ISLNK(metadata.st_mode) or not expected_type(metadata.st_mode):
+        expected_type = (stat.S_ISDIR(metadata.st_mode) if is_directory
+                         else stat.S_ISREG(metadata.st_mode))
+        if stat.S_ISLNK(metadata.st_mode) or not expected_type:
             raise ValueError("unsafe private-state filesystem type")
         if metadata.st_uid != os.geteuid():
             raise ValueError("unexpected private-state owner")

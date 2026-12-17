@@ -138,7 +138,14 @@ def run(root, previous, folder, *, bend='bend', wsl=False, timeout=600):
     try:
         old = json.loads((previous/'report.json').read_text(encoding='utf-8'))
         entry = old['actual_entry']
-        raw = (previous/'actual_hub/program.bend').read_bytes()
+        service = old.get('service', 'stable_hub')
+        if service not in ('stable_hub', 'slh'):
+            raise ValueError('Unsupported retained service')
+        if service == 'slh' and (old.get('entry') != 'main_computer/slh/organization_service.py'
+                                 or old.get('source_integrity') != 'PASS'):
+            raise ValueError('Retained SLH entry or source integrity not established')
+        report['service']=service
+        raw = (previous/('actual_slh' if service == 'slh' else 'actual_hub')/'program.bend').read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
         if sha != entry['bend_sha256']: raise ValueError('retained Bend source hash mismatch')
         for name, expected in entry['source_sha256'].items():

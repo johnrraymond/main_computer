@@ -16,7 +16,7 @@ import re
 import sqlite3
 from urllib.parse import urlsplit
 
-from main_computer.stable_hub_worker_sessions import normalize_request_market_constraints
+from main_computer.worker_market_contract import normalize_request_market_constraints
 from .authority import SLHError
 from .marketplace_auto import load_authorization, read_settings
 from .organization_wallet import (HubCreditReader, ACCOUNT_BINDING_FIELDS,
