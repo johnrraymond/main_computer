@@ -189,14 +189,14 @@ def installed(root):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--stage',choices=['all','A','B','C'],default='all')
+    parser.add_argument('--stage',choices=['all','A','B','C','D'],default='all')
     parser.add_argument('--timeout',type=int,default=3600,help='Seconds per disposable test group')
     args=parser.parse_args(argv)
     if args.timeout<1: parser.error('--timeout must be positive')
     selected = ('A','B','C') if args.stage=='all' else (args.stage,)
     folder=ROOT/'runtime/reports/glr10b6'/('run-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]); folder.mkdir(parents=True)
     report={'schema':'glr10b6.acceptance.v1','started_at':now(),'requested_stages':list(selected),
-            'status':'RUNNING','stages':{s:{'status':'NOT_RUN'} for s in ('A','B','C')},
+            'status':'RUNNING','stages':{s:{'status':'NOT_RUN'} for s in ('A','B','C','D')},
             'qualification':{'hosted_production_gateway':'NOT_RUN','live_github_publication':'NOT_RUN','complete_campaign_qualified':False}}
     path=folder/'report.json'
     def save():
@@ -210,7 +210,11 @@ def main(argv=None):
         save()
         print(f'GLR10B6 START {stage} ({selected.index(stage)+1}/{len(selected)})',flush=True)
         try:
-            result=tests(stage,folder,args.timeout) if stage in GROUPS else installed(ROOT)
+            if stage == 'D':
+                from tools.glr10b6_debug import run
+                result = run(ROOT)
+            else:
+                result=tests(stage,folder,args.timeout) if stage in GROUPS else installed(ROOT)
         except Exception as exc:
             result={'status':'FAIL','reason':str(exc)}
         result.setdefault('elapsed_seconds',round(time.monotonic()-stage_started,3))
