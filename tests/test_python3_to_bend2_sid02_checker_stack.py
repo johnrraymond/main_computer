@@ -13,6 +13,7 @@ from tools.python3_to_bend2 import b03_native_diagnostic as diag
     ("b03d_compile", ["--service","slh","--native"], True),
     ("b03d_compile", ["--service","slh"], False),
     ("b03_native_diagnostic", ["--run","runtime/reports/previous"], True),
+    ("b03v_split_native_smoke", ["--run","runtime/reports/previous"], True),
     ("proof_current_seh", [], False),
 ])
 def test_stack_scope(tmp_path,module,tail,wants_stack):

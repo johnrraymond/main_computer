@@ -1,3 +1,5 @@
+> F3G1B9E supersedes the separate operator workflow below. Use the existing release acceptance harness; see `f3g1b9e-harness-owned-candidate.md`. The backend commands remain for diagnostics.
+
 # F3G1B9D — Frozen release-candidate checkout
 
 This is the first production workflow correction following F3G1B9C. The active development repository and release candidate are now separate source authorities. The candidate is a fresh, detached, independently stored checkout of a selected committed tree, with a one-shot full portable manifest. Do not edit it, commit in it, or rebaseline it. To change the release composition, create a new destination at a different selected commit. All four components still ship as dictated by the existing installer; no directory exclusions or relaxed proof admission are introduced.

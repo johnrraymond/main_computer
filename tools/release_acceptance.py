@@ -4,7 +4,9 @@ Functional acceptance reuses scoped verified reports without freezing source,
 requiring a package, or reading a candidate review. No tests or financial
 operations are automatically executed by this inventory.
 
-Certification mode: see pretty_docs/release-acceptance-0.1.0.md.
+Certification mode: the public CLI selects and retains a frozen candidate.
+See pretty_docs/release/f3g1b9e-harness-owned-candidate.md and
+pretty_docs/release-acceptance-0.1.0.md.
 
 Legacy reports are scoped historical observations, not candidate attestations.
 A reviewer binds redacted evidence to the exact candidate via review.json.
@@ -1792,7 +1794,7 @@ def template(report,review=None):
     return result
 
 
-def main(argv=None):
+def _argument_parser(*, lifecycle=False):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',choices=(VERSION,),required=True)
     parser.add_argument('--certify',action='store_true',help='Exact-candidate certification; automatically refresh eligible missing or rejected proofs.')
@@ -1803,6 +1805,22 @@ def main(argv=None):
     parser.add_argument('--write-review-template',action='store_true',help='Write review.template.json, never overwrite the operator review.')
     parser.add_argument('--approve-release',metavar='DECISION_SHA256',help='Explicit approval of the exact fully passing decision fingerprint.')
     parser.add_argument('--reviewer',help='Release authority approving the decision.')
+    if lifecycle:
+        parser.add_argument('--candidate-root', type=Path, help='Override the default sibling frozen candidate checkout.')
+        parser.add_argument('--candidate-commit', help='Explicit source revision for initial freeze; never replaces an existing candidate.')
+        operation=parser.add_mutually_exclusive_group()
+        operation.add_argument('--candidate-status', action='store_true', help='Verify the selected candidate without creating or preparing it.')
+        operation.add_argument('--prepare-candidate', action='store_true', help='Freeze and prepare the candidate without running release tests.')
+        operation.add_argument('--preflight', action='store_true', help='Run existing source/package preflight in the frozen candidate.')
+        operation.add_argument('--build-installer', action='store_true', help='Run existing Windows release installer builder in the frozen candidate.')
+        parser.add_argument('--preflight-timeout', type=int, default=None, help='Preflight command timeout (default 900 seconds).')
+    return parser
+
+
+def main(argv=None):
+    # In-process evaluator entry: the public CLI routes real certification
+    # through a verified candidate before this function is invoked.
+    parser=_argument_parser()
     args=parser.parse_args(argv)
     if not args.certify:
         if args.write_review_template or args.approve_release or args.reviewer or args.report_only or args.dry_run or args.authorize_testnet_org_signing or args.review!=BASE/'review.json':
@@ -1898,5 +1916,42 @@ def main(argv=None):
     return 0 if report['status']=='GO' else 1
 
 
+def cli(argv=None):
+    """Public harness: select a candidate before invoking exact certification."""
+    parser = _argument_parser(lifecycle=True)
+    args = parser.parse_args(argv)
+    operation = any((args.candidate_status, args.prepare_candidate, args.preflight, args.build_installer))
+    lifecycle = operation or args.candidate_root is not None or args.candidate_commit is not None or args.preflight_timeout is not None
+    if not args.certify or args.dry_run:
+        if lifecycle:
+            parser.error('candidate lifecycle options require --certify without --dry-run')
+        # Preserve existing working-tree functional inventory and rehearsal.
+        return main(argv)
+    review_options = (args.report_only or args.write_review_template or args.approve_release is not None
+                      or args.reviewer is not None or args.authorize_testnet_org_signing or args.review != BASE/'review.json')
+    if operation and review_options:
+        parser.error('candidate lifecycle operations cannot be combined with certification review or authorization options')
+    if args.preflight_timeout is not None and (not args.preflight or args.preflight_timeout <= 0):
+        parser.error('--preflight-timeout requires --preflight and a positive timeout')
+    if bool(args.approve_release) != bool(args.reviewer):
+        parser.error('approval fingerprint and reviewer must be provided together')
+    if args.authorize_testnet_org_signing and (args.report_only or args.approve_release or args.write_review_template):
+        parser.error('Testnet signing authorization requires executing certification')
+    args.preflight_timeout = args.preflight_timeout or 900
+    # Forward only existing certification flags. The child calls main directly
+    # under the candidate operation lock, not this routing CLI recursively.
+    cert_args = []
+    for name in ('report_only', 'write_review_template', 'authorize_testnet_org_signing', 'approve_release', 'reviewer'):
+        value = getattr(args, name)
+        if value:
+            cert_args.append('--'+name.replace('_', '-'))
+            if isinstance(value, str):
+                cert_args.append(value)
+    if args.review != BASE/'review.json':
+        cert_args.extend(['--review', str(args.review)])
+    from tools.release_candidate_lifecycle import dispatch
+    return dispatch(ROOT, args, cert_args=cert_args)
+
+
 if __name__=='__main__':
-    raise SystemExit(main())
+    raise SystemExit(cli())

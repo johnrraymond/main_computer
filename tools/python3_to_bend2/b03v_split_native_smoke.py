@@ -1,4 +1,4 @@
-"""Isolate Bend-to-C from Clang on a retained full Stable Hub translation.
+"""Isolate Bend-to-C from Clang on a retained full Stable Hub or SLH translation.
 No production startup, source retranslation, proof claim, or release promotion.
 """
 from __future__ import annotations
@@ -33,17 +33,24 @@ def retained(root, previous):
         raise ValueError('Use a retained B03D run directory under runtime/reports')
     old = json.loads((previous/'report.json').read_text(encoding='utf-8'))
     entry = old['actual_entry']
+    service = old.get('service', 'stable_hub')
     if (old.get('schema') != 'py3-bend2.b03d-compile.v1' or old.get('source_integrity') != 'PASS'
-        or entry.get('profile') != 'STABLE_HUB_WITHOUT_TEMPORAL'
         or entry.get('entry_abi') != 'service-none-return-v1' or not entry.get('source_sha256')):
-        raise ValueError('Not a source-integrity-checked Stable Hub service translation without Temporal')
+        raise ValueError('Not a source-integrity-checked service translation')
+    if service == 'stable_hub' and entry.get('profile') == 'STABLE_HUB_WITHOUT_TEMPORAL':
+        artifact = 'actual_hub'
+    elif (service == 'slh' and old.get('entry') == 'main_computer/slh/organization_service.py'
+          and entry.get('profile') is None and old['entry'] in entry['source_sha256']):
+        artifact = 'actual_slh'
+    else:
+        raise ValueError('Unsupported retained service entry or profile')
     def verify():
         for rel, expected in entry['source_sha256'].items():
             path = (root/rel).resolve()
             if not path.is_relative_to(root) or digest(path) != expected:
                 raise ValueError('Production source drift: '+rel)
     verify()
-    raw = (previous/'actual_hub/program.bend').read_bytes()
+    raw = (previous/artifact/'program.bend').read_bytes()
     if hashlib.sha256(raw).hexdigest() != entry['bend_sha256']:
         raise ValueError('Retained Bend source hash mismatch')
     return raw, entry, verify
@@ -132,7 +139,8 @@ def run(root, previous, folder, *, full_check=False):
     env=dict(os.environ); env.pop('BENDTT',None); env.pop('PY3_SERVICE_SOURCE_ROOT',None); env['BENDRTS']=''
     try:
         raw,entry,verify=retained(root,previous)
-        report.update(bend_sha256=entry['bend_sha256'],bend_bytes=len(raw),source_integrity='PASS',
+        report.update(service='stable_hub' if entry.get('profile') == 'STABLE_HUB_WITHOUT_TEMPORAL' else 'slh',
+                      bend_sha256=entry['bend_sha256'],bend_bytes=len(raw),source_integrity='PASS',
                       runtime_note='Runtime companions regenerated from installed compiler; historical B03D did not pin companions.')
         cc='/usr/bin/clang-19'; bend=shutil.which('bend')
         if not bend or subprocess.check_output([bend,'version'],text=True).strip()!='bend 2.0.40': raise ValueError('Bend version mismatch')

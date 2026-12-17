@@ -189,7 +189,7 @@ def certified_image(root, docker, image):
 def resource_args(memory,cpus,pids,*,compile_swap=False):
     if not re.fullmatch(r'[1-9][0-9]*[mMgG]',memory):raise DockerError('Memory must be an integer M or G limit')
     if not 0.25<=cpus<=64 or not 64<=pids<=8192:raise DockerError('CPU or PID limit outside supported bounds')
-    # Only full Stable Hub compilation and its split-stage diagnostic get 8 GiB swap.
+    # Full native compilation and retained-source diagnostics get 8 GiB swap.
     # Docker memory-swap is RAM + swap, not additional swap.
     total = memory
     if compile_swap:
@@ -316,13 +316,13 @@ def container_args(root,folder,image,module,tail,args):
     inside='/workspace/'+folder.relative_to(root).as_posix()
     # Only actual native builds and retained-source native retries need the larger
     # checker stack. Do not modify the certified image or disable verification.
-    stack_campaign=(module=='b03d_compile' and '--native' in tail) or module=='b03_native_diagnostic'
+    stack_campaign=(module=='b03d_compile' and '--native' in tail) or module in ('b03_native_diagnostic','b03v_split_native_smoke')
     stack_args=(['--ulimit',f'stack={CHECKER_OS_STACK_BYTES}:{CHECKER_OS_STACK_BYTES}',
                  '--env',f'{CHECKER_JSC_ENV}={CHECKER_JSC_STACK_BYTES}'] if stack_campaign else [])
     # Entire source is read-only; the only writable host mount is reports.
     return ['create','--name','py2bend-'+folder.name.rsplit('-',1)[-1],'--pull=never',
             *resource_args(memory,args.cpus,args.pids,
-                           compile_swap=(module=='b03d_compile' and '--native' in tail) or module in ('b03v_split_native_smoke','b03v_native_bakeoff','b03v_link_acceptance','b03v6_blocker_smoke')),
+                           compile_swap=(module=='b03d_compile' and '--native' in tail) or module in ('b03_native_diagnostic','b03v_split_native_smoke','b03v_native_bakeoff','b03v_link_acceptance','b03v6_blocker_smoke')),
             *stack_args,
             '--mount',f'type=bind,source={root},target=/workspace,readonly',
             '--mount',f'type=bind,source={reports},target=/workspace/runtime/reports',
@@ -395,7 +395,7 @@ def run(root,args):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--docker',default='docker');p.add_argument('--image',default=IMAGE)
-    p.add_argument('--memory',help='Container RAM limit, e.g. 8g or 20g; full Stable Hub native builds and split-stage smoke allow 8g additional swap')
+    p.add_argument('--memory',help='Container RAM limit, e.g. 8g or 20g; full native builds and retained-source diagnostics allow 8g additional swap')
     p.add_argument('--cpus',type=float,default=4);p.add_argument('--pids',type=int,default=1024)
     sub=p.add_subparsers(dest='action',required=True);sub.add_parser('build',help='Build and certify an offline toolchain image')
     r=sub.add_parser('run',help='Automatically provision the certified image and run a complete campaign')

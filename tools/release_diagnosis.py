@@ -31,6 +31,7 @@ RELEASE_CRITICAL_TESTS = (
     "tests/test_export_main_computer_test.py",
     "tests/test_project_health_check.py",
     "tests/test_release_preflight.py",
+    "tests/test_f3g1b9d_release_candidate.py",
     "tests/test_release_acceptance.py",
     "tests/test_release_certification_checks.py",
     "tests/test_executor_preflight.py",

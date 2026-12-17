@@ -177,7 +177,9 @@ def run(root, operation, args=()):
         if operation == 'preflight':
             command = [python, '-u', '-m', 'tools.release_diagnosis', '--write-report', *args]
         elif operation == 'certify':
-            command = [python, '-u', '-m', 'tools.release_acceptance', '--version', VERSION, '--certify', *args]
+            command = [python, '-u', '-c',
+                       'from tools.release_acceptance import main; raise SystemExit(main())',
+                       '--version', VERSION, '--certify', *args]
         elif operation == 'installer':
             require(os.name == 'nt', 'WINDOWS_INSTALLER_REQUIRES_WINDOWS')
             shell = shutil.which('powershell.exe', path=env['PATH'])
