@@ -39,12 +39,20 @@ def command_for(docker, image, runtime, disk_dir, name):
             '-drive', 'file=/mc/disk/workspace.img,format=raw,if=virtio,cache=writeback']
 
 
-def validate_result(result):
+def validate_result(result, schedule=None):
     expected = {'ok':True, 'backend':'btrfs', 'execution_backend':'qemu-guest',
                 'native_qemu_btrfs_qualified':True, 'native_docker_btrfs_qualified':False,
                 'guest_device':'/dev/vda', 'command_mode':True, 'original_committed':9,
                 'invalidated_step':6, 'restored_position':5, 'corrected_committed':15,
                 'restart_new_retrieval_calls':0, 'production_security_qualification':False}
+    if schedule is not None:
+        for key in ('ok','original_committed','invalidated_step','restored_position'):expected.pop(key)
+        expected['execution_completed']=True
+        cow.require(type(result.get('workspace_accepted')) is bool and result.get('ok') is result['workspace_accepted'],'Missing final evaluator result')
+        actual=[(r['from_position'],r['position'],len(r['invalidated_transactions'])) for r in result.get('recoveries',[])]
+        planned=[(g['discovery'],min(g['faults'])-1,len(g['faults'])) for g in schedule if g['discovery'] is not None]
+        cow.require(actual==planned,'Observed recovery does not match configured experiment')
+        cow.require(result['workspace_accepted']==all(g['discovery'] is not None for g in schedule),'Unexpected independent evaluation')
     for key, value in expected.items():
         cow.require(result.get(key) == value, f'QEMU Agent qualification missing {key}={value!r}')
     cow.require(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',
@@ -55,7 +63,7 @@ def validate_result(result):
     return result
 
 
-def qualify(*, bridge, report_root):
+def qualify(*, bridge, report_root, schedule=None):
     """One guest for the full original and corrected conversation; no fallback."""
     root = Path(report_root).resolve(); root.mkdir(parents=True, exist_ok=False)
     runtime, disk_dir, context = [root / name for name in ('runtime','disk','build')]
@@ -98,11 +106,11 @@ def qualify(*, bridge, report_root):
         argv = command_for(docker, image_id, runtime, disk_dir, name)
         evidence.update(qemu_image_id=image_id, command=argv); report()
         cow.log(f'BA06D7B starting QEMU Agent; disk={disk}')
-        result = validate_result(cow.run_live_bridge(argv, bridge, observed=True, timeout=7200))
+        result = validate_result(cow.run_live_bridge(argv, bridge, observed=True, timeout=7200, **({'message_limit':768} if schedule is not None else {})),schedule)
         cow.require(disk.stat().st_size == DISK_BYTES, 'Workspace disk size changed')
         remaining = cow.command(docker, 'ps', '-a', '--filter', f'name=^/{name}$', '--format', '{{.Names}}')
         cow.require(not remaining, 'QEMU carrier was not removed')
-        evidence.update(status='PASS', filesystem_uuid=result['filesystem_uuid'], container_removed=True,
+        evidence.update(status='PASS', workspace_accepted=result.get('ok'), filesystem_uuid=result['filesystem_uuid'], container_removed=True,
                         retained_subvolumes=result['retained_subvolumes'], disk_retained=True)
         result.update(qemu_bastion={**evidence, 'report':str(report_path)}, disk_retained=True)
         # Keep the private disk and console; generated build/runtime are reproducible.

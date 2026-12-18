@@ -776,3 +776,24 @@ for three seeds). Report: `runtime/reports/stable-hub-lab/ring3-verification-ada
 include per-class misses, worst observed class, routes, stage calls, deferrals
 and costs. All truth and evidence remain synthetic. Downstream Agent isolation
 and real evidence acquisition remain unqualified.
+
+
+## HCE01 Stateful Chat (Stage A)
+
+The existing Stable Hub Lab has an offline Stateful Chat qualification campaign. No Docker/FDB cluster, wallet, paid work, Ollama or model download is needed for Stage A. It does not offer live chat or claim retained computation.
+
+```powershell
+python -u -m tools.stable_hub_lab.run_lab --verify-chat --chat-stage A
+```
+
+Exit 0 means the stage A contract and fixture checks passed. The report is written under `runtime/reports/hce01-chat/<run-id>/report.json`. It includes synthetic stateless request sizes, fixture worker QoS offers, matching outcomes, and per-check evidence. Stage B-G are NOT_RUN; `--chat-stage all` deliberately returns nonzero until every required stage is implemented. Do not mix this command with other lab modes.
+
+For the existing interactive host:
+
+```powershell
+python -u -m tools.byzantine_agent_smoke --run --open
+```
+
+Select **Stateful Chat** in the left navigation and click **Run stage A qualification**. The host invokes the exact same campaign via its authenticated local observer API and renders the resulting baseline, prospective worker offers, and contract checks. No new public worker listener or live `/chat` endpoint is created. Existing experiments and default selection remain unchanged. Follow the existing host prerequisites if the interactive invocation starts other lab resources.
+
+The Stage A preview cannot admit a real chat worker. An offer match is not a reservation, accepted retention commitment, verified runtime, measured cache reuse or cost saving. Later stages will extend this same experiment and report schema. See `pretty_docs/hce01-chat-continuation-architecture.md` sections 15-16.

@@ -312,11 +312,11 @@ def container_args(root,folder,image,module,tail,args):
     if reports.is_symlink() or not reports.resolve().is_relative_to(root):raise DockerError('Report directory escapes repository')
     native_campaign=(args.target in ('compile','diagnostic') or module in ('b03d_compile','b03_native_diagnostic','b03v_split_native_smoke','b03v_native_bakeoff','b03v_link_acceptance','b03v6_blocker_smoke') or
                      (module=='b03_acceptance' and '--proof-only' not in tail))
-    memory=args.memory or ('20g' if native_campaign else '8g')
+    memory=args.memory or ('16g' if module=='sid03_bounded_native' else '20g' if native_campaign else '8g')
     inside='/workspace/'+folder.relative_to(root).as_posix()
     # Only actual native builds and retained-source native retries need the larger
     # checker stack. Do not modify the certified image or disable verification.
-    stack_campaign=(module=='b03d_compile' and '--native' in tail) or module in ('b03_native_diagnostic','b03v_split_native_smoke')
+    stack_campaign=(module=='b03d_compile' and '--native' in tail) or module in ('b03_native_diagnostic','b03v_split_native_smoke','sid03_bounded_native')
     stack_args=(['--ulimit',f'stack={CHECKER_OS_STACK_BYTES}:{CHECKER_OS_STACK_BYTES}',
                  '--env',f'{CHECKER_JSC_ENV}={CHECKER_JSC_STACK_BYTES}'] if stack_campaign else [])
     # Entire source is read-only; the only writable host mount is reports.

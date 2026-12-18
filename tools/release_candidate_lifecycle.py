@@ -41,12 +41,15 @@ def select(source, requested=None, commit=None, *, allow_create=False):
                        'CANDIDATE_ALREADY_PINNED_TO_DIFFERENT_COMMIT; select a new --candidate-root')
     else:
         rc.require(allow_create, 'NO_FROZEN_CANDIDATE; run certification or --prepare-candidate first')
-        # Never silently omit in-progress changes on first creation.
-        rc.require(commit is not None or not rc.status(source),
-                   'DEVELOPMENT_HAS_UNCOMMITTED_CHANGES; commit intended inputs or explicitly select --candidate-commit HEAD')
-        record = rc.create(source, root, commit or 'HEAD')
+        # Default to exact working source, even when Git is clean. Explicit
+        # revision selection remains available for committed-only candidates.
+        record = (rc.create_working(source, root) if commit is None
+                  else rc.create(source, root, commit))
     print(f'RELEASE_HARNESS CANDIDATE root={root} commit={record["commit"]} '
           f'manifest={record["portable_manifest_sha256"]}', flush=True)
+    if 'working_capture' in record:
+        capture = record['working_capture']
+        print(f'RELEASE_HARNESS WORKING_SOURCE base={capture["base_commit"]} files={capture["file_count"]}', flush=True)
     print(f'RELEASE_HARNESS REPORTS {root / "runtime/reports/release_acceptance" / rc.VERSION}', flush=True)
     return root
 
@@ -100,9 +103,11 @@ def dispatch(source, args, *, cert_args):
         if args.build_installer:
             return rc.run(root, 'installer')
         return rc.run(root, 'certify', cert_args)
-    except KeyboardInterrupt:
-        print('RELEASE_HARNESS INTERRUPTED', file=sys.stderr, flush=True)
+    except KeyboardInterrupt as exc:
+        if not getattr(exc, 'release_harness_footer_printed', False):
+            print('RELEASE_HARNESS INTERRUPTED', file=sys.stderr, flush=True)
         return 130
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        print(f'RELEASE_HARNESS BLOCKED {exc}', file=sys.stderr, flush=True)
+        if not getattr(exc, 'release_harness_footer_printed', False):
+            print(f'RELEASE_HARNESS BLOCKED {exc}', file=sys.stderr, flush=True)
         return 2

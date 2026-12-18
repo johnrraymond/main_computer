@@ -63,7 +63,7 @@ def test_dev_control_forwards_foreign_port_override_for_bootstrapper() -> None:
 
 
 def test_export_script_keeps_windows_bootstrapper_in_snapshots() -> None:
-    export_script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    export_script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert '"bootstrap-main-computer-windows.ps1"' in export_script
     assert '"run-main-computer-test.ps1"' in export_script
@@ -632,11 +632,10 @@ def test_windows_bootstrapper_populates_install_root_from_clean_export_script_no
     assert "Invoke-NativeChecked `" in script
     assert '"-File",' in script
     assert "$exportScript," in script
-    assert "[System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $expandRoot)" in script
+    assert '"-InstallerReHome", "-InstallerReHomeRoot", $tempRoot' in script
+    assert '"-PythonCommand", $exporterPython' in script
     assert '$destinationParent = Split-Path -Parent $destination' in script
     assert '(".mcx-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))' in script
-    assert '$archiveRoot = Join-Path $tempRoot "a"' in script
-    assert '$expandRoot = Join-Path $tempRoot "x"' in script
     assert 'Write-Host "Export staging root: $tempRoot"' in script
     assert 'Add-BootstrapStatus "Install root export" "OK"' in script
 
@@ -744,7 +743,7 @@ def test_python_bootstrap_driver_owns_golden_path_install() -> None:
 
 
 def test_export_script_keeps_python_windows_bootstrapper_in_snapshots() -> None:
-    export_script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    export_script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert '"bootstrap-main-computer-python-windows.ps1"' in export_script
     assert '"start_v2.bat"' in export_script
@@ -977,13 +976,13 @@ def test_python_bootstrap_treats_managed_install_slots_as_replaceable_code_trees
 
 
 def test_export_script_keeps_python_target_launcher_in_snapshots() -> None:
-    export_script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    export_script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert '"install-main-computer-python-target.ps1"' in export_script
 
 
 def test_export_script_blocks_local_generated_bootstrap_leaks() -> None:
-    export_script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    export_script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert '"chat_console_shared_variables"' in export_script
     assert '"spreadsheets"' in export_script

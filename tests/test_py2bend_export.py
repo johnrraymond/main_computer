@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_py2bend_export_contract():
-    script = (ROOT / 'export-main-computer-test.ps1').read_text()
+    script = (ROOT / 'export-main-computer-test-deprecated.ps1').read_text()
     for token in ('Test-Py2BendOwnedPath', 'Test-Py2BendExportPathAllowed',
                   '-ExportPy2Bend:$pendingPy2BendExport',
                   'Expand-Archive -LiteralPath $py2bendResult.ZipPath',
@@ -40,7 +40,7 @@ def test_four_archive_payloads(tmp_path):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text('fixture')
     subprocess.run([shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                    str(ROOT / 'export-main-computer-test.ps1'), '-SourceRoot', str(source),
+                    str(ROOT / 'export-main-computer-test-deprecated.ps1'), '-SourceRoot', str(source),
                     '-ArchiveRoot', str(archive)], check=True, timeout=120)
     files = list(archive.glob('*.zip'))
     assert len(files) == 4

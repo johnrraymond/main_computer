@@ -312,6 +312,8 @@ SETUP_BUILD_SCHEMA = 'mc.release-setup-build.v1'
 SETUP_PATH_SCHEMA = 'mc.setup-path-verification.v1'
 SETUP_MANIFEST = 'scripts/windows/post-install-manifest.json'
 SETUP_PAYLOAD = 'payload/main_computer_test/'
+SETUP_EXPORTERS = ('export-main-computer-test.ps1', 'export-main-computer-test.py',
+                   'export-main-computer-test-deprecated.ps1')
 SETUP_WRAPPER = 'Install-MainComputer-from-Package.nsis-experimental-v7.ps1'
 SETUP_METADATA = 'installer-package.json'
 SETUP_NSI = 'MainComputer.experimental-v7.generated.nsi'
@@ -408,6 +410,8 @@ def prepare_setup_build(root, stage, baseline, version):
     require(setup_source(root) == baseline, 'SETUP_SOURCE_CHANGED')
     inventory = _setup_inventory(stage)
     _setup_source_payload(root, inventory)
+    for rel in SETUP_EXPORTERS:
+        require(SETUP_PAYLOAD + rel in inventory, 'SETUP_EXPORTER_MISSING')
     manifest = _setup_json(stage / SETUP_PAYLOAD / SETUP_MANIFEST)
     require(manifest.get('schema') == 'mc.post-install-manifest.v1' and manifest.get('version') == version
             and re.fullmatch(r'[a-f0-9]{32}', str(manifest.get('build_id', '')))
@@ -462,6 +466,8 @@ def verify_setup_candidate(root, package, commit, version):
             and row.get('manifest_sha256') == inventory[SETUP_PAYLOAD + SETUP_MANIFEST]
             and re.fullmatch(r'[a-f0-9]{32}', str(row.get('build_id', ''))), 'SETUP_BUILD_INVENTORY_MISMATCH')
     _setup_source_payload(root, inventory)
+    for rel in SETUP_EXPORTERS:
+        require(SETUP_PAYLOAD + rel in inventory, 'SETUP_EXPORTER_MISSING')
     ref = reference(root, {'path':sidecar.relative_to(root).as_posix(), 'sha256':_setup_sha(sidecar)}, evidence=False)
     return {'kind':'nsis-setup-exe', 'build_id':row['build_id'], 'manifest_sha256':row['manifest_sha256'],
             'inventory_sha256':row['inventory_sha256'], 'build_receipt':ref, 'files':len(inventory)}

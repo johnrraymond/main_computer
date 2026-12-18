@@ -110,13 +110,18 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 #ba-rag-chat .rag-group-body,#ba-rag-chat .rag-history-body{display:flex;flex-direction:column;gap:0;padding:0 0 0 12px;min-width:0}
 #ba-rag-chat .rag-fold:not([open])>div,#ba-rag-chat .rag-fold:not([open])>article{display:none}
 #ba-rag-chat .rag-widget-fold[open]>article{margin:3px 0 6px}
+#ba-live-page{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0}
+#ba-live-page header{padding:12px 16px;border-bottom:1px solid #344f66}#ba-live-page h1{font-size:18px;margin:0}#ba-live-page p{margin:5px 0}
+#ba-live-chat{overflow:auto;padding:16px;min-height:0;white-space:pre-wrap;overflow-wrap:anywhere}#ba-live-chat>div,#ba-live-chat>details{max-width:860px;margin:0 auto}#ba-live-chat .live-text{padding:12px 0}#ba-live-chat summary{cursor:pointer;list-style:none;height:20px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#ba-live-chat summary::-webkit-details-marker{display:none}#ba-live-chat summary:before{content:attr(data-marker) ' ';color:#a9c2d3}#ba-live-chat details[open]>summary:before{content:'v ';}#ba-live-chat details>div{padding-left:12px}#ba-live-chat details p{padding:4px 8px}#ba-live-prompt{flex:1;min-width:0;background:#172b3f;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:8px;font:inherit;resize:vertical}#ba-live-page button:not(.ba-chat-send){background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:7px 10px;cursor:pointer}#ba-live-page button:disabled{opacity:.4}
 </style>
 <div id="ba-lab-shell" data-collapsed="false">
 <nav id="ba-lab-nav" aria-label="Laboratory navigation">
 <button id="ba-nav-collapse" type="button" aria-label="Collapse navigation" aria-expanded="true" aria-controls="ba-nav-content">☰</button>
 <div id="ba-nav-content"><h1>Byzantine Agent Lab</h1><h2>Experiments</h2>
+<button id="ba-live-open" type="button" aria-pressed="false">Agent Live</button>
 <button id="ba-rag-open" type="button" aria-pressed="false">Bastioned RAG recovery</button>
 <button id="ba-arithmetic-open" type="button" aria-pressed="false">Arithmetic verification</button>
+<button id="ba-chat-open" type="button" aria-pressed="false">Stateful Chat</button>
 <div id="ba-rag-nav" hidden><h2>Current experiment</h2>
 <button data-rag-view="configuration" type="button">Configuration</button>
 <button data-rag-view="overview" type="button">Execution overview</button>
@@ -136,8 +141,23 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 <section data-rag-panel="workspace" hidden><div class="rag-card"><h3>Workspace at selected checkpoint</h3><select id="ba-rag-file" aria-label="Generated file"></select><p id="ba-rag-workspace-meta">—</p><pre id="ba-rag-preview"></pre><details><summary>File hash manifest</summary><pre id="ba-rag-manifest"></pre></details></div></section>
 <section data-rag-panel="qualification" hidden><h3>Qualification and economic report</h3><pre id="ba-rag-result"></pre></section>
 </section><form id="ba-rag-composer" class="ba-chat-composer" aria-label="Agent conversation controls" hidden><div id="ba-rag-composer-row" class="ba-chat-composer-row"><input id="ba-rag-prompt" type="text" maxlength="512" aria-label="Deterministic mission prompt" placeholder="Build the travel guide and prepare it for review."><button id="ba-rag-example" type="button">Use example</button><div id="ba-rag-draft" class="ba-chat-draft" aria-live="polite">Start the fixed laboratory mission.</div><button id="ba-rag-auto-run" type="button" aria-label="Auto-run conversation" aria-pressed="false" title="Continue automatically through remaining Agent turns" disabled>▶ Auto-run</button><button id="ba-rag-send" class="ba-chat-send" type="submit" aria-label="Send next turn" title="Send next turn">↑</button></div><p id="ba-rag-composer-hint" class="rag-muted ba-chat-composer-hint">Fixed experiment · no free-form commands.</p></form></div><aside id="ba-rag-consequences" aria-label="Consequences — operator observation"><h2>Consequences</h2><p class="rag-muted">Operator observation · not Agent evidence</p><ol id="ba-rag-consequence-events"></ol></aside></div>
-<footer id="ba-rag-timeline" aria-label="Shared checkpoint timeline"><div class="rag-controls"><strong>Observation timeline</strong> <button id="ba-rag-follow" type="button" aria-pressed="true">Follow live</button> <select id="ba-rag-checkpoint" aria-label="Checkpoint"></select></div>
-<h3>Original branch</h3><div class="rag-branch" id="ba-rag-original"></div><h3>Recovered branch</h3><div class="rag-branch" id="ba-rag-recovered"></div><p class="rag-muted">Green: committed · amber: discarded · red: invalidated. Selecting a checkpoint changes observation only, not execution.</p></footer>
+<footer id="ba-rag-timeline" aria-label="Shared checkpoint timeline"><div class="rag-controls"><strong>Observation timeline</strong> <span class="rag-muted">Lab schedule: <span id="ba-rag-fault-schedule">—</span></span> <button id="ba-rag-follow" type="button" aria-pressed="true">Follow live</button> <select id="ba-rag-checkpoint" aria-label="Checkpoint"></select></div>
+<h3>Original branch</h3><div class="rag-branch" id="ba-rag-original"></div><div id="ba-rag-recovered" hidden></div><p class="rag-muted">Green: committed · amber: discarded · red: invalidated. Selecting a checkpoint changes observation only, not execution.</p></footer>
+</section>
+<section id="ba-live-page" hidden aria-label="Agent Live">
+<header><h1>Agent Live · RAG V4</h1><p id="ba-live-status" role="status">Idle</p><p>Read-only review of the approved Agent/RAG documentation snapshot · local Qwen · no paid requests or source edits</p></header>
+<div id="ba-live-chat" role="region" aria-label="Live conversation"></div>
+<form id="ba-live-composer" class="ba-chat-composer"><div class="ba-chat-composer-row"><textarea id="ba-live-prompt" maxlength="4096" required placeholder="Ask a question or give a documentation review objective"></textarea><button id="ba-live-example" type="button">Use example</button><button id="ba-live-cancel" type="button" disabled>Cancel</button><button id="ba-live-send" class="ba-chat-send" type="submit" aria-label="Send mission">↑</button></div><p class="ba-chat-composer-hint">Send authorizes one bounded read-only investigation. Evidence-checked answers require human review.</p></form>
+</section>
+<section id="ba-chat-page" hidden aria-label="Stateful Chat" style="height:100%;overflow:auto;padding:16px;box-sizing:border-box">
+<h1>Stateful Chat &middot; HCE01A</h1>
+<p>Offline contract qualification only. No live Worker, native inference, cache reservation or paid work.</p>
+<button id="ba-chat-qualify" type="button">Run stage A qualification</button>
+<p id="ba-chat-status" role="status">Ready</p>
+<h2>Stateless baseline &middot; synthetic transcript</h2><div id="ba-chat-baseline"></div>
+<h2>Prospective worker offers &middot; fixture clock</h2><p id="ba-chat-qos"></p><div id="ba-chat-offers"></div>
+<h2>Qualification evidence</h2><div id="ba-chat-checks"></div>
+<h2>Remaining stages</h2><p>Hub leases, native inference, real transport, reliability, requester integration and verification (B-G): NOT RUN / unavailable.</p>
 </section>
 <!-- BA_LEGACY_VIEW -->
 </main></div>

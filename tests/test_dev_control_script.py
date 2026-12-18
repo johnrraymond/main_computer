@@ -83,7 +83,7 @@ def test_readme_documents_dev_control_modes_urls_and_renderer_setup() -> None:
 
 
 def test_export_script_keeps_dev_control_in_snapshots() -> None:
-    script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert '"control-main-computer.ps1"' in script
     assert '"dev-control.ps1"' in script

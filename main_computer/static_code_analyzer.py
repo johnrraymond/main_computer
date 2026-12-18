@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import fnmatch
 import json
 import re
@@ -13,6 +14,7 @@ from typing import Callable, Iterable, Sequence, TextIO
 DEFAULT_MAX_FILE_BYTES = 1_500_000
 DEFAULT_LONG_LINE_THRESHOLD = 120
 EXPORT_SCRIPT_NAME = "export-main-computer-test.ps1"
+PYTHON_EXPORT_SCRIPT_NAME = "export-main-computer-test.py"
 
 SOURCE_SUFFIX_LANGUAGES = {
     ".bat": "Batch",
@@ -450,6 +452,28 @@ def _parse_powershell_string_array(script: str, variable_name: str) -> tuple[str
 
 
 def load_export_rules(root: Path) -> ExportRules:
+    python_path = root / PYTHON_EXPORT_SCRIPT_NAME
+    if python_path.is_file():
+        # Read policy literals rather than importing executable repository code.
+        assignments = {}
+        for node in ast.parse(python_path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                try:
+                    value = ast.literal_eval(node.value)
+                except (ValueError, TypeError, SyntaxError):
+                    continue
+                if isinstance(value, tuple) and all(isinstance(item, str) for item in value):
+                    assignments[node.targets[0].id] = value
+        roots = tuple(dict.fromkeys(item for name in ("mainExportItems", "gameExportItems", "nanojevExportItems", "py2bendExportItems") for item in assignments[name]))
+        return ExportRules(
+            export_items=roots + ("AGENTS.md",),
+            allowed_generated_exact_paths=assignments["allowedGeneratedExactPaths"],
+            blocked_directory_names=assignments["blockedDirectoryNames"],
+            blocked_exact_paths=assignments["blockedExactPaths"],
+            blocked_prefixes=assignments["blockedPrefixes"],
+            blocked_file_names=assignments["blockedFileNames"],
+            blocked_extensions=assignments["blockedExtensions"],
+        )
     script_path = root / EXPORT_SCRIPT_NAME
     if not script_path.exists():
         return DEFAULT_EXPORT_RULES
@@ -571,7 +595,7 @@ def is_excluded_path(path: Path, root: Path, exclude_patterns: Sequence[str] = (
 
 
 def _repo_has_export_script(root: Path) -> bool:
-    return root.is_dir() and (root / EXPORT_SCRIPT_NAME).is_file()
+    return root.is_dir() and ((root / PYTHON_EXPORT_SCRIPT_NAME).is_file() or (root / EXPORT_SCRIPT_NAME).is_file())
 
 
 def _iter_scan_roots(root: Path, *, export_scope: bool, rules: ExportRules) -> Iterable[Path]:

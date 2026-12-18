@@ -87,7 +87,7 @@ def test_hub_health_url_joins_exp_fdb_hub_health_endpoint() -> None:
 
 
 def test_export_script_keeps_exp_fdb_agent_entrypoint_in_snapshots() -> None:
-    script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert '"exp-fdb-hub.py"' in script
     assert '"exp-fdb-agent.py"' in script

@@ -24,6 +24,6 @@ def test_catalog_stays_valid_even_with_design_fixture_present():
 
 
 def test_export_includes_new_fixture_tree_without_old_root_dependency():
-    export = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    export = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
     assert '"tools",' in export  # recursively copied through Copy-ExportDirectoryPruned
     assert '"tools/patching/"' in export  # patch history intentionally excluded

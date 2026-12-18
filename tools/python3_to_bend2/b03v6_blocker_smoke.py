@@ -362,8 +362,10 @@ def retained_logs(folder):
     return logs
 
 
-def compile_control(folder,code,cc,bend,env,budget,expected):
-    result=bake.compile_arm(folder,code,cc,bend,env,budget,None)
+def compile_control(folder,code,cc,bend,env,budget,expected,*,native_emitter=None):
+    if native_emitter is not None:native_emitter.check_ready()
+    result=bake.compile_arm(folder,code,cc,bend,env,budget,None,**({"native_command":native_emitter.command} if native_emitter is not None else {}))
+    if native_emitter is not None:native_emitter.check_ready()
     if result['status']!='FULL_ELF_BUILT_NOT_CERTIFIED':
         result['logs']=retained_logs(folder);return result
     elf=folder/'input'/'program.bin';elf.chmod(0o700)
@@ -386,22 +388,26 @@ def run_flow_codec(folder,bend,cc,env,budget):
     return result
 
 
-def run_probe(folder,make,bend,cc,env,budget,cache,*,min_pending=1):
+def run_probe(folder,make,bend,cc,env,budget,cache,*,min_pending=1,emitter_factory=None,planner=None):
     folder.mkdir(parents=True,exist_ok=True);code,forced,expected=make(folder)
-    m=plan_files(folder,code,forced=forced);build=build_all(folder,m,bend,cc,env,budget,cache)
+    m=planner(folder,code,forced) if planner is not None else plan_files(folder,code,forced=forced)
+    native_emitter=emitter_factory(m) if emitter_factory is not None else None
+    build=build_all(folder,m,bend,cc,env,budget,cache,**({"native_emitter":native_emitter} if native_emitter is not None else {}))
     if build['status']!='COMPLETE_ELF_BUILT_NOT_CERTIFIED':return {'status':build['status'],'build':str(folder/'build.json'),'logs':retained_logs(folder)}
-    base=compile_control(folder/'monolithic',code,cc,bend,env,budget,expected)
+    base=compile_control(folder/'monolithic',code,cc,bend,env,budget,expected,**({"native_emitter":native_emitter} if native_emitter is not None else {}))
     if base['status']!='PROBE_DIFFERENTIAL_PASS':return {'status':'MONOLITHIC_CONTROL_FAILED','baseline':base}
     positive=execute(folder,env,budget,expected,minimum_pending=min_pending);negative=execute(folder,env,budget,expected,fault=True) if positive['status']=='PASS' else {'status':'NOT_RUN'}
     verify_plan(folder,code,m)
     return {'status':'PASS' if positive['status']==negative['status']=='PASS' else 'NATIVE_DIFFERENTIAL_OR_CONTROL_FAILED','positive':positive,'negative':negative,'baseline':base,'linked':build['linked']}
 
-def run_fdb(folder,bend,cc,env,budget,cache):
+def run_fdb(folder,bend,cc,env,budget,cache,*,emitter_factory=None,planner=None):
     folder.mkdir(parents=True,exist_ok=True);src,h,linked=fdb.transaction_source(ROOT)
     code=Compiler(src,'probe.py').compile(service_entry=True)
     _,blocks=bake.parse(code);target=link.name('probe','_configure_fdb_transaction_safety')
     if target not in blocks:raise ValueError('FDB safety boundary unresolved: '+target)
-    m=plan_files(folder,code,forced={target:1});build=build_all(folder,m,bend,cc,env,budget,cache)
+    m=planner(folder,code,{target:1}) if planner is not None else plan_files(folder,code,forced={target:1})
+    native_emitter=emitter_factory(m) if emitter_factory is not None else None
+    build=build_all(folder,m,bend,cc,env,budget,cache,**({"native_emitter":native_emitter} if native_emitter is not None else {}))
     if build['status']!='COMPLETE_ELF_BUILT_NOT_CERTIFIED':return {'status':build['status'],'build':str(folder/'build.json'),'logs':retained_logs(folder)}
     fixture=ROOT/fdb.SDK_FIXTURE;lib=folder/'libfdb_c.so';subprocess.run([cc,'-std=c11','-shared','-fPIC','-pthread',str(fixture),'-o',str(lib)],check=True)
     runtime=dict(env);runtime['LD_LIBRARY_PATH']=str(folder)

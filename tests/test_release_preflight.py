@@ -581,3 +581,24 @@ def test_preflight_exact_drift_paths_and_unverified_baseline(tmp_path, monkeypat
         assert evidence['source_manifest_drift']['status'] == 'UNVERIFIED'
         assert evidence['release_status'] == 'diagnostic-only'
     assert d.source_manifest_drift({'files':[]}, evidence['source_manifest'])['status'] == 'UNVERIFIED'
+
+
+
+def test_source_scans_allow_slow_filesystems_but_remain_bounded(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from tools import release_harness_source as source
+    (tmp_path/'main_computer').mkdir()
+    (tmp_path/'main_computer/a.py').write_bytes(b'abc')
+    for full in (True, False):
+        ticks = iter(range(0, 100000, 35))
+        monkeypatch.setattr(source, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+        progress = []
+        manifest = source.scan(tmp_path, full_manifest=full, progress=progress.append)
+        assert manifest['file_count'] == 1
+        assert source.TIME_LIMIT == 900 and source.PROCESS_TIMEOUT > source.TIME_LIMIT
+        assert float(progress[-1].split('elapsed=')[1].split('s')[0]) > 120
+        ticks = iter(range(0, 100000, 301))
+        monkeypatch.setattr(source, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+        with pytest.raises(ValueError, match=r'SOURCE_SCAN_TIME_LIMIT: .*limit=900s'):
+            source.scan(tmp_path, full_manifest=full, progress=lambda _: None)

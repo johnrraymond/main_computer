@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ExportMainComputerTestTests(unittest.TestCase):
     def test_nanojev_research_tree_is_separate_from_main_but_runtime_service_is_retained(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
         main_items = script.split("$mainExportItems = @(", 1)[1].split("\n)", 1)[0]
         game_items = script.split("$gameExportItems = @(", 1)[1].split("\n)", 1)[0]
         nanojev_items = script.split("$nanojevExportItems = @(", 1)[1].split("\n)", 1)[0]
@@ -71,7 +71,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
                 self.assertIn(f'"{filename}"', script)
 
     def test_nanojev_is_third_component_with_independent_follow_and_rehome(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
         self.assertIn('$nanojevExportItems = @(\n  "nanojev"\n)', script)
         self.assertIn('@($nanojevExportItems)', script)
         self.assertIn('return "nanojev"', script)
@@ -92,7 +92,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
         self.assertIn('-RepoPath $relativePath -IsDirectory:$item.PSIsContainer -ComponentName $ComponentName', script)
 
     def test_export_script_includes_pretty_docs_and_excludes_generated_files(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         self.assertIn('"pretty_docs"', script)
         self.assertIn('"game_projects"', script)
@@ -150,7 +150,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_export_includes_required_seh_sources_without_widening_directory(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
         self.assertIn('"deploy/seh/Dockerfile"', script)
         self.assertIn('"deploy/seh/target.example.json"', script)
         self.assertNotIn('  "deploy/seh",', script)
@@ -158,7 +158,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
         self.assertIn('Required SEH repository source was omitted from export:', script)
 
     def test_export_excludes_nested_node_modules_and_rejects_leaked_dependencies(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
         copy_policy = script.split("function Test-RepoPathAllowed {", 1)[1].split(
             "function Copy-ExportFile {", 1
         )[0]
@@ -180,7 +180,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_export_script_includes_versioned_runtime_websites_without_unblocking_all_runtime(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         self.assertIn('"runtime/websites/hub-site"', script)
         self.assertIn('"runtime/websites/hub-site/"', script)
@@ -193,7 +193,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_export_script_blocks_generated_local_platform_compose_outputs(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         self.assertIn('"deploy/local-platform/generated/docker-compose.websites.yml"', script)
         self.assertIn('"deploy/local-platform/generated/"', script)
@@ -213,7 +213,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_export_script_includes_neutral_hub_topology_fixtures(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
         gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
 
         self.assertIn('"deploy/hub-topology"', script)
@@ -228,7 +228,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_export_script_includes_network_deployment_latest_manifests_without_unblocking_all_runtime(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         self.assertIn('"runtime/deployments/dev/latest.json"', script)
         self.assertIn('"runtime/deployments/dev/latest.json"', script)
@@ -243,7 +243,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
         self.assertIn('-and -not $isAllowedGeneratedPrefixPath', script)
 
     def test_export_script_prunes_generated_documentation_work_history(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         self.assertIn('"generated_component_docs/work"', script)
         self.assertIn('"generated_component_docs/archive"', script)
@@ -258,7 +258,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_export_script_has_installer_rehome_mode_without_changing_default_archive(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         self.assertIn("[switch]$InstallerReHome", script)
         self.assertIn('"mcrh"', script)
@@ -279,7 +279,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_export_script_installer_rehome_parameter_has_no_alias_collision(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         match = __import__("re").search(
             r"\[Alias\(([^\)]*)\)\]\s*\[switch\]\$InstallerReHome",
@@ -293,7 +293,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
         self.assertNotIn("installerrehome", lower_aliases)
 
     def test_export_script_has_follow_mode_for_quiet_event_based_reexports(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
         self.assertIn('[Alias("f")]', script)
         self.assertIn("[switch]$Follow", script)
@@ -379,7 +379,7 @@ class ExportMainComputerTestTests(unittest.TestCase):
 
 
     def test_game_ownership_is_used_in_staging_validation_and_follow(self) -> None:
-        script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+        script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
         self.assertIn("function Test-GameOwnedPath {", script)
         self.assertIn("function Test-GameExportPathAllowed {", script)
         for start, end in (("function Test-RepoPathAllowed {", "function Copy-ExportFile {"),
@@ -443,7 +443,7 @@ class GameExportIntegrationTests(unittest.TestCase):
         for path in self.GAME + self.MAIN + self.NANOJEV + self.COMPILER + self.BLOCKED + ("AGENTS.md",):
             self.write(path, "fixture: " + path)
         self.command = [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                        "-File", str(ROOT / "export-main-computer-test.ps1"),
+                        "-File", str(ROOT / "export-main-computer-test-deprecated.ps1"),
                         "-SourceRoot", str(self.root), "-ArchiveRoot", str(self.archives)]
 
     def write(self, path, content):

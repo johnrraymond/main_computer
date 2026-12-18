@@ -1087,6 +1087,10 @@ def _run_rag_assisted_thinking_child(command: dict[str, Any], stdout: WorkerStdo
 
     computer = MainComputer.build(config)
     provider = getattr(computer, "provider", None)
+    if command.get("lab_local_temperature_zero") is True:
+        if config.provider != "ollama" or config.ollama_base_url != "http://127.0.0.1:11434" or provider is None:
+            raise ValueError("Lab RAG requires the local Ollama provider")
+        provider.options = {**(provider.options or {}), "temperature": 0, "num_predict": 8192, "num_ctx": 16384}
     if provider is not None:
         provider = ModelIOLoggingProvider(provider, log_file=log_file, run_id=run_id or "", label=mode_label)
     previous_callback = getattr(provider, "stream_callback", None)

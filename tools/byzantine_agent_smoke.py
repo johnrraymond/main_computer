@@ -637,12 +637,14 @@ window.__baReady=(async()=>{try{
     return page.replace('__RING0_AVAILABLE__','true' if ring0_available else 'false').replace('__RING0_PRICE__',safe(ring0_price)).encode('utf-8'),result.report
 
 class Host:
-    def __init__(self,root=exp.REPORT_ROOT,ring0_verifier=None,monitor_verifiers=(),bastion=None,*,default_rag=False):
+    def __init__(self,root=exp.REPORT_ROOT,ring0_verifier=None,monitor_verifiers=(),bastion=None,*,default_rag=False, schedule=None):
         self.root=Path(root);self.token=secrets.token_urlsafe(32);self.lock=threading.Lock();self.manager=live.Campaigns(self.root,ring0_verifier,bastion=bastion)
         self.html,self.compile_report=generate(self.token,ring0_verifier is not None,getattr(ring0_verifier,'price',None),bastion is not None,default_rag=default_rag);outer=self
         self.monitor=Monitor(self.manager,monitor_verifiers)
         from tools.stable_hub_lab.rag_observer import RagSimulation
-        self.rag_simulation=RagSimulation(self.root/'rag-live')
+        self.rag_simulation=RagSimulation(self.root/'rag-live',schedule=schedule)
+        from tools.stable_hub_lab.agent_live import AgentLive
+        self.agent_live=AgentLive(self.root/'agent-live',ROOT)
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args): pass
             def send(self,status,value,kind='application/json'):
@@ -654,11 +656,19 @@ class Host:
                 self.send(404,{'error':'unknown route'})
             def do_POST(self):
                 if not self.local() or self.headers.get('Origin')!=f'http://127.0.0.1:{self.server.server_port}' or self.headers.get('X-BA-Token')!=outer.token:return self.send(403,{'error':'invalid local session authority'})
-                if self.path not in ('/api/experiment','/api/lab-evaluator','/api/monitor','/api/bastion','/api/rag-simulation'):return self.send(404,{'error':'unknown route'})
+                if self.path not in ('/api/experiment','/api/lab-evaluator','/api/monitor','/api/bastion','/api/rag-simulation','/api/agent-live','/api/stateful-chat'):return self.send(404,{'error':'unknown route'})
                 try:
                     length=int(self.headers.get('Content-Length','0'))
                     if not 0<length<=32768 or self.headers.get('Content-Type')!='application/json':raise ValueError('invalid request body')
                     data=json.loads(self.rfile.read(length))
+                    if self.path=='/api/stateful-chat':
+                        if data != {'action':'qualify','stage':'A'}:raise ValueError('Only HCE stage A offline qualification is available')
+                        from tools.stable_hub_lab.stateful_chat import qualify
+                        return self.send(200,qualify('A'))
+                    if self.path=='/api/agent-live':
+                        if data in ({'action':'status'},{'action':'cancel'}):return self.send(200,outer.agent_live.control(data['action']))
+                        if isinstance(data,dict) and set(data)=={'action','prompt'} and data['action']=='start':return self.send(200,outer.agent_live.control('start',data['prompt']))
+                        raise ValueError('Invalid Agent Live operation')
                     if self.path=='/api/rag-simulation':
                         if not isinstance(data,dict) or not isinstance(data.get('action'),str):raise ValueError('Invalid recovery simulation request')
                         if data['action']=='mission' and set(data)=={'action','prompt'}:
@@ -691,6 +701,7 @@ class Host:
         # Reject new campaigns and pause the current writer before tearing down
         # the HTTP host. The journal remains available for explicit resume.
         try:
+            self.agent_live.close()
             self.rag_simulation.close()
             self.monitor.close()
             self.manager.close()
@@ -699,7 +710,13 @@ class Host:
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true',help='host canonical MCEL head');p.add_argument('--open',action='store_true');p.add_argument('--config',type=Path,help='run or preview an explicit JSON configuration');p.add_argument('--defaults',action='store_true',help='print editable default configuration');p.add_argument('--ring0-worker',action='store_true',help='start a disposable real Hub/FDB cluster with one enrolled verifier');p.add_argument('--ring0-price',help='Override the disposable Hub Ring 0 price in credits (requires --ring0-worker)');p.add_argument('--monitor-workers',type=int,default=None,help='Number of separate Ring 0 monitoring Workers (default 1; 0 disables; maximum 8)');p.add_argument('--bastion',action=argparse.BooleanOptionalAction,default=None,help='Native Docker/Btrfs workspace (default enabled with --ring0-worker)')
-    p.add_argument('--verify-rag-workspace', action='store_true', help='Run BA06D3 monitored deterministic RAG workspace qualification headlessly');p.add_argument('--verify-live-rag-workspace',action='store_true',help='Run BA06D4 with disposable real Hubs, Ring 0 Monitor and Docker/Btrfs');p.add_argument('--verify-qemu-rag-workspace',action='store_true',help='Run BA06D7B command recovery in one QEMU guest with live disposable Hubs');a=p.parse_args(argv)
+    p.add_argument('--verify-rag-workspace', action='store_true', help='Run BA06D3 monitored deterministic RAG workspace qualification headlessly');p.add_argument('--verify-live-rag-workspace',action='store_true',help='Run BA06D4 with disposable real Hubs, Ring 0 Monitor and Docker/Btrfs');p.add_argument('--verify-qemu-rag-workspace',action='store_true',help='Run BA06D7B command recovery in one QEMU guest with live disposable Hubs');p.add_argument('--bz','-bz',help='Disposable guide experiment fault schedule (default 2:4; use 2:NA, 2,3:4, none or quoted 2:4;7:10)');a=p.parse_args(argv)
+    if a.bz is not None and not a.run:p.error('--bz requires --run')
+    schedule=None
+    if a.run:
+        from tools.stable_hub_lab.bastion_rag import parse_bz
+        try:schedule=parse_bz(a.bz if a.bz is not None else '2:4')
+        except ValueError as exc:p.error(str(exc))
     if a.verify_qemu_rag_workspace:
         defaults=vars(p.parse_args([]))
         if any(v!=defaults[k] for k,v in vars(a).items() if k!='verify_qemu_rag_workspace'):p.error('--verify-qemu-rag-workspace is a standalone qualification')
@@ -756,20 +773,20 @@ def main(argv=None):
                 if a.bastion is not False:
                     from tools.stable_hub_lab.agent_workspace import DockerBastion
                     bastion=DockerBastion();cleanup.callback(bastion.close);bastion.start()
-                    _serve(a.open,verifier,monitors,bastion=bastion)
-                else:_serve(a.open,verifier,monitors)
+                    _serve(a.open,verifier,monitors,bastion=bastion,schedule=schedule)
+                else:_serve(a.open,verifier,monitors,schedule=schedule)
             return {'ok':True}
         return 0 if ring0_smoke.run(interactive_session=interactive)['ok'] else 1
     if a.bastion:
         from tools.stable_hub_lab.agent_workspace import DockerBastion
         bastion=DockerBastion()
-        try:bastion.start();return _serve(a.open,bastion=bastion)
+        try:bastion.start();return _serve(a.open,bastion=bastion,schedule=schedule)
         finally:bastion.close()
-    return _serve(a.open)
+    return _serve(a.open,schedule=schedule)
 
 
-def _serve(open_browser,ring0_verifier=None,monitor_verifiers=(),bastion=None):
-    h=Host(ring0_verifier=ring0_verifier,monitor_verifiers=monitor_verifiers,bastion=bastion,default_rag=True)
+def _serve(open_browser,ring0_verifier=None,monitor_verifiers=(),bastion=None,*,schedule=None):
+    h=Host(ring0_verifier=ring0_verifier,monitor_verifiers=monitor_verifiers,bastion=bastion,default_rag=True,schedule=schedule)
     try:
         print('BYZANTINE AGENT MCEL',h.url,flush=True);print('REPORTS',exp.REPORT_ROOT,flush=True)
         print('Press Ctrl+C to stop the laboratory (active campaigns are paused).',flush=True)

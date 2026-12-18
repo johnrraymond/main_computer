@@ -9,15 +9,17 @@ authority.
 
 ## Normal release workflow (PowerShell)
 
-From the development checkout, commit the intended release source (the harness
-never commits anything on your behalf). Then invoke:
+From the development checkout, invoke the harness directly. F3G1B9F makes
+the default first capture include current working source without requiring a
+development commit:
 
 ```powershell
 python -u -m tools.release_acceptance --version 0.1.0 --certify
 ```
 
 On the first executing invocation, the harness creates an independent detached
-checkout from HEAD, verifies its portable source identity, creates the local
+checkout from the Git-visible working files, commits only inside that checkout,
+verifies its captured bytes and portable source identity, creates the local
 `.venv`, installs the candidate's requirements, runs `pip check`, and runs the
 existing certification evaluator and selective proof producers there. It prints
 the candidate root, commit, manifest digest and report location. Subsequent
@@ -25,10 +27,11 @@ invocations reuse the same checkout regardless of changes or commits in the
 development checkout. A changed candidate blocks rather than being rebaselined.
 The default root is a sibling directory `<development-name>-rc-0.1.0`, e.g.
 `C:\Users\subsi\main_computer-rc-0.1.0`. No checkout is created inside the active
-repository. First creation from a dirty development checkout is blocked unless
-the operator explicitly selects a committed revision with `--candidate-commit`.
-The latter never includes uncommitted changes. A later explicit commit must
-match the existing pin; there is no automatic refresh.
+repository. An explicit `--candidate-commit` instead selects only a committed
+revision and never includes uncommitted changes. A later explicit commit must
+match the existing pin; there is no automatic refresh. See
+[f3g1b9f-working-source-capture.md](f3g1b9f-working-source-capture.md) for the
+precise default source selection and capture guarantees.
 
 The normal certification command does not automatically build a Windows installer
 or grant financial, deployment or release approval. Existing gates and explicit
@@ -64,9 +67,11 @@ The environment-ready receipt means requirements installation and pip check
 completed, not that the Python binary or installed dependency contents have been
 fully attested. Do not modify a candidate's environment during qualification.
 If installation fails before the receipt, executing preparation may retry;
-inspect a partially created Git checkout or select another unused candidate root
-if checkout creation itself was interrupted. No force unlock or destructive
-cleanup is performed by the harness.
+a working-source capture that fails before publication cleans up only its own
+temporary staging directory. An interrupted capture may leave its exclusive
+sibling lock; inspect it before retrying. The explicit committed-source mode
+retains its existing incomplete-checkout behavior. No force unlock or removal
+of a published candidate is performed.
 
 Default functional inventory (`--version 0.1.0` without `--certify`) and explicit
 working-source rehearsal (`--certify --dry-run`) intentionally retain their

@@ -43,8 +43,10 @@ WORKING_ONLY_DIR_EXCLUSIONS=frozenset({'.main-computer','.main_computer'})
 MAX_BYTES=512*1024*1024
 MAX_FILES=30000
 MAX_DIRS=15000
-TIME_LIMIT=120
-PROCESS_TIMEOUT=150
+# Keep full-package and working-source witnesses bounded on slow filesystems.
+TIME_LIMIT=900
+# Includes startup, serialization and process teardown.
+PROCESS_TIMEOUT=TIME_LIMIT+60
 
 
 def _fail_walk(exc):
@@ -84,9 +86,9 @@ def scan(root, *, progress=print, max_bytes=MAX_BYTES, max_files=MAX_FILES,
         nonlocal last
         now=time.monotonic()
         if now-start>time_limit:
-            raise ValueError('SOURCE_SCAN_TIME_LIMIT: '+path)
+            raise ValueError(f'SOURCE_SCAN_TIME_LIMIT: {path} elapsed={now-start:.1f}s limit={time_limit}s files={len(rows)} bytes={total}')
         if force or now-last>=progress_interval:
-            progress(f'RC01 SOURCE files={len(rows)} dirs={dirs} bytes={total} pruned={excluded} current={path!r}')
+            progress(f'RC01 SOURCE files={len(rows)} dirs={dirs} bytes={total} pruned={excluded} elapsed={now-start:.1f}s current={path!r}')
             last=now
     scope = "full-portable-manifest" if full_manifest else f"{POLICY} source_roots={sorted(SOURCE_ROOTS)} excluded_components={sorted(ROOT_EXCLUSIONS)}"
     progress(f'RC01 SOURCE scope={scope} max_bytes={max_bytes} max_files={max_files} deadline={time_limit}s')

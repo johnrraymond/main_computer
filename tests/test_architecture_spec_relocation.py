@@ -9,7 +9,7 @@ SUFFIXES = ("", "-o", "-o-f", "-o-f-m")
 
 
 def test_specs_export_from_pretty_docs_only():
-    exporter = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    exporter = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
     indexed = {entry["path"] for entry in json.loads((DOCS / "index.json").read_text(encoding="utf-8"))["documents"]}
     for family in FAMILIES:
         for suffix in SUFFIXES:

@@ -357,8 +357,9 @@ function Invoke-SplitExportComposition {
     )
 
     $exportScript = Join-Path $RepoRoot "export-main-computer-test.ps1"
-    if (-not (Test-Path -LiteralPath $exportScript -PathType Leaf)) {
-        Fail "Split export script is missing: $exportScript"
+    if (-not (Test-Path -LiteralPath $exportScript -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $RepoRoot "export-main-computer-test.py") -PathType Leaf)) {
+        Fail "Split export wrapper or Python exporter is missing under $RepoRoot"
     }
 
     if (Test-Path -LiteralPath $CompositionRoot) {
@@ -366,7 +367,7 @@ function Invoke-SplitExportComposition {
     }
     New-DirectoryLongPath -Path $CompositionRoot
 
-    Write-Host "Creating fresh Main Computer + Game + NanoJev exports for installer composition..."
+    Write-Host "Creating fresh Main Computer + Game + NanoJev + Py2Bend exports for installer composition..."
     $exportOutput = @(& $exportScript `
         -SourceRoot $RepoRoot `
         -InstallerReHome `
@@ -391,21 +392,21 @@ function Invoke-SplitExportComposition {
     $zipRoot = Join-Path $runRoot "z"
 
     $mainArchives = @(
-        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-*.zip" |
-            Where-Object { $_.Name -match '^main_computer_test-[0-9]{8}-[0-9]{6}\.zip$' }
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer-*.zip" |
+            Where-Object { $_.Name -match '^main_computer-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\.zip$' }
     )
     $gameArchives = @(
-        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-game-*.zip" |
-            Where-Object { $_.Name -match '^main_computer_test-game-[0-9]{8}-[0-9]{6}\.zip$' }
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "game_mc-*.zip" |
+            Where-Object { $_.Name -match '^game_mc-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\.zip$' }
     )
     $nanojevArchives = @(
-        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-nanojev-*.zip" |
-            Where-Object { $_.Name -match '^main_computer_test-nanojev-[0-9]{8}-[0-9]{6}\.zip$' }
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "nanojev_mc-*.zip" |
+            Where-Object { $_.Name -match '^nanojev_mc-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\.zip$' }
     )
 
     $py2bendArchives = @(
-        Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-py2bend-*.zip" |
-            Where-Object { $_.Name -match '^main_computer_test-py2bend-[0-9]{8}-[0-9]{6}\.zip$' }
+        Get-ChildItem -LiteralPath $zipRoot -File -Filter "bend_mc-*.zip" |
+            Where-Object { $_.Name -match '^bend_mc-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\.zip$' }
     )
     if ($py2bendArchives.Count -ne 1) {
         Fail "Installer composition expected exactly one fresh Py2Bend export ZIP under $zipRoot."
@@ -427,6 +428,9 @@ function Invoke-SplitExportComposition {
     }
 
     $requiredComposedPaths = @(
+        "export-main-computer-test.ps1",
+        "export-main-computer-test.py",
+        "export-main-computer-test-deprecated.ps1",
         "tools/python3_to_bend2/__main__.py",
         "main_computer/game_web_loader.py",
         "game_projects/webgl-demo/game.json",
@@ -517,6 +521,9 @@ function Assert-RepoPayloadStagingIntegrity {
     )
 
     $criticalPayloadFiles = @(
+        @{ RelativePath = "export-main-computer-test.ps1"; RequiredMarkers = @("export-main-computer-test.py") },
+        @{ RelativePath = "export-main-computer-test.py"; RequiredMarkers = @("def build(", "--installer-rehome") },
+        @{ RelativePath = "export-main-computer-test-deprecated.ps1"; RequiredMarkers = @("Compress-Archive") },
         @{ RelativePath = "main_computer/bootstrap/installed_verification.py"; RequiredMarkers = @("def verify_installed", "VERIFY_READINESS_NATIVE_FAILED") },
         @{ RelativePath = "main_computer/bootstrap/data_recovery.py"; RequiredMarkers = @("verify_installed(self.root, self.mode, runner=native)") },
         @{ RelativePath = "scripts/windows/installer-recovery.ps1"; RequiredMarkers = @("installer-recovery.py", "venv_python") },

@@ -999,11 +999,12 @@ function Test-GitPrecheck {
         Add-PrecheckStatus "Git" "WARN" "$git was found, but 'git --version' did not complete cleanly."
     }
 
-    if (Test-Path -LiteralPath (Join-Path $SourceRoot "export-main-computer-test.ps1") -PathType Leaf) {
+    if ((Test-Path -LiteralPath (Join-Path $SourceRoot "export-main-computer-test.ps1") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $SourceRoot "export-main-computer-test.py") -PathType Leaf)) {
         Add-PrecheckStatus "Install-root copy source" "OK" "Clean export script is present; bootstrap does not require git archive or raw repository copy."
     }
     else {
-        Add-PrecheckStatus "Install-root copy source" "FAIL" "export-main-computer-test.ps1 is missing; install-root population requires the clean export script."
+        Add-PrecheckStatus "Install-root copy source" "FAIL" "The PowerShell wrapper or Python exporter is missing; install-root population requires both."
     }
 }
 
@@ -2380,8 +2381,9 @@ function Copy-CleanExportToInstallRoot {
     $destination = [System.IO.Path]::GetFullPath($DestinationRoot).TrimEnd([char[]]@('\', '/'))
     $exportScript = Join-Path $source "export-main-computer-test.ps1"
 
-    if (-not (Test-Path -LiteralPath $exportScript -PathType Leaf)) {
-        Fail "Clean install-root copy requires export-main-computer-test.ps1, but it was not found at: $exportScript"
+    if (-not (Test-Path -LiteralPath $exportScript -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $source "export-main-computer-test.py") -PathType Leaf)) {
+        Fail "Clean install-root copy requires the PowerShell wrapper and Python exporter at: $source"
     }
 
     $projectName = Split-Path -Leaf $source
@@ -2400,48 +2402,26 @@ function Copy-CleanExportToInstallRoot {
         $destinationParent = [System.IO.Path]::GetTempPath()
     }
     $tempRoot = Join-Path $destinationParent (".mcx-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
-    $archiveRoot = Join-Path $tempRoot "a"
-    $expandRoot = Join-Path $tempRoot "x"
-
     try {
-        New-Item -ItemType Directory -Force -Path $archiveRoot | Out-Null
-        New-Item -ItemType Directory -Force -Path $expandRoot | Out-Null
+        New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
         Write-Host "Export staging root: $tempRoot"
 
+        $exporterPython = Resolve-BasePython -AllowProvision
         $powerShellExe = Resolve-WindowsPowerShellExecutable
-        Invoke-NativeChecked `
+        $exportResult = Invoke-NativeChecked `
             -FilePath $powerShellExe `
             -Arguments @(
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                $exportScript,
-                "-SourceRoot",
-                $source,
-                "-ArchiveRoot",
-                $archiveRoot,
-                "-ProjectName",
-                $projectName
+                "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $exportScript,
+                "-SourceRoot", $source, "-ProjectName", $projectName,
+                "-InstallerReHome", "-InstallerReHomeRoot", $tempRoot,
+                "-PythonCommand", $exporterPython
             ) `
             -WorkingDirectory $source `
-            -TimeoutSeconds 600 | Out-Null
-
-        $archives = @(Get-ChildItem -LiteralPath $archiveRoot -Filter "*.zip" -File -Force | Sort-Object LastWriteTimeUtc -Descending)
-        if ($archives.Count -lt 1) {
-            Fail "Clean export script completed but did not create an archive under: $archiveRoot"
-        }
-
-        $zipPath = $archives[0].FullName
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $expandRoot)
-
-        $exportRoot = Join-Path $expandRoot $projectName
-        if (-not (Test-Path -LiteralPath $exportRoot -PathType Container)) {
-            $topLevelDirs = @(Get-ChildItem -LiteralPath $expandRoot -Force -Directory)
-            if ($topLevelDirs.Count -eq 1) {
-                $exportRoot = $topLevelDirs[0].FullName
-            }
+            -TimeoutSeconds 600
+        $exportRoot = @($exportResult.Stdout -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1
+        if ([string]::IsNullOrWhiteSpace($exportRoot) -or
+            -not [System.IO.Path]::GetFullPath($exportRoot).StartsWith($tempRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Fail "Clean exporter did not return a composed repository under $tempRoot."
         }
 
         if (-not (Test-Path -LiteralPath $exportRoot -PathType Container)) {
@@ -2462,7 +2442,7 @@ function Copy-CleanExportToInstallRoot {
         }
 
         $summary = Get-InstallTreeFileSummary -Root $destination
-        Add-BootstrapStatus "Install root export" "OK" "Populated install root from clean export archive '$zipPath' ($($summary.FileCount) files, $($summary.TotalBytes) bytes)."
+        Add-BootstrapStatus "Install root export" "OK" "Populated install root from clean split export '$exportRoot' ($($summary.FileCount) files, $($summary.TotalBytes) bytes)."
     }
     finally {
         if (Test-Path -LiteralPath $tempRoot) {

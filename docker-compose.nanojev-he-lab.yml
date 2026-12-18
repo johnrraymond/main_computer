@@ -1,0 +1,37 @@
+# Standalone opt-in acceptance instance of the SAME service, not the managed
+# deployment. Distinct image, port, container and cache; no default changes.
+name: main-computer-nanojev-he-lab
+services:
+  nanojev:
+    build:
+      context: .
+      dockerfile: docker/nanojev/Dockerfile
+      args:
+        NANOJEV_BASE: he-base
+    image: main-computer/nanojev:he-affine-lab
+    container_name: main-computer-nanojev-he-lab
+    ports:
+      - "127.0.0.1:9775:9765"
+    environment:
+      MAIN_COMPUTER_NANOJEV_CHECKPOINT: champion
+      MAIN_COMPUTER_NANOJEV_HF_REPO: johnrraymond/NanoJev-CLEF
+      MAIN_COMPUTER_NANOJEV_HE_AFFINE: "1"
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-0}"
+      OMP_NUM_THREADS: "2"
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - nanojev-hf-cache:/root/.cache/huggingface
+    gpus: all
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:9765/api/health',timeout=2)); raise SystemExit(0 if d.get('ready') is True and d.get('he_affine',{}).get('ready') is True else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 900s
+volumes:
+  nanojev-hf-cache:

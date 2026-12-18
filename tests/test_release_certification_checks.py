@@ -368,6 +368,8 @@ def setup_case(tmp_path):
     root = tmp_path / 'repo'; root.mkdir()
     (root / 'pyproject.toml').write_text('[project]\nversion="0.1.0"\n')
     (root / 'start_v2.bat').write_bytes(b'candidate launcher')
+    exporter_files = ('export-main-computer-test.ps1', 'export-main-computer-test.py', 'export-main-computer-test-deprecated.ps1')
+    for name in exporter_files: (root / name).write_bytes(b'fixture exporter')
     policy=root/r.POLICY;policy.parent.mkdir(parents=True);policy.write_text('fixture policy')
     for args in (['init'], ['add','.'], ['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','fixture']):
         subprocess.run(['git','-C',str(root),*args],check=True,capture_output=True)
@@ -375,7 +377,7 @@ def setup_case(tmp_path):
     (root / '.git/info/exclude').write_text('release_reports/\nruntime/\n')
     stage = tmp_path / 'stage'; payload = stage / checks.SETUP_PAYLOAD
     payload.mkdir(parents=True)
-    for name in ('pyproject.toml','start_v2.bat'):
+    for name in ('pyproject.toml','start_v2.bat',*exporter_files):
         (payload/name).write_bytes((root/name).read_bytes())
     manifest = {'schema':'mc.post-install-manifest.v1','version':r.VERSION,'build_id':'a'*32,
                 'files':{'start_v2.bat':r.sha(payload/'start_v2.bat')}}
@@ -756,3 +758,10 @@ def test_portable_package_excludes_root_local_artifacts(tmp_path, artifact):
         z.writestr(artifact, 'disposable fixture')
     with pytest.raises(ValueError, match='PACKAGE_SOURCE_INVENTORY_MISMATCH'):
         checks.verify_source_zip(tmp_path, package)
+
+
+def test_setup_build_requires_exporter_payload(setup_case):
+    root, stage, package, prepared, *rest = setup_case
+    (stage / checks.SETUP_PAYLOAD / 'export-main-computer-test.py').unlink()
+    with pytest.raises(ValueError, match='SETUP_EXPORTER_MISSING'):
+        checks.prepare_setup_build(root, stage, prepared['source'], r.VERSION)
