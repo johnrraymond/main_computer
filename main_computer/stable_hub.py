@@ -2479,6 +2479,30 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {'ok': True, 'settlement': result,
                     'hub_id': self.server.hub.hub_id, 'cluster_id': directory.cluster_id})
                 return
+            if path == "/api/hub/v1/ring0/admin":
+                # Captain-signed operator intent (office(0) on the reserve
+                # contract, verified through this Hub's own chain RPC).
+                # Applies to the shared registry, so registration through
+                # any Hub in the cluster is visible to all of them. The
+                # pass credential is verified, never stored or echoed.
+                from main_computer.stable_hub_ring0_admin import handle as ring0_admin
+                from main_computer.worker_earnings_settlement import ReserveChain
+                body = self._read_json()
+                if set(body) not in ({'intent', 'signature'},
+                                     {'intent', 'signature', 'ring0_pass'}):
+                    raise ValueError('ring0_admin_invalid_request')
+                directory = self.server.payout_ledger_directory
+                chain = ReserveChain.from_directory(directory)
+                result = ring0_admin(
+                    body['intent'], body['signature'],
+                    registry=self.server.multisession_key_service.ring0_registry,
+                    chain=chain, pass_record=body.get('ring0_pass'))
+                self._send_json(200, {'ok': True, 'result': result,
+                    'hub_id': self.server.hub.hub_id,
+                    'cluster_id': self.server.topology.cluster_id,
+                    'network': self.server.topology.network.get('network_key'),
+                    'chain_id': str(self.server.topology.network.get('chain_id') or '')})
+                return
             if path == "/api/hub/v1/credits/wallet-funding/complete":
                 body = self._read_json()
                 if not self.server.bridge_completion_override:

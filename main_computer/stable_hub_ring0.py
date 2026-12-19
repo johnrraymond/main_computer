@@ -1,8 +1,10 @@
-"""Wallet-bound Ring 0 admission. Only trusted operator storage access registers passes.
+"""Wallet-bound Ring 0 admission.
 
 Pass IDs commit to their immutable envelope; only public commitments are stored.
 The registry is scoped to the effective cluster/network/chain and never trusts a
-Worker's market advertisement. No public pass mutation endpoint is provided.
+Worker's market advertisement. Passes are registered either through the local
+lab's direct shared-storage path or through the Captain-signed Hub admin
+endpoint (stable_hub_ring0_admin); there is no unauthenticated mutation path.
 """
 from __future__ import annotations
 
@@ -108,9 +110,30 @@ class Ring0Registry:
             return _price_record(int(raw), "configured")
         return self._transaction(action)
 
-    def set_price(self, price: str):
-        wei = parse_ring0_price_wei(price)
+    @staticmethod
+    def _claim_admin_nonce(get, put, nonce, action_name):
+        """Consume a signed admin intent nonce in the mutation transaction.
+
+        Claiming inside the same transaction as the mutation means a replayed
+        intent can never apply twice, and a failed mutation (which aborts the
+        transaction) does not burn the nonce.
+        """
+        if nonce is None:
+            return
+        if not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            raise Ring0PassError("invalid Ring 0 admin nonce")
+        if get("admin-nonce", nonce):
+            raise Ring0PassError("Ring 0 admin intent already used")
+        put("admin-nonce", nonce, {"action": action_name})
+
+    def set_price(self, price: str, *, admin_nonce=None):
+        return self.set_price_wei(parse_ring0_price_wei(price), admin_nonce=admin_nonce)
+
+    def set_price_wei(self, wei: int, *, admin_nonce=None):
+        if type(wei) is not int or not 0 < wei < 10**28:
+            raise Ring0PassError("Ring 0 price must be positive")
         def action(get, put):
+            self._claim_admin_nonce(get, put, admin_nonce, "set-price")
             put("policy", "verification-price", {"price_credit_wei": str(wei)})
             return _price_record(wei, "configured")
         return self._transaction(action)
@@ -120,10 +143,11 @@ class Ring0Registry:
             raise Ring0PassError("Ring 0 registry chain identity unavailable")
         return validate_pass(record, network=self.network, chain_id=int(self.chain))
 
-    def register(self, record):
+    def register(self, record, *, admin_nonce=None):
         public = public_pass(self._pass(record))
         pid, slug = public["pass_id"], public["slug"]
         def action(get, put):
+            self._claim_admin_nonce(get, put, admin_nonce, "register")
             prior = get("pass", pid)
             if prior:
                 if prior.get("status") == "revoked" or any(prior.get(k) != v for k, v in public.items()):
@@ -161,12 +185,13 @@ class Ring0Registry:
             return 0
         return self._transaction(action)
 
-    def revoke(self, reference):
+    def revoke(self, reference, *, admin_nonce=None):
         pid = reference.get("pass_id")
         slug = reference.get("slug")
         if not pid and not slug:
             raise Ring0PassError("pass ID or slug required")
         def action(get, put):
+            self._claim_admin_nonce(get, put, admin_nonce, "revoke")
             target = pid or (get("slug", slug) or {}).get("pass_id")
             row = get("pass", target) if target else None
             if not row or (slug and row.get("slug") != slug):
