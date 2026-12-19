@@ -41,6 +41,28 @@ def test_creation_is_local_and_wallet_bound(generated, tmp_path):
     assert passes.read_pass(path, network='mainnet') == record
 
 
+def test_creation_prints_full_pass_file_path(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    rc, output, err = invoke(capsys, 'create-ring0-pass', '--network', 'dev', '--wallet', WALLET)
+    assert rc == 0, err
+    path = Path(output['path'])
+    assert path.is_absolute() and path.suffix == '.json' and path.is_file()
+    # Stdout stays pure JSON (invoke already parsed it); the plain,
+    # copyable full path is printed as its own line on stderr.
+    expected_next = (
+        "python .\\hub_mutate_harness.py register-ring0-pass --network dev "
+        f'"{output["path"]}" --ring0-topology deploy/hub-topology/smoke-topology.json '
+        "--execute-mutations --yes-i-know-this-mutates-hub")
+    assert output['next_command'] == expected_next
+    assert err == (f"Ring 0 pass file: {output['path']}\n"
+                   "This pass is not registered on the Hub yet. "
+                   "To set it on the dev Hub, run:\n"
+                   f"  {expected_next}\n")
+    record = json.loads(path.read_text())
+    assert record['credential'] not in err
+    assert record['credential'] not in json.dumps(output)
+
+
 def test_create_again_preserves_existing_file(generated, capsys):
     path, record, _ = generated
     before = path.read_bytes()
@@ -76,7 +98,9 @@ def test_register_and_revoke_plans(generated, capsys):
         assert rc == 0, err
         assert output['reference_kind'] == kind
         assert output['registry_verified'] is False
-        assert output['status'] == 'PLAN_ONLY_REGISTRY_NOT_IMPLEMENTED'
+        assert output['status'] == 'PLAN_ONLY_REMOTE_REGISTRY'
+        assert output['hub_url'] == 'https://mainnet-hub.greatlibrary.io'
+        assert output['transport'] == 'captain-signed-hub-admin'
         assert record['credential'] not in json.dumps(output)
         if kind != 'slug':
             assert output['pass_id'] == record['pass_id']
@@ -84,16 +108,83 @@ def test_register_and_revoke_plans(generated, capsys):
             assert output['slug'] == record['slug']
 
 
-@pytest.mark.parametrize('operation', ['register-ring0-pass','revoke-ring0-pass'])
-def test_live_mutations_fail_closed(generated, capsys, operation):
+CAPTAIN_KEY = '0x' + '00' * 31 + '01'
+
+
+def fake_remote_hub(monkeypatch, *, admin_status=200):
+    """In-process deployed Hub: real admin handler over a shared registry."""
+    from types import SimpleNamespace
+    from main_computer.multisession_key_signing import private_key_to_address
+    from main_computer.stable_hub_msk import InMemoryStableMultiSessionKeyStore
+    from main_computer.stable_hub_ring0 import Ring0Registry
+    from main_computer.stable_hub_ring0_admin import handle as admin_handle
+    captain = private_key_to_address(CAPTAIN_KEY)
+    topology = SimpleNamespace(
+        cluster_id='main-computer-mainnet-hubs',
+        network={'network_key': 'mainnet', 'network_kind': 'mainnet', 'chain_id': '42424240'})
+    registry = Ring0Registry(topology, InMemoryStableMultiSessionKeyStore())
+    chain = SimpleNamespace(chain_id=42424240, office=lambda _index: captain)
+    calls = []
+
+    def http_json(method, url, body=None):
+        calls.append((method, url, body))
+        if url.endswith('/api/hub/v1/hub-identity'):
+            return 200, {'ok': True, 'service': 'main_computer.stable_hub',
+                         'hub_id': 'mainnetc-hub1', 'cluster_id': topology.cluster_id,
+                         'network': {'network_key': 'mainnet', 'network_kind': 'mainnet',
+                                     'chain_id': '42424240'}}
+        assert url == 'https://mainnet-hub.greatlibrary.io/api/hub/v1/ring0/admin'
+        if admin_status != 200:
+            return admin_status, {'ok': False, 'error': 'not_found'}
+        try:
+            result = admin_handle(body['intent'], body['signature'], registry=registry,
+                                  chain=chain, pass_record=body.get('ring0_pass'))
+        except ValueError as exc:
+            return 400, {'ok': False, 'error': str(exc)}
+        return 200, {'ok': True, 'result': result, 'hub_id': 'mainnetc-hub1',
+                     'cluster_id': topology.cluster_id, 'network': 'mainnet',
+                     'chain_id': '42424240'}
+
+    monkeypatch.setattr(passes, '_http_json', http_json)
+    monkeypatch.setattr(passes, '_captain_wallet',
+                        lambda network: SimpleNamespace(address=captain, private_key=CAPTAIN_KEY))
+    return registry, calls
+
+
+def test_remote_register_sets_pass_on_hub_then_revoke(generated, monkeypatch, capsys):
     path, record, _ = generated
-    before = path.read_bytes()
-    rc, output, err = invoke(capsys, operation, '--network', 'mainnet', str(path), *FLAGS)
-    assert rc == 2 and output is None and 'remote pass registry transport not implemented' in err
-    assert record['credential'] not in err
-    rc, output, err = invoke(capsys, operation, str(path), FLAGS[0])
+    registry, calls = fake_remote_hub(monkeypatch)
+    rc, output, err = invoke(capsys, 'register-ring0-pass', '--network', 'mainnet', str(path), *FLAGS)
+    assert rc == 0, err
+    assert output['status'] == 'REGISTERED_IN_HUB'
+    assert output['registry_verified'] is True
+    assert output['cluster_id'] == 'main-computer-mainnet-hubs'
+    assert output['hub_id'] == 'mainnetc-hub1'
+    assert record['credential'] not in json.dumps(output)
+    # The pass is in the Hub's shared registry: redemption now succeeds.
+    assert registry.redeem(record, authenticated_wallet=WALLET) == 0
+    assert registry.assigned_ring(WALLET) == 0
+    rc, output, err = invoke(capsys, 'revoke-ring0-pass', '--network', 'mainnet', record['slug'], *FLAGS)
+    assert rc == 0, err
+    assert output['status'] == 'revoked' and output['registry_verified'] is True
+    assert registry.assigned_ring(WALLET) == 3
+    assert [call[0] for call in calls] == ['GET', 'POST', 'GET', 'POST']
+
+
+def test_remote_register_requires_redeployed_hub(generated, monkeypatch, capsys):
+    path, record, _ = generated
+    fake_remote_hub(monkeypatch, admin_status=404)
+    rc, output, err = invoke(capsys, 'register-ring0-pass', '--network', 'mainnet', str(path), *FLAGS)
+    assert rc == 2 and output is None
+    assert 'does not expose the Ring 0 admin endpoint yet' in err
+    assert 'redeploy' in err and record['credential'] not in err
+
+
+def test_remote_mutation_still_requires_both_flags(generated, capsys):
+    path, record, _ = generated
+    rc, output, err = invoke(capsys, 'register-ring0-pass', str(path), FLAGS[0])
     assert rc == 2 and output is None and 'both' in err
-    assert path.read_bytes() == before
+    assert record['credential'] not in err
 
 
 def test_reject_changed_wallet_network_and_malformed_json(generated, capsys):
@@ -134,20 +225,27 @@ def test_invalid_ring0_prices(capsys, price):
     assert rc == 2 and result is None and 'price' in err.lower()
 
 
-def test_ring0_price_plan_and_authorization(capsys):
+def test_ring0_price_plan_and_authorization(monkeypatch, capsys):
     rc, plan, err = invoke(capsys, 'set-ring0-price', '--price', '10.000000000000000001')
     assert rc == 0, err
     assert plan['price_credit_wei'] == '10000000000000000001'
     assert plan['status'] == 'PLAN_ONLY' and not plan['registry_verified']
-    for args in [('set-ring0-price', '--price', '10', *FLAGS), ('get-ring0-price',)]:
-        rc, result, err = invoke(capsys, *args)
-        assert rc == 2 and result is None and 'remote pricing transport not implemented' in err
+    assert plan['transport'] == 'captain-signed-hub-admin'
     for args in [('set-ring0-price', '--price', '5', FLAGS[0]), ('get-ring0-price', *FLAGS),
                  ('get-ring0-price', '--price', '5'), ('inspect', '--price', '5'),
                  ('create-ring0-pass', '--wallet', WALLET, '--price', '5')]:
         rc, result, err = invoke(capsys, *args)
         assert rc == 2 and result is None and err
 
+
+    fake_remote_hub(monkeypatch)
+    rc, result, err = invoke(capsys, 'set-ring0-price', '--price', '7', *FLAGS)
+    assert rc == 0, err
+    assert result['status'] == 'configured' and result['price_credits'] == '7'
+    assert result['registry_verified'] is True
+    rc, result, err = invoke(capsys, 'get-ring0-price')
+    assert rc == 0, err
+    assert result['status'] == 'read' and result['price_credits'] == '7'
 
 def test_ring0_price_shared_storage_read_write(tmp_path, monkeypatch, capsys):
     from main_computer import stable_hub_msk as msk

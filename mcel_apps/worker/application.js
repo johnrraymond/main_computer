@@ -10,11 +10,12 @@ module.exports = mcel.defineApp(
   dsl => {
     const text=dsl.field.text();
     const network=dsl.field.text().oneOf(["none","mainnet","testnet","test","dev","slh"]);
-    const requestedRing=dsl.field.integer();
+    const requestedRing=dsl.field.text().oneOf(["0","3"]);
     const availabilityMode=dsl.field.text().oneOf(["totally_idle","ai_idle"]);
     const destinationShape=dsl.field.record({
       selectedNetwork:text,connectionStatus:text,hub:text,chainId:text,
-      requestedRing,assignedRing:text,workerId:text,explanation:text,
+      requestedRing,assignedRing:text,entitledRing:text,availableRings:text,
+      ringEntitlementState:text,workerId:text,explanation:text,
       slhEnrollment:text
     });
     const runtimeShape=dsl.field.record({
@@ -273,12 +274,15 @@ module.exports = mcel.defineApp(
         dsl.surface.text("active-hub-session",{value:destination,label:"Active Worker session (not Hub Choice)",when:inView("hub-choice")})
       ]
     });
-    // Ring configuration is a Worker operation, not part of choosing a Hub.
-    // Keep the existing requested-ring control without an Apply Hub button.
+    // Ring selection is entitlement-driven: the dropdown populates from
+    // the Hub ring-entitlement check once the user has an MSK. Ring 0 is
+    // available only when entitled; otherwise Ring 3. New installs default
+    // to the lowest entitled ring (resolved in the observation).
     const ringTask=dsl.surface.region("worker-ring-configuration",{
       role:"task",priority:"primary",children:[
         dsl.surface.form("configure-worker-ring",{
-          fields:{requestedRing},defaults:{requestedRing:3},
+          label:"Select your ring (Ring 0 only if your multi-session key is entitled; otherwise Ring 3)",
+          fields:{requestedRing},defaults:{requestedRing:"3"},
           resetControl:false,submitLabel:"Update worker ring",intent:selectDestination,
           acceptResult:{requestedRing:{state:destination,field:"requestedRing",pick:"requestedRing",whenIntent:refreshDestination}},
           when:inView("worker")

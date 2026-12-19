@@ -64,7 +64,8 @@ vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), context, {filename: 'mcel-w
   let result = null, error = null;
   try {
     result = await window.MainComputerWalletLibrary.requestMultiSessionKeySignature({
-      requestContext: {wallet_address: settings.walletAddress, chain_id: settings.expectedChain},
+      requestContext: {wallet_address: settings.walletAddress, chain_id: settings.expectedChain,
+        ...(Object.hasOwn(settings, "passId") ? {ring0_pass_id: settings.passId} : {})},
       origin: window.location.origin
     });
   } catch (exc) { error = String(exc.message || exc); }
@@ -192,3 +193,78 @@ def test_browser_signer_refuses_missing_secure_randomness() -> None:
     assert "Secure browser randomness is required" in result["error"]
     assert result["result"] is None
     assert result["signCount"] == 0
+
+
+def test_ring0_pass_id_committed_to_signed_message():
+    pass_id = "r0p-" + "a" * 64
+    result = _probe(passId=pass_id)
+    assert result["error"] is None
+    assert result["signedMessage"]["ring0_pass_id"] == pass_id
+    assert result["result"]["message"]["ring0_pass_id"] == pass_id
+    assert "credential" not in result["signedMessage"]
+    assert result["signCount"] == 1
+    assert "ring0_pass_id" not in _probe()["signedMessage"]
+
+
+def test_invalid_ring0_pass_id_refused_before_signature():
+    result = _probe(passId="invalid")
+    assert result["result"] is None
+    assert result["signCount"] == 0
+
+
+def test_worker_ring0_file_import_and_submission_keep_credential_out_of_signature():
+    if not NODE:
+        pytest.skip("Node.js is required")
+    probe = r"""
+const fs=require("fs"), vm=require("vm");
+const pass={schema:"main-computer.ring0-pass.v1",ring:0,network:"dev",
+  chain_id:42424242,wallet_address:"0x"+"a".repeat(40),
+  pass_id:"r0p-"+"b".repeat(64),credential:"c".repeat(64)};
+let handlers={},submitted=null,signContext=null,removed=false,cancel=false;
+const input={files:[{size:500,text:async()=>JSON.stringify(pass)}],
+  addEventListener:(name,fn)=>handlers[name]=fn,
+  click:()=>handlers[cancel?"cancel":"change"](),
+  remove:()=>{removed=true}};
+const document={createElement:()=>input,body:{append:()=>{}}};
+const window={location:{origin:"http://localhost"},MainComputerWalletLibrary:{
+  requestMultiSessionKeySignature:async ({requestContext})=>{
+    signContext=requestContext;
+    return {message:{ring0_pass_id:requestContext.ring0_pass_id}};
+  }
+}};
+const logs=[];
+const context=vm.createContext({window,document,pass,console:{
+ info:(...args)=>logs.push(args),error:(...args)=>logs.push(args)}});
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),context);
+vm.runInContext(`
+  loadWorkerBridgeState=()=>{};
+  workerActiveMultisessionKey=()=>null;
+  workerBridgeState.wallet={connected:true,address:pass.wallet_address,chainId:"0x28757b2"};
+  workerNetworkSession.selected_network="dev";
+  workerNetworkSession.requested_ring="0";
+  workerSelectedHubUrl=()=>"http://127.0.0.1:12345";
+  workerBuildMultisessionRequestContext=()=>({wallet_address:pass.wallet_address,chain_id:"0x28757b2"});
+  renderWorkerBridgeReadiness=()=>{};
+  workerPublishWalletStatus=()=>{};
+  workerStoreIssuedMultisessionKey=()=>({id:"fixture"});
+`,context);
+context.capture=(path,body)=>{submitted={path,body};return {ok:true,assigned_ring:0};};
+vm.runInContext("workerPostJson=async (path,body)=>capture(path,body)",context);
+(async()=>{
+ const selected=await vm.runInContext("workerChooseRing0Pass()",context);
+ context.selected=selected;
+ await vm.runInContext("requestWorkerMultisessionKey(undefined,selected)",context);
+ if(!removed || submitted.body.ring0_pass.credential!==pass.credential ||
+    submitted.body.signed_request.message.ring0_pass_id!==pass.pass_id ||
+    JSON.stringify(signContext).includes(pass.credential) ||
+    JSON.stringify(logs).includes(pass.credential)) throw Error("invalid private import flow");
+ cancel=true;removed=false;
+ const cancelled=await vm.runInContext("workerChooseRing0Pass()",context);
+ if(cancelled!==null||!removed)throw Error("cancel did not discard selection");
+ process.stdout.write("PASS");
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    proc = subprocess.run([NODE, "-e", probe, str(WORKER_JS)],
+                          capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "PASS"

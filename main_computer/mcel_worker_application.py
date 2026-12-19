@@ -125,6 +125,7 @@ try{{
   if(typeof initWorkerWalletAuthority!=="function")throw Error("MCEL_WORKER:wallet-controller-missing");
   const walletAuthority=window.McelWorkerWalletAuthority;
   let walletReading=false,walletDirty=false,walletDisposed=false;
+  let walletGuardObservedAt=0;
   const walletReadKeys=["guards", "session-reason", "faucet-reason", "key-reason", "funding-reason", "readiness", "faucet-result", "emails", "wallets", "recovery-result", "key-result", "balances", "funding-result"];
   const projectWallet=async()=>{{
     if(walletDisposed)return;
@@ -137,9 +138,12 @@ try{{
         const snapshot=port.walletObservation();
         for(const key of walletReadKeys){{
           if(walletDisposed)return;
-          if(JSON.stringify(app.readState("state:wallet-"+key))===JSON.stringify(snapshot[key]))continue;
+          // The runtime expires derived observations independently of value changes.
+          const refreshGuard=key==="guards" && Date.now()-walletGuardObservedAt>=25000;
+          if(!refreshGuard && JSON.stringify(app.readState("state:wallet-"+key))===JSON.stringify(snapshot[key]))continue;
           const result=await app.execute("intent:wallet-read-"+key);
           if(result?.disposition!=="completed")throw Error("Wallet observation refused: "+key+": "+String(result?.reason||result?.disposition));
+          if(key==="guards")walletGuardObservedAt=Date.now();
         }}
       }}
     }}catch(error){{status.textContent="Wallet observation failed: "+String(error?.message||error);}}
@@ -152,7 +156,12 @@ try{{
       void walletAuthority.refreshContext().catch(error=>{{status.textContent=String(error?.message||error);}});
   }};
   initWorkerWalletAuthority();
-  app.onDispose(()=>{{walletDisposed=true;unsubscribeWallet();walletAuthority.dispose();}});
+  const guardMonitor=setInterval(()=>{{
+    if(document.visibilityState==="visible" && app.readState("state:worker-view")==="hub-choice")void projectWallet();
+  }},10000);
+  const resumeWalletGuards=()=>{{if(document.visibilityState==="visible")void projectWallet();}};
+  document.addEventListener("visibilitychange",resumeWalletGuards);
+  app.onDispose(()=>{{walletDisposed=true;clearInterval(guardMonitor);document.removeEventListener("visibilitychange",resumeWalletGuards);unsubscribeWallet();walletAuthority.dispose();}});
   // A Hub radio choice is both the local view selection and its explicit
   // canonical operation. Initial observation replays without a mutation.
   let syncingObserved=false;
@@ -373,6 +382,16 @@ try{{
     void commitChoice();
   }});
   document.getElementById("mcel-workbench").addEventListener("mcel:parity-operation",event=>{{
+    if(event.detail?.phase==="settled" && event.detail?.intentId==="intent:wallet-request-ring0-key"){{
+      const slot=document.querySelector('[data-mcel-node="surface-node:worker.wallet-request-ring0-key"]');
+      if(slot){{
+        let output=slot.querySelector("[data-ring0-request-status]");
+        if(!output){{output=document.createElement("output");output.setAttribute("data-ring0-request-status","");output.setAttribute("role","status");slot.append(output);}}
+        const receipt=app.receipts().filter(r=>r.intentId==="intent:wallet-request-ring0-key").at(-1);
+        output.textContent=["failed","refused-before-attempt"].includes(event.detail.disposition)
+          ? (receipt?.reason==="operational-condition-not-satisfied" ? "Ring 0 request unavailable: check the connected Hub, wallet, requested ring and active key." : "Ring 0 request refused. Review the prerequisite and key status.") : "";
+      }}
+    }}
     if(event.detail?.phase!=="settled" || !( ["completed","selected"].includes(event.detail?.disposition)) || refreshing)return;
     const intent=event.detail?.intentId;
     if(intent==="intent:switch-view") refreshWalletContext();

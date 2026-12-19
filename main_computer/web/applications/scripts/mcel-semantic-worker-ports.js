@@ -89,7 +89,7 @@
   const keysEqual=(value,expected)=>Object.keys(value).sort().join(",")===expected.slice().sort().join(",");
   const short=(value,max=1024)=>typeof value==="string"&&value.length<=max;
   const destinationFields=["selectedNetwork","connectionStatus","hub","chainId","requestedRing",
-    "assignedRing","workerId","explanation","slhEnrollment"];
+    "assignedRing","entitledRing","availableRings","ringEntitlementState","workerId","explanation","slhEnrollment"];
   const runtimeFields=["state","phase","reason","activeJobs","allowedToAccept"];
   const policyFields=["sellerEnabled","availabilityMode","remoteEnabled","remoteMode"];
   const slhTargetFields=["hubUrl","authenticationState"];
@@ -103,9 +103,11 @@
        !networks.has(data.hubChoice)||
        !data.destinations.some(row=>row.network===data.hubChoice)||
        !plain(data.destination)||!keysEqual(data.destination,destinationFields)||
-       !destinationFields.filter(field=>field!=="requestedRing").every(field=>short(data.destination[field]))||
-       !Number.isSafeInteger(data.destination.requestedRing)||
-       data.destination.requestedRing<0||data.destination.requestedRing>3||
+       !destinationFields.every(field=>short(data.destination[field]))||
+       !["0","3"].includes(data.destination.requestedRing)||
+       !["","0","3"].includes(data.destination.entitledRing)||
+       !["","3","0,3"].includes(data.destination.availableRings)||
+       !["NO_MSK","ENTITLED","BLACKBALLED"].includes(data.destination.ringEntitlementState)||
        !networks.has(data.destination.selectedNetwork)||
        !["NOT_VERIFIED","NOT_APPLICABLE"].includes(data.destination.slhEnrollment)||
        (data.destination.selectedNetwork==="slh")!==(data.destination.slhEnrollment==="NOT_VERIFIED")||
@@ -135,8 +137,7 @@
     }else if(req.intentId==="intent:commit-hub-choice"){
       if(!networks.has(args.network))return null;
     }else if(req.intentId==="intent:select-destination"){
-      if(!networks.has(args.network)||!Number.isSafeInteger(args.requestedRing)||
-         args.requestedRing<0||args.requestedRing>3)return null;
+      if(!networks.has(args.network)||!["0","3"].includes(args.requestedRing))return null;
     }else if(req.intentId==="intent:save-slh-target"){
       if(!validSlhUrl(args.hubUrl))return null;
     }else if(req.intentId==="intent:save-seller"){
@@ -366,13 +367,22 @@
         if(spec[1]==="select"){
           if(!lastObservation.destinations.some(row=>row.network===req.arguments.network))
             throw Error("MCEL_WORKER:destination-not-observed");
+          // Ring selection is entitlement-gated: Ring 0 only when the
+          // MSK entitlement check populated it. Hub enforcement remains
+          // authoritative; this keeps the page honest.
+          const available=String(lastObservation.destination.availableRings||"")
+            .split(",").filter(Boolean);
+          if(available.length && !available.includes(String(req.arguments.requestedRing)))
+            throw Error("MCEL_WORKER:ring-not-entitled");
+          if(!available.length && String(req.arguments.requestedRing)!=="3")
+            throw Error("MCEL_WORKER:ring-entitlement-unavailable");
           const epoch=++selectedDestinationEpoch;
           await json("/api/applications/worker/network-session","POST",{
             network:req.arguments.network,requested_ring:String(req.arguments.requestedRing)});
           const result=await observe();
           if(epoch!==selectedDestinationEpoch)throw Error("MCEL_WORKER:destination-operation-superseded");
           if(result.destination.selectedNetwork!==req.arguments.network ||
-             result.destination.requestedRing!==req.arguments.requestedRing)
+             String(result.destination.requestedRing)!==String(req.arguments.requestedRing))
             throw Error("MCEL_WORKER:destination-postcondition-unverified");
           return result.destination;
         }

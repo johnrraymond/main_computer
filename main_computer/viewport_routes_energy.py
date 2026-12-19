@@ -1040,6 +1040,23 @@ class ViewportEnergyRoutesMixin:
                 requested_ring_int = 3
             if requested_ring_int not in (0, 1, 2, 3):
                 requested_ring_int = 3
+            # Ring entitlement populates the selector once the user has an
+            # MSK. New installs (no saved ring selection) default to the
+            # lowest ring they are entitled to; a saved selection is kept
+            # unless entitlement shrank beneath it.
+            entitlement = {}
+            if selected in {"mainnet", "testnet", "test", "dev"}:
+                entitlement = self._fetch_worker_ring_entitlement(
+                    settings=settings, hub_url=str(profile.get("hub_url") or ""))
+            entitled_ring = entitlement.get("entitled_ring")
+            available_rings = [ring for ring in (entitlement.get("available_rings") or [])
+                               if ring in (0, 3)]
+            if entitled_ring in (0, 3) and available_rings:
+                if "workerRequestedRing" not in settings and \
+                        "worker_requested_ring" not in settings:
+                    requested_ring_int = int(entitled_ring)
+                elif requested_ring_int not in available_rings:
+                    requested_ring_int = int(entitled_ring)
             connections = session_payload.get("networks") or []
             choices = [{"network": "none", "label": "None"}]
             hub_labels = {"mainnet": "Mainnet", "testnet": "Testnet", "test": "Local Test", "dev": "Local Dev"}
@@ -1060,8 +1077,14 @@ class ViewportEnergyRoutesMixin:
                     "connectionStatus": str(session.get("connection_status") or "unverified"),
                     "hub": str(profile.get("hub_url") or ""),
                     "chainId": str(profile.get("chain_id") or ""),
-                    "requestedRing": requested_ring_int,
+                    "requestedRing": str(requested_ring_int),
                     "assignedRing": str(session.get("assigned_ring") or ""),
+                    "entitledRing": (str(entitled_ring) if entitled_ring in (0, 3) else ""),
+                    "availableRings": ",".join(str(ring) for ring in available_rings),
+                    "ringEntitlementState": (
+                        "BLACKBALLED" if entitlement.get("blackballed")
+                        else "ENTITLED" if available_rings
+                        else "NO_MSK"),
                     "workerId": str(session.get("worker_id") or ""),
                     "explanation": str(session.get("connection_error") or ""),
                     "slhEnrollment": "NOT_VERIFIED" if selected == "slh" else "NOT_APPLICABLE",
@@ -5323,6 +5346,35 @@ class ViewportEnergyRoutesMixin:
         if extra:
             headers.update({str(key): str(value) for key, value in extra.items()})
         return headers
+
+    def _fetch_worker_ring_entitlement(self, *, settings: dict[str, Any],
+                                       hub_url: str) -> dict[str, Any]:
+        """Ring entitlement from the Hub for the saved MSK wallet.
+
+        Returns {} when there is no usable MSK authorization or the Hub
+        cannot be reached; the worker page then shows the ring selector
+        as unavailable rather than guessing an entitlement.
+        """
+        try:
+            authorization = self._worker_runtime_multisession_authorization(
+                settings=settings, hub_url=hub_url)
+        except Exception:
+            return {}
+        request = Request(
+            self._clean_hub_url(hub_url) + "/api/hub/v1/ring-entitlement",
+            data=json.dumps({"multisession_authorization": authorization},
+                            ensure_ascii=False).encode("utf-8"),
+            headers=self._hub_json_request_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=5.0) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except Exception:
+            return {}
+        if not isinstance(data, dict) or data.get("valid") is not True:
+            return {}
+        return data
 
     def _fetch_hub_status(self, hub_url: str) -> dict[str, Any]:
         """Read-only Hub reachability check; verify Stable Hub identity for Worker networks.

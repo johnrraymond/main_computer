@@ -1170,8 +1170,15 @@
       workerPublishWalletStatus(text);
     }
 
-    function workerSelectedWalletProfile() {
+    function workerSelectedWalletNetworkKey() {
       const selected = workerNetworkKey(workerNetworkSession.selected_network);
+      if (selected !== WORKER_NETWORK_NONE) return selected;
+      const uiChoice = workerNetworkKey(window.__mcelWorker?.app?.readState?.("state:selected-network"));
+      return WORKER_NETWORK_ORDER.includes(uiChoice) ? uiChoice : WORKER_NETWORK_NONE;
+    }
+
+    function workerSelectedWalletProfile() {
+      const selected = workerSelectedWalletNetworkKey();
       return selected === WORKER_NETWORK_NONE ? null : (workerNetworkSession.profile || workerNetworkProfile(selected));
     }
 
@@ -1786,7 +1793,7 @@
     async function workerEnsureDevWalletChain(browserProvider, injectedProvider = workerWalletSelectedProvider, options = {}) {
       const opts = options && typeof options === "object" ? options : {};
       const reason = String(opts.reason || "ensure-selected-worker-network");
-      const selected = workerNetworkKey(workerNetworkSession.selected_network);
+      const selected = workerSelectedWalletNetworkKey();
       if (selected === WORKER_NETWORK_NONE) {
         throw new Error("Select Mainnet, Testnet, Test, or Dev before connecting the worker wallet.");
       }
@@ -2332,7 +2339,9 @@
           chainId,
           provider: context.providerInfo
         });
-        await workerLoadMultisessionKeysForWallet(address, "connect");
+        if (workerWalletOnlyContextVerified()) {
+          await workerLoadMultisessionKeysForWallet(address, "connect");
+        }
         await checkWorkerWalletCreditBalance({quiet: true});
         renderWorkerBridgeReadiness();
       } catch (error) {
@@ -2889,7 +2898,39 @@
        workerPublishWalletStatus("Local recovery setup confirmed.");
     }
 
-    async function requestWorkerMultisessionKey(event) {
+    // Select the pass locally. Do not place its admission credential in MCEL
+    // intent arguments, presentation state, browser storage or diagnostics.
+    function workerChooseRing0Pass() {
+      return new Promise((resolve, reject) => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".json,application/json";
+        input.hidden = true;
+        const finish = (value, error) => {
+          input.remove();
+          if (error) reject(error); else resolve(value);
+        };
+        input.addEventListener("cancel", () => finish(null), {once:true});
+        input.addEventListener("change", async () => {
+          try {
+            const file = input.files?.[0];
+            if (!file) return finish(null);
+            if (file.size > 8192) throw Error("Invalid Ring 0 pass file.");
+            const pass = JSON.parse(await file.text());
+            if (pass?.schema !== "main-computer.ring0-pass.v1" ||
+                pass.ring !== 0 || !/^r0p-[0-9a-f]{64}$/.test(pass.pass_id || ""))
+              throw Error("Invalid Ring 0 pass file.");
+            finish(pass);
+          } catch {
+            finish(null, Error("Invalid Ring 0 pass file."));
+          }
+        }, {once:true});
+        document.body.append(input);
+        try { input.click(); } catch { finish(null, Error("Unable to open Ring 0 pass file picker.")); }
+      });
+    }
+
+    async function requestWorkerMultisessionKey(event, ring0Pass = null) {
       event?.preventDefault?.();
       event?.stopPropagation?.();
       loadWorkerBridgeState();
@@ -2919,6 +2960,15 @@
       }
 
       const requestContext = workerBuildMultisessionRequestContext();
+      const hubUrl = workerSelectedHubUrl();
+      if (ring0Pass) {
+        if (workerLowerAddress(ring0Pass.wallet_address) !== workerLowerAddress(requestContext.wallet_address) ||
+            workerNormalizeChainIdHex(ring0Pass.chain_id) !== requestContext.chain_id ||
+            ring0Pass.network !== workerNetworkSession.selected_network) {
+          throw Error("Ring 0 pass does not match the connected wallet and selected network.");
+        }
+        requestContext.ring0_pass_id = ring0Pass.pass_id;
+      }
       workerMultisessionInFlight = true;
       renderWorkerBridgeReadiness();
 
@@ -2936,9 +2986,14 @@
           request_id: signedRequest?.message?.request_id || ""
         });
          workerPublishWalletStatus("Requesting multi-session key from local app; hub will verify the signature.");
+        if (ring0Pass && (workerSelectedHubUrl() !== hubUrl ||
+            signedRequest?.message?.ring0_pass_id !== ring0Pass.pass_id)) {
+          throw Error("Ring 0 pass authorization or selected Hub changed.");
+        }
         const result = await workerPostJson("/api/applications/worker/multisession-key/request", {
-          hub_url: workerSelectedHubUrl(),
+          hub_url: ring0Pass ? hubUrl : workerSelectedHubUrl(),
           signed_request: signedRequest,
+          ...(ring0Pass ? {ring0_pass: ring0Pass} : {}),
           client_metadata: {
             source: "worker-request-new-key-button",
             requested_at: workerNowIso(),
@@ -2946,16 +3001,21 @@
             chain_id: requestContext.chain_id
           }
         });
-        console.info("[worker-msk] hub.response", result);
+        if (!ring0Pass) console.info("[worker-msk] hub.response", result);
 
         const key = workerStoreIssuedMultisessionKey(result);
          {
           const verified = result?.verification?.recovered_address
             ? ` verified ${workerShortAddress(result.verification.recovered_address)}`
             : " verified signature";
-          workerPublishWalletStatus(`Hub issued multi-session key ${key.id};${verified}.`);
+          workerPublishWalletStatus(ring0Pass ? "Hub confirmed Ring 0 enrollment. Register or update the Worker offer to accept jobs." : `Hub issued multi-session key ${key.id};${verified}.`);
         }
       } catch (error) {
+        if (ring0Pass) {
+          // Never include remote errors or the credential in diagnostics.
+          workerPublishWalletStatus("Ring 0 enrollment failed. Check the registered pass, wallet and network.");
+          throw Error("Ring 0 enrollment failed.");
+        }
         console.error("[worker-msk] request.failed", error);
          workerPublishWalletStatus(`Multi-session key request failed: ${error.message || error}`);
       } finally {
@@ -3935,7 +3995,7 @@
     const workerWalletAuthority = (() => {
       let inFlight = false;
       const str = value => String(value ?? "");
-      const sessionMessage = "Establish a matching connected marketplace Worker session first.";
+      const sessionMessage = "Connect a matching marketplace Worker session for faucet, keys, balances, and funding.";
       const recovery = type => (type === "email" ? workerBridgeState.recoveryEmails : workerBridgeState.recoveryWallets)
         .filter(item => item.status === "active").map(item => ({id:str(item.id),value:str(item.value)}));
       const verified = () => workerWalletOnlyContextVerified();
@@ -3944,7 +4004,7 @@
         workerClearActiveMultisessionKeyIfWalletMismatch();
         const sessionReady = verified();
         const wallet = workerBridgeState.wallet;
-        const connected = sessionReady && wallet.connected && workerWalletValidAddress(wallet.address);
+        const connected = Boolean(wallet.connected && workerWalletValidAddress(wallet.address));
         const busy = workerWalletHookState !== "idle";
         const key = connected ? workerActiveMultisessionKey() : null;
         const revoked = [...workerBridgeState.multisessionKeys].reverse().find(item => item.status === "revoked");
@@ -3955,11 +4015,15 @@
         const hubBalance = funds.balance;
         const emails = recovery("email"), wallets = recovery("wallet");
         return {
-          sessionReady, connected:Boolean(connected), connectReady:sessionReady && !busy && !connected && !inFlight,
-          disconnectReady:workerWalletHookState !== "disconnecting" && !inFlight, walletAddress:connected ? str(wallet.address) : "",
+          sessionReady, connected:Boolean(connected), connectReady:!busy && !connected && !inFlight,
+          disconnectReady:connected && workerWalletHookState !== "disconnecting" && !inFlight, walletAddress:connected ? str(wallet.address) : "",
           chainId:connected ? str(wallet.chainId) : "", walletPhase:str(workerWalletHookState),
           walletStatus:str(workerWalletStatusMessage || workerWalletLastAction),
-          sessionReason:sessionReady ? "Marketplace wallet context verified." : sessionMessage,
+          sessionReason:sessionReady
+            ? "Marketplace wallet context verified."
+            : (connected
+              ? "Wallet connected independently of Hub. " + sessionMessage
+              : "Wallet can connect independently of Hub. " + sessionMessage),
           faucetReady:sessionReady && connected && faucet.ready && !inFlight,
           faucetReason:sessionReady ? faucet.reason : sessionMessage,
           faucetStatus:workerFaucetStatusText(), faucetTransaction:workerFaucetResultValue(workerFaucetLastResult,"tx_hash"),
@@ -3969,9 +4033,10 @@
           recoveryEmails:emails,recoveryWallets:wallets,recoveryConfirmed:workerRecoveryMethodsReady(),
           recoveryConfirmReady:emails.length+wallets.length>0&&!inFlight,
           keyRequestReady:sessionReady && connected && !key && !workerMultisessionInFlight && !inFlight,
+          ring0KeyRequestReady:sessionReady && connected && !key && !workerMultisessionInFlight && !inFlight && workerNetworkSession.requested_ring === "0",
           keyRevokeReady:sessionReady && connected && Boolean(key) && !workerMultisessionInFlight && !inFlight,
           keyReason:!sessionReady?sessionMessage:!connected?"Connect a Worker wallet before requesting or revoking a multi-session key.":
-            workerMultisessionInFlight?"Key operation in progress.":key?"Revoke the active key before requesting a replacement.":"Ready to request a multi-session key.",
+            workerMultisessionInFlight?"Key operation in progress.":key?"Revoke the active key before requesting a replacement.":workerNetworkSession.requested_ring !== "0"?"Ready to request a multi-session key. Ring 0 pass import requires updating the requested Worker ring to 0.":"Ready to request a multi-session key or import a Ring 0 pass.",
           keyState:key?"Active":"No active key",keyId:str(key?.id),keyCreated:str(key?.createdAt),keyRevoked:str(revoked?.revokedAt),
           balanceCheckReady:sessionReady && connected && !workerHubCreditBalanceInFlight && !workerWalletCreditBalanceInFlight && !inFlight,
           fundingReady:sessionReady && connected && funding.ready && !inFlight,
@@ -3986,8 +4051,8 @@
       }
       const signatures=Object.freeze({refresh:[],connect:[],disconnect:[],faucet:[],
         "check-balances":[],fund:["amountCredits"],"add-email":["value"],"add-wallet":["value"],
-        "remove-email":["id"],"remove-wallet":["id"],"confirm-recovery":[],"request-key":[],"revoke-key":[]});
-      const protectedCommands=new Set(["connect","faucet","fund","check-balances","request-key","revoke-key"]);
+        "remove-email":["id"],"remove-wallet":["id"],"confirm-recovery":[],"request-key":[],"request-ring0-key":[],"revoke-key":[]});
+      const protectedCommands=new Set(["faucet","fund","check-balances","request-key","request-ring0-key","revoke-key"]);
       function validate(command,args) {
         if (!Object.hasOwn(signatures,command)||!args||typeof args!=="object"||Array.isArray(args)||
             Object.keys(args).sort().join("|")!==[...signatures[command]].sort().join("|"))
@@ -4011,6 +4076,17 @@
         inFlight=true;
         renderWorkerBridgeReadiness();
         try {
+          // Open the file picker before the async network refresh, while the
+          // user gesture is still active. Recheck the session after selection.
+          let ring0Pass = null;
+          if(command==="request-ring0-key"){
+            if(!verified() || workerActiveMultisessionKey())
+              throw Error("Connect the selected Hub wallet and revoke any active key first.");
+            if(workerNetworkSession.requested_ring !== "0")
+              throw Error("Set the requested Worker ring to 0 before importing a pass.");
+            ring0Pass = await workerChooseRing0Pass();
+            if(!ring0Pass)return observe();
+          }
           if(protectedCommands.has(command)) {
             await workerLoadNetworkSessionFromBackend();
             if(!verified())throw Error("MCEL_WORKER_WALLET:matching-connected-marketplace-session-required");
@@ -4039,6 +4115,7 @@
             }
             case "confirm-recovery": confirmWorkerRecoverySetup();break;
             case "request-key": await requestWorkerMultisessionKey();break;
+            case "request-ring0-key": await requestWorkerMultisessionKey(undefined,ring0Pass);break;
             case "revoke-key": await revokeWorkerMultisessionKey();break;
           }
         } finally {inFlight=false;renderWorkerBridgeReadiness();}

@@ -25,7 +25,7 @@ from main_computer.rag_trust_contract_chat import (
     chat_response_from_trust_result,
     run_trust_contract_chat_request,
 )
-from main_computer.providers import HubProvider, LLMProvider, OllamaProvider, OpenAIProvider, NanoJevClefProvider
+from main_computer.providers import HubProvider, LLMProvider, MuseCanonProvider, OllamaProvider, OpenAIProvider, NanoJevClefProvider
 
 
 SYSTEM_PROMPT = """You are Main Computer, the central local AI layer for this Windows workspace.
@@ -71,6 +71,8 @@ class MainComputer:
             )
         elif config.provider == "openai":
             provider = OpenAIProvider(model=config.model, base_url=config.openai_base_url, fallback=config.fallback)
+        elif config.provider in {"muse-canon", "muse"}:
+            provider = MuseCanonProvider(model=config.model)
         elif config.provider == "nanojev":
             provider = NanoJevClefProvider(
                 model=config.model, base_url=config.nanojev_base_url, timeout_s=config.nanojev_timeout_s

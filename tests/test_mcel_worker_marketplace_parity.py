@@ -36,7 +36,7 @@ const fetcher=async(path,opts={})=>{
   hubChoice:chosen,destinations:[['none','None'],['mainnet','Mainnet'],['testnet','Testnet'],
   ['test','Local Test'],['dev','Local Dev'],['slh','SLH/SEH']].map(([network,label])=>({network,label})),
   destination:{selectedNetwork:active,connectionStatus:'connected',hub:'hub',chainId:'42424240',
-   requestedRing:3,assignedRing:'3',workerId:'worker-1',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
+   requestedRing:'3',assignedRing:'3',entitledRing:'3',availableRings:'3',ringEntitlementState:'ENTITLED',workerId:'worker-1',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
   slhTarget:{hubUrl:'',authenticationState:'NOT_VERIFIED'},
   runtime:{state:'READY',phase:'not_accepting',reason:'',activeJobs:0,allowedToAccept:false},
   policy:{sellerEnabled:mockSettings.sellerEnabled,availabilityMode:mockSettings.sellerAvailabilityMode,
@@ -185,7 +185,7 @@ BROWSER_BACKEND = r'''
   destinations:[{network:'none',label:'None'},{network:'mainnet',label:'Mainnet'},
     {network:'testnet',label:'Testnet'},{network:'test',label:'Local Test'},
     {network:'dev',label:'Local Dev'},{network:'slh',label:'SLH/SEH'}],
-  destination:{selectedNetwork:state.active,connectionStatus:'connected',hub:'http://127.0.0.1:3001',chainId:'42424240',requestedRing:3,assignedRing:'3',workerId:'w1',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
+  destination:{selectedNetwork:state.active,connectionStatus:'connected',hub:'http://127.0.0.1:3001',chainId:'42424240',requestedRing:'3',assignedRing:'3',entitledRing:'3',availableRings:'3',ringEntitlementState:'ENTITLED',workerId:'w1',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
   slhTarget:{hubUrl:'https://localhost:8898',authenticationState:'NOT_VERIFIED'},
   runtime:{state:'READY',phase:'not_accepting',reason:'',activeJobs:0,allowedToAccept:false},
   policy:{sellerEnabled:state.settings.sellerEnabled,availabilityMode:state.settings.sellerAvailabilityMode,remoteEnabled:state.settings.remoteEnabled,remoteMode:state.settings.remoteMode}

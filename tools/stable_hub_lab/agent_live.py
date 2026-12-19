@@ -19,6 +19,23 @@ MAX_ATTEMPTS = 2
 DEADLINE_SECONDS = 3600
 
 
+def rag_config(scope, mode=None):
+    """Actual Muse API when a real key is saved/env; else local Ollama."""
+    try:
+        from main_computer.providers.muse_canon import api_key_status
+        key = api_key_status()
+    except Exception:
+        key = {'present': False, 'source': 'missing'}
+    if mode == 'ollama':
+        pass
+    elif mode == 'api-key' or (key.get('present') and key.get('source') in {'MUSE_CANON_API_KEY', 'saved-file'}):
+        return {'workspace': str(scope), 'provider': 'muse-canon',
+                'model': 'muse-wonder-1.0', 'fallback': False}
+    return {'workspace': str(scope), 'provider': 'ollama', 'model': MODEL,
+            'ollama_base_url': 'http://127.0.0.1:11434',
+            'ollama_timeout_s': 1800.0, 'fallback': False}
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -62,6 +79,7 @@ class AgentLive:
         self.stop_requested = threading.Event()
         self.state = {'status': 'idle', 'events': [], 'scope': list(CORPUS), 'run_id': None}
         self.directory = None
+        self.mode = 'auto'
 
     def _persist(self):
         if self.directory is None:
@@ -163,9 +181,7 @@ class AgentLive:
                 result = self.manager.run(command={'mode':'rag_assisted_thinking_v4', 'run_id':run_id,
                     'prompt':query, 'repo_dir':str(scope), 'output_root':str(self.directory/'rag'),
                     'policy':policy_to_payload(policy), 'lab_local_temperature_zero':True,
-                    'config':{'workspace':str(scope), 'provider':'ollama', 'model':MODEL,
-                        'ollama_base_url':'http://127.0.0.1:11434', 'ollama_timeout_s':1800.0,
-                        'fallback':False}}, thread_id=self.state['run_id'],
+                    'config':rag_config(scope, self.mode)}, thread_id=self.state['run_id'],
                     log_file=self.directory/f'attempt-{attempt}.log', activity_bus=Activity(self, attempt),
                     cwd=self.repo, max_local_concurrency=1).get('result') or {}
                 (self.directory/f'attempt-{attempt}.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')

@@ -76,31 +76,44 @@ def test_trace_is_opt_in_and_redacts_content_and_query():
 
 
 def test_real_browser_parity_plugin_captures_semantic_intents_without_source_text():
+    # intent:list-files is an activation/restore intent: the runtime
+    # dispatches it before the page is ready and its declared control may be
+    # hidden in that state. Parity must therefore be recording before
+    # activation (here via the dev-loop init script on a real localhost
+    # origin; ?mcel_trace=1 alone enables too late) and the proof is the
+    # trace disposition, not clicking a hidden button.
     from playwright.sync_api import sync_playwright
     from tools.mcel_phase2b_browser import launch_semantic_browser
+    html = render_semantic_page('code-editor')
     with sync_playwright() as p:
         browser, _ = launch_semantic_browser(p)
         try:
-            page=browser.new_page(viewport={'width':1100,'height':750})
-            page.evaluate('''() => { window.fetch=async () => ({ok:true,status:200,
-              json:async()=>({ok:true,entries:[{path:'private-file.txt',name:'private-file.txt',kind:'file'}]})}); }''')
-            page.set_content(render_semantic_page('code-editor'))
+            context = browser.new_context(viewport={'width':1100,'height':750})
+            def route_handler(route):
+                if route.request.url.startswith('http://127.0.0.1:8765/applications/code-editor'):
+                    route.fulfill(status=200, content_type='text/html; charset=utf-8', body=html)
+                else:
+                    route.abort()
+            context.route('**/*', route_handler)
+            page = context.new_page()
+            from main_computer.mcel_dev_loop import _semantic_init_script
+            page.add_init_script(_semantic_init_script(ROOT))
+            page.goto('http://127.0.0.1:8765/applications/code-editor?mcel_trace=1',
+                      wait_until='domcontentloaded')
+            page.wait_for_function("""() => (window.MCELAppParityTrace?.exportTrace?.().events || [])
+              .some(e => e.kind === 'intent' && e.intent === 'intent:list-files' &&
+                         e.phase === 'settled' && e.disposition === 'completed')""")
             assert page.locator('#mcel-workbench-status').inner_text() == 'Semantic candidate ready'
-            result=page.evaluate('''async () => window.MCELDiagnosticPlugins.enable('mcel-app-parity')''')
-            assert result['status']=='enabled'
-            page.get_by_role('button',name='List Files').click()
             page.locator('[data-record-key="private-file.txt"]').wait_for()
             trace=page.evaluate('window.MCELAppParityTrace.exportTrace()')
             kinds={e['kind'] for e in trace['events']}
-            assert {'ui-action','backend-request','backend-response','intent','ui-state'} <= kinds
+            assert {'backend-request','backend-response','intent','ui-state'} <= kinds
             assert trace['identity']=={'app':'code-editor','variant':'semantic'}
-            assert any(e.get('intent')=='intent:list-files' and e.get('phase')=='settled' and e.get('disposition')=='completed'
-                       for e in trace['events'])
             assert any(e.get('endpoint')=='/api/applications/editor/files' for e in trace['events'])
             assert 'private-file.txt' not in json.dumps(trace)
             assert 'source-content' not in json.dumps(trace)
             page.evaluate("window.MCELDiagnosticPlugins.disable('mcel-app-parity')")
-            page.close()
+            context.close()
         finally:
             browser.close()
 
