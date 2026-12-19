@@ -2416,6 +2416,12 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/hub/v1/credits/multisession-keys/validate":
                 self._send_json(200, self.server.multisession_key_service.validate_key(self._read_json()))
                 return
+            if path == "/api/hub/v1/ring-entitlement":
+                # MSK-authenticated ring entitlement for the worker app
+                # ring selector. Read-only; enforcement stays in the
+                # enrollment/request acceptance paths.
+                self._send_json(200, self.server.multisession_key_service.ring_entitlement(self._read_json()))
+                return
             if path == "/api/hub/v1/credits/multisession-keys/revoke":
                 self._send_json(200, self.server.multisession_key_service.revoke_key(self._read_json()))
                 return

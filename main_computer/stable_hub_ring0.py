@@ -143,6 +143,20 @@ class Ring0Registry:
             raise Ring0PassError("Ring 0 registry chain identity unavailable")
         return validate_pass(record, network=self.network, chain_id=int(self.chain))
 
+    @staticmethod
+    def _index_wallet_pass(get, put, wallet, pid):
+        row = get("wallet-passes", wallet) or {}
+        ids = list(row.get("pass_ids") or [])
+        if pid not in ids:
+            ids.append(pid)
+            put("wallet-passes", wallet, {"pass_ids": ids})
+
+    @staticmethod
+    def _unindex_wallet_pass(get, put, wallet, pid):
+        row = get("wallet-passes", wallet) or {}
+        ids = [item for item in (row.get("pass_ids") or []) if item != pid]
+        put("wallet-passes", wallet, {"pass_ids": ids} if ids else None)
+
     def register(self, record, *, admin_nonce=None):
         public = public_pass(self._pass(record))
         pid, slug = public["pass_id"], public["slug"]
@@ -152,12 +166,16 @@ class Ring0Registry:
             if prior:
                 if prior.get("status") == "revoked" or any(prior.get(k) != v for k, v in public.items()):
                     raise Ring0PassError("pass already revoked or conflicting")
+                # Idempotent re-registration also backfills the wallet
+                # entitlement index for passes registered before it existed.
+                self._index_wallet_pass(get, put, public["wallet_address"], pid)
                 return dict(prior)
             if get("slug", slug):
                 raise Ring0PassError("pass slug already registered")
             row = {**public, "status": "registered"}
             put("pass", pid, row)
             put("slug", slug, {"pass_id": pid})
+            self._index_wallet_pass(get, put, public["wallet_address"], pid)
             return row
         return self._transaction(action)
 
@@ -182,6 +200,7 @@ class Ring0Registry:
                 raise Ring0PassError("wallet already has active Ring 0 membership")
             put("pass", pid, {**row, "status": "redeemed"})
             put("wallet", wallet, {"pass_id": pid})
+            self._index_wallet_pass(get, put, wallet, pid)
             return 0
         return self._transaction(action)
 
@@ -203,21 +222,67 @@ class Ring0Registry:
                 member = get("wallet", wallet)
                 if member and member.get("pass_id") == target:
                     put("wallet", wallet, None)
+                self._unindex_wallet_pass(get, put, wallet, target)
                 row = {**row, "status": "revoked"}
                 put("pass", target, row)
             return row
         return self._transaction(action)
 
     @staticmethod
-    def _assignment_action(wallet):
+    def _entitled_pass_ids(get, wallet):
+        ids = list((get("wallet-passes", wallet) or {}).get("pass_ids") or [])
+        member = get("wallet", wallet)
+        if member and member.get("pass_id") and member["pass_id"] not in ids:
+            ids.append(member["pass_id"])
+        return ids
+
+    @classmethod
+    def _assignment_action(cls, wallet):
         wallet = normalize_address(wallet)
         def action(get, put):
             if get("blackball", wallet):
                 return -1
-            member = get("wallet", wallet)
-            row = get("pass", member["pass_id"]) if member else None
-            return 0 if row and row.get("status") == "redeemed" and row.get("wallet_address") == wallet else 3
+            # Entitlement, not application: an active registered pass bound
+            # to this wallet grants Ring 0. No redemption step is required;
+            # redeemed membership from the older flow counts the same.
+            for pid in cls._entitled_pass_ids(get, wallet):
+                row = get("pass", pid)
+                if row and row.get("status") in {"registered", "redeemed"} \
+                        and row.get("wallet_address") == wallet:
+                    return 0
+            return 3
         return action
+
+    def entitlement(self, wallet: str) -> dict:
+        """Ring entitlement for a wallet: 0 if allowed, 3 otherwise.
+
+        Blackballed wallets have no ring access. This is the read model
+        behind the worker app ring selector; enforcement stays in the
+        acceptance transaction.
+        """
+        wallet = normalize_address(wallet)
+        def action(get, put):
+            if get("blackball", wallet):
+                return {"wallet_address": wallet, "blackballed": True,
+                        "entitled_ring": None, "available_rings": [],
+                        "passes": []}
+            passes = []
+            for pid in self._entitled_pass_ids(get, wallet):
+                row = get("pass", pid)
+                if row and row.get("wallet_address") == wallet \
+                        and row.get("status") in {"registered", "redeemed"}:
+                    passes.append({"pass_id": pid, "slug": row.get("slug"),
+                                   "status": row.get("status"), "ring": 0})
+            entitled = 0 if passes else 3
+            return {"wallet_address": wallet, "blackballed": False,
+                    "entitled_ring": entitled,
+                    "available_rings": [0, 3] if entitled == 0 else [3],
+                    "passes": passes}
+        if not self.cluster or not self.network or not self.chain.isdecimal() \
+                or not callable(getattr(self.store, "ring0_transaction", None)):
+            return {"wallet_address": wallet, "blackballed": False,
+                    "entitled_ring": 3, "available_rings": [3], "passes": []}
+        return self._transaction(action)
 
     def assigned_ring_for_acceptance(self, wallet, worker_store):
         # A normal registry read is NOT a fence. Ring 0 work may be accepted
