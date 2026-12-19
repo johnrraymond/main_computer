@@ -388,3 +388,60 @@ def test_prepare_verifies_exact_source_bytes_including_crlf(tmp_path: Path) -> N
     )
     assert receipt["ok"] is True
     assert (project / "index.html").read_bytes() == b"<h1>After</h1>\n"
+
+
+
+def test_real_patch_dry_run_ignores_python_startup_environment(tmp_path: Path, monkeypatch) -> None:
+    repo, project = _make_repo(tmp_path)
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    marker = tmp_path / "startup-ran"
+    (hooks / "sitecustomize.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(hooks))
+    report = transaction.prepare_project_edit_transaction(
+        repo_root=repo, project_root="apps/demo", changes=_two_file_changes(),
+        output_dir=tmp_path / "output",
+    )
+    assert report["dry_run"]["ok"] is True
+    assert report["dry_run"]["timed_out"] is False
+    assert "dry-run only; no files were copied." in report["dry_run"]["stdout"]
+    assert not marker.exists()
+    assert (project / "index.html").read_bytes() == b"<h1>Before</h1>\n"
+
+
+@pytest.mark.parametrize("stall", [False, True])
+def test_patch_dry_run_failure_is_bounded_and_never_applies(tmp_path: Path, monkeypatch, stall: bool) -> None:
+    repo, project = _make_repo(tmp_path)
+    # A real subprocess stands in only for the validator's failure mode.
+    # Ordinary success is exercised by the canonical new_patch.py tests.
+    patch_tool = repo / "new_patch.py"
+    patch_tool.write_text(
+        "import sys, time\n"
+        "assert sys.flags.isolated and sys.flags.no_site\n"
+        "assert sys.stdin.read() == ''\n"
+        "print('validator started', flush=True)\n"
+        "print('diagnostic', file=sys.stderr, flush=True)\n"
+        + ("time.sleep(30)\n" if stall else "raise SystemExit(7)\n"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(transaction, "NEW_PATCH_DRY_RUN_TIMEOUT_SECONDS", 2)
+    output = tmp_path / "output"
+    with pytest.raises(transaction.ProjectEditTransactionError) as caught:
+        transaction.prepare_project_edit_transaction(
+            repo_root=repo, project_root="apps/demo", changes=_two_file_changes(),
+            output_dir=output,
+        )
+    assert caught.value.stage == "dry_run"
+    report = caught.value.details["dry_run"]
+    assert report["ok"] is False
+    assert report["timed_out"] is stall
+    assert report["returncode"] == (None if stall else 7)
+    assert report["timeout_seconds"] == 2
+    assert "validator started" in report["stdout"]
+    assert "diagnostic" in report["stderr"]
+    assert not (output / "project_edit_transaction.json").exists()
+    assert not list(output.glob("*.zip"))
+    assert (project / "index.html").read_bytes() == b"<h1>Before</h1>\n"
+    assert not (project / "styles" / "app.css").exists()

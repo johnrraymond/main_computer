@@ -20,6 +20,7 @@ import ssl
 from contextlib import contextmanager
 from functools import lru_cache
 import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -193,8 +194,16 @@ def _sid() -> str:
     return _windows_caller_sid()
 
 
-def _command(args: list[str], *, timeout: int = 25) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(args, capture_output=True, text=True, check=False, timeout=timeout)
+def _command(args: list[str], *, timeout: int = 25,
+             env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    # Avoid Windows communicate() pipe-reader joins. Preserve the direct
+    # child's deadline and full output: ACL verification must not truncate it.
+    with tempfile.TemporaryFile(mode='w+t') as stdout, tempfile.TemporaryFile(mode='w+t') as stderr:
+        result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL,
+                                stdout=stdout, stderr=stderr, check=False, timeout=timeout)
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(args, result.returncode, stdout.read(), stderr.read())
 
 
 def _protect(path: Path, *, directory: bool) -> None:
@@ -207,12 +216,20 @@ def _protect(path: Path, *, directory: bool) -> None:
     # Read the actual current DACL every time. Do not cache file ACL decisions:
     # permissions can change while MC is running. Unknown descriptors fall
     # through to the existing full repair + independent verification path.
-    from main_computer.auth_windows_acl import already_private
+    from main_computer.auth_windows_acl import already_private, protect_private_file
     try:
         if already_private(path, owner, directory=directory):
             return
     except (OSError, ValueError, AttributeError, ImportError):
         pass
+    # The existing native recovery primitive sets a protected, exact DACL
+    # and independently verifies it. Use it for ordinary operator files,
+    # including newly created authority files inheriting the private directory.
+    # It rejects reparse points and hard-linked files, and failures propagate.
+    # Keep the existing directory and special-account repair policy below.
+    if not directory and owner not in {'S-1-5-18', 'S-1-5-32-544'}:
+        protect_private_file(path, owner)
+        return
     # Never inherit a broad parent DACL. Remove *all* extraneous explicit ACEs,
     # including arbitrary individual Windows accounts (not only Everyone/Users).
     ps = ("$ErrorActionPreference='Stop';" 
@@ -220,8 +237,7 @@ def _protect(path: Path, *, directory: bool) -> None:
           "$a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]) "
           "| ForEach-Object {$_.IdentityReference.Value}")
     env = dict(os.environ, MC_BOOTSTRAP_ACL_TARGET=str(path))
-    report = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps],
-                            env=env, capture_output=True, text=True, check=False, timeout=25)
+    report = _command(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps], env=env)
     if report.returncode:
         raise PermissionError('AUTH_BOOTSTRAP_ACL_INSPECTION_FAILED')
     allowed = {owner, 'S-1-5-18', 'S-1-5-32-544'}
@@ -238,13 +254,13 @@ def _protect(path: Path, *, directory: bool) -> None:
     if changed.returncode:
         raise PermissionError('AUTH_BOOTSTRAP_ACL_APPLY_FAILED')
     # Inspect the final DACL; never certify a file with another account's ACE.
-    report = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+    report = _command(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
         "$ErrorActionPreference='Stop';$a=Get-Acl -LiteralPath $env:MC_BOOTSTRAP_ACL_TARGET;"
         "if (-not $a.AreAccessRulesProtected) {exit 5};"
         "$rules=@($a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]));"
         "foreach($r in $rules){if($r.IsInherited -or $r.AccessControlType -ne 'Allow'){exit 6};"
         "Write-Output $r.IdentityReference.Value}"],
-        env=env, capture_output=True, text=True, check=False, timeout=25)
+        env=env)
     if report.returncode or set(report.stdout.splitlines()) != allowed:
         raise PermissionError('AUTH_BOOTSTRAP_ACL_NOT_PRIVATE')
 

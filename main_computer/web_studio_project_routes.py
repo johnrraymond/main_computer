@@ -38,10 +38,18 @@ def handle_web_studio_projects(handler, method):
                 result = propose(root, site, body, getattr(handler.server, 'config', None))
             handler._send_json({'ok': True, **result})
             return
+        if method == 'GET' and path.path == BASE + '/runtime':
+            from main_computer.web_studio_runtime import inspect_runtime
+            query = parse_qs(path.query, strict_parsing=True, keep_blank_values=True)
+            if set(query) != {'site'} or len(query['site']) != 1:
+                raise WebsiteProjectError('Exact website address required')
+            result = inspect_runtime(root, exact_id(query['site'][0]))
+            handler._send_json({'ok': True, **result})
+            return
         with authority(root):
             if method == 'GET' and path.path == BASE:
                 result = {'sites': [{'id': p.id, 'name': p.name, 'kind': p.kind} for p in list_website_projects(root, ensure_defaults=False)]}
-            elif method == 'GET' and path.path in (BASE + '/open', BASE + '/runtime', BASE + '/publishing', BASE + '/assets'):
+            elif method == 'GET' and path.path in (BASE + '/open', BASE + '/publishing', BASE + '/assets'):
                 query = parse_qs(path.query, strict_parsing=True, keep_blank_values=True)
                 visit_request = path.path == BASE + '/publishing' and set(query) == {'site', 'lane'}
                 if (not visit_request and set(query) != {'site'}) or any(len(values) != 1 for values in query.values()):
@@ -66,9 +74,6 @@ def handle_web_studio_projects(handler, method):
                     if _website_revision(project) != revision:
                         raise WebsiteRevisionConflict('Website changed during asset observation')
                     result = {'site_id': site, 'revision': revision, 'assets': assets}
-                elif path.path == BASE + '/runtime':
-                    from main_computer.web_studio_runtime import inspect_runtime
-                    result = inspect_runtime(root, site)
                 else:
                     result = read_website_project_files(root, site)
             elif method == 'POST':

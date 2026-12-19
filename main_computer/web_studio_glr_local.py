@@ -38,7 +38,12 @@ def external(project):
 
 def _docker(*args):
     try:
-        result = subprocess.run(['docker', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45)
+        if args and args[0] == 'inspect':
+            from main_computer.web_studio_read_probe import run_read_probe
+            result = run_read_probe(['docker', *args], timeout=45)
+            result.stdout = result.stdout.decode('utf-8', errors='replace')
+        else:
+            result = subprocess.run(['docker', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45)
     except (OSError, subprocess.TimeoutExpired):
         raise w.WebsiteProjectError('Great Library Docker operation unavailable or timed out; inspect before retrying') from None
     require(result.returncode == 0, 'Great Library Docker operation failed; inspect the existing containers before retrying')

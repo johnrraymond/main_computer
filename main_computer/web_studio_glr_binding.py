@@ -9,6 +9,7 @@ import subprocess
 import yaml
 from pathlib import Path
 from main_computer.website_mutation_authority import authority, atomic_bytes, linked
+from main_computer.web_studio_read_probe import run_read_probe
 
 SCHEMA = 'mcwp.web-studio.glr-binding.v1'
 RELATIVE = Path('runtime/state/web-studio/great-library-package.json')
@@ -35,8 +36,8 @@ def _nested_checkout(root, path):
     env['GIT_OPTIONAL_LOCKS'] = '0'
     def run(directory, *args):
         try:
-            return subprocess.run(['git', '-C', str(directory), *args], env=env,
-                                  capture_output=True, timeout=15, check=True).stdout
+            return run_read_probe(['git', '-C', str(directory), *args], env=env,
+                                  timeout=15, check=True).stdout
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError('Nested website Git ownership could not be verified') from exc
     for directory in (root, checkout):
@@ -70,13 +71,31 @@ def _external(root, value):
     return path
 
 
-def package_root(root):
-    path = _binding_path(root)
-    if not path.is_file():
+def binding_snapshot(root):
+    """Bounded local binding input; no Git or external package traversal."""
+    try:
+        path = _binding_path(root)
+        if not path.is_file():
+            return b''
+        with path.open('rb') as stream:
+            return stream.read(16385)
+    except (OSError, ValueError):
+        return b''
+
+
+def package_root(root, *, snapshot=None):
+    if snapshot is None:
+        path = _binding_path(root)
+        if not path.is_file():
+            raise ValueError('External Great Library package is not registered')
+    elif not snapshot:
         raise ValueError('External Great Library package is not registered')
     try:
-        with path.open('rb') as stream:
-            raw = stream.read(16385)
+        if snapshot is None:
+            with path.open('rb') as stream:
+                raw = stream.read(16385)
+        else:
+            raw = snapshot
         if len(raw) > 16384:
             raise ValueError('Binding exceeds budget')
         value = json.loads(raw)
@@ -87,9 +106,9 @@ def package_root(root):
         raise ValueError('External Great Library package binding invalid or unavailable') from exc
 
 
-def inspect(root):
+def inspect(root, *, snapshot=None):
     try:
-        path = package_root(root)
+        path = package_root(root, snapshot=snapshot)
         from main_computer.web_studio_glr_provision import package
         evidence, _ = package(root, source=path)
         return {'status':'registered', 'path':str(path), 'runtime_version':evidence['runtime_version'], 'source_digest':evidence['source_digest']}

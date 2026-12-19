@@ -93,10 +93,10 @@ def contract(root):
             'routes':routes,'openapi':spec}
 
 
-def inspect(repo_root):
+def inspect(repo_root, *, snapshot=None):
     try:
         from main_computer.web_studio_glr_binding import package_root
-        return contract(package_root(repo_root))
+        return contract(package_root(repo_root, snapshot=snapshot))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError):
         return {'status':'unavailable','runtime_id':'great-library',
                 'reason':'Register an available, compatible external Great Library package; provisioning blocked'}

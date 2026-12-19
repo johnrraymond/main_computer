@@ -257,3 +257,27 @@ def test_missing_node_executable_fails_closed() -> None:
 
     assert report.valid is False
     assert "MCEL_DSL_NODE_EXECUTION_FAILED" in _codes(report)
+
+
+def test_node_transport_uses_file_backed_streams_and_utf8(monkeypatch):
+    from main_computer import mcel_dsl_compiler as compiler
+    real_run = subprocess.run
+    def checked_run(args, **kwargs):
+        for name in ('stdin','stdout','stderr'):
+            stream=kwargs[name]
+            assert hasattr(stream,'fileno') and stream.fileno()>=0
+        assert 'input' not in kwargs and 'capture_output' not in kwargs
+        assert kwargs['timeout']==5
+        return real_run(args,**kwargs)
+    monkeypatch.setattr(compiler.subprocess,'run',checked_run)
+    completed=compiler._run_node([sys.executable,'-c',
+        'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read()); sys.stderr.buffer.write(b"error")'],
+        input_text='{"text":"é漢"}',timeout=5)
+    assert completed.returncode==0 and completed.stdout=='{"text":"é漢"}' and completed.stderr=='error'
+
+
+def test_node_transport_still_enforces_child_deadline():
+    import pytest
+    from main_computer import mcel_dsl_compiler as compiler
+    with pytest.raises(subprocess.TimeoutExpired):
+        compiler._run_node([sys.executable,'-c','import time; time.sleep(10)'],timeout=.2)

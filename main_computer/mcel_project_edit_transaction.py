@@ -39,6 +39,8 @@ SUPPORTED_OPERATIONS = {"modify", "create"}
 DEFAULT_VALIDATION_TIMEOUT_SECONDS = 120
 MAX_VALIDATION_TIMEOUT_SECONDS = 600
 MAX_CAPTURE_CHARS = 40_000
+# Leave headroom for the ordinary 60-second gateway response deadline.
+NEW_PATCH_DRY_RUN_TIMEOUT_SECONDS = 30
 SKIP_STAGE_NAMES = {
     ".git",
     ".hg",
@@ -690,26 +692,53 @@ def _run_new_patch_dry_run(
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
 
-        command = [sys.executable, str(patch_tool.resolve()), str(artifact_path), "--target-root", str(dry_root), "--dry-run"]
-        process = subprocess.run(
-            command,
-            cwd=dry_root,
-            shell=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-        report = {
-            "ok": process.returncode == 0,
-            "returncode": process.returncode,
-            "command": f"{sys.executable} new_patch.py {artifact_path.name} --dry-run",
-            "stdout": _capture(process.stdout),
-            "stderr": _capture(process.stderr),
-        }
-        if process.returncode != 0:
+        # The canonical patch CLI imports only the standard library. Do not
+        # execute environment-provided Python startup hooks for this verifier.
+        command = [sys.executable, "-I", "-S", "-u", "-X", "utf8",
+                   str(patch_tool.resolve()), str(artifact_path), "--target-root", str(dry_root), "--dry-run"]
+        # File-backed capture avoids Windows communicate() reader-thread joins
+        # (including inherited pipe handles). No stdin or interactive console
+        # dependency is needed. The direct child has a finite deadline.
+        with tempfile.TemporaryFile(mode="w+b") as stdout, tempfile.TemporaryFile(mode="w+b") as stderr:
+            timed_out = False
+            try:
+                process = subprocess.run(
+                    command,
+                    cwd=dry_root,
+                    shell=False,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout,
+                    stderr=stderr,
+                    timeout=NEW_PATCH_DRY_RUN_TIMEOUT_SECONDS,
+                    check=False,
+                )
+                returncode = process.returncode
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                returncode = None
+
+            def read_tail(handle: Any) -> str:
+                # Bound memory even if the verifier emitted a large diff.
+                size = handle.seek(0, os.SEEK_END)
+                handle.seek(max(0, size - MAX_CAPTURE_CHARS * 4))
+                return _capture(handle.read().decode("utf-8", errors="replace"))
+
+            report = {
+                "ok": returncode == 0 and not timed_out,
+                "returncode": returncode,
+                "command": f"{sys.executable} -I -S -u -X utf8 new_patch.py {artifact_path.name} --dry-run",
+                "timeout_seconds": NEW_PATCH_DRY_RUN_TIMEOUT_SECONDS,
+                "timed_out": timed_out,
+                "stdout": read_tail(stdout),
+                "stderr": read_tail(stderr),
+            }
+        if timed_out:
+            raise ProjectEditTransactionError(
+                "dry_run",
+                "new_patch.py dry-run timed out before verification completed",
+                details={"dry_run": report},
+            )
+        if returncode != 0:
             raise ProjectEditTransactionError(
                 "dry_run",
                 "new_patch.py dry-run rejected the project edit artifact",

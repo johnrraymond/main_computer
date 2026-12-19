@@ -217,41 +217,36 @@ def studio_address(project, plan, connection):
     return ''
 
 
-def inspect_runtime(root, site):
+def _runtime_snapshot(root, site):
+    """Capture local inputs only, while the shared website authority is held."""
     project = websites.load_website_project(root, site)
     revision = websites._website_revision(project)
     from main_computer import web_studio_glr_local as glr
     if glr.external(project):
-        return {'site_id':site,'revision':revision,'config':{},'local_lifecycle':glr.inspect(project)}
+        return project, {'site_id':site,'revision':revision,'config':{}}, None, None
     contract = blog.blog_install_assumptions(root, site)
     connection = cms_connection(project)
     raw = builder(project).get('backend', DEFAULT_BACKEND)
     composition = runtime_composition(raw)
     config = composition_config(raw) if composition['format'] == 'composition' else raw
+    release_digest = None
     if composition['format']=='composition' and composition['runtimes'] and composition['execution'] != 'packaged_provisioning_required':
         from main_computer import web_studio_runtime_release as release
         try:
             evidence,_=release.capture(project)
             composition['publication_blocked']=not bool(evidence)
+            release_digest = evidence['digest'] if evidence else None
         except (OSError,ValueError):
             composition['execution']='source_required'
     from main_computer import web_studio_glr_binding
-    package_binding = web_studio_glr_binding.inspect(root)
-    packaged = {}
+    state = None
     if any(row['runtime'] == PACKAGED_RUNTIME for row in composition['runtimes']):
-        from main_computer import web_studio_glr_contract
-        packaged[PACKAGED_RUNTIME] = web_studio_glr_contract.inspect(root)
-        if composition['runtimes']==[{'runtime':PACKAGED_RUNTIME}] and packaged[PACKAGED_RUNTIME]['status']!='unavailable' and package_binding['status']=='registered':
-            composition['execution']='packaged_local_remote_admitted'
-            composition['publication_blocked']=False
         from main_computer import web_studio_glr_provision as provision
         if provision.bound(root,site):
             state=provision.read_state(root,site)
-            packaged[PACKAGED_RUNTIME]['local_binding']={'deployment_id':state['deployment_id'],'source_digest':state['digest'],'verified':False}
-    local_binding=record(record(packaged.get(PACKAGED_RUNTIME)).get('local_binding'))
-    return {'site_id':site,'revision':revision,'config':config,
-            **({'local_lifecycle':{'state':'configured','adoption_only':False}} if local_binding.get('deployment_id') else {}),
-            'packaged_runtime_contracts':packaged,'great_library_package_binding':package_binding,
+    local_binding = {'deployment_id':state['deployment_id'],'source_digest':state['digest'],'verified':False} if state else None
+    result = {'site_id':site,'revision':revision,'config':config,
+            **({'local_lifecycle':{'state':'configured','adoption_only':False}} if local_binding and local_binding.get('deployment_id') else {}),
             'configuration_only':True,'runtime_composition':composition,'runtime_plan':contract['blog_runtime_plan'],
             'studio_url':studio_address(project,contract['blog_runtime_plan'],connection),
             'dedicated_start_scope':dedicated_connection(site,connection),
@@ -259,6 +254,49 @@ def inspect_runtime(root, site):
             'layers':[{k:l[k] for k in ('id','label','status','existing_resource_detected')} for l in contract['layers']],
             'sqlite':contract['sqlite'], 'directus':contract['directus'],
             'connection':{k:connection[k] for k in ('mode','service_name','database_volume','uploads_volume','public_port','managed','external','reset_requested') if k in connection}}
+    return project, result, web_studio_glr_binding.binding_snapshot(root), (release_digest, state)
+
+
+def _runtime_readout(root, snapshot):
+    """No shared website authority: only external read-only inspection."""
+    import copy
+    project, local, binding_bytes, extra = snapshot
+    result = copy.deepcopy(local)
+    from main_computer import web_studio_glr_local as glr
+    if glr.external(project):
+        result['local_lifecycle'] = glr.inspect(project)
+        return result
+    from main_computer import web_studio_glr_binding
+    package_binding = web_studio_glr_binding.inspect(root, snapshot=binding_bytes)
+    composition = result['runtime_composition']
+    packaged = {}
+    if any(row['runtime'] == PACKAGED_RUNTIME for row in composition['runtimes']):
+        from main_computer import web_studio_glr_contract
+        packaged[PACKAGED_RUNTIME] = web_studio_glr_contract.inspect(root, snapshot=binding_bytes)
+        if composition['runtimes']==[{'runtime':PACKAGED_RUNTIME}] and packaged[PACKAGED_RUNTIME]['status']!='unavailable' and package_binding['status']=='registered':
+            composition['execution']='packaged_local_remote_admitted'
+            composition['publication_blocked']=False
+        _, state = extra
+        if state:
+            packaged[PACKAGED_RUNTIME]['local_binding']={'deployment_id':state['deployment_id'],'source_digest':state['digest'],'verified':False}
+    result['packaged_runtime_contracts'] = packaged
+    result['great_library_package_binding'] = package_binding
+    return result
+
+
+def inspect_runtime(root, site):
+    from main_computer.website_mutation_authority import authority
+    with authority(root):
+        snapshot = _runtime_snapshot(root, site)
+    result = _runtime_readout(root, snapshot)
+    with authority(root):
+        try:
+            current = _runtime_snapshot(root, site)
+        except (OSError, ValueError, TypeError) as exc:
+            raise websites.WebsiteRevisionConflict('Website changed during runtime observation; reopen before retrying.') from exc
+        if current != snapshot:
+            raise websites.WebsiteRevisionConflict('Website changed during runtime observation; reopen before retrying.')
+    return result
 
 
 def verify_start_scope(root, project, connection):

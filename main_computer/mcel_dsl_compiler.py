@@ -13,6 +13,7 @@ import json
 import hashlib
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -150,15 +151,11 @@ def compile_dsl_application(
         "timeoutMs": int(timeout_ms),
     }
     try:
-        completed = subprocess.run(
+        completed = _run_node(
             [node, str(NODE_RUNTIME)],
-            input=json.dumps(runtime_request, sort_keys=True),
-            text=True,
-            encoding="utf-8",
-            capture_output=True,
+            input_text=json.dumps(runtime_request, sort_keys=True),
             cwd=REPOSITORY_ROOT,
             timeout=max(2.0, timeout_ms / 1_000 + 2.0),
-            check=False,
         )
     except subprocess.TimeoutExpired:
         return _failure_report(
@@ -343,9 +340,29 @@ def compile_dsl_application(
     return report
 
 
+def _run_node(args: list[str], *, timeout: float, cwd: Path | None = None,
+              input_text: str = "") -> subprocess.CompletedProcess[str]:
+    # Use regular files for all three streams. On Windows, communicate() on
+    # pipes joins reader threads, and timeout recovery can wait for EOF even
+    # after terminating the direct child. File-backed streams retain the full
+    # JSON protocol and existing process deadline without that dependency.
+    with (tempfile.TemporaryFile() as stdin,
+          tempfile.TemporaryFile() as stdout,
+          tempfile.TemporaryFile() as stderr):
+        stdin.write(input_text.encode("utf-8"))
+        stdin.seek(0)
+        result = subprocess.run(args, stdin=stdin, stdout=stdout, stderr=stderr,
+                                cwd=cwd, timeout=timeout, check=False)
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(args, result.returncode,
+                                           stdout.read().decode("utf-8"),
+                                           stderr.read().decode("utf-8"))
+
+
 def _node_version(node: str) -> str | None:
     try:
-        completed = subprocess.run([node, "--version"], text=True, capture_output=True, timeout=2, check=False)
+        completed = _run_node([node, "--version"], timeout=2)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return completed.stdout.strip() or None
