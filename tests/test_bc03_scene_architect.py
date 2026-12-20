@@ -98,6 +98,27 @@ class ArchitectTests(unittest.TestCase):
             self.assertIn('Validation failed',calls[1][-1]['content'])
             self.assertEqual([x['status'] for x in row['attempts']],['REJECTED','ACCEPTED'])
 
+    def test_revision_retry_feedback_and_seed_variation(self):
+        # Live 2026-12-19: revision returned tessellation-only 3/3 with identical
+        # eval_count. Retry must name concrete geometric changes and vary seed.
+        previous=author_fixture(); before=r.compile_scene(previous)
+        moved=copy.deepcopy(previous); moved['objects'][0]['position']=[0,0,-.5]
+        a=SimpleNamespace(attempts=2,seed=42); calls=[]; seeds=[]; row={}
+        def invoke(messages,args):
+            calls.append(copy.deepcopy(messages)); seeds.append(args.attempt_seed)
+            return {'model':'test','message':{'content':json.dumps(previous if len(calls)==1 else moved)}}
+        with TemporaryDirectory() as d:
+            e.author(Path(d)/'revision','surface','test',a,row,previous,before,'observed',invoke=invoke)
+        self.assertEqual([x['status'] for x in row['attempts']],['REJECTED','ACCEPTED'])
+        self.assertIn('tessellation',row['attempts'][0]['error'])
+        feedback=calls[1][-1]['content']
+        self.assertIn('move at least one object position by 0.5',feedback)
+        self.assertIn('segments, rings, major, minor, or steps',feedback)
+        self.assertEqual(len(set(seeds)),2)
+        self.assertEqual([x['seed'] for x in row['attempts']],seeds)
+        task=json.loads(calls[0][1]['content'])['task']
+        self.assertIn('REQUIRED: change actual form or placement',task)
+
     def test_no_fallback(self):
         with TemporaryDirectory() as d:
             folder=Path(d)/'author'
@@ -203,5 +224,18 @@ class ArchitectTests(unittest.TestCase):
             second=e.materialize(spec,two,cache,a,f,row)
             self.assertEqual(first,second); self.assertEqual(len(f.calls),2); self.assertTrue(all(t['reused'] for t in row['textures'].values()))
             self.assertNotEqual(e.texture_seed(42,'a'),e.texture_seed(42,'b'))
+
+    def test_author_timeout_is_rejected_attempt_not_crash(self):
+        # Live 2026-12-19: revision author hit 900s socket timeout and crashed
+        # the run. Transport failure must consume one attempt and retry.
+        scene=author_fixture(); a=SimpleNamespace(attempts=2,seed=42); row={}; calls=[]
+        def invoke(messages,args):
+            calls.append(1)
+            if len(calls)==1: raise TimeoutError('timed out')
+            return {'model':'test','message':{'content':json.dumps(scene)}}
+        with TemporaryDirectory() as d:
+            e.author(Path(d)/'initial','surface','test',a,row,invoke=invoke)
+        self.assertEqual([x['status'] for x in row['attempts']],['REJECTED','ACCEPTED'])
+        self.assertIn('author transport',row['attempts'][0]['error'])
 
 if __name__=='__main__': unittest.main()

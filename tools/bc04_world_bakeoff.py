@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 
@@ -58,12 +59,30 @@ def checked(cmd,timeout=120):
     if p.returncode: raise RuntimeError(f'{cmd[0]} exit {p.returncode}: {p.stderr[-2000:]}')
     return p.stdout
 
-def logged(cmd,path,timeout):
-    start=time.monotonic()
+def logged(cmd,path,timeout,heartbeat=30):
+    # Stream child output to console and log together; a silent multi-minute
+    # Docker build is indistinguishable from a hang. Heartbeat covers child
+    # phases that print nothing.
+    import queue
+    start=time.monotonic(); lines=queue.Queue()
     with path.open('w',encoding='utf-8') as out:
         out.write(json.dumps(cmd)+'\n'); out.flush()
-        try: code=subprocess.run(cmd,stdout=out,stderr=subprocess.STDOUT,timeout=timeout).returncode
-        except subprocess.TimeoutExpired: out.write('\nTIMEOUT\n'); code=-1
+        proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1)
+        def reader():
+            for line in proc.stdout: lines.put(line)
+            lines.put(None)
+        threading.Thread(target=reader,daemon=True).start()
+        code=None; last=time.monotonic()
+        while code is None:
+            if time.monotonic()-start>timeout:
+                proc.kill(); out.write('\nTIMEOUT\n'); out.flush(); code=-1; break
+            try: line=lines.get(timeout=1)
+            except queue.Empty:
+                if time.monotonic()-last>=heartbeat:
+                    print(f'BC04A WAIT {int(time.monotonic()-start)}s elapsed; log {path}',flush=True); last=time.monotonic()
+                continue
+            if line is None: code=proc.wait(); break
+            out.write(line); out.flush(); print(line,end='',flush=True); last=time.monotonic()
     if code: raise RuntimeError(f'command exit {code}; see {path}')
     return round(time.monotonic()-start,3)
 
@@ -79,6 +98,35 @@ def image(tag):
     except RuntimeError: return None
     d=json.loads(raw)[0]; return dict(id=d['Id'],bytes=d['Size'],labels=d['Config'].get('Labels') or {},os=d['Os'])
 
+def archive_path(name): return ROOT/'runtime'/'docker-images'/f'bc04a-{name}.tar'
+
+def save_archive(name,tag):
+    # Docker images get pruned externally; a saved tar under runtime/ is the
+    # durable copy. Save once per image id, recorded in a sidecar.
+    path=archive_path(name); found=image(tag)
+    if not found: return None
+    side=path.with_suffix('.json')
+    if path.is_file() and side.is_file():
+        try:
+            if json.loads(side.read_text(encoding='utf-8')).get('id')==found['id']: return path
+        except Exception: pass
+    path.parent.mkdir(parents=True,exist_ok=True)
+    print('BC04A SAVE',name,path,flush=True)
+    try: checked(['docker','save','-o',str(path),tag],3600)
+    except Exception as e: print('BC04A SAVE FAIL',name,e,flush=True); return None
+    if not path.is_file(): return None
+    write(side,dict(id=found['id'],tag=tag,bytes=path.stat().st_size,sha256=sha(path)))
+    return path
+
+def load_archive(name):
+    path=archive_path(name)
+    if not path.is_file(): return None
+    print('BC04A LOAD',name,path,flush=True)
+    try: checked(['docker','load','-i',str(path)],3600)
+    except Exception as e: print('BC04A LOAD FAIL',name,e,flush=True); return None
+    return image(CANDIDATES[name]['tag'])
+
+
 def ensure_image(name,folder,a,base=None):
     spec=CANDIDATES[name]; tag=spec['tag']; found=image(tag)
     expected=resolve(spec['repo'],spec['ref']) if a.acquire else None
@@ -87,7 +135,10 @@ def ensure_image(name,folder,a,base=None):
         labels=x['labels']; rev=labels.get('org.opencontainers.image.revision','')
         if labels.get('mc.bc04a.install_contract')!='required-submodules-v1': return False
         return bool(re.fullmatch('[0-9a-f]{40}',rev)) and (expected is None or rev==expected) and (base is None or labels.get('mc.bc04a.base_image')==base['id'])
-    if usable(found): return found
+    if usable(found): save_archive(name,tag); return found
+    if not found:
+        loaded=load_archive(name)
+        if usable(loaded): return loaded
     if not a.acquire: raise RuntimeError('compatible local image missing; use --acquire: '+tag)
     folder.mkdir(parents=True,exist_ok=True); print('BC04A BUILD',name,expected,folder/'build.log',flush=True)
     with tempfile.TemporaryDirectory(prefix='bc04a-build-') as tmp:
@@ -101,6 +152,7 @@ def ensure_image(name,folder,a,base=None):
         logged(cmd+[str(context)],folder/'build.log',a.build_timeout)
     found=image(tag)
     if not usable(found): raise RuntimeError('built image provenance mismatch')
+    save_archive(name,tag)
     return found
 
 def native_command(factory,seed,a):

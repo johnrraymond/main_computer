@@ -2151,6 +2151,25 @@ def _perform_install(args, mode_key, mode_label, install_root, install_root_sour
         timeout_seconds=30,
     )
 
+    # Creation gate: a fresh installation generates its own empty-but-workable
+    # base Mother runtime/identity before any service preparation.  This is
+    # the installed instance's local base, never operator/deployment Mother
+    # state; generation is idempotent and preserves an existing identity.
+    run_command(
+        [
+            venv_python,
+            "-m",
+            "tools.mother_state",
+            "generate-base",
+            "--runtime-state-root",
+            install_root / "runtime" / "state",
+            "--write",
+        ],
+        cwd=install_root,
+        timeout_seconds=120,
+        log_path=paths["log_dir"] / "mother-base-identity.log",
+    )
+
     workspace = args.workspace.expanduser().resolve() if args.workspace else install_root
     mode_profiles = build_mode_profiles(
         args=args,

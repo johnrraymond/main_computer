@@ -219,13 +219,26 @@ def main(argv=None):
     p.add_argument('--repeats',type=int,default=1); p.add_argument('--seed',type=int,default=42)
     p.add_argument('--threshold',type=float,default=5.0,help='Exploratory surprisal threshold, not a semantic verdict')
     p.add_argument('--bakeoff', action='store_true', help='WEC07AB evidence and detection bakeoff')
+    p.add_argument('--scheduler', action='store_true',
+                   help='Replay/verify the frozen chat bundle under simulated async arrivals')
+    p.add_argument('--replays', type=int, default=5,
+                   help='Scheduler completions drawn from the bundle (bundle grows to meet demand)')
+    p.add_argument('--chats', type=int, default=4, help='Simulated async chat streams')
+    p.add_argument('--monitor-workers', type=int, default=1,
+                   help='Simulated parallel monitor drain (1-8)')
+    p.add_argument('--bundle', type=Path, default=Path('tools/wec_scheduler_bundle.json'),
+                   help='Scheduler bundle path')
+    p.add_argument('--regenerate', action='store_true',
+                   help='Discard and rebuild the scheduler bundle up to --replays entries')
     p.add_argument('--tokens-only',action='store_true',help='Skip extra semantic verdict generation')
     p.add_argument('--check-runtime',action='store_true',help='Import and check native API/GPU support without loading weights')
     p.add_argument('--probe-only',action='store_true',help='Load weights and qualify native batched scoring only')
     p.add_argument('--report-root',type=Path,default=Path('runtime/reports/ring3-verification/WEC06B'))
     a=p.parse_args(argv)
     if not (1<=a.repeats<=100 and 1<=a.max_tokens<a.context<=131072 and 2<=a.batch<=min(1024,a.context)
-            and math.isfinite(a.threshold) and a.threshold>=0 and a.gpu_layers>=-1): p.error('Invalid experimental limits')
+            and math.isfinite(a.threshold) and a.threshold>=0 and a.gpu_layers>=-1
+            and 1<=a.replays<=1000 and 1<=a.chats<=64 and 1<=a.monitor_workers<=8): p.error('Invalid experimental limits')
+    if a.regenerate and not a.scheduler: p.error('--regenerate requires --scheduler')
     if a.check_runtime:
         try: print(json.dumps(load_binding(a.gpu_layers!=0)[2],indent=2)); return 0
         except Exception as e: print(f'WEC06B BLOCKED {type(e).__name__}: {e}',flush=True); return 2
@@ -260,6 +273,19 @@ def main(argv=None):
                                   batch_qualified=report['probe']['batch_qualified']); save()
         if a.probe_only:
             report['status']='PROBE_PASS'; save(); print('WEC06B PROBE_PASS',flush=True); return 0
+        if a.scheduler:
+            from tools.wec_scheduler import run_scheduler
+            result = run_scheduler(runtime, report, save, bundle_path=a.bundle,
+                                   replays=a.replays, chats=a.chats,
+                                   monitor_workers=a.monitor_workers,
+                                   regenerate=a.regenerate,
+                                   identity=report['identity'], seed=a.seed,
+                                   threshold=a.threshold,
+                                   exact_mutant=exact_mutant, common_edges=common_edges)
+            report['status'] = 'COMPLETE' if result['complete'] else 'INCOMPLETE'; save()
+            print(json.dumps(result['summary'], indent=2), flush=True)
+            print('WEC-SCHEDULER', report['status'], flush=True)
+            return 0 if result['complete'] else 2
         if a.bakeoff:
             from tools.wec07ab_detection import run_bakeoff
             run_bakeoff(runtime, report, save, repeats=a.repeats, seed=a.seed, threshold=a.threshold, semantic=not a.tokens_only)

@@ -122,5 +122,37 @@
       "request_id": "manual_a83ee5bba4ec4b86a469e729fe2a3bcc",
       "outcome": "command-returned"
     }
+  },
+  "manual_676085bcb5354b8cbc0d7bda726e8cea": {
+    "key": "82e5b5c073adc640124735cc2953cce693f4aa0fe733d1524c6e75a0016bc1a3",
+    "receipt": {
+      "ok": false,
+      "outcome": "unknown",
+      "action": "kill_pid",
+      "request_id": "manual_676085bcb5354b8cbc0d7bda726e8cea",
+      "message": "Outcome unverified; automatic replay refused."
+    }
+  },
+  "manual_74e41f19ed83482695b86d530d7ae624": {
+    "key": "00bc3691b2c44095bc86d832c7cd5fe7c7bd53a51d23474d67eeb18f07b3e27a",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 1808 handled via kill_pid.",
+      "pid": 1808,
+      "verified_created_at": "2026-12-19T23:17:20.676+00:00",
+      "request_id": "manual_74e41f19ed83482695b86d530d7ae624",
+      "outcome": "command-returned"
+    }
+  },
+  "manual_77cf7b90d9df4a699b29aaa777f5d3d7": {
+    "key": "b7cc59e07e5f3fe8b4e94b6da22e58ad88b855b63cf99541a796da3b6794346a",
+    "receipt": {
+      "ok": false,
+      "outcome": "unknown",
+      "action": "kill_pid",
+      "request_id": "manual_77cf7b90d9df4a699b29aaa777f5d3d7",
+      "message": "Outcome unverified; automatic replay refused."
+    }
   }
 }

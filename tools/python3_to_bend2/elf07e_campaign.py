@@ -3,6 +3,7 @@ Uses the admitted D2 transformation and operational lab. No production changes.
 """
 from __future__ import annotations
 import argparse
+import os
 from collections import Counter, defaultdict
 import hashlib
 import json
@@ -194,10 +195,16 @@ def identity_for(root,auth,run):
 def build(root,out,run,timeout,max_parts):
     # Advisory lock releases automatically on container termination; no stale
     # lock deletion or edits to immutable completed campaign receipts.
-    import fcntl
     src,auth=p.packed_authority(root);c,ctx,byid=m.verified_link(root,src);identity,cr,ip=identity_for(root,auth,run);out.mkdir(parents=True,exist_ok=True)
-    with (out/'campaign.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);rp=out/'report.json'
+    with (out/'campaign.lock').open('a+b') as lock:
+        lock.seek(0,2)
+        if lock.tell()==0:lock.write(b'0');lock.flush()
+        lock.seek(0)
+        if os.name=='nt':
+            import msvcrt;msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl;fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        rp=out/'report.json'
         if rp.exists():
             prior=q.read(rp);q.require(prior['identity']==identity,'Resume authority/policy drift');q.require(prior['status'] not in (LINKED,'ELF07E_NO_NET_SAVINGS'),'Completed build is immutable')
             for row in prior.get('partitions',[]):q.verify(out/f"part{row['partition']:03}"/'report.json',row['report_sha256'])

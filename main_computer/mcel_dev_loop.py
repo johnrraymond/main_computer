@@ -37,13 +37,18 @@ except ImportError:  # pragma: no cover - direct script execution fallback
     from main_computer.mcel_node_runtime import resolve_node_executable
 
 
-RUNNER_VERSION = "mcel-dev-loop-v3"
+RUNNER_VERSION = "mcel-dev-loop-v4"
 REPORT_SCHEMA = "mcel.dev-loop-report.v1"
 SUPPORTED_SCENARIOS = {
     ("calculator", "mode-switch"),
     ("code-editor", "list-files"),
     ("file-explorer", "load-roots"),
     ("task-manager", "refresh"),
+    ("code-editor", "open-source"),
+    ("file-explorer", "preview-entry"),
+    ("task-manager", "query-refresh"),
+    ("pantry", "list-items"),
+    ("byzantine-scheduler", "list-chats"),
 }
 SEMANTIC_SCENARIOS = {
     ("code-editor", "list-files"): {
@@ -52,6 +57,7 @@ SEMANTIC_SCENARIOS = {
         "endpoint": "/api/applications/editor/files",
         "readyText": "Semantic candidate ready",
         "surfaceText": "private-file.txt",
+        "intentClass": "activation",
     },
     ("file-explorer", "load-roots"): {
         "hostKind": "file-manager",
@@ -59,6 +65,7 @@ SEMANTIC_SCENARIOS = {
         "endpoint": "/api/applications/file-explorer/roots",
         "readyText": "Semantic candidate ready",
         "surfaceText": "README.md",
+        "intentClass": "activation",
     },
     ("task-manager", "refresh"): {
         "hostKind": "task-manager",
@@ -66,6 +73,58 @@ SEMANTIC_SCENARIOS = {
         "endpoint": "/api/applications/task/overview",
         "readyText": "Task Manager ready",
         "surfaceText": "private-process-name",
+        "intentClass": "activation",
+    },
+    ("code-editor", "open-source"): {
+        "hostKind": "code-editor",
+        "intentId": "intent:open-source",
+        "endpoint": "/api/applications/editor/read",
+        "readyText": "Semantic candidate ready",
+        "surfaceText": "Private source",
+        "intentClass": "manual",
+        "activationIntentId": "intent:list-files",
+        "manualAction": "code-editor-open-source",
+        "adapterBoundary": "fake-monaco-adapter; real Monaco asset load not proven",
+    },
+    ("file-explorer", "preview-entry"): {
+        "hostKind": "file-manager",
+        "intentId": "intent:preview-entry",
+        "endpoint": "/api/applications/file-explorer/read",
+        "readyText": "Semantic candidate ready",
+        "surfaceText": "Project documentation",
+        "intentClass": "manual",
+        "activationIntentId": "intent:load-roots",
+        "manualAction": "file-explorer-preview-entry",
+    },
+    ("pantry", "list-items"): {
+        "hostKind": "pantry",
+        "intentId": "intent:list-items",
+        "endpoint": "/api/applications/pantry/items",
+        "readyText": "Semantic candidate ready",
+        "surfaceText": "private-pantry-item",
+        "intentClass": "manual",
+        "activationIntentId": "intent:list-items",
+        "manualAction": "pantry-list-items",
+    },
+    ("byzantine-scheduler", "list-chats"): {
+        "hostKind": "byzantine-scheduler",
+        "intentId": "intent:list-chats",
+        "endpoint": "/api/applications/byzantine-scheduler/ledger",
+        "readyText": "Semantic candidate ready",
+        "surfaceText": "private-scheduler-chat",
+        "intentClass": "manual",
+        "activationIntentId": "intent:list-chats",
+        "manualAction": "byzantine-list-chats",
+    },
+    ("task-manager", "query-refresh"): {
+        "hostKind": "task-manager",
+        "intentId": "intent:refresh",
+        "endpoint": "/api/applications/task/overview",
+        "readyText": "Task Manager ready",
+        "surfaceText": "private-process-name",
+        "intentClass": "manual",
+        "activationIntentId": "intent:refresh",
+        "manualAction": "task-manager-query-refresh",
     },
 }
 BROWSER_CLAIM_IDS = (
@@ -89,7 +148,7 @@ SEMANTIC_BROWSER_CLAIM_IDS = (
     "plugins.enabled-before-activation",
     "plugins.parity-identity",
     "plugins.regions-visible",
-    "scenario.activation-intent",
+    "scenario.intent",
     "scenario.surface",
     "scenario.style-geometry",
     "browser.console-errors",
@@ -927,7 +986,7 @@ def _semantic_declared_intent_claim(repo: Path, app_id: str, scenario: str) -> d
         "PASS" if spec["intentId"] in intents else "FAIL",
         {
             "intentId": spec["intentId"],
-            "intentClass": "activation",
+            "intentClass": spec.get("intentClass", "activation"),
             "declaredIntentIds": sorted(intents),
             "hostKind": spec["hostKind"],
         },
@@ -972,6 +1031,14 @@ def _semantic_init_script(repo: Path) -> str:
       payload = {ok:true,roots:[{id:"workspace",label:"Workspace"}]};
     } else if (path === "/api/applications/file-explorer/list") {
       payload = {ok:true,entries:[{relative_path:"README.md",name:"README.md",kind:"file"},{relative_path:"src",name:"src",kind:"directory"}]};
+    } else if (path === "/api/applications/editor/read") {
+      payload = {ok:true,files:[{path:"private-file.txt",content:"# Private source"}]};
+    } else if (path === "/api/applications/file-explorer/read") {
+      payload = {ok:true,readable:true,content:"Project documentation"};
+    } else if (path === "/api/applications/pantry/items") {
+      payload = {ok:true,items:[{id:"item-1",title:"private-pantry-item",detail:"pantry",value:"3 count",quantity:3,unit:"count",expires:"",lowStock:false}]};
+    } else if (path === "/api/applications/byzantine-scheduler/ledger") {
+      payload = {ok:true,rows:[{id:"chat-1",title:"private-scheduler-chat",detail:"provisional",value:"paranoid",status:"suspect",source:"ledger",strength:"heuristic",scope:"turn"}]};
     } else if (path === "/api/applications/task/overview") {
       payload = {ok:true,processes:[{pid:123,name:"private-process-name",status:"running",created_at:"2026-10-31T12:00",memory_human:"34 MB",command_line:"private-process-name --secret"}]};
     }
@@ -1138,14 +1205,71 @@ def _run_semantic_browser_scenario(
             page.add_init_script(init_script)
             try:
                 page.goto(app_url, wait_until="domcontentloaded", timeout=30_000)
-                page.wait_for_function(
+                activation_intent = spec.get("activationIntentId", spec["intentId"])
+                if spec.get("manualAction") in {"pantry-list-items","byzantine-list-chats"}:
+                    page.wait_for_timeout(500)
+                else:
+                  page.wait_for_function(
                     """([appId, intentId]) => window.__mcelWorkbench?.appId === appId &&
                       (window.MCELAppParityTrace?.exportTrace?.().events || []).some(
                         e => e.kind === 'intent' && e.intent === intentId &&
                              e.phase === 'settled' && e.disposition === 'completed')""",
-                    arg=[app_id, spec["intentId"]],
+                    arg=[app_id, activation_intent],
                     timeout=30_000,
-                )
+                  )
+                if spec.get("intentClass") == "manual":
+                    settled_before = page.evaluate(
+                        """(intentId) => (window.MCELAppParityTrace?.exportTrace?.().events || [])
+                          .filter(e => e.kind === 'intent' && e.intent === intentId &&
+                                       e.phase === 'settled' && e.disposition === 'completed').length""",
+                        spec["intentId"],
+                    )
+                    action = spec.get("manualAction")
+                    if action == "code-editor-open-source":
+                        page.evaluate(
+                            """() => {
+                              window.__mcelDevLoopFakeMonaco = {mounted:false,path:"",value:""};
+                              window.MainComputerMonacoAdapter = {
+                                load: async () => ({ok:true,externalOutcome:"fake-adapter",source:"mcel-dev-loop"}),
+                                mount: async (opts={}) => {
+                                  window.__mcelDevLoopFakeMonaco = {mounted:true,path:String(opts.path||""),value:String(opts.value||"")};
+                                  if (opts.host) opts.host.textContent = String(opts.value || "");
+                                  return {ok:true,externalOutcome:"mounted",source:"mcel-dev-loop-fake-monaco"};
+                                },
+                                setModel: (opts={}) => {
+                                  window.__mcelDevLoopFakeMonaco = {mounted:true,path:String(opts.path||""),value:String(opts.value||"")};
+                                  return {ok:true};
+                                },
+                                getValue: () => window.__mcelDevLoopFakeMonaco?.value || "",
+                                layout: () => ({ok:true}),
+                                inspect: () => ({mounted:window.__mcelDevLoopFakeMonaco?.mounted===true,
+                                                 path:window.__mcelDevLoopFakeMonaco?.path||"",readOnly:false}),
+                                dispose: () => { window.__mcelDevLoopFakeMonaco.mounted=false; return {ok:true}; },
+                                normalizeLanguage: () => "plaintext",
+                              };
+                            }"""
+                        )
+                        page.locator('[data-record-key="private-file.txt"] button').first.click()
+                    elif action == "file-explorer-preview-entry":
+                        page.locator('[data-record-key="README.md"] button').first.click()
+                        page.wait_for_timeout(300)
+                        page.get_by_role("button", name="Preview Entry").click()
+                    elif action == "pantry-list-items":
+                        page.locator('form[data-intent="intent:list-items"] button[type="submit"]').click()
+                    elif action == "byzantine-list-chats":
+                        page.locator('form[data-intent="intent:list-chats"] button[type="submit"]').click()
+                    elif action == "task-manager-query-refresh":
+                        page.locator('form[data-intent="intent:refresh"] input[name="query"]').fill("private-process")
+                        page.locator('form[data-intent="intent:refresh"] button[type="submit"]').click()
+                    else:
+                        raise RuntimeError(f"Unknown manual action: {action}")
+                    page.wait_for_function(
+                        """([intentId, before]) => (window.MCELAppParityTrace?.exportTrace?.().events || [])
+                          .filter(e => e.kind === 'intent' && e.intent === intentId &&
+                                       e.phase === 'settled' && e.disposition === 'completed').length > before""",
+                        arg=[spec["intentId"], settled_before],
+                        timeout=30_000,
+                    )
                 page.wait_for_timeout(350)
                 snapshot = page.evaluate(_SEMANTIC_SNAPSHOT_SCRIPT, [spec["intentId"], spec["surfaceText"]])
             except Exception as exc:
@@ -1228,9 +1352,10 @@ def _run_semantic_browser_scenario(
                    "PASS" if regions and visible_regions else "FAIL",
                    {"regionCount": len(regions), "visibleRegionCount": len(visible_regions), "visibleRegionIds": visible_regions},
                    where=f"mcel_apps/{app_id}/application.html"),
-        make_claim("scenario.activation-intent",
+        make_claim("scenario.intent",
                    "PASS" if activation_pass else "FAIL",
-                   {"intentId": spec["intentId"], "intentClass": "activation", "intentEvents": intent_events, "backendEvents": backend_events},
+                   {"intentId": spec["intentId"], "intentClass": spec.get("intentClass", "activation"),
+                    "adapterBoundary": spec.get("adapterBoundary"), "intentEvents": intent_events, "backendEvents": backend_events},
                    where=f"mcel_apps/{app_id}/application.js"),
         make_claim("scenario.surface",
                    "PASS" if snapshot.get("surfaceTextPresent") is True else "FAIL",

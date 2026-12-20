@@ -123,8 +123,9 @@ def slow(cfg,cell,sink):
         sink(event);time.sleep(.05)
     return original(cfg,cell,callback)
 exp.evaluate=slow
-def make_host():
-    h=host(Path(sys.argv[1]))
+def make_host(**kwargs):
+    kwargs.pop('root',None)
+    h=host(Path(sys.argv[1]),**kwargs)
     if sys.argv[2]=='1':
         h.manager.start(dict(exp.DEFAULTS,design='wec-single',action='run',rounds=100,seedLevels='42'))
     return h

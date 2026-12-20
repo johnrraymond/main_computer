@@ -6,7 +6,10 @@ import hashlib
 import itertools
 import json
 import math
+import os
 import re
+import threading
+import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -180,7 +183,16 @@ def evaluate(config, cell, event_sink=None):
                    profiles(cell['verifierLevels']),tuple(max(1,round(x*scale)) for x in (80,20)),event_sink=record if event_sink is not None else None)
 
 def write_json(path,value):
-    tmp=path.with_suffix(path.suffix+'.tmp');tmp.write_text(encode(value)+'\n',encoding='utf-8');tmp.replace(path)
+    # Windows: concurrent readers can briefly deny atomic replace (WinError 5).
+    # Unique tmp per writer + bounded retry; never leave partial manifest.
+    tmp=path.with_suffix(path.suffix+f'.{os.getpid()}.{threading.get_ident()}.tmp')
+    tmp.write_text(encode(value)+'\n',encoding='utf-8')
+    for attempt in range(100):
+        try:
+            tmp.replace(path); return
+        except PermissionError:
+            if attempt == 99: raise
+            time.sleep(0.01)
 
 def execute(config, root=REPORT_ROOT):
     p=plan(config)
@@ -205,7 +217,12 @@ def execute(config, root=REPORT_ROOT):
 
 def load_campaign(root,campaign):
     if not isinstance(campaign,str) or not re.fullmatch(r'ba-[0-9a-f]{32}',campaign): raise ValueError('invalid campaign id')
-    m=json.loads((root/campaign/'manifest.json').read_text(encoding='utf-8'))
+    for attempt in range(100):
+        try:
+            m=json.loads((root/campaign/'manifest.json').read_text(encoding='utf-8')); break
+        except (PermissionError, json.JSONDecodeError):
+            if attempt == 99: raise
+            time.sleep(0.01)
     if m['campaign']!=campaign or digest(m['plan']['config'])!=m['configurationDigest']: raise ValueError('campaign manifest mismatch')
     return m
 

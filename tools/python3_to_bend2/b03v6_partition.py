@@ -1,5 +1,6 @@
 """Experimental complete-body partitioner for the retained service IR.
-Only SOF functions with opaque String arguments are exported. Helpers are
+Only boundary functions with opaque String arguments are exported: SOF
+methods, plus promoted helpers meeting the same ABI. Other helpers are
 copied verbatim as needed; no Python execution or trap implementation.
 The mailbox is a separate-evaluator scheduler experiment, NOT a scheduler proof.
 """
@@ -18,19 +19,22 @@ def spec(n,b,i):
         raise ValueError('unsupported boundary ABI: '+n)
     return {'id':i,'symbol':n,'params':[bake.PARAM.fullmatch(p)[1] for p in h[1]],'arity':len(h[1]),'return':ret[1],'body_sha256':sha(b.strip())}
 
-def plan(source, *, max_decls=2400, forced=None):
+def plan(source, *, max_decls=2400, forced=None, promoted=None):
     """Low-level baseline/explicit ownership emitter; normal builds select affinity in plan_files."""
     prefix,blocks=bake.parse(source);g=bake.graph(blocks)
     # "main" in Python string literals is not a reference to Bend entry.
     for n,ds in g.items():
         if 'main' in ds and not any(t[0]=='main' for t in bake.TOK.finditer(blocks[n])):ds.discard('main')
-    methods=sorted(n for n in blocks if METHOD.fullmatch(n)); specs={n:spec(n,blocks[n],i+2) for i,n in enumerate(methods)}
-    roots=set(methods); cut={n:set() if n in roots else ds for n,ds in g.items()}
+    methods=sorted(n for n in blocks if METHOD.fullmatch(n))
+    promoted=set(promoted or ())
+    if promoted & set(methods) or not promoted <= set(blocks):raise ValueError('invalid promoted boundary')
+    for n in promoted:spec(n,blocks[n],0)
+    roots=set(methods)|promoted; specs={n:spec(n,blocks[n],i+2) for i,n in enumerate(sorted(roots))}; cut={n:set() if n in roots else ds for n,ds in g.items()}
     base={n for n,b in blocks.items() if b.startswith('type ') or 'import "./' in b}
     # Include all named runtime declarations in the entry component. Pure
     # helpers may occur in multiple objects, but all SOF implementations are unique.
-    entry={n for n in blocks if not n.startswith(('SOG.','SOF.'))}|{'main'}|base
-    closures={n:bake.closure(cut,g[n]|{n}) for n in methods}
+    entry={n for n in blocks if not n.startswith(('SOG.','SOF.')) and n not in promoted}|{'main'}|base
+    closures={n:bake.closure(cut,g[n]|{n}) for n in roots}
     entry_keep=bake.closure(cut,entry)
     all_kept=entry_keep.union(*closures.values())
     # Preserve even currently unreachable original declarations. Their complete
@@ -39,14 +43,14 @@ def plan(source, *, max_decls=2400, forced=None):
     groups=[[]]; keeps=[entry_keep]
     if forced is not None:
         if not set(forced)<=roots:raise ValueError('unresolved forced boundary: '+str(set(forced)-roots))
-        for n in methods:
+        for n in roots:
             i=forced.get(n,0)
             if i<0:raise ValueError('negative part')
             while len(groups)<=i:groups.append([]);keeps.append(set(base))
             groups[i].append(n);keeps[i].update(closures[n])
     else:
         # Largest first; pack by union closure, not raw count of methods.
-        for n in sorted(methods,key=lambda n:(-len(closures[n]),n)):
+        for n in sorted(roots,key=lambda n:(-len(closures[n]),n)):
             candidates=[(len(k|closures[n]),i) for i,k in enumerate(keeps) if i and len(k|closures[n])<=max_decls]
             if candidates:i=min(candidates)[1]
             else:i=len(groups);groups.append([]);keeps.append(set(base))

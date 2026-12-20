@@ -112,7 +112,10 @@ def test_unsupported_scenario_fails_with_claim_ledger() -> None:
     assert claims["scenario.supported"]["evidence"]["supportedScenarios"] == [
         {"appId": "calculator", "scenario": "mode-switch"},
         {"appId": "code-editor", "scenario": "list-files"},
+        {"appId": "code-editor", "scenario": "open-source"},
         {"appId": "file-explorer", "scenario": "load-roots"},
+        {"appId": "file-explorer", "scenario": "preview-entry"},
+        {"appId": "task-manager", "scenario": "query-refresh"},
         {"appId": "task-manager", "scenario": "refresh"},
     ]
 
@@ -172,10 +175,13 @@ def test_browser_harness_uses_localhost_goto_and_generic_parity_identity() -> No
 
 
 def test_semantic_activation_scenarios_are_supported_and_smoke_honestly() -> None:
-    for app_id, scenario, intent_id in [
-        ("code-editor", "list-files", "intent:list-files"),
-        ("file-explorer", "load-roots", "intent:load-roots"),
-        ("task-manager", "refresh", "intent:refresh"),
+    for app_id, scenario, intent_id, intent_class in [
+        ("code-editor", "list-files", "intent:list-files", "activation"),
+        ("file-explorer", "load-roots", "intent:load-roots", "activation"),
+        ("task-manager", "refresh", "intent:refresh", "activation"),
+        ("code-editor", "open-source", "intent:open-source", "manual"),
+        ("file-explorer", "preview-entry", "intent:preview-entry", "manual"),
+        ("task-manager", "query-refresh", "intent:refresh", "manual"),
     ]:
         report = dev_loop.run_dev_loop(
             repo=ROOT,
@@ -188,6 +194,6 @@ def test_semantic_activation_scenarios_are_supported_and_smoke_honestly() -> Non
         assert report["exitCode"] == 2
         assert claims["scenario.declared-intent"]["status"] == "PASS"
         assert claims["scenario.declared-intent"]["evidence"]["intentId"] == intent_id
-        assert claims["scenario.declared-intent"]["evidence"]["intentClass"] == "activation"
+        assert claims["scenario.declared-intent"]["evidence"]["intentClass"] == intent_class
         for claim_id in dev_loop.SEMANTIC_BROWSER_CLAIM_IDS:
             assert claims[claim_id]["status"] == "SMOKE"

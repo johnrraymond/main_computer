@@ -21,12 +21,43 @@ from .docker_guest import atomic_json
 WEIGHT_POLICY = 'declaration-byte-branch-bind-v1'
 TARGET_COST = 3000
 TARGET_DECLARATIONS = 1000
+# Helpers meeting the mailbox boundary ABI and cloned into at least this many
+# method closures are promoted to owned roots instead of cloned per part.
+PROMOTE_MIN_PARTS = 10
+# Dispatcher generation is a linear choose-chain over owned roots; hundreds of
+# promoted owners in one part blow up Bend-to-C term memory despite few bodies.
+MAX_OWNERS_PER_PART = 32
 BRANCH = re.compile(r'^\s*case\s', re.M)
 BIND = re.compile(r'^\s*\+?[A-Za-z_]\w*\s*:[^\n]*<-', re.M)
 
 
 def cost(body):
     return 1 + (len(body.encode('utf8')) + 255)//256 + len(BRANCH.findall(body)) + len(BIND.findall(body))
+
+
+def promoted_helpers(source):
+    _, blocks = bake.parse(source)
+    graph = bake.graph(blocks)
+    for n, deps in graph.items():
+        if 'main' in deps and not any(t[0]=='main' for t in bake.TOK.finditer(blocks[n])):
+            deps.discard('main')
+    baseline, _ = affinity.inventory_from_graph(blocks, graph)
+    sharing = {}
+    for closure in baseline.values():
+        for n in closure:
+            sharing[n] = sharing.get(n, 0) + 1
+    promoted = set()
+    for n, count in sharing.items():
+        if count < PROMOTE_MIN_PARTS or part.METHOD.fullmatch(n):
+            continue
+        if re.search(r'IO\.spawn|SOAsync\.poll|Chan\.', blocks[n]):
+            continue
+        try:
+            part.spec(n, blocks[n], 0)
+        except ValueError:
+            continue
+        promoted.add(n)
+    return promoted
 
 
 def assign(source, pins=None, *, target_cost=TARGET_COST, target_decls=TARGET_DECLARATIONS):
@@ -38,7 +69,7 @@ def assign(source, pins=None, *, target_cost=TARGET_COST, target_decls=TARGET_DE
     for n, deps in graph.items():
         if 'main' in deps and not any(t[0]=='main' for t in bake.TOK.finditer(blocks[n])):
             deps.discard('main')
-    closures, _ = affinity.inventory_from_graph(blocks, graph)
+    closures, _ = affinity.inventory_from_graph(blocks, graph, promoted_helpers(source))
     if not set(pins) <= closures.keys() or any(type(i) is not int or i < 0 for i in pins.values()):
         raise ValueError('invalid SID03 pinned boundary')
     reserved = set(pins.values()) - {0}
@@ -56,7 +87,8 @@ def assign(source, pins=None, *, target_cost=TARGET_COST, target_decls=TARGET_DE
         c=closures[n]; w,k=sizes[n]
         candidates=[]
         if w<=target_cost and k<=target_decls:
-            for i,(keep,used) in enumerate(bins):
+            for i,(keep,used,owners) in enumerate(bins):
+                if owners>=MAX_OWNERS_PER_PART: continue
                 if used>target_cost or len(keep)>target_decls: continue
                 if max(len(keep),k)>target_decls: continue
                 delta=c-keep
@@ -66,9 +98,9 @@ def assign(source, pins=None, *, target_cost=TARGET_COST, target_decls=TARGET_DE
                     candidates.append((new_cost,len(keep)+len(delta),i))
         if candidates:
             new_cost,_,i=min(candidates)
-            bins[i][0].update(c);bins[i][1]=new_cost
+            bins[i][0].update(c);bins[i][1]=new_cost;bins[i][2]+=1
         else:
-            i=len(bins);bins.append([set(c),w])
+            i=len(bins);bins.append([set(c),w,1])
         assignment[n]=offset+i
     if set(assignment)!=set(closures) or any(assignment[n]!=i for n,i in pins.items()):
         raise ValueError('SID03 sizing lost an owner or pin')
@@ -116,7 +148,7 @@ def verify_sizing(folder, source, manifest, pins=None, *, target_cost=TARGET_COS
 def plan_files(folder, source, pins=None, *, target_cost=TARGET_COST,target_decls=TARGET_DECLARATIONS):
     from . import b03v6_blocker_smoke as v6
     assignment=assign(source,pins,target_cost=target_cost,target_decls=target_decls)
-    manifest=v6.plan_files(folder,source,forced=assignment,max_decls=target_decls)
+    manifest=v6.plan_files(folder,source,forced=assignment,max_decls=target_decls,promoted=promoted_helpers(source))
     v6.verify_plan(folder,source,manifest)
     receipt=verify_sizing(folder,source,manifest,pins,target_cost=target_cost,target_decls=target_decls,assignment=assignment)
     atomic_json(folder/'sid03-sizing.json',receipt)

@@ -89,11 +89,38 @@ def parser():
     p.add_argument('--bakeoff', action='store_true', help='Run WEC07AB comparative evidence detection')
     p.add_argument('--semantic', dest='tokens_only', action='store_false',
                    help='Also run the slower semantic-verdict battery')
-    p.add_argument('--trust-model-manifest', action='store_true',
-                   help='Skip full GGUF hashing for local manifest models; report digest as unverified')
+    p.add_argument('--dont-trust-model-manifest', action='store_true',
+                   help='Fully hash the local GGUF and verify it against the manifest digest '
+                        '(default: trust the manifest digest and skip full hashing; '
+                        'digest is reported as unverified)')
     p.add_argument('--rebuild-runtime', action='store_true',
                    help='Explicitly replace the cached binary runtime (no compilation)')
+    p.add_argument('--scheduler', action='store_true',
+                   help='Replay/verify the frozen chat bundle under simulated async arrivals')
+    p.add_argument('--replays', type=int, default=5,
+                   help='Scheduler completions drawn from the bundle (bundle grows to meet demand)')
+    p.add_argument('--chats', type=int, default=4, help='Simulated async chat streams')
+    p.add_argument('--monitor-workers', type=int, default=1,
+                   help='Simulated parallel monitor drain (1-8)')
+    p.add_argument('--bundle', type=Path, default=Path('tools/wec_scheduler_bundle.json'),
+                   help='Scheduler bundle path (default: checked-in bundle in the repo)')
+    p.add_argument('--regenerate', action='store_true',
+                   help='Discard and rebuild the scheduler bundle up to --replays entries')
     return p
+
+
+# The guest source mount (/work) is a staged read-only copy, so the bundle
+# cannot be written in place in the repo. It travels through the writable
+# reports mount instead: the launcher stages the host bundle there before
+# the guest run and copies it back afterwards, even on guest failure, so
+# ratchet appends survive a crash.
+GUEST_BUNDLE = '/reports/wec_scheduler_bundle.json'
+
+
+def host_bundle_path(a):
+    path = Path(a.bundle)
+    return path if path.is_absolute() else (REPO / path if str(path) == 'tools/wec_scheduler_bundle.json'
+                                            else Path.cwd() / path)
 
 
 def inspect_image(docker, image):
@@ -108,6 +135,51 @@ def inspect_image(docker, image):
         return None
     raise RuntimeError('Docker image inspection failed: ' + r.stderr.strip())
 
+
+
+# Docker images get reaped externally (prune/cleanup); a rebuild costs a
+# multi-GB pull + wheel install. Preserve the qualified runtime as a tar
+# archive under runtime/ and docker-load it before provisioning.
+ARCHIVE_DIR = REPO / 'runtime/docker-images'
+ARCHIVE_PATH = ARCHIVE_DIR / 'wec06c-runtime.tar'
+ARCHIVE_SIDECAR = ARCHIVE_DIR / 'wec06c-runtime.json'
+
+
+def save_runtime_archive(docker, image_id):
+    try:
+        if ARCHIVE_PATH.exists() and ARCHIVE_SIDECAR.exists():
+            sidecar = json.loads(ARCHIVE_SIDECAR.read_text(encoding='utf-8'))
+            if sidecar.get('image_id') == image_id:
+                return 'already-archived'
+        ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = ARCHIVE_PATH.with_suffix('.tar.tmp')
+        r = subprocess.run([docker, 'save', '-o', str(tmp), RUNTIME_IMAGE],
+                           capture_output=True, text=True)
+        if r.returncode:
+            print('WEC06C ARCHIVE SAVE FAILED (non-fatal)', r.stderr.strip(), flush=True)
+            return 'save-failed'
+        tmp.replace(ARCHIVE_PATH)
+        ARCHIVE_SIDECAR.write_text(json.dumps(
+            {'image': RUNTIME_IMAGE, 'image_id': image_id,
+             'runtime_key': RUNTIME_KEY, 'size': ARCHIVE_PATH.stat().st_size},
+            indent=2) + '\n', encoding='utf-8')
+        print('WEC06C ARCHIVE SAVED', ARCHIVE_PATH, ARCHIVE_PATH.stat().st_size, flush=True)
+        return 'saved'
+    except Exception as exc:  # preservation must never fail the run
+        print('WEC06C ARCHIVE SAVE FAILED (non-fatal)', exc, flush=True)
+        return 'save-failed'
+
+
+def load_runtime_archive(docker):
+    if not ARCHIVE_PATH.exists():
+        return None
+    print('WEC06C ARCHIVE LOAD', ARCHIVE_PATH, flush=True)
+    r = subprocess.run([docker, 'load', '-i', str(ARCHIVE_PATH)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        print('WEC06C ARCHIVE LOAD FAILED (non-fatal)', r.stderr.strip(), flush=True)
+        return None
+    return inspect_image(docker, RUNTIME_IMAGE)
 
 def remove_container(docker, name):
     subprocess.run([docker, 'rm', '-f', name], stdout=subprocess.DEVNULL,
@@ -194,10 +266,15 @@ def experiment_command(docker, image, name, source, reports, a):
     cmd[i:i] = ['--pull', 'never', '--workdir', '/work', '--entrypoint', 'python']
     i = cmd.index(image)
     cmd[i+1:i+1] = ['-u', '-X', 'faulthandler', '/work/wec06c_guest.py']
-    if a.trust_model_manifest:
+    if not a.dont_trust_model_manifest:
         cmd.append('--trust-model-manifest')
     if getattr(a, 'bakeoff', False):
         cmd.append('--bakeoff')
+    if getattr(a, 'scheduler', False):
+        cmd += ['--scheduler', '--replays', str(a.replays), '--chats', str(a.chats),
+                '--monitor-workers', str(a.monitor_workers), '--bundle', GUEST_BUNDLE]
+        if a.regenerate:
+            cmd.append('--regenerate')
     return cmd
 
 
@@ -213,19 +290,25 @@ def classify_guest(root, rc, a):
     expected = 'PROBE_PASS' if a.probe_only else 'COMPLETE'
     if (guest.get('schema') == 'mcel-wec06b-python-token-detection-v1' and
             guest.get('live') is True and guest.get('status') == expected and
-            (not getattr(a, 'bakeoff', False) or a.probe_only or guest.get('bakeoff', {}).get('complete') is True)):
+            (not getattr(a, 'bakeoff', False) or a.probe_only or guest.get('bakeoff', {}).get('complete') is True) and
+            (not getattr(a, 'scheduler', False) or a.probe_only or guest.get('scheduler', {}).get('complete') is True)):
         return expected, str(path.relative_to(root))
     return 'INCOMPLETE', str(path.relative_to(root))
 
 
 def main(argv=None):
-    a = parser().parse_args(argv)
+    p = parser()
+    a = p.parse_args(argv)
+    if not (1 <= a.replays <= 1000 and 1 <= a.chats <= 64 and 1 <= a.monitor_workers <= 8):
+        p.error('Invalid scheduler limits')
+    if a.regenerate and not a.scheduler:
+        p.error('--regenerate requires --scheduler')
     root = (a.report_root / (dt.datetime.now(dt.timezone.utc).strftime('run-%Y%m%dT%H%M%SZ-') + uuid.uuid4().hex[:8])).resolve()
     root.mkdir(parents=True)
     report = {'schema': 'mcel-wec06c-smoke-v1', 'status': 'RUNNING', 'phase': 'setup',
               'wheel_url': WHEEL_URL, 'wheel_expected_sha256': WHEEL_HASH,
               'dependencies': DEPENDENCIES, 'native_compilation': False,
-              'trust_model_manifest_requested': a.trust_model_manifest}
+              'trust_model_manifest': not a.dont_trust_model_manifest}
     def save():
         tmp = root/'launcher.tmp'
         tmp.write_text(json.dumps(report, indent=2), encoding='utf-8')
@@ -242,11 +325,14 @@ def main(argv=None):
             temp = Path(temp); source = temp/'source'; wheels = temp/'wheels'
             source.mkdir()
             image = None if a.rebuild_runtime else inspect_image(docker, RUNTIME_IMAGE)
+            if not image and not a.rebuild_runtime:
+                image = load_runtime_archive(docker)
             report.update(runtime_image_tag=RUNTIME_IMAGE, runtime_key=RUNTIME_KEY,
                           runtime_reused=bool(image), rebuild_runtime_requested=a.rebuild_runtime)
             save()
             if image:
                 print('WEC06C REUSE RUNTIME', RUNTIME_IMAGE, image, flush=True)
+                report['runtime_archive'] = save_runtime_archive(docker, image)
             else:
                 wheels.mkdir()
                 print('WEC06C PROVISION RUNTIME', RUNTIME_IMAGE, flush=True)
@@ -292,6 +378,7 @@ def main(argv=None):
                 image = inspect_image(docker, RUNTIME_IMAGE)
                 if not image: raise RuntimeError('Published runtime image unavailable')
                 print('WEC06C RETAIN RUNTIME', RUNTIME_IMAGE, image, flush=True)
+                report['runtime_archive'] = save_runtime_archive(docker, image)
             report['image_id'] = image
             report['source_sha256'] = prior.stage_source(REPO, source)
             if a.bakeoff:
@@ -299,6 +386,24 @@ def main(argv=None):
                 data = (REPO/rel).read_bytes()
                 (source/rel).write_bytes(data)
                 report['source_sha256'][rel] = hashlib.sha256(data).hexdigest()
+            bundle_host = None
+            if a.scheduler:
+                rel = 'tools/wec_scheduler.py'
+                data = (REPO/rel).read_bytes()
+                (source/rel).write_bytes(data)
+                report['source_sha256'][rel] = hashlib.sha256(data).hexdigest()
+                bundle_host = host_bundle_path(a)
+                staged = root/'wec_scheduler_bundle.json'
+                if bundle_host.is_file() and not a.regenerate:
+                    staged.write_bytes(bundle_host.read_bytes())
+                report.update(bundle_path=str(bundle_host),
+                              bundle_entries_before=(len(json.loads(staged.read_text(encoding='utf-8'))['entries'])
+                                                     if staged.is_file() else 0))
+                save()
+                print('WEC06C SCHEDULER BUNDLE', bundle_host,
+                      'entries', report['bundle_entries_before'],
+                      'replays', a.replays, 'chats', a.chats,
+                      'monitor-workers', a.monitor_workers, flush=True)
             (source/'wec06c_guest.py').write_bytes(GUEST.encode('utf-8'))
             report['source_sha256']['wec06c_guest.py'] = hashlib.sha256(GUEST.encode()).hexdigest()
             active = name; report.update(phase='experiment', container=active); save()
@@ -307,6 +412,20 @@ def main(argv=None):
             print('WEC06C STOP COMMAND: docker rm -f', active, flush=True)
             rc = stream(cmd, root/'guest.log', container=active)
             report['guest_exit_code'] = rc
+            if bundle_host is not None:
+                staged = root/'wec_scheduler_bundle.json'
+                if staged.is_file():
+                    # Validate before overwriting the host bundle; appends
+                    # from a failed guest run still land (ratchet).
+                    entries = json.loads(staged.read_text(encoding='utf-8'))['entries']
+                    bundle_host.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = bundle_host.with_suffix(bundle_host.suffix + '.tmp')
+                    tmp.write_bytes(staged.read_bytes())
+                    tmp.replace(bundle_host)
+                    report['bundle_entries_after'] = len(entries)
+                    print('WEC06C SCHEDULER BUNDLE SAVED', bundle_host,
+                          'entries', len(entries), flush=True)
+                save()
             if rc:
                 signal = {132:'SIGILL',134:'SIGABRT',137:'SIGKILL',139:'SIGSEGV'}.get(rc)
                 report['error'] = f'Guest exited {rc}' + (f' ({signal})' if signal else '') + '; see guest.log'

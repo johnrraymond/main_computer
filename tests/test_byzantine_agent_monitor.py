@@ -213,3 +213,162 @@ def test_monitor_intelligence_transaction_scores_and_identity_boundary(tmp_path,
         with pytest.raises(ValueError,match='blackballed|already verified'):manager.report_suspicion(c,3,'response')
         with pytest.raises(ValueError,match='Unknown|Invalid|decision'):dispatch('advance',dict(campaign=c,expectedCommitted=2,decision='suspect-worker'),root,manager)
     finally:monitor.close();manager.close()
+
+
+# --- Deterministic fake-manager exercise (no live AI, no Hub) ---
+class FakeManager:
+    """Queue source for Monitor's bounded lab adapter seam.
+
+    Reviewed items leave the queue, as they do when a real review lands;
+    failed/skipped items stay queued so retry exclusion is observable.
+    """
+    root = None
+
+    def __init__(self, queue):
+        self.queue = list(queue)
+        self.lock = threading.Lock()
+
+    def monitor_queue(self, detailed=True):
+        with self.lock:
+            return 'campaign', list(self.queue)
+
+    def remove(self, response):
+        with self.lock:
+            self.queue = [x for x in self.queue if x['response'] != response]
+
+
+def test_dispatch_order_reserves_one_in_four_for_routine():
+    queue = [dict(response=1, reason='Reported response'),
+             dict(response=2, reason='Reported response'),
+             dict(response=3, reason='Reported Worker'),
+             dict(response=4, reason='Reported response'),
+             dict(response=5, reason='Routine')]
+    manager = FakeManager(queue)
+    dispatched = []
+
+    def review(campaign, step, verifier):
+        dispatched.append(step)
+        manager.remove(step)
+        return dict(verdict='match', hub=dict(charged_credits='0.25'))
+
+    monitor = Monitor(manager, [object()], review=review)
+    try:
+        eventually(lambda: monitor.status()['completed'] == 5)
+        assert dispatched == [1, 2, 3, 5, 4]
+        status = monitor.status()
+        assert status['failed'] == 0 and status['skipped'] == 0
+        assert status['sequence'] == 5 and status['state'] == 'Idle'
+        assert sorted(e['response'] for e in status['recent']) == [1, 2, 3, 4, 5]
+        assert all(e['charge'] == '0.25' for e in status['recent'])
+    finally:
+        monitor.close()
+
+
+def test_configure_bounds_pause_resume_and_unavailable_bank():
+    manager = FakeManager([])
+    monitor = Monitor(manager, [object(), object()],
+                      review=lambda campaign, step, verifier: dict(verdict='match'))
+    try:
+        for bad in (0, 3, -1, True, '1', 1.5, None):
+            with pytest.raises(ValueError, match='Concurrency'):
+                monitor.control('configure', bad)
+        with pytest.raises(ValueError, match='Unknown Monitor operation'):
+            monitor.control('explode')
+        assert monitor.control('configure', 2)['concurrency'] == 2
+        assert monitor.control('configure', 1)['concurrency'] == 1
+        assert monitor.control('pause')['state'] == 'Paused'
+        assert monitor.control('resume')['state'] == 'Idle'
+    finally:
+        monitor.close()
+    empty = Monitor(manager, [], review=lambda campaign, step, verifier: None)
+    try:
+        assert empty.status()['state'] == 'Unavailable'
+        with pytest.raises(ValueError, match='--ring0-worker'):
+            empty.control('resume')
+    finally:
+        empty.close()
+
+
+def test_failed_review_waits_for_resume_before_retry():
+    manager = FakeManager([dict(response=1, reason='Reported response')])
+    calls = []
+
+    def review(campaign, step, verifier):
+        calls.append(step)
+        if len(calls) == 1:
+            raise ValueError('review exploded')
+        manager.remove(step)
+        return dict(verdict='match', hub=dict(charged_credits='0.25'))
+
+    monitor = Monitor(manager, [object()], review=review)
+    try:
+        eventually(lambda: monitor.status()['failed'] == 1)
+        time.sleep(.7)  # several poll cycles: no hot retry while running
+        assert calls == [1]
+        status = monitor.status()
+        assert status['completed'] == 0 and status['error'] == 'review exploded'
+        assert status['recent'][-1]['verdict'] == 'not completed'
+        monitor.control('pause')
+        monitor.control('resume')
+        eventually(lambda: monitor.status()['completed'] == 1)
+        assert calls == [1, 1]
+    finally:
+        monitor.close()
+
+
+def test_none_receipt_is_skipped_once_not_spun():
+    manager = FakeManager([dict(response=1, reason='Reported response')])
+    calls = []
+
+    def review(campaign, step, verifier):
+        calls.append(step)
+        return None  # origin was not the monitor / adapter returned nothing
+
+    monitor = Monitor(manager, [object()], review=review)
+    try:
+        eventually(lambda: monitor.status()['skipped'] == 1)
+        time.sleep(.7)  # several poll cycles: excluded, not redispatched
+        assert calls == [1]
+        status = monitor.status()
+        assert status['completed'] == 0 and status['failed'] == 0
+        assert status['sequence'] == 1
+        assert status['recent'][-1]['verdict'] == 'skipped'
+        monitor.control('pause')
+        monitor.control('resume')
+        eventually(lambda: monitor.status()['skipped'] == 2)
+        assert calls == [1, 1]  # bounded: once per resume cycle
+    finally:
+        monitor.close()
+
+
+@pytest.mark.parametrize('concurrency', [4, 8])
+def test_concurrency_burst_accounting_and_verdict_recording(concurrency):
+    queue = ([dict(response=i, reason='Reported response') for i in range(1, 13)]
+             + [dict(response=i, reason='Routine') for i in range(13, 17)])
+    manager = FakeManager(queue)
+    dispatched = []
+    lock = threading.Lock()
+
+    def review(campaign, step, verifier):
+        with lock:
+            dispatched.append(step)
+        time.sleep(.005 * ((step * 7) % 5))  # out-of-order completion
+        manager.remove(step)
+        return dict(verdict='match', hub=dict(charged_credits='0.25'))
+
+    # Bank size is the initial concurrency limit, as in the CLI enrollment.
+    monitor = Monitor(manager, [object()] * concurrency, review=review)
+    try:
+        eventually(lambda: monitor.status()['completed'] == 16)
+        # Selection happens under the dispatch lock, so order is the same
+        # burst-rule sequence at any concurrency; completion order is not
+        # asserted, only that every verdict was recorded exactly once.
+        assert dispatched == [1, 2, 3, 13, 4, 5, 6, 14,
+                              7, 8, 9, 15, 10, 11, 12, 16]
+        status = monitor.status()
+        assert status['failed'] == 0 and status['skipped'] == 0
+        assert status['sequence'] == 16
+        assert sorted(e['response'] for e in status['recent']) == list(range(1, 17))
+        assert monitor.priority_burst == 0
+    finally:
+        monitor.close()

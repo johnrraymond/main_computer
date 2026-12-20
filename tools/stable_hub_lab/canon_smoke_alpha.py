@@ -339,8 +339,7 @@ def main() -> None:
               "phase1_utilization": run_step("phase1.utilization_synthesis", lambda: utilization_synthesis(args.live_ai), where="main_computer/providers/muse_canon.py -> document section") if args.probe else {"status": "SKIPPED", "detail": "pass --probe to fire"},
               "phase2_script_form": {k: v for k, v in form.items() if k != "script"},
               "phase3_shadow_meter": meter,
-              "phase4_audit_deviation": audit_deviation(
-                  "machines running hot", "machines running hot"),
+              "phase4_audit_deviation": phase4_audit_deviation(),
               "phase5_load_probe": load,
               "phase6_temperature": temperature(load["standard_units"], float(VARIABLES["window_s"])),
               "phase7_price_rollup": run_step(
@@ -407,12 +406,62 @@ def shadow_meter(form: dict, decode_tokens: int = 32, audited: bool = False) -> 
 
 def audit_deviation(canon_answer: str, worker_answer: str,
                     tolerance: float = 0.5) -> dict:
-    """Phase 4: deviation from canon as measurable entropy."""
+    """Phase 4: deviation from canon as measurable entropy.
+
+    Token-set Jaccard at the given tolerance (default 0.5, assumed and
+    uncalibrated). An answer with no content tokens (empty, whitespace,
+    or punctuation only) can never pass: empty-vs-empty previously
+    scored jaccard 1.0, so an empty worker answer counted as honest.
+    This is the single seam for phase4 and both phase9 consumability
+    paths (assumed/live and RAG), so the guard covers all of them.
+    """
     a, b = set(canon_answer.lower().split()), set(worker_answer.lower().split())
-    jaccard = len(a & b) / len(a | b) if (a | b) else 1.0
+    if not any(any(ch.isalnum() for ch in token) for token in a) or \
+            not any(any(ch.isalnum() for ch in token) for token in b):
+        return {"jaccard": 0.0, "within_tolerance": False,
+                "tolerance": tolerance, "kind": "empty_answer",
+                "reason": "canon or worker answer has no content tokens"}
+    jaccard = len(a & b) / len(a | b)
+    # Calibration 2026-12-19: numeric-only and negation-flip defects scored
+    # 0.8+ Jaccard, above honest paraphrases; no threshold separates them.
+    # Guard the two blind spots explicitly; Jaccard still reported.
+    def numbers(tokens):
+        return {tok.strip(".,;:!?()") for tok in tokens
+                if any(ch.isdigit() for ch in tok)}
+    negations = {"not", "no", "never", "false", "cannot", "n't"}
+    def negated(tokens):
+        return bool(tokens & negations) or any(tok.endswith("n't") for tok in tokens)
+    if numbers(a) != numbers(b):
+        return {"jaccard": round(jaccard, 4), "within_tolerance": False,
+                "tolerance": tolerance, "kind": "numeric_mismatch",
+                "reason": "numeric tokens differ"}
+    if negated(a) != negated(b):
+        return {"jaccard": round(jaccard, 4), "within_tolerance": False,
+                "tolerance": tolerance, "kind": "negation_flip",
+                "reason": "negation presence differs"}
     return {"jaccard": round(jaccard, 4),
             "within_tolerance": jaccard >= tolerance,
             "tolerance": tolerance}
+
+
+def phase4_audit_deviation() -> dict:
+    """Phase 4 cases: honest paraphrase, defective answer, empty answer.
+
+    Distinct strings, never a string compared to itself (the tautology
+    smoke failure). Honest/defective scores are single synthetic
+    points, not a calibrated distribution; phase9 consumability
+    carries the honest/cheater separation on real answer content.
+    """
+    canon = "keep the machines running hot connect to a hotter network"
+    honest = audit_deviation(
+        canon, "keep machines running hot connect hotter network")
+    defective = audit_deviation(canon, "cold soup for lunch today")
+    empty = audit_deviation(canon, "")
+    return {"canon_answer": canon, "honest": honest, "defective": defective,
+            "empty": empty,
+            "separates": bool(honest["within_tolerance"]
+                              and not defective["within_tolerance"]
+                              and not empty["within_tolerance"])}
 
 
 def load_probe(scripts: int = 2000) -> dict:

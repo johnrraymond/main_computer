@@ -58,6 +58,24 @@
       "intent:delete-schedule":["task-scheduling","delete","deleteSchedule",["scheduleId"]],
       "intent:run-schedule":["task-scheduling","run","runScheduledAction",["scheduleId"]]
     }),
+    "pantry":Object.freeze({
+      "intent:list-items":["pantry-store","list-items","listPantryItems",["location","query"]],
+      "intent:shopping-list":["pantry-store","shopping-list","pantryShoppingList",["location","query"]],
+      "intent:expiring-items":["pantry-store","expiring","pantryExpiringItems",["withinDays"]],
+      "intent:add-item":["pantry-edit","add-item","addPantryItem",["name","quantity","unit","location","expires"]],
+      "intent:adjust-quantity":["pantry-edit","adjust","adjustPantryQuantity",["itemId","delta"]],
+      "intent:update-settings":["pantry-edit","settings","updatePantrySettings",["lowStockThreshold","expiryWarningDays","defaultLocation"]]
+    }),
+    "byzantine-scheduler":Object.freeze({
+      "intent:list-chats":["scheduler-ledger","list-chats","listSchedulerChats",["ownerScope","preset"]],
+      "intent:list-obligations":["scheduler-ledger","list-obligations","listSchedulerObligations",["ownerScope","preset"]],
+      "intent:list-findings":["scheduler-ledger","list-findings","listSchedulerFindings",["ownerScope","preset"]],
+      "intent:list-remedies":["scheduler-ledger","list-remedies","listSchedulerRemedies",["ownerScope","preset"]],
+      "intent:mark-questionable":["scheduler-remedy","mark","markChatQuestionable",["chatId","turnId","reason"]],
+      "intent:grant-consent":["scheduler-remedy","consent","grantRemedyConsent",["chatId","remedy","budgetMinor","expiresTick","maxUses"]],
+      "intent:validate-work":["scheduler-remedy","validate","validateQuestionableWork",["chatId","turnId","property","scope"]],
+      "intent:update-policy":["scheduler-remedy","policy","updateSchedulerPolicy",["preset","windowDays","coveragePct","autoValidation"]]
+    }),
     "semantic-code-editor":Object.freeze({
       "intent:list-files":["source-reader","list","listSourceFiles",[]],
       "intent:open-source":["source-reader","read","readSource",["path"]],
@@ -107,8 +125,8 @@
   function permitted(req){
     const consequential=new Set(["intent:terminate-process","intent:kill-process","intent:start-server",
       "intent:restart-server","intent:shutdown-server","intent:create-schedule","intent:delete-schedule","intent:run-schedule",
-      "intent:run-aider","intent:archive-aider-context","intent:reset-aider-context","intent:load-aider-archive"]);
-    const expectedRisk=(["task-manager","semantic-task-manager-generated-p3","semantic-code-editor","code-editor"].includes(req.appId)) && consequential.has(req.intentId)?"consequential":
+      "intent:add-item","intent:adjust-quantity","intent:update-settings","intent:mark-questionable","intent:grant-consent","intent:validate-work","intent:update-policy","intent:run-aider","intent:archive-aider-context","intent:reset-aider-context","intent:load-aider-archive"]);
+    const expectedRisk=(["task-manager","semantic-task-manager-generated-p3","semantic-code-editor","code-editor","pantry","byzantine-scheduler"].includes(req.appId)) && consequential.has(req.intentId)?"consequential":
       ["semantic-code-editor","code-editor"].includes(req.appId) && ["intent:save-source","intent:apply-reviewed-change"].includes(req.intentId)?"source-write":"external-read";
     if(!plain(req) || req.risk!==expectedRisk)return false;
     const spec=allowedFor(req.appId)?.[req.intentId];
@@ -622,6 +640,34 @@
       if(!authorized(req))err("request-denied");
       const a=req.arguments;
       switch(req.intentId){
+        case "intent:list-chats":
+        case "intent:list-obligations":
+        case "intent:list-findings":
+        case "intent:list-remedies":
+        case "intent:mark-questionable":
+        case "intent:grant-consent":
+        case "intent:validate-work":
+        case "intent:update-policy":{
+          const payload=await post("/api/applications/byzantine-scheduler/ledger",{intent:req.intentId,arguments:a});
+          if(!Array.isArray(payload.rows))err("scheduler-rows-missing");
+          return unique(payload.rows.map(v=>{row(v,["id","title","detail","value"]);
+            return {id:v.id,title:v.title,detail:v.detail,value:v.value,
+              status:String(v.status||""),source:String(v.source||""),
+              strength:String(v.strength||""),scope:String(v.scope||"")};}),"id");
+        }
+        case "intent:list-items":
+        case "intent:shopping-list":
+        case "intent:expiring-items":
+        case "intent:add-item":
+        case "intent:adjust-quantity":
+        case "intent:update-settings":{
+          const payload=await post("/api/applications/pantry/items",{intent:req.intentId,arguments:a});
+          if(!Array.isArray(payload.items))err("pantry-items-missing");
+          return unique(payload.items.map(v=>{row(v,["id","title","detail","value"]);
+            return {id:v.id,title:v.title,detail:v.detail,value:v.value,
+              quantity:Number(v.quantity||0),unit:String(v.unit||"count"),
+              expires:String(v.expires||""),lowStock:v.lowStock===true};}),"id");
+        }
         case "intent:load-roots":{
           const payload=await post("/api/applications/file-explorer/roots",{});
           if(!Array.isArray(payload.roots))err("roots-missing");

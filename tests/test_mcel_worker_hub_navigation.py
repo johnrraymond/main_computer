@@ -201,7 +201,7 @@ def test_worker_ring_config_remains_separate_from_automatic_hub_selection():
             page.wait_for_function('''() => window.workerRequests.some(r=>r.method==='POST' &&
               r.address.endsWith('/network-session') && r.body.network==='testnet' &&
               r.body.requested_ring==='0')''')
-            page.wait_for_function('''() => window.__mcelWorker.app.readState('state:destination')?.requestedRing==='0'''')
+            page.wait_for_function("() => window.__mcelWorker.app.readState('state:destination')?.requestedRing === '0'")
             assert page.locator('[data-mcel-purpose="navigation"] [data-value="hub-choice"]').inner_text() == 'Hub Choice\nTestnet'
             assert errors == [], errors
         finally:

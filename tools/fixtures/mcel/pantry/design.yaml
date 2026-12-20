@@ -1,0 +1,162 @@
+# Pantry product design; descriptive hierarchy, NOT an executable MCEL DSL.
+# Existing capabilities and intended additions are deliberately distinguished.
+schema: main-computer.mcel.application-design.v1
+application:
+  id: pantry
+  name: Pantry
+  purpose: Track household inventory, low stock, and expiry.
+  stage: design
+  implementation: mcel-generated
+  intended_implementation: mcel-generated
+  source_of_truth:
+    frontend: mcel_apps/pantry/application.html
+    controller: mcel_apps/pantry/application.js
+    oracle: tools/mcel_pantry_layout_oracle.py
+  rules:
+    - Observe before acting; every write receipted.
+    - Quantities are integers, never floats.
+    - Low stock and expiry are derived, never hand-entered.
+    - Never interpret missing data as zero quantity.
+
+layout_hints:
+  - id: attention-upper-left
+    target: priority-area
+    property: position
+    value: upper-left
+    strength: prefer
+    when: desktop
+
+status_terms:
+  existing: Present in the current app, with the limitations in this file.
+  proposed: Desired behavior, not implemented or certified.
+  integration_needed: Depends on an unverified producer or backend integration.
+  incomplete: Present in part; behavior needs additional proof or capability.
+
+semantics:
+  primitives:
+    identity: {fields: [kind, stable_key, observed_id], status: proposed}
+    observation: {fields: [value, unit, observed_at, source, availability, freshness], status: proposed}
+    capability: {fields: [name, available, reason], status: incomplete}
+    action: {fields: [intent, target_key, authority, risk, confirmation, effect], status: incomplete}
+    evidence: {fields: [source, captured_at, detail, confidence], status: proposed}
+  entities:
+    item:
+      status: proposed
+      identity: [item_id]
+      current_fields: [name, quantity, unit, location, expires, low_stock]
+      actions: [adjust_quantity, mark_used_up]
+    shopping_entry:
+      status: proposed
+      identity: [item_id]
+      current_fields: [name, quantity, unit]
+      actions: [add_item]
+  relationships:
+    - {source: shopping_entry, relation: derived_from, target: item, evidence: low_stock_threshold}
+
+hierarchy:
+  id: pantry-root
+  role: application
+  layout: adaptive-application-shell
+  children:
+    - id: priority-area
+      role: status-and-attention
+      placement: upper-left
+      priority: highest
+      elements:
+        - {id: low-stock-summary, kind: alert-summary, entity: item, status: proposed}
+        - {id: expiring-summary, kind: alert-summary, entity: item, status: proposed}
+    - id: workspace-header
+      role: global-context-and-search
+      priority: high
+      elements:
+        - {id: view-heading, kind: heading, status: proposed}
+        - {id: universal-search, kind: typed-search, targets: [item], status: proposed}
+    - id: workspaces
+      role: primary-content
+      presentation: responsive-tabbed-workspace
+      status: incomplete
+      views:
+        - id: inventory
+          title: Inventory
+          status: proposed
+          children:
+            - {id: inventory-list, kind: item-list, entity: item}
+        - id: shopping
+          title: Shopping
+          status: proposed
+          children:
+            - {id: shopping-list, kind: item-list, entity: shopping_entry}
+        - id: expiring
+          title: Expiring
+          status: proposed
+          children:
+            - {id: expiring-list, kind: item-list, entity: item}
+        - id: settings
+          title: Settings
+          status: proposed
+          children:
+            - {id: settings-form, kind: form, status: proposed}
+    - id: inspection-area
+      role: selection-details
+      priority: medium
+      elements:
+        - {id: selected-item, kind: detail, entity: item, status: proposed}
+    - id: tools-area
+      role: supporting-tools
+      priority: medium
+      elements:
+        - {id: add-form, kind: form, status: proposed}
+        - {id: adjust-form, kind: form, status: proposed}
+    - id: feedback-area
+      role: persistent-nonblocking-feedback
+      priority: medium
+      elements:
+        - {id: receipts, kind: receipt-list, status: proposed}
+
+rows:
+  common:
+    fields: [identity, primary_label, state, secondary_facts, relationships, freshness, available_actions]
+    interactions: [select, inspect, navigate_relationship]
+    visual_modes: [compact_row, table_row, detail_panel, narrow_card]
+    view_states: [loading, ready, empty, stale, unavailable, error]
+  types:
+    item-row:
+      entity: item
+      primary: [name, quantity]
+      summary: [unit, location, expires, low_stock]
+      actions: [adjust_quantity, mark_used_up]
+      status: proposed
+
+data_sources:
+  pantry-store: {status: integration_needed, operations: [listPantryItems, pantryShoppingList, pantryExpiringItems]}
+  pantry-edit: {status: integration_needed, operations: [addPantryItem, adjustPantryQuantity, updatePantrySettings]}
+
+intents:
+  read_only:
+    - {id: list_items, status: proposed}
+    - {id: shopping_list, status: proposed}
+    - {id: expiring_items, status: proposed}
+  consequential:
+    - {id: add_item, status: proposed, confirmation: proposed}
+    - {id: adjust_quantity, status: proposed, confirmation: proposed}
+    - {id: update_settings, status: proposed}
+  common_policy:
+    - Reads never mutate.
+    - Writes receipted; quantities integer.
+
+workflows:
+  - {id: restock, path: [shopping, inventory], status: proposed}
+  - {id: expiry-check, path: [expiring, inventory], status: proposed}
+
+acceptance:
+  functional:
+    - Shopping list contains exactly low-stock items.
+    - Adjusting quantity to zero marks item used up, not deleted silently.
+  visual:
+    - Regions land in oracle zones at desktop width.
+  mcel:
+    - Parity identity resolves pantry/semantic, never unknown.
+
+interplay:
+  - {trigger: write, effect: derived_views_recompute, receipt: required}
+  - {trigger: read, effect: none, receipt: not_required}

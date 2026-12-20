@@ -16,6 +16,10 @@ def main(argv: list[str] | None = None) -> int:
         from .docker_toolchain import main as docker_main
         return docker_main(args[1:])
 
+    if args and args[0] == 'compile':
+        from .compile_service import main as compile_main
+        return compile_main(args[1:])
+
     if args and args[0] == 'verify-service':
         from .service_verification import main as verification_main
         return verification_main(args[1:])

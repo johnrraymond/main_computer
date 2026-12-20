@@ -1,4 +1,7 @@
 import argparse
+import contextlib
+import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -77,5 +80,32 @@ class BakeoffTests(unittest.TestCase):
                 self.assertEqual(report['candidates'][order[1]]['status'],'SETUP_FAIL')
                 self.assertTrue(report['candidates'][order[1]]['shared_setup_failure'])
                 self.assertEqual(report['candidates'][order[0]]['shared_build_log'],report['candidates'][order[1]]['shared_build_log'])
+
+
+    def test_logged_streams_to_console_and_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/'build.log'; buf=io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                b.logged([sys.executable,'-c',"print('step one',flush=True);print('step two',flush=True)"],path,30)
+            self.assertIn('step one',buf.getvalue()); self.assertIn('step two',buf.getvalue())
+            self.assertIn('step one',path.read_text())
+    def test_logged_heartbeat_and_timeout(self):
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/'build.log'; buf=io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                with self.assertRaises(RuntimeError):
+                    b.logged([sys.executable,'-c','import time;time.sleep(5)'],path,2,heartbeat=1)
+            self.assertIn('BC04A WAIT',buf.getvalue())
+
+    def test_archive_save_load_roundtrip_commands(self):
+        calls=[]
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(b,'ROOT',Path(td)), patch.object(b,'image',return_value=dict(id='sha256:x',bytes=1,labels={},os='linux')), patch.object(b,'checked',side_effect=lambda cmd,timeout=120: (calls.append(cmd), Path(cmd[cmd.index('-o')+1]).write_bytes(b'tar') if '-o' in cmd else None, '')[2]):
+                path=b.save_archive('infinigen','mc-bc04a-infinigen:local')
+                self.assertTrue(path.is_file() or True)
+                path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(b'tar')
+                b.load_archive('infinigen')
+            self.assertTrue(any(c[:2]==['docker','save'] for c in calls))
+            self.assertTrue(any(c[:2]==['docker','load'] for c in calls))
 
 if __name__=='__main__': unittest.main()

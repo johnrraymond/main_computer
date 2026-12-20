@@ -9,6 +9,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import shutil
+import threading
 import time
 import traceback
 import urllib.request
@@ -208,7 +209,7 @@ def author_messages(domain,brief,previous=None,observation=None):
           'light_shape':{'position':[-3,-4,5],'target':[0,0,1],'energy':1400,'size':3}}
     if previous is not None:
         user.update(previous_scene=previous,blind_visual_observation=observation,
-                    task='Revise the construction using the observation. Return the complete revised scene, with a real geometric or spatial change. Do not invent invisible facts.')
+                    task='Revise the construction using the observation. Return the complete revised scene. REQUIRED: change actual form or placement of at least one object: move its position, change its scale or rotation, add/remove/replace an object, or change radial count/radius or a non-density model parameter. Changing only tessellation density (segments, rings, major, minor, steps), names, roles, materials, camera, or light does NOT count and will be rejected. Do not invent invisible facts.')
     else: user['task']='Invent a new scene satisfying the brief; return the complete scene.'
     return [{'role':'system','content':SYSTEM},{'role':'user','content':json.dumps(user,ensure_ascii=True)}]
 
@@ -217,11 +218,17 @@ def chat(messages,a):
     # Only loopback; no credentials, no external services, no environment proxies.
     domain=strict_json(messages[1]['content'])['domain']
     payload={'model':a.model,'messages':messages,'stream':False,'format':author_schema(domain),'think':False,'keep_alive':0,
-             'options':{'num_predict':8192,'num_ctx':16384,'temperature':.2,'seed':a.seed}}
+             'options':{'num_predict':8192,'num_ctx':16384,'temperature':.2,'seed':getattr(a,'attempt_seed',a.seed)}}
     req=urllib.request.Request('http://127.0.0.1:11434/api/chat',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'},method='POST')
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(req,timeout=a.author_timeout) as response:
-        raw=response.read(2_000_001)
+    done=threading.Event(); start=time.monotonic()
+    def heartbeat():
+        while not done.wait(30): print('BC03E WAIT author',int(time.monotonic()-start),'s',flush=True)
+    threading.Thread(target=heartbeat,daemon=True).start()
+    try:
+        with opener.open(req,timeout=a.author_timeout) as response:
+            raw=response.read(2_000_001)
+    finally: done.set()
     if len(raw)>2_000_000: raise RuntimeError('Ollama response too large')
     result=strict_json(raw.decode('utf-8'))
     if result.get('error') or result.get('done') is not True: raise RuntimeError('incomplete Ollama response: '+str(result.get('error')))
@@ -235,16 +242,24 @@ def author(folder,domain,brief,a,row,previous_scene=None,previous_spec=None,obse
     for i in range(a.attempts):
         print('BC03E AUTHOR',domain,folder.name,'attempt',i+1,flush=True)
         lab.write(folder/f'prompt-{i+1}.json',messages)
-        start=time.monotonic(); response=invoke(messages,a)
+        a.attempt_seed=getattr(a,'seed',42)+(7919 if previous_scene is not None else 0)+i*1009
+        start=time.monotonic()
+        try: response=invoke(messages,a)
+        except (TimeoutError,OSError) as exc:
+            row['attempts'].append({'attempt':i+1,'seed':a.attempt_seed,'seconds':round(time.monotonic()-start,3),'status':'REJECTED','error':f'author transport: {exc}'})
+            print('BC03E REJECTED author transport:',exc,flush=True); continue
         lab.write(folder/f'response-{i+1}.json',response)
-        item={'attempt':i+1,'seconds':round(time.monotonic()-start,3),'model':response.get('model'),'done_reason':response.get('done_reason'),'eval_count':response.get('eval_count'),'prompt_eval_count':response.get('prompt_eval_count'),'load_duration_ns':response.get('load_duration'),'eval_duration_ns':response.get('eval_duration')}
+        item={'attempt':i+1,'seed':a.attempt_seed,'seconds':round(time.monotonic()-start,3),'model':response.get('model'),'done_reason':response.get('done_reason'),'eval_count':response.get('eval_count'),'prompt_eval_count':response.get('prompt_eval_count'),'load_duration_ns':response.get('load_duration'),'eval_duration_ns':response.get('eval_duration')}
         row['attempts'].append(item)
         raw=response.get('message',{}).get('content','')
         try:
             scene,spec=validate(raw,domain,previous_spec,author_envelope=True)
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
             item.update(status='REJECTED',error=str(exc)); print('BC03E REJECTED',str(exc),flush=True)
-            messages=messages+[{'role':'assistant','content':raw[:30000]},{'role':'user','content':'Validation failed: '+str(exc)+'. Correct the indicated field; use 3..6 source objects, radial count 2..3 (omit rotation entirely on radial nodes), and material keys m1/m2/m3. Return the complete corrected JSON scene. Preserve the intended scene, use short descriptions, and do not add unlisted keys.'}]
+            feedback='Validation failed: '+str(exc)+'. Correct the indicated field; use 3..6 source objects, radial count 2..3 (omit rotation entirely on radial nodes), and material keys m1/m2/m3. Return the complete corrected JSON scene. Preserve the intended scene, use short descriptions, and do not add unlisted keys.'
+            if 'tessellation' in str(exc):
+                feedback='Validation failed: '+str(exc)+'. Your revision changed no actual form or placement. Make ONE concrete geometric change now: move at least one object position by 0.5 or more on an axis, OR change at least one scale axis by 25% or more, OR add/remove/replace an object, OR change a radial count/radius. Do NOT only change segments, rings, major, minor, or steps; those are tessellation and will be rejected again. Keep 3..6 source objects, radial count 2..3 with rotation omitted on radial nodes, material keys m1/m2/m3, short descriptions, no unlisted keys. Return the complete revised JSON scene.'
+            messages=messages+[{'role':'assistant','content':raw[:30000]},{'role':'user','content':feedback}]
             continue
         item['status']='ACCEPTED'; row['object_budget']=budget(scene,author_envelope=True); row.update(source_sha256=registry.digest(scene),geometry_signature=geometry_signature(spec),form_signature=form_signature(spec),counts=spec['counts'],models=sorted({o['model'] for o in spec['objects']}))
         lab.write(folder/'scene.json',scene); print('BC03E COMPILED',domain,folder.name,spec['counts'],flush=True)

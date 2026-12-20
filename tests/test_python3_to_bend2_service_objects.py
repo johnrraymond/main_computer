@@ -438,6 +438,35 @@ def test_service_actual_stream_writer_constructor_defaults():
     assert '18446744073709551615' in c.compile(cases=[('f',[])])
     with pytest.raises(TranslationError):Compiler('def f(n=MAX):\n    return n\nMAX=2\n','entry.py')
 
+def test_frozenset_declaration_defaults():
+    # Immutable-default idiom: admitted via ordered module initializer capture,
+    # so declaration-time identity is preserved like tuple defaults.
+    for source in ("def f(optional=frozenset()):\n    return len(optional)\n",
+                   "def f(optional=frozenset({'a','b'})):\n    return len(optional)\n",
+                   "def f(optional=frozenset(('a','b'))):\n    return 'a' in optional\n",
+                   "def f(*,optional=frozenset()):\n    return len(optional)\n"):
+        code=Compiler(source,'entry.py').compile(cases=[('f',[])])
+        assert '__so_decl_default_' in code and 'frozenset' in code
+    # Mutable elements and shadowed builtin stay refused.
+    with pytest.raises(TranslationError):Compiler("def f(optional=frozenset({[]} )):\n    return len(optional)\n",'entry.py')
+    with pytest.raises(TranslationError):Compiler("def frozenset(x=()):\n    return x\ndef f(optional=frozenset()):\n    return len(optional)\n",'entry.py')
+
+def test_utcoffset_lowering_and_native(native_store):
+    source=("from datetime import datetime,timezone\n"
+            "def f(s):\n    dt=datetime.fromisoformat(s)\n"
+            "    return dt.utcoffset()==timezone.utc.utcoffset(dt)\n")
+    assert 'utcoffset' in Compiler(source,'entry.py').compile(cases=[('f',['2026-01-01T00:00:00Z'])])
+    c=native_store
+    def offset(s):
+        dt=c('datetime_parse',c('text',s));return c('utcoffset',dt)
+    assert c('probe',offset('2026-01-01T00:00:00'))=='OK:N;'
+    import struct
+    assert c('probe',c('total_seconds',offset('2026-01-01T00:00:00Z')))=='OK:F'+struct.pack('>d',0.0).hex()+';'
+    for text,seconds in (('2026-01-01T00:00:00+05:30',19800.0),('2026-01-01T00:00:00-04:00',-14400.0)):
+        assert c('probe',c('total_seconds',offset(text)))=='OK:F'+struct.pack('>d',seconds).hex()+';'
+    utc=c('datetime_utc');dt=c('datetime_parse',c('text','2026-01-01T00:00:00+05:30'))
+    assert c('probe',c('total_seconds',c('utcoffset',utc+','+dt)))=='OK:F'+struct.pack('>d',0.0).hex()+';'
+
 
 def test_seh_counter_hex_format(native_store):
     c=native_store

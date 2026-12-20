@@ -369,14 +369,14 @@
   function selectExperiment(rag){
     byId('ba-chat-page').hidden=true;byId('ba-chat-open').setAttribute('aria-pressed','false');
     byId('ba-live-page').hidden=true;byId('ba-live-open').setAttribute('aria-pressed','false');
-    pane.hidden=!rag;byId('ba-legacy-page').hidden=rag;byId('ba-canon-page').hidden=true;
+    pane.hidden=!rag;byId('ba-legacy-page').hidden=rag;byId('ba-canon-page').hidden=true;byId('ba-scheduler-page').hidden=true;byId('ba-scheduler-open').setAttribute('aria-pressed','false');
     byId('ba-rag-nav').hidden=!rag;byId('ba-arithmetic-nav').hidden=rag;
     byId('ba-rag-open').setAttribute('aria-pressed',String(rag));byId('ba-arithmetic-open').setAttribute('aria-pressed',String(!rag));byId('ba-canon-open')?.setAttribute('aria-pressed','false');
     if(rag){if(state)render(state);request('status');}
   }
   byId('ba-rag-open').onclick=()=>selectExperiment(true);
   byId('ba-arithmetic-open').onclick=()=>selectExperiment(false);
-  byId('ba-canon-open').onclick=()=>{byId('ba-chat-page').hidden=true;byId('ba-live-page').hidden=true;pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;byId('ba-canon-page').hidden=false;for(const id of ['ba-live-open','ba-rag-open','ba-arithmetic-open','ba-chat-open'])byId(id).setAttribute('aria-pressed','false');byId('ba-canon-open').setAttribute('aria-pressed','true');byId('ba-canon-nav')?.click();};
+  byId('ba-canon-open').onclick=()=>{byId('ba-chat-page').hidden=true;byId('ba-live-page').hidden=true;pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;byId('ba-canon-page').hidden=false;byId('ba-scheduler-page').hidden=true;for(const id of ['ba-live-open','ba-rag-open','ba-arithmetic-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed','false');byId('ba-canon-open').setAttribute('aria-pressed','true');byId('ba-canon-nav')?.click();};
   byId('ba-nav-collapse').onclick=()=>{const shell=byId('ba-lab-shell'),collapsed=shell.dataset.collapsed!=='true';shell.dataset.collapsed=String(collapsed);byId('ba-nav-collapse').setAttribute('aria-expanded',String(!collapsed));byId('ba-nav-collapse').setAttribute('aria-label',collapsed?'Expand navigation':'Collapse navigation');};
   for(const button of document.querySelectorAll('[data-rag-view]'))button.onclick=()=>{view=button.dataset.ragView;if(state)render(state);else renderPerspective([]);};
   for(const action of ['start','pause','resume','step'])byId('ba-rag-'+action).onclick=()=>request(action);
@@ -463,8 +463,8 @@
   }
   byId('ba-live-open').onclick=()=>{
     byId('ba-chat-page').hidden=true;byId('ba-chat-open').setAttribute('aria-pressed','false');
-    pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-canon-page').hidden=true;byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;livePane.hidden=false;
-    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-live-open'));
+    pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-canon-page').hidden=true;byId('ba-scheduler-page').hidden=true;byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;livePane.hidden=false;
+    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-live-open'));
     liveRequest('status');
   };
   byId('ba-live-example').onclick=()=>{byId('ba-live-prompt').value='Assess the remaining gaps between the documented Byzantine Agent requirements and the qualified implementation. Separate proven behavior from proposed integration and give a prioritized completion plan with sources.';byId('ba-live-prompt').focus();};
@@ -475,7 +475,13 @@
   byId('ba-chat-open').onclick=()=>{
     pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-canon-page').hidden=true;livePane.hidden=true;
     byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;chatPage.hidden=false;
-    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open','ba-chat-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-chat-open'));
+    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-chat-open'));byId('ba-scheduler-page').hidden=true;
+  };
+  byId('ba-scheduler-open').onclick=()=>{
+    pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-canon-page').hidden=true;livePane.hidden=true;chatPage.hidden=true;
+    byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;byId('ba-scheduler-page').hidden=false;
+    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-scheduler-open'));
+    byId('ba-scheduler-nav')?.click();
   };
   const addText=(parent,tag,value)=>{const el=document.createElement(tag);el.textContent=value;parent.append(el);return el;};
   byId('ba-chat-qualify').onclick=async()=>{
@@ -492,5 +498,5 @@
       for(const check of report.events){addText(checks,'p',`${check.status} | ${check.check}${check.detail?' | '+check.detail:''}`);}
     }catch(err){text('ba-chat-status','FAIL: '+err.message);}finally{button.disabled=false;}
   };
-  renderPerspective([]);selectExperiment(pane.dataset.defaultView==='true');
+  renderPerspective([]);if(document.querySelector('[data-default-scheduler]'))byId('ba-scheduler-open').click();else selectExperiment(pane.dataset.defaultView==='true');
 })();

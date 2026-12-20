@@ -134,10 +134,15 @@ def validate_build(root,acceptance,sha,level,out,ctx=None):
 
 def build(root,acceptance,sha,level,out,timeout,max_new):
     # Linux guest only. Advisory lock is released on process death; no stale lock cleanup.
-    import fcntl
     out.mkdir(parents=True,exist_ok=True)
     with (out/'build.lock').open('a+b') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        lock.seek(0,2)
+        if lock.tell()==0:lock.write(b'0');lock.flush()
+        lock.seek(0)
+        if os.name=='nt':
+            import msvcrt;msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl;fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         ctx=context(root,acceptance,sha,level);binary,elf,expected,image,specs=ctx
         e.require(os.environ.get('PY2BEND_IMAGE_ID')==image,'Certified compiler image required')
         cc=Path(binary['stages']['ELF_LINK']['command'][0]);localizer=Path(shutil.which('objcopy') or 'missing');nm=shutil.which('nm');e.require(nm,'nm unavailable')

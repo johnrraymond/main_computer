@@ -78,7 +78,7 @@ def test_no_worker_receipts_and_rank_allowlist():
 
 
 def test_launcher_preserves_runtime_and_truth_gate(tmp_path):
-    a=smoke.parser().parse_args(['--bakeoff','--trust-model-manifest','--model-store',str(tmp_path)])
+    a=smoke.parser().parse_args(['--bakeoff','--model-store',str(tmp_path)])
     cmd=smoke.experiment_command('docker','sha256:fake','test',tmp_path,tmp_path,a)
     assert '--bakeoff' in cmd and '--trust-model-manifest' in cmd
     assert smoke.RUNTIME_IMAGE=='main-computer/wec06c-python-cuda:cu130-2f4f702d3ef25191'

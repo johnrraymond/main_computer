@@ -75,10 +75,11 @@ def test_actual_financial_plan_preserves_all_oracles_and_required_owners(tmp_pat
     code,pins,expected=v6.financial_source(tmp_path/'source')
     assert len(expected)==12 and len(pins)==5
     manifest=sizing.plan_files(tmp_path/'weighted',code,pins)
-    assert manifest['functions']==58
+    assert manifest['functions']==68
+    assert len(manifest['promoted'])==10
     assert len(manifest['parts'])==11
     assert manifest['parts'][0]['owned']==[]
-    assert max(p['generated_declarations'] for p in manifest['parts'])==1243
+    assert max(p['generated_declarations'] for p in manifest['parts'])==1247
     assert all(manifest['specs'][n]['owner']==i for n,i in pins.items())
     assert all(manifest['specs'][n]['owner']>=3 for n in manifest['specs'].keys()-pins.keys())
     receipt=json.loads((tmp_path/'weighted/sid03-sizing.json').read_text())
@@ -107,3 +108,21 @@ def test_probe_planner_keeps_monolithic_and_execution_gates(tmp_path,monkeypatch
     row=v6.run_probe(tmp_path,lambda _:('exact',pins,oracle),'bend','cc',{},123,None,min_pending=6,emitter_factory=lambda m:token,planner=plan)
     assert row['status']=='PASS'
     assert seen==[('plan','exact',pins),'build','monolithic',{'minimum_pending':6},{'fault':True}]
+
+
+def test_shared_boundary_helper_is_promoted_not_cloned(tmp_path):
+    methods = ['SOF.f' + format(i, '020x') for i in range(12)]
+    src = 'import Base\n\ndef SOG.shared(+x: String) -> IO(String):\n  IO.pure(String,x)\n\n'
+    src += ''.join(f'def {n}(+x: String) -> IO(String):\n  SOG.shared(x)\n\n' for n in methods)
+    src += 'def main() -> IO(Unit):\n  IO.pure(Unit,Unit{})\n'
+    assert sizing.promoted_helpers(src) == {'SOG.shared'}
+    assignment = sizing.assign(src)
+    assert 'SOG.shared' in assignment
+    _, _, specs, parts = sizing.part.plan(src, forced=assignment,
+                                          promoted=sizing.promoted_helpers(src))
+    owners = [p for p in parts if 'SOG.shared' in p['owned']]
+    assert len(owners) == 1
+    assert specs['SOG.shared']['owner'] == owners[0]['id']
+    assert all('SOG.shared' not in p['bodies'] or p is owners[0] for p in parts)
+    assert all('SOG.shared' in p['imports'] or p is owners[0] or not p['owned']
+               for p in parts)

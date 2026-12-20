@@ -1,7 +1,7 @@
 # WEC07AB2 — Independent Byzantine detection only
 
 ```powershell
-python -u -m tools.wec06c_smoke --trust-model-manifest --bakeoff
+python -u -m tools.wec06c_smoke --bakeoff
 ```
 
 Reuse the qualified runtime and AB1 exact-input cache. Add `--semantic` for an

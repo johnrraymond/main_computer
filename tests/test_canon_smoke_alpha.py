@@ -121,3 +121,27 @@ def test_consumability_live_rag_failure_is_smoke_not_crash(monkeypatch):
     assert report["status"] == "SMOKE"
     assert report["consumable"] is False
     assert report["sources"] == ["rag"]
+
+
+def test_audit_deviation_empty_never_passes():
+    from tools.stable_hub_lab.canon_smoke_alpha import (
+        audit_deviation, phase4_audit_deviation)
+    for canon, worker in [("", ""), ("hot machines", ""), ("", "hot machines"),
+                          ("   ", "\n\t"), ("!!!", "!!!"), ("hot machines", "?!...")]:
+        result = audit_deviation(canon, worker)
+        assert not result["within_tolerance"], (canon, worker, result)
+        assert result["kind"] == "empty_answer"
+        assert result["tolerance"] == 0.5
+    phase4 = phase4_audit_deviation()
+    assert phase4["honest"]["jaccard"] == 0.7
+    assert phase4["honest"]["within_tolerance"]
+    assert not phase4["defective"]["within_tolerance"]
+    assert not phase4["empty"]["within_tolerance"]
+    assert phase4["separates"]
+
+
+def test_audit_deviation_numeric_and_negation_guards():
+    from tools.stable_hub_lab.canon_smoke_alpha import audit_deviation
+    assert audit_deviation("the total is 42 credits", "the total is 43 credits")["within_tolerance"] is False
+    assert audit_deviation("the worker is honest", "the worker is not honest")["within_tolerance"] is False
+    assert audit_deviation("the total is 42 credits", "total credits 42")["within_tolerance"] is True

@@ -52,7 +52,7 @@
       const url = new URL(target, origin && origin !== "null" ? origin : "http://127.0.0.1/");
       // API path only, never query string (which can contain search terms or tokens).
       const path = url.pathname;
-      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task)(?:\/|$)/.test(path) ||
+      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task|pantry|byzantine-scheduler)(?:\/|$)/.test(path) ||
         path==="/api/heartbeat/control") ? path : "";
     } catch (_) {return "";}
   }

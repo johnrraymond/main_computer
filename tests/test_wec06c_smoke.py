@@ -107,7 +107,7 @@ def test_runtime_lifecycle(tmp_path,monkeypatch,cached,rebuild,install_fails):
         assert names==['setup.log','install.log','commit.log','guest.log']
         # A subsequent experiment (even with different options) uses the same image.
         calls.clear()
-        assert s.main(args+['--trust-model-manifest','--gpu-layers','2'])==0
+        assert s.main(args+['--dont-trust-model-manifest','--gpu-layers','2'])==0
         assert [log for _,log in calls]==['guest.log']
     reports=[json.loads(p.read_text()) for p in tmp_path.glob('*/launcher.json')]
     assert all(r['status']==('BLOCKED' if install_fails else 'COMPLETE') for r in reports)
@@ -165,12 +165,14 @@ def test_guest_initializes_dynamic_backends_before_gpu_gate(tmp_path, monkeypatc
         assert events[-1] == 'gate'
 
 
-def test_manifest_trust_flag_is_opt_in_and_forwarded(tmp_path):
+def test_manifest_trust_is_baseline_and_dont_trust_opts_out(tmp_path):
     args = ['--model-store', str(tmp_path)]
-    for trust in (False, True):
-        a = s.parser().parse_args(args + (['--trust-model-manifest'] if trust else []))
+    for dont_trust in (False, True):
+        a = s.parser().parse_args(args + (['--dont-trust-model-manifest'] if dont_trust else []))
         cmd = s.experiment_command('docker','sha256:test','experiment',tmp_path,tmp_path,a)
-        assert ('--trust-model-manifest' in cmd) == trust
+        assert ('--trust-model-manifest' in cmd) == (not dont_trust)
+    with pytest.raises(SystemExit):
+        s.parser().parse_args(args + ['--trust-model-manifest'])
 
 
 def test_c3_runtime_identity_is_preserved():
@@ -231,3 +233,20 @@ def test_failed_experiment_preserves_published_image(tmp_path, monkeypatch):
     calls.clear()
     assert s.main(args) == 2
     assert calls == ['guest.log']
+
+
+def test_runtime_archive_load_before_provision(tmp_path, monkeypatch):
+    import tools.wec06c_smoke as wec
+    monkeypatch.setattr(wec, "ARCHIVE_PATH", tmp_path / "wec06c-runtime.tar")
+    monkeypatch.setattr(wec, "ARCHIVE_SIDECAR", tmp_path / "wec06c-runtime.json")
+    monkeypatch.setattr(wec, "ARCHIVE_DIR", tmp_path)
+    assert wec.load_runtime_archive("docker") is None  # no archive yet
+    (tmp_path / "wec06c-runtime.tar").write_bytes(b"tar")
+    calls = []
+    class R:
+        returncode = 0
+        stderr = ""
+        stdout = "sha256:abc"
+    monkeypatch.setattr(wec.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or R())
+    assert wec.load_runtime_archive("docker") == "sha256:abc"
+    assert calls[0][1] == "load"
