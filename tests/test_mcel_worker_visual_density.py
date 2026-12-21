@@ -61,7 +61,7 @@ def test_worker_layout_preserves_navigation_radio_semantics_and_responsive_struc
             errors = []
             page.on('pageerror', lambda exc: errors.append(str(exc)))
             page.evaluate(OBSERVATION_STUB)
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function("() => window.__mcelWorker?.app.readState('state:destinations')?.length===6")
             nav = page.locator('[data-mcel-purpose="navigation"] [data-mcel-mode-tabs] button')
             assert [item.inner_text() for item in nav.all()] == ['Hub Choice\nNone', 'Worker', 'Requester']

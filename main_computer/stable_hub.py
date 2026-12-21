@@ -1147,6 +1147,7 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                     )
 
                 updated = _atomic_terminal(_record_success)
+                self._record_reliability(worker_id, accepted_session, 1.0)
                 self.server.worker_market_directory.record_session_finished(
                     worker_id=worker_id, connection_id=connection_id,
                 )
@@ -1183,6 +1184,7 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                 )
 
             updated = _atomic_terminal(_record_failure)
+            self._record_reliability(worker_id, accepted_session, 0.0)
             self.server.worker_market_directory.record_session_finished(
                 worker_id=worker_id, connection_id=connection_id,
             )
@@ -1363,6 +1365,12 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                         worker_id=worker_id,
                         connection_id=connection_id,
                     )
+                    try:
+                        self.server.worker_market_directory.touch_worker(
+                            worker_id=worker_id,
+                            market_advertisement=message.get("market_advertisement"))
+                    except Exception as exc:
+                        print(f"HUB SLOT advertisement update failed: {exc}", flush=True)
                     session.record_pong(owner)
                     session.send_json(
                         {
@@ -1693,7 +1701,7 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
         owner_hub_id: str,
         owner_hub_url: str,
         body: dict[str, Any],
-        timeout_seconds: float = 15.0,
+        timeout_seconds: float = 60.0,
     ) -> tuple[int, dict[str, Any]]:
         """Forward the normal requester work request to the concrete owner Hub.
 
@@ -1825,6 +1833,12 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
         self._log_event("work_request_diagnostic " + json.dumps(event, sort_keys=True))
 
     def _handle_work_request(self) -> None:
+        times = getattr(self.server, "work_request_times", None)
+        if times is None:
+            times = self.server.work_request_times = []
+        times.append(time.time())
+        cutoff = time.time() - 600
+        self.server.work_request_times = [t for t in times if t >= cutoff]
         # Enabled for the disposable three-Hub lab only; production defaults off.
         self._work_diagnostic_enabled = os.environ.get(
             "MAIN_COMPUTER_STABLE_HUB_TRACE_WORK_REQUESTS", ""
@@ -2083,10 +2097,15 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                     "cluster_id": self.server.topology.cluster_id,
                 })
             else:
+                try:
+                    closest = self.server.worker_market_directory.closest_matches_for_work(work)
+                except Exception:
+                    closest = []
                 self._send_json(409, {
                     "ok": False, "error": "worker_not_live",
                     "message": "No live worker matched the request market constraints.",
                     "request_id": request_id, "partition": partition,
+                    "closest_matches": closest,
                     "hub_id": self.server.hub.hub_id,
                     "cluster_id": self.server.topology.cluster_id,
                 })
@@ -2410,6 +2429,31 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         self._log_event(f"POST {path} started")
         try:
+            if path.startswith("/api/hub/v1/workers/") and path.endswith("/profile"):
+                from main_computer.worker_market_backend import WorkerProfile
+                worker_id = path[len("/api/hub/v1/workers/"):-len("/profile")]
+                body = self._read_json()
+                try:
+                    stored = self.server.worker_market_directory.set_worker_profile(
+                        worker_id=worker_id, discount_dial=body.get("discount_dial"),
+                        base_price=body.get("base_price"))
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)}); return
+                profile = WorkerProfile(dial=stored.get("discount_dial", 0.75),
+                                        base_price=stored.get("base_price"))
+                report = self.server.worker_market_directory.get_reliability(worker_id)
+                overall = report.get("overall")
+                shape = profile.shape(overall.get("score") if isinstance(overall, dict) else overall)
+                self._send_json(200, {"ok": True, "worker_id": worker_id, "profile": shape})
+                return
+            if path == "/api/hub/v1/market/closest/accept":
+                from main_computer.worker_market_backend import closest_accept
+                body = self._read_json()
+                result = closest_accept(body.get("closest_matches") or [],
+                                        str(body.get("worker_id") or ""))
+                self._send_json(200 if result["accepted"] else 409,
+                                {"ok": result["accepted"], **result})
+                return
             if path == "/api/hub/v1/credits/multisession-keys/request":
                 self._send_json(200, self.server.multisession_key_service.request_key(self._read_json()))
                 return
@@ -2622,11 +2666,56 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                 and str(validation.get("wallet_address") or "").lower() == wallet.lower()
                 and str(validation.get("account_id") or "") == wallet_account_id(wallet))
 
+    def _record_reliability(self, worker_id, accepted_session, outcome):
+        try:
+            meta = accepted_session.get("metadata") or {}
+            constraints = accepted_session.get("constraints") or {}
+            work = accepted_session.get("work") or {}
+            ctx = int(meta.get("context_tokens") or constraints.get("context_tokens")
+                      or work.get("context_tokens") or 0)
+            report = self.server.worker_market_directory.record_reliability_outcome(
+                worker_id=worker_id, context_tokens=ctx, outcome=outcome)
+            self._log_event(f"reliability_recorded worker_id={worker_id} ctx={ctx} outcome={outcome} overall={report['overall']}")
+        except Exception as exc:
+            self._log_event(f"reliability_record_failed worker_id={worker_id} error={exc!r}")
+
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler method
         path = urlparse(self.path).path
         if path == "/api/hub/v1/workers/live-session":
             self._log_event(f"GET {path} websocket start")
             self._handle_worker_live_session_websocket()
+            return
+        if path == "/api/hub/v1/market/metrics":
+            from main_computer.worker_market_backend import stable_metrics
+            workers = self.server.worker_market_directory.list_workers()
+            reports = self.server.worker_market_directory.list_reliability_reports()
+            self._send_json(200, {"ok": True, "metrics": stable_metrics(reports, len(workers), request_times=getattr(self.server, "work_request_times", []), base_prices=[p["base_price"] for p in self.server.worker_market_directory.list_worker_profiles() if p.get("base_price") is not None]),
+                                  "hub_id": self.server.hub.hub_id})
+            return
+        if path.startswith("/api/hub/v1/workers/") and path.endswith("/diagnosis"):
+            from main_computer.worker_market_backend import stable_metrics, worker_diagnosis, WorkerProfile
+            worker_id = path[len("/api/hub/v1/workers/"):-len("/diagnosis")]
+            workers = self.server.worker_market_directory.list_workers()
+            reports = self.server.worker_market_directory.list_reliability_reports()
+            report = self.server.worker_market_directory.get_reliability(worker_id)
+            stored = self.server.worker_market_directory.get_worker_profile(worker_id) or {}
+            live_ids = {str(w.get("worker_id") or w.get("account_id") or "") for w in workers}
+            diagnosis = worker_diagnosis(
+                reliability_report=report,
+                profile=WorkerProfile(dial=stored.get("discount_dial", 0.75),
+                                      base_price=stored.get("base_price")),
+                metrics=stable_metrics(reports, len(workers), request_times=getattr(self.server, "work_request_times", []), base_prices=[p["base_price"] for p in self.server.worker_market_directory.list_worker_profiles() if p.get("base_price") is not None]),
+                live=worker_id in live_ids or bool(workers))
+            self._send_json(200, {"ok": True, "worker_id": worker_id,
+                                  "diagnosis": diagnosis,
+                                  "hub_id": self.server.hub.hub_id})
+            return
+        if path.startswith("/api/hub/v1/workers/") and path.endswith("/reliability"):
+            worker_id = path[len("/api/hub/v1/workers/"):-len("/reliability")]
+            report = self.server.worker_market_directory.get_reliability(worker_id)
+            self._send_json(200, {"ok": True, "worker_id": worker_id,
+                                  "reliability": report,
+                                  "hub_id": self.server.hub.hub_id})
             return
         if path.startswith("/api/hub/v1/work/sessions/") and path.endswith("/stream"):
             self._handle_work_session_stream(path)

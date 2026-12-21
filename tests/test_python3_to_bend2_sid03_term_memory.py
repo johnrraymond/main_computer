@@ -84,7 +84,7 @@ for(let i=0;i<130;i++)unit("extra"+i,()=>"fixed");
 def test_probe_only_does_not_claim_full_qualification(tmp_path,monkeypatch):
     seen=[]
     class FakeScope:
-        def __init__(self,*a):pass
+        def __init__(self,*a,**k):pass
         def qualify(self,*a):return {'status':'PASS'}
     monkeypatch.setattr(c,'Scope',FakeScope)
     def stage(name,fn,expected='PASS'):
@@ -118,3 +118,11 @@ def test_probe_target_requires_exact_prior_recipe_and_bytes(tmp_path):
     with pytest.raises(ValueError,match='input drift'):s.probe_target(manifest,0,tmp_path)
     m.write_text('{}')
     with pytest.raises(ValueError,match='manifest missing or changed'):s.probe_target(manifest,0,tmp_path)
+
+
+def test_weak_values_only_recomputable_tables():
+    code = t.transform(compact.compact(FIXTURE) + DECLS, weak_values=True)
+    for name in t.WEAK_VALUE_TABLES:
+        assert f'{name}: new Sid03WeakValueMemo<' in code
+    assert 'opens: new Sid03Memo<' in code
+    assert 'opens: new Sid03WeakValueMemo<' not in code

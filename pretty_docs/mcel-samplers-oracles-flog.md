@@ -93,7 +93,13 @@ and `rag_observer_ui.js`. Adding an experiment means an Experiments entry
 plus a handler mirroring Canon/Stateful Chat: hide other pages, exclusive
 `aria-pressed`, and clear pressed/hide page in every other experiment
 handler. The Current experiment subgroup belongs to RAG/Arithmetic only.
-Canon mode buttons are a separate pressed group.
+Canon modes are not nav destinations and not a separate pressed group.
+Following the Worker hub-choice pattern, Muse Canon is the clickable
+destination (current mode shown only as a muted subtitle), and
+Deterministic / API key (actual Muse) / Fallback Ollama are one radio
+choice inside the Canon workspace. Opening Muse Canon reads status only;
+choosing a mode starts that mode test. Only the active experiment may be
+full pressed in the Experiments nav.
 
 Default-view init race: `rag_observer_ui.js` finishes with
 `selectExperiment(defaultView)`. A new default experiment must guard that
@@ -109,3 +115,59 @@ because its inputs differ (backend, operations, evidence, risk). Shell
 grammar is shared: nav, conversation, consequences, timeline, composer.
 A variant is an input mapping through its oracle. Lessons from each
 variant feed the settled agent UI; do not polish variants in isolation.
+
+## BS01 lab ledger behind the Scheduler variant (2026-12-20)
+
+The Scheduler pane and the MCEL byzantine-scheduler ledger endpoint now
+share one disposable BS01 ledger: `LedgerStore` appends, `rebuild()`
+projection, `derived_status()` per turn. Seeded history is lab fixture
+input; evidence class is `bs01-lab-ledger`, never live Hub state.
+Mark/validate/consent/regenerate append real events in legal order only
+(suspicion + obligation, scoped finding + obligation resolved, scoped
+consent, remedy claimed through `decide_remedy`, replacement linked,
+abandoned branch preserved). Refusals are recorded `PLAN_RECORDED` facts.
+Threaded hosts require `check_same_thread=False` in the ledger store with
+caller-serialized access; a non-reentrant lock around composing endpoints
+deadlocks, so the lab lock is reentrant. Next coupling step remains live
+Hub rows joining this ledger, not another stage machine.
+Live Hub rows join the ledger through `ingest_live_hub_result`:
+`--live-hub` appends turns, settlement receipts (integer milli-credit
+minor units), Ring 0 findings, the Hub blackball, and the dispatch plan
+to `runtime/reports/byzantine-scheduler/live-hub/ledger.db`, evidence
+class `bs01-live-hub-lab`, idempotent on re-ingest.
+WEC rows join through `--with-wec-report` (filename optional; Python
+finds the report with the most scheduler rows, so a cheap probe never
+shadows the sweep): heuristic trajectory findings, mutants damaged,
+nobody blackballed (BS01N), evidence class `bs01-wec-lab`.
+Bastion rows join through `--with-bastion-report` (filename optional;
+with no report on disk the tool runs `qualify()` itself): checkpoint
+history becomes turns, final branch validated-clean, rolled-back suffix
+quarantined under admission hold and preserved as an abandoned branch,
+evidence class `bs01-bastion-lab`. Both report schemas are read
+(`original/recovered_checkpoint_ids` and `checkpoint/final_checkpoint_ids`).
+The pane shows all evidence classes with per-message source labels;
+sources are never blurred.
+
+## Head-mount oracle (2026-12-20)
+
+The scheduler layout oracle also authors `HEAD_MOUNT` expectations for
+how the variant sits in the agent-smoke shell: one pressed destination,
+Canon subchoices out of nav, Scheduler visible by default, toolbar
+actions in legal order, accordions with one open, embedded app route,
+composer visible, no inline-style surfaces. `tools/layout_irregularity.py`
+probes the real head and scores the observation through
+`check_head_mount`; divergence is a finding with a root cause. The
+tester verdict is PASS with zero findings when shell grammar holds.
+NanoJev shadow is an effective stub in the main pathway
+(`nanojev_stub_signal`: constant low probability of malice,
+`detector_version: stub-v0`, source `bs01-nanojev-stub`); the
+`--nanojev-shadow` exercise injects high signals in the harness only
+to cover TP/FP/TN/FN against ground truth. `--all-seams` reports the
+seam STUB, never PASS. All MCEL byzantine-scheduler consequential
+intents are handled by the ledger endpoint: mark, validate, consent,
+regenerate (legal order, refusals recorded), and update-policy
+(`POLICY_VERSION_ADOPTED`, unknown presets refused).
+
+## audit_deviation deprecated (2026-12-20)
+
+`audit_deviation` (token-set Jaccard vs a reference answer) is deprecated: checking a paraphrase against a known script proves nothing. Malicious-script detection is WEC trajectory surprisal, proven live. Do not calibrate its tolerance or build new verification on it; it remains only for existing canon-seat callers.

@@ -74,3 +74,45 @@ class DispatchQueue:
         return {"workers": self.workers, "paused": self.paused,
                 "pending": len(self.items),
                 "oldest_tick": min((i["tick"] for i in self.items), default=None)}
+
+
+def simulate(items, workers=1):
+    """Event-driven dispatch simulation joining WEC arrivals to policy.
+
+    items: dicts id/cls/owner/arrival/service (seconds, floats allowed:
+    timing simulation, never money). Returns rows in dispatch order with
+    dispatch/verdict/wait/lag. Pure; FIFO is the special case where every
+    item is routine.
+    """
+    queue = DispatchQueue(workers=workers)
+    pending = sorted(items, key=lambda i: (i["arrival"], str(i["id"])))
+    by_id = {i["id"]: i for i in pending}
+    free = [0.0] * workers
+    rows = []
+    idx = 0
+    now = 0.0
+    while idx < len(pending) or queue.items:
+        while idx < len(pending) and pending[idx]["arrival"] <= now:
+            it = pending[idx]
+            queue.enqueue(it["id"], it["cls"], it["owner"], it["arrival"])
+            idx += 1
+        idle = [w for w in range(workers) if free[w] <= now]
+        if queue.items and idle:
+            pick = queue.dispatch_next()
+            it = by_id[pick["id"]]
+            w = idle[0]
+            dispatch = now
+            verdict = dispatch + it["service"]
+            free[w] = verdict
+            rows.append({"id": it["id"], "cls": it["cls"], "owner": it["owner"],
+                         "arrival": it["arrival"], "dispatch": dispatch,
+                         "verdict": verdict,
+                         "wait": dispatch - it["arrival"],
+                         "lag": verdict - it["arrival"]})
+            continue
+        future = [pending[idx]["arrival"]] if idx < len(pending) else []
+        future += [f for f in free if f > now]
+        if not future:
+            break
+        now = min(future)
+    return rows

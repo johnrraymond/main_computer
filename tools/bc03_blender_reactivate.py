@@ -36,6 +36,35 @@ def inspect_image(ref):
     return json.loads(p.stdout)[0]
 
 
+ARCHIVE = ROOT/'runtime'/'docker-images'/'bc03-blender-sdk.tar'
+
+def save_archive(tag):
+    try:
+        if ARCHIVE.is_file():
+            side=ARCHIVE.with_suffix('.json')
+            if side.is_file() and json.loads(side.read_text(encoding='utf-8')).get('tag')==tag: return
+        ARCHIVE.parent.mkdir(parents=True,exist_ok=True)
+        print('BC03B SAVE',tag,ARCHIVE,flush=True)
+        run_docker(['save','-o',str(ARCHIVE),tag],timeout=3600)
+        ARCHIVE.with_suffix('.json').write_text(json.dumps({'tag':tag,'bytes':ARCHIVE.stat().st_size}),encoding='utf-8')
+    except Exception as e: print('BC03B SAVE FAIL',e,flush=True)
+
+def load_archive():
+    if not ARCHIVE.is_file(): return None,None
+    try:
+        print('BC03B LOAD',ARCHIVE,flush=True)
+        run_docker(['load','-i',str(ARCHIVE)],timeout=3600)
+    except Exception as e:
+        print('BC03B LOAD FAIL',e,flush=True); return None,None
+    tag=None
+    side=ARCHIVE.with_suffix('.json')
+    if side.is_file():
+        try: tag=json.loads(side.read_text(encoding='utf-8')).get('tag')
+        except Exception: pass
+    if tag and inspect_image(tag): return tag,inspect_image(tag)
+    return None,None
+
+
 def choose_image(explicit=None):
     if explicit:
         image = inspect_image(explicit)
@@ -52,6 +81,7 @@ def choose_image(explicit=None):
         raise RuntimeError('multiple incumbent images; select --image from '+', '.join(tags))
     if tags:
         return tags[0], inspect_image(tags[0])
+    if ARCHIVE.is_file(): return load_archive()
     return None, None
 
 
@@ -73,8 +103,8 @@ def acquire_image(report):
         report['incumbent_acquisition'] = evidence
         if lab.probe_failure:
             report['incumbent_acquisition']['diagnostic'] = lab.probe_failure
-    image = inspect_image(image_id)
-    return evidence['images']['sdk-blender']['tag'], image
+    image = inspect_image(image_id); tag=evidence['images']['sdk-blender']['tag']; save_archive(tag)
+    return tag, image
 
 
 def sha(path):

@@ -238,4 +238,13 @@ class ArchitectTests(unittest.TestCase):
         self.assertEqual([x['status'] for x in row['attempts']],['REJECTED','ACCEPTED'])
         self.assertIn('author transport',row['attempts'][0]['error'])
 
+    def test_parse_stream_assembles_chunks_and_metadata(self):
+        lines=[json.dumps({'message':{'content':'{"a":'},'done':False}),
+               json.dumps({'message':{'content':'1}'},'done':True,'eval_count':7,'model':'m'})]
+        result=e.parse_stream(lines)
+        self.assertEqual(result['message']['content'],'{"a":1}')
+        self.assertEqual(result['eval_count'],7)
+        with self.assertRaises(RuntimeError): e.parse_stream(lines[:1])
+        with self.assertRaises(TimeoutError): e.parse_stream(lines,deadline=0)
+
 if __name__=='__main__': unittest.main()

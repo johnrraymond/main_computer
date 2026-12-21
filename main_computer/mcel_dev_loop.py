@@ -49,6 +49,9 @@ SUPPORTED_SCENARIOS = {
     ("task-manager", "query-refresh"),
     ("pantry", "list-items"),
     ("byzantine-scheduler", "list-chats"),
+    ("byzantine-scheduler", "list-obligations"),
+    ("byzantine-scheduler", "list-findings"),
+    ("byzantine-scheduler", "list-remedies"),
 }
 SEMANTIC_SCENARIOS = {
     ("code-editor", "list-files"): {
@@ -115,6 +118,36 @@ SEMANTIC_SCENARIOS = {
         "intentClass": "manual",
         "activationIntentId": "intent:list-chats",
         "manualAction": "byzantine-list-chats",
+    },
+    ("byzantine-scheduler", "list-obligations"): {
+        "hostKind": "byzantine-scheduler",
+        "intentId": "intent:list-obligations",
+        "endpoint": "/api/applications/byzantine-scheduler/ledger",
+        "readyText": "Semantic candidate ready",
+        "surfaceText": "private-scheduler-chat",
+        "intentClass": "manual",
+        "activationIntentId": "intent:list-obligations",
+        "manualAction": "byzantine-list-obligations",
+    },
+    ("byzantine-scheduler", "list-findings"): {
+        "hostKind": "byzantine-scheduler",
+        "intentId": "intent:list-findings",
+        "endpoint": "/api/applications/byzantine-scheduler/ledger",
+        "readyText": "Semantic candidate ready",
+        "surfaceText": "private-scheduler-chat",
+        "intentClass": "manual",
+        "activationIntentId": "intent:list-findings",
+        "manualAction": "byzantine-list-findings",
+    },
+    ("byzantine-scheduler", "list-remedies"): {
+        "hostKind": "byzantine-scheduler",
+        "intentId": "intent:list-remedies",
+        "endpoint": "/api/applications/byzantine-scheduler/ledger",
+        "readyText": "Semantic candidate ready",
+        "surfaceText": "private-scheduler-chat",
+        "intentClass": "manual",
+        "activationIntentId": "intent:list-remedies",
+        "manualAction": "byzantine-list-remedies",
     },
     ("task-manager", "query-refresh"): {
         "hostKind": "task-manager",
@@ -1206,7 +1239,7 @@ def _run_semantic_browser_scenario(
             try:
                 page.goto(app_url, wait_until="domcontentloaded", timeout=30_000)
                 activation_intent = spec.get("activationIntentId", spec["intentId"])
-                if spec.get("manualAction") in {"pantry-list-items","byzantine-list-chats"}:
+                if spec.get("manualAction") in {"pantry-list-items","byzantine-list-chats","byzantine-list-obligations","byzantine-list-findings","byzantine-list-remedies"}:
                     page.wait_for_timeout(500)
                 else:
                   page.wait_for_function(
@@ -1256,8 +1289,12 @@ def _run_semantic_browser_scenario(
                         page.get_by_role("button", name="Preview Entry").click()
                     elif action == "pantry-list-items":
                         page.locator('form[data-intent="intent:list-items"] button[type="submit"]').click()
-                    elif action == "byzantine-list-chats":
-                        page.locator('form[data-intent="intent:list-chats"] button[type="submit"]').click()
+                    elif action.startswith("byzantine-list-"):
+                        view = action.removeprefix("byzantine-list-")
+                        if view != "chats":
+                            page.get_by_role("button", name=view.capitalize(), exact=True).first.click()
+                            page.wait_for_timeout(300)
+                        page.locator(f'form[data-intent="{spec["intentId"]}"] button[type="submit"]').click()
                     elif action == "task-manager-query-refresh":
                         page.locator('form[data-intent="intent:refresh"] input[name="query"]').fill("private-process")
                         page.locator('form[data-intent="intent:refresh"] button[type="submit"]').click()

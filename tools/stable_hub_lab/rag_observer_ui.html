@@ -5,7 +5,7 @@ body.mcel-workbench-page{display:block!important;margin:0!important;padding:0!im
 #ba-lab-nav{background:#0c1724;border-right:1px solid #344f66;padding:12px;overflow:auto;min-width:0}
 #ba-lab-nav h1{font-size:16px;margin:8px 0 20px}#ba-lab-nav h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#91b7cf;margin:20px 0 6px}
 #ba-lab-nav button,#ba-rag-page button,#ba-rag-page select{background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:7px 10px;cursor:pointer;font:inherit}
-#ba-lab-nav button:not(#ba-nav-collapse){display:block;width:100%;text-align:left;margin:3px 0}#ba-lab-nav button[aria-pressed=true],#ba-rag-page button[aria-pressed=true]{background:#175d49;border-color:#8fdfb0}#ba-rag-page button:disabled{opacity:.4;cursor:default}
+#ba-lab-nav button:not(#ba-nav-collapse){display:block;width:100%;text-align:left;margin:3px 0}#ba-lab-nav .ba-nav-subtitle{display:block;margin-top:2px;color:#a9c2d3;font-size:11px;font-weight:400}#ba-lab-nav button[aria-pressed=true],#ba-rag-page button[aria-pressed=true]{background:#175d49;border-color:#8fdfb0}#ba-rag-page button:disabled{opacity:.4;cursor:default}
 #ba-lab-shell [hidden]{display:none!important}#ba-lab-shell[data-collapsed=true] #ba-nav-content{display:none}#ba-nav-collapse{width:100%;text-align:center}
 #ba-lab-main{min-width:0;min-height:0;overflow:hidden}#ba-rag-page{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0}
 #ba-rag-toolbar{padding:12px 16px;border-bottom:1px solid #344f66;background:#132537}#ba-rag-toolbar h1{font-size:18px;margin:0 0 8px}#ba-rag-toolbar p{margin:5px 0}#ba-rag-toolbar .rag-controls,.rag-branch{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -113,6 +113,19 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 #ba-canon-page{height:100%;min-height:0;min-width:0}#ba-canon{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;padding:0;box-sizing:border-box;min-height:0;min-width:0}#ba-canon-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,24%);min-height:0;min-width:0;height:100%}#ba-canon-toolbar{padding:10px 16px;border-bottom:1px solid #344f66;background:#132537}#ba-canon-main-column{min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto}#ba-canon-center{min-width:0;min-height:0;overflow:auto;padding:16px;background:#101e2e}#ba-canon-chat .rag-message{max-width:min(88%,740px);min-width:0;border:1px solid #355571;border-radius:10px;padding:10px 12px;overflow-wrap:anywhere;white-space:normal;background:#14273d}#ba-canon-chat .rag-request{align-self:flex-end;background:#183447;border-color:#3c6075;max-width:84%}#ba-canon-chat .rag-notice{align-self:center;background:#112337;font-size:13px;max-width:94%}#ba-canon-chat .rag-message-head{font-weight:650;font-size:12px;color:#a9c1da;margin-bottom:4px}#ba-canon-chat .rag-message-value{font-size:15px;line-height:1.45}#ba-canon-consequences{background:#102236;border-left:1px solid #344f66;padding:16px;overflow:auto;min-height:0}#ba-canon-composer{background:#132537;padding:10px 16px;border-top:1px solid #344f66}#ba-canon-timeline{padding:8px 16px;border-top:1px solid #344f66;background:#132537;overflow:auto;max-height:38vh}#ba-live-page{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0}
 #ba-live-page header{padding:12px 16px;border-bottom:1px solid #344f66}#ba-live-page h1{font-size:18px;margin:0}#ba-live-page p{margin:5px 0}
 #ba-live-chat{overflow:auto;padding:16px;min-height:0;white-space:pre-wrap;overflow-wrap:anywhere}#ba-live-chat>div,#ba-live-chat>details{max-width:860px;margin:0 auto}#ba-live-chat .live-text{padding:12px 0}#ba-live-chat summary{cursor:pointer;list-style:none;height:20px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#ba-live-chat summary::-webkit-details-marker{display:none}#ba-live-chat summary:before{content:attr(data-marker) ' ';color:#a9c2d3}#ba-live-chat details[open]>summary:before{content:'v ';}#ba-live-chat details>div{padding-left:12px}#ba-live-chat details p{padding:4px 8px}#ba-live-prompt{flex:1;min-width:0;background:#172b3f;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:8px;font:inherit;resize:vertical}#ba-live-page button:not(.ba-chat-send){background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:7px 10px;cursor:pointer}#ba-live-page button:disabled{opacity:.4}
+/* Scheduler variant shell: same surfaces as RAG toolbar/workspace. */
+#ba-chat-page,#ba-scheduler-page{height:100%;overflow:auto;padding:16px;box-sizing:border-box;background:#101e2e}
+#ba-scheduler{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0;background:#101e2e}
+#ba-scheduler>header{padding:12px 16px;border-bottom:1px solid #344f66;background:#132537}
+#ba-scheduler>header h2{margin:0;font-size:18px}
+#ba-scheduler>header p{margin:5px 0}
+#ba-scheduler .ba-scheduler-boundary{color:#a9c2d3}
+#ba-scheduler .ba-scheduler-actions{display:flex;gap:6px;flex-wrap:wrap}
+#ba-scheduler .ba-scheduler-scroll{overflow:auto;padding:16px;min-height:0}
+#ba-scheduler-chat{display:flex;flex-direction:column;gap:10px;max-width:860px;margin:0 auto}
+#ba-scheduler-events,#ba-scheduler .ba-scheduler-workspace{max-width:860px;margin:10px auto}
+#ba-scheduler-app{width:100%;height:560px;border:0}
+#ba-scheduler-prompt{flex:1;min-width:0;background:#172b3f;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:8px;font:inherit;resize:vertical}
 </style>
 <div id="ba-lab-shell" data-collapsed="false">
 <nav id="ba-lab-nav" aria-label="Laboratory navigation">
@@ -121,7 +134,7 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 <button id="ba-live-open" type="button" aria-pressed="false">Agent Live</button>
 <button id="ba-rag-open" type="button" aria-pressed="false">Bastioned RAG recovery</button>
 <button id="ba-arithmetic-open" type="button" aria-pressed="false">Arithmetic verification</button>
-<button id="ba-canon-open" type="button" aria-pressed="false">Muse Canon</button><button type="button" data-canon-mode="deterministic" aria-pressed="false">Deterministic</button><button type="button" data-canon-mode="api-key" aria-pressed="true">API key (actual Muse)</button><button type="button" data-canon-mode="ollama" aria-pressed="false">Fallback Ollama</button>
+<button id="ba-canon-open" type="button" aria-pressed="false">Muse Canon<span id="ba-canon-mode-subtitle" class="ba-nav-subtitle">Mode: saved choice</span></button>
 <button id="ba-chat-open" type="button" aria-pressed="false">Stateful Chat</button>
 <button id="ba-scheduler-open" type="button" aria-pressed="false">Byzantine Scheduler</button>
 <div id="ba-rag-nav" hidden><h2>Current experiment</h2>
@@ -151,7 +164,7 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 <div id="ba-live-chat" role="region" aria-label="Live conversation"></div>
 <form id="ba-live-composer" class="ba-chat-composer"><div class="ba-chat-composer-row"><textarea id="ba-live-prompt" maxlength="4096" required placeholder="Ask a question or give a documentation review objective"></textarea><button id="ba-live-example" type="button">Use example</button><button id="ba-live-cancel" type="button" disabled>Cancel</button><button id="ba-live-send" class="ba-chat-send" type="submit" aria-label="Send mission">↑</button></div><p class="ba-chat-composer-hint">Send authorizes one bounded read-only investigation. Evidence-checked answers require human review.</p></form>
 </section>
-<section id="ba-chat-page" hidden aria-label="Stateful Chat" style="height:100%;overflow:auto;padding:16px;box-sizing:border-box">
+<section id="ba-chat-page" hidden aria-label="Stateful Chat">
 <h1>Stateful Chat &middot; HCE01A</h1>
 <p>Offline contract qualification only. No live Worker, native inference, cache reservation or paid work.</p>
 <button id="ba-chat-qualify" type="button">Run stage A qualification</button>

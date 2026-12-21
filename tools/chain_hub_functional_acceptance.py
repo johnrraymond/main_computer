@@ -176,7 +176,7 @@ def live_network(network, mother_state_root=None):
     return out
 
 
-def live_hubs(network):
+def live_hubs(network, mother_state_root=None):
     from tools.hub_topology_check import observe_topology
     from tools.hub_control.common.models import HubContext
     from tools.hub_control.common.deployment import observe_hub
@@ -201,7 +201,18 @@ def live_hubs(network):
             diagnostics[target['hub_id']]['stage'] = 'identity_verified'
             observed[target['hub_id']] = {'members': sorted(h['hub_id'] for h in topo['topology']['hubs']), 'cluster': identity['cluster_id'], 'version': topo['topology']['kind'], 'checks': result['checks'], 'public_url': target['public_url']}
         return result
-    result = observe_topology(HubContext.from_repo(ROOT), network, hub_observer=observer)
+    context = HubContext.from_repo(ROOT)
+    if mother_state_root:
+        mother_root = Path(mother_state_root) / 'mother'
+        context = HubContext(
+            repo_root=context.repo_root,
+            hub_state_root=context.hub_state_root,
+            fdb_state_root=context.fdb_state_root,
+            chain_state_root=context.chain_state_root,
+            mother_private_path=mother_root / 'identity.private.yaml',
+            mother_metadata_path=mother_root / 'identity.private.meta.json',
+        )
+    result = observe_topology(context, network, hub_observer=observer)
     if not (result['status'] == 'PASS' and result['errors'] == [] and result['accepted_projection']['status'] == 'current'):
         detail = {'status': safe_token(result['status']), 'error_codes': [safe_token(e.get('code')) for e in result['errors']], 'reason_codes': sorted({code for e in result['errors'] for code in re.findall(r'\b(?:HUB|INCOMPATIBLE_HUB|CONCRETE_HUB)_[A-Z0-9_]+\b', str(e.get('message', '')))}), 'projection': safe_token(result.get('accepted_projection', {}).get('status')), 'observations': diagnostics, 'missing_hubs': result.get('missing_hubs', []), 'extra_hubs': result.get('extra_hubs', []), 'admin_location_drift': result.get('admin_location_drift', [])}
         print('FA01 hubs-'+network, 'TOPOLOGY_DIAGNOSTICS', json.dumps(detail, sort_keys=True), flush=True)
@@ -392,7 +403,7 @@ def main(argv=None):
             'results':{},'errors':{},'limitations':['Genesis hash compared with authoritative controller routes and digest-bound Mother genesis fields; no independent state-trie reconstruction.','Hub version means advertised versioned topology and compatible protocol, not candidate binary attestation.','Retired-route audit covers repository consumers, not arbitrary external clients.']}
     jobs=[]
     if args.suite in ('all','live'):
-        for n in NETWORKS: jobs.extend([('chain-'+n,lambda n=n:live_network(n,args.mother_state_root)),('hubs-'+n,lambda n=n:live_hubs(n))])
+        for n in NETWORKS: jobs.extend([('chain-'+n,lambda n=n:live_network(n,args.mother_state_root)),('hubs-'+n,lambda n=n:live_hubs(n,args.mother_state_root))])
     if args.suite in ('all','quorum'): jobs.append(('quorum',quorum))
     if args.suite in ('all','isolation'): jobs.append(('isolation',isolation))
     for key,fn in jobs:

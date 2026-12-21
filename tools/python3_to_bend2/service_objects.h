@@ -4174,6 +4174,8 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         return so_new(PY3_SOBJ_NONE);
     }
     if(CMD("append")&&n==2&&x->kind==PY3_SOBJ_LIST)return so_add(x,0,b)?so_new(PY3_SOBJ_NONE):0;
+    if(CMD("list_index")&&n==2&&(x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE)){for(size_t i=0;i<x->count;i++)if(so_eq(b,x->items[i].v))return so_num(PY3_SOBJ_INT,(long long)i);return so_err("ValueError","value not in list");}
+    if(CMD("list_count")&&n==2&&(x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE)){long long c2=0;for(size_t i=0;i<x->count;i++)if(so_eq(b,x->items[i].v))c2++;return so_num(PY3_SOBJ_INT,c2);}
     if(CMD("get")&&(n==2||n==3)&&x->kind==PY3_SOBJ_DICT){if(!so_hashable(y,0))return so_err("TypeError","unhashable key");SORef r=so_lookup(x,b);return r?r:n==3?c:so_new(PY3_SOBJ_NONE);}
     if(CMD("in")&&n==2){if(y->kind==PY3_SOBJ_DICT||so_set_kind(y)){if(!so_hashable(x,0))return so_err("TypeError","unhashable key");return BOOL(so_lookup(y,a)!=0);}if(y->kind==PY3_SOBJ_LIST||y->kind==PY3_SOBJ_TUPLE){for(size_t i=0;i<y->count;i++)if(so_eq(a,y->items[i].v))return BOOL(1);return BOOL(0);}if(so_is_text(x)&&so_is_text(y))return BOOL(strstr(y->text,x->text)!=NULL);return so_err("TypeError","not iterable");}
     if(CMD("frozenset")&&!n)return so_new(PY3_SOBJ_FROZENSET);

@@ -9,6 +9,9 @@ Counts are cumulative operations, not a live-entry or per-cache byte estimate.
 from . import b03v7_bend_perf_smoke as v7
 
 POLICY = 'weak-term-keys-v1'
+WEAK_VALUE_POLICY = 'weak-term-keys+weak-memo-values-v1'
+# Recomputable pure memo tables; opens excluded (binder identity load-bearing).
+WEAK_VALUE_TABLES = ('teles', 'uses', 'spines', 'ground')
 # Match only the property declarations; the pinned source digest is independently
 # verified by Scope.prepare before these exact, fail-closed changes are applied.
 TABLES = ('teles', 'opens', 'uses', 'spines', 'ground')
@@ -32,6 +35,18 @@ class Sid03Memo<K extends object, V> extends WeakMap<K, V> {
     return super.set(key, value);
   }
 }
+class Sid03WeakValueMemo<K extends object, V> extends Sid03Memo<K, any> {
+  override get(key: K): V | undefined {
+    const stored = super.get(key);
+    if (stored instanceof WeakRef) return stored.deref();
+    return stored;
+  }
+  override set(key: K, value: V): this {
+    const stored = (value !== null && (typeof value === "object" || typeof value === "function"))
+      ? new WeakRef(value as object) : value;
+    return super.set(key, stored);
+  }
+}
 function sid03Memory(force: boolean): void {
   const runtime = (globalThis as any).Bun;
   const before = process.memoryUsage();
@@ -51,7 +66,7 @@ function sid03Memory(force: boolean): void {
 '''
 
 
-def transform(comp):
+def transform(comp, *, weak_values=False):
     # Capture only a single-line property declaration. No blanket Map rewrite.
     import re
     for name in TABLES:
@@ -68,7 +83,8 @@ def transform(comp):
         if not direct or not all(allowed(m) for m in direct):
             raise ValueError('SID03C term cache access drift: '+name)
         old = hits[0].group(0)
-        comp = v7.once(comp, old, old.replace('new Map', 'new Sid03Memo', 1).replace('(),', '("'+name+'"),'))
+        cls = 'Sid03WeakValueMemo' if weak_values and name in WEAK_VALUE_TABLES else 'Sid03Memo'
+        comp = v7.once(comp, old, old.replace('new Map', 'new '+cls, 1).replace('(),', '("'+name+'"),'))
     comp = v7.once(comp, 'let v8Reads: Set<number> | null = null;', SUPPORT+'\nlet v8Reads: Set<number> | null = null;')
     # Keep the same explicit collection points at pass boundaries; add earlier
     # collection opportunities inside a pass and report every sampled boundary.

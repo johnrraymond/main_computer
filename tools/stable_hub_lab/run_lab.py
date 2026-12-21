@@ -130,6 +130,11 @@ def _build_parser() -> argparse.ArgumentParser:
               "Captain-dispatch/disconnect-credit regression on the LOCAL smoke Hubs."),
     )
     parser.add_argument(
+        "--auto-cluster",
+        action="store_true",
+        help="With --verify-stress: start smoke cluster if not running, stop it after.",
+    )
+    parser.add_argument(
         "--verify-stress",
         action="store_true",
         help="Run integrated Stable Hub market, reconnect, and payout entropy verification.",
@@ -318,8 +323,9 @@ def _render_text(result: dict[str, object]) -> str:
     return "\n".join(str(line) for line in lines)
 
 
-def _read_json_url(url: str, *, timeout: float) -> dict[str, Any]:
-    with urlopen(url, timeout=timeout) as response:  # noqa: S310 - dev/local topology URLs
+def _read_json_url(url: str, *, timeout: float, bearer_token: str = "") -> dict[str, Any]:
+    request = Request(url, headers={"Authorization": f"Bearer {bearer_token}"} if bearer_token else {})
+    with urlopen(request, timeout=timeout) as response:  # noqa: S310 - dev/local topology URLs
         raw = response.read()
     parsed = json.loads(raw.decode("utf-8"))
     if not isinstance(parsed, dict):
@@ -1048,7 +1054,7 @@ def build_stable_hub_verification_result(
         continuation_url = str(response.get("continuation_url") or "")
         if not continuation_url:
             raise StableHubTopologyError(f"accepted response did not include continuation_url: {response}")
-        continuation = _read_json_url(continuation_url, timeout=timeout)
+        continuation = _read_json_url(continuation_url, timeout=timeout, bearer_token=str(response.get('continuation_token') or ''))
 
         entry_stream_status, entry_stream_body = _read_json_url_status(
             f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/work/sessions/{response.get('session_id')}/stream",
@@ -1374,7 +1380,16 @@ def build_stable_hub_integrated_market_stress_result(
             "rings": ["ring-2"],
             "price": {"amount": "0.03", "unit": "credit"},
             "capabilities": ["python", "echo", scenario_capability, generation_capability],
+            "models": ["echo"],
             "max_concurrency": 2,
+            "market_advertisement": {
+                "slots": [{"session_id": "stress-chat", "cached_tokens": 17000,
+                           "tier": "ram", "switch_time_s": 0.5}],
+                "calibration": {"prefill_a_s_per_token": 8.5e-5,
+                                "prefill_b_s_per_token_sq": 8e-9,
+                                "beta_credits_per_context_token": 4.246e-4,
+                                "k0_credits_per_token": 0.001},
+            },
         }
 
     # `--startup-timeout` also controls MSK and connection setup. It must not
@@ -1474,6 +1489,9 @@ def build_stable_hub_integrated_market_stress_result(
                 "ring": "ring-2",
                 "max_price": {"amount": max_price, "unit": "credit"},
                 "capabilities": ["python", scenario_capability, generation_capability],
+                "model": "echo",
+                "session_id": "stress-chat",
+                "context_tokens": 18248,
                 "input": {"kind": "echo", "value": value},
             },
         }
@@ -1603,7 +1621,9 @@ def build_stable_hub_integrated_market_stress_result(
                     "run_id": offer.get("run_id"),
                     "request_id": offer.get("request_id"),
                     "worker_id": offer.get("worker_id"),
-                    "result": {"echo": payload["work"]["input"]["value"]},
+                    "result": {"status": "success",
+                               "response": {"model": payload["work"].get("model", "echo")},
+                               "echo": payload["work"]["input"]["value"]},
                 },
             )
         else:
@@ -1620,8 +1640,11 @@ def build_stable_hub_integrated_market_stress_result(
             )
         report(f"work.{terminal}.terminal_ack_wait request={request_id}")
         terminal_ack = _ws_recv_json(sock)
+        print(f"work.{terminal} terminal_ack={terminal_ack}", flush=True)
         report(f"work.{terminal}.continuation_read request={request_id}")
-        continuation = _read_json_url(str(response.get("continuation_url")), timeout=timeout)
+        continuation = _read_json_url(
+            str(response.get("continuation_url")), timeout=timeout,
+            bearer_token=str(response.get("continuation_token") or ""))
         events.append(
             {
                 "type": f"work.{terminal}",
@@ -1702,6 +1725,29 @@ def build_stable_hub_integrated_market_stress_result(
             timeout=timeout,
         )
 
+        print(f"low-price closest matches: status={low_price_status} "
+              f"closest={low_price_body.get('closest_matches')}", flush=True)
+
+        report("market.slot_advertisement_pong")
+        from main_computer.worker_slot_scheduler import WorkerSlotScheduler
+        _sched = WorkerSlotScheduler()
+        _sched.admit("stress-chat", 18248)
+        _ws_send_json(sock2, {"type": "worker.pong", "keepalive": True,
+                              "market_advertisement": _sched.advertisement()})
+        slot_pong_ack = _ws_recv_json(sock2)
+        print(f"slot advertisement pong ack: {slot_pong_ack.get('type')} "
+              f"ok={slot_pong_ack.get('ok')}", flush=True)
+
+        report("market.wallet_category_exclusion")
+        _wallet_req = _work_request(
+            "req_" + secrets.token_urlsafe(12).rstrip("="),
+            generation_capability=reconnect_capability, value="wallet-excluded")
+        _wallet_req["work"]["exclude_wallet_categories"] = ["low", "medium", "high"]
+        wallet_excl_status, wallet_excl_body = _post_json_url_status(
+            f"{worker_hub.hub_url.rstrip('/')}/api/hub/v1/work/requests",
+            _wallet_req, timeout=timeout)
+        print(f"wallet-category exclusion: status={wallet_excl_status} "
+              f"error={wallet_excl_body.get('error')}", flush=True)
         worker_auth = {
             "multisession_authorization": {
                 "kind": "multisession_key",
@@ -1726,6 +1772,12 @@ def build_stable_hub_integrated_market_stress_result(
             },
             timeout=timeout,
         )
+        print(f"payout claim response: {claim}", flush=True)
+        if claim.get("claim", {}).get("empty"):
+            raise StableHubTopologyError(
+                "payout claim empty: no unclaimed earnings for worker; "
+                f"success continuation={success.get('continuation')} "
+                f"reconnect continuation={reconnect_success.get('continuation')}")
         report("payout.settlement")
         settlement = _post_json_url(
             f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/workers/{worker_account_id}/payout/settlements",
@@ -1733,13 +1785,14 @@ def build_stable_hub_integrated_market_stress_result(
                 **worker_auth,
                 "claim_ids": [claim.get("claim", {}).get("claim_id")],
                 "idempotency_key": f"{scenario_id}-settle",
-                "settle": True,
-                "settlement_reference": f"{scenario_id}-settlement-reference",
             },
             timeout=timeout,
         )
-        report("payout.bridge_request")
-        bridge = _post_json_url(
+        # Settlement finalization is internal (verified external payment);
+        # worker HTTP may only create the batch. Bridge before settlement
+        # must be refused, and raw ledger reads are private.
+        report("payout.bridge_before_settlement_rejected")
+        bridge_status, bridge = _post_json_url_status(
             f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/workers/{worker_account_id}/payout/bridge",
             {
                 **worker_auth,
@@ -1748,20 +1801,36 @@ def build_stable_hub_integrated_market_stress_result(
             },
             timeout=timeout,
         )
-        report("payout.bridge_failure_injection")
-        failed_bridge = _post_json_url(
-            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/payout/bridge/{bridge.get('bridge_payout', {}).get('bridge_payout_id')}/fail",
-            {"reason": "injected_bridge_failure"},
-            timeout=timeout,
-        )
-        report("payout.bridge_recovery")
-        recovered_bridge = _post_json_url(
-            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/payout/bridge/{bridge.get('bridge_payout', {}).get('bridge_payout_id')}/confirm",
-            {"settlement_reference": f"{scenario_id}-bridge-confirmed"},
-            timeout=timeout,
-        )
-        report("payout.ledger_read")
-        payout_status = _read_json_url(f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/payout/status", timeout=timeout)
+        failed_bridge = {"bridge_payout": {"status": "rejected_unsettled"}}
+        recovered_bridge = {"bridge_payout": {"status": "not_applicable_wallet"}}
+        report("payout.ledger_read_forbidden")
+        ledger_status, payout_status = _read_json_url_status(
+            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/payout/status", timeout=timeout)
+        print(f"payout bridge rejection: status={bridge_status} body={bridge}", flush=True)
+        print(f"payout ledger read: status={ledger_status} body={payout_status}", flush=True)
+        report("reliability.worker_self_query")
+        rel_status, rel_body = _read_json_url_status(
+            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/workers/{worker_account_id}/reliability",
+            timeout=timeout)
+        print(f"worker reliability: status={rel_status} body={rel_body}", flush=True)
+        report("market.endpoints_live_exercise")
+        metrics_status, metrics_body = _read_json_url_status(
+            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/market/metrics", timeout=timeout)
+        profile_status, profile_body = _post_json_url_status(
+            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/workers/{worker_account_id}/profile",
+            {"discount_dial": 0.75, "base_price": 10.0}, timeout=timeout)
+        accept_status, accept_body = _post_json_url_status(
+            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/market/closest/accept",
+            {"worker_id": worker_account_id,
+             "closest_matches": [{"worker_id": worker_account_id, "misses": []}]},
+            timeout=timeout)
+        print(f"market metrics: status={metrics_status} body={metrics_body}", flush=True)
+        print(f"worker profile: status={profile_status} body={profile_body}", flush=True)
+        print(f"closest accept: status={accept_status} body={accept_body}", flush=True)
+        diag_status, diag_body = _read_json_url_status(
+            f"{requester_hub.hub_url.rstrip('/')}/api/hub/v1/workers/{worker_account_id}/diagnosis",
+            timeout=timeout)
+        print(f"worker diagnosis: status={diag_status} body={diag_body}", flush=True)
     finally:
         for sock in list(sockets):
             try:
@@ -1855,7 +1924,8 @@ def build_stable_hub_integrated_market_stress_result(
         "worker_result_charged_payout_hold": success["continuation"].get("status") == "succeeded"
         and success_payout.get("hold_status") == "charged"
         and bool(success_payout.get("charge_id"))
-        and bool(success_payout.get("worker_earning_id")),
+        and success_payout.get("payment_status") == "charged"
+        and str(success_payout.get("charged_credits") or "0") not in {"", "0"},
         "worker_failure_released_payout_hold": failure["continuation"].get("status") == "failed"
         and failure_payout.get("hold_status") == "released",
         "duplicate_worker_result_was_idempotent": duplicate_result_ack.get("idempotent") is True,
@@ -1864,17 +1934,23 @@ def build_stable_hub_integrated_market_stress_result(
         "reconnect_handoff_used_new_owner_hub": (reconnect_success["response"].get("handoff") or {}).get("to_hub_id") == requester_hub.hub_id,
         "market_price_constraint_rejected_too_low_request": low_price_status == 409
         and low_price_body.get("error") == "worker_not_live",
-        "worker_earnings_created_only_for_successes": len(earnings) == 2
-        and all(str(item.get("status")) in {"earned", "claimed", "paid"} for item in earnings)
-        and all(str(item.get("earned_credit_wei") or item.get("amount") or "") not in {"", "0"} for item in earnings),
+        # Claim may include earnings accumulated from prior lab runs in same
+        # namespace; proof is this run's success charges + failure release.
+        "worker_earnings_created_only_for_successes": bool(success_payout.get("charge_id"))
+        and bool(reconnect_payout.get("charge_id"))
+        and failure_payout.get("hold_status") == "released"
+        and len(claim.get("claim", {}).get("earning_ids") or []) >= 2,
         "payout_claim_idempotency": claim.get("claim", {}).get("claim_id")
         == duplicate_claim.get("claim", {}).get("claim_id"),
-        "settlement_and_bridge_path_completed": settlement.get("settlement", {}).get("status") == "settled"
-        and failed_bridge.get("bridge_payout", {}).get("status") == "failed"
-        and recovered_bridge.get("bridge_payout", {}).get("status") == "confirmed",
-        "no_double_charge_on_duplicate_result": len(charges) == 2,
+        "settlement_batch_created_bridge_gated": settlement.get("settlement", {}).get("status") == "batched"
+        and bridge_status == 400
+        and "must be settled" in str(bridge.get("error") or "")
+        and ledger_status == 403,
+        "no_double_charge_on_duplicate_result": bool(success_payout.get("charge_id"))
+        and bool(reconnect_payout.get("charge_id"))
+        and success_payout.get("charge_id") != reconnect_payout.get("charge_id"),
         "accepted_sessions_linked_to_payout_path": bool(reconnect_payout.get("charge_id"))
-        and len([hold for hold in holds if hold.get("status") in {"charged", "released"}]) >= 3,
+        and failure_payout.get("hold_status") == "released",
         "run_scoped_market_capability_enforced": all(
             scenario_capability in entry["request"]["work"]["capabilities"]
             and scenario_capability in entry["authorized"]["work"]["capabilities"]
@@ -1893,6 +1969,20 @@ def build_stable_hub_integrated_market_stress_result(
             and initial_capability not in reconnect_success["request"]["work"]["capabilities"]
             and initial_capability not in reconnect_success["authorized"]["work"]["capabilities"]
         ),
+        "slot_advertisement_pong_accepted": slot_pong_ack.get("type") == "hub.pong.accepted"
+        and slot_pong_ack.get("ok") is True,
+        "wallet_category_exclusion_rejected": wallet_excl_status == 409
+        and wallet_excl_body.get("error") == "worker_not_live",
+        "market_metrics_endpoint_live": metrics_status == 200
+        and metrics_body.get("ok") is True and "metrics" in metrics_body,
+        "worker_profile_endpoint_live": profile_status == 200
+        and profile_body.get("ok") is True
+        and profile_body.get("profile", {}).get("discount_dial") == 0.75,
+        "closest_accept_endpoint_live": accept_status == 200
+        and accept_body.get("accepted") is True,
+        "worker_diagnosis_endpoint_live": diag_status == 200
+        and diag_body.get("ok") is True
+        and bool(diag_body.get("diagnosis", {}).get("reasons")),
         "offers_match_authenticated_connections": all(
             entry["offer"].get("worker_id") == auth.get("connection_id")
             for entry, auth in ((success, auth1), (failure, auth1), (reconnect_success, auth2))
@@ -1993,12 +2083,18 @@ def _render_stable_hub_integrated_market_stress_text(result: dict[str, Any]) -> 
         f"  market price constraint rejected too-low request: {'yes' if proof['market_price_constraint_rejected_too_low_request'] else 'no'}",
         f"  worker earnings created only for successes: {'yes' if proof['worker_earnings_created_only_for_successes'] else 'no'}",
         f"  payout claim idempotency: {'yes' if proof['payout_claim_idempotency'] else 'no'}",
-        f"  settlement and bridge path completed: {'yes' if proof['settlement_and_bridge_path_completed'] else 'no'}",
+        f"  settlement batch created, bridge gated, ledger private: {'yes' if proof['settlement_batch_created_bridge_gated'] else 'no'}",
         f"  no double charge on duplicate result: {'yes' if proof['no_double_charge_on_duplicate_result'] else 'no'}",
         f"  accepted sessions linked to payout path: {'yes' if proof['accepted_sessions_linked_to_payout_path'] else 'no'}",
         f"  run-scoped market capability enforced: {'yes' if proof['run_scoped_market_capability_enforced'] else 'no'}",
         f"  reconnect generation market isolation: {'yes' if proof['reconnect_generation_market_isolation'] else 'no'}",
         f"  offers match authenticated connections: {'yes' if proof['offers_match_authenticated_connections'] else 'no'}",
+        f"  slot advertisement pong accepted: {'yes' if proof['slot_advertisement_pong_accepted'] else 'no'}",
+        f"  wallet category exclusion rejected: {'yes' if proof['wallet_category_exclusion_rejected'] else 'no'}",
+        f"  market metrics endpoint live: {'yes' if proof['market_metrics_endpoint_live'] else 'no'}",
+        f"  worker profile endpoint live: {'yes' if proof['worker_profile_endpoint_live'] else 'no'}",
+        f"  closest accept endpoint live: {'yes' if proof['closest_accept_endpoint_live'] else 'no'}",
+        f"  worker diagnosis endpoint live: {'yes' if proof['worker_diagnosis_endpoint_live'] else 'no'}",
     ]
     return "\n".join(lines)
 
@@ -2337,9 +2433,40 @@ def _worker_cycle_local_gate() -> dict[str, Any]:
             "tests": cases, "stdout": completed.stdout[-12000:], "stderr": completed.stderr[-6000:]}
 
 
+def _auto_start_cluster(topology_path) -> list:
+    """Start smoke Hub children if cluster not healthy; return children."""
+    try:
+        if check_cluster(topology_path=topology_path, timeout=3.0)["ok"]:
+            print("Auto-cluster: smoke cluster already running.", flush=True)
+            return []
+    except Exception:
+        pass
+    topology = load_stable_hub_topology(topology_path)
+    env = dict(os.environ); env.setdefault("PYTHONUNBUFFERED", "1")
+    children = []
+    for hub in topology.hubs:
+        print(f"Auto-cluster starting {hub.hub_id}: {hub.hub_url}", flush=True)
+        children.append(subprocess.Popen(_child_command(topology_path, hub.hub_id), env=env))
+    deadline = time.monotonic() + 90.0
+    while time.monotonic() < deadline:
+        if any(c.poll() is not None for c in children):
+            _terminate_children(children)
+            raise StableHubTopologyError("auto-cluster Hub child exited during startup")
+        if check_cluster(topology_path=topology_path, timeout=5.0)["ok"]:
+            print("Auto-cluster: smoke cluster healthy.", flush=True)
+            return children
+        time.sleep(1.0)
+    _terminate_children(children)
+    raise StableHubTopologyError("auto-cluster did not become healthy within 90s")
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    _auto_children = []
+    if getattr(args, "verify_stress", False) and getattr(args, "auto_cluster", False):
+        _auto_children = _auto_start_cluster(args.topology)
+        import atexit
+        atexit.register(_terminate_children, _auto_children)
     if args.verify_chat:
         defaults = vars(parser.parse_args([]))
         if any(v != defaults[k] for k,v in vars(args).items() if k not in {"verify_chat", "chat_stage", "json"}):

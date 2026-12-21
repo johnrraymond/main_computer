@@ -954,6 +954,10 @@ class ViewportEnergyRoutesMixin:
             ),
             "maxConcurrency": intish(settings.get("maxConcurrency", settings.get("max_concurrency")), 1, minimum=1, maximum=1024),
             "executionMode": text(settings.get("executionMode", settings.get("execution_mode")), "worker_pull_v0"),
+            "discountDial": min(2.0, max(0.0, float(settings.get("discountDial") or 0.75)))
+                if str(settings.get("discountDial") or "").strip() else 0.75,
+            "basePrice": max(0.0, float(settings.get("basePrice") or 10.0))
+                if str(settings.get("basePrice") or "").strip() else 10.0,
         }
         # Hub targets are selected from network profiles/worker setup, not from a
         # user-editable pane.  Do not persist legacy settings["hubs"] entries; older
@@ -1100,6 +1104,9 @@ class ViewportEnergyRoutesMixin:
                     "hubUrl": str(settings.get("managedSLHUrl") or ""),
                     "authenticationState": "NOT_VERIFIED",
                 },
+                "marketValues": self._worker_market_values(
+                    settings=settings, status=status, session=session,
+                    ring=str(requested_ring_int)),
                 "policy": {
                     "sellerEnabled": bool(settings.get("sellerEnabled")),
                     "availabilityMode": self._normalize_worker_seller_availability_mode(
@@ -1115,6 +1122,42 @@ class ViewportEnergyRoutesMixin:
             self.server.signal("api-worker-mcel-observation-error", error=str(exc))
             self._send_json({"ok": False, "error": "Worker observation unavailable."},
                             status=HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def _worker_market_values(self, *, settings, status, session, ring):
+        """Readback: Hub-acknowledged published profile wins over local
+        settings; diagnosis computed with the Hub's own function from the
+        reliability report on hand, labelled local (no Hub metrics here,
+        so demand bucket stays unavailable rather than invented)."""
+        from main_computer.worker_market_backend import (
+            WorkerProfile, market_values_shape, selection_likelihood, worker_diagnosis)
+        accepted = session.get("accepted") if isinstance(session, dict) else None
+        market = accepted.get("market") if isinstance(accepted, dict) else None
+        market = market if isinstance(market, dict) else {}
+        published = market.get("discount_dial") is not None
+        profile = WorkerProfile(
+            dial=float(market["discount_dial"]) if published
+                else float(settings.get("discountDial") or 0.75),
+            base_price=(float(market["base_price"]) if market.get("base_price") is not None
+                        else float(settings["basePrice"]) if settings.get("basePrice") is not None
+                        else None))
+        report = (status.get("reliability") if isinstance(status, dict) else None) \
+            or (session.get("reliability") if isinstance(session, dict) else None)
+        live = bool(accepted)
+        diagnosis = worker_diagnosis(reliability_report=report, profile=profile,
+                                     live=live,
+                                     wallet_category=settings.get("walletCategory"))
+        likelihood = selection_likelihood(reliability_report=report, profile=profile,
+                                          live=live,
+                                          wallet_category=settings.get("walletCategory"))
+        diagnosis["selection_likelihood"] = likelihood["likelihood_bucket"]
+        return market_values_shape(
+            ring=ring, reliability_report=report,
+            slot_advertisement=(session.get("slot_advertisement")
+                                or session.get("market_advertisement")) if isinstance(session, dict) else None,
+            profile=profile, wallet_category=settings.get("walletCategory"),
+            credits_earned=settings.get("creditsEarned"), diagnosis=diagnosis,
+            profile_source="hub-published-profile" if published else "local-settings",
+            diagnosis_source="local-from-hub-reliability")
 
     def _handle_worker_settings_load(self) -> None:
         try:
@@ -1146,6 +1189,29 @@ class ViewportEnergyRoutesMixin:
             self._send_json({"ok": True, "settings": settings})
         except Exception as exc:
             self.server.signal("api-worker-settings-save-error", error=exc)
+            self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+    def _handle_worker_process_control(self) -> None:
+        try:
+            if not self._worker_ui_client_is_local():
+                self._send_json({"ok": False, "error": "Worker process control is only available to local viewport clients."}, status=HTTPStatus.FORBIDDEN)
+                return
+            body = self._read_json()
+            action = str(body.get("action") or "")
+            if action not in ("kill", "restart", "status"):
+                self._send_json({"ok": False, "error": "action must be kill, restart, or status"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            from main_computer.worker_market_backend import WorkerProcessBoundary
+            boundary = getattr(self.server, "worker_process_boundary", None)
+            if boundary is None:
+                boundary = self.server.worker_process_boundary = WorkerProcessBoundary()
+            receipt = (boundary.kill() if action == "kill"
+                       else boundary.restart() if action == "restart"
+                       else {"action": "status", "outcome": boundary.status()["state"]})
+            self.server.signal("api-worker-process-control", action=action, outcome=receipt.get("outcome"))
+            self._send_json({"ok": True, "receipt": receipt, "status": boundary.status()})
+        except Exception as exc:
+            self.server.signal("api-worker-process-control-error", error=exc)
             self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     def _handle_worker_hub_health(self) -> None:
@@ -1808,6 +1874,8 @@ class ViewportEnergyRoutesMixin:
             "models": models,
             "max_concurrency": 1,
             "active_sessions": max(0, int(active_jobs or 0)),
+            "discount_dial": float(settings.get("discountDial") or 0.75),
+            "base_price": float(settings.get("basePrice") or 10.0),
         }
 
     def _worker_runtime_multisession_authorization(

@@ -214,28 +214,44 @@ def author_messages(domain,brief,previous=None,observation=None):
     return [{'role':'system','content':SYSTEM},{'role':'user','content':json.dumps(user,ensure_ascii=True)}]
 
 
+def parse_stream(lines,deadline=None):
+    # Ollama streaming: content chunks then a final done chunk with metadata.
+    content=[]; result=None; chars=0
+    for line in lines:
+        if deadline is not None and time.monotonic()>deadline: raise TimeoutError('author overall deadline exceeded')
+        if not line.strip(): continue
+        chunk=strict_json(line.decode('utf-8') if isinstance(line,bytes) else line)
+        if chunk.get('error'): raise RuntimeError('Ollama error: '+str(chunk['error']))
+        piece=chunk.get('message',{}).get('content',''); content.append(piece); chars+=len(piece)
+        if chars>2_000_000: raise RuntimeError('Ollama response too large')
+        if chunk.get('done') is True: result=chunk
+    if result is None: raise RuntimeError('incomplete Ollama response: stream ended before done')
+    result=dict(result); result['message']={'role':'assistant','content':''.join(content)}
+    return result
+
 def chat(messages,a):
     # Only loopback; no credentials, no external services, no environment proxies.
+    # Streaming gives stall detection: socket timeout bounds silence between
+    # chunks (author_stall_timeout, default 180s), author_timeout bounds total.
+    # keep_alive holds the model across attempts/revision instead of paying a
+    # full reload (observed ~86s) after every call.
     domain=strict_json(messages[1]['content'])['domain']
-    payload={'model':a.model,'messages':messages,'stream':False,'format':author_schema(domain),'think':False,'keep_alive':0,
+    payload={'model':a.model,'messages':messages,'stream':True,'format':author_schema(domain),'think':False,'keep_alive':'10m',
              'options':{'num_predict':8192,'num_ctx':16384,'temperature':.2,'seed':getattr(a,'attempt_seed',a.seed)}}
     req=urllib.request.Request('http://127.0.0.1:11434/api/chat',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'},method='POST')
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    done=threading.Event(); start=time.monotonic()
+    done=threading.Event(); start=time.monotonic(); stall=getattr(a,'author_stall_timeout',600)
     def heartbeat():
         while not done.wait(30): print('BC03E WAIT author',int(time.monotonic()-start),'s',flush=True)
     threading.Thread(target=heartbeat,daemon=True).start()
     try:
-        with opener.open(req,timeout=a.author_timeout) as response:
-            raw=response.read(2_000_001)
+        with opener.open(req,timeout=stall) as response:
+            return parse_stream(response,deadline=start+a.author_timeout)
     finally: done.set()
-    if len(raw)>2_000_000: raise RuntimeError('Ollama response too large')
-    result=strict_json(raw.decode('utf-8'))
-    if result.get('error') or result.get('done') is not True: raise RuntimeError('incomplete Ollama response: '+str(result.get('error')))
-    return result
 
 
 def author(folder,domain,brief,a,row,previous_scene=None,previous_spec=None,observation=None,invoke=chat):
+    if folder.exists(): shutil.rmtree(folder)
     folder.mkdir(); messages=author_messages(domain,brief,previous_scene,observation)
     row['attempts']=[]
     lab.write(folder/'author-schema.json',author_schema(domain))
@@ -258,7 +274,12 @@ def author(folder,domain,brief,a,row,previous_scene=None,previous_spec=None,obse
             item.update(status='REJECTED',error=str(exc)); print('BC03E REJECTED',str(exc),flush=True)
             feedback='Validation failed: '+str(exc)+'. Correct the indicated field; use 3..6 source objects, radial count 2..3 (omit rotation entirely on radial nodes), and material keys m1/m2/m3. Return the complete corrected JSON scene. Preserve the intended scene, use short descriptions, and do not add unlisted keys.'
             if 'tessellation' in str(exc):
-                feedback='Validation failed: '+str(exc)+'. Your revision changed no actual form or placement. Make ONE concrete geometric change now: move at least one object position by 0.5 or more on an axis, OR change at least one scale axis by 25% or more, OR add/remove/replace an object, OR change a radial count/radius. Do NOT only change segments, rings, major, minor, or steps; those are tessellation and will be rejected again. Keep 3..6 source objects, radial count 2..3 with rotation omitted on radial nodes, material keys m1/m2/m3, short descriptions, no unlisted keys. Return the complete revised JSON scene.'
+                target=''
+                if previous_scene and previous_scene.get('objects'):
+                    o=previous_scene['objects'][0]; pos=o.get('position',[0,0,0])
+                    moved=[round(pos[0]+0.75,3),pos[1],pos[2]]
+                    target=f" Concrete example that WILL pass: keep every object identical except object '{o.get('id')}', whose position changes from {pos} to {moved}. Copy the previous scene exactly and make only that position change if unsure."
+                feedback='Validation failed: '+str(exc)+'. Your revision changed no actual form or placement. Make ONE concrete geometric change now: move at least one object position by 0.5 or more on an axis, OR change at least one scale axis by 25% or more, OR add/remove/replace an object, OR change a radial count/radius. Do NOT only change segments, rings, major, minor, or steps; those are tessellation and will be rejected again.'+target+' Keep 3..6 source objects, radial count 2..3 with rotation omitted on radial nodes, material keys m1/m2/m3, short descriptions, no unlisted keys. Return the complete revised JSON scene.'
             messages=messages+[{'role':'assistant','content':raw[:30000]},{'role':'user','content':feedback}]
             continue
         item['status']='ACCEPTED'; row['object_budget']=budget(scene,author_envelope=True); row.update(source_sha256=registry.digest(scene),geometry_signature=geometry_signature(spec),form_signature=form_signature(spec),counts=spec['counts'],models=sorted({o['model'] for o in spec['objects']}))
@@ -331,14 +352,24 @@ def review(folder):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--domain',choices=(*registry.DOMAINS,'all'),default='surface'); p.add_argument('--brief'); p.add_argument('--model',default=MODEL); p.add_argument('--seed',type=int,default=42)
-    p.add_argument('--attempts',type=int,default=3); p.add_argument('--author-timeout',type=int,default=900); p.add_argument('--offline',action='store_true'); p.add_argument('--pull',action='store_true'); p.add_argument('--image'); p.add_argument('--revision',default=REVISION); p.add_argument('--device',choices=('cuda','cpu'),default='cuda')
+    p.add_argument('--attempts',type=int,default=3); p.add_argument('--author-timeout',type=int,default=1800); p.add_argument('--author-stall-timeout',type=int,default=600); p.add_argument('--offline',action='store_true'); p.add_argument('--resume',type=Path,help='Resume an interrupted BC03E run directory, reusing completed initial author/render/inspect'); p.add_argument('--pull',action='store_true'); p.add_argument('--image'); p.add_argument('--revision',default=REVISION); p.add_argument('--device',choices=('cuda','cpu'),default='cuda')
     p.add_argument('--resolution',type=int,default=384); p.add_argument('--samples',type=int,default=32); p.add_argument('--threads',type=int,default=2); p.add_argument('--memory',default='4096m'); p.add_argument('--timeout',type=int,default=600)
     a=p.parse_args(argv)
     if a.brief and a.domain=='all': p.error('--brief requires one domain')
     if a.offline and a.pull: p.error('--offline and --pull conflict')
-    if not (1<=a.attempts<=5 and 0<=a.seed<=2**31-1 and a.author_timeout>0 and a.timeout>0 and 64<=a.resolution<=1024 and 1<=a.samples<=256 and 1<=a.threads<=8): p.error('experiment parameters out of bounds')
-    run=ROOT/'runtime'/'reports'/'bc03-blender'/'BC03E'/(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]); run.mkdir(parents=True); cache=run/'texture-cache'; cache.mkdir()
-    path=run/'report.json'; report=dict(schema='mc.bc03e.architect.v1',status='INCOMPLETE',production_admitted=False,ai_authorship_qualified=False,physical_simulation_qualified=False,semantic_accuracy_qualified=False,visual_improvement_qualified=False,texture_tileability_qualified=False,registry_sha256=registry.digest(registry.catalog()),guest_sha256=blender.sha(lab.GUEST),author_model=a.model,seed=a.seed,domains={})
+    if not (1<=a.attempts<=5 and 0<=a.seed<=2**31-1 and a.author_timeout>0 and a.author_stall_timeout>0 and a.timeout>0 and 64<=a.resolution<=1024 and 1<=a.samples<=256 and 1<=a.threads<=8): p.error('experiment parameters out of bounds')
+    if a.resume:
+        run=a.resume.resolve()
+        if not (run/'report.json').is_file(): p.error('--resume requires an existing BC03E run directory with report.json')
+        report=json.loads((run/'report.json').read_text(encoding='utf-8'))
+        if report.get('schema')!='mc.bc03e.architect.v1': p.error('--resume report schema mismatch')
+        report.update(status='INCOMPLETE'); report.pop('error',None); report.pop('traceback',None)
+        print('BC03E RESUME',run,flush=True)
+    else:
+        run=ROOT/'runtime'/'reports'/'bc03-blender'/'BC03E'/(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]); run.mkdir(parents=True)
+        report=dict(schema='mc.bc03e.architect.v1',status='INCOMPLETE',production_admitted=False,ai_authorship_qualified=False,physical_simulation_qualified=False,semantic_accuracy_qualified=False,visual_improvement_qualified=False,texture_tileability_qualified=False,registry_sha256=registry.digest(registry.catalog()),guest_sha256=blender.sha(lab.GUEST),author_model=a.model,seed=a.seed,domains={})
+    cache=ROOT/'runtime'/'cache'/'bc03e-textures'; cache.mkdir(parents=True,exist_ok=True)
+    path=run/'report.json'
     print('BC03E REPORT',path,flush=True); lab.write(path,report)
     try:
         tag,image=blender.choose_image(a.image)
@@ -348,10 +379,21 @@ def main(argv=None):
         if image['Os']!='linux': raise RuntimeError('Linux image required')
         report['image']={'tag':tag,'id':image['Id']}
         for domain in registry.DOMAINS if a.domain=='all' else (a.domain,):
-            brief=a.brief or BRIEFS[domain]; folder=run/domain; folder.mkdir(); row=report['domains'][domain]={'brief':brief,'initial':{},'revision':{}}
+            brief=a.brief or BRIEFS[domain]; folder=run/domain; folder.mkdir(exist_ok=True)
+            row=report['domains'].setdefault(domain,{'brief':brief,'initial':{},'revision':{}})
             lab.write(path,report)
-            s,initial=author(folder/'initial',domain,brief,a,row['initial']); lab.write(path,report)
-            observation=stage(folder/'initial',initial,cache,a,image['Id'],row['initial']); lab.write(path,report)
+            scene_path=folder/'initial'/'scene.json'
+            if scene_path.is_file() and row['initial'].get('inspection',{}).get('text'):
+                s=json.loads(scene_path.read_text(encoding='utf-8')); initial=registry.compile_scene(s)
+                observation=row['initial']['inspection']['text']
+                print('BC03E RESUME initial reused',domain,flush=True)
+            else:
+                if (folder/'initial').exists(): shutil.rmtree(folder/'initial')
+                row['initial']={}
+                s,initial=author(folder/'initial',domain,brief,a,row['initial']); lab.write(path,report)
+                observation=stage(folder/'initial',initial,cache,a,image['Id'],row['initial']); lab.write(path,report)
+            if (folder/'revision').exists():
+                shutil.rmtree(folder/'revision'); row['revision']={}; row.pop('checks',None)
             _,revised=author(folder/'revision',domain,brief,a,row['revision'],s,initial,observation); lab.write(path,report)
             stage(folder/'revision',revised,cache,a,image['Id'],row['revision'],final=True)
             row['checks']={'authored_geometry_changed':geometry_signature(initial)!=geometry_signature(revised),'final_replay_exact':all(row['revision']['checks'].values()),'actual_frames_inspected':all(row[k]['inspection']['pixel_sha256']==row[k]['renders'][0]['pixel_sha256'] for k in ('initial','revision')),'revision_frame_changed':row['initial']['renders'][0]['pixel_sha256']!=row['revision']['renders'][0]['pixel_sha256']}

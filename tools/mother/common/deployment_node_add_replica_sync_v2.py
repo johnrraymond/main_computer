@@ -1332,7 +1332,8 @@ def _candidate_genesis_dicts(value: Any) -> Iterable[Mapping[str, Any]]:
 
 def _discover_genesis(paths: PrivateStatePaths, private_state: PrivateStateReadResult, *, network: str, genesis_sha256: str) -> tuple[dict[str, Any], dict[str, Any]]:
     expected = _sha256(genesis_sha256, "genesis SHA-256")
-    search_roots = [paths.root / "actions", paths.root / "evidence"]
+    search_roots = [paths.root / "actions", paths.root / "evidence",
+                    paths.root / "harness-runs"]
     for root in search_roots:
         if not root.exists():
             continue

@@ -80,7 +80,7 @@ def native_page():
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.on('dialog',lambda d:d.accept())
             page.evaluate(BACKEND)
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function("() => window.__mcelWorker?.app.readState('state:wallet-guards')?.connectReady === true")
             yield page
             assert not errors, errors
@@ -161,7 +161,7 @@ def test_promoted_wallet_clicks_connect_disconnect_and_guard_mismatched_hub():
             errors = []
             page.on('pageerror', lambda exc: errors.append(str(exc)))
             page.evaluate(BACKEND)
-            page.set_content(render_worker_page(ROOT, canonical=True))
+            page.set_content(render_worker_page(ROOT, canonical=True), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet' && workerWalletOnlyContextVerified() && workerWalletHookState==='idle'")
             page.evaluate('''() => {
               window.walletRpc=[];

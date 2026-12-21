@@ -39,6 +39,7 @@ STABLE_WORKER_SESSION_FDB_VALUE_CHUNK_BYTES = int(
 STABLE_HUB_DEV_ACCOUNT_CREDITS = Decimal(os.environ.get("MAIN_COMPUTER_STABLE_HUB_DEV_ACCOUNT_CREDITS", "1000"))
 
 
+from main_computer.worker_market import match_cost_s, suffix_tokens
 from main_computer.worker_market_contract import (
     StableHubWorkerSessionError, _normalize_market_token, _normalize_market_tokens,
     _decimal_from_value, _decimal_to_string, normalize_price,
@@ -244,9 +245,34 @@ def _normalize_store(data: dict[str, Any] | None) -> dict[str, Any]:
     clean["market_workers"] = {
         str(key): dict(value) for key, value in market_workers.items() if isinstance(value, dict)
     }
-    clean["accepted_sessions"] = {
-        str(key): dict(value) for key, value in accepted_sessions.items() if isinstance(value, dict)
+    worker_reliability = clean.get("worker_reliability")
+    if not isinstance(worker_reliability, dict):
+        worker_reliability = {}
+    clean["worker_reliability"] = {
+        str(key): dict(value) for key, value in worker_reliability.items() if isinstance(value, dict)
     }
+    _profiles = clean.get("worker_profiles")
+    clean["worker_profiles"] = {
+        str(key): dict(value) for key, value in (_profiles.items() if isinstance(_profiles, dict) else [])
+        if isinstance(value, dict)
+    }
+    _sessions = {str(k): dict(v) for k, v in accepted_sessions.items() if isinstance(v, dict)}
+    # Prune terminal history: replay lives in disk parts, document keeps
+    # active + most recent terminal sessions only. Fewer bytes per finalize.
+    _terminal = [k for k, v in _sessions.items()
+                 if str(v.get("status") or "") in {"succeeded", "failed", "completed", "terminal"}
+                 and float(v.get("continuation_expires_at") or 0) <= time.time()]
+    _terminal.sort(key=lambda k: str(_sessions[k].get("created_at") or ""))
+    for _key in _terminal[:-32]:
+        del _sessions[_key]
+    for _value in _sessions.values():
+        _events = _value.get("stream_events")
+        if isinstance(_events, list) and len(_events) > 1:
+            _value["stream_events"] = _events[-1:]
+        _work = _value.get("work")
+        if isinstance(_work, dict) and "work_sha256" not in _work:
+            _value["work"] = _work_summary(_work)
+    clean["accepted_sessions"] = _sessions
     clean["work_request_index"] = {
         str(key): str(value) for key, value in work_request_index.items() if str(key) and str(value)
     }
@@ -274,9 +300,72 @@ def _normalize_store(data: dict[str, Any] | None) -> dict[str, Any]:
     clean["payout_deposit_intents"] = {
         str(key): dict(value) for key, value in payout_deposit_intents.items() if isinstance(value, dict)
     }
-    clean["payout_events"] = [dict(value) for value in payout_events if isinstance(value, dict)]
+    clean["payout_events"] = [dict(value) for value in payout_events if isinstance(value, dict)][-256:]
     clean.setdefault("version", STABLE_WORKER_SESSION_STORE_VERSION)
     return clean
+
+
+def _work_summary(work: dict[str, Any]) -> dict[str, Any]:
+    """Durable session record keeps metadata+hash, never prompt bodies."""
+    import hashlib as _hashlib
+    raw = json.dumps(work, sort_keys=True, default=str).encode("utf-8")
+    keep = {}
+    for key in ("model", "models", "operation", "capabilities", "required_capabilities",
+                "context_tokens", "max_tokens", "session_id",
+                "min_reliability", "exclude_wallet_categories", "hard_requirements",
+                "max_price", "ring", "partition"):
+        if key in work:
+            keep[key] = work[key]
+    if isinstance(work.get("input"), dict) and work["input"].get("kind"):
+        keep["input"] = {"kind": work["input"]["kind"]}
+    keep["work_sha256"] = _hashlib.sha256(raw).hexdigest()
+    keep["work_bytes"] = len(raw)
+    return keep
+
+
+def _event_summary(event: dict[str, Any]) -> dict[str, Any]:
+    """Stream replay keeps routing/status metadata, never content bits."""
+    import hashlib as _hashlib
+    raw = json.dumps(event, sort_keys=True, default=str).encode("utf-8")
+    keep = {k: event[k] for k in ("type", "status", "seq", "session_id", "request_id",
+            "run_id", "created_at", "hub_received_at", "model", "finish_reason",
+            "usage", "error") if k in event}
+    keep["event_sha256"] = _hashlib.sha256(raw).hexdigest()
+    keep["event_bytes"] = len(raw)
+    return keep
+
+
+_STREAM_PART_ROOT = Path(os.environ.get("MAIN_COMPUTER_STREAM_PART_ROOT", "runtime/stable-hub-stream-parts"))
+_STREAM_FLUSH_S = float(os.environ.get("MAIN_COMPUTER_STREAM_FLUSH_S", "1.0"))
+_stream_last_flush = 0.0
+
+def _stream_part_path(session_id: str, seq: int) -> Path:
+    return _STREAM_PART_ROOT / session_id / f"{seq:08d}.json"
+
+def _write_stream_part(session_id: str, event: dict[str, Any], *, force: bool = False) -> str:
+    """Stream parts to disk on timer/completion; doc keeps current part only."""
+    global _stream_last_flush
+    path = _stream_part_path(session_id, int(event.get("seq") or 0))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(event, default=str), encoding="utf-8")
+    now = time.monotonic()
+    if force or now - _stream_last_flush >= _STREAM_FLUSH_S:
+        _stream_last_flush = now
+    return str(path)
+
+def _read_stream_parts(session_id: str, after_seq: int = -1) -> list[dict[str, Any]]:
+    root = _STREAM_PART_ROOT / session_id
+    if not root.exists():
+        return []
+    out = []
+    for path in sorted(root.glob("*.json")):
+        try:
+            event = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if int(event.get("seq") or 0) > int(after_seq):
+            out.append(event)
+    return out
 
 
 class InMemoryStableWorkerSessionStore:
@@ -502,6 +591,14 @@ class FoundationDbStableWorkerSessionStore:
         self._open()
         return self._fdb.tuple.pack((self.namespace, "stable-hub", "worker_live_sessions", "chunks", int(index)))
 
+    def _section_key(self, section: str) -> bytes:
+        self._open()
+        return self._fdb.tuple.pack((self.namespace, "stable-hub", "sections", str(section)))
+
+    def _section_chunk_key(self, section: str, index: int) -> bytes:
+        self._open()
+        return self._fdb.tuple.pack((self.namespace, "stable-hub", "sections", str(section), int(index)))
+
     def _key(self) -> bytes:
         # Backward-compatible name for older tests/helpers that referenced the
         # original single-value store key.
@@ -529,6 +626,7 @@ class FoundationDbStableWorkerSessionStore:
             _configure_fdb_transaction_safety(tr)
             self._transaction_local.transaction = tr
             self._transaction_local.document_chunks = None
+            self._transaction_local.document_cache = None
             self._transaction_local.fdb_phase = None
             self._transaction_local.atomic_attempt = trace["attempts"]
             try:
@@ -545,6 +643,7 @@ class FoundationDbStableWorkerSessionStore:
                 self._transaction_local.fdb_phase = None
                 self._transaction_local.atomic_attempt = None
                 self._transaction_local.document_chunks = None
+                self._transaction_local.document_cache = None
                 self._transaction_local.transaction = None
 
         started = time.monotonic()
@@ -587,6 +686,25 @@ class FoundationDbStableWorkerSessionStore:
             _diagnose_fdb_store_operation(self.namespace, "read_meta", meta_started,
                                           error=meta_error,
                                           atomic_attempt=getattr(self._transaction_local, "atomic_attempt", None))
+        if isinstance(meta, dict) and meta.get("format") == "sections-gzip-json-v3":
+            import gzip as _gzip
+            sections = list(meta.get("sections") or [])
+            counts = dict(meta.get("section_chunks") or {})
+            payload = {}
+            for name in sections:
+                count = int(counts.get(name) or 1)
+                if count <= 1:
+                    raw = _fdb_value_bytes(tr[self._section_key(name)].wait())
+                else:
+                    parts = [_fdb_value_bytes(tr[self._section_chunk_key(name, i)].wait()) or b"" for i in range(count)]
+                    raw = b"".join(parts)
+                if raw:
+                    payload[name] = json.loads(_gzip.decompress(raw).decode("utf-8"))
+            normalized = _normalize_store(payload)
+            if getattr(self._transaction_local, "transaction", None) is tr:
+                import copy as _copy
+                self._transaction_local.document_cache = _copy.deepcopy(normalized)
+            return normalized
         chunk_count = int(meta.get("chunk_count") or 0) if isinstance(meta, dict) else 0
         if chunk_count > 0:
             parts: list[bytes] = []
@@ -609,12 +727,20 @@ class FoundationDbStableWorkerSessionStore:
                 _diagnose_fdb_store_operation(self.namespace, "read_chunks", chunks_started,
                                               error=chunk_error, chunk_count=chunk_count,
                                               atomic_attempt=getattr(self._transaction_local, "atomic_attempt", None))
-            payload = json.loads(b"".join(parts).decode("utf-8"))
+            raw = b"".join(parts)
+            if meta.get("format") == "chunked-gzip-json-v2":
+                import gzip as _gzip
+                raw = _gzip.decompress(raw)
+            payload = json.loads(raw.decode("utf-8"))
             if getattr(self._transaction_local, "transaction", None) is tr:
                 # Only an active atomic mutation may use this snapshot for
                 # changed-chunk writes. Reset on every FDB transaction retry.
                 self._transaction_local.document_chunks = tuple(parts)
-            return _normalize_store(payload if isinstance(payload, dict) else {})
+            normalized = _normalize_store(payload if isinstance(payload, dict) else {})
+            if getattr(self._transaction_local, "transaction", None) is tr:
+                import copy as _copy
+                self._transaction_local.document_cache = _copy.deepcopy(normalized)
+            return normalized
         # Existing one-key snapshots remain readable and migrate on first save.
         if getattr(self._transaction_local, "transaction", None) is tr:
             self._transaction_local.document_chunks = ()
@@ -622,42 +748,30 @@ class FoundationDbStableWorkerSessionStore:
         return _normalize_store(_json_loads(tr[legacy_key].wait()) or {})
 
     def _write_document(self, tr: Any, data: dict[str, Any], *, legacy_key: bytes, meta_key: bytes) -> None:
-        self._transaction_local.fdb_phase = "serialize_document"
-        encoded = _json_dumps(_normalize_store(data))
-        self._transaction_local.fdb_phase = "write_prepare"
-        chunk_size = max(4096, int(STABLE_WORKER_SESSION_FDB_VALUE_CHUNK_BYTES))
-        chunks = [encoded[index : index + chunk_size] for index in range(0, len(encoded), chunk_size)] or [b"{}"]
-        self._transaction_local.fdb_phase = "read_meta_before_write"
+        """Per-section keys: write only changed sections, all hubs see same FDB."""
+        import gzip as _gzip
+        normalized = _normalize_store(data)
+        cached = getattr(self._transaction_local, "document_cache", None) or {}
         previous_meta = _json_loads(tr[meta_key].wait()) or {}
-        self._transaction_local.fdb_phase = "write_chunks"
-        previous_count = int(previous_meta.get("chunk_count") or 0) if isinstance(previous_meta, dict) else 0
-        # Keep the metadata write on *every* save: it is the single conflict
-        # sentinel shared by all Hubs and prevents lost cross-process updates.
-        # Writing every unchanged 60 KB chunk on each heartbeat/selection was
-        # inflating FDB transactions even for a one-field change.
-        previous_chunks = (
-            getattr(self._transaction_local, "document_chunks", None)
-            if getattr(self._transaction_local, "transaction", None) is tr else None
-        )
-        for index, chunk in enumerate(chunks):
-            if previous_chunks is None or index >= len(previous_chunks) or chunk != previous_chunks[index]:
-                tr[self._chunk_key(index)] = chunk
-        for index in range(len(chunks), previous_count):
-            del tr[self._chunk_key(index)]
-        tr[meta_key] = _json_dumps(
-            {
-                "format": "chunked-json-v1",
-                "chunk_count": len(chunks),
-                "byte_count": len(encoded),
-                "chunk_size": chunk_size,
-                "updated_at": utc_now(),
-            }
-        )
+        section_chunks = dict(previous_meta.get("section_chunks") or {})
+        for section, value in normalized.items():
+            if cached.get(section) == value and previous_meta.get("format") == "sections-gzip-json-v3":
+                continue
+            encoded = _gzip.compress(json.dumps(value, default=str).encode("utf-8"), compresslevel=6)
+            chunks = [encoded[i:i+60000] for i in range(0, len(encoded), 60000)] or [b""]
+            section_chunks[section] = len(chunks)
+            if len(chunks) == 1:
+                tr[self._section_key(section)] = chunks[0]
+            else:
+                for i, chunk in enumerate(chunks):
+                    tr[self._section_chunk_key(section, i)] = chunk
+        tr[meta_key] = _json_dumps({
+            "format": "sections-gzip-json-v3",
+            "sections": sorted(normalized.keys()),
+            "section_chunks": section_chunks,
+            "updated_at": utc_now(),
+        })
         del tr[legacy_key]
-        if getattr(self._transaction_local, "transaction", None) is tr:
-            # A second load/save within the same atomic callback must compare
-            # against its own immediately preceding writes, not stale bytes.
-            self._transaction_local.document_chunks = tuple(chunks)
 
     def load(self) -> dict[str, Any]:
         self._open()
@@ -665,6 +779,10 @@ class FoundationDbStableWorkerSessionStore:
         meta_key = self._meta_key()
         active = getattr(self._transaction_local, "transaction", None)
         if active is not None:
+            cached = getattr(self._transaction_local, "document_cache", None)
+            if cached is not None:
+                import copy as _copy
+                return _copy.deepcopy(cached)
             return self._read_document(active, legacy_key=legacy_key, meta_key=meta_key)
 
         @self._fdb.transactional
@@ -693,6 +811,8 @@ class FoundationDbStableWorkerSessionStore:
         active = getattr(self._transaction_local, "transaction", None)
         if active is not None:
             self._write_document(active, data, legacy_key=legacy_key, meta_key=meta_key)
+            import copy as _copy
+            self._transaction_local.document_cache = _copy.deepcopy(_normalize_store(data))
             return
         # Deliberately disallow blind, out-of-transaction writes to live FDB:
         # they can overwrite another Hub's account/session changes.
@@ -2556,6 +2676,82 @@ class StableHubWorkerMarketDirectory:
         return sorted(records, key=lambda record: str(record.get("worker_id") or ""))
 
     @_atomic_stable_store_mutation
+    def record_reliability_outcome(self, *, worker_id: str, context_tokens: int, outcome: float) -> dict[str, Any]:
+        from main_computer.worker_reliability import record_outcome, reliability_report
+        worker_id = normalize_worker_id(worker_id)
+        with self._lock:
+            data = self.store.load()
+            # Reliability is durable per worker identity (wallet/account),
+            # not per connection: conn ids change every reconnect.
+            record = data.get("market_workers", {}).get(worker_id) or {}
+            key = str(record.get("worker_wallet_address")
+                      or record.get("worker_account_id") or worker_id)
+            rel = data.setdefault("worker_reliability", {})
+            rel[key] = record_outcome(rel.get(key),
+                                      context_tokens=context_tokens, outcome=outcome)
+            self.store.save(data)
+            return reliability_report(rel[key])
+
+    def get_reliability(self, worker_id: str) -> dict[str, Any]:
+        from main_computer.worker_reliability import reliability_report
+        worker_id = normalize_worker_id(worker_id)
+        with self._lock:
+            data = self.store.load()
+            rel = data.get("worker_reliability", {})
+            if worker_id in rel:
+                return reliability_report(rel.get(worker_id))
+            record = data.get("market_workers", {}).get(worker_id) or {}
+            key = str(record.get("worker_wallet_address")
+                      or record.get("worker_account_id") or worker_id)
+            return reliability_report(rel.get(key))
+
+    def list_reliability_reports(self) -> list[dict[str, Any]]:
+        from main_computer.worker_reliability import reliability_report
+        with self._lock:
+            data = self.store.load()
+            rel = data.get("worker_reliability", {})
+            return [reliability_report(v) for v in rel.values()]
+
+    def _profile_key(self, data, worker_id):
+        record = data.get("market_workers", {}).get(worker_id) or {}
+        return str(record.get("worker_wallet_address")
+                   or record.get("worker_account_id") or worker_id)
+
+    def get_worker_profile(self, worker_id: str) -> dict[str, Any] | None:
+        worker_id = normalize_worker_id(worker_id)
+        with self._lock:
+            data = self.store.load()
+            profiles = data.get("worker_profiles", {})
+            prof = profiles.get(worker_id) or profiles.get(self._profile_key(data, worker_id))
+            return dict(prof) if isinstance(prof, dict) else None
+
+    def list_worker_profiles(self) -> list[dict[str, Any]]:
+        with self._lock:
+            data = self.store.load()
+            return [dict(p) for p in data.get("worker_profiles", {}).values()
+                    if isinstance(p, dict)]
+
+    @_atomic_stable_store_mutation
+    def set_worker_profile(self, *, worker_id: str, discount_dial=None,
+                           base_price=None) -> dict[str, Any]:
+        worker_id = normalize_worker_id(worker_id)
+        with self._lock:
+            data = self.store.load()
+            key = self._profile_key(data, worker_id)
+            prof = data.setdefault("worker_profiles", {}).setdefault(key, {})
+            if discount_dial is not None:
+                if not (0.0 <= float(discount_dial) <= 2.0):
+                    raise ValueError("dial_out_of_range")
+                prof["discount_dial"] = float(discount_dial)
+            if base_price is not None:
+                if float(base_price) < 0:
+                    raise ValueError("base_price_negative")
+                prof["base_price"] = float(base_price)
+            prof.update({"source": "hub-published-profile", "updated_at": utc_now()})
+            self.store.save(data)
+            return dict(prof)
+
+    @_atomic_stable_store_mutation
     def record_worker_live(
         self,
         *,
@@ -2610,9 +2806,27 @@ class StableHubWorkerMarketDirectory:
                 "connected_at": str(owner.get("connected_at") or now),
                 "closed_at": "",
             }
+            if profile.get("discount_dial") is not None:
+                record["discount_dial"] = profile["discount_dial"]
+            if profile.get("base_price") is not None:
+                record["base_price"] = profile["base_price"]
             if assigned_ring is not None:
                 record["assigned_ring"] = assigned_ring
+            if profile.get("market_advertisement"):
+                record["market_advertisement"] = profile["market_advertisement"]
             records[worker_id] = record
+            # Published profile is durable and shared by every Hub in the
+            # cluster (same store section), keyed by account identity, not
+            # the connection-scoped worker_id.
+            if profile.get("discount_dial") is not None or profile.get("base_price") is not None:
+                _key = str(worker_wallet_address or worker_account_id or worker_id)
+                _prof = data.setdefault("worker_profiles", {}).setdefault(_key, {})
+                if profile.get("discount_dial") is not None:
+                    _prof["discount_dial"] = profile["discount_dial"]
+                if profile.get("base_price") is not None:
+                    _prof["base_price"] = profile["base_price"]
+                _prof.update({"worker_account_id": str(worker_account_id),
+                              "source": "hub-published-profile", "updated_at": now})
             self.store.save(data)
             return dict(record)
 
@@ -2769,6 +2983,83 @@ class StableHubWorkerMarketDirectory:
         except (ValueError, TypeError):
             return False
 
+    @staticmethod
+    def worker_wallet_category(data: dict[str, Any], wallet: str) -> str:
+        """Low/medium/high by bridged credits; unknown wallet = low."""
+        from main_computer.worker_market_contract import wallet_category
+        try:
+            account_id = wallet_account_id(wallet)
+            account = data.get("payout_accounts", {}).get(account_id)
+            if not isinstance(account, dict):
+                return "low"
+            raw = account.get("available_credit_wei")
+            wei = raw if type(raw) is int else int(raw) if isinstance(raw, str) and raw.isdecimal() else 0
+            return wallet_category(wei / 10**18)
+        except (ValueError, TypeError):
+            return "low"
+
+    @_atomic_stable_store_mutation
+    def touch_worker(self, *, worker_id: str, market_advertisement=None) -> None:
+        worker_id = normalize_worker_id(worker_id)
+        with self._lock:
+            data = self.store.load()
+            record = data.get("market_workers", {}).get(worker_id)
+            if isinstance(record, dict):
+                record["updated_at"] = utc_now()
+                if isinstance(market_advertisement, dict):
+                    from main_computer.worker_market import normalize_advertisement
+                    record["market_advertisement"] = normalize_advertisement(market_advertisement)
+                    print(f"HUB SLOT advertisement worker={worker_id} "
+                          f"slots={len(record['market_advertisement']['slots'])} "
+                          f"open={record['market_advertisement']['open_slots']}", flush=True)
+                self.store.save(data)
+
+    def _record_fresh(self, record, *, max_age_s=600):
+        try:
+            updated = datetime.fromisoformat(str(record.get("updated_at") or ""))
+            if updated.tzinfo is None:
+                updated = updated.replace(tzinfo=timezone.utc)
+            return (datetime.now(timezone.utc) - updated).total_seconds() <= max_age_s
+        except Exception:
+            return False
+
+    def closest_matches_for_work(self, work, *, limit=3):
+        """Beam closest-match over live stable when exact selection fails."""
+        from main_computer.closest_match import beam_closest_matches
+        from main_computer.worker_reliability import context_bucket, reliability_report
+        constraints = normalize_request_market_constraints(work)
+        with self._lock:
+            data = self.store.load()
+        rel_data = data.get("worker_reliability", {})
+        bucket = context_bucket(int(constraints.get("context_tokens") or 0))
+        workers = []
+        for record in data.get("market_workers", {}).values():
+            if not isinstance(record, dict) or record.get("status") != "live":
+                continue
+            if not self._record_fresh(record):
+                continue  # stale live record from a dead connection
+            _rkey = str(record.get("worker_wallet_address")
+                        or record.get("worker_account_id") or record.get("worker_id") or "")
+            report = reliability_report(rel_data.get(_rkey))
+            price = dict(record.get("price") or {})
+            _amt = float(_price_decimal(price)) if price else 0.0
+            if record.get("discount_dial") is not None:
+                _score = report["buckets"][bucket]["score"]
+                _amt = round(_amt * max(0.0, 1.0 - float(record["discount_dial"]) * (1.0 - _score)), 10)
+            workers.append(dict(
+                worker_id=record.get("worker_id"), rings=record.get("rings", []),
+                models=record.get("models", []),
+                price_credits=_amt,
+                reliability=report["buckets"][bucket]["score"],
+                backfill_suffix_tokens=None))
+        req = dict(ring=constraints["ring"], model=constraints["model"],
+                   max_price=(float(_price_decimal(dict(constraints["max_price"])))
+                              if constraints.get("max_price") else None),
+                   min_reliability=constraints.get("min_reliability"),
+                   hard=list(work.get("hard_requirements") or ["ring", "model"])
+                        if isinstance(work, dict) else ["ring", "model"])
+        return beam_closest_matches(workers, req, limit=limit, beam_width=512)
+
     def select_worker_for_work(
         self,
         work: Any,
@@ -2787,13 +3078,9 @@ class StableHubWorkerMarketDirectory:
         minimum = constraints["min_worker_bridge_credit_wei"]
         # One authoritative snapshot for balance and market selection; no exact
         # wallet balance is attached to the selected record.
-        if minimum:
-            with self._lock:
-                data = self.store.load()
-            records = [dict(r) for r in data.get("market_workers", {}).values() if isinstance(r, dict)]
-        else:
-            data = {}
-            records = self.list_workers()
+        with self._lock:
+            data = self.store.load()
+        records = [dict(r) for r in data.get("market_workers", {}).values() if isinstance(r, dict)]
         for record in records:
             if not self.meets_worker_balance(data, record.get("worker_wallet_address", ""), minimum):
                 continue
@@ -2801,6 +3088,8 @@ class StableHubWorkerMarketDirectory:
                 continue
             if record.get("status") != "live":
                 continue
+            if not self._record_fresh(record):
+                continue  # stale live record from a dead connection
             if required_ring not in [str(value) for value in record.get("rings", [])]:
                 continue
             worker_capabilities = set(str(value) for value in record.get("capabilities", []))
@@ -2817,16 +3106,63 @@ class StableHubWorkerMarketDirectory:
             if active_sessions >= max_concurrency:
                 continue
             worker_price = dict(record.get("price") or normalize_price(None))
+            # Effective price: published discount dial applied to the
+            # advertised price by bucket reliability. Candidate price is
+            # the effective price, so hold/settlement charge it directly.
+            _pricing = None
+            if record.get("discount_dial") is not None:
+                from main_computer.worker_reliability import context_bucket, reliability_report
+                _rel = data.get("worker_reliability", {}) if isinstance(data, dict) else {}
+                _rkey = str(record.get("worker_wallet_address")
+                            or record.get("worker_account_id") or record.get("worker_id") or "")
+                _bucket = context_bucket(int(constraints.get("context_tokens") or 0))
+                _score = reliability_report(_rel.get(_rkey))["buckets"][_bucket]["score"]
+                _factor = max(0.0, 1.0 - float(record["discount_dial"]) * (1.0 - _score))
+                _base_amt = _price_decimal(worker_price)
+                _eff_amt = (_base_amt * Decimal(str(_factor))).quantize(Decimal("0.0000000001"))
+                _pricing = {"source": "hub-effective-price",
+                            "base_amount": str(_base_amt),
+                            "discount_dial": float(record["discount_dial"]),
+                            "base_price": record.get("base_price"),
+                            "reliability_bucket": _bucket,
+                            "reliability_score": _score,
+                            "effective_amount": str(_eff_amt.normalize())}
+                worker_price = {**worker_price, "amount": _pricing["effective_amount"]}
             if max_price is not None:
                 max_price = dict(max_price)
                 if str(worker_price.get("unit") or "credit") != str(max_price.get("unit") or "credit"):
                     continue
                 if _price_decimal(worker_price) > _price_decimal(max_price):
                     continue
+            # Minimum reliability requirement: bucket score for this
+            # workload's context must meet requester's floor.
+            _min_rel = constraints.get("min_reliability")
+            if _min_rel is not None:
+                from main_computer.worker_reliability import context_bucket, reliability_report
+                _rel_data = data.get("worker_reliability", {}) if isinstance(data, dict) else {}
+                _rkey2 = str(record.get("worker_wallet_address")
+                             or record.get("worker_account_id") or record.get("worker_id") or "")
+                _report = reliability_report(_rel_data.get(_rkey2))
+                _bucket = context_bucket(int(constraints.get("context_tokens") or 0))
+                if _report["buckets"][_bucket]["score"] < float(_min_rel):
+                    continue
+            _wallet_category = self.worker_wallet_category(
+                data, record.get("worker_wallet_address", ""))
+            if _wallet_category in (constraints.get("exclude_wallet_categories") or []):
+                continue
             candidate = dict(record)
+            candidate["price"] = worker_price
+            if _pricing is not None:
+                candidate["pricing"] = _pricing
+            candidate["wallet_category"] = _wallet_category
             candidate["partition"] = required_ring
+            _adv = record.get("market_advertisement") or {}
+            _ctx = int(constraints.get("context_tokens") or 0)
+            _sid = str(constraints.get("session_id") or "")
+            candidate["backfill_suffix_tokens"] = (
+                suffix_tokens(_adv, _sid, _ctx) if _adv and _ctx else None)
             candidate["selection"] = {
-                "mode": "deterministic-price-worker-id",
+                "mode": "suffix-cost-then-price" if _adv and _ctx else "deterministic-price-worker-id",
                 "partition": required_ring,
                 "required_capabilities": sorted(required_capabilities),
                 "model": required_model,
@@ -2837,8 +3173,16 @@ class StableHubWorkerMarketDirectory:
         if not candidates:
             return None
 
+        def _suffix_cost(record):
+            adv = record.get("market_advertisement") or {}
+            ctx = int(constraints.get("context_tokens") or 0)
+            if not adv or not ctx:
+                return float("inf")
+            cost = match_cost_s(adv, str(constraints.get("session_id") or ""), ctx)
+            return float("inf") if cost is None else cost
         candidates.sort(
             key=lambda record: (
+                _suffix_cost(record),
                 str((record.get("price") or {}).get("unit") or "credit"),
                 _price_decimal(dict(record.get("price") or normalize_price(None))),
                 str(record.get("worker_id") or ""),
@@ -3042,7 +3386,7 @@ class StableHubAcceptedWorkSessionDirectory:
             "accepted_at": now,
             "cluster_id": self.cluster_id,
             "execution": execution,
-            "work": json.loads(json.dumps(work)),
+            "work": _work_summary(work),
             "worker_acceptance": json.loads(json.dumps(worker_acceptance)),
             "payout": json.loads(json.dumps(payout or {})),
             "stream_events": [
@@ -3141,7 +3485,10 @@ class StableHubAcceptedWorkSessionDirectory:
             if not clean_event.get("type"):
                 clean_event["type"] = "event"
             record = dict(record)
-            record["stream_events"] = [*events, clean_event]
+            part = _write_stream_part(session_id, clean_event)
+            record["stream_events"] = [clean_event]
+            record["stream_current_part"] = part
+            record["stream_next_seq"] = next_seq + 1
             sessions[session_id] = record
             self.store.save(data)
             return dict(clean_event)
@@ -3153,6 +3500,9 @@ class StableHubAcceptedWorkSessionDirectory:
             record = data.get("accepted_sessions", {}).get(session_id)
             if not isinstance(record, dict):
                 raise StableHubWorkerSessionError("accepted work session does not exist.")
+            parts = _read_stream_parts(session_id, after_seq)
+            if parts:
+                return parts
             events = record.get("stream_events")
             if not isinstance(events, list):
                 return []
@@ -3187,7 +3537,10 @@ class StableHubAcceptedWorkSessionDirectory:
         clean_event.setdefault("run_id", str(record.get("run_id") or ""))
         clean_event.setdefault("hub_received_at", utc_now())
         clean_event.setdefault("created_at", clean_event.get("hub_received_at") or utc_now())
-        record["stream_events"] = [*events, clean_event]
+        part = _write_stream_part(str(record.get("session_id") or ""), clean_event, force=True)
+        record["stream_events"] = [clean_event]
+        record["stream_current_part"] = part
+        record["stream_next_seq"] = next_seq + 1
         return clean_event
 
     @_atomic_stable_store_mutation

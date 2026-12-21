@@ -83,7 +83,7 @@ def test_financial_partition_and_monolithic_control_both_use_emitter(tmp_path,mo
 def test_compact_failure_prevents_financial_stage(tmp_path,monkeypatch):
     called=[]
     class FakeScope:
-        def __init__(self,*a):pass
+        def __init__(self,*a,**k):pass
         def qualify(self,*a):return {'status':'FAILED'}
     monkeypatch.setattr(c,'Scope',FakeScope)
     monkeypatch.setattr(v6,'run_flow_codec',lambda *a:{'status':'PASS'})

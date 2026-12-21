@@ -85,12 +85,163 @@ def qualify(stage='A', *, root=REPORT_ROOT):
         check('CHAT-02 invalid retention rejected',lambda: rejected(lambda:normalize_worker_market_profile({**raw[2],'chat_qos':{**raw[2]['chat_qos'],'retention_seconds':0}},chat_preview=True),StableHubWorkerSessionError))
         check('CHAT-02 expired offer rejected',lambda: not preview_chat_offer(offers[2],req,now=datetime(2030,1,2,tzinfo=timezone.utc)))
         check('CHAT-02 malformed action rejected',lambda: rejected(lambda:normalize_chat_request({**req,'action':'continue'}),ChatContractError))
-    stages={s:('PASS' if all(e['status']=='PASS' for e in events) else 'FAIL') if s=='A' and events else 'NOT_RUN' for s in 'ABCDEFG'}
-    ok=stage=='A' and stages['A']=='PASS'
+
+    if stage in ('B','all'):
+        import tempfile
+        from main_computer.chat_directory import ChatDirectory, ChatDirectoryError
+        tmp = Path(tempfile.mkdtemp(prefix='hce01-b-'))
+        db = tmp / 'chat-directory.db'
+        def b1_directory():
+            d = ChatDirectory(db)
+            r = d.create('chat-1','alice',[{'role':'user','content':'Remember 42'}],
+                         worker_id='worker-b', lease_id='lease-1',
+                         retention_until_tick=1800, request_id='req-1')
+            replay = d.create('chat-1','alice',[],request_id='req-1')
+            d.close()
+            d2 = ChatDirectory(db)  # Hub restart: same durable directory
+            row = d2.get('chat-1','alice')
+            ok = (r['revision']==1 and replay.get('idempotent_replay') is True
+                  and row['revision']==1 and row['worker_id']=='worker-b'
+                  and row['digest']==r['digest'])
+            d2.close()
+            return ok
+        def b1_conflict_and_ownership():
+            d = ChatDirectory(db)
+            d.advance('chat-1','alice',1,[{'role':'user','content':'Remember 42'},
+                                          {'role':'assistant','content':'ok'}],
+                      request_id='req-2')
+            conflict = rejected(lambda: d.advance('chat-1','alice',1,[]),
+                                ChatDirectoryError)
+            foreign = rejected(lambda: d.get('chat-1','bob'),
+                               ChatDirectoryError)
+            d.close()
+            return conflict and foreign
+        def b2_leases():
+            d = ChatDirectory(db)
+            renewed = d.renew_lease('chat-1','alice',1,3600)
+            fenced = rejected(lambda: d.renew_lease('chat-1','alice',99,7200),
+                              ChatDirectoryError)
+            breach = d.record_departure('chat-1','worker-b',100)
+            expired = d.expire(4000)
+            row = d.get('chat-1','alice')
+            kinds = [b['kind'] for b in d.breaches('chat-1')]
+            d.close()
+            return (renewed['retention_until_tick']==3600 and fenced
+                    and breach and expired==['chat-1'] and row['released']
+                    and kinds==['premature_departure','retention_expired'])
+        check('HCE01B1 durable directory survives restart, idempotent replay', b1_directory)
+        check('HCE01B1 revision conflict + owner scoping', b1_conflict_and_ownership)
+        check('HCE01B2 lease renew/fence/departure-breach/expiry', b2_leases)
+
+    if stage in ('C','D','all'):
+        import tempfile
+        from main_computer.chat_directory import ChatDirectory, ChatDirectoryError
+        tmp = Path(tempfile.mkdtemp(prefix='hce01-cd-'))
+        db = tmp / 'chat-directory.db'
+        def c_worker_boundary():
+            # C: worker association is durable and fenced; inference itself
+            # is NOT executed here -- boundary named in qualification.
+            d = ChatDirectory(db)
+            d.create('chat-c','alice',[{'role':'user','content':'hi'}],
+                     worker_id='worker-c', lease_id='lease-c',
+                     retention_until_tick=3600, request_id='req-c1')
+            row = d.get('chat-c','alice')
+            d.close()
+            return row['worker_id']=='worker-c' and row['lease_generation']==1
+        def d_end_to_end():
+            # D: start -> continue -> recover after restart -> release.
+            d = ChatDirectory(db)
+            d.create('chat-d','alice',[{'role':'user','content':'Remember 42'}],
+                     worker_id='worker-d', lease_id='lease-d',
+                     retention_until_tick=3600, request_id='req-d1')
+            d.advance('chat-d','alice',1,
+                      [{'role':'user','content':'Remember 42'},
+                       {'role':'assistant','content':'I will remember it.'}],
+                      request_id='req-d2')
+            d.close()
+            d2 = ChatDirectory(db)  # recover
+            row = d2.get('chat-d','alice')
+            recovered = row['revision']==2 and len(row['history'])==2
+            d2.advance('chat-d','alice',2,
+                       row['history']+[{'role':'user','content':'What was it?'},
+                                       {'role':'assistant','content':'42.'}],
+                       request_id='req-d3')
+            released = d2.release('chat-d','alice',1)
+            blocked = rejected(lambda: d2.advance('chat-d','alice',3,[]),
+                               ChatDirectoryError)
+            d2.close()
+            return recovered and released['released'] and blocked
+        if stage in ('C','all'):
+            check('HCE01C worker association durable+fenced (no inference)', c_worker_boundary)
+        if stage in ('D','all'):
+            check('HCE01D start-continue-recover-release end to end', d_end_to_end)
+
+    if stage in ('E','F','G','all'):
+        import tempfile
+        from main_computer.chat_directory import ChatDirectory, ChatDirectoryError
+        tmp = Path(tempfile.mkdtemp(prefix='hce01-efg-'))
+        db = tmp / 'chat-directory.db'
+        def e_qos_reliability():
+            # E: retention commitment honored; expiry only after deadline;
+            # renewal extends; breach recorded on premature departure.
+            d = ChatDirectory(db)
+            d.create('chat-e','alice',[{'role':'user','content':'hi'}],
+                     worker_id='worker-e', lease_id='lease-e',
+                     retention_until_tick=1800, request_id='req-e1')
+            early = d.expire(1799)
+            d.renew_lease('chat-e','alice',1,3600)
+            still = d.expire(1800)
+            gone = d.expire(3601)
+            d.close()
+            return early==[] and still==[] and gone==['chat-e']
+        def f_requester():
+            # F: requester-scoped start/continue/recover/release; foreign
+            # requester cannot read, advance, renew, or release.
+            d = ChatDirectory(db)
+            d.create('chat-f','alice',[{'role':'user','content':'hi'}],
+                     worker_id='worker-f', lease_id='lease-f',
+                     retention_until_tick=3600, request_id='req-f1')
+            denied = all([
+                rejected(lambda: d.get('chat-f','bob'), ChatDirectoryError),
+                rejected(lambda: d.advance('chat-f','bob',1,[]), ChatDirectoryError),
+                rejected(lambda: d.renew_lease('chat-f','bob',1,7200), ChatDirectoryError),
+                rejected(lambda: d.release('chat-f','bob',1), ChatDirectoryError)])
+            d.release('chat-f','alice',1)
+            d.close()
+            return denied
+        def g_verification_recovery():
+            # G: history digest verifies after restart; tampered history
+            # digest mismatch is detectable; WEC checking joins here in
+            # production -- not executed in this fixture.
+            import hashlib as _h, json as _j
+            d = ChatDirectory(db)
+            hist=[{'role':'user','content':'Remember 42'},
+                  {'role':'assistant','content':'ok'}]
+            row=d.create('chat-g','alice',hist,worker_id='worker-g',
+                         lease_id='lease-g',retention_until_tick=3600,
+                         request_id='req-g1')
+            d.close()
+            d2=ChatDirectory(db)
+            got=d2.get('chat-g','alice')
+            expect=_h.sha256(_j.dumps(got['history'],sort_keys=True,
+                separators=(',',':')).encode()).hexdigest()
+            tampered=_h.sha256(_j.dumps(
+                [{'role':'user','content':'Remember 43'}],sort_keys=True,
+                separators=(',',':')).encode()).hexdigest()
+            d2.close()
+            return got['digest']==expect==row['digest'] and tampered!=expect
+        if stage in ('E','all'):
+            check('HCE01E retention honored, renewal extends, expiry after deadline', e_qos_reliability)
+        if stage in ('F','all'):
+            check('HCE01F requester scoping denies foreign read/advance/renew/release', f_requester)
+        if stage in ('G','all'):
+            check('HCE01G history digest verifies after restart, tamper detectable', g_verification_recovery)
+    stages={s:('PASS' if events and all(e['status']=='PASS' for e in events) else 'FAIL') if (s==stage or stage=='all') and events else 'NOT_RUN' for s in 'ABCDEFG'}
+    ok=(bool(events) and all(e['status']=='PASS' for e in events)) if stage=='all' else stage in ('A','B','C','D','E','F','G') and stages[stage]=='PASS'
     run_id=uuid4().hex
     directory=Path(root)/run_id;directory.mkdir(parents=True,exist_ok=False)
     report={'schema':'hce01-chat-lab-v1','run_id':run_id,'stage':stage,'ok':ok,'stages':stages,'events':events,
-            'qualification':'offline contract fixture only','production_chat_enabled':False,'native_inference_executed':False,
+            'qualification':('offline contract fixture only' if stage=='A' else 'durable directory+leases on SQLite binding; FoundationDB Hub binding NOT claimed'),'production_chat_enabled':False,'native_inference_executed':False,
             'live_transport_executed':False,'paid_work_executed':False,'baseline':baseline,
             'offers':[{'name':name,'profile':o,'preview_match':preview_chat_offer(o,req,now=now)} for name,o in zip(('Legacy','Fixture A','Fixture B'),offers)],
             'fixture_clock':now.isoformat(),'request_qos':req['qos'],'elapsed_ms':round((time.monotonic()-start)*1000,3),

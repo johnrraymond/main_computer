@@ -40,6 +40,7 @@
     "intent:refresh-slh-target":["worker-observer","slh-target","observeWorkerSlhTarget","external-read",[]],
     "intent:refresh-identities":["worker-observer","identities","observeWorkerIdentities","external-read",[]],
     "intent:refresh-identity-status":["worker-observer","identity-status","observeWorkerIdentityStatus","external-read",[]],
+    "intent:refresh-market-values":["worker-observer","market-values","observeWorkerMarketValues","external-read",[]],
     "intent:select-destination":["worker-destination-control","select","selectWorkerDestination","consequential",["network","requestedRing"]],
     "intent:commit-hub-choice":["worker-hub-choice-control","save","saveWorkerHubChoice","consequential",["network"]],
     "intent:disconnect":["worker-destination-control","disconnect","disconnectWorkerDestination","consequential",[]],
@@ -53,10 +54,14 @@
       ["sellerTargetTokens","sellerCreditsPerToken","maxConcurrency","models","capability","executionMode"]],
     "intent:save-requester":["worker-marketplace-settings","requester","saveMarketplaceRequester","consequential",
       ["remoteEnabled","remoteMode","remoteCreditsPerToken","remoteMaxOutputTokens","remoteDailyLimit","remoteAskBeforeSpend","remoteOnlyWhenBusy"]],
+    "intent:save-market-profile":["worker-marketplace-settings","profile","saveWorkerMarketProfile","consequential",
+      ["discountDial","basePrice"]],
     "intent:register-offer":["worker-marketplace-actions","register","registerMarketplaceOffer","consequential",[]],
     "intent:work-now":["worker-marketplace-actions","work-now","startMarketplaceWorkNow","consequential",["minutes"]],
     "intent:finish-work-now":["worker-marketplace-actions","finish","finishMarketplaceWorkNow","consequential",[]],
-    "intent:pause-selling":["worker-marketplace-actions","pause","pauseMarketplaceSelling","consequential",[]]
+    "intent:pause-selling":["worker-marketplace-actions","pause","pauseMarketplaceSelling","consequential",[]],
+    "intent:kill-worker":["worker-marketplace-actions","kill-worker","killWorkerProcess","consequential",[]],
+    "intent:restart-worker":["worker-marketplace-actions","restart-worker","restartWorkerProcess","consequential",[]]
   });
   const walletProjections=Object.freeze({"guards": ["sessionReady", "connected", "connectReady", "disconnectReady", "faucetReady", "recoveryConfirmReady", "keyRequestReady", "keyRevokeReady", "balanceCheckReady", "fundingReady"], "session-reason": "sessionReason", "faucet-reason": "faucetReason", "key-reason": "keyReason", "funding-reason": "fundingReason", "readiness": ["walletAddress", "chainId", "walletPhase", "walletStatus", "recoveryConfirmed", "keyState"], "faucet-result": ["faucetStatus", "faucetTransaction", "faucetFrom", "faucetTo", "faucetAmount", "faucetChain", "faucetRuntime"], "emails": "recoveryEmails", "wallets": "recoveryWallets", "recovery-result": ["recoveryConfirmed", "walletStatus"], "key-result": ["keyState", "keyId", "keyCreated", "keyRevoked"], "balances": ["walletBalance", "bridgeBalance", "bridgeHeld", "bridgeSpent", "escrowAddress"], "funding-result": ["fundingStatus", "fundingTransaction", "fundingAmount"]});
   function walletProjection(key,row){
@@ -289,7 +294,11 @@
     }
     function project(data,operation){
       return operation==="destinations"?data.destinations:operation==="destination"?data.destination:
-        operation==="runtime"?data.runtime:operation==="slh-target"?data.slhTarget:data.policy;
+        operation==="runtime"?data.runtime:operation==="slh-target"?data.slhTarget:
+        operation==="market-values"?(data.marketValues||{ring:"3",reliabilitySource:"unavailable",
+          reliabilityOverall:"unavailable",reliabilityWorst:"unavailable",discountDial:"0.75",
+          basePrice:"unavailable",effectivePrice:"unavailable",slotsHeld:0,openAdvertisementSlot:0,freeSlotCapacity:0,
+          slotsSource:"local-scheduler",walletCategory:"low",creditsEarned:"unavailable",diagnosisReason:"unavailable",diagnosisLever:"unavailable",selectionLikelihood:"unavailable",demandBucket:"unavailable",ownPriceBucket:"unavailable",profileSource:"unavailable",diagnosisSource:"unavailable"}):data.policy;
     }
     return Object.freeze({
       authorize:req=>Boolean(specification(req)) && (
@@ -409,6 +418,17 @@
             throw Error("MCEL_WORKER:retry-postcondition-unverified");
           return observed.destination;
         }
+        if(req.intentId==="intent:save-market-profile"){
+          return runExclusive(async()=>{
+            const dial=Number(req.arguments.discountDial), base=Number(req.arguments.basePrice);
+            if(!(dial>=0&&dial<=2)||!(base>=0))throw Error("MCEL_WORKER:market-profile-out-of-range");
+            await json("/api/applications/worker/settings","POST",{
+              settings:{discountDial:dial,basePrice:base},
+              changed_fields:["discountDial","basePrice"]});
+            const data=await observe();
+            return project(data,"market-values");
+          });
+        }
         if(req.intentId==="intent:save-seller"||req.intentId==="intent:save-requester"){
           return runExclusive(async()=>{
             const args=req.arguments;
@@ -425,6 +445,15 @@
               try{bridge().setSeller(projected,next);}catch(_){}
             }
             return projected;
+          });
+        }
+        if(["intent:kill-worker","intent:restart-worker"].includes(req.intentId)){
+          return runExclusive(async()=>{
+            const action=req.intentId==="intent:kill-worker"?"kill":"restart";
+            const result=await json("/api/applications/worker/process-control","POST",{action});
+            if(!result?.ok)throw Error("MCEL_WORKER:process-control-not-acknowledged");
+            return {status:String(result.receipt?.outcome||action).toUpperCase(),
+              detail:"Supervisor "+action+": "+JSON.stringify(result.status||{})};
           });
         }
         if(["intent:register-offer","intent:work-now","intent:finish-work-now","intent:pause-selling"].includes(req.intentId)){

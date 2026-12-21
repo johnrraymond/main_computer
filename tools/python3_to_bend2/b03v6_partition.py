@@ -19,6 +19,24 @@ def spec(n,b,i):
         raise ValueError('unsupported boundary ABI: '+n)
     return {'id':i,'symbol':n,'params':[bake.PARAM.fullmatch(p)[1] for p in h[1]],'arity':len(h[1]),'return':ret[1],'body_sha256':sha(b.strip())}
 
+def seam_spec(n,b,i):
+    # Closure-splitting seam: Bool+String params, Bool encoded as String
+    # across the mailbox; caller wrapper keeps the original signature.
+    h=bake.header(b); ret=re.search(r' -> IO\((String|ServiceFlow)\):$',b.splitlines()[0])
+    if not h or not h[1] or not ret:raise ValueError('unsupported seam ABI: '+n)
+    names=[];types=[]
+    for p in h[1]:
+        m=re.fullmatch(r'\+?([A-Za-z_]\w*): (Bool|String)',p.strip())
+        if not m:raise ValueError('unsupported seam ABI: '+n)
+        names.append(m[1]);types.append(m[2])
+    if 'Bool' not in types:raise ValueError('seam without Bool: '+n)
+    return {'id':i,'symbol':n,'params':names,'arity':len(names),'return':ret[1],
+            'body_sha256':sha(b.strip()),'seam_types':types}
+
+def spec_any(n,b,i):
+    try:return spec(n,b,i)
+    except ValueError:return seam_spec(n,b,i)
+
 def plan(source, *, max_decls=2400, forced=None, promoted=None):
     """Low-level baseline/explicit ownership emitter; normal builds select affinity in plan_files."""
     prefix,blocks=bake.parse(source);g=bake.graph(blocks)
@@ -28,8 +46,8 @@ def plan(source, *, max_decls=2400, forced=None, promoted=None):
     methods=sorted(n for n in blocks if METHOD.fullmatch(n))
     promoted=set(promoted or ())
     if promoted & set(methods) or not promoted <= set(blocks):raise ValueError('invalid promoted boundary')
-    for n in promoted:spec(n,blocks[n],0)
-    roots=set(methods)|promoted; specs={n:spec(n,blocks[n],i+2) for i,n in enumerate(sorted(roots))}; cut={n:set() if n in roots else ds for n,ds in g.items()}
+    for n in promoted:spec_any(n,blocks[n],0)
+    roots=set(methods)|promoted; specs={n:spec_any(n,blocks[n],i+2) for i,n in enumerate(sorted(roots))}; cut={n:set() if n in roots else ds for n,ds in g.items()}
     base={n for n,b in blocks.items() if b.startswith('type ') or 'import "./' in b}
     # Include all named runtime declarations in the entry component. Pure
     # helpers may occur in multiple objects, but all SOF implementations are unique.
@@ -123,6 +141,18 @@ def Link.serve(+ticket: U32) -> IO(Unit):
   do IO<Unit>:
     target : U32 <- Link.target(ticket)
     Link.dispatch0(target,ticket)
+def Link.encBool(b: Bool) -> String:
+  match b:
+    case True{}:
+      "1"
+    case False{}:
+      "0"
+def Link.decBool(s: String) -> Bool:
+  match s:
+    case SCon{Chr{49},SNil{}}:
+      True{}
+    case _:
+      False{}
 def Link.pack(flow: ServiceFlow) -> String:
   match flow:
     case SFNormal{}:
@@ -152,7 +182,15 @@ def Link.unpack(payload: String) -> IO(ServiceFlow):
 '''
 
 def wrapper(s):
-    i=s['id']; params=', '.join('+'+a+': String' for a in s['params']); args=','.join(s['params']);ret=s['return']
+    i=s['id']; params=', '.join('+'+a+': String' for a in s['params']);ret=s['return']
+    if s.get('seam_types'):
+        orig=', '.join('+'+a+': '+t for a,t in zip(s['params'],s['seam_types']))
+        args=','.join('Link.encBool('+a+')' if t=='Bool' else a for a,t in zip(s['params'],s['seam_types']))
+        first=f'def Link.req{i}({params}) -> IO(U32):\n  import "./b03v6_bridge.c"\n\n'
+        first+=f'@unsafe def {s["symbol"]}({orig}) -> IO({ret}):\n  do IO<{ret}>:\n    event : U32 <- Link.req{i}({args})\n'
+        if ret=='String':return first+'    Link.await(event)\n\n'
+        return first+'    payload : String <- Link.await(event)\n    Link.unpack(payload)\n\n'
+    args=','.join(s['params'])
     first=f'def Link.req{i}({params}) -> IO(U32):\n  import "./b03v6_bridge.c"\n\n'
     first+=f'@unsafe def {s["symbol"]}({params}) -> IO({ret}):\n  do IO<{ret}>:\n    event : U32 <- Link.req{i}({args})\n'
     if ret=='String':return first+'    Link.await(event)\n\n'
@@ -162,7 +200,7 @@ def dispatcher(owned,specs):
     out=[]
     for j,n in enumerate(owned):
         s=specs[n];i=s['id'];ret=s['return'];args=','.join('a'+str(k) for k in range(s['arity']))
-        out.append(f'@unsafe def Link.dispatch{j}(+event: U32,ticket: U32) -> IO(Unit):\n  Link.choose{j}(U32.is_eq(event,{i}),event,ticket)\n\n@unsafe def Link.choose{j}(ok: Bool,event: U32,+ticket: U32) -> IO(Unit):\n  match ok:\n    case True{{}}:\n      do IO<Unit>:\n'+''.join(f'        a{k} : String <- Link.arg(ticket,{k})\n' for k in range(s['arity']))+f'        result : {ret} <- {n}({args})\n        Link.reply(ticket,'+('result' if ret=='String' else 'Link.pack(result)')+f')\n    case False{{}}:\n      Link.dispatch{j+1}(event,ticket)\n\n')
+        out.append(f'@unsafe def Link.dispatch{j}(+event: U32,ticket: U32) -> IO(Unit):\n  Link.choose{j}(U32.is_eq(event,{i}),event,ticket)\n\n@unsafe def Link.choose{j}(ok: Bool,event: U32,+ticket: U32) -> IO(Unit):\n  match ok:\n    case True{{}}:\n      do IO<Unit>:\n'+''.join(f'        a{k} : String <- Link.arg(ticket,{k})\n' for k in range(s['arity']))+f'        result : {ret} <- {'Link.seam'+str(i) if s.get('seam_types') else n}({args})\n        Link.reply(ticket,'+('result' if ret=='String' else 'Link.pack(result)')+f')\n    case False{{}}:\n      Link.dispatch{j+1}(event,ticket)\n\n')
     out.append(f'def Link.dispatch{len(owned)}(event: U32,ticket: U32) -> IO(Unit):\n  IO.die(Unit,1,"unexpected component request")\n')
     return ''.join(out)
 
@@ -227,8 +265,14 @@ def main() -> IO(Unit):
   Link.pump()
 '''
 
+def seam_adapter(s):
+    params=', '.join('+a'+str(k)+': String' for k in range(s['arity']))
+    args=','.join('Link.decBool(a'+str(k)+')' if t=='Bool' else 'a'+str(k) for k,t in enumerate(s['seam_types']))
+    return f"@unsafe def Link.seam{s['id']}({params}) -> IO({s['return']}):\n  {s['symbol']}({args})\n\n"
+
 def part_source(prefix,blocks,specs,part):
     body_names=set(part['bodies']); code=prefix+''.join(b.replace('def main(', 'def Link.original_main(',1) if n=='main' else b for n,b in blocks.items() if n in body_names)+'\n'+COMMON+'\n'+''.join(wrapper(specs[n]) for n in part['imports'])+dispatcher(part['owned'],specs)
+    code+=''.join(seam_adapter(specs[n]) for n in part['owned'] if specs[n].get('seam_types'))
     code+=WORKER_ENTRY if part['id'] else ROOT_ENTRY
     return reorder_bend_declarations(code)
 
