@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from main_computer.credit_units import exact_selection_credit_wei
+from main_computer.worker_market import normalize_advertisement
 from main_computer.chat_execution_contract import ChatContractError, normalize_chat_qos
 from main_computer.model_execution_contract import (
     ModelContractError, advertised_models, advertised_operations, request_contract,
@@ -113,6 +114,14 @@ def normalize_worker_market_profile(value: Any | None, *, chat_preview: bool = F
     if active_sessions > max_concurrency:
         raise StableHubWorkerSessionError("worker market active_sessions cannot exceed max_concurrency.")
     price = normalize_price(profile.get("price"), field_name="worker market price")
+    discount_dial = None
+    if profile.get("discount_dial") is not None:
+        discount_dial = float(profile["discount_dial"])
+        if not (0.0 <= discount_dial <= 2.0):
+            raise StableHubWorkerSessionError("worker market discount_dial must be between 0 and 2.")
+    base_price = None
+    if profile.get("base_price") is not None:
+        base_price = float(_decimal_from_value(profile["base_price"], field_name="worker market base_price"))
     result = {
         "rings": rings,
         "partitions": list(rings),
@@ -123,10 +132,30 @@ def normalize_worker_market_profile(value: Any | None, *, chat_preview: bool = F
         "max_concurrency": max_concurrency,
         "active_sessions": active_sessions,
     }
+    if discount_dial is not None:
+        result["discount_dial"] = discount_dial
+    if base_price is not None:
+        result["base_price"] = base_price
     if chat_qos is not None:
         result["chat_qos"] = chat_qos
+    advertisement = normalize_advertisement(profile.get("market_advertisement"))
+    if advertisement:
+        result["market_advertisement"] = advertisement
     return result
 
+
+WALLET_CATEGORIES = ("low", "medium", "high")
+# Bridged-credits wallet categories (user-approved thresholds 2026-12-20):
+# low <100, medium 100-<10,000, high >=10,000 bridged credits.
+WALLET_CATEGORY_THRESHOLDS_CREDITS = (100, 10_000)
+
+def wallet_category(bridged_credits: float) -> str:
+    low_max, medium_max = WALLET_CATEGORY_THRESHOLDS_CREDITS
+    if bridged_credits < low_max:
+        return "low"
+    if bridged_credits < medium_max:
+        return "medium"
+    return "high"
 
 def normalize_request_market_constraints(work: Any) -> dict[str, Any]:
     request = dict(work) if isinstance(work, dict) else {}
@@ -155,6 +184,13 @@ def normalize_request_market_constraints(work: Any) -> dict[str, Any]:
         "required_operations": list(required_operations),
         "max_price": max_price,
         "min_worker_bridge_credit_wei": minimum,
+        "session_id": str(request.get("session_id") or ""),
+        "context_tokens": max(0, int(request.get("context_tokens") or 0)),
+        "min_reliability": (max(0.0, min(1.0, float(request["min_reliability"])))
+                            if request.get("min_reliability") is not None else None),
+        "exclude_wallet_categories": [c for c in
+            (str(v).strip().lower() for v in (request.get("exclude_wallet_categories") or []))
+            if c in WALLET_CATEGORIES],
     }
 
 
