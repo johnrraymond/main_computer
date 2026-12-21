@@ -93,8 +93,14 @@ def scalar_assets(code,worker):
         start=text.index('static Term py3_scalar_run(')
         text='extern '+signature+';\n'+text[start:]
         old='((u32)f[0]==100?py3_service_objects(a,(size_t)n,b,(size_t)m,&r,&len):py3_scalar((u32)f[0],a,(size_t)n,b,(size_t)m,&r,&len))'
-        if text.count(old)!=1:raise ValueError('scalar adapter drift')
-        text=text.replace(old,'b03v_shared_scalar((unsigned)f[0],a,(size_t)n,b,(size_t)m,&r,&len)')
+        plain='py3_scalar((u32)f[0],a,(size_t)n,b,(size_t)m,&r,&len)'
+        # Parts whose closure never reaches service-object op 100 carry the
+        # plain scalar adapter; both forms must route to the shared runtime.
+        if text.count(old)==1:
+            text=text.replace(old,'b03v_shared_scalar((unsigned)f[0],a,(size_t)n,b,(size_t)m,&r,&len)')
+        elif text.count(plain)==1:
+            text=text.replace(plain,'b03v_shared_scalar((unsigned)f[0],a,(size_t)n,b,(size_t)m,&r,&len)')
+        else:raise ValueError('scalar adapter drift')
     else:
         text+='\n'+signature+' { return op==100 ? py3_service_objects(a,n,b,m,r,len) : py3_scalar(op,a,n,b,m,r,len); }\n'
     files['native_scalar_effects.c']=text.encode();return files

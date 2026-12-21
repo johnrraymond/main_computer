@@ -39,6 +39,12 @@ def project(tmp_path):
         '    return 0\n')
     git(dev, 'add', '.')
     git(dev, 'commit', '-qm', 'baseline')
+    # Deployment manifests live in ignored operator runtime; dispatch
+    # provisions them into the candidate with a receipt.
+    for network in ('mainnet', 'testnet'):
+        manifest = dev/'runtime/deployments'/network/'latest.json'
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text('{"network": "%s"}\n' % network)
     return dev, tmp_path/'candidate'
 
 
@@ -574,6 +580,7 @@ def test_public_dispatch_preserves_footer_as_last_output_on_blocker(tmp_path, mo
     root = tmp_path
     monkeypatch.setattr(lifecycle, 'select', lambda *a, **kw: root)
     monkeypatch.setattr(lifecycle, 'python_ready', lambda *a, **kw: None)
+    monkeypatch.setattr(lifecycle, 'provision_deployment_manifests', lambda *a, **kw: {})
     report = root/'release_reports/rc-new.json'
     report.parent.mkdir()
     def run(root, op, args):

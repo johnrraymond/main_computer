@@ -292,8 +292,17 @@ try{{
       const policy=await app.execute("intent:refresh-policy");
       const seller=await app.execute("intent:refresh-seller");
       const marketplace=await app.execute("intent:refresh-marketplace-status");
+      const marketValues=await app.execute("intent:refresh-market-values");
       complete=complete && runtime?.disposition==="completed" && policy?.disposition==="completed" &&
-        seller?.disposition==="completed" && marketplace?.disposition==="completed";
+        seller?.disposition==="completed" && marketplace?.disposition==="completed" &&
+        marketValues?.disposition==="completed";
+    }} else if(view==="defaults"){{
+      const policy=await app.execute("intent:refresh-policy");
+      const seller=await app.execute("intent:refresh-seller");
+      const requester=await app.execute("intent:refresh-requester");
+      const marketValues=await app.execute("intent:refresh-market-values");
+      complete=complete && policy?.disposition==="completed" && seller?.disposition==="completed" &&
+        requester?.disposition==="completed" && marketValues?.disposition==="completed";
     }} else if(view==="requester"){{
       const requester=await app.execute("intent:refresh-requester");
       complete=complete && requester?.disposition==="completed";

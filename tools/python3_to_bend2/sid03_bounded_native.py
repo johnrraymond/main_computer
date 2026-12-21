@@ -145,7 +145,7 @@ def probe_target(manifest, part_id, cache):
     return result
 
 
-def native_preconditions(folder, manifest, source, bend, cc, env, budget, cache, stage, *, scratch=None, probe_only=False):
+def native_preconditions(folder, manifest, source, bend, cc, env, budget, cache, stage, *, scratch=None, probe_only=False, weak_values=False):
     # Preserve the prior native bridge gates. The Stable Hub-specific live
     # Temporal exclusion guard cannot be used on SLH (it would start SLH).
     stage('FLOW_CODEC', lambda: v6.run_flow_codec(folder/'flow_codec', bend, cc, env, budget))
@@ -153,7 +153,7 @@ def native_preconditions(folder, manifest, source, bend, cc, env, budget, cache,
     stage('CONCURRENT_MAILBOX', lambda: v6.run_probe(folder/'concurrent', v6.concurrent_source, bend, cc, env, budget, cache, min_pending=2))
     from .sid03_compact_emitter import Scope
     require(scratch is not None, 'compact emitter scratch required')
-    scope = Scope(scratch, folder/'compact', env, budget)
+    scope = Scope(scratch, folder/'compact', env, budget, weak_values=weak_values)
     stage('COMPACT_EMITTER_CONTROLS', lambda: scope.qualify(folder))
     if probe_only:
         return scope
@@ -164,7 +164,7 @@ def native_preconditions(folder, manifest, source, bend, cc, env, budget, cache,
     return scope
 
 
-def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_GIB, cache=None, probe_part=None):
+def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_GIB, cache=None, probe_part=None, weak_values=False):
     root, previous, folder = Path(root).resolve(), Path(previous).resolve(), Path(folder).resolve()
     require(4 <= budget_gib <= DEFAULT_BUDGET_GIB, 'SID03 stage memory budget must be between 4 and 12 GiB')
     base = (root/REPORT_DIR).resolve()
@@ -180,7 +180,7 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
               'service': 'slh', 'previous_run': str(previous), 'source_only': source_only,
               'stage_memory_budget_bytes': budget, 'stages': {}, 'production_promotion': False,
               'whole_service_execution': 'NOT_RUN', 'whole_service_refinement': 'NOT_ESTABLISHED',
-              'resume': str(cache) if cache else None, 'probe_part': probe_part}
+              'resume': str(cache) if cache else None, 'probe_part': probe_part, 'weak_memo_values': weak_values}
 
     def save():
         atomic_json(folder/'report.json', report)
@@ -254,7 +254,7 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
             env.pop(key, None)
         env.update(BENDRTS='', BEND_NO_TELEMETRY='1')
         with tempfile.TemporaryDirectory(prefix='sid03-compact-emitter-') as scratch:
-            scope = native_preconditions(folder, manifest, candidate, bend, cc, env, budget, cache, stage, scratch=Path(scratch), probe_only=probe_part is not None)
+            scope = native_preconditions(folder, manifest, candidate, bend, cc, env, budget, cache, stage, scratch=Path(scratch), probe_only=probe_part is not None, weak_values=weak_values)
             emitter = scope.bind(manifest)
             if probe_part is not None:
                 emitter.check_plan(manifest)
@@ -298,6 +298,7 @@ def main(argv=None):
     p.add_argument('--source-only', action='store_true', help='emit and verify the plan without native tools')
     p.add_argument('--budget-gib', type=float, default=DEFAULT_BUDGET_GIB)
     p.add_argument('--resume', type=Path, help='retained SID03 run; reuse only exact verified object recipes')
+    p.add_argument('--weak-memo-values', action='store_true', help='experimental weak-value memo tables (opens excluded)')
     p.add_argument('--probe-part', type=int, help='compile only this full SLH component after fresh small controls; no link or service qualification')
     a = p.parse_args(argv)
     if a.probe_part is not None and (a.probe_part < 0 or a.source_only):
@@ -310,7 +311,7 @@ def main(argv=None):
         if routed is not None:
             return routed
     folder = ROOT/REPORT_DIR/('run-' + uuid.uuid4().hex[:16])
-    report = run(ROOT, a.run, folder, source_only=a.source_only, budget_gib=a.budget_gib, cache=a.resume, probe_part=a.probe_part)
+    report = run(ROOT, a.run, folder, source_only=a.source_only, budget_gib=a.budget_gib, cache=a.resume, probe_part=a.probe_part, weak_values=a.weak_memo_values)
     print('SID03', report['status'], report.get('diagnostic', ''), flush=True)
     print('REPORT', folder/'report.json', flush=True)
     return 0 if report['status'] in (BUILT, PLANNED, PROBED) else 2

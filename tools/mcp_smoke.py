@@ -16,10 +16,30 @@ import time
 import uuid
 
 
-def serve() -> None:
+class NegotiationTrace:
+    """Observe HTTP negotiation without logging credentials or changing responses."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        allowed = {b'accept', b'content-type', b'user-agent', b'mcp-protocol-version'}
+        headers = {k.decode(): v.decode('latin-1') for k, v in scope.get('headers', []) if k.lower() in allowed}
+        names = {k.lower() for k, _ in scope.get('headers', [])}
+        trace = uuid.uuid4().hex[:12]
+        print('MC_MCP_HTTP ' + json.dumps({'id': trace, 'method': scope['method'], 'path': scope['path'], 'headers': headers, 'authorization_present': b'authorization' in names, 'session_present': b'mcp-session-id' in names}), file=sys.stderr, flush=True)
+        async def traced_send(message):
+            if message['type'] == 'http.response.start':
+                print('MC_MCP_HTTP ' + json.dumps({'id': trace, 'status': message['status']}), file=sys.stderr, flush=True)
+            await send(message)
+        await self.app(scope, receive, traced_send)
+
+
+def serve(transport='stdio', host='127.0.0.1', port=8765, trace_http=False) -> None:
     from mcp.server.fastmcp import FastMCP
 
-    server = FastMCP('mc-disposable-smoke')
+    server = FastMCP('mc-disposable-smoke', host=host, port=port)
     records = {'sample': 'mc-' + secrets.token_hex(12)}
 
     @server.tool()
@@ -27,6 +47,8 @@ def serve() -> None:
         """Return the value of a disposable record by key."""
         if key not in records:
             raise ValueError('unknown record')
+        if transport == 'streamable-http':
+            print(f'MC_MCP_FIXTURE {datetime.now(timezone.utc).isoformat()} key={key} value={records[key]}', file=sys.stderr, flush=True)
         return records[key]
 
     @server.resource('smoke://fixture/info')
@@ -37,7 +59,11 @@ def serve() -> None:
     def lookup_prompt(key: str) -> str:
         return f'Look up record {key}.'
 
-    server.run(transport='stdio')
+    if transport == 'streamable-http' and trace_http:
+        import uvicorn
+        uvicorn.run(NegotiationTrace(server.streamable_http_app()), host=host, port=port)
+    else:
+        server.run(transport=transport)
 
 
 def require(condition: bool, message: str) -> None:
@@ -78,7 +104,19 @@ async def run(args, report) -> None:
     from pydantic import AnyUrl
 
     params = StdioServerParameters(command=sys.executable, args=[str(Path(__file__).resolve()), '--fixture-server'])
-    async with stdio_client(params) as (read, write):
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def connection():
+        if args.transport == 'stdio':
+            async with stdio_client(params) as streams:
+                yield streams
+        else:
+            from mcp.client.streamable_http import streamablehttp_client
+            async with streamablehttp_client(f'http://{args.host}:{args.port}/mcp') as (read, write, _):
+                yield read, write
+
+    async with connection() as (read, write):
         async with ClientSession(read, write) as session:
             async def handshake():
                 result = await session.initialize()
@@ -152,13 +190,19 @@ async def run(args, report) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fixture-server', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--transport', choices=['stdio', 'streamable-http'], default='stdio')
+    parser.add_argument('--host', choices=['127.0.0.1'], default='127.0.0.1', help='Loopback only: unauthenticated disposable fixture')
+    parser.add_argument('--trace-http', action='store_true', help='Log HTTP negotiation without credentials')
+    parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--model', help='Optional installed Ollama model, via MC provider')
     parser.add_argument('--ollama-url', default='http://localhost:11434')
     parser.add_argument('--timeout', type=float, default=20)
     parser.add_argument('--model-timeout', type=float, default=600)
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error('port must be between 1 and 65535')
     if args.fixture_server:
-        serve()
+        serve(args.transport, args.host, args.port, args.trace_http)
         return 0
     if args.timeout <= 0 or args.model_timeout <= 0:
         parser.error('timeouts must be positive')
@@ -184,7 +228,7 @@ def main() -> int:
             status, rc = ('PASS_MODEL_ROUNDTRIP' if args.model else 'PASS_PROTOCOL_ONLY'), 0
     path = Path(__file__).resolve().parents[1] / 'runtime' / 'reports' / 'mcp_smoke' / uuid.uuid4().hex / 'report.json'
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({'schema': 'mc.mcp-smoke.v1', 'status': status, 'timestamp': datetime.now(timezone.utc).isoformat(), 'sdk': sdk, 'model': args.model, 'checks': report.checks, 'scope': 'disposable local stdio fixture; no production MCP integration'}, indent=2), encoding='utf-8')
+    path.write_text(json.dumps({'schema': 'mc.mcp-smoke.v1', 'status': status, 'timestamp': datetime.now(timezone.utc).isoformat(), 'sdk': sdk, 'model': args.model, 'checks': report.checks, 'scope': f'disposable local {args.transport} fixture; no production MCP integration'}, indent=2), encoding='utf-8')
     print(f'MC_MCP_SMOKE {status} report={path}', flush=True)
     return rc
 

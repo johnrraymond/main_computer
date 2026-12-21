@@ -148,7 +148,7 @@
         "generated-composition-invalid");
       const tags={root:"main",queries:"section",collection:"section","selection-echo":"aside",
         evidence:"footer",results:"section",controls:"section",operations:"section",document:"section",navigation:"nav",
-        task:"section",commands:"section",inspection:"aside"};
+        task:"section",commands:"section",inspection:"aside",defaults:"section"};
       const allowedPurposes=new Set(["monitor","compare","inspect","navigate","manage"]);
       assert(allowedPurposes.has(composition.purpose),"generated-purpose-invalid");
       const usedRecipes=new Set();
@@ -157,7 +157,7 @@
         .filter(r=>["navigation","mode-selector"].includes(r.role))
         .map(r=>"interface-region:generated-navigation-"+r.id.split(".").pop()));
       const authoredTaskIds=new Set((surface.interfaceIntent?.regions||[])
-        .filter(r=>["task","operational","commands","inspector"].includes(r.role))
+        .filter(r=>["task","operational","commands","inspector","defaults"].includes(r.role))
         .map(r=>"interface-region:generated-"+(r.role==="inspector"?"inspection":r.role==="operational"?"task":r.role)+"-"+r.id.split(".").pop()));
       for (const n of surface.nodes || []) {
         if(n.visibleWhen)validateVisibility(n.visibleWhen,states,modeStates);
@@ -170,12 +170,12 @@
         const expectedTasks=composition.policy==="mcel.semantic-structure.p3" &&
           composition.purpose==="monitor" && ["collection","results"].includes(r.recipe)
           ? ["monitor"] : [];
-        if(["task","commands","inspection"].includes(r.recipe))assert(typeof r.semanticTitle==="string" &&
+        if(["task","commands","inspection","defaults"].includes(r.recipe))assert(typeof r.semanticTitle==="string" &&
           /^[a-z][a-z0-9-]*$/.test(r.semanticTitle),"generated-task-title-invalid");
         const namedNavigation=r?.recipe==="navigation" && authoredNavigationIds.has(r.id);
-        const namedTask=["task","commands","inspection"].includes(r?.recipe) && authoredTaskIds.has(r.id);
+        const namedTask=["task","commands","inspection","defaults"].includes(r?.recipe) && authoredTaskIds.has(r.id);
         assert(r && tags[r.recipe] === r.nativeTag && !usedRegionIds.has(r.id) &&
-          (["navigation","task","commands","inspection"].includes(r.recipe) || !usedRecipes.has(r.recipe)) &&
+          (["navigation","task","commands","inspection","defaults"].includes(r.recipe) || !usedRecipes.has(r.recipe)) &&
           Array.isArray(r.members) && Array.isArray(r.tasks) &&
           JSON.stringify(r.tasks)===JSON.stringify(expectedTasks) &&
           Array.isArray(r.reasons) && r.reasons.length > 0 &&
@@ -223,7 +223,7 @@
           (a.members||[]).some(m=>ref(m)===n.id));
         const recipe=navigationMembers.has(n.id) ? "navigation" :
           ["task","operational"].includes(declared?.role) ? "task" : declared?.role==="commands" ? "commands" :
-          declared?.role==="inspector" ? "inspection" :
+          declared?.role==="inspector" ? "inspection" : declared?.role==="defaults" ? "defaults" :
           composition.policy==="mcel.semantic-structure.p3" &&
           ["form","control"].includes(n.nodeKind) && referenced?.risk==="consequential"
           ? "operations" : n.nodeKind==="state-value"
@@ -4488,8 +4488,8 @@
         const titles={navigation:"Navigation",queries:"Observation query",collection:"Observed records",
           "selection-echo":"Selected record",evidence:"Operation evidence",
           results:"Measurements and results",controls:"Available controls",operations:"Operations",document:"Document",
-          task:"Task",commands:"Commands",inspection:"Service details"};
-        if(["task","commands","inspection"].includes(r.recipe))titles[r.recipe]=fmt(r.semanticTitle);
+          task:"Task",commands:"Commands",inspection:"Service details",defaults:"Defaults"};
+        if(["task","commands","inspection","defaults"].includes(r.recipe))titles[r.recipe]=fmt(r.semanticTitle);
         if(r.recipe==="operations" && r.members.some(m=>c.nodes.get(ref(m))?.nodeKind==="form"))
           titles.operations="Configuration";
         if(r.recipe==="collection" && r.members.length===1){
@@ -4602,6 +4602,11 @@
           node?.nodeKind==="control" && intent?.operationKind==="capability" &&
           intent.risk==="external-read" && !intent.viewTransition &&
           !(intent.input||[]).length && !(intent.requestArguments||[]).length;
+        // Commands are peer consequential buttons: horizontal flow by
+        // default, never a vertical stack wasting main-area space.
+        const commandAction=c.generated && r.recipe==="commands" &&
+          node?.nodeKind==="control" && !intent?.viewTransition &&
+          !(intent?.input||[]).length;
         // An explicitly opted-in workspace can flow adjacent capability buttons
         // together, including context-bound reads and confirmed actions. This
         // is presentation only: each control retains its original intent,
@@ -4610,7 +4615,7 @@
         const workspaceAction=!grouped && r.purpose==="workspace" &&
           options.actionFlowRegions?.includes(r.id) && node?.nodeKind==="control" &&
           intent?.operationKind==="capability" && !intent.viewTransition && !(intent.input||[]).length;
-        if(plainReadAction || workspaceAction) {
+        if(plainReadAction || workspaceAction || commandAction) {
           if(!actionFlow) {
             actionFlow=elt("div",{"data-mcel-action-flow":"",role:"group","aria-label":"Available actions"});
             el.append(actionFlow);

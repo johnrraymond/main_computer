@@ -31,6 +31,7 @@ from main_computer.hub_credit_models import (
 )
 from main_computer.credit_units import CREDIT_WEI_PER_CREDIT, credit_decimal_text_to_wei, credit_wei_to_decimal_text
 from main_computer.models import ChatResponse
+from main_computer.worker_market import match_cost_s, normalize_advertisement, price_credits, suffix_tokens
 
 
 HUB_WORKER_CHAT_PATH = "/api/hub/worker/chat"
@@ -263,6 +264,12 @@ def market_worker_offer_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
     }
     if assigned_ring is not None:
         offer["assigned_ring"] = assigned_ring
+    advertisement = normalize_advertisement(
+        existing_offer.get("market_advertisement")
+        or capabilities.get("market_advertisement")
+        or worker.get("market_advertisement"))
+    if advertisement:
+        offer["market_advertisement"] = advertisement
     return offer
 
 
@@ -2085,8 +2092,19 @@ class AIRequestPlexService:
             execution_mode=execution_mode,
             requested_worker_node_id=request.requested_worker_node_id,
             requested_ring=requested_ring,
+            session_id=str(metadata.get("session_id") or ""),
+            context_tokens=int(metadata.get("context_tokens") or 0),
         )
         quoted_credits_wei = _offer_credit_wei(selected)
+        # Beta pricing: when worker advertises calibration and request
+        # states context, quote = (k0 + beta*C) * decode_tokens.
+        _adv = selected.get("market_advertisement") or {}
+        _ctx = int(metadata.get("context_tokens") or 0)
+        _decode = int(metadata.get("decode_tokens") or metadata.get("max_tokens") or 400)
+        _beta_price = price_credits(_adv, _ctx, _decode) if _adv and _ctx > 0 else 0.0
+        if _beta_price > 0:
+            quoted_credits_wei = _credit_wei_from_decimal(
+                f"{_beta_price:.6f}", default="0", minimum_wei=0)
         quoted_credits = _credit_public_from_wei(quoted_credits_wei)
         quoted_credits_legacy = _credit_legacy_ceil_from_wei(quoted_credits_wei)
         if quoted_credits_wei <= 0:
@@ -2123,7 +2141,7 @@ class AIRequestPlexService:
             "max_credits": max_credits,
             "max_credits_wei": str(max_credits_wei),
             "unit": "compute_credit",
-            "pricing_mode": PHASE9_PRICING_MODE,
+            "pricing_mode": "market_beta_context_v1" if _beta_price > 0 else PHASE9_PRICING_MODE,
             "execution_mode": execution_mode,
             "requested_ring": requested_ring,
             "selected_offer": dict(selected),
@@ -2131,6 +2149,12 @@ class AIRequestPlexService:
             "selected_worker_node_id": str(selected.get("worker_node_id", "")),
             "selected_worker_instance_id": str(selected.get("worker_instance_id", "") or selected.get("worker_node_id", "")),
             "selected_offer_price_source": str(selected.get("price_source", "worker_registration") or "worker_registration"),
+            "session_id": str(metadata.get("session_id") or ""),
+            "context_tokens": int(metadata.get("context_tokens") or 0),
+            "backfill_suffix_tokens": suffix_tokens(
+                selected.get("market_advertisement") or {},
+                str(metadata.get("session_id") or ""),
+                int(metadata.get("context_tokens") or 0)),
             "created_at": now,
             "expires_at": (datetime.now(tz=timezone.utc) + timedelta(minutes=5)).isoformat(),
         }
@@ -2145,6 +2169,8 @@ class AIRequestPlexService:
         execution_mode: str,
         requested_worker_node_id: str = "",
         requested_ring: int | None = None,
+        session_id: str = "",
+        context_tokens: int = 0,
     ) -> dict[str, Any]:
         status = self.registry.status() if hasattr(self.registry, "status") else {}
         workers = status.get("workers", []) if isinstance(status, dict) else []
@@ -2199,9 +2225,16 @@ class AIRequestPlexService:
                 raise ValueError("Compatible worker exists but does not advertise a priced AI seller offer.")
             raise ValueError("No compatible priced worker offer is available for this model and execution mode.")
         assignment_counts = {} if requested else self._market_worker_assignment_counts()
+        def _suffix_cost(offer):
+            adv = offer.get("market_advertisement") or {}
+            if not adv or context_tokens <= 0:
+                return float("inf")
+            cost = match_cost_s(adv, session_id, context_tokens)
+            return float("inf") if cost is None else cost
         selected = sorted(
             compatible,
             key=lambda offer: (
+                _suffix_cost(offer),
                 _offer_credit_wei(offer),
                 assignment_counts.get(
                     str(offer.get("worker_instance_id", "") or offer.get("worker_node_id", "")),
@@ -2331,7 +2364,7 @@ class AIRequestPlexService:
         metadata.update(
             {
                 "phase9_market_backed_paid_ai_request": True,
-                "pricing_mode": PHASE9_PRICING_MODE,
+                "pricing_mode": "market_beta_context_v1" if _beta_price > 0 else PHASE9_PRICING_MODE,
                 "execution_mode": normalize_execution_mode(quote.get("execution_mode")),
                 "quote": dict(quote),
                 "selected_offer": selected_offer,

@@ -11,7 +11,7 @@ import re
 
 ROLES = frozenset({
     'main-workarea', 'navigation', 'collection', 'document', 'inspector',
-    'commands', 'task', 'operational', 'results', 'status', 'auxiliary-workarea', 'mode-selector',
+    'commands', 'task', 'operational', 'results', 'status', 'auxiliary-workarea', 'mode-selector', 'defaults',
 })
 PRIORITIES = frozenset({'primary', 'secondary', 'supporting'})
 SIDES = frozenset({'start', 'end', 'top', 'bottom'})

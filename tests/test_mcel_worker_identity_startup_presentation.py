@@ -124,4 +124,6 @@ def test_policy_applies_to_worker_main_surface_without_affecting_wallet():
     assert report['selections']['profiles'] == registry['presentation']['system']
     assert report['form'] == 'form-wireframe'
     assert report['chrome'] == 'chrome-vulcan'
-    assert report['accent'].strip() == '#64e4ff'
+    # Chrome-Vulcan deliberately overrides the theme accent for its light
+    # paper surface; assert the effective accent, not the raw theme token.
+    assert report['accent'].strip() == '#405c7b'

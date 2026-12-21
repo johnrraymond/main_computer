@@ -951,7 +951,7 @@ function createDsl(metadata, source) {
   // public DSL deliberately closed so a typo cannot silently discard intent.
   const INTERFACE_ROLES = new Set([
     "main-workarea", "navigation", "collection", "document", "inspector",
-    "commands", "task", "operational", "results", "status", "auxiliary-workarea", "mode-selector",
+    "commands", "task", "operational", "results", "status", "auxiliary-workarea", "mode-selector", "defaults",
   ]);
   const INTERFACE_PURPOSES = new Set(["monitor", "compare", "inspect", "navigate", "manage"]);
   const INTERFACE_RELATIONSHIPS = new Set([

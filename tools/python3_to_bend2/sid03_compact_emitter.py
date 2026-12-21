@@ -42,7 +42,8 @@ def fixed_point(log):
 
 
 class Scope:
-    def __init__(self, scratch, folder, env, budget, *, cache=None):
+    def __init__(self, scratch, folder, env, budget, *, cache=None, weak_values=False):
+        self.weak_values = weak_values
         self.scratch, self.folder = Path(scratch), Path(folder)
         self.env, self.budget = dict(env), budget
         self.env.pop('B03V8_TRACE_PATH', None)
@@ -70,7 +71,7 @@ class Scope:
         require({'bend2/'+k: h for k,h in inventory(dest).items()} == expected, 'source copy drift')
         comp, main = v7.instrument((dest/'comp.ts').read_text(encoding='utf8'),
                                    (dest/'main.ts').read_text(encoding='utf8'), 8192)
-        (dest/'comp.ts').write_text(term_memory.transform(compact.compact(comp, 1)), encoding='utf8')
+        (dest/'comp.ts').write_text(term_memory.transform(compact.compact(comp, 1), weak_values=self.weak_values), encoding='utf8')
         (dest/'main.ts').write_text(main, encoding='utf8')
         self.files = {'bun': v7.digest(bun), **{'selective/'+k: h for k,h in inventory(dest).items()}}
         for k,h in expected.items():
@@ -82,7 +83,7 @@ class Scope:
                          'comp_sha256':self.files['selective/comp.ts'], 'main_sha256':self.files['selective/main.ts'],
                          'bun_sha256':self.files['bun'], 'warmup_passes':1,'fold_fuel':8192,
                          'dependency_storage':'interned-negative-u32-v1',
-                         'term_cache_policy':term_memory.POLICY}
+                         'term_cache_policy':term_memory.WEAK_VALUE_POLICY if self.weak_values else term_memory.POLICY}
         self.report['identity'] = self.identity
         self.report['source_receipt_sha256'] = v7.digest(self.cache/'receipt.json')
 

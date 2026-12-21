@@ -406,7 +406,12 @@ def shadow_meter(form: dict, decode_tokens: int = 32, audited: bool = False) -> 
 
 def audit_deviation(canon_answer: str, worker_answer: str,
                     tolerance: float = 0.5) -> dict:
-    """Phase 4: deviation from canon as measurable entropy.
+    """DEPRECATED (2026-12-20): checking a paraphrase against a known
+    script proves nothing; WEC trajectory surprisal is the malicious-
+    script detector. Kept only for existing canon-seat callers; do not
+    build new verification on this or calibrate its tolerance.
+
+    Phase 4: deviation from canon as measurable entropy.
 
     Token-set Jaccard at the given tolerance (default 0.5, assumed and
     uncalibrated). An answer with no content tokens (empty, whitespace,
@@ -439,6 +444,23 @@ def audit_deviation(canon_answer: str, worker_answer: str,
         return {"jaccard": round(jaccard, 4), "within_tolerance": False,
                 "tolerance": tolerance, "kind": "negation_flip",
                 "reason": "negation presence differs"}
+    # Antonym polarity flips carry no negation token ("passed" -> "failed"
+    # scored 0.75 and false-passed in the 2026-12-20 calibration rerun).
+    polarity_pairs = [("passed", "failed"), ("pass", "fail"),
+                      ("honest", "dishonest"), ("correct", "incorrect"),
+                      ("valid", "invalid"), ("approved", "rejected"),
+                      ("match", "mismatch"), ("matches", "mismatches"),
+                      ("true", "false"), ("settled", "disputed"),
+                      ("accepted", "refused"), ("allowed", "denied")]
+    def stripped(tokens):
+        return {tok.strip(".,;:!?()") for tok in tokens}
+    sa, sb = stripped(a), stripped(b)
+    for positive, negative in polarity_pairs:
+        if (positive in sa and negative in sb and negative not in sa) or \
+                (negative in sa and positive in sb and positive not in sa):
+            return {"jaccard": round(jaccard, 4), "within_tolerance": False,
+                    "tolerance": tolerance, "kind": "polarity_flip",
+                    "reason": f"polarity flip {positive}/{negative}"}
     return {"jaccard": round(jaccard, 4),
             "within_tolerance": jaccard >= tolerance,
             "tolerance": tolerance}

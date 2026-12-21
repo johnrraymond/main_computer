@@ -23,10 +23,13 @@ TARGET_COST = 3000
 TARGET_DECLARATIONS = 1000
 # Helpers meeting the mailbox boundary ABI and cloned into at least this many
 # method closures are promoted to owned roots instead of cloned per part.
-PROMOTE_MIN_PARTS = 10
+PROMOTE_MIN_PARTS = 5
 # Dispatcher generation is a linear choose-chain over owned roots; hundreds of
 # promoted owners in one part blow up Bend-to-C term memory despite few bodies.
 MAX_OWNERS_PER_PART = 32
+# Large Bool+String continuation helpers are closure-splitting seams: Bool is
+# encoded as String across the mailbox so an indivisible chain can split.
+SEAM_MIN_BYTES = 4096
 BRANCH = re.compile(r'^\s*case\s', re.M)
 BIND = re.compile(r'^\s*\+?[A-Za-z_]\w*\s*:[^\n]*<-', re.M)
 
@@ -54,6 +57,18 @@ def promoted_helpers(source):
             continue
         try:
             part.spec(n, blocks[n], 0)
+        except ValueError:
+            continue
+        promoted.add(n)
+    for n, b in blocks.items():
+        if n in promoted or part.METHOD.fullmatch(n):
+            continue
+        if len(b.encode('utf8')) < SEAM_MIN_BYTES:
+            continue
+        if re.search(r'IO\.spawn|SOAsync\.poll|Chan\.', b):
+            continue
+        try:
+            part.seam_spec(n, b, 0)
         except ValueError:
             continue
         promoted.add(n)

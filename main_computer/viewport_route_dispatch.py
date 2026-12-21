@@ -2839,6 +2839,9 @@ def dispatch_post(self) -> None:
     if self.path == "/api/applications/worker/settings":
         self._handle_worker_settings_save()
         return
+    if self.path == "/api/applications/worker/process-control":
+        self._handle_worker_process_control()
+        return
     if route_path == "/api/applications/wallet/agent-credit-grants":
         self._handle_wallet_agent_credit_grant_create()
         return

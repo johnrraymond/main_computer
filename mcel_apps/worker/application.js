@@ -67,6 +67,15 @@ module.exports = mcel.defineApp(
     observer.operation("slh-target","observeWorkerSlhTarget",{result:slhTargetShape});
     observer.operation("identities","observeWorkerIdentities",{result:identityRows});
     observer.operation("identity-status","observeWorkerIdentityStatus",{result:identitySummaryShape});
+    // Market values are read-only observation; unavailable is not assumed.
+    const marketValuesShape=dsl.field.record({
+      ring:text,reliabilitySource:text,reliabilityOverall:text,reliabilityWorst:text,
+      discountDial:text,basePrice:text,effectivePrice:text,
+      slotsHeld:dsl.field.integer(),openAdvertisementSlot:dsl.field.integer(),freeSlotCapacity:dsl.field.integer(),slotsSource:text,
+      walletCategory:text,creditsEarned:text,diagnosisReason:text,diagnosisLever:text,selectionLikelihood:text,demandBucket:text,ownPriceBucket:text,profileSource:text,diagnosisSource:text
+    });
+    const marketValues=dsl.state.derived("market-values",marketValuesShape);
+    observer.operation("market-values","observeWorkerMarketValues",{result:marketValuesShape});
     const refreshIdentities=dsl.intent.capabilityRequest("refresh-identities",observer,
       {operation:"identities",resultTo:identities});
     const refreshIdentityStatus=dsl.intent.capabilityRequest("refresh-identity-status",observer,
@@ -79,6 +88,8 @@ module.exports = mcel.defineApp(
       {operation:"runtime",resultTo:runtime});
     const refreshPolicy=dsl.intent.capabilityRequest("refresh-policy",observer,
       {operation:"policy",resultTo:policy});
+    const refreshMarketValues=dsl.intent.capabilityRequest("refresh-market-values",observer,
+      {operation:"market-values",resultTo:marketValues});
     const refreshSlhTarget=dsl.intent.capabilityRequest("refresh-slh-target",observer,
       {operation:"slh-target",resultTo:slhTarget});
 
@@ -204,6 +215,14 @@ module.exports = mcel.defineApp(
         maxConcurrency:dsl.field.integer(),models:text,capability:text,executionMode:text},
       resultTo:seller,confirmationRequired:true
     });
+    marketWriter.operation("profile","saveWorkerMarketProfile",{
+      inputs:{discountDial:decimalText,basePrice:decimalText},
+      result:marketValuesShape,risk:"consequential"
+    });
+    const saveMarketProfile=dsl.intent.capabilityRequest("save-market-profile",marketWriter,{
+      operation:"profile",inputs:{discountDial:decimalText,basePrice:decimalText},
+      resultTo:marketValues,confirmationRequired:true
+    });
     const saveRequester=dsl.intent.capabilityRequest("save-requester",marketWriter,{
       operation:"requester",inputs:{remoteEnabled:dsl.field.boolean(),remoteMode:dsl.field.text().oneOf(["never","ask-when-busy","auto-when-busy"]),
         remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer(),
@@ -219,6 +238,8 @@ module.exports = mcel.defineApp(
     });
     marketActions.operation("finish","finishMarketplaceWorkNow",{result:marketplaceResultShape,risk:"consequential"});
     marketActions.operation("pause","pauseMarketplaceSelling",{result:marketplaceResultShape,risk:"consequential"});
+    marketActions.operation("kill-worker","killWorkerProcess",{result:marketplaceResultShape,risk:"consequential"});
+    marketActions.operation("restart-worker","restartWorkerProcess",{result:marketplaceResultShape,risk:"consequential"});
     const registerOffer=dsl.intent.capabilityRequest("register-offer",marketActions,{
       operation:"register",resultTo:marketplaceResult,confirmationRequired:true
     });
@@ -230,6 +251,12 @@ module.exports = mcel.defineApp(
     });
     const pauseSelling=dsl.intent.capabilityRequest("pause-selling",marketActions,{
       operation:"pause",resultTo:marketplaceResult,confirmationRequired:true
+    });
+    const killWorker=dsl.intent.capabilityRequest("kill-worker",marketActions,{
+      operation:"kill-worker",resultTo:marketplaceResult,confirmationRequired:true
+    });
+    const restartWorker=dsl.intent.capabilityRequest("restart-worker",marketActions,{
+      operation:"restart-worker",resultTo:marketplaceResult,confirmationRequired:true
     });
     controller.operation("retry","retryWorkerDestination",{result:destinationShape,risk:"consequential"});
     const retryHub=dsl.intent.capabilityRequest("retry-hub",controller,{
@@ -279,7 +306,7 @@ module.exports = mcel.defineApp(
     // available only when entitled; otherwise Ring 3. New installs default
     // to the lowest entitled ring (resolved in the observation).
     const ringTask=dsl.surface.region("worker-ring-configuration",{
-      role:"task",priority:"primary",children:[
+      role:"defaults",priority:"supporting",prefer:{side:"bottom"},children:[
         dsl.surface.form("configure-worker-ring",{
           label:"Select your ring (Ring 0 only if your multi-session key is entitled; otherwise Ring 3)",
           fields:{requestedRing},defaults:{requestedRing:"3"},
@@ -458,7 +485,7 @@ module.exports = mcel.defineApp(
     ]);
 
     const policyTask=dsl.surface.region("worker-policy",{
-      role:"main-workarea",priority:"primary",children:[
+      role:"defaults",priority:"supporting",prefer:{side:"bottom"},children:[
         dsl.surface.form("policy-settings",{
           fields:{sellerEnabled:dsl.field.boolean(),availabilityMode},
           defaults:{sellerEnabled:false,availabilityMode:"totally_idle"},
@@ -472,7 +499,7 @@ module.exports = mcel.defineApp(
       ]
     });
     const sellerTask=dsl.surface.region("seller-offer",{
-      role:"main-workarea",priority:"primary",children:[
+      role:"defaults",priority:"supporting",prefer:{side:"bottom"},children:[
         dsl.surface.form("seller-offer-settings",{
           label:"Seller Offer Configuration",fields:{
             sellerTargetTokens:dsl.field.integer(),sellerCreditsPerToken:decimalText,
@@ -501,15 +528,32 @@ module.exports = mcel.defineApp(
         dsl.surface.text("marketplace-action-result",{value:marketplaceResult,label:"Last marketplace action",when:inView("worker")})
       ]
     });
+    const marketPreferencesTask=dsl.surface.region("worker-market-preferences-region",{
+      role:"defaults",priority:"supporting",prefer:{side:"bottom"},children:[
+        dsl.surface.text("defaults-hub-context",{value:selected,label:"Defaults for selected hub",when:inView("worker")}),
+        dsl.surface.form("worker-market-preferences",{
+          label:"Worker Market Preferences (discount dial 0-2, default 0.75; base price credits)",
+          fields:{discountDial:decimalText,basePrice:decimalText},
+          defaults:{discountDial:"0.75",basePrice:"10"},
+          resetControl:false,submitLabel:"Save Market Preferences",intent:saveMarketProfile,
+          acceptResult:{
+            discountDial:{state:marketValues,field:"discountDial",pick:"discountDial",whenIntent:refreshMarketValues},
+            basePrice:{state:marketValues,field:"basePrice",pick:"basePrice",whenIntent:refreshMarketValues}
+          },when:inView("worker")
+        })
+      ]
+    });
     const marketplaceCommands=dsl.surface.region("marketplace-commands",{
       role:"commands",priority:"primary",children:[
         dsl.surface.action("register-offer",{label:"Register / Update Offer",intent:registerOffer,when:inView("worker")}),
         dsl.surface.action("finish-after-current-request",{label:"Finish after current request",intent:finishWorkNow,when:inView("worker")}),
-        dsl.surface.action("pause-selling",{intent:pauseSelling,when:inView("worker")})
+        dsl.surface.action("pause-selling",{intent:pauseSelling,when:inView("worker")}),
+        dsl.surface.action("kill-worker",{label:"Kill worker process",intent:killWorker,when:inView("worker")}),
+        dsl.surface.action("restart-worker",{label:"Restart worker process",intent:restartWorker,when:inView("worker")})
       ]
     });
     const requesterTask=dsl.surface.region("requester-limits",{
-      role:"main-workarea",priority:"primary",children:[
+      role:"defaults",priority:"supporting",prefer:{side:"bottom"},children:[
         dsl.surface.form("requester-spending-policy",{
           label:"Requester Spending and Consent",fields:{
             remoteEnabled:dsl.field.boolean(),remoteMode:dsl.field.text().oneOf(["never","ask-when-busy","auto-when-busy"]),
@@ -547,21 +591,10 @@ module.exports = mcel.defineApp(
       role:"inspector",priority:"supporting",prefer:{side:"end"},children:[
         dsl.surface.text("runtime-status",{value:runtime,label:"Worker supervisor",when:inView("worker")}),
         dsl.surface.text("marketplace-runtime",{value:marketplaceStatus,label:"Registration, work-now and supervisor evidence",when:inView("worker")}),
+        dsl.surface.text("worker-market-values",{value:marketValues,label:"Ring 3 market values and diagnosis",when:inView("worker")}),
         dsl.surface.text("last-operation",{
           value:destination,label:"Verified Hub operation result",when:inView("hub-choice")
         })
-      ]
-    });
-    const refreshRegion=dsl.surface.region("refresh",{
-      role:"auxiliary-workarea",priority:"supporting",children:[
-        dsl.surface.action("refresh-destinations",{intent:refreshDestinations,when:inView("hub-choice")}),
-        dsl.surface.action("refresh-destination",{intent:refreshDestination,when:inView("hub-choice")}),
-        dsl.surface.action("refresh-slh-target",{intent:refreshSlhTarget,when:inSlhHub}),
-        dsl.surface.action("refresh-runtime",{intent:refreshRuntime,when:inView("worker")}),
-        dsl.surface.action("refresh-policy",{intent:refreshPolicy,when:inView("worker")}),
-        dsl.surface.action("refresh-seller",{intent:refreshSeller,when:inView("worker")}),
-        dsl.surface.action("refresh-marketplace-status",{intent:refreshMarketplaceStatus,when:inView("worker")}),
-        dsl.surface.action("refresh-requester",{intent:refreshRequester,when:inView("requester")})
       ]
     });
     const activity=dsl.surface.region("activity",{
@@ -590,7 +623,7 @@ module.exports = mcel.defineApp(
     });
     const surface=dsl.surface.define("worker",{
       purpose:"manage",
-      root:dsl.surface.region("source",{children:[navigation,identityNavigation,hubChoices,hubConnection,ringTask,walletReadiness,walletFaucet,walletRecovery,walletKeys,walletBridge,slhTargetTask,policyTask,sellerTask,workNowTask,marketplaceCommands,requesterTask,requesterContext,observations,refreshRegion,activity]}),
+      root:dsl.surface.region("source",{children:[navigation,identityNavigation,hubChoices,hubConnection,walletReadiness,walletFaucet,walletRecovery,walletKeys,walletBridge,slhTargetTask,workNowTask,marketplaceCommands,requesterContext,observations,policyTask,sellerTask,marketPreferencesTask,ringTask,requesterTask,activity]}),
       relations:[dsl.surface.relate(navigation,"selects",hubChoices),
         dsl.surface.relate(identityNavigation,"selects",hubChoices),
         dsl.surface.relate(observations,"informs",hubChoices),
@@ -603,11 +636,11 @@ module.exports = mcel.defineApp(
         dsl.surface.relate(activity,"reports-for",hubChoices)]
     });
     return {
-      states:[...walletStates,view,destinations,selected,identities,identitySummary,selectedIdentity,destination,savedHubChoice,runtime,policy,slhTarget,seller,requester,marketplaceStatus,marketplaceResult,enrollment],
+      states:[...walletStates,view,destinations,selected,identities,identitySummary,selectedIdentity,destination,savedHubChoice,runtime,policy,slhTarget,seller,requester,marketplaceStatus,marketplaceResult,enrollment,marketValues],
       capabilities:[walletReader,walletWriter,observer,chooser,controller,policyWriter,slhWriter,marketReader,marketWriter,marketActions,enrollmentControl],
       intents:[...walletIntents,switchView,chooseNetwork,chooseIdentity,refreshIdentities,refreshIdentityStatus,
         refreshDestinations,refreshDestination,refreshRuntime,refreshPolicy,
-        refreshSlhTarget,commitHubChoice,selectDestination,disconnect,savePolicy,saveSlhTarget,refreshSeller,refreshRequester,refreshMarketplaceStatus,saveSeller,saveRequester,registerOffer,startWorkNow,finishWorkNow,pauseSelling,retryHub,requestEnrollment,observeEnrollment],
+        refreshSlhTarget,refreshMarketValues,commitHubChoice,selectDestination,disconnect,savePolicy,saveSlhTarget,refreshSeller,refreshRequester,refreshMarketplaceStatus,saveSeller,saveRequester,saveMarketProfile,registerOffer,startWorkNow,finishWorkNow,pauseSelling,killWorker,restartWorker,retryHub,requestEnrollment,observeEnrollment],
       surfaces:[surface]
     };
   }

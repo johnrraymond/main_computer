@@ -17,6 +17,7 @@ The runner never starts a Hub, signs a transaction or modifies production state.
 from __future__ import annotations
 
 import argparse
+import ast
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -71,9 +72,9 @@ CASES = (
     case('identity-availability-ui', 'ui', 'tests/test_mcel_worker_identity_navigation.py::test_unavailable_identity_directory_is_not_presented_as_empty_verified_inventory', 'refresh-identities refresh-identity-status', 'unavailable directory does not impersonate an empty verified inventory'),
     case('identity-startup-ui', 'ui', 'tests/test_mcel_worker_identity_startup_presentation.py::test_startup_recovers_a_first_failed_identity_read_without_twiddle', 'refresh-identities refresh-identity-status', 'browser retries transient identity read and populates navigation', True),
     case('presentation-policy-ui', 'ui', 'tests/test_mcel_worker_identity_startup_presentation.py::test_policy_applies_to_worker_main_surface_without_affecting_wallet', '', 'all three presentation laws reach Worker candidate, not legacy registry'),
-    case('wallet-msk-ui', 'ui', 'tests/test_mcel_worker_wallet_compat.py::test_wallet_browser_mount_and_msk_actions_without_implicit_worker_mutations', '', 'legacy wallet/MSK buttons invoke existing handlers without startup mutation', True),
-    case('wallet-hub-guard-ui', 'ui', 'tests/test_mcel_worker_wallet_compat.py::test_wallet_controls_refuse_mismatched_connected_hub', '', 'mismatched Hub disables wallet signing'),
-    case('wallet-choice-ui', 'ui', 'tests/test_mcel_worker_wallet_compat.py::test_hub_navigation_and_wallet_workspace_follow_radio_before_server_save', '', 'wallet placement tracks local Hub selection without early signing'),
+    case('wallet-msk-ui', 'ui', 'tests/test_mcel_worker_wallet_compat.py::test_native_signed_key_commands', '', 'native MSK request/revoke clicks reach signed handlers', True),
+    case('wallet-hub-guard-ui', 'ui', 'tests/test_mcel_worker_wallet_compat.py::test_promoted_wallet_clicks_connect_disconnect_and_guard_mismatched_hub', '', 'connect/disconnect clicks work and mismatched Hub disables Hub-dependent wallet controls'),
+    case('wallet-choice-ui', 'ui', 'tests/test_mcel_worker_hub_navigation.py::test_none_to_mainnet_persists_and_wallet_panel_stays_inside_hub_workarea', '', 'wallet panel stays inside Hub workarea after radio choice persists'),
     case('slh-placeholder-ui', 'ui', 'tests/test_mcel_worker_url_placeholder.py::test_endpoint_url_placeholder_never_becomes_saved_value', '', 'localhost URL hint never persists as a configured endpoint'),
     case('compact-navigation-ui', 'ui', 'tests/test_mcel_worker_visual_density.py::test_worker_layout_preserves_navigation_radio_semantics_and_responsive_structure', '', 'Hub and identity panes remain contained at narrow viewport'),
     case('marketplace-ports', 'adapter', 'tests/test_mcel_worker_marketplace_parity.py::test_native_worker_marketplace_ports_preserve_legacy_authority_and_scoped_settings', 'refresh-seller refresh-requester refresh-marketplace-status save-seller save-requester register-offer work-now finish-work-now', 'real JS adapter verifies backend reads, scoped saves, signed operation bridge and authorization refusal', True),
@@ -110,8 +111,16 @@ def inventory() -> dict:
     for item in CASES:
         if not item.node.startswith(('tests/', 'mcel_apps/worker/tests/')) or not item.node.split('::')[0].endswith('.py'):
             raise RuntimeError('invalid acceptance node: ' + item.id)
-        if not (ROOT / item.node.split('::')[0]).is_file():
+        test_path = ROOT / item.node.split('::')[0]
+        if not test_path.is_file():
             raise RuntimeError('missing acceptance test: ' + item.node)
+        if '::' in item.node:
+            test_name = item.node.split('::', 1)[1]
+            tree = ast.parse(test_path.read_text(encoding='utf-8'))
+            defined = {node.name for node in tree.body
+                       if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            if test_name not in defined:
+                raise RuntimeError('stale acceptance node for ' + item.id + ': ' + item.node)
         if unknown := set(item.intents) - names:
             raise RuntimeError('stale acceptance map for ' + item.id + ': ' + ','.join(sorted(unknown)))
     return {'schema': 'mcel.worker.functional-inventory.v1',

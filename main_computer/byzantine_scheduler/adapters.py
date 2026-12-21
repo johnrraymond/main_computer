@@ -60,15 +60,16 @@ def nanojev_paranoia_event(result, *, tick, event_id):
                  "paranoia_level": result["paranoia_level"],
                  "detector_version": result.get("detector_version", "shadow-v0"),
                  "shadow_mode": True},
-        tick=tick, actor="nanojev", authority_ref="shadow", source="fixture")
+        tick=tick, actor="nanojev", authority_ref="shadow",
+        source=result.get("source", "fixture"))
 
 
-def bastion_hold_event(turn_id, *, owner_scope, tick, event_id, reason):
+def bastion_hold_event(turn_id, *, owner_scope, tick, event_id, reason, source="fixture"):
     return make_event(event_id=event_id, kind="DEPENDENCY_HELD",
                       owner_scope=owner_scope, subject=turn_id,
                       payload={"reason": reason}, tick=tick,
                       actor="bastion", authority_ref="bastion-admission",
-                      source="fixture")
+                      source=source)
 
 
 class LeaseFence:
@@ -91,3 +92,16 @@ class LeaseFence:
         if worker_id != lease["worker_id"]:
             return False, "lease held by another worker"
         return True, "authorized"
+
+
+def nanojev_stub_signal(turn_id, *, owner_scope="user-1"):
+    """Effective stub for the main pathway: everything passes.
+
+    Semi-reliable signal placeholder -- constant low probability of
+    malice, detector_version stub-v0. Low paranoia buys nothing: the
+    turn still gets normal verification. Replace this producer with a
+    real scorer; nothing downstream changes.
+    """
+    return {"owner_scope": owner_scope, "turn_id": turn_id,
+            "paranoia_level": "low", "detector_version": "stub-v0",
+            "source": "bs01-nanojev-stub"}

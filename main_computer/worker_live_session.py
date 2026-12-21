@@ -144,6 +144,9 @@ class _WorkerHubLiveSessionClient:
         self._delta_seq_by_session: dict[str, int] = {}
         self._delta_content_by_session: dict[str, str] = {}
         self.active_work_count = 0
+        from main_computer.worker_slot_scheduler import WorkerSlotScheduler
+        self.slot_scheduler = WorkerSlotScheduler()
+        self._slot_session_by_work: dict[str, str] = {}
         self.last_error = ""
         self.opened_at = ""
         self.closed_at = ""
@@ -213,6 +216,8 @@ class _WorkerHubLiveSessionClient:
                 "models": [str(item) for item in market.get("models", [])] if isinstance(market.get("models"), list) else [],
                 "max_concurrency": int(market.get("max_concurrency") or auth_message.get("max_concurrency") or 1),
                 "price": dict(market.get("price") or {}) if isinstance(market.get("price"), dict) else {},
+                "discount_dial": market.get("discount_dial"),
+                "base_price": market.get("base_price"),
             },
         }
 
@@ -367,9 +372,14 @@ class _WorkerHubLiveSessionClient:
                 "last_offer": _worker_runtime_public_redacted(dict(self.last_offer)),
                 "last_result": _worker_runtime_public_redacted(dict(self.last_result)),
                 "active_work_count": self.active_work_count,
+                "slot_advertisement": self.slot_scheduler.advertisement(),
                 "has_active_work": self.active_work_count > 0,
                 "alive": self.is_alive,
             }
+
+    def slot_advertisement(self) -> dict[str, Any]:
+        with self._state_lock:
+            return self.slot_scheduler.advertisement()
 
     def _send_keepalive(self) -> None:
         self._send_json(
@@ -377,6 +387,7 @@ class _WorkerHubLiveSessionClient:
                 "type": "worker.pong",
                 "keepalive": True,
                 "sent_at": datetime.now(timezone.utc).isoformat(),
+                "market_advertisement": self.slot_advertisement(),
             }
         )
 
@@ -589,8 +600,22 @@ class _WorkerHubLiveSessionClient:
     def _start_authorized_work(self, offer: dict[str, Any]) -> None:
         session_id = str(offer.get("session_id") or "")
         request_id = str(offer.get("request_id") or "")
+        work = offer.get("work") if isinstance(offer.get("work"), dict) else {}
+        metadata = work.get("metadata") if isinstance(work.get("metadata"), dict) else {}
+        slot_session = str(metadata.get("session_id") or session_id)
+        try:
+            context_tokens = max(0, int(metadata.get("context_tokens") or 0))
+        except (TypeError, ValueError):
+            context_tokens = 0
         with self._state_lock:
             self.active_work_count += 1
+            if slot_session:
+                self.slot_scheduler.admit(slot_session, context_tokens)
+                self.slot_scheduler.generating = slot_session
+                self._slot_session_by_work[session_id] = slot_session
+            print(f"WORKER SLOT admit session={slot_session} ctx={context_tokens} "
+                  f"held={len(self.slot_scheduler.sessions)} "
+                  f"open={self.slot_scheduler.advertisement()['open_slots']}", flush=True)
         worker_thread = threading.Thread(
             target=self._complete_work_offer,
             args=(dict(offer),),
@@ -649,6 +674,12 @@ class _WorkerHubLiveSessionClient:
                 self._delta_seq_by_session.pop(session_id, None)
                 self._delta_content_by_session.pop(session_id, None)
                 self.active_work_count = max(0, self.active_work_count - 1)
+                slot_session = self._slot_session_by_work.pop(session_id, "")
+                if slot_session:
+                    if self.slot_scheduler.generating == slot_session:
+                        self.slot_scheduler.generating = None
+                    print(f"WORKER SLOT complete session={slot_session} "
+                          f"advertisement={self.slot_scheduler.advertisement()}", flush=True)
 
     def _worker_failure_payload_for_exception(self, exc: BaseException, offer: dict[str, Any]) -> dict[str, Any]:
         work = dict(offer.get("work") or {}) if isinstance(offer.get("work"), dict) else {}

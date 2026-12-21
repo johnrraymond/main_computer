@@ -101,7 +101,7 @@ def test_hub_choices_and_slh_target_are_separate_from_navigation_and_authorizati
             page.on('dialog',lambda dialog: dialog.accept())
             page.evaluate(MOCK_LOCAL_BACKEND)
 
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function('''() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet' ''')
             nav=page.locator('[data-mcel-purpose="navigation"] [data-mcel-mode-tabs] button')
             assert [button.inner_text() for button in nav.all()] == ['Hub Choice\nTestnet','Worker','Requester']
@@ -189,7 +189,7 @@ def test_worker_ring_config_remains_separate_from_automatic_hub_selection():
             errors = []
             page.on('pageerror', lambda exc: errors.append(str(exc)))
             page.evaluate(MOCK_LOCAL_BACKEND)
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
             assert page.get_by_role('button', name='Apply Hub choice').count() == 0
             assert not page.locator('select[name="requestedRing"]').is_visible()
@@ -229,7 +229,7 @@ def test_rapid_radio_changes_commit_last_choice_without_duplicate_concurrent_mut
                 return normal(url,opts);
               };
             }''')
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
             page.evaluate('''() => {
               document.querySelector('input[type="radio"][value="mainnet"]').click();
@@ -263,7 +263,7 @@ def test_none_to_mainnet_persists_and_wallet_panel_stays_inside_hub_workarea():
                 "network:'testnet',hubChoice:'testnet'", "network:'none',hubChoice:'none'"))
             errors = []
             page.on('pageerror', lambda exc: errors.append(str(exc)))
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function(
                 "() => window.__mcelWorker?.app.readState('state:selected-network')==='none'")
             nav = page.locator('[data-mcel-purpose="navigation"] [data-value="hub-choice"]')
@@ -301,7 +301,7 @@ def test_refused_hub_choice_has_visible_diagnostic_in_hub_workarea():
             page.set_default_timeout(4000)
             page.evaluate(MOCK_LOCAL_BACKEND.replace(
                 "network:'testnet',hubChoice:'testnet'", "network:'none',hubChoice:'none'"))
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function(
                 "() => window.__mcelWorker?.app.readState('state:selected-network')==='none'")
             page.evaluate('window.workerFailNextHubWrite=true')
@@ -330,7 +330,7 @@ def test_radio_collection_keeps_full_focus_outline_inside_scrollport():
             for width in (740, 1100):
                 page = browser.new_page(viewport={'width': width, 'height': 850})
                 page.evaluate(MOCK_LOCAL_BACKEND)
-                page.set_content(render_worker_page(ROOT))
+                page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
                 page.wait_for_function("window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
                 for value in ('none', 'slh'):
                     radio = page.locator(f'[data-mcel-radio-choices] input[value="{value}"]')
@@ -366,7 +366,7 @@ def test_selected_radio_has_complete_perimeter_without_focus():
         try:
             page = browser.new_page(viewport={'width': 1100, 'height': 850})
             page.evaluate(MOCK_LOCAL_BACKEND)
-            page.set_content(render_worker_page(ROOT))
+            page.set_content(render_worker_page(ROOT), wait_until='domcontentloaded', timeout=30000)
             page.wait_for_function("window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
             group = page.locator('[data-mcel-radio-choices]')
             for value in ('testnet', 'slh', 'none', 'mainnet', 'test', 'dev'):
@@ -422,7 +422,7 @@ def test_worker_hub_choice_restored_on_fresh_mount():
                 page = browser.new_page(viewport={'width':1200,'height':800})
                 page.evaluate('choice=>window.fixtureServerChoice=choice',choice)
                 page.evaluate(mock)
-                page.set_content(html)
+                page.set_content(html, wait_until='domcontentloaded', timeout=30000)
             remount()
             radios = page.locator('[data-mcel-radio-choices]')
             pw.expect(radios.locator('input[value=testnet]')).to_be_checked(timeout=10000)

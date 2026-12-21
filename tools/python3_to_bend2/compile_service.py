@@ -117,6 +117,11 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
                         help='stop after partition plan verification, without native tools')
     parser.add_argument('--fresh', action='store_true',
                         help='force a fresh emission instead of reusing a matching retained one')
+    parser.add_argument('--probe-weak-memo-values', type=int, nargs='?', const=3,
+                        metavar='PART',
+                        help='probe one part (default 3) with experimental weak-value '
+                             'memo tables against the cached/resolved build; '
+                             'success is SLH_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED')
     parser.add_argument('--budget-gib', type=float, default=None,
                         help='native stage memory budget in GiB (default: campaign default)')
     args = parser.parse_args(argv)
@@ -144,6 +149,11 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
     if args.resume is not None:
         resume_folder = args.resume
         print('COMPILE resume supplied:', _relative(root, resume_folder), flush=True)
+    elif args.probe_weak_memo_values is not None:
+        # A probe measures one part of the current plan; a retained run from
+        # an older plan is a different recipe and must not gate it.
+        resume_folder = None
+        print('COMPILE probe: no resume; measuring current plan part', flush=True)
     else:
         resume_folder = resolve_resume(root)
         if resume_folder is None:
@@ -159,6 +169,8 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
         sid03_argv.append('--source-only')
     if args.budget_gib is not None:
         sid03_argv += ['--budget-gib', str(args.budget_gib)]
+    if args.probe_weak_memo_values is not None:
+        sid03_argv += ['--weak-memo-values', '--probe-part', str(args.probe_weak_memo_values)]
 
     if sid03_main is None:
         from .sid03_bounded_native import main as sid03_main

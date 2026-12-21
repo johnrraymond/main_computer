@@ -41,6 +41,8 @@ module.exports=mcel.defineApp({id:'byzantine-scheduler',title:'Byzantine Schedul
  const policyFields={preset:text.oneOf(['paranoid','standard','relaxed']),
    windowDays:text,coveragePct:text,autoValidation:text};
  act.operation('policy','updateSchedulerPolicy',{inputs:policyFields,result:rows,risk:'consequential'});
+ const regenerateFields={chatId:text,turnId:text};
+ act.operation('regenerate','regenerateQuestionableWork',{inputs:regenerateFields,result:rows,risk:'consequential'});
 
  const listChats=dsl.intent.capabilityRequest('list-chats',read,{operation:'list-chats',inputs:listFields,resultTo:chats});
  const listObligations=dsl.intent.capabilityRequest('list-obligations',read,{operation:'list-obligations',inputs:listFields,resultTo:obligations});
@@ -50,6 +52,7 @@ module.exports=mcel.defineApp({id:'byzantine-scheduler',title:'Byzantine Schedul
  const consent=dsl.intent.capabilityRequest('grant-consent',act,{operation:'consent',inputs:consentFields,resultTo:result});
  const validate=dsl.intent.capabilityRequest('validate-work',act,{operation:'validate',inputs:validateFields,resultTo:result});
  const policy=dsl.intent.capabilityRequest('update-policy',act,{operation:'policy',inputs:policyFields,resultTo:result,confirmationRequired:false});
+ const regenerate=dsl.intent.capabilityRequest('regenerate-work',act,{operation:'regenerate',inputs:regenerateFields,resultTo:result});
 
  const collection=(name,state)=>dsl.surface.collection(name,{state,key:'id',fields:['title','detail','value']});
  const surface=dsl.surface.bindHtml('application',{bindings:{
@@ -57,7 +60,7 @@ module.exports=mcel.defineApp({id:'byzantine-scheduler',title:'Byzantine Schedul
   chats:[dsl.surface.form('chats-query',{fields:listFields,defaults:{ownerScope:'self',preset:'paranoid'},intent:listChats}),collection('chat-list',chats)],
   obligations:[dsl.surface.form('obligations-query',{fields:listFields,defaults:{ownerScope:'self',preset:'paranoid'},intent:listObligations}),collection('obligation-list',obligations)],
   findings:[dsl.surface.form('findings-query',{fields:listFields,defaults:{ownerScope:'self',preset:'paranoid'},intent:listFindings}),collection('finding-list',findings)],
-  remedies:[dsl.surface.form('remedies-query',{fields:listFields,defaults:{ownerScope:'self',preset:'paranoid'},intent:listRemedies}),collection('remedy-list',remedies)],
+  remedies:[dsl.surface.form('remedies-query',{fields:listFields,defaults:{ownerScope:'self',preset:'paranoid'},intent:listRemedies}),collection('remedy-list',remedies),dsl.surface.form('regenerate-form',{fields:regenerateFields,defaults:{chatId:'',turnId:''},intent:regenerate,submitLabel:'Regenerate with consent'})],
   mark:[dsl.surface.form('mark-form',{fields:markFields,defaults:{chatId:'',turnId:'',reason:''},intent:mark,submitLabel:'Mark questionable'})],
   consent:[dsl.surface.form('consent-form',{fields:consentFields,defaults:{chatId:'',remedy:'validate',budgetMinor:'0',expiresTick:'0',maxUses:'1'},intent:consent,submitLabel:'Grant scoped consent'})],
   validate:[dsl.surface.form('validate-form',{fields:validateFields,defaults:{chatId:'',turnId:'',property:'answer',scope:'turn'},intent:validate,submitLabel:'Validate before regenerate'})],
@@ -67,6 +70,6 @@ module.exports=mcel.defineApp({id:'byzantine-scheduler',title:'Byzantine Schedul
  }});
  return {states:[view,chats,obligations,findings,remedies,result],
    capabilities:[read,act],
-   intents:[switchView,listChats,listObligations,listFindings,listRemedies,mark,consent,validate,policy],
+   intents:[switchView,listChats,listObligations,listFindings,listRemedies,mark,consent,validate,policy,regenerate],
    surfaces:[surface]};
 });

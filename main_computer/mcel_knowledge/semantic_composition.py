@@ -15,9 +15,9 @@ from .interface_intent import PURPOSES, interface_intent_errors
 SCHEMA = "mcel.generated-composition.v1"
 POLICY = "mcel.semantic-structure.p1"
 P3_POLICY = "mcel.semantic-structure.p3"
-RECIPES = frozenset({"root", "queries", "collection", "selection-echo", "evidence", "results", "controls", "operations", "document", "navigation", "task", "commands", "inspection"})
+RECIPES = frozenset({"root", "queries", "collection", "selection-echo", "evidence", "results", "controls", "operations", "document", "navigation", "task", "commands", "inspection", "defaults"})
 TAGS = {"root": "main", "queries": "section", "collection": "section", "selection-echo": "aside",
-        "evidence": "footer", "results": "section", "controls": "section", "operations": "section", "document": "section", "navigation": "nav", "task": "section", "commands": "section", "inspection": "aside"}
+        "evidence": "footer", "results": "section", "controls": "section", "operations": "section", "document": "section", "navigation": "nav", "task": "section", "commands": "section", "inspection": "aside", "defaults": "section"}
 ROLE_META = {
     "queries": ("query-controls", "secondary"),
     "collection": ("workspace", "primary"),
@@ -31,6 +31,7 @@ ROLE_META = {
     "task": ("task", "primary"),
     "commands": ("commands", "supporting"),
     "inspection": ("inspection", "supporting"),
+    "defaults": ("defaults", "supporting"),
 }
 
 
@@ -142,6 +143,7 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
     command_owners = {}
     inspector_owners = {}
     status_owners = {}
+    defaults_owners = {}
     by_node = {n["id"]: n for n in nodes}
     for authored in declared_intent.get("regions", []):
         role = authored.get("role")
@@ -190,6 +192,17 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
                 raise ValueError("Activity region requires operation evidence")
             for member in members:
                 status_owners[member["id"]] = authored
+        elif role == "defaults":
+            # Defaults is a mini-version of the app at the end of the main
+            # work area: preference forms informed by the current selection
+            # (e.g. hub choice), never a separate destination/tab.
+            members = [by_node[m["ref"]] for m in authored["members"]]
+            if (policy != P3_POLICY or not members or
+                    any(n["nodeKind"] not in {"form", "state-value", "control"} for n in members) or
+                    not any(n["nodeKind"] == "form" for n in members)):
+                raise ValueError("Defaults region requires preference forms")
+            for member in members:
+                defaults_owners[member["id"]] = authored
         elif role == "commands":
             members = [by_node[m["ref"]] for m in authored["members"]]
             if not members or any(n["nodeKind"] != "control" or
@@ -240,6 +253,9 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
         elif n["id"] in inspector_owners:
             recipe = "inspection"
             reason = "authored-inspector:" + inspector_owners[n["id"]]["id"]
+        elif n["id"] in defaults_owners:
+            recipe = "defaults"
+            reason = "authored-defaults:" + defaults_owners[n["id"]]["id"]
         elif n["id"] in status_owners:
             recipe = "evidence"
             reason = "authored-status:" + status_owners[n["id"]]["id"]
@@ -274,8 +290,8 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
     if not any(n.get("nodeKind") in {"collection", "record-notebook", "operation-notebook"} for n in nodes):
         raise ValueError("P1 vertical slice requires an authentic keyed collection")
     # Application purpose controls organization, but cannot create reads, timers, or actions.
-    order = ("navigation", "controls", "queries", "collection", "selection-echo", "operations", "task", "commands", "inspection", "results", "evidence") if purpose == "monitor" else (
-        "navigation", "controls", "queries", "selection-echo", "collection", "operations", "task", "commands", "inspection", "results", "evidence")
+    order = ("navigation", "controls", "queries", "collection", "selection-echo", "operations", "task", "commands", "inspection", "results", "defaults", "evidence") if purpose == "monitor" else (
+        "navigation", "controls", "queries", "selection-echo", "collection", "operations", "task", "commands", "inspection", "results", "defaults", "evidence")
     # A declared single-choice collection is the configuration input, not a
     # monitoring record table. Put the radio choices before the actionable
     # configuration form; no app-ID or presentation coordinates are consulted.
@@ -315,7 +331,7 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
                        "members":[{"ref":ident} for ident in member_ids],
                        "reasons":["authored-semantic-navigation:"+authored["id"]]})
                 continue
-        if recipe in {"task", "commands", "inspection"}:
+        if recipe in {"task", "commands", "inspection", "defaults"}:
             # Like navigation disclosures, task and command groups preserve
             # authored semantic ownership. Separate tasks must not merge into
             # one giant card merely because their nodes share a node kind.

@@ -90,5 +90,16 @@ class CompileServiceTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+    def test_probe_weak_memo_values_forwards_part(self):
+        seen = {}
+        code = compile_service.main(
+            ['--service', 'slh', '--probe-weak-memo-values',
+             '--run', 'runtime/reports/python3_to_bend2_b03d/111-aaaaaaaa'],
+            root=self.root, sid03_main=lambda argv: seen.update(argv=argv) or 0)
+        self.assertEqual(code, 0)
+        self.assertIn('--weak-memo-values', seen['argv'])
+        self.assertEqual(seen['argv'][-2:], ['--probe-part', '3'])
+
+
 if __name__ == '__main__':
     unittest.main()

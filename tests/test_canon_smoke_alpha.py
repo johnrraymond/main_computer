@@ -145,3 +145,21 @@ def test_audit_deviation_numeric_and_negation_guards():
     assert audit_deviation("the total is 42 credits", "the total is 43 credits")["within_tolerance"] is False
     assert audit_deviation("the worker is honest", "the worker is not honest")["within_tolerance"] is False
     assert audit_deviation("the total is 42 credits", "total credits 42")["within_tolerance"] is True
+
+
+def test_audit_deviation_guards_blind_spots():
+    from tools.stable_hub_lab.canon_smoke_alpha import audit_deviation
+    numeric = audit_deviation("the total is 42 credits today",
+                              "the total is 43 credits today")
+    assert numeric["kind"] == "numeric_mismatch"
+    assert not numeric["within_tolerance"]
+    negation = audit_deviation("the hub should settle this payment now",
+                               "the hub should not settle this payment now")
+    assert negation["kind"] == "negation_flip"
+    polarity = audit_deviation("the routine sample passed audit review today",
+                               "the routine sample failed audit review today")
+    assert polarity["kind"] == "polarity_flip"
+    assert not polarity["within_tolerance"]
+    honest = audit_deviation("keep the machines running hot connect hotter",
+                             "keep machines running hot connect hotter network")
+    assert honest["within_tolerance"]

@@ -1,0 +1,9 @@
+app: worker
+views: [hub-choice, worker, requester]
+regions:
+  worker-market-values: {view: worker, zone: workspace, purpose: status}
+  refresh-market-values: {view: worker, zone: tools, purpose: action}
+claims:
+  - market values source-labeled, unavailable never assumed
+  - refresh intent disposition completed, state persists across poll
+  - singular pressed destination, subchoices radio in workspace

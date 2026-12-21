@@ -164,7 +164,7 @@ def _verify_plan(folder,source,manifest,*,historical_runtime):
     methods=sorted(specs)
     if not {n for n in blocks if part.METHOD.fullmatch(n)}<=set(specs) or not set(specs)<=set(blocks) or [p['id'] for p in parts]!=list(range(len(parts))):raise ValueError('original symbol inventory mismatch')
     for i,n in enumerate(methods,2):
-        expected=part.spec(n,blocks[n],i)
+        expected=part.spec_any(n,blocks[n],i)
         if any(specs[n].get(k)!=v for k,v in expected.items()):raise ValueError('original signature mismatch: '+n)
     deps=bake.graph(blocks)
     for n,ds in deps.items():
