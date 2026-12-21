@@ -232,8 +232,8 @@ def test_v7_composes_fresh_main_game_and_nanojev_exports_before_nsis_staging() -
     assert 'Join-Path $RepoRoot "export-main-computer-test.ps1"' in text
     assert "-InstallerReHome" in text
     assert "-InstallerReHomeRoot $CompositionRoot" in text
-    assert 'Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-*.zip"' in text
-    assert 'Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-game-*.zip"' in text
+    assert 'Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer-*.zip"' in text
+    assert 'Get-ChildItem -LiteralPath $zipRoot -File -Filter "game_mc-*.zip"' in text
     assert '"main_computer/game_web_loader.py"' in text
     assert '"game_projects/webgl-demo/game.json"' in text
     assert '"game_projects/webgl-demo/web/apps/webgl.html"' in text
@@ -244,7 +244,7 @@ def test_v7_composes_fresh_main_game_and_nanojev_exports_before_nsis_staging() -
     assert "GameArchiveSha256" in text
 
 
-    assert 'Get-ChildItem -LiteralPath $zipRoot -File -Filter "main_computer_test-nanojev-*.zip"' in text
+    assert 'Get-ChildItem -LiteralPath $zipRoot -File -Filter "nanojev_mc-*.zip"' in text
     assert 'Join-Path $composedRepoRoot "nanojev"' in text
     assert '$nanojevArchives.Count -ne 1' in text
     assert 'NanoJevArchiveSha256 = $nanojevHash' in text
@@ -262,10 +262,10 @@ def test_v7_export_archive_patterns_are_mutually_exclusive() -> None:
     patterns = re.findall(r"\$_\.Name -match '([^']+)'", composition)
     assert len(patterns) == 4
     names = [
-        "main_computer_test-20261129-235741.zip",
-        "main_computer_test-game-20261129-235741.zip",
-        "main_computer_test-nanojev-20261129-235741.zip",
-        "main_computer_test-py2bend-20261129-235741.zip",
+        "main_computer-20261129-235741-01234567.zip",
+        "game_mc-20261129-235741-01234567.zip",
+        "nanojev_mc-20261129-235741-01234567.zip",
+        "bend_mc-20261129-235741-01234567.zip",
         "main_computer_test-unknown-20261129-235741.zip",
         "main_computer_test-20261129-235741-backup.zip",
     ]

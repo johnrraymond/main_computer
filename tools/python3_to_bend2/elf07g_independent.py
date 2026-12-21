@@ -3,6 +3,7 @@ Keep ELF07F immutable; expand only its accepted per-partition objects.
 """
 from __future__ import annotations
 import argparse
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 import re, shutil, tempfile, uuid
@@ -176,10 +177,16 @@ def checkpoint(folder,identity,i,old):
 
 
 def build(root,out,prior,timeout,max_parts):
-    import fcntl
     src,auth=p.packed_authority(root);c,ctx,byid=m.verified_link(root,src);identity,b,old,cr,ip=identity_for(root,auth,prior);out.mkdir(parents=True,exist_ok=True)
-    with (out/'campaign.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);rp=out/'report.json'
+    with (out/'campaign.lock').open('a+b') as lock:
+        lock.seek(0,2)
+        if lock.tell()==0:lock.write(b'0');lock.flush()
+        lock.seek(0)
+        if os.name=='nt':
+            import msvcrt;msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl;fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        rp=out/'report.json'
         if rp.exists():
             prev=q.read(rp);q.require(prev['identity']==identity and prev['status'] not in (LINKED,'ELF07G_NO_NET_SAVINGS'),'G resume drift or completed immutable build')
             for x in prev.get('partitions',[]):q.verify(out/f"part{x['partition']:03}"/'report.json',x['report_sha256'])

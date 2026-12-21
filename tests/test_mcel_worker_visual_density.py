@@ -38,7 +38,7 @@ OBSERVATION_STUB = r'''() => {
       ],
       hubChoice,
       destination:{selectedNetwork,connectionStatus:'disconnected',hub:'',chainId:'',
-        requestedRing:3,assignedRing:'',workerId:'',explanation:'',slhEnrollment:selectedNetwork==='slh'?'NOT_VERIFIED':'NOT_APPLICABLE'},
+        requestedRing:'3',assignedRing:'',entitledRing:'3',availableRings:'3',ringEntitlementState:'ENTITLED',workerId:'',explanation:'',slhEnrollment:selectedNetwork==='slh'?'NOT_VERIFIED':'NOT_APPLICABLE'},
       slhTarget:{hubUrl:'https://slh.example:8899',authenticationState:'NOT_VERIFIED'},
       runtime:{state:'READY',phase:'not_accepting',reason:'',activeJobs:0,allowedToAccept:false},
       policy:{sellerEnabled:true,availabilityMode:'ai_idle',remoteEnabled:false,remoteMode:'ask-when-busy'}

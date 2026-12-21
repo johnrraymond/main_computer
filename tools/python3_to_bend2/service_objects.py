@@ -1742,6 +1742,12 @@ class Compiler:
             return self.declaration_value(node.operand,mod)
         if isinstance(node,ast.BinOp) and (type(node.op) in BINOPS and not isinstance(node.op,ast.Div) or isinstance(node.op,ast.Pow)):
             return self.declaration_value(node.left,mod) and self.declaration_value(node.right,mod)
+        if isinstance(node,ast.Call) and self.lookup_binding(node.func,sc)==('builtin','frozenset') and len(node.args)<=1 and not node.keywords:
+            if not node.args:return True
+            arg=node.args[0]
+            if isinstance(arg,(ast.Set,ast.Tuple,ast.List)):
+                return all(self.declaration_value(elt,mod) for elt in arg.elts)
+            return self.declaration_value(arg,mod)
         return False
 
     def declaration_class_scope(self,node,owner,member,mod):
@@ -4299,6 +4305,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name=='isoformat' and not n.args and len(n.keywords)==1 and n.keywords[0].arg=='timespec' and isinstance(n.keywords[0].value,ast.Constant) and n.keywords[0].value.value=='seconds' and not self.method_rows(name):return primitive('isoformat_seconds',[n.func.value])
             if name in ('isoformat','total_seconds') and not n.args and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive(name,[n.func.value])
             if name=='astimezone' and len(n.args)==1 and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):return primitive(name,[n.func.value,*n.args])
+            if name=='utcoffset' and not n.keywords and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
+                if not n.args:return primitive(name,[n.func.value])
+                if len(n.args)==1 and self.lookup_binding(n.func.value,sc)==('foreign','datetime','timezone.utc'):return primitive(name,[n.func.value,*n.args])
             if name in ('close','shutdown','recv','sendall','settimeout','gettimeout','getsockname') and self.has_tcp_domain():return self.transport_method(n,sc,name)
             if name=="get_all" and self.method_rows(name):
                 def header_fallback(v):

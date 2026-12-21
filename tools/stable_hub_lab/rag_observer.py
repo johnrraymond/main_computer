@@ -27,9 +27,10 @@ def normalize_prompt(prompt):
 
 
 class RagSimulation:
-    def __init__(self, report_root, runner=None):
+    def __init__(self, report_root, runner=None, *, schedule=None):
         self.root = Path(report_root)
         self.runner = runner
+        self.schedule = copy.deepcopy(schedule)
         self.condition = threading.Condition()
         self.thread = None
         self.events = []
@@ -49,7 +50,7 @@ class RagSimulation:
                 return
             if self.closed:
                 raise ValueError('Recovery simulation host closed')
-            if len(self.events) >= 224:
+            if len(self.events) >= (768 if self.schedule is not None else 224):
                 raise ValueError('Recovery simulation observation limit exceeded')
             self.events.append({'sequence': len(self.events)+1, 'boundary': boundary, 'observed_at': time.time(), **copy.deepcopy(event)})
             if not boundary:
@@ -77,11 +78,19 @@ class RagSimulation:
                 runner = qualify
             else:
                 runner = self.runner
-            result = runner(report_root=self.root / self.mission['id'] if self.mission else self.root, observe=self._observe)
+            result = runner(report_root=self.root / self.mission['id'] if self.mission else self.root, observe=self._observe, **({'schedule': self.schedule} if self.schedule is not None else {}))
             with self.condition:
-                summary = {key: result[key] for key in ('ok','report','hub','ledger','final_workspace_sha256','restart_new_retrieval_calls','native_docker_btrfs_qualified','native_qemu_btrfs_qualified','execution_backend','filesystem_uuid','qemu_bastion','command_mode','schema','original_committed','invalidated_step','restored_position','corrected_committed','original_route','recovered_route','live_ring0_qualified') if key in result}
+                summary = {key: result[key] for key in ('ok','report','hub','ledger','final_workspace_sha256','restart_new_retrieval_calls','native_docker_btrfs_qualified','native_qemu_btrfs_qualified','execution_backend','filesystem_uuid','qemu_bastion','command_mode','schema','original_committed','invalidated_step','restored_position','corrected_committed','original_route','recovered_route','live_ring0_qualified','fault_schedule','recoveries','workspace_accepted','execution_completed','final_branch') if key in result}
                 outcome = 'passed' if result.get('ok') is True else 'failed'
-                if self.mission and outcome == 'passed':
+                if self.mission and outcome == 'passed' and self.schedule is not None:
+                    from .qemu_agent_bastion import validate_result
+                    validate_result(result,self.schedule)
+                    observed=[(e.get('from_position'),e.get('position'),len(e.get('invalidated_transactions',[]))) for e in self.events if e.get('kind')=='rollback']
+                    expected=[(g['discovery'],min(g['faults'])-1,len(g['faults'])) for g in self.schedule if g['discovery'] is not None]
+                    final=next((e for e in self.events if e.get('kind')=='workspace_accepted'),{})
+                    if (observed!=expected or result.get('live_ring0_qualified') is not True or not final.get('workspace_sha256') or final['workspace_sha256']!=result.get('final_workspace_sha256') or not any(e.get('kind')=='checkpoint' and e.get('position')==result['corrected_committed'] and e.get('branch')==result['final_branch'] for e in self.events)):
+                        outcome='failed';summary['ok']=False
+                elif self.mission and outcome == 'passed':
                     # Reuse the accepted runner, but require its real recovery and
                     # evaluator observations before calling this mission complete.
                     rollback = next((e for e in self.events if e.get('kind') == 'rollback'), {})
@@ -99,7 +108,8 @@ class RagSimulation:
                         outcome = 'failed'
                         summary['ok'] = False
                 if outcome == 'failed':
-                    error = 'Qualification failed; inspect the qualification report and host stdout.'
+                    error = result.get('error') if self.schedule is not None and result.get('execution_completed') and result.get('workspace_accepted') is False else None
+                    error = error or 'Qualification failed; inspect the qualification report and host stdout.'
         except Exception as exc:
             # Do not expose raw Hub exception payloads/credentials in the UI.
             with self.condition:
@@ -132,7 +142,7 @@ class RagSimulation:
     def _snapshot(self):
         return copy.deepcopy({'status': self.status, 'mode': self.mode,
                               'waiting': self.waiting, 'events': self.events,
-                              'result': self.result, 'error': self.error, 'mission': self.mission})
+                              'result': self.result, 'error': self.error, 'mission': self.mission, 'fault_schedule': self.schedule})
 
     def control(self, action, prompt=None):
         with self.condition:

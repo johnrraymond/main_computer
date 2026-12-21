@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from main_computer.credit_units import exact_selection_credit_wei
+from main_computer.chat_execution_contract import ChatContractError, normalize_chat_qos
 from main_computer.model_execution_contract import (
     ModelContractError, advertised_models, advertised_operations, request_contract,
 )
@@ -76,7 +77,7 @@ def normalize_price(value: Any, *, field_name: str = "price", default_amount: st
     return {"amount": _decimal_to_string(amount), "unit": unit}
 
 
-def normalize_worker_market_profile(value: Any | None) -> dict[str, Any]:
+def normalize_worker_market_profile(value: Any | None, *, chat_preview: bool = False) -> dict[str, Any]:
     profile = dict(value) if isinstance(value, dict) else {}
     rings = _normalize_market_tokens(
         profile.get("rings", profile.get("ring", profile.get("partitions", profile.get("partition", "ring-1")))),
@@ -90,6 +91,17 @@ def normalize_worker_market_profile(value: Any | None) -> dict[str, Any]:
         advertised_operations({"capabilities": capabilities})
     except ModelContractError as exc:
         raise StableHubWorkerSessionError(str(exc)) from exc
+    chat_fields = "chat" in capabilities or "chat_qos" in profile
+    chat_qos = None
+    if chat_fields:
+        if not chat_preview:
+            raise StableHubWorkerSessionError("stateful chat advertisement is not enabled in production")
+        if "chat" not in capabilities:
+            raise StableHubWorkerSessionError("chat_qos requires the explicit chat capability")
+        try:
+            chat_qos = normalize_chat_qos(profile.get("chat_qos"))
+        except ChatContractError as exc:
+            raise StableHubWorkerSessionError(str(exc)) from exc
     raw_max_concurrency = profile.get("max_concurrency", 1)
     max_concurrency = int(raw_max_concurrency if raw_max_concurrency is not None else 1)
     if max_concurrency < 1:
@@ -101,7 +113,7 @@ def normalize_worker_market_profile(value: Any | None) -> dict[str, Any]:
     if active_sessions > max_concurrency:
         raise StableHubWorkerSessionError("worker market active_sessions cannot exceed max_concurrency.")
     price = normalize_price(profile.get("price"), field_name="worker market price")
-    return {
+    result = {
         "rings": rings,
         "partitions": list(rings),
         "capabilities": capabilities,
@@ -111,6 +123,9 @@ def normalize_worker_market_profile(value: Any | None) -> dict[str, Any]:
         "max_concurrency": max_concurrency,
         "active_sessions": active_sessions,
     }
+    if chat_qos is not None:
+        result["chat_qos"] = chat_qos
+    return result
 
 
 def normalize_request_market_constraints(work: Any) -> dict[str, Any]:

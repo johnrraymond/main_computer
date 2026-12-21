@@ -92,6 +92,9 @@ def request_contract(work: Any) -> tuple[str, str, tuple[str, ...]]:
             operation = "chat.completions"
         else:
             raise ModelContractError("request must specify operation or capabilities")
+    # Stateful chat must not fall through to the legacy paid work dispatcher.
+    if operation == "chat" or "chat" in caps:
+        raise ModelContractError("stateful chat requires the dedicated /chat pathway (not available yet)")
     required = tuple(dict.fromkeys((operation, *caps)))
     return model, operation, required
 

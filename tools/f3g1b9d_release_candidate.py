@@ -1,4 +1,4 @@
-"""Freeze committed source into an independent release checkout and run existing gates there.
+"""Freeze committed or working source into an independent release checkout and run existing gates there.
 
 This is a source-isolation authority, not release evidence or approval. It does
 not narrow any producer's dependency scope, copy historical receipts or deploy.
@@ -9,12 +9,14 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 SCHEMA = 'main-computer.frozen-release-source.v1'
 RECEIPT = Path('runtime/reports/release-candidate/identity.json')
@@ -68,18 +70,213 @@ def source_state(root):
 
 
 def snapshot(root):
+    from tools.release_harness_source import PROCESS_TIMEOUT
     before = source_state(root)
     # Run the *candidate's* existing portable manifest authority, not the
     # development checkout's current implementation. Standard library only.
     code = ('import sys,json; sys.path.insert(0,sys.argv[1]); '
             'from tools.release_diagnosis import build_source_manifest,source_manifest_digest; '
-            'm=build_source_manifest(sys.argv[1]); '
+            'm=build_source_manifest(sys.argv[1], progress=lambda msg: print("RELEASE_CANDIDATE MANIFEST "+msg, file=sys.stderr, flush=True)); '
             'print(json.dumps({"sha256":source_manifest_digest(m),"manifest":m}))')
-    value = json.loads(subprocess.check_output([sys.executable, '-I', '-S', '-c', code, str(root)],
-                                                cwd=root, env=environment(), timeout=180))
+    print(f'RELEASE_CANDIDATE MANIFEST root={root} process_timeout={PROCESS_TIMEOUT}s', flush=True)
+    try:
+        value = json.loads(subprocess.check_output([sys.executable, '-I', '-S', '-c', code, str(root)],
+                                                    cwd=root, env=environment(), timeout=PROCESS_TIMEOUT))
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f'CANDIDATE_MANIFEST_PROCESS_TIMEOUT limit={PROCESS_TIMEOUT}s root={root}') from exc
     require(source_state(root) == before, 'CANDIDATE_CHANGED_DURING_SNAPSHOT')
     require(value['manifest']['file_count'] > 0, 'EMPTY_PORTABLE_MANIFEST')
     return {**before, 'portable_manifest_sha256': value['sha256'], 'portable_manifest': value['manifest']}
+
+
+WORKING_SCHEMA = 'main-computer.working-release-capture.v1'
+# Copying and verifying an entire working checkout is a different workload
+# from the instrumentation witness. Keep its own bounded per-pass budget.
+WORKING_SCAN_TIME_LIMIT = 900
+
+
+def _git_bytes(root, *args, input=None):
+    return subprocess.run(['git', '-C', str(root), '-c', 'core.fsmonitor=false', *args],
+                          input=input, stdout=subprocess.PIPE, env=environment(),
+                          timeout=600, check=True).stdout
+
+
+def _working_paths(root):
+    """Git-visible source, not staged blob contents or the whole local disk."""
+    from tools.release_diagnosis import (is_manifest_excluded_directory,
+        is_manifest_excluded_path, MANIFEST_EXCLUDED_FILE_NAMES, MANIFEST_EXCLUDED_FILE_SUFFIXES)
+    flags = _git_bytes(root, 'ls-files', '-v', '-z').decode('utf-8').split('\0')
+    require(all(not e or e.startswith('H ') for e in flags), 'WORKING_SOURCE_INDEX_NOT_FULLY_TRACKED')
+    tracked = {}
+    for entry in _git_bytes(root, 'ls-files', '--stage', '-z').decode('utf-8').split('\0'):
+        if not entry:
+            continue
+        meta, name = entry.split('\t', 1)
+        mode, _, stage = meta.split()
+        require(stage == '0', 'WORKING_SOURCE_UNMERGED_INDEX')
+        require(mode in ('100644', '100755'), 'WORKING_SOURCE_LINK_OR_SUBMODULE: '+name)
+        tracked[name] = mode
+    paths = dict(tracked)
+    for name in _git_bytes(root, 'ls-files', '--others', '--exclude-standard', '-z').decode('utf-8').split('\0'):
+        if not name or name in tracked:
+            continue
+        path = Path(name)
+        website = path.parts[:2] == ('runtime', 'websites')
+        if (is_manifest_excluded_path(path) or path.name in MANIFEST_EXCLUDED_FILE_NAMES
+                or path.suffix.lower() in MANIFEST_EXCLUDED_FILE_SUFFIXES
+                or any(is_manifest_excluded_directory(p, root)
+                       for p in path.parents if p != Path('.') and not (website and p == Path('runtime')))):
+            continue
+        paths[name] = None
+    folded = set()
+    for name in paths:
+        p = Path(name)
+        require(not p.is_absolute() and not p.drive and all(part not in ('', '.', '..') for part in name.split('/'))
+                and '\\' not in name and all(not any(c in '<>:"|?*' or ord(c) < 32 for c in part)
+                                             and not part.endswith(('.', ' ')) for part in p.parts)
+                and all(part.casefold() != '.git' for part in p.parts), 'INVALID_WORKING_SOURCE_PATH: '+name)
+        require(name.casefold() not in folded, 'WORKING_SOURCE_CASE_COLLISION: '+name)
+        folded.add(name.casefold())
+        leaf = p.name.casefold()
+        require(not (leaf in {'.env', 'local.secrets', 'worker_multisession_keys.json', 'ssh_password.local'}
+                     or (leaf.startswith('.env.') and leaf != '.env.example')),
+                'WORKING_SOURCE_LOCAL_CREDENTIAL_PATH: '+name)
+    return paths
+
+
+def working_inventory(root, destination=None):
+    """Hash exact working bytes, optionally copying them into an empty checkout."""
+    from tools.release_harness_source import (_safe_stat, _check_identity,
+        MAX_BYTES, MAX_FILES)
+    from contextlib import nullcontext
+    start = last = time.monotonic()
+    phase = 'COPY' if destination is not None else 'VERIFY'
+    rows, total, parents, target_parents = [], 0, set(), set()
+
+    def tick(name, *, force=False):
+        nonlocal last
+        now = time.monotonic()
+        elapsed = now-start
+        require(elapsed <= WORKING_SCAN_TIME_LIMIT,
+                f'WORKING_SOURCE_SCAN_TIME_LIMIT phase={phase} '
+                f'elapsed={elapsed:.1f}s limit={WORKING_SCAN_TIME_LIMIT}s '
+                f'files={len(rows)} bytes={total} current={name}')
+        if force or now-last >= 2:
+            print(f'RELEASE_CANDIDATE CAPTURE phase={phase} files={len(rows)} '
+                  f'bytes={total} elapsed={elapsed:.1f}s '
+                  f'limit={WORKING_SCAN_TIME_LIMIT}s current={name}', flush=True)
+            last = now
+
+    tick('select-source', force=True)
+    head = git(root, 'rev-parse', 'HEAD')
+    paths = _working_paths(root)
+    filemode = git(root, 'config', '--get', 'core.filemode') == 'true'
+    require(len(paths) <= MAX_FILES, 'WORKING_SOURCE_FILE_LIMIT')
+    tick('selected-source', force=True)
+    for name, index_mode in sorted(paths.items()):
+        relative = Path(name)
+        path = root/relative
+        tick(name)
+        try:
+            for parent in reversed(relative.parents):
+                if parent not in parents:
+                    _safe_stat(root/parent, directory=True)
+                    parents.add(parent)
+            st = _safe_stat(path)
+        except FileNotFoundError:
+            require(index_mode is not None, 'WORKING_SOURCE_CHANGED_DURING_CAPTURE: '+name)
+            continue
+        mode = ('100755' if st.st_mode & 0o100 else '100644') if filemode else (index_mode or '100644')
+        require(total+st.st_size <= MAX_BYTES, 'WORKING_SOURCE_BYTE_LIMIT: '+name)
+        digest, count = hashlib.sha256(), 0
+        target = destination/relative if destination is not None else None
+        if target is not None and target.parent not in target_parents:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target_parents.add(target.parent)
+        with path.open('rb') as stream, (target.open('xb') if target is not None else nullcontext()) as out:
+            opened = os.fstat(stream.fileno())
+            _check_identity(st, opened, relative, 'capture-open', cross_api=True)
+            for chunk in iter(lambda: stream.read(1024*1024), b''):
+                count += len(chunk)
+                require(count <= st.st_size and total+count <= MAX_BYTES,
+                        'WORKING_SOURCE_CHANGED_DURING_CAPTURE: '+name)
+                tick(name)
+                digest.update(chunk)
+                if out is not None:
+                    out.write(chunk)
+            _check_identity(opened, os.fstat(stream.fileno()), relative, 'capture-read')
+        _check_identity(st, _safe_stat(path), relative, 'capture-path')
+        require(count == st.st_size, 'WORKING_SOURCE_CHANGED_DURING_CAPTURE: '+name)
+        if target is not None and os.name != 'nt':
+            target.chmod(0o755 if mode == '100755' else 0o644)
+        total += count
+        rows.append({'path':name, 'bytes':count, 'sha256':digest.hexdigest(), 'mode':mode})
+    require(rows, 'EMPTY_WORKING_SOURCE')
+    tick('recheck-selection', force=True)
+    require(git(root, 'rev-parse', 'HEAD') == head and _working_paths(root) == paths,
+            'WORKING_SOURCE_SELECTION_CHANGED_DURING_CAPTURE')
+    tick('complete', force=True)
+    return {'base_commit':head, 'files':rows, 'file_count':len(rows), 'total_bytes':total}
+
+
+def _verify_captured_files(root, capture, commit=None):
+    require(capture.get('schema') == WORKING_SCHEMA, 'INVALID_WORKING_CAPTURE_IDENTITY')
+    current = working_inventory(root)
+    if commit is not None:
+        require(current['base_commit'] == commit, 'CANDIDATE_COMMIT_CHANGED')
+    require(all(current[k] == capture[k] for k in ('files', 'file_count', 'total_bytes')),
+            'CANDIDATE_CAPTURED_SOURCE_CHANGED')
+
+
+def create_working(source, destination):
+    source = git_root(source)
+    destination = Path(destination).expanduser().resolve()
+    require(not destination.exists(), 'DESTINATION_ALREADY_EXISTS')
+    require(source not in destination.parents and destination not in source.parents,
+            'CANDIDATE_MUST_BE_OUTSIDE_DEVELOPMENT_TREE')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    lock = destination.with_name(destination.name + '.capture.lock')
+    try:
+        stream = lock.open('x', encoding='utf-8')
+    except FileExistsError as exc:
+        raise ValueError('CANDIDATE_CAPTURE_ALREADY_ACTIVE_OR_INTERRUPTED') from exc
+    try:
+        with stream:
+            stream.write(str(os.getpid())+'\n')
+        require(not destination.exists(), 'DESTINATION_ALREADY_EXISTS')
+        # Failed capture must not poison the default candidate path. Only
+        # the temporary directory owned by this operation is cleaned up.
+        with tempfile.TemporaryDirectory(prefix='.mcrc-', dir=destination.parent) as temp:
+            stage = Path(temp)/'source'
+            stage.mkdir()
+            print(f'RELEASE_CANDIDATE capturing working source into {destination}', flush=True)
+            _build_working(source, stage, destination)
+            require(not destination.exists(), 'DESTINATION_ALREADY_EXISTS')
+            stage.rename(destination)
+        return verify(destination)
+    finally:
+        lock.unlink()
+
+
+def _build_working(source, destination, final_root):
+    capture = working_inventory(source, destination)
+    require(working_inventory(source) == capture, 'WORKING_SOURCE_CHANGED_DURING_CAPTURE')
+    git(destination, 'init', '--quiet')
+    git(destination, 'config', 'core.hooksPath', '.git/no-candidate-hooks')
+    git(destination, 'add', '--force', '--all', '--', '.')
+    for mode, flag in [('100755', '+x'), ('100644', '-x')]:
+        names = [row['path'] for row in capture['files'] if row['mode'] == mode]
+        if names:
+            _git_bytes(destination, 'update-index', '--chmod='+flag, '-z', '--stdin',
+                       input=('\0'.join(names)+'\0').encode('utf-8'))
+    git(destination, '-c', 'user.name=Main Computer Release Harness',
+        '-c', 'user.email=release-harness@example.invalid', '-c', 'commit.gpgSign=false',
+        'commit', '--quiet', '-m', 'Frozen working source from '+capture['base_commit'])
+    git(destination, 'checkout', '--quiet', '--detach', 'HEAD')
+    capture = {'schema':WORKING_SCHEMA, **capture}
+    _verify_captured_files(destination, capture)
+    pinned = snapshot(destination)
+    return _record_identity(destination, pinned, identity_root=final_root, working_capture=capture)
 
 
 def create(source, destination, revision='HEAD'):
@@ -103,9 +300,13 @@ def create(source, destination, revision='HEAD'):
     require(git_root(destination) == destination, 'WRONG_CANDIDATE_ROOT')
     pinned = snapshot(destination)
     require(pinned['commit'] == commit, 'CANDIDATE_COMMIT_MISMATCH')
+    return _record_identity(destination, pinned)
+
+
+def _record_identity(destination, pinned, *, identity_root=None, **extra):
     record = {'schema': SCHEMA, 'certification_evidence': False,
               'created_utc': datetime.now(timezone.utc).isoformat(),
-              'root': str(destination), **pinned}
+              'root': str(identity_root or destination), **pinned, **extra}
     path = destination/RECEIPT
     path.parent.mkdir(parents=True, exist_ok=True)
     # Creation is one-shot; no refresh/rebaseline action for an existing candidate.
@@ -113,7 +314,8 @@ def create(source, destination, revision='HEAD'):
         json.dump(record, stream, indent=2, sort_keys=True)
         stream.write('\n')
     require(not status(destination), 'CANDIDATE_RECEIPT_NOT_IGNORED')
-    verify(destination)
+    if identity_root is None:
+        verify(destination)
     return record
 
 
@@ -131,6 +333,8 @@ def verify(root):
         new = {r['path']: r for r in current['portable_manifest']['files']}
         changed = sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p))
         raise ValueError(f'CANDIDATE_PORTABLE_SOURCE_CHANGED: {len(changed)} paths; {changed[:20]}')
+    if 'working_capture' in record:
+        _verify_captured_files(root, record['working_capture'], record['commit'])
     return record
 
 
@@ -168,10 +372,114 @@ def candidate_python(root):
     return str(python), env
 
 
+def _report_paths(root, operation):
+    """Observe report outputs, not source inputs or certification evidence."""
+    if operation == 'preflight':
+        return [*(root/'release_reports').glob('rc-*.json'),
+                *(root/'runtime/reports/release-preflight-diagnostics').glob('*/observations.json')]
+    if operation == 'certify':
+        base = root/'runtime/reports/release_acceptance'/VERSION
+        return [base/'report.json', base/'review.template.json',
+                *(base/'diagnostics').glob('*/campaign.json')]
+    return []
+
+
+def _report_state(root, operation):
+    state = {}
+    for path in _report_paths(root, operation):
+        try:
+            stat = path.stat()
+            if path.is_file():
+                state[path] = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+        except FileNotFoundError:
+            pass
+    return state
+
+
+def _print_operation_report(root, operation, before, code, error):
+    """Print after verification. Never admit or alter the producer's receipts."""
+    disposition = ('INTERRUPTED' if isinstance(error, KeyboardInterrupt) else
+                   'BLOCKED' if error is not None else
+                   'COMPLETED' if code == 0 else 'FAILED')
+    print(f'RELEASE_HARNESS FINAL operation={operation} status={disposition} '
+          f'exit={130 if isinstance(error, KeyboardInterrupt) else 2 if error is not None else code} root={root}', flush=True)
+    if error is not None:
+        print(f'RELEASE_HARNESS FINAL BLOCKER {error or type(error).__name__}', flush=True)
+    after = _report_state(root, operation)
+    changed = sorted(path for path, identity in after.items() if before.get(path) != identity)
+    reports = [path for path in changed if path.parent == root/'release_reports' or path.name == 'report.json']
+    diagnostics = [path for path in changed if path.name in ('observations.json', 'campaign.json')]
+    for path in reports:
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            status = data.get('release_status', data.get('status', 'UNKNOWN'))
+            print(f'RELEASE_HARNESS REPORT_STATUS {status}', flush=True)
+            if operation == 'preflight':
+                for step in data.get('preflight', {}).get('steps', []):
+                    if step.get('ok') is not True:
+                        print(f'RELEASE_HARNESS FAILED_STEP {step.get("name")} '
+                              f'exit={step.get("returncode")} elapsed={step.get("elapsed_s")}s', flush=True)
+            elif data.get('next_action'):
+                print('RELEASE_HARNESS NEXT_ACTION ' + json.dumps(data['next_action']), flush=True)
+        except (OSError, ValueError, TypeError, AttributeError):
+            print(f'RELEASE_HARNESS REPORT_STATUS UNREADABLE {path}', flush=True)
+    if error is not None:
+        print('RELEASE_HARNESS FINAL reports are producer outputs; outer operation did not complete', flush=True)
+    for path in diagnostics:
+        # Prefer the actual completed detail over its initial checkpoint pointer.
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if operation == 'preflight' and 'final_diagnostic' in data:
+                target = Path(data['final_diagnostic'])
+                if target in diagnostics:
+                    continue
+        except (OSError, ValueError, TypeError):
+            pass
+        print(f'RELEASE_HARNESS DIAGNOSTICS {path}', flush=True)
+    for path in changed:
+        if path.name == 'review.template.json':
+            print(f'RELEASE_HARNESS REVIEW_TEMPLATE {path}', flush=True)
+    if reports:
+        for path in reports:
+            print(f'Release report: {path}', flush=True)
+    else:
+        print('RELEASE_HARNESS NO_NEW_RELEASE_REPORT (existing reports not attributed to this operation)', flush=True)
+
+
+@contextmanager
+def operation_reporting(root, operation):
+    """Observe only this locked invocation, including failed final verification."""
+    try:
+        before = _report_state(root, operation)
+    except OSError as exc:
+        before = None
+        print(f'RELEASE_HARNESS REPORT_BASELINE_UNAVAILABLE {exc}', file=sys.stderr, flush=True)
+    result = {'code': None}
+    error = None
+    try:
+        yield result
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        if operation in ('preflight', 'certify'):
+            try:
+                if before is None:
+                    print('RELEASE_HARNESS REPORT_SUMMARY_UNAVAILABLE (report baseline unavailable)', flush=True)
+                else:
+                    _print_operation_report(root, operation, before, result['code'], error)
+                    if error is not None:
+                        # The public dispatcher need not repeat the blocker after the footer.
+                        error.release_harness_footer_printed = True
+            except (OSError, ValueError, TypeError) as exc:
+                # Reporting must not change the original operation disposition.
+                print(f'RELEASE_HARNESS REPORT_SUMMARY_UNAVAILABLE {exc}', file=sys.stderr, flush=True)
+
+
 def run(root, operation, args=()):
     root = git_root(root)
     require((root/RECEIPT).is_file(), 'CANDIDATE_IDENTITY_REQUIRED')
-    with operation_lock(root):
+    with operation_lock(root), operation_reporting(root, operation) as outcome:
         verify(root)
         python, env = candidate_python(root)
         if operation == 'preflight':
@@ -192,7 +500,8 @@ def run(root, operation, args=()):
                 return execute(root, command, env)
         else:
             raise ValueError('UNKNOWN_CANDIDATE_OPERATION')
-        return execute(root, command, env)
+        outcome['code'] = execute(root, command, env)
+        return outcome['code']
 
 
 def execute(root, command, env):

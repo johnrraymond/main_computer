@@ -21,6 +21,8 @@ APPS = {
     "file-manager": ("file-explorer", {"load-roots", "choose-root", "browse", "enter-directory", "search", "choose-entry", "preview-entry", "open-with", "open-repository"},
                      {"filesystem-read", "application-navigation"}),
     "task-manager": ("task-manager", {"refresh", "choose-process", "choose-all-process", "choose-schedule", "server-status", "switch-view", "refresh-all", "refresh-connections", "refresh-hardware", "list-schedules", "task-ai", "terminate-process", "kill-process", "start-server", "restart-server", "shutdown-server", "create-schedule", "delete-schedule", "run-schedule"}, {"monitor", "task-control", "task-scheduling"}),
+    "pantry": ("pantry", {"switch-workspace", "list-items", "shopping-list", "expiring-items", "add-item", "adjust-quantity", "update-settings"}, {"pantry-store", "pantry-edit"}),
+    "byzantine-scheduler": ("byzantine-scheduler", {"switch-workspace","list-chats","list-obligations","list-findings","list-remedies","mark-questionable","grant-consent","validate-work","update-policy"}, {"scheduler-ledger","scheduler-remedy"}),
     "code-editor": ("code-editor", {"list-files", "select-file", "open-source", "browse-directory", "save-source", "prepare-reviewed-change", "apply-reviewed-change", "preview-aider-plan", "aider-context", "aider-jobs", "run-aider", "archive-aider-context", "reset-aider-context", "load-aider-archive", "list-component-docs", "choose-component-doc", "read-component-doc", "read-component-doc-viewport-config", "run-component-doc-script", "inspect-scm-component-contract", "inspect-scm-route-contract", "check-studio-draft", "preview-studio-serialization", "studio-runtime-mount", "studio-runtime-validate", "studio-runtime-serialize", "studio-runtime-repair", "studio-runtime-stage", "studio-runtime-commit", "studio-runtime-route-enter", "studio-runtime-route-leave", "studio-runtime-evidence", "studio-runtime-replay", "studio-proof-list", "studio-proof-select", "studio-proof-inspect", "studio-proof-export", "studio-regression-run", "studio-repair-packet"}, {"source-reader", "source-writer", "reviewer", "review-applier", "aider-preview", "aider-context", "aider-control", "component-docs", "sandboxed-viewport", "scm-definition", "studio-source-tools", "scm-runtime", "scm-proof"}),
 }
 ROUTE_PREFIX = "/applications/mcel-semantic-"
@@ -65,14 +67,14 @@ def compile_semantic_app(name: str, repo: Path = ROOT) -> dict:
     effects = {x["id"]: x for x in ir.get("effects", [])}
     if set(intents) != {"intent:" + x for x in expected_intents} or set(caps) != {"capability:" + x for x in expected_caps}:
         raise CandidateHostError("Declared intents/capabilities diverge from candidate allowance")
-    if any(cap.get("risk") != ("consequential" if (name=="task-manager" and cap["id"] in {"capability:task-control","capability:task-scheduling"}) or (name=="code-editor" and cap["id"] == "capability:aider-control") else "source-write" if name=="code-editor" and cap["id"] in {"capability:source-writer","capability:review-applier"} else "external-read") for cap in caps.values()):
+    if any(cap.get("risk") != ("consequential" if (name=="task-manager" and cap["id"] in {"capability:task-control","capability:task-scheduling"}) or (name=="pantry" and cap["id"]=="capability:pantry-edit") or (name=="byzantine-scheduler" and cap["id"]=="capability:scheduler-remedy") or (name=="code-editor" and cap["id"] == "capability:aider-control") else "source-write" if name=="code-editor" and cap["id"] in {"capability:source-writer","capability:review-applier"} else "external-read") for cap in caps.values()):
         raise CandidateHostError("Candidate elevated capability risk")
     for intent in intents.values():
         if intent.get("operationKind") != "capability":
             if intent.get("operationKind") != "interaction" or intent.get("risk") != "local-state" or intent.get("effectRefs"):
                 raise CandidateHostError("Unexpected non-read operation")
             continue
-        expected_risk = "consequential" if (name=="task-manager" and intent["id"] in {"intent:terminate-process","intent:kill-process","intent:start-server","intent:restart-server","intent:shutdown-server","intent:create-schedule","intent:delete-schedule","intent:run-schedule"}) or (name=="code-editor" and intent["id"] in {"intent:run-aider","intent:archive-aider-context","intent:reset-aider-context","intent:load-aider-archive"}) else "source-write" if name=="code-editor" and intent["id"] in {"intent:save-source","intent:apply-reviewed-change"} else "external-read"
+        expected_risk = "consequential" if (name=="task-manager" and intent["id"] in {"intent:terminate-process","intent:kill-process","intent:start-server","intent:restart-server","intent:shutdown-server","intent:create-schedule","intent:delete-schedule","intent:run-schedule"}) or (name=="pantry" and intent["id"] in {"intent:add-item","intent:adjust-quantity","intent:update-settings"}) or (name=="byzantine-scheduler" and intent["id"] in {"intent:mark-questionable","intent:grant-consent","intent:validate-work","intent:update-policy"}) or (name=="code-editor" and intent["id"] in {"intent:run-aider","intent:archive-aider-context","intent:reset-aider-context","intent:load-aider-archive"}) else "source-write" if name=="code-editor" and intent["id"] in {"intent:save-source","intent:apply-reviewed-change"} else "external-read"
         if intent.get("risk") != expected_risk or len(intent.get("effectRefs", [])) != 1:
             raise CandidateHostError("Operation risk/effect invalid")
         effect = effects.get(intent["effectRefs"][0]["ref"])
@@ -137,7 +139,7 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
         raise CandidateHostError("Unsafe style asset")
     if name == "code-editor":
         style += "\n" + (repo / TERMINAL_CSS).read_text(encoding="utf-8")
-    title = {"file-manager":"File Manager", "task-manager":"Task Manager", "code-editor":"Code Editor"}[name]
+    title = {"file-manager":"File Manager", "task-manager":"Task Manager", "code-editor":"Code Editor", "pantry":"Pantry", "byzantine-scheduler":"Byzantine Scheduler"}[name]
     # Only the old canonical Task Manager notebook has deep-link tabs.
     # Translate a bookmarked tab to its semantic renderer-local view state.
     routes = task_manager_navigation_routes() if name == "task-manager" else {}

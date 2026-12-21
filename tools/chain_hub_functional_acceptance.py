@@ -129,7 +129,7 @@ def finality(rpcs, validators, timeout=60):
     return {'first': first, 'second': second, 'first_hash': next(iter(start_hashes)), 'second_hash': next(iter(hashes)), 'validator_count': len(expected), 'routes': sorted(rpcs)}
 
 
-def live_network(network):
+def live_network(network, mother_state_root=None):
     from scripts import smoke_hub_network_client as smoke
     from tools import mother_preflight_paranoia_validator_set as mother
     from tools.mother.common.deployment_node_add_replica_sync_v2 import _discover_genesis
@@ -139,7 +139,9 @@ def live_network(network):
     require(not os.environ.get(smoke.ROUTES_ENV, '').strip() and os.environ.get(smoke.REQUIRE_ENV, '').strip().lower() not in ('1','true','yes'), 'PUBLIC_RPC_PRIVATE_ROUTE_CONFIGURED')
     result = smoke.run_public_preflight(profile, hub_url=profile.hub_url, deployment_manifest=None, repo_root=ROOT, timeout=20)
     require(result['ok'] is True, 'PUBLIC_NETWORK_SMOKE_FAILED:' + ','.join(k for k,v in result['checks'].items() if not v))
-    args = mother.build_parser().parse_args(['--network', network])
+    state_root = Path(mother_state_root) if mother_state_root else ROOT / 'runtime/state'
+    args = mother.build_parser().parse_args(
+        ['--network', network, '--runtime-state-root', str(state_root)])
     observed = mother.run(args)
     require(observed['status'] == 'pass' and observed['validator_set_matches'] is True and observed['summary']['live_mutation_performed'] is False, 'MOTHER_VALIDATOR_TOPOLOGY_NOT_VERIFIED')
     require(observed['public_rpc_url'] == profile.chain_rpc_url and observed['chain_id'] == profile.chain_id, 'MOTHER_PUBLIC_RPC_MISMATCH')
@@ -149,7 +151,7 @@ def live_network(network):
     topology = mother._topology_body(json.loads(raw))
     # Use Mother’s existing digest-bound genesis discovery, never an RPC
     # snapshot saved as its own expected genesis.
-    paths = mother.MotherPaths(runtime_state_root=ROOT/'runtime/state').resolve_private_state_paths()
+    paths = mother.MotherPaths(runtime_state_root=state_root).resolve_private_state_paths()
     private = mother.read_private_state(paths, operation=mother._operation(network))
     genesis, source = _discover_genesis(paths, private, network=network, genesis_sha256=topology['genesis_sha256'])
     controllers = {topology['services'][node]['controller_id'] for node in topology['nodes']}
@@ -377,12 +379,20 @@ def valid_proof(report, key):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--suite',choices=('all','live','quorum','isolation'),default='all')
+    p.add_argument('--mother-state-root',type=Path,default=None,
+                   help='bound external operator Mother state root (runtime/state); '
+                        'defaults to candidate-local runtime/state')
     args=p.parse_args(argv)
     path=ROOT/BASE/f'{args.suite}.json'; path.parent.mkdir(parents=True,exist_ok=True)
-    report={'schema':SCHEMA,'deployed_mutations':False,'paid_work':False,'suite':args.suite,'results':{},'errors':{},'limitations':['Genesis hash compared with authoritative controller routes and digest-bound Mother genesis fields; no independent state-trie reconstruction.','Hub version means advertised versioned topology and compatible protocol, not candidate binary attestation.','Retired-route audit covers repository consumers, not arbitrary external clients.']}
+    report={'schema':SCHEMA,'deployed_mutations':False,'paid_work':False,'suite':args.suite,
+            'external_state_bindings':{'mother_state_root':{
+                'kind':'operator-mother-state',
+                'bound':args.mother_state_root is not None,
+                'root_name':Path(args.mother_state_root).name if args.mother_state_root else 'runtime/state'}},
+            'results':{},'errors':{},'limitations':['Genesis hash compared with authoritative controller routes and digest-bound Mother genesis fields; no independent state-trie reconstruction.','Hub version means advertised versioned topology and compatible protocol, not candidate binary attestation.','Retired-route audit covers repository consumers, not arbitrary external clients.']}
     jobs=[]
     if args.suite in ('all','live'):
-        for n in NETWORKS: jobs.extend([('chain-'+n,lambda n=n:live_network(n)),('hubs-'+n,lambda n=n:live_hubs(n))])
+        for n in NETWORKS: jobs.extend([('chain-'+n,lambda n=n:live_network(n,args.mother_state_root)),('hubs-'+n,lambda n=n:live_hubs(n))])
     if args.suite in ('all','quorum'): jobs.append(('quorum',quorum))
     if args.suite in ('all','isolation'): jobs.append(('isolation',isolation))
     for key,fn in jobs:

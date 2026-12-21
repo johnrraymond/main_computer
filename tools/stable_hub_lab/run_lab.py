@@ -39,6 +39,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Validate or run the stable Hub dev topology contract.",
     )
+    parser.add_argument("--verify-chat", action="store_true", help="Run HCE offline chat qualification.")
+    parser.add_argument("--chat-stage", choices=list("ABCDEFG") + ["all"], default=None)
     parser.add_argument("--verify-bastion-recovery", action="store_true",
                         help="Qualify offline Bastioned Agent checkpoint rollback and restart.")
     parser.add_argument("--verify-bastion-cow", action="store_true",
@@ -2338,6 +2340,16 @@ def _worker_cycle_local_gate() -> dict[str, Any]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.verify_chat:
+        defaults = vars(parser.parse_args([]))
+        if any(v != defaults[k] for k,v in vars(args).items() if k not in {"verify_chat", "chat_stage", "json"}):
+            parser.error("chat qualification cannot be combined with other lab modes")
+        from tools.stable_hub_lab.stateful_chat import qualify
+        result = qualify(args.chat_stage or "A")
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    if args.chat_stage is not None:
+        parser.error("--chat-stage requires --verify-chat")
     if args.verify_bastion_rag_live:
         defaults=vars(parser.parse_args([]))
         if any(v!=defaults[k] for k,v in vars(args).items() if k not in {"verify_bastion_rag_live","json"}):

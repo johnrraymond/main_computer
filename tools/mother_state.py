@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Any
+import uuid
 
 import yaml
 
@@ -216,6 +217,114 @@ def _read(args: argparse.Namespace, command: str):
     return read_private_state(_paths(Path(args.runtime_state_root)), operation=operation)
 
 
+BASE_IDENTITY_KIND = "main_computer.mother.base_identity.v1"
+_BASE_SKELETON = ("actions", "evidence", "networks", "generations", "objects", "locks")
+
+
+def _base_receipt_path(runtime_state_root: Path) -> Path:
+    return runtime_state_root / "mother" / "base-identity-receipt.json"
+
+
+def _ensure_base_skeleton(runtime_state_root: Path) -> None:
+    for name in _BASE_SKELETON:
+        (runtime_state_root / "mother" / name).mkdir(parents=True, exist_ok=True)
+
+
+def generate_base_identity(runtime_state_root: Path, *, write: bool) -> dict[str, Any]:
+    """Generate an empty-but-workable base Mother runtime/identity at creation.
+
+    Installation/first-run provisioning: a fresh instance gets a valid
+    generation-one private state with no networks, no controllers and no
+    mutation authority, plus the Mother directory skeleton and a creation
+    receipt binding the generated identity.  This is the installed
+    instance's local base, never operator/deployment Mother state: it
+    attests nothing about live topology.  Idempotent: an existing committed
+    private state is validated and preserved, never overwritten; partial
+    state is a conflict, not silently repaired.
+    """
+    runtime_state_root = Path(runtime_state_root)
+    paths = _paths(runtime_state_root)
+    operation = _operation("generate-base")
+    receipt_path = _base_receipt_path(runtime_state_root)
+    existing_receipt: dict[str, Any] = {}
+    if receipt_path.is_file():
+        try:
+            loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if type(loaded) is dict and loaded.get("kind") == BASE_IDENTITY_KIND:
+                existing_receipt = loaded
+        except (OSError, ValueError):
+            existing_receipt = {}
+    if paths.recovery_manifest.exists():
+        current = read_private_state(paths, operation=operation)
+        receipt = {
+            "kind": BASE_IDENTITY_KIND,
+            "identity_id": existing_receipt.get("identity_id") or str(uuid.uuid4()),
+            "created_at": existing_receipt.get("created_at") or _utc_now(),
+            "generation": current.binding.generation,
+            "content_sha256": current.binding.content_hash.digest,
+            "manifest_sha256": current.binding.recovery_manifest_hash.digest,
+            "networks": [],
+            "mutation_authority": None,
+        }
+        if write:
+            _ensure_base_skeleton(runtime_state_root)
+            if receipt != existing_receipt:
+                receipt_path.parent.mkdir(parents=True, exist_ok=True)
+                receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return {**receipt, "write_performed": False, "target": "already-committed"}
+    partial_files = tuple(p for p in paths.root.rglob("*") if p.is_file()) if paths.root.exists() else ()
+    # A lone prior receipt without committed state is partial creation.
+    partial_files = tuple(p for p in partial_files if p != receipt_path)
+    if partial_files:
+        raise ValueError("incomplete Mother private-state target already contains data")
+    document = {
+        "kind": "main_computer.mother.private_state.v1",
+        "networks": {},
+        "schema_version": 1,
+    }
+    identity_id = existing_receipt.get("identity_id") or str(uuid.uuid4())
+    closure = prepare_private_state_bootstrap(
+        paths,
+        document,
+        updated_at=_utc_now(),
+        updated_by_action_id=f"mother-base-identity-{identity_id}",
+        operation=operation,
+    )
+    receipt = {
+        "kind": BASE_IDENTITY_KIND,
+        "identity_id": identity_id,
+        "created_at": _utc_now(),
+        "generation": closure.binding.generation,
+        "content_sha256": closure.binding.content_hash.digest,
+        "manifest_sha256": closure.binding.recovery_manifest_hash.digest,
+        "networks": [],
+        "mutation_authority": None,
+    }
+    if not write:
+        return {**receipt, "write_performed": False, "target": "absent"}
+    result = install_verified_private_state(paths, closure, None, operation=operation)
+    verified = read_private_state(paths, operation=operation)
+    if verified.binding != result.binding:
+        raise RuntimeError("generated base private-state binding did not verify")
+    _ensure_base_skeleton(runtime_state_root)
+    receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return {**receipt, "write_performed": True, "target": "generated"}
+
+
+def _cmd_generate_base(args: argparse.Namespace) -> int:
+    receipt = generate_base_identity(Path(args.runtime_state_root), write=args.write)
+    print(f"base identity: {receipt['identity_id']}")
+    print(f"target: {receipt['target']}")
+    print(f"generation: {receipt['generation']}")
+    print(f"content_sha256: {receipt['content_sha256']}")
+    print(f"manifest_sha256: {receipt['manifest_sha256']}")
+    print("networks: none")
+    print("mutation authority: none")
+    print(f"write performed: {'yes' if receipt['write_performed'] else 'no'}")
+    print("secrets printed: 0")
+    return 0
+
+
 def _cmd_validate(args: argparse.Namespace) -> int:
     result = _read(args, "validate")
     document = json.loads(result.canonical_object_bytes.decode("utf-8"))
@@ -403,6 +512,13 @@ def _parser() -> argparse.ArgumentParser:
     register.add_argument("--operation-id")
     register.add_argument("--write", action="store_true", help="commit through the Mother private-state writer")
     register.set_defaults(handler=_cmd_register_coolify)
+    generate_base = subparsers.add_parser(
+        "generate-base",
+        help="generate an empty-but-workable base Mother runtime/identity at installation creation",
+    )
+    generate_base.add_argument("--runtime-state-root", default=str(DEFAULT_RUNTIME_STATE_ROOT))
+    generate_base.add_argument("--write", action="store_true", help="perform generation (default is dry-run)")
+    generate_base.set_defaults(handler=_cmd_generate_base)
 
     validate = subparsers.add_parser("validate", help="verify committed Mother private state through the production reader")
     validate.add_argument("--runtime-state-root", default=str(DEFAULT_RUNTIME_STATE_ROOT))

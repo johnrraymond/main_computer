@@ -195,11 +195,11 @@ class DockerFixtureExecutor:
         self._run(path, '--probe-write')
 
 
-def run_live_bridge(args, bridge, *, timeout=2400, observed=False):
+def run_live_bridge(args, bridge, *, timeout=2400, observed=False, message_limit=None):
     """Keep the container offline; service bounded JSON messages over stdio."""
     import queue
     import threading
-    limit=160 if observed else 80
+    limit=message_limit if message_limit is not None else (160 if observed else 80)
     pending=queue.Queue()
     proc=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,
                           encoding='utf-8',errors='strict',bufsize=1)

@@ -16,6 +16,7 @@
   };
   const requestText = q => commandMode(q) ? `Which guide command should I execute to set ${q.key}?` : `Retrieve ${q.key}`;
   const list = (id, items) => { const el = byId(id); el.replaceChildren(...items.map(value => {const li = document.createElement('li'); li.textContent = value; return li;})); };
+  const checkpointLabel = n => `${n}${state?.fault_schedule==null?"/15":""}`;
   const kindLabel = e => {
     switch (e.kind) {
       case 'infrastructure': return `${e.source} · ${e.message} · ${e.status.toUpperCase()}`;
@@ -24,13 +25,14 @@
       case 'setup': return e.execution_backend==='qemu-guest'?'Starting disposable Hub / FDB / QEMU Btrfs lab':'Starting disposable Hub / FDB / Btrfs lab';
       case 'enrolled': return `${e.workers} Workers enrolled · ${e.hubs} Hubs`;
       case 'retrieval': return `Ring 3 settled · ${e.receipt.query.key} → ${e.receipt.value} · ${e.charged_credits} cr`;
-      case 'checkpoint': return `${e.branch} · checkpoint ${e.position}/15 · ${e.receipt?.query.key ?? 'initial workspace'}`;
+      case 'checkpoint': return `${e.branch} · checkpoint ${checkpointLabel(e.position)} · ${e.receipt?.query.key ?? 'initial workspace'}`;
       case 'verification': return `Ring 0 settled · ${e.query.key} · ${e.hub.verification_outcome} · ${e.hub.charged_credits} cr`;
       case 'blackball': return `Wallet excluded across both Hubs · ${e.rejected_banned_routes} routing rejections`;
       case 'retrospective': return `Historical reassessment · ${e.query.key} · ${e.hub.verification_outcome}`;
       case 'finding': return `Durable ${e.evidence.verdict.toUpperCase()} · transaction ${e.evidence.ordinal} after ${e.evidence.committed_at_finding} commits${e.evidence.retrospective ? ' · retrospective' : ''}`;
       case 'rollback': return `RESTORE · ${e.from_position} → ${e.position}`;
       case 'workspace_accepted': return 'Final workspace passed fixture evaluator';
+      case 'workspace_rejected': return 'Independent evaluator rejected final workspace';
       case 'restart': return `Restart checkpoint ${e.position} · receipt reuse ${e.receipt_reuse ? 'PASS' : 'FAIL'}`;
       default: return e.kind;
     }
@@ -42,7 +44,7 @@
     monitor: ['Monitor', ['verification','finding','retrospective'], 'Independent verification transactions and durable findings; operator perspective.'],
     hub: ['Stable Hub', ['setup','infrastructure','enrolled','retrieval','verification','blackball','retrospective'], 'Observed settlement and exclusion events from the disposable Hubs.'],
     workspace: ['Workspace', [], ''],
-    evaluator: ['Lab evaluator', ['workspace_accepted','restart'], 'Operator-only acceptance evidence; never an input to Agent decisions.'],
+    evaluator: ['Lab evaluator', ['workspace_accepted','workspace_rejected','restart'], 'Operator-only acceptance evidence; never an input to Agent decisions.'],
     qualification: ['Qualification', [], ''],
     economics: ['Economics', ['retrieval','verification'], 'Observed settlements only; excludes unmeasured infrastructure and time costs.'],
     history: ['Run history', null, 'Chronological event history of the current run. Earlier run reports remain on disk.'],
@@ -71,12 +73,15 @@
   }
   // The conversation is a projection of observed receipts and checkpoints.
   // Do not expose operator-only verification findings or wallet identities here.
+  const faultTransactions = e => e.invalidated_transactions ?? (e.invalidated_transaction?[e.invalidated_transaction]:[]);
+  const invalidatedBy = (events,tx) => Boolean(tx&&events.some(e=>e.kind==='rollback'&&faultTransactions(e).includes(tx)));
+  const discardedBy = (events,checkpoint) => Boolean(checkpoint&&events.some(e=>e.kind==='rollback'&&e.sequence>checkpoint.sequence&&(e.discarded_checkpoint_ids?e.discarded_checkpoint_ids.includes(checkpoint.checkpoint):checkpoint.branch===(e.from_branch??'original')&&checkpoint.position>e.position)));
   function renderConversation(events) {
     const chat=byId('ba-rag-chat'), center=byId('ba-rag-center');
     const nearBottom=center.scrollHeight-center.scrollTop-center.clientHeight<100;
     const previouslyEmpty=!chat.children.length;
-    const rollback=events.find(e=>e.kind==='rollback');
-    const checkpointByTx=new Map(events.filter(e=>e.kind==='checkpoint'&&e.receipt).map(e=>[e.receipt.transaction,e]));
+    const checkpointByTx=new Map();
+    for(const e of events)if(e.kind==='checkpoint'&&e.receipt&&!checkpointByTx.has(e.receipt.transaction))checkpointByTx.set(e.receipt.transaction,e);
     const groups=[], widgets=[], byTransaction=new Map();
     let group=null, sequence=0, cardIndex=0, initialSeen=false, pendingInfrastructure=null;
     const makeGroup=(key,title,description,status='')=>{
@@ -131,7 +136,7 @@
       }else if(e.kind==='mission_finished'){
         makeGroup(`finished:${e.sequence}`,'Mission result',e.status==='passed'?'Verified · control returned':'Failed · control returned',e.status==='passed'?'committed':'fail');
         const r=e.result??{};
-        append('rag-narrative','Agent',e.status==='passed'?`The travel guide is ready for review. The original execution reached checkpoint ${r.original_committed}; the Monitor invalidated step ${r.invalidated_step}. I restored checkpoint ${r.restored_position} and completed corrected checkpoint ${r.corrected_committed}. Independent workspace evaluation passed. Control has returned to you.`:`The mission did not qualify. ${e.error??'See the qualification report.'} Control has returned to you.`,r.report??'',r);
+        append('rag-narrative','Agent',e.status==='passed'?`The travel guide is ready for review. ${Array.isArray(r.recoveries)?`${r.recoveries.length} recovery event(s); final checkpoint ${r.corrected_committed}.`:`The original execution reached checkpoint ${r.original_committed}; the Monitor invalidated step ${r.invalidated_step}. I restored checkpoint ${r.restored_position} and completed corrected checkpoint ${r.corrected_committed}.`} Independent workspace evaluation passed. Control has returned to you.`:`The mission did not qualify. ${e.error??'See the qualification report.'} Control has returned to you.`,r.report??'',r);
       }else if(e.kind==='setup'){
         append('rag-tool rag-infrastructure','Laboratory · setup',kindLabel(e),'Host infrastructure · not an Agent response',e);
       }else if(e.kind==='infrastructure'){
@@ -146,9 +151,9 @@
         append('rag-tool rag-infrastructure','Hub · PASS',kindLabel(e),'Disposable Worker enrollment');
       }else if(e.kind==='retrieval'){
         const r=e.receipt, q=r.query, checkpoint=checkpointByTx.get(r.transaction);
-        const branch=checkpoint?.branch ?? (rollback&&e.sequence>rollback.sequence?'recovered':'original');
-        const invalid=rollback?.invalidated_transaction===r.transaction;
-        const discarded=Boolean(rollback&&branch==='original'&&q.step>rollback.position);
+        const branch=checkpoint?.branch ?? (events.filter(x=>x.kind==='rollback'&&x.sequence<e.sequence).at(-1)?.branch??'original');
+        const invalid=invalidatedBy(events,r.transaction);
+        const discarded=discardedBy(events,checkpoint);
         const g=makeGroup(`turn:${e.sequence}`,`Step ${q.step} · ${q.key} · ${branch}`,invalid?'Invalidated':discarded?'Discarded':checkpoint?'Committed · '+e.charged_credits+' credits':'Received · awaiting checkpoint',invalid?'invalid':discarded?'discarded':checkpoint?'committed':'running');
         g.branch=branch;g.step=q.step;byTransaction.set(r.transaction,g);
         append(commandMode(q)?'rag-tool':'rag-request',`${commandMode(q)?'RAG request':'Agent request'} · step ${q.step} · ${branch}`,requestText(q), 'Recorded from the settled retrieval receipt',commandMode(q)?q:null,discarded,invalid);
@@ -166,20 +171,22 @@
           }else append('rag-notice','Agent objective','Construct the travel guide.','Initial workspace checkpoint 0 committed.');
         }
         else{
-          const discarded=Boolean(rollback&&e.branch==='original'&&e.position>rollback.position);
-          const invalid=Boolean(e.receipt&&rollback?.invalidated_transaction===e.receipt.transaction);
+          const discarded=discardedBy(events,e);
+          const invalid=invalidatedBy(events,e.receipt?.transaction);
           const status=invalid?'invalid':discarded?'discarded':'committed';
-          group=byTransaction.get(e.receipt?.transaction)??makeGroup(`checkpoint:${e.sequence}`,`Checkpoint ${e.position} · ${e.branch}`,'',status);
+          group=byTransaction.get(e.receipt?.transaction);
+          if(!group||group.branch!==e.branch||group.checkpointObserved)group=makeGroup(`checkpoint:${e.sequence}`,`Checkpoint ${e.position} · ${e.branch}`,'',status);
+          group.checkpointObserved=true;group.branch=e.branch;group.step=e.position;
           updateGroup(group,`${invalid?'Invalidated':discarded?'Discarded':'Committed'} · checkpoint ${e.position}${e.execution?` · exit ${e.execution.exit_code} · ${e.execution.changes.length} file ${e.execution.changes.length===1?'change':'changes'}`:''}`,status);
           if(e.execution){
             const x=e.execution;
             append('rag-tool rag-code',e.execution_backend==='qemu-guest'?'Bastion execution · QEMU guest':'Bastion execution',`${argvText(x.argv)}\n\n${x.stdout||'(no output)'}${x.stderr?'\nSTDERR: '+x.stderr:''}`,`Exit ${x.exit_code} · ${x.changes.length} measured file changes`,x,discarded);
           }
-          append('rag-notice',`Workspace · ${e.branch}`,`Checkpoint ${e.position}/15 committed`,discarded?'Later discarded from the workspace.':e.next_query?`Next planned retrieval: ${e.next_query.key}`:'All 15 work steps committed.',null,discarded);
+          append('rag-notice',`Workspace · ${e.branch}`,`Checkpoint ${checkpointLabel(e.position)} committed`,discarded?'Later discarded from the workspace.':e.next_query?`Next planned retrieval: ${e.next_query.key}`:'All work steps committed.',null,discarded);
         }
       }else if(e.kind==='rollback'){
         makeGroup(`rollback:${e.sequence}`,`Recovery · ${e.from_position} → ${e.position}`,`Restored checkpoint ${e.position} · ${e.from_position-e.position} steps discarded`,'recovery');
-        append('rag-notice rag-rollback','Recovery notice · invalidated transaction',`Restore checkpoint ${e.position} from ${e.from_position}`,`${e.from_position-e.position} work steps discarded; ${e.position} preserved. Transaction ${e.invalidated_transaction}. ${e.next_query?`Next planned retrieval: ${e.next_query.key}.`:''}`);
+        append('rag-notice rag-rollback','Recovery notice · invalidated transaction',`Restore checkpoint ${e.position} from ${e.from_position}`,`${e.from_position-e.position} work steps discarded; ${e.position} preserved. Transactions ${faultTransactions(e).join(", ")}. ${e.next_query?`Next planned retrieval: ${e.next_query.key}.`:''}`);
       }
     }
     const latest=snapshotEvents(events).at(-1);
@@ -253,11 +260,11 @@
     text('ba-rag-view-title',spec[0]);text('ba-rag-perspective-note',spec[2]);
     for(const panel of pane.querySelectorAll('[data-rag-panel]'))panel.hidden=!panel.dataset.ragPanel.split(' ').includes(view);
     for(const button of document.querySelectorAll('[data-rag-view]'))button.setAttribute('aria-pressed',String(button.dataset.ragView===view));
-    let summary=`${visible.length} observed events · ${latest ? `${latest.branch} checkpoint ${latest.position}/15` : 'No checkpoint yet'}`;
-    if(view==='agent')summary=`Objective: construct the travel guide. ${latest?`${latest.branch} checkpoint ${latest.position}/15 · next: ${latest.next_query?.key ?? 'complete'}`:'Awaiting initial workspace.'}`;
+    let summary=`${visible.length} observed events · ${latest ? `${latest.branch} checkpoint ${checkpointLabel(latest.position)}` : 'No checkpoint yet'}`;
+    if(view==='agent')summary=`Objective: construct the travel guide. ${latest?`${latest.branch} checkpoint ${checkpointLabel(latest.position)} · next: ${latest.next_query?.key ?? 'complete'}`:'Awaiting initial workspace.'}`;
     if(view==='monitor')summary=`${reviews.length} Ring 0 settlements · ${findings.length} durable findings · ${failures.length} mismatches`;
     if(view==='hub')summary=`${retrievals.length} Ring 3 settlements · ${reviews.length} Ring 0 settlements · ${visible.filter(e=>e.kind==='blackball').length} exclusion events`;
-    if(view==='evaluator')summary=`Workspace acceptance: ${accepted?'PASS':'not yet observed'} · ${restarts.filter(e=>e.receipt_reuse).length}/16 receipt-reuse restarts`;
+    if(view==='evaluator')summary=`Workspace acceptance: ${accepted?'PASS':visible.some(e=>e.kind==='workspace_rejected')?'FAIL':'not yet observed'} · ${restarts.filter(e=>e.receipt_reuse).length} receipt-reuse restarts`;
     if(view==='economics')summary=`${sum(retrievals,e=>e.charged_credits)} cr Ring 3 · ${sum(reviews,e=>e.hub.charged_credits)} cr Ring 0 · ${retrievals.length} retrievals`;
     text('ba-rag-summary',summary);
     byId('ba-rag-chat').hidden=!['agent','monitor'].includes(view);
@@ -279,7 +286,7 @@
       if(!events.length){const li=document.createElement('li');li.textContent='No matching observations yet.';timeline.append(li);}
       eventKey=key;
     }
-    const consequences=visible.filter(e=>['blackball','retrospective','rollback','workspace_accepted'].includes(e.kind)||(e.kind==='finding'&&e.evidence.verdict==='mismatch'));
+    const consequences=visible.filter(e=>['blackball','retrospective','rollback','workspace_accepted','workspace_rejected'].includes(e.kind)||(e.kind==='finding'&&e.evidence.verdict==='mismatch'));
     list('ba-rag-consequence-events',consequences.length?consequences.map(kindLabel):['No consequential events observed yet.']);
     const r=follow?state?.result:null;
     text('ba-rag-result',r ? fmt(r) : follow?'Qualification report appears after execution and cleanup.':'Return to live observation for the final qualification report.');
@@ -297,20 +304,28 @@
     byId('ba-rag-step').disabled=!active||!s.waiting;
     const checkpoints=ev.filter(e=>e.kind==='checkpoint'),latest=snapshotEvents(ev).at(-1);
     const retrievals=ev.filter(e=>e.kind==='retrieval'),reviews=ev.filter(e=>e.kind==='verification'),findings=ev.filter(e=>e.kind==='finding');
-    text('ba-rag-progress',latest?`${latest.position}/15 · ${latest.branch}`:'—');
-    text('ba-rag-counts',`${retrievals.length} Ring 3 · ${reviews.length} Ring 0 · ${findings.filter(e=>e.evidence.verdict==='mismatch').length} invalidated · ${ev.filter(e=>e.kind==='restart').length}/16 restarts`);
+    text('ba-rag-fault-schedule',s.fault_schedule===null||s.fault_schedule===undefined?'Legacy 6:9':s.fault_schedule.length?s.fault_schedule.map(g=>`${g.faults.join(',')}:${g.discovery??'NA'}`).join(';'):'none');
+    text('ba-rag-progress',latest?`${checkpointLabel(latest.position)} · ${latest.branch}`:'—');
+    text('ba-rag-counts',`${retrievals.length} Ring 3 · ${reviews.length} Ring 0 · ${findings.filter(e=>e.evidence.verdict==='mismatch').length} invalidated · ${ev.filter(e=>e.kind==='restart').length} restarts`);
     text('ba-rag-cost',`${sum(retrievals,e=>e.charged_credits)} cr Ring 3 · ${sum(reviews,e=>e.hub.charged_credits)} cr Ring 0 (live settlements)`);
     renderWorkspace(ev);
-    for(const branch of ['original','recovered']){
-      const el=byId('ba-rag-'+branch);el.replaceChildren();
-      for(let n=0;n<=15;n++){
-        const rollback=ev.find(e=>e.kind==='rollback');
-        const item=checkpoints.find(e=>e.position===n&&e.branch===branch)||(branch==='recovered'&&rollback&&n<=rollback.position?(n===rollback.position?rollback:checkpoints.find(e=>e.position===n&&e.branch==='original')):null);
-        const b=document.createElement('button');b.type='button';b.textContent=n;b.disabled=!item;b.setAttribute('aria-label',`${branch} checkpoint ${n}`);
-        if(item){b.title=kindLabel(item);b.dataset.committed='true';if(branch==='original'&&rollback&&n>rollback.position)b.dataset.discarded='true';if(findings.some(e=>e.evidence.verdict==='mismatch'&&e.evidence.transaction===item.receipt?.transaction))b.dataset.invalid='true';b.setAttribute('aria-pressed',String(!follow&&selected===item.sequence));b.onclick=()=>{follow=false;selected=item.sequence;render(state);};}
-        el.append(b);
+    const original=byId('ba-rag-original'), recovered=byId('ba-rag-recovered');
+    original.replaceChildren();recovered.replaceChildren();
+    const rows=new Map([['original',original]]);
+    for(const item of snapshotEvents(ev)){
+      let row=rows.get(item.branch);
+      if(!row){
+        const heading=document.createElement('h3');heading.textContent=`${item.branch} · restored at ${item.position}`;
+        row=document.createElement('div');row.className='rag-branch';row.dataset.branch=item.branch;
+        recovered.append(heading,row);rows.set(item.branch,row);
       }
+      const b=document.createElement('button');b.type='button';b.textContent=item.position;
+      b.setAttribute('aria-label',`${item.branch} checkpoint ${item.position}`);b.title=kindLabel(item);b.dataset.committed='true';
+      if(discardedBy(ev,item))b.dataset.discarded='true';
+      if(findings.some(e=>e.evidence.verdict==='mismatch'&&e.evidence.transaction===item.receipt?.transaction))b.dataset.invalid='true';
+      b.setAttribute('aria-pressed',String(!follow&&selected===item.sequence));b.onclick=()=>{follow=false;selected=item.sequence;render(state);};row.append(b);
     }
+    recovered.hidden=rows.size===1;
     renderPerspective(ev);
     renderComposer();
   }
@@ -352,13 +367,16 @@
     }
   }
   function selectExperiment(rag){
-    pane.hidden=!rag;byId('ba-legacy-page').hidden=rag;
+    byId('ba-chat-page').hidden=true;byId('ba-chat-open').setAttribute('aria-pressed','false');
+    byId('ba-live-page').hidden=true;byId('ba-live-open').setAttribute('aria-pressed','false');
+    pane.hidden=!rag;byId('ba-legacy-page').hidden=rag;byId('ba-canon-page').hidden=true;byId('ba-scheduler-page').hidden=true;byId('ba-scheduler-open').setAttribute('aria-pressed','false');
     byId('ba-rag-nav').hidden=!rag;byId('ba-arithmetic-nav').hidden=rag;
-    byId('ba-rag-open').setAttribute('aria-pressed',String(rag));byId('ba-arithmetic-open').setAttribute('aria-pressed',String(!rag));
+    byId('ba-rag-open').setAttribute('aria-pressed',String(rag));byId('ba-arithmetic-open').setAttribute('aria-pressed',String(!rag));byId('ba-canon-open')?.setAttribute('aria-pressed','false');
     if(rag){if(state)render(state);request('status');}
   }
   byId('ba-rag-open').onclick=()=>selectExperiment(true);
   byId('ba-arithmetic-open').onclick=()=>selectExperiment(false);
+  byId('ba-canon-open').onclick=()=>{byId('ba-chat-page').hidden=true;byId('ba-live-page').hidden=true;pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;byId('ba-canon-page').hidden=false;byId('ba-scheduler-page').hidden=true;for(const id of ['ba-live-open','ba-rag-open','ba-arithmetic-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed','false');byId('ba-canon-open').setAttribute('aria-pressed','true');byId('ba-canon-nav')?.click();};
   byId('ba-nav-collapse').onclick=()=>{const shell=byId('ba-lab-shell'),collapsed=shell.dataset.collapsed!=='true';shell.dataset.collapsed=String(collapsed);byId('ba-nav-collapse').setAttribute('aria-expanded',String(!collapsed));byId('ba-nav-collapse').setAttribute('aria-label',collapsed?'Expand navigation':'Collapse navigation');};
   for(const button of document.querySelectorAll('[data-rag-view]'))button.onclick=()=>{view=button.dataset.ragView;if(state)render(state);else renderPerspective([]);};
   for(const action of ['start','pause','resume','step'])byId('ba-rag-'+action).onclick=()=>request(action);
@@ -386,5 +404,99 @@
   byId('ba-rag-follow').onclick=()=>{follow=true;if(state)render(state);};
   // Continue observing an active RAG run even when viewing arithmetic.
   setInterval(()=>{if(!pane.hidden||state?.status==='running')request('status');},500);
-  renderPerspective([]);selectExperiment(pane.dataset.defaultView==='true');
+  // Agent Live uses the mounted RAG V4 subprocess, not the fixture runner.
+  let liveBusy=false,liveState=null,liveKey='',liveRun=null;
+  const liveChoices=new Map();
+  const livePane=byId('ba-live-page'),liveChat=byId('ba-live-chat');
+  function renderLive(s){
+    liveState=s;const active=s.status==='running';
+    text('ba-live-status',s.status.replaceAll('_',' ').toUpperCase()+(s.cancel_requested&&active?' · cancellation requested':'')+(active?' · '+Math.max(0,Math.floor(Date.now()/1000-s.started_at))+' s elapsed':''));
+    byId('ba-live-send').disabled=active||liveBusy;
+    byId('ba-live-prompt').disabled=active;byId('ba-live-example').disabled=active;
+    byId('ba-live-cancel').disabled=!active||s.cancel_requested||liveBusy;
+    if(liveRun!==s.run_id){liveChoices.clear();liveRun=s.run_id;liveKey='';}
+    const key=JSON.stringify(s.events);if(key===liveKey)return;liveKey=key;
+    const atEnd=liveChat.scrollHeight-liveChat.scrollTop-liveChat.clientHeight<90;
+    liveChat.replaceChildren();
+    // A completion updates its matching running observation; it does not
+    // claim a new open slot. Text and new activities are successors.
+    const items=[],pending=new Map();
+    for(const e of s.events){
+      const phase=e.attempt+'|'+e.title.replace(/ (started|completed|finished|failed|rejected)$/i,'');
+      if(e.kind==='activity'&&e.status!=='running'&&pending.has(phase)){
+        const item=pending.get(phase);item.events.push(e);item.last=e;pending.delete(phase);continue;
+      }
+      const item={first:e,last:e,events:[e]};items.push(item);
+      if(e.kind==='activity'&&e.status==='running')pending.set(phase,item);
+    }
+    const newest=items.at(-1);
+    const fold=(key,depth,label,body,open)=>{
+      const d=document.createElement('details'),sum=document.createElement('summary');sum.textContent=label;sum.title=label;sum.dataset.marker='>'.repeat(depth);d.append(sum,body);d.open=liveChoices.get(key)??open;
+      sum.addEventListener('click',()=>liveChoices.set(key,!d.open));return d;
+    };
+    const make=(item)=>{
+      const e=item.first;
+      if(e.kind!=='activity'){
+        const d=document.createElement('div'),h=document.createElement('strong'),p=document.createElement('p');d.className='live-text';h.textContent=e.title+(e.kind==='assistant'?' · '+e.status.replaceAll('_',' '):'');p.textContent=e.text;d.append(h,p);
+        if(e.assurance){const note=document.createElement('p');note.textContent=e.assurance;d.append(note);}if(e.evidence_paths?.length){const sources=document.createElement('p');sources.textContent='Retrieved evidence paths: '+[...new Set(e.evidence_paths)].join(', ');d.append(sources);}return {node:d,depth:0,first:e.id,last:e.id,activity:false,manual:false};
+      }
+      const body=document.createElement('div');for(const obs of item.events){const p=document.createElement('p');p.textContent=obs.title+' · '+obs.status+(obs.count?' · '+obs.count+' documents':'')+(obs.error_type?' · '+obs.error_type:'');body.append(p);}
+      const key='event:'+e.id,manual=liveChoices.get(key)===true;
+      return {node:fold(key,1,item.last.title+' · '+item.last.status,body,item===newest),depth:1,first:e.id,last:item.last.id,activity:item!==newest,manual};
+    };
+    let level=items.map(make);
+    while(level.length>=4){const next=[];let changed=false;
+      for(let i=0;i<level.length;){const children=level.slice(i,i+4),a=children[0];
+        if(children.length!==4||!children.every(c=>c.activity&&c.depth===a.depth)){next.push(a);i++;continue;}
+        const end=children.at(-1),depth=a.depth+1,body=document.createElement('div'),key='group:'+a.first+':'+end.first;children.forEach(c=>body.append(c.node));const manual=children.some(c=>c.manual)||liveChoices.get(key)===true;
+        next.push({node:fold(key,depth,'RAG observations '+a.first+'–'+end.last,body,manual),depth,first:a.first,last:end.last,activity:true,manual});i+=4;changed=true;
+      }if(!changed)break;level=next;
+    }
+    liveChat.append(...level.map(c=>c.node));if(atEnd)liveChat.scrollTop=liveChat.scrollHeight;
+  }
+  async function liveRequest(action,prompt){
+    if(liveBusy)return;liveBusy=true;
+    byId('ba-live-send').disabled=true;byId('ba-live-cancel').disabled=true;
+    try{const res=await fetch('/api/agent-live',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':token},body:JSON.stringify(action==='start'?{action,prompt}:{action})});const data=await res.json();if(!res.ok)throw Error(data.error||'Agent Live request failed');if(action==='start')byId('ba-live-prompt').value='';renderLive(data);}
+    catch(err){text('ba-live-status',err.message);}
+    finally{liveBusy=false;byId('ba-live-send').disabled=liveState?.status==='running';byId('ba-live-cancel').disabled=liveState?.status!=='running'||liveState?.cancel_requested;}
+  }
+  byId('ba-live-open').onclick=()=>{
+    byId('ba-chat-page').hidden=true;byId('ba-chat-open').setAttribute('aria-pressed','false');
+    pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-canon-page').hidden=true;byId('ba-scheduler-page').hidden=true;byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;livePane.hidden=false;
+    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-live-open'));
+    liveRequest('status');
+  };
+  byId('ba-live-example').onclick=()=>{byId('ba-live-prompt').value='Assess the remaining gaps between the documented Byzantine Agent requirements and the qualified implementation. Separate proven behavior from proposed integration and give a prioritized completion plan with sources.';byId('ba-live-prompt').focus();};
+  byId('ba-live-composer').onsubmit=e=>{e.preventDefault();if(!byId('ba-live-send').disabled)liveRequest('start',byId('ba-live-prompt').value.trim());};
+  byId('ba-live-cancel').onclick=()=>liveRequest('cancel');
+  setInterval(()=>{if(!livePane.hidden||liveState?.status==='running')liveRequest('status');},750);
+  const chatPage=byId('ba-chat-page');
+  byId('ba-chat-open').onclick=()=>{
+    pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-canon-page').hidden=true;livePane.hidden=true;
+    byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;chatPage.hidden=false;
+    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-chat-open'));byId('ba-scheduler-page').hidden=true;
+  };
+  byId('ba-scheduler-open').onclick=()=>{
+    pane.hidden=true;byId('ba-legacy-page').hidden=true;byId('ba-canon-page').hidden=true;livePane.hidden=true;chatPage.hidden=true;
+    byId('ba-rag-nav').hidden=true;byId('ba-arithmetic-nav').hidden=true;byId('ba-scheduler-page').hidden=false;
+    for(const id of ['ba-rag-open','ba-arithmetic-open','ba-canon-open','ba-live-open','ba-chat-open','ba-scheduler-open'])byId(id).setAttribute('aria-pressed',String(id==='ba-scheduler-open'));
+    byId('ba-scheduler-nav')?.click();
+  };
+  const addText=(parent,tag,value)=>{const el=document.createElement(tag);el.textContent=value;parent.append(el);return el;};
+  byId('ba-chat-qualify').onclick=async()=>{
+    const button=byId('ba-chat-qualify');button.disabled=true;text('ba-chat-status','Running offline contract checks...');
+    try{
+      const response=await fetch('/api/stateful-chat',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':token},body:JSON.stringify({action:'qualify',stage:'A'})});
+      const report=await response.json();if(!response.ok)throw Error(report.error||'Qualification request failed');
+      text('ba-chat-status',`Stage A ${report.ok?'PASS':'FAIL'} (fixture only) | Report: ${report.report_path}`);
+      const baseline=byId('ba-chat-baseline'),offers=byId('ba-chat-offers'),checks=byId('ba-chat-checks');
+      baseline.replaceChildren();offers.replaceChildren();checks.replaceChildren();
+      for(const turn of report.baseline){addText(baseline,'p','Requester: '+turn.user);addText(baseline,'p','Fixture response: '+turn.assistant);const details=addText(baseline,'details','');addText(details,'summary',turn.request_bytes+' serialized request bytes (synthetic, not measured network traffic)');addText(details,'p','Full applicable history; no inference, no charge.');}
+      text('ba-chat-qos',`Clock: ${report.fixture_clock}; requested retention ${report.request_qos.min_retention_seconds}s; context ${report.request_qos.reserved_context_tokens} tokens.`);
+      for(const offer of report.offers){const q=offer.profile.chat_qos;const card=addText(offers,'div','');addText(card,'h3',offer.name+' | '+(offer.preview_match?'Prospective match':'Not a match'));addText(card,'p',q?`Retention ${q.retention_seconds}s; deadline ${q.available_until}; free context ${q.available_context_capacity} tokens; ${q.runtime_qualification_id}`:'Stateless completion only');}
+      for(const check of report.events){addText(checks,'p',`${check.status} | ${check.check}${check.detail?' | '+check.detail:''}`);}
+    }catch(err){text('ba-chat-status','FAIL: '+err.message);}finally{button.disabled=false;}
+  };
+  renderPerspective([]);if(document.querySelector('[data-default-scheduler]'))byId('ba-scheduler-open').click();else selectExperiment(pane.dataset.defaultView==='true');
 })();

@@ -104,7 +104,7 @@ def test_phase0_readme_documents_direct_ports_and_no_proxy_dependency() -> None:
 
 
 def test_phase0_assets_are_kept_by_export_script() -> None:
-    script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert '"deploy/local-platform"' in script
     assert '"tools/local-platform"' in script

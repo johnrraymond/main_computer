@@ -29,6 +29,7 @@ RELEASE_CRITICAL_TESTS = (
     "tests/test_dev_chain_flow_script.py",
     "tests/test_dev_chain_ledger_bridge_script.py",
     "tests/test_export_main_computer_test.py",
+    "tests/test_incremental_export_cutover.py",
     "tests/test_project_health_check.py",
     "tests/test_release_preflight.py",
     "tests/test_f3g1b9d_release_candidate.py",

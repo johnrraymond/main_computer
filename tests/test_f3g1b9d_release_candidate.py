@@ -177,20 +177,177 @@ def test_harness_inspection_never_creates(project, monkeypatch, option):
     assert not frozen.exists()
 
 
-def test_harness_first_dirty_checkout_requires_explicit_revision(project, monkeypatch):
+def test_harness_first_dirty_checkout_captures_working_source(project, monkeypatch):
     dev, frozen = project
     monkeypatch.setattr(harness, 'ROOT', dev)
     (dev/'nanojev/research.py').write_text('value = 8\n')
-    cmd = ['--version', rc.VERSION, '--certify', '--candidate-root', str(frozen)]
-    assert harness.cli(cmd) == 2
-    assert not frozen.exists()
-    # Avoid installing anything in this source-selection-only experiment.
     monkeypatch.setattr(lifecycle, 'python_ready', lambda *a, **kw: None)
+    cmd = ['--version', rc.VERSION, '--certify', '--candidate-root', str(frozen)]
+    assert harness.cli(cmd + ['--prepare-candidate']) == 0
+    first = rc.verify(frozen)
+    assert (frozen/'nanojev/research.py').read_text() == 'value = 8\n'
+    assert first['working_capture']['base_commit'] == git(dev, 'rev-parse', 'HEAD')
+    assert first['commit'] != first['working_capture']['base_commit']
+    assert git(frozen, 'rev-parse', '--abbrev-ref', 'HEAD') == 'HEAD'
+    (dev/'nanojev/research.py').write_text('value = 9\n')
+    assert harness.cli(cmd + ['--prepare-candidate']) == 0
+    assert rc.verify(frozen) == first
+    assert harness.cli(cmd + ['--candidate-commit', 'HEAD', '--prepare-candidate']) == 2
+
+
+def test_harness_explicit_commit_excludes_working_changes(project, monkeypatch):
+    dev, frozen = project
+    monkeypatch.setattr(harness, 'ROOT', dev)
+    monkeypatch.setattr(lifecycle, 'python_ready', lambda *a, **kw: None)
+    (dev/'nanojev/research.py').write_text('value = 8\n')
+    cmd = ['--version', rc.VERSION, '--certify', '--candidate-root', str(frozen)]
     assert harness.cli(cmd + ['--candidate-commit', 'HEAD', '--prepare-candidate']) == 0
     assert (frozen/'nanojev/research.py').read_text() == 'value = 1\n'
+    assert 'working_capture' not in rc.verify(frozen)
     git(dev, 'add', 'nanojev/research.py')
     git(dev, 'commit', '-qm', 'new source')
     assert harness.cli(cmd + ['--candidate-commit', 'HEAD', '--prepare-candidate']) == 2
+
+
+def test_working_capture_staged_unstaged_untracked_deletions_and_private_state(project):
+    dev, frozen = project
+    p = dev/'main_computer/runtime.py'
+    p.write_bytes(b'value = 2\r\n')
+    git(dev, 'add', 'main_computer/runtime.py')
+    p.write_bytes(b'value = 3\r\n')
+    (dev/'new.py').write_bytes(b'value = 4\n')
+    (dev/'game_projects/game.py').unlink()
+    (dev/'.env').write_text('private fixture')
+    (dev/'local.ignored').write_text('ignored fixture')
+    (dev/'runtime/reports').mkdir(parents=True)
+    (dev/'runtime/reports/old.json').write_text('{}')
+    # Explicitly tracked source outside the portable manifest is retained.
+    web = dev/'runtime/websites/site/index.html'
+    web.parent.mkdir(parents=True)
+    web.write_bytes(b'<html>site</html>')
+    git(dev, 'add', '-f', 'runtime/websites/site/index.html')
+    index_before = (dev/'.git/index').read_bytes()
+    head_before = git(dev, 'rev-parse', 'HEAD')
+    first = rc.create_working(dev, frozen)
+    assert (frozen/'main_computer/runtime.py').read_bytes() == p.read_bytes()
+    assert (frozen/'new.py').read_bytes() == b'value = 4\n'
+    assert not (frozen/'game_projects/game.py').exists()
+    assert not (frozen/'.env').exists()
+    assert not (frozen/'local.ignored').exists()
+    assert not (frozen/'runtime/reports/old.json').exists()
+    assert (frozen/'runtime/websites/site/index.html').read_bytes() == web.read_bytes()
+    assert git(dev, 'rev-parse', 'HEAD') == head_before
+    assert (dev/'.git/index').read_bytes() == index_before
+    assert rc.verify(frozen) == first
+    assert not rc.status(frozen)
+    # Tracked files omitted by preflight still participate in the capture receipt.
+    assert any(r['path'] == 'runtime/websites/site/index.html' for r in first['working_capture']['files'])
+    assert not any(r['path'] == 'runtime/websites/site/index.html' for r in first['portable_manifest']['files'])
+
+
+def test_working_capture_blocks_source_mutation_between_scans(project, monkeypatch):
+    dev, frozen = project
+    real = rc.working_inventory
+    def mutate(root, destination=None):
+        value = real(root, destination)
+        if destination is not None:
+            (dev/'main_computer/runtime.py').write_bytes(b'changed\n')
+        return value
+    monkeypatch.setattr(rc, 'working_inventory', mutate)
+    with pytest.raises(ValueError, match='WORKING_SOURCE_CHANGED_DURING_CAPTURE'):
+        rc.create_working(dev, frozen)
+    assert not frozen.exists()
+    assert not frozen.with_name(frozen.name + '.capture.lock').exists()
+    monkeypatch.setattr(rc, 'working_inventory', real)
+    assert rc.create_working(dev, frozen)['working_capture']['file_count'] > 0
+
+
+def test_working_capture_preserves_index_executable_mode(project):
+    dev, frozen = project
+    git(dev, 'config', 'core.filemode', 'false')
+    git(dev, 'update-index', '--chmod=+x', 'main_computer/runtime.py')
+    rc.create_working(dev, frozen)
+    assert git(frozen, 'ls-files', '--stage', 'main_computer/runtime.py').startswith('100755 ')
+
+
+def test_working_capture_with_windows_like_git_settings(project, monkeypatch):
+    dev, frozen = project
+    git(dev, 'config', 'core.filemode', 'false')
+    git(dev, 'config', 'core.autocrlf', 'true')
+    git(dev, 'update-index', '--chmod=+x', 'main_computer/runtime.py')
+    (dev/'main_computer/runtime.py').write_bytes(b'value = 3\r\n')
+    (dev/'new.py').write_bytes(b'value = 4\n')
+    original_git = rc.git
+    def configured_git(root, *args):
+        result = original_git(root, *args)
+        if args == ('init', '--quiet'):
+            original_git(root, 'config', 'core.filemode', 'false')
+            original_git(root, 'config', 'core.autocrlf', 'true')
+        return result
+    monkeypatch.setattr(rc, 'git', configured_git)
+    first = rc.create_working(dev, frozen)
+    assert (frozen/'main_computer/runtime.py').read_bytes() == b'value = 3\r\n'
+    assert (frozen/'new.py').read_bytes() == b'value = 4\n'
+    assert git(frozen, 'ls-files', '--stage', 'main_computer/runtime.py').startswith('100755 ')
+    assert rc.verify(frozen) == first
+
+
+def test_harness_first_preflight_captures_dirty_source(project, monkeypatch):
+    dev, frozen = project
+    monkeypatch.setattr(harness, 'ROOT', dev)
+    (dev/'main_computer/runtime.py').write_bytes(b'value = 5\n')
+    monkeypatch.setattr(lifecycle, 'python_ready', lambda *a, **kw: None)
+    def run(root, operation, args=()):
+        assert root == frozen
+        assert operation == 'preflight'
+        assert args == ['--timeout', '900']
+        assert rc.verify(root)['working_capture']['file_count'] > 0
+        assert (root/'main_computer/runtime.py').read_bytes() == b'value = 5\n'
+        return 0
+    monkeypatch.setattr(rc, 'run', run)
+    assert harness.cli(['--version', rc.VERSION, '--certify', '--candidate-root', str(frozen), '--preflight']) == 0
+
+
+def test_working_capture_rejects_sparse_or_hidden_index(project):
+    dev, frozen = project
+    git(dev, 'update-index', '--skip-worktree', 'main_computer/runtime.py')
+    with pytest.raises(ValueError, match='WORKING_SOURCE_INDEX_NOT_FULLY_TRACKED'):
+        rc.create_working(dev, frozen)
+    assert not frozen.exists()
+
+
+def test_working_capture_lock_blocks_concurrent_create(project):
+    dev, frozen = project
+    lock = frozen.with_name(frozen.name + '.capture.lock')
+    lock.write_text('active')
+    with pytest.raises(ValueError, match='CANDIDATE_CAPTURE_ALREADY_ACTIVE'):
+        rc.create_working(dev, frozen)
+    assert lock.read_text() == 'active'
+    assert not frozen.exists()
+
+
+def test_working_capture_rejects_visible_credential_name(project):
+    dev, frozen = project
+    (dev/'.env').write_text('private fixture')
+    git(dev, 'add', '-f', '.env')
+    with pytest.raises(ValueError, match='WORKING_SOURCE_LOCAL_CREDENTIAL_PATH'):
+        rc.create_working(dev, frozen)
+    assert not (frozen/'.env').exists()
+    assert not (frozen/rc.RECEIPT).exists()
+
+
+def test_working_capture_blocks_hidden_byte_drift_outside_portable_manifest(project):
+    dev, frozen = project
+    web = dev/'runtime/websites/site/index.html'
+    web.parent.mkdir(parents=True)
+    # Git normalizes text here, so an LF/CRLF-only change can leave Git clean.
+    (dev/'.gitattributes').write_bytes(b'*.html text\n')
+    web.write_bytes(b'<html>site</html>\r\n')
+    git(dev, 'add', '-f', 'runtime/websites/site/index.html')
+    rc.create_working(dev, frozen)
+    (frozen/'runtime/websites/site/index.html').write_bytes(b'<html>site</html>\n')
+    with pytest.raises(ValueError, match='CANDIDATE_CAPTURED_SOURCE_CHANGED|CANDIDATE_GIT_DIRTY'):
+        rc.verify(frozen)
 
 
 def test_harness_routes_existing_producers_and_options(project, monkeypatch):
@@ -207,7 +364,7 @@ def test_harness_routes_existing_producers_and_options(project, monkeypatch):
     assert calls[-1] == ('installer', frozen, [])
     assert harness.cli(cmd + ['--report-only', '--review', 'runtime/reports/review.json']) == 7
     assert calls[-2] == ('environment', frozen, False)
-    assert calls[-1] == ('certify', frozen, ['--report-only', '--review', 'runtime/reports/review.json'])
+    assert calls[-1] == ('certify', frozen, ['--report-only', '--review', str(Path('runtime/reports/review.json'))])
     before = len(calls)
     assert harness.cli(cmd + ['--report-only', '--review', str(dev/'review.json')]) == 2
     assert len(calls) == before
@@ -254,3 +411,182 @@ def test_failed_environment_setup_does_not_run_certification(project, monkeypatc
     monkeypatch.setattr(rc, 'run', lambda *a, **kw: pytest.fail('certification ran'))
     assert harness.cli(['--version', rc.VERSION, '--certify', '--candidate-root', str(frozen)]) == 2
     assert not (frozen/lifecycle.READY).exists()
+
+
+def test_working_scan_budget_is_independent_of_instrumentation_deadline(project, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from tools import release_harness_source as source
+    dev, _ = project
+    monkeypatch.setattr(source, 'TIME_LIMIT', 1)
+    # Model a slow filesystem without making the suite sleep. Both copy and
+    # reread must complete even after exceeding the short witness budget.
+    ticks = iter(range(0, 100000, 5))
+    monkeypatch.setattr(rc, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    stage = dev.parent/'stage'
+    stage.mkdir()
+    copied = rc.working_inventory(dev, stage)
+    assert rc.working_inventory(dev) == copied
+    out = capsys.readouterr().out
+    assert 'phase=COPY' in out and 'phase=VERIFY' in out
+    assert 'limit=900s current=complete' in out
+    assert rc.WORKING_SCAN_TIME_LIMIT > source.TIME_LIMIT
+
+
+def test_working_scan_deadline_still_blocks_and_allows_retry(project, monkeypatch):
+    from types import SimpleNamespace
+    dev, frozen = project
+    ticks = iter(range(0, 100000, 301))
+    with monkeypatch.context() as m:
+        m.setattr(rc, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+        with pytest.raises(ValueError, match=r'WORKING_SOURCE_SCAN_TIME_LIMIT phase=COPY.*limit=900s'):
+            rc.create_working(dev, frozen)
+    assert not frozen.exists()
+    assert not frozen.with_name(frozen.name + '.capture.lock').exists()
+    assert rc.create_working(dev, frozen)['working_capture']['file_count'] > 0
+
+
+def test_working_verify_deadline_is_bounded(project, monkeypatch):
+    from types import SimpleNamespace
+    dev, _ = project
+    ticks = iter(range(0, 100000, 301))
+    monkeypatch.setattr(rc, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    with pytest.raises(ValueError, match=r'WORKING_SOURCE_SCAN_TIME_LIMIT phase=VERIFY.*limit=900s'):
+        rc.working_inventory(dev)
+
+
+
+def test_candidate_manifest_subprocess_uses_shared_budget_and_streams_progress(project, monkeypatch, capfd):
+    from tools import release_harness_source as source
+    dev, frozen = project
+    original = subprocess.check_output
+    observed = []
+
+    def capture(command, *args, **kwargs):
+        if '-I' in command and '-S' in command:
+            observed.append(kwargs['timeout'])
+        return original(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'check_output', capture)
+    record = rc.create_working(dev, frozen)
+    assert rc.verify(frozen) == record
+    assert observed and set(observed) == {source.PROCESS_TIMEOUT}
+    assert source.PROCESS_TIMEOUT > source.TIME_LIMIT >= 900
+    assert 'RELEASE_CANDIDATE MANIFEST RC01 SOURCE' in capfd.readouterr().err
+
+
+def test_candidate_manifest_process_deadline_fails_closed(project, monkeypatch):
+    from tools import release_harness_source as source
+    dev, frozen = project
+    rc.create_working(dev, frozen)
+    original = subprocess.check_output
+    def timeout(command, *args, **kwargs):
+        if '-I' in command and '-S' in command:
+            raise subprocess.TimeoutExpired(command, kwargs['timeout'])
+        return original(command, *args, **kwargs)
+    monkeypatch.setattr(subprocess, 'check_output', timeout)
+    with pytest.raises(ValueError, match=f'CANDIDATE_MANIFEST_PROCESS_TIMEOUT limit={source.PROCESS_TIMEOUT}s'):
+        rc.verify(frozen)
+
+
+@pytest.mark.parametrize('code,status', [(0, 'candidate-preflight-passed'), (1, 'candidate-preflight-failed'), (0, 'diagnostic-only')])
+def test_preflight_report_footer_follows_outer_verification(tmp_path, monkeypatch, capsys, code, status):
+    import json
+    root = tmp_path
+    (root/rc.RECEIPT).parent.mkdir(parents=True)
+    (root/rc.RECEIPT).write_text('{}')
+    report_dir = root/'release_reports'
+    report_dir.mkdir()
+    old = report_dir/'rc-old.json'
+    old.write_text('{}')
+    report = report_dir/'rc-new.json'
+    detail = root/'runtime/reports/release-preflight-diagnostics/rc-new/observations.json'
+    checkpoint = detail.parent.parent/'initial/observations.json'
+    monkeypatch.setattr(rc, 'git_root', lambda root: root)
+    monkeypatch.setattr(rc, 'verify', lambda root: print('VERIFY SOURCE COMPLETE'))
+    monkeypatch.setattr(rc, 'candidate_python', lambda root: ('python', {}))
+    def child(command, **kwargs):
+        report.write_text(json.dumps({'release_status': status, 'preflight': {'steps': [
+            {'name': 'release-critical-tests', 'ok': code == 0, 'returncode': code, 'elapsed_s': 900.1}]}}))
+        detail.parent.mkdir(parents=True)
+        detail.write_text('{}')
+        checkpoint.parent.mkdir(parents=True)
+        checkpoint.write_text(json.dumps({'final_diagnostic': str(detail)}))
+        print(f'Release report: {report}')
+        return subprocess.CompletedProcess(command, code)
+    monkeypatch.setattr(rc.subprocess, 'run', child)
+    assert rc.run(root, 'preflight') == code
+    output = capsys.readouterr().out
+    assert output.rstrip().endswith(f'Release report: {report}')
+    footer = output.rsplit('VERIFY SOURCE COMPLETE', 1)[1]
+    assert f'REPORT_STATUS {status}' in footer
+    assert f'DIAGNOSTICS {detail}' in footer
+    assert str(checkpoint) not in footer and str(old) not in footer
+    assert ('FAILED_STEP release-critical-tests' in footer) == bool(code)
+    assert not (root/rc.LOCK).exists()
+
+
+def test_footer_does_not_report_stale_evidence_when_no_new_report(tmp_path, capsys):
+    directory = tmp_path/'release_reports'
+    directory.mkdir()
+    (directory/'rc-old.json').write_text('{}')
+    with rc.operation_reporting(tmp_path, 'preflight') as outcome:
+        outcome['code'] = 1
+    output = capsys.readouterr().out
+    assert 'status=FAILED exit=1' in output
+    assert 'NO_NEW_RELEASE_REPORT' in output
+    assert 'rc-old.json' not in output
+
+
+def test_footer_retains_diagnostics_on_final_verification_failure(tmp_path, capsys):
+    directory = tmp_path/'release_reports'
+    directory.mkdir()
+    report = directory/'rc-new.json'
+    detail = tmp_path/'runtime/reports/release-preflight-diagnostics/rc-new/observations.json'
+    with pytest.raises(ValueError, match='CANDIDATE_GIT_DIRTY'):
+        with rc.operation_reporting(tmp_path, 'preflight'):
+            report.write_text('{"release_status": "candidate-preflight-passed"}')
+            detail.parent.mkdir(parents=True)
+            detail.write_text('{}')
+            raise ValueError('CANDIDATE_GIT_DIRTY')
+    output = capsys.readouterr().out
+    assert 'status=BLOCKED exit=2' in output
+    assert 'FINAL BLOCKER CANDIDATE_GIT_DIRTY' in output
+    assert 'outer operation did not complete' in output
+    assert output.rstrip().endswith(f'Release report: {report}')
+
+
+def test_certification_footer_reports_updated_fixed_path(tmp_path, capsys):
+    base = tmp_path/'runtime/reports/release_acceptance'/rc.VERSION
+    base.mkdir(parents=True)
+    report = base/'report.json'
+    report.write_text('{"status":"OLD"}')
+    with rc.operation_reporting(tmp_path, 'certify') as outcome:
+        report.write_text('{"status":"NO_GO","next_action":"qualify source"}')
+        outcome['code'] = 1
+    output = capsys.readouterr().out
+    assert 'REPORT_STATUS NO_GO' in output
+    assert 'NEXT_ACTION "qualify source"' in output
+    assert output.rstrip().endswith(f'Release report: {report}')
+
+
+def test_public_dispatch_preserves_footer_as_last_output_on_blocker(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    root = tmp_path
+    monkeypatch.setattr(lifecycle, 'select', lambda *a, **kw: root)
+    monkeypatch.setattr(lifecycle, 'python_ready', lambda *a, **kw: None)
+    report = root/'release_reports/rc-new.json'
+    report.parent.mkdir()
+    def run(root, op, args):
+        with rc.operation_reporting(root, op):
+            report.write_text('{"release_status":"candidate-preflight-passed"}')
+            raise ValueError('CANDIDATE_GIT_DIRTY')
+    monkeypatch.setattr(rc, 'run', run)
+    args = SimpleNamespace(candidate_status=False, report_only=False, write_review_template=False,
+                           approve_release=None, candidate_root=None, candidate_commit=None,
+                           review=Path('runtime/reports/review.json'), prepare_candidate=False,
+                           preflight=True, preflight_timeout=900, build_installer=False)
+    assert lifecycle.dispatch(root, args, cert_args=[]) == 2
+    captured = capsys.readouterr()
+    assert captured.out.rstrip().endswith(f'Release report: {report}')
+    assert 'FINAL BLOCKER CANDIDATE_GIT_DIRTY' in captured.out
+    assert captured.err == ''

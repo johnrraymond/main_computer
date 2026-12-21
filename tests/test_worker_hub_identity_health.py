@@ -134,3 +134,16 @@ def test_unexpected_html_rejected(tmp_path, monkeypatch):
     result = service._worker_network_session_payload({"selectedNetwork": "testnet"}, check_hub=True)["session"]
     assert result["connection_status"] == "failed"
     assert "non-object" in result["connection_error"]
+
+
+@pytest.mark.parametrize("network,chain", [("test", "42424241"), ("dev", "42424242")])
+def test_local_ring0_requires_stable_hub_identity(tmp_path, monkeypatch, network, chain):
+    service = _routes(tmp_path, monkeypatch)
+    _wire(monkeypatch, _identity(network=network, chain=chain, service="main_computer.stable_hub"))
+    session = service._worker_network_session_payload(
+        {"selectedNetwork": network, "workerRequestedRing": "0"}, check_hub=True)["session"]
+    assert session["connection_status"] == "connected"
+    _wire(monkeypatch, _identity(network=network, chain=chain, service="main_computer.exp_fdb_hub"))
+    session = service._worker_network_session_payload(
+        {"selectedNetwork": network, "workerRequestedRing": "0"}, check_hub=True)["session"]
+    assert session["connection_status"] == "failed"

@@ -253,7 +253,104 @@ def evaluator_report(root,campaign):
     return dict(campaign=campaign,committed=total,defects=defects,truthAvailable=True,activity=activity,scope='Operator-only fixture ground truth; not verification evidence')
 
 
-def generate(token,ring0_available=False,ring0_price=None,bastion_available=False,*,default_rag=False):
+def _canon_chat(mode,readiness,events=None,probe=None,detail=''):
+    chat=[dict(role='user',title='User instruction',status=mode,text='Produce the Main Computer canon smoke consumability results.'),dict(role='system',title='Mode',status=mode,
+        text={'deterministic':'Deterministic assumed answers. No AI call, no spend.',
+              'api-key':'RAG agent using actual Meta Model API with saved API key.',
+              'ollama':'RAG agent using fallback local Ollama.'}[mode]),
+        dict(role='system',title='Readiness',status=readiness.get('status','unknown'),
+        text=f"model={readiness.get('model')} corpus_missing={readiness.get('corpus',{}).get('missing')} api_key={readiness.get('api_keys',{}).get('muse_canon',{})}")]
+    for event in events or []:
+        chat.append(dict(role=event.get('kind','activity'),
+            title=event.get('title','RAG activity'),
+            status=event.get('status','observed'),
+            text=event.get('text') or event.get('detail') or ''))
+    if probe:
+        for task in probe.get('tasks',[]):
+            chat.append(dict(role='assistant',title=task.get('name'),
+                status=task.get('status'),text=task.get('content_excerpt','')))
+    if detail:
+        chat.append(dict(role='system',title='Smoke',status='SMOKE',text=detail))
+    return chat
+
+
+def canon_seat_state(*,live_ai=True,mode=None,ring0_available=False,monitor_workers=0,ring0_price=None,refresh=False,agent_live=None):
+    """Three-mode Muse canon seat: deterministic / api-key / ollama."""
+    mode=mode or ('api-key' if live_ai else 'deterministic')
+    if mode not in {'deterministic','api-key','ollama'}:
+        raise ValueError('Invalid canon mode')
+    hub_join=dict(ring0_available=bool(ring0_available),
+        monitor_workers=int(monitor_workers),ring0_price=ring0_price,
+        canon_scripts_transit_hub=False,
+        boundary=('Disposable Hub economy present: on-demand Ring 0 verifier '
+                  'and monitor bank watch Hub work. Canon consumability '
+                  'scripts do not transit the Hub with existing worker '
+                  'operations; RAG canon seat and Hub monitoring are shown '
+                  'side by side, never faked as transit.'
+                  if ring0_available else
+                  'No disposable Hub in this head run. Start with '
+                  '--ring0-worker --monitor-workers 1 for Hub monitoring.'))
+    try:
+        from tools.stable_hub_lab.canon_smoke_alpha import canon_readiness
+        readiness=canon_readiness(ROOT,probe_ollama=bool(refresh))
+    except Exception as exc:
+        readiness=dict(status='SMOKE',ready=False,detail=str(exc))
+    source={'deterministic':'assumed','api-key':'rag','ollama':'fallback'}[mode]
+    base=dict(status='not-run',mode=mode,live_ai=mode!='deterministic',
+        source=source,canon=False,
+        provider={'deterministic':'muse-canon-assumed','api-key':'main-computer-rag','ollama':'main-computer-rag-ollama'}[mode],
+        model='assumed' if mode=='deterministic' else readiness.get('model'),
+        tasks=[],readiness=readiness,hub_join=hub_join,chat=_canon_chat(mode,readiness),
+        monitor_watch=dict(status='not-run',note='Monitor watches Muse too.'))
+    if mode=='deterministic':
+        if not refresh:return base
+        try:
+            from tools.stable_hub_lab.canon_smoke_alpha import consumability_probe
+            probe=consumability_probe(False)
+        except Exception as exc:
+            return dict(base,status='SMOKE',failure_kind=type(exc).__name__,detail=str(exc),chat=_canon_chat(mode,readiness,detail=str(exc)))
+    else:
+        key=readiness.get('api_keys',{}).get('muse_canon',{})
+        if mode=='api-key' and refresh and not (key.get('present') and key.get('source') in {'MUSE_CANON_API_KEY','saved-file'}):
+            detail='Save a Meta Model API key in the text entry first.'
+            return dict(base,status='SMOKE',failure_kind='missing_api_key',detail=detail,chat=_canon_chat(mode,readiness,detail=detail))
+        if agent_live is None:
+            return dict(base,status='SMOKE',failure_kind='rag_agent_missing',detail='Head has no canon RAG agent bound.')
+        try:
+            from tools.stable_hub_lab.canon_smoke_alpha import rag_consumability_prompt,rag_consumability_result
+            agent_live.mode=mode
+            state=agent_live.control('status')
+            if refresh and state.get('status')!='running':
+                state=agent_live.control('start',rag_consumability_prompt())
+            events=state.get('events',[])
+            if state.get('status')=='running':
+                return dict(base,status='running',rag=dict(run_id=state.get('run_id'),events=events[-20:]),
+                    detail='RAG agent is producing smoke results.',chat=_canon_chat(mode,readiness,events))
+            if state.get('status')!='review_pending':
+                if not refresh and state.get('status')=='idle':return base
+                assistant=next((e for e in reversed(events) if e.get('kind')=='assistant'),{})
+                detail=assistant.get('text') or state.get('status')
+                return dict(base,status='SMOKE',failure_kind='rag_blocked',detail=detail,
+                    rag=dict(run_id=state.get('run_id'),state_status=state.get('status')),
+                    chat=_canon_chat(mode,readiness,events,detail=detail))
+            assistant=next((e for e in reversed(events) if e.get('kind')=='assistant'),{})
+            probe=rag_consumability_result(assistant.get('text',''),evidence_paths=assistant.get('evidence_paths') or [],run_id=state.get('run_id'))
+            if mode=='ollama':
+                probe=dict(probe,status='consumable-fallback' if probe.get('consumable') else probe.get('status'),sources=['fallback'])
+                for task in probe.get('tasks',[]):task['source']='fallback'
+        except Exception as exc:
+            return dict(base,status='SMOKE',failure_kind=type(exc).__name__,detail=str(exc),chat=_canon_chat(mode,readiness,detail=str(exc)))
+    sources=probe.get('sources') or [];source=sources[0] if len(sources)==1 else 'mixed'
+    audit=next((t for t in probe.get('tasks',[]) if t.get('name')=='audit_deviation'),{})
+    monitor_watch=dict(status=audit.get('status','missing'),
+        honest_worker_deviation=audit.get('honest_worker_deviation'),
+        cheater_worker_deviation=audit.get('cheater_worker_deviation'),
+        checks=audit.get('checks',{}),note='Monitor watches Muse too.')
+    return dict(base,**probe,mode=mode,source=source,canon=False,readiness=readiness,
+                hub_join=hub_join,monitor_watch=monitor_watch,
+                chat=_canon_chat(mode,readiness,probe=probe))
+
+def generate(token,ring0_available=False,ring0_price=None,bastion_available=False,*,default_rag=False,default_scheduler=False):
     from tools import byzantine_agent_checkpoint as checkpoint_adapter
     from tools.byzantine_agent_checkpoint_catalog import discover
     catalog=discover(checkpoint_adapter.ROOT)
@@ -265,7 +362,7 @@ def generate(token,ring0_available=False,ring0_price=None,bastion_available=Fals
     ir=result.report['normalizedIr'];plan=plan_semantic_workspace(ir,ROOT);verify_semantic_workspace_plan(ir,plan,ROOT)
     def safe(v):return json.dumps(v,allow_nan=False,ensure_ascii=False).replace('<','\\u003c')
     scripts=Path('main_computer/web/applications/scripts')
-    assets=[*COLOR_LAW_ASSETS,scripts/'mcel-semantic-layout-inference.js',scripts/'mcel-semantic-operational-runtime.js',scripts/'mcel-semantic-instruments-shim.js']
+    assets=[*COLOR_LAW_ASSETS,scripts/'mcel-diagnostic-plugins.js',scripts/'mcel-app-parity-trace-plugin.js',scripts/'mcel-semantic-layout-inference.js',scripts/'mcel-semantic-operational-runtime.js',scripts/'mcel-semantic-instruments-shim.js']
     css=(ROOT/'main_computer/web/applications/styles/mcel-semantic-workbench.css').read_text(encoding='utf-8')
     css+=(ROOT/'main_computer/web/applications/styles/mcel-semantic-instruments-shim.css').read_text(encoding='utf-8')
     # Scoped experimental host styling; all actions still use the MCEL semantic form.
@@ -323,37 +420,71 @@ def generate(token,ring0_available=False,ring0_price=None,bastion_available=Fals
     """
     css+="""
     #ba-primary-nav{position:fixed;right:136px;top:3px;z-index:12;display:flex;gap:4px}
-    #ba-primary-nav button,#ba-monitor button{background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:5px 12px;font-weight:650;cursor:pointer}
+    #ba-primary-nav button,#ba-monitor button,#ba-canon button{background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:5px 12px;font-weight:650;cursor:pointer}
     #ba-primary-nav button[aria-pressed=true]{background:#175d49;border-color:#8fdfb0}
     body #mcel-workbench-status{padding-right:440px!important}
-    #mcel-workbench[hidden],#ba-monitor[hidden],#ba-bastion[hidden]{display:none!important}
+    #mcel-workbench[hidden],#ba-monitor[hidden],#ba-bastion[hidden],#ba-canon[hidden]{display:none!important}
     #ba-bastion{grid-row:2;overflow:auto;min-height:0;padding:16px;background:#101e2e;color:#e5f4ff;border:1px solid #344b60;border-radius:8px} #ba-bastion pre{white-space:pre-wrap;overflow-wrap:anywhere} #ba-bastion li{margin:6px 0}
-    #ba-monitor{grid-row:2;overflow:auto;min-height:0;padding:16px;background:#101e2e;color:#e5f4ff;border:1px solid #344b60;border-radius:8px}
-    body:has(#ba-lab-sidecar:not([hidden])) #ba-monitor{margin-right:280px}
-    #ba-monitor h2{margin:0 0 8px;font-size:18px} #ba-monitor p{margin:6px 0}
-    #ba-monitor .ba-monitor-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0}
-    #ba-monitor .ba-monitor-metrics div{padding:12px;background:#20374e;border:1px solid #344f66;border-radius:6px}
-    #ba-monitor .ba-monitor-metrics strong{display:block;font-size:22px;margin-top:4px}
+    #ba-monitor,#ba-canon{grid-row:2;overflow:auto;min-height:0;padding:16px;background:#101e2e;color:#e5f4ff;border:1px solid #344b60;border-radius:8px}
+    body:has(#ba-lab-sidecar:not([hidden])) #ba-monitor,body:has(#ba-lab-sidecar:not([hidden])) #ba-canon{margin-right:280px}
+    #ba-monitor h2,#ba-canon h2{margin:0 0 8px;font-size:18px} #ba-monitor p,#ba-canon p{margin:6px 0}
+    #ba-monitor .ba-monitor-metrics,#ba-canon .ba-monitor-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0}
+    #ba-monitor .ba-monitor-metrics div,#ba-canon .ba-monitor-metrics div{padding:12px;background:#20374e;border:1px solid #344f66;border-radius:6px}
+    #ba-monitor .ba-monitor-metrics strong,#ba-canon .ba-monitor-metrics strong{display:block;font-size:22px;margin-top:4px}
     #ba-monitor input{width:70px;background:#14273d;color:#fff;border:1px solid #52768e;border-radius:4px;padding:6px}
-    #ba-monitor button:disabled{opacity:.45;cursor:not-allowed}
-    #ba-monitor ul{padding-left:20px} #ba-monitor li{padding:5px 0}
+    #ba-monitor button:disabled,#ba-canon button:disabled{opacity:.45;cursor:not-allowed}
+    #ba-monitor ul,#ba-canon ul{padding-left:20px} #ba-monitor li,#ba-canon li{padding:5px 0;overflow-wrap:anywhere}
     #ba-monitor-wallets,#ba-monitor-transactions{overflow:auto;max-height:360px}
     #ba-monitor table{border-collapse:collapse;width:100%;font-size:.85rem} #ba-monitor td,#ba-monitor th{padding:6px;text-align:left;border-bottom:1px solid #344f66;overflow-wrap:anywhere} #ba-monitor th{position:sticky;top:0;background:#20374e}
-    @media(max-width:900px){body:has(#ba-lab-sidecar:not([hidden])) #ba-monitor{margin-right:0} }
+
+    #ba-canon-body{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;align-items:start}
+    #ba-canon-runbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+    #ba-canon-chat{display:flex;flex-direction:column;gap:8px;max-width:820px;margin:12px auto;padding:4px 10px 12px;box-sizing:border-box}
+    #ba-canon-chat .rag-message{border:1px solid #355571;border-radius:10px;background:#14273d;padding:10px 12px;max-width:96%;overflow-wrap:anywhere}
+    #ba-canon-chat .rag-request{align-self:flex-end;background:#183447;max-width:84%}
+    #ba-canon-chat .rag-response{align-self:flex-start;border-inline-start:3px solid #526a82;width:min(100%,640px)}
+    #ba-canon-chat .rag-notice{align-self:flex-start;border:0;background:transparent;padding:3px 8px}
+    #ba-canon-chat .rag-message-head{font-weight:650;font-size:12px;color:#a9c1da;margin-bottom:4px}
+    #ba-canon-chat .rag-message-value{font-size:15px;line-height:1.45;white-space:pre-wrap}
+    #ba-canon-chat .rag-turn-group{border:1px solid #355571;border-radius:8px;background:#112337;width:100%;box-sizing:border-box}
+    #ba-canon-chat .rag-turn-group>summary{padding:9px 12px;cursor:pointer;color:#dcefff}
+    #ba-canon-chat .rag-group-body{display:flex;flex-direction:column;gap:8px;padding:8px}
+
+    #ba-canon-accordion-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;max-width:820px;margin:0 auto 6px;font-size:12px;color:#a9c2d3}
+    #ba-canon-accordion-controls label{display:flex;align-items:center;gap:5px;margin-right:auto;cursor:pointer}
+    #ba-canon-chat{gap:0}
+    #ba-canon-chat .rag-fold{margin:0;padding:0;border:0;border-radius:0;background:transparent;width:100%;min-width:0;box-sizing:border-box}
+    #ba-canon-chat .rag-fold>summary{display:block;list-style:none;cursor:pointer;padding:0 3px;line-height:20px;height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:#dcefff;border:0;border-radius:0;background:transparent}
+    #ba-canon-chat .rag-fold>summary::-webkit-details-marker{display:none}
+    #ba-canon-chat .rag-fold>summary::before{content:attr(data-marker);display:inline-block;margin-right:6px;color:#a9c2d3;font-family:monospace}
+    #ba-canon-chat .rag-fold[open]>summary::before{content:'v'}
+    #ba-canon-chat .rag-group-body,#ba-canon-chat .rag-history-body{display:flex;flex-direction:column;gap:0;padding:0 0 0 12px;min-width:0}
+    #ba-canon-chat .rag-fold:not([open])>div,#ba-canon-chat .rag-fold:not([open])>article{display:none}
+    #ba-canon-chat .rag-widget-fold[open]>article{margin:3px 0 6px}
+    #ba-canon-consequences{border-left:1px solid #344b60;padding-left:14px}
+    #ba-canon-composer{position:sticky;bottom:0;background:#101e2e;padding:10px 0}
+    @media(max-width:900px){#ba-canon-body{grid-template-columns:1fr}#ba-canon-consequences{border-left:0;padding-left:0}}
+    @media(max-width:900px){body:has(#ba-lab-sidecar:not([hidden])) #ba-monitor,body:has(#ba-lab-sidecar:not([hidden])) #ba-canon{margin-right:0} }
     """
-    page='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Byzantine Agent · Experimental Setup</title><style>'+css+'</style></head><body class="mcel-workbench-page"><p id="mcel-workbench-status" role="status" aria-live="polite">Mounting MCEL…</p><nav id="ba-primary-nav" aria-label="Agent areas"><button id="ba-agent-nav" type="button" aria-pressed="true">Agent</button><button id="ba-bastion-nav" type="button" aria-pressed="false" hidden>Bastion</button><button id="ba-monitor-nav" type="button" aria-pressed="false">Monitor</button></nav><button id="ba-evaluator-open" type="button" hidden>Lab evaluator</button><dialog id="ba-evaluator-dialog" class="mi-dialog" aria-label="Lab evaluator — operator only"><header class="mi-dialog-head"><h2>Lab evaluator — operator only</h2><button type="button" id="ba-evaluator-close">Close</button></header><p>Fixture ground truth. Not available to Agent decision logic and not verification evidence.</p><div id="ba-evaluator-output"></div></dialog><div id="mcel-workbench"></div><section id="ba-bastion" hidden aria-label="Bastion workspace"><h2>Bastion workspace</h2><p id="ba-bastion-state" role="status">Ready</p><p>Native Btrfs · accepted arithmetic responses and dependent running total · provisional work is not a certified result.</p><pre id="ba-bastion-summary"></pre><h3>Latest recovery</h3><pre id="ba-bastion-recovery"></pre><h3>Transaction assurance</h3><ul id="ba-bastion-assurance"></ul><h3>Checkpoint history</h3><ul id="ba-bastion-checkpoints"></ul></section><section id="ba-monitor" hidden aria-label="Ring 0 Monitor"><h2>Ring 0 Monitor</h2><p id="ba-monitor-state" role="status">Loading Monitor status…</p><p>Separate enrolled Ring 0 Worker bank · lab credits · committed arithmetic observations only</p><div><label>Concurrent verifications <input id="ba-monitor-concurrency" type="number" min="1" step="1" value="1"></label> <button id="ba-monitor-apply" type="button">Apply</button> <button id="ba-monitor-pause" type="button">Pause monitoring</button> <button id="ba-monitor-resume" type="button">Resume monitoring</button></div><div class="ba-monitor-metrics" id="ba-monitor-metrics"></div><h3>Active verifications</h3><ul id="ba-monitor-active"></ul><h3>Verification history</h3><ul id="ba-monitor-history"></ul><h3>Requester intelligence · owner inspection</h3><p id="ba-monitor-reporter"></p><p>Candidate value = confirmed defects / distinct flags × confirmed flagged defects for this wallet. No payouts implemented. Only qualified Ring 0 findings count.</p><h3>Worker identities and value added</h3><div id="ba-monitor-wallets"></div><h3>Transaction report history</h3><div id="ba-monitor-transactions"></div><p id="ba-monitor-error" role="alert"></p></section><aside id="ba-lab-sidecar" aria-label="Stable Hub Lab — operator only" hidden><h2>Stable Hub Lab</h2><p>Operator only · not Agent evidence</p><div id="ba-lab-activity"></div></aside>'
+    page='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Byzantine Agent · Experimental Setup</title><style>'+css+'</style></head><body class="mcel-workbench-page"><p id="mcel-workbench-status" role="status" aria-live="polite">Mounting MCEL…</p><nav id="ba-primary-nav" aria-label="Agent areas"><button id="ba-agent-nav" type="button" aria-pressed="true">Agent</button><button id="ba-bastion-nav" type="button" aria-pressed="false" hidden>Bastion</button><button id="ba-monitor-nav" type="button" aria-pressed="false">Monitor</button><button id="ba-canon-nav" type="button" aria-pressed="false">Muse</button><button id="ba-scheduler-nav" type="button" aria-pressed="false">Scheduler</button></nav><button id="ba-evaluator-open" type="button" hidden>Lab evaluator</button><dialog id="ba-evaluator-dialog" class="mi-dialog" aria-label="Lab evaluator — operator only"><header class="mi-dialog-head"><h2>Lab evaluator — operator only</h2><button type="button" id="ba-evaluator-close">Close</button></header><p>Fixture ground truth. Not available to Agent decision logic and not verification evidence.</p><div id="ba-evaluator-output"></div></dialog><div id="mcel-workbench"></div><section id="ba-bastion" hidden aria-label="Bastion workspace"><h2>Bastion workspace</h2><p id="ba-bastion-state" role="status">Ready</p><p>Native Btrfs · accepted arithmetic responses and dependent running total · provisional work is not a certified result.</p><pre id="ba-bastion-summary"></pre><h3>Latest recovery</h3><pre id="ba-bastion-recovery"></pre><h3>Transaction assurance</h3><ul id="ba-bastion-assurance"></ul><h3>Checkpoint history</h3><ul id="ba-bastion-checkpoints"></ul></section><section id="ba-monitor" hidden aria-label="Ring 0 Monitor"><h2>Ring 0 Monitor</h2><p id="ba-monitor-state" role="status">Loading Monitor status…</p><p>Separate enrolled Ring 0 Worker bank · lab credits · committed arithmetic observations only</p><div><label>Concurrent verifications <input id="ba-monitor-concurrency" type="number" min="1" step="1" value="1"></label> <button id="ba-monitor-apply" type="button">Apply</button> <button id="ba-monitor-pause" type="button">Pause monitoring</button> <button id="ba-monitor-resume" type="button">Resume monitoring</button></div><div class="ba-monitor-metrics" id="ba-monitor-metrics"></div><h3>Active verifications</h3><ul id="ba-monitor-active"></ul><h3>Verification history</h3><ul id="ba-monitor-history"></ul><h3>Requester intelligence · owner inspection</h3><p id="ba-monitor-reporter"></p><p>Candidate value = confirmed defects / distinct flags × confirmed flagged defects for this wallet. No payouts implemented. Only qualified Ring 0 findings count.</p><h3>Worker identities and value added</h3><div id="ba-monitor-wallets"></div><h3>Transaction report history</h3><div id="ba-monitor-transactions"></div><p id="ba-monitor-error" role="alert"></p></section><section id="ba-canon" hidden aria-label="Muse Canon conversation"><div id="ba-canon-toolbar"><div id="ba-canon-runbar"><button type="button" disabled>Start stepped run</button><button type="button" disabled>Pause</button><button type="button" disabled>Auto-run</button><strong id="ba-canon-run-state">IDLE</strong><span id="ba-canon-settlements">live settlements · Ring 3 0 · Ring 0 0 · invalidated 0 · restarts 0 · credits 0</span></div><h2>Muse Canon conversation</h2><p id="ba-canon-position">Following live observations</p><p id="ba-canon-state" role="status">Canon seat not run yet.</p><p id="ba-canon-boundary">User instruction, Muse activity, RAG retrieval, worker/Hub results, monitor verdict and meter receipt. Clicking a mode nav button starts the test.</p><div><label>Muse API key <input id="ba-canon-api-key" type="password" autocomplete="off" placeholder="Paste API key; saved between runs"></label> <button id="ba-canon-save-key" type="button">Save API key</button> <button id="ba-canon-clear-key" type="button">Clear saved key</button> <span id="ba-canon-key-state" role="status">API key not loaded yet.</span></div></div><div id="ba-canon-body"><div id="ba-canon-main-column"><div id="ba-canon-center"><div id="ba-canon-accordion-controls" aria-label="Conversation display"><label><input id="ba-canon-auto-shrink" type="checkbox" checked> Auto-shrink completed groups</label><button id="ba-canon-expand-all" type="button">Expand all</button><button id="ba-canon-collapse-all" type="button">Collapse all</button></div><div id="ba-canon-chat" role="region" aria-label="Muse Canon conversation" aria-live="polite"></div></div><form id="ba-canon-composer" class="ba-chat-composer" aria-label="Muse Canon conversation controls"><div class="ba-chat-composer-row"><input id="ba-canon-prompt" type="text" readonly value="Produce the Main Computer canon smoke consumability results."><button id="ba-canon-refresh" type="button">Use example</button><button id="ba-canon-send" class="ba-chat-send" type="submit" aria-label="Send next turn">↑</button></div><p>Clicking a mode nav button starts a fresh test run.</p></form></div><aside id="ba-canon-consequences" aria-label="Consequences"><h2>Consequences</h2><p>Operator observation · not Agent evidence</p><div class="ba-monitor-metrics" id="ba-canon-metrics"></div><h3>Consumability tasks</h3><ul id="ba-canon-tasks"></ul><h3>Monitor watches Muse</h3><p id="ba-canon-audit">Audit deviation not run yet.</p><h3>Hub join</h3><p id="ba-canon-hub">Hub state not loaded yet.</p><p id="ba-canon-error" role="alert"></p><ol id="ba-canon-consequence-events"></ol></aside></div><footer id="ba-canon-timeline" aria-label="Observation timeline"><strong>Observation timeline</strong> <button id="ba-canon-follow" type="button" aria-pressed="true">Follow live</button> <span id="ba-canon-timeline-state">Waiting for the simulation to start</span></footer></section><section id="ba-scheduler" hidden aria-label="Byzantine Scheduler" style="height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0"><header style="padding:12px 16px;border-bottom:1px solid #344f66;background:#132537"><h2 style="margin:0;font-size:18px">Byzantine Scheduler · closed loop</h2><p id="ba-scheduler-state" role="status" style="margin:5px 0">Loading scheduler ledger…</p><p style="margin:5px 0;color:#a9c2d3">Questionable history · provisional visible · validation before regeneration · neural suspicion never blackballs</p><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" data-scheduler-action="mark">Mark questionable</button><button type="button" data-scheduler-action="validate">Validate</button><button type="button" data-scheduler-action="consent">Grant consent</button><button type="button" data-scheduler-action="regenerate">Regenerate</button></div></header><div style="overflow:auto;padding:16px;min-height:0"><div id="ba-scheduler-chat" role="region" aria-label="Scheduler conversation" style="display:flex;flex-direction:column;gap:10px;max-width:860px;margin:0 auto"></div><div id="ba-scheduler-events" aria-label="Self-correction events" style="max-width:860px;margin:10px auto"></div><details style="max-width:860px;margin:10px auto"><summary>MCEL scheduler workspace</summary><iframe id="ba-scheduler-app" title="Byzantine Scheduler MCEL app" src="/scheduler-app" style="width:100%;height:560px;border:0"></iframe></details><p id="ba-scheduler-error" role="alert"></p></div><form id="ba-scheduler-composer" class="ba-chat-composer" aria-label="Scheduler conversation controls"><div class="ba-chat-composer-row"><textarea id="ba-scheduler-prompt" maxlength="512" placeholder="Replay the user input that produced the suspect turn." aria-label="Replay user input" style="flex:1;min-width:0;background:#172b3f;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:8px;font:inherit;resize:vertical"></textarea><button type="button" id="ba-scheduler-example">Use example</button><button type="submit" id="ba-scheduler-replay" class="ba-chat-send" aria-label="Send next turn" title="Send next turn">↑</button></div><p class="ba-chat-composer-hint">Replay looks like user input · response provisional · validation before regeneration.</p></form></section><aside id="ba-lab-sidecar" aria-label="Stable Hub Lab — operator only" hidden><h2>Stable Hub Lab</h2><p>Operator only · not Agent evidence</p><div id="ba-lab-activity"></div></aside>'
     if bastion_available:page=page.replace('aria-pressed="false" hidden>Bastion','aria-pressed="false">Bastion')
     # The laboratory owns navigation. Keep the original MCEL workbench mounted
     # in its own experiment region; switching views never changes its authority.
     rag_view=(ROOT/'tools/stable_hub_lab/rag_observer_ui.html').read_text(encoding='utf-8')
-    if default_rag:rag_view=rag_view.replace('id="ba-rag-page"','id="ba-rag-page" data-default-view="true"',1)
+    if default_rag and not default_scheduler:rag_view=rag_view.replace('id="ba-rag-page"','id="ba-rag-page" data-default-view="true"',1)
     head,legacy=page.split('<body class="mcel-workbench-page">',1)
     nav_start=legacy.index('<nav id="ba-primary-nav"');nav_end=legacy.index('</nav>',nav_start)+len('</nav>')
     nav=legacy[nav_start:nav_end].replace('<nav ','<div ',1).replace('</nav>','</div>')
     legacy=legacy[:nav_start]+legacy[nav_end:]
     evaluator='<button id="ba-evaluator-open" type="button" hidden>Lab evaluator</button>'
     legacy=legacy.replace(evaluator,'',1)
-    page=head+'<body class="mcel-workbench-page">'+rag_view.replace('<!-- BA_LEGACY_NAV -->',nav+evaluator).replace('<!-- BA_LEGACY_VIEW -->','<section id="ba-legacy-page" aria-label="Arithmetic verification" hidden>'+legacy+'</section>')
+    canon_start=legacy.index('<section id="ba-canon"');canon_end=legacy.index('</section><section id="ba-scheduler"',canon_start)+len('</section>')
+    canon=legacy[canon_start:canon_end];legacy=legacy[:canon_start]+legacy[canon_end:]
+    sched_start=legacy.index('<section id="ba-scheduler"');sched_end=legacy.index('</section><aside id="ba-lab-sidecar"',sched_start)+len('</section>')
+    scheduler=legacy[sched_start:sched_end];legacy=legacy[:sched_start]+legacy[sched_end:]
+    scheduler_page='<section id="ba-scheduler-page" style="height:100%;overflow:auto;padding:16px;box-sizing:border-box" aria-label="Byzantine Scheduler"'+('' if default_scheduler else ' hidden')+'>'+scheduler.replace(' hidden aria-label',' aria-label',1)+'</section>'
+    canon_page=('<span data-default-scheduler="true" hidden></span>' if default_scheduler else '')+'<section id="ba-canon-page" aria-label="Muse Canon" hidden>'+canon+'</section>'
+    page=head+'<body class="mcel-workbench-page">'+rag_view.replace('<!-- BA_LEGACY_NAV -->',nav+evaluator).replace('<!-- BA_LEGACY_VIEW -->',canon_page+scheduler_page+'<section id="ba-legacy-page" aria-label="Arithmetic verification" hidden>'+legacy+'</section>')
     for k,v in [('ir',ir),('plan',plan),('token',token),('checkpoints',catalog),('form',dict(order=['environment','executionMode','checkpoint','minWorkerBridgeCredits','maxRing3Price','fixtureRing3Price','maliciousResponse','unfold',*[k for k in exp.DEFAULTS if k!='environment']],multiline=[k for k in exp.DEFAULTS if k.endswith('Levels')],labels={'maliciousResponse':'Lab only: malicious response number (0 = no forced fault)','minWorkerBridgeCredits':'Minimum Worker bridged balance (credits)','maxRing3Price':'Maximum Ring 3 request price (credits)','fixtureRing3Price':'Simulated Ring 3 asking price (credits)','checkpoint':'Trust checkpoint name or exact ID','executionMode':'Execution mode','defectivePctLevels':'Defective fixture percentage (not Worker population)','modelLevels':'Model candidates (planning only)','trustIncreaseLevels':'Trust increase multiplier (BA plan only)','trustReductionLevels':'Trust reduction multiplier (BA plan only)','discrepancyPriorityLevels':'Discrepancy priority (BA plan only)','ragThresholdLevels':'RAG threshold (BA plan only)','checkerTrustLevels':'Checker threshold (BA plan only)','retrospectivePctLevels':'Retrospective sampling (BA plan only)','budgetPctLevels':'Verification budget (BA plan only)'}))]:
         page+=f'<script type="application/json" id="ba-{k}">{safe(v)}</script>'
     for path in assets:
@@ -621,8 +752,79 @@ window.__baReady=(async()=>{try{
       list('ba-bastion-checkpoints',(data.checkpoints||[]).map(x=>`Checkpoint ${x.checkpoint} · ${x.accepted} accepted · ${(x.seconds*1000).toFixed(1)} ms · ${x.workspaceSha256.slice(0,16)}`));
     }catch(e){document.getElementById('ba-bastion-state').textContent=e.message;}finally{bastionBusy=false;}
   }
-  function primaryArea(area){const isMonitor=area==='monitor',isBastion=area==='bastion';root.hidden=area!=='agent';monitorPane.hidden=!isMonitor;bastionPane.hidden=!isBastion;if(!isMonitor)for(const id of ['ba-monitor-reporter','ba-monitor-wallets','ba-monitor-transactions'])document.getElementById(id).replaceChildren();agentNav.setAttribute('aria-pressed',String(area==='agent'));monitorNav.setAttribute('aria-pressed',String(isMonitor));bastionNav.setAttribute('aria-pressed',String(isBastion));refreshMonitor();refreshBastion();}
-  agentNav.onclick=()=>primaryArea('agent');monitorNav.onclick=()=>primaryArea('monitor');bastionNav.onclick=()=>primaryArea('bastion');
+  const canonPane=document.getElementById('ba-canon'),canonNav=document.getElementById('ba-canon-nav');
+ const schedulerPane=document.getElementById('ba-scheduler'),schedulerNav=document.getElementById('ba-scheduler-nav');
+ if(document.querySelector('[data-default-scheduler]')){setTimeout(()=>schedulerNav?.click(),0);}
+ function renderSchedulerChat(d){document.getElementById('ba-scheduler-state').textContent=(d.verdict||'loaded')+' · stage: '+d.stage;
+  document.getElementById('ba-scheduler-chat').innerHTML=(d.messages||[]).map((m,i,all)=>'<details class="rag-turn-group rag-fold" data-group="turn:'+m.id+'" data-status="'+(m.status.includes('damaged')||m.status.includes('suspect')?'invalid':'')+'" data-depth="2" '+(i===all.length-1?'open':'')+'><summary><span class="rag-group-title">'+m.title+'</span> <span class="rag-group-meta">'+m.status+'</span></summary><div class="rag-group-body"><details class="rag-widget-fold rag-fold" data-depth="1" open><summary>'+m.title+' · '+m.text+'</summary><article class="rag-message '+(m.role==='user'?'rag-request':'rag-response')+'"><div class="rag-message-head">'+m.title+' · '+m.status+'</div><div class="rag-message-value">'+m.text+'</div><div class="rag-message-meta">fixture-ledger · provisional visible</div></article></details></div></details>').join('');
+  document.getElementById('ba-scheduler-events').innerHTML=(d.events||[]).map(e=>'<p>⚙ '+e.kind+' → '+e.stage+': '+e.detail+'</p>').join('');}
+ document.getElementById('ba-scheduler-example').addEventListener('click',()=>{document.getElementById('ba-scheduler-prompt').value='What is the settled total after turn two?';});
+ document.getElementById('ba-scheduler-composer').addEventListener('submit',async e=>{e.preventDefault();
+  const prompt=document.getElementById('ba-scheduler-prompt').value.trim();if(!prompt)return;
+  const r=await fetch('/api/scheduler',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify({action:'replay',prompt})});
+  document.getElementById('ba-scheduler-prompt').value='';renderSchedulerChat(await r.json());});
+ document.querySelectorAll('[data-scheduler-action]').forEach(b=>b.addEventListener('click',async()=>{
+  const r=await fetch('/api/scheduler',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify({action:b.dataset.schedulerAction})});
+  renderSchedulerChat(await r.json());}));
+ schedulerNav?.addEventListener('click',async()=>{schedulerPane.hidden=false;schedulerNav.setAttribute('aria-pressed','true');
+  try{const r=await fetch('/api/scheduler',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify({action:'status'})});
+  const d=await r.json();renderSchedulerChat(d);
+  }catch(e){document.getElementById('ba-scheduler-error').textContent=e.message;}});
+  const canonState=document.getElementById('ba-canon-state'),canonError=document.getElementById('ba-canon-error');
+  let canonBusy=false,canonPending=null;
+  function renderCanon(data,replay=false){
+    canonState.textContent=`${data.status} · source=${data.source} · canon=${data.canon} · live_ai=${data.live_ai} · readiness=${data.readiness?.status||'unknown'} · model=${data.readiness?.model||data.model||''}${data.detail?' · '+data.detail:''}`;
+    const metrics=[['Status',data.status],['Source',data.source],['Canon',data.canon],['Live AI',data.live_ai],['Tasks',(data.tasks||[]).length],['Hub monitor workers',data.hub_join?.monitor_workers??0]];
+    document.getElementById('ba-canon-metrics').replaceChildren(...metrics.map(([label,value])=>{const d=document.createElement('div'),b=document.createElement('strong');d.textContent=label;b.textContent=String(value);d.append(b);return d;}));
+    const tasks=(data.tasks||[]).map(t=>`${t.name}: ${t.status} · source=${t.source} · ${t.provider}/${t.model} · latency=${t.latency_s}s · usage=${t.usage?.prompt_tokens}/${t.usage?.completion_tokens} (${t.usage?.usage_source}) · meter=${t.meter?.cost_credits} credits/${t.meter?.standard_units} units · script=${String(t.script?.script_hash||'').slice(0,12)} content=${String(t.content_hash||'').slice(0,12)}${t.failures?.length?' · failures='+t.failures.join(','):''}${t.warnings?.length?' · warnings='+t.warnings.join('; '):''}`);
+    document.getElementById('ba-canon-tasks').replaceChildren(...(tasks.length?tasks:['No canon tasks run yet.']).map(x=>{const li=document.createElement('li');li.textContent=x;return li;}));
+    const watch=data.monitor_watch||{};
+    document.getElementById('ba-canon-audit').textContent=`${watch.status||'not-run'} · honest=${JSON.stringify(watch.honest_worker_deviation||null)} · cheater=${JSON.stringify(watch.cheater_worker_deviation||null)} · ${watch.note||''}`;
+    document.getElementById('ba-canon-hub').textContent=data.hub_join?.boundary||'Hub join state unavailable.';
+document.querySelectorAll('[data-canon-mode]').forEach(r=>r.setAttribute('aria-pressed',String(r.dataset.canonMode===data.mode)));window.__canonMode=data.mode;
+    document.getElementById('ba-canon-run-state').textContent=data.status==='running'?'RUNNING':'IDLE';
+    const credits=(data.tasks||[]).reduce((n,t)=>n+(t.meter?.cost_credits||0),0);
+    document.getElementById('ba-canon-settlements').textContent=`live settlements · Ring 3 ${(data.tasks||[]).length} · Ring 0 ${data.hub_join?.monitor_workers||0} · invalidated 0 · restarts 0 · credits ${credits.toFixed(4)}`;
+    document.getElementById('ba-canon-timeline-state').textContent='';
+const chat=document.getElementById('ba-canon-chat');
+    const autoShrink=document.getElementById('ba-canon-auto-shrink').checked;
+    const allMessages=data.chat?.length?data.chat:[{role:'assistant',title:'Muse Canon',status:'waiting',text:'Waiting for the simulation to start'}];
+    const replayKey=data.mode+'|'+allMessages.length+'|'+(allMessages.at(-1)?.title||'');
+    if(replay&&data.mode==='deterministic'){window.__canonReplay={key:replayKey,step:1};clearInterval(window.__canonReplayTimer);window.__canonReplayTimer=setInterval(()=>{const r=window.__canonReplay;if(!r||r.step>=allMessages.length){clearInterval(window.__canonReplayTimer);return;}r.step++;renderCanon(data);},700);}
+    const replayStep=window.__canonReplay?.key===replayKey?window.__canonReplay.step:allMessages.length;
+    const messages=allMessages.slice(0,replayStep);
+    const folds=messages.map((m,i)=>{
+      const key=`${data.mode}|${i}|${m.title}|${m.status}`;
+      const fold=document.createElement('details');fold.className='rag-fold rag-widget-fold';fold.dataset.group=key;fold.dataset.status=m.status||'';
+      const summary=document.createElement('summary');summary.dataset.marker='>';
+      summary.textContent=`${m.title||m.role} · ${m.status||''} · source=${data.source}`;summary.title=summary.textContent;
+      const d=document.createElement('article');d.className='rag-message '+(m.role==='user'?'rag-request':m.role==='assistant'?'rag-response':'rag-notice');
+      const h=document.createElement('div');h.className='rag-message-head';h.textContent=summary.textContent;
+      const v=document.createElement('div');v.className='rag-message-value';v.textContent=m.text||'';
+      d.append(h,v);fold.append(summary,d);
+      fold.open=window.__canonGroupChoices?.get(key)??(!autoShrink||i===messages.length-1);
+      summary.addEventListener('click',()=>{(window.__canonGroupChoices??=new Map()).set(key,!fold.open);});
+      return fold;
+    });
+    chat.replaceChildren(...folds);chat.scrollTop=chat.scrollHeight;
+    document.getElementById('ba-canon-timeline-state').textContent=replayStep<allMessages.length?`Following live observations · checkpoint ${replayStep}/${allMessages.length}`:(data.chat?.length?'Run complete':'Waiting for the simulation to start');
+    document.getElementById('ba-canon-position').textContent=replayStep<allMessages.length?'Following live observations':'Historical observation · run complete';
+    const consequences=[...(data.tasks||[]).map(t=>`${t.name}: ${t.status}, meter ${t.meter?.cost_credits} credits`),data.monitor_watch?.status?`Monitor: ${data.monitor_watch.status}`:'',data.detail||''].filter(Boolean);
+    document.getElementById('ba-canon-consequence-events').replaceChildren(...consequences.map(x=>{const li=document.createElement('li');li.textContent=x;return li;}));
+    const key=data.readiness?.api_keys?.muse_canon||{};document.getElementById('ba-canon-key-state').textContent=key.present?`API key saved (${key.source} ${key.masked||''})`:'No API key saved.';canonError.textContent=data.detail||'';
+  }
+  async function refreshCanon(action='status',extra={}){
+    if(canonBusy){canonPending=[action,extra];return;}canonBusy=true;
+    try{
+      const response=await fetch('/api/canon',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':load('token')},body:JSON.stringify({action,mode:extra.mode||window.__canonMode,...extra})});
+      const data=await response.json();if(!response.ok)throw Error(data.error||'Canon seat unavailable');renderCanon(data,action==='refresh');
+    }catch(e){canonError.textContent=e.message;}finally{canonBusy=false;if(canonPending){const [a,x]=canonPending;canonPending=null;refreshCanon(a,x);}}
+  }
+  document.getElementById('ba-canon-refresh').onclick=()=>refreshCanon('refresh');document.querySelectorAll('[data-canon-mode]').forEach(r=>r.onclick=()=>{document.querySelectorAll('[data-canon-mode]').forEach(x=>x.setAttribute('aria-pressed',String(x===r)));window.__canonMode=r.dataset.canonMode;document.getElementById('ba-canon-open')?.click();refreshCanon('refresh',{mode:r.dataset.canonMode});});document.getElementById('ba-canon-expand-all').onclick=()=>document.querySelectorAll('#ba-canon-chat .rag-fold').forEach(d=>{(window.__canonGroupChoices??=new Map()).set(d.dataset.group,true);d.open=true;});document.getElementById('ba-canon-collapse-all').onclick=()=>document.querySelectorAll('#ba-canon-chat .rag-fold').forEach(d=>{(window.__canonGroupChoices??=new Map()).set(d.dataset.group,false);d.open=false;});document.getElementById('ba-canon-auto-shrink').onchange=()=>{window.__canonGroupChoices?.clear();refreshCanon('status');};document.getElementById('ba-canon-composer').onsubmit=e=>{e.preventDefault();refreshCanon('refresh');};
+  document.getElementById('ba-canon-save-key').onclick=async()=>{const input=document.getElementById('ba-canon-api-key');await refreshCanon('save_key',{api_key:input.value});input.value='';};
+  document.getElementById('ba-canon-clear-key').onclick=()=>refreshCanon('clear_key');setInterval(()=>{if(!canonPane.hidden)refreshCanon('status');},2000);
+  function primaryArea(area){const isMonitor=area==='monitor',isBastion=area==='bastion',isCanon=area==='canon';root.hidden=area!=='agent';monitorPane.hidden=!isMonitor;bastionPane.hidden=!isBastion;canonPane.hidden=!isCanon;if(!isMonitor)for(const id of ['ba-monitor-reporter','ba-monitor-wallets','ba-monitor-transactions'])document.getElementById(id).replaceChildren();agentNav.setAttribute('aria-pressed',String(area==='agent'));monitorNav.setAttribute('aria-pressed',String(isMonitor));bastionNav.setAttribute('aria-pressed',String(isBastion));canonNav.setAttribute('aria-pressed',String(isCanon));refreshMonitor();refreshBastion();if(isCanon)refreshCanon('refresh');}
+  agentNav.onclick=()=>primaryArea('agent');monitorNav.onclick=()=>primaryArea('monitor');bastionNav.onclick=()=>primaryArea('bastion');canonNav.onclick=()=>primaryArea('canon');
   const bastionPoll=setInterval(refreshBastion,750);window.__baApp.onDispose(()=>clearInterval(bastionPoll));
   document.getElementById('ba-monitor-apply').onclick=()=>refreshMonitor('configure',Number(monitorInput.value));
   document.getElementById('ba-monitor-pause').onclick=()=>refreshMonitor('pause');
@@ -637,12 +839,15 @@ window.__baReady=(async()=>{try{
     return page.replace('__RING0_AVAILABLE__','true' if ring0_available else 'false').replace('__RING0_PRICE__',safe(ring0_price)).encode('utf-8'),result.report
 
 class Host:
-    def __init__(self,root=exp.REPORT_ROOT,ring0_verifier=None,monitor_verifiers=(),bastion=None,*,default_rag=False):
+    def __init__(self,root=exp.REPORT_ROOT,ring0_verifier=None,monitor_verifiers=(),bastion=None,*,default_rag=False,default_scheduler=False, schedule=None, canon_live_ai=True):
         self.root=Path(root);self.token=secrets.token_urlsafe(32);self.lock=threading.Lock();self.manager=live.Campaigns(self.root,ring0_verifier,bastion=bastion)
-        self.html,self.compile_report=generate(self.token,ring0_verifier is not None,getattr(ring0_verifier,'price',None),bastion is not None,default_rag=default_rag);outer=self
-        self.monitor=Monitor(self.manager,monitor_verifiers)
+        self.html,self.compile_report=generate(self.token,ring0_verifier is not None,getattr(ring0_verifier,'price',None),bastion is not None,default_rag=default_rag,default_scheduler=default_scheduler);outer=self
+        self.monitor=Monitor(self.manager,monitor_verifiers);self.canon_live_ai=bool(canon_live_ai);self.canon_ring0_available=ring0_verifier is not None;self.canon_ring0_price=getattr(ring0_verifier,'price',None);self.canon_lock=threading.Lock();self.canon_mode_file=ROOT/'.main_computer'/'canon_mode';self.canon_mode=(self.canon_mode_file.read_text().strip() if self.canon_mode_file.is_file() else 'api-key') if self.canon_live_ai else 'deterministic';self.canon_mode=self.canon_mode if self.canon_mode in {'deterministic','api-key','ollama'} else 'api-key';self.canon_state=dict(status='not-run',mode=self.canon_mode,live_ai=self.canon_live_ai,source='rag',canon=False,tasks=[],chat=[])
         from tools.stable_hub_lab.rag_observer import RagSimulation
-        self.rag_simulation=RagSimulation(self.root/'rag-live')
+        self.rag_simulation=RagSimulation(self.root/'rag-live',schedule=schedule)
+        from tools.stable_hub_lab.agent_live import AgentLive
+        self.agent_live=AgentLive(self.root/'agent-live',ROOT)
+        self.canon_agent=AgentLive(self.root/'canon-rag',ROOT);self.canon_state=canon_seat_state(live_ai=self.canon_live_ai,mode=self.canon_mode,ring0_available=self.canon_ring0_available,monitor_workers=len(monitor_verifiers),ring0_price=self.canon_ring0_price,agent_live=self.canon_agent)
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args): pass
             def send(self,status,value,kind='application/json'):
@@ -650,15 +855,30 @@ class Host:
                 self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
             def local(self):return self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}'
             def do_GET(self):
+                if self.local() and self.path=='/scheduler-app':
+                    from main_computer.mcel_semantic_other_apps_host import render_semantic_page
+                    return self.send(200,render_semantic_page('byzantine-scheduler').encode('utf-8'),'text/html; charset=utf-8')
                 if self.local() and self.path=='/':return self.send(200,outer.html,'text/html; charset=utf-8')
                 self.send(404,{'error':'unknown route'})
             def do_POST(self):
                 if not self.local() or self.headers.get('Origin')!=f'http://127.0.0.1:{self.server.server_port}' or self.headers.get('X-BA-Token')!=outer.token:return self.send(403,{'error':'invalid local session authority'})
-                if self.path not in ('/api/experiment','/api/lab-evaluator','/api/monitor','/api/bastion','/api/rag-simulation'):return self.send(404,{'error':'unknown route'})
+                if self.path not in ('/api/experiment','/api/lab-evaluator','/api/monitor','/api/canon','/api/bastion','/api/rag-simulation','/api/agent-live','/api/stateful-chat','/api/scheduler'):return self.send(404,{'error':'unknown route'})
                 try:
                     length=int(self.headers.get('Content-Length','0'))
                     if not 0<length<=32768 or self.headers.get('Content-Type')!='application/json':raise ValueError('invalid request body')
                     data=json.loads(self.rfile.read(length))
+                    if self.path=='/api/scheduler':
+                        if not isinstance(data,dict) or data.get('action') not in ('status','mark','validate','consent','regenerate','replay'):raise ValueError('Invalid Scheduler request')
+                        from tools.byzantine_scheduler_smoke import scheduler_chat
+                        return self.send(200,scheduler_chat(data['action'],data.get('prompt')))
+                    if self.path=='/api/stateful-chat':
+                        if data != {'action':'qualify','stage':'A'}:raise ValueError('Only HCE stage A offline qualification is available')
+                        from tools.stable_hub_lab.stateful_chat import qualify
+                        return self.send(200,qualify('A'))
+                    if self.path=='/api/agent-live':
+                        if data in ({'action':'status'},{'action':'cancel'}):return self.send(200,outer.agent_live.control(data['action']))
+                        if isinstance(data,dict) and set(data)=={'action','prompt'} and data['action']=='start':return self.send(200,outer.agent_live.control('start',data['prompt']))
+                        raise ValueError('Invalid Agent Live operation')
                     if self.path=='/api/rag-simulation':
                         if not isinstance(data,dict) or not isinstance(data.get('action'),str):raise ValueError('Invalid recovery simulation request')
                         if data['action']=='mission' and set(data)=={'action','prompt'}:
@@ -668,6 +888,23 @@ class Host:
                     if self.path=='/api/bastion':
                         if data!={'action':'status'}:raise ValueError('Invalid Bastion request')
                         return self.send(200,outer.manager.bastion_status())
+                    if self.path=='/api/canon':
+                        valid=isinstance(data,dict) and data.get('action') in {'status','refresh','clear_key','save_key'} and set(data)<={'action','api_key','mode'} and data.get('mode','api-key') in {'deterministic','api-key','ollama'} and (data['action']!='save_key' or isinstance(data.get('api_key'),str))
+                        if not valid:raise ValueError('Invalid Canon request')
+                        if data.get('mode'):
+                            outer.canon_mode=data['mode'];outer.canon_mode_file.parent.mkdir(parents=True,exist_ok=True);outer.canon_mode_file.write_text(outer.canon_mode+'\n')
+                        if not outer.canon_lock.acquire(timeout=5):return self.send(409,{'error':'canon refresh already in progress'})
+                        try:
+                            if isinstance(data,dict) and data.get('action') in ('save_key','clear_key'):
+                                from main_computer.providers.muse_canon import save_api_key,clear_saved_api_key
+                                (save_api_key(data['api_key']) if data['action']=='save_key' else clear_saved_api_key())
+                            cached=outer.canon_state
+                            if data.get('action')=='status' and cached.get('mode')==outer.canon_mode and cached.get('status') not in ('not-run','running'):
+                                pass  # polling must not erase a completed run
+                            else:
+                                outer.canon_state=canon_seat_state(live_ai=outer.canon_live_ai,ring0_available=outer.canon_ring0_available,monitor_workers=len(outer.monitor.verifiers),ring0_price=outer.canon_ring0_price,refresh=data.get('action')=='refresh',mode=outer.canon_mode,agent_live=outer.canon_agent)
+                        finally:outer.canon_lock.release()
+                        return self.send(200,outer.canon_state)
                     if self.path=='/api/monitor':
                         if not isinstance(data,dict):raise ValueError('Invalid Monitor request')
                         if data=={'action':'status'}:return self.send(200,outer.monitor.status())
@@ -691,15 +928,26 @@ class Host:
         # Reject new campaigns and pause the current writer before tearing down
         # the HTTP host. The journal remains available for explicit resume.
         try:
+            self.agent_live.close();self.canon_agent.close()
             self.rag_simulation.close()
             self.monitor.close()
             self.manager.close()
         finally:
             self.server.shutdown();self.server.server_close();self.thread.join()
 
+def build_parser():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true',help='host canonical MCEL head');p.add_argument('--open',action='store_true');p.add_argument('--live-ai',action='store_true',help='legacy explicit live flag; canon seat now uses Main Computer RAG by default when opened/refreshed');p.add_argument('--assumed-canon',action='store_true',help='deterministic assumed canon seat instead of RAG production');p.add_argument('--config',type=Path,help='run or preview an explicit JSON configuration');p.add_argument('--defaults',action='store_true',help='print editable default configuration');p.add_argument('--ring0-worker',action='store_true',help='start a disposable real Hub/FDB cluster with one enrolled verifier');p.add_argument('--ring0-price',help='Override the disposable Hub Ring 0 price in credits (requires --ring0-worker)');p.add_argument('--monitor-workers',type=int,default=None,help='Number of separate Ring 0 monitoring Workers (default 1; 0 disables; maximum 8)');p.add_argument('--bastion',action=argparse.BooleanOptionalAction,default=None,help='Native Docker/Btrfs workspace (default enabled with --ring0-worker)')
+    p.add_argument('--scheduler',action='store_true',help='load into Byzantine Scheduler / Monitor pane');p.add_argument('--verify-rag-workspace', action='store_true', help='Run BA06D3 monitored deterministic RAG workspace qualification headlessly');p.add_argument('--verify-live-rag-workspace',action='store_true',help='Run BA06D4 with disposable real Hubs, Ring 0 Monitor and Docker/Btrfs');p.add_argument('--verify-qemu-rag-workspace',action='store_true',help='Run BA06D7B command recovery in one QEMU guest with live disposable Hubs');p.add_argument('--bz','-bz',help='Disposable guide experiment fault schedule (default 2:4; use 2:NA, 2,3:4, none or quoted 2:4;7:10)');return p
+
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true',help='host canonical MCEL head');p.add_argument('--open',action='store_true');p.add_argument('--config',type=Path,help='run or preview an explicit JSON configuration');p.add_argument('--defaults',action='store_true',help='print editable default configuration');p.add_argument('--ring0-worker',action='store_true',help='start a disposable real Hub/FDB cluster with one enrolled verifier');p.add_argument('--ring0-price',help='Override the disposable Hub Ring 0 price in credits (requires --ring0-worker)');p.add_argument('--monitor-workers',type=int,default=None,help='Number of separate Ring 0 monitoring Workers (default 1; 0 disables; maximum 8)');p.add_argument('--bastion',action=argparse.BooleanOptionalAction,default=None,help='Native Docker/Btrfs workspace (default enabled with --ring0-worker)')
-    p.add_argument('--verify-rag-workspace', action='store_true', help='Run BA06D3 monitored deterministic RAG workspace qualification headlessly');p.add_argument('--verify-live-rag-workspace',action='store_true',help='Run BA06D4 with disposable real Hubs, Ring 0 Monitor and Docker/Btrfs');p.add_argument('--verify-qemu-rag-workspace',action='store_true',help='Run BA06D7B command recovery in one QEMU guest with live disposable Hubs');a=p.parse_args(argv)
+    p=build_parser();a=p.parse_args(argv)
+    if (a.live_ai or a.assumed_canon) and not a.run:p.error('--live-ai/--assumed-canon require --run')
+    if a.bz is not None and not a.run:p.error('--bz requires --run')
+    schedule=None
+    if a.run:
+        from tools.stable_hub_lab.bastion_rag import parse_bz
+        try:schedule=parse_bz(a.bz if a.bz is not None else '2:4')
+        except ValueError as exc:p.error(str(exc))
     if a.verify_qemu_rag_workspace:
         defaults=vars(p.parse_args([]))
         if any(v!=defaults[k] for k,v in vars(a).items() if k!='verify_qemu_rag_workspace'):p.error('--verify-qemu-rag-workspace is a standalone qualification')
@@ -756,20 +1004,20 @@ def main(argv=None):
                 if a.bastion is not False:
                     from tools.stable_hub_lab.agent_workspace import DockerBastion
                     bastion=DockerBastion();cleanup.callback(bastion.close);bastion.start()
-                    _serve(a.open,verifier,monitors,bastion=bastion)
-                else:_serve(a.open,verifier,monitors)
+                    _serve(a.open,verifier,monitors,bastion=bastion,schedule=schedule,canon_live_ai=not a.assumed_canon,scheduler=a.scheduler)
+                else:_serve(a.open,verifier,monitors,schedule=schedule,canon_live_ai=not a.assumed_canon,scheduler=a.scheduler)
             return {'ok':True}
         return 0 if ring0_smoke.run(interactive_session=interactive)['ok'] else 1
     if a.bastion:
         from tools.stable_hub_lab.agent_workspace import DockerBastion
         bastion=DockerBastion()
-        try:bastion.start();return _serve(a.open,bastion=bastion)
+        try:bastion.start();return _serve(a.open,bastion=bastion,schedule=schedule,canon_live_ai=not a.assumed_canon,scheduler=a.scheduler)
         finally:bastion.close()
-    return _serve(a.open)
+    return _serve(a.open,schedule=schedule,canon_live_ai=not a.assumed_canon,scheduler=a.scheduler)
 
 
-def _serve(open_browser,ring0_verifier=None,monitor_verifiers=(),bastion=None):
-    h=Host(ring0_verifier=ring0_verifier,monitor_verifiers=monitor_verifiers,bastion=bastion,default_rag=True)
+def _serve(open_browser,ring0_verifier=None,monitor_verifiers=(),bastion=None,*,schedule=None,canon_live_ai=True,scheduler=False):
+    h=Host(ring0_verifier=ring0_verifier,monitor_verifiers=monitor_verifiers,bastion=bastion,default_rag=not scheduler,default_scheduler=scheduler,schedule=schedule,canon_live_ai=canon_live_ai)
     try:
         print('BYZANTINE AGENT MCEL',h.url,flush=True);print('REPORTS',exp.REPORT_ROOT,flush=True)
         print('Press Ctrl+C to stop the laboratory (active campaigns are paused).',flush=True)

@@ -81,7 +81,7 @@ def test_dev_app_dockerfile_runs_source_tree_directly() -> None:
 
 
 def test_export_includes_dev_docker_assets() -> None:
-    script = (ROOT / "export-main-computer-test.ps1").read_text(encoding="utf-8")
+    script = (ROOT / "export-main-computer-test-deprecated.ps1").read_text(encoding="utf-8")
 
     assert "\".dockerignore\"" in script
     assert "\"docker-compose.dev.yml\"" in script

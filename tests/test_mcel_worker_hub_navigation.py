@@ -52,7 +52,7 @@ MOCK_LOCAL_BACKEND = r'''() => {
         .map(([network,label])=>({network,label})),
       hubChoice:state.hubChoice,
       destination:{selectedNetwork:state.network,connectionStatus:'disconnected',hub:'',chainId:'',
-        requestedRing:state.ring,assignedRing:'',workerId:'',explanation:'',
+        requestedRing:String(state.ring),assignedRing:'',entitledRing:'0',availableRings:'0,3',ringEntitlementState:'ENTITLED',workerId:'',explanation:'',
         slhEnrollment:state.network==='slh'?'NOT_VERIFIED':'NOT_APPLICABLE'},
       slhTarget:{hubUrl:state.hubUrl,authenticationState:'NOT_VERIFIED'},
       runtime:{state:'READY',phase:'not_accepting',reason:'',activeJobs:0,allowedToAccept:false},
@@ -192,16 +192,16 @@ def test_worker_ring_config_remains_separate_from_automatic_hub_selection():
             page.set_content(render_worker_page(ROOT))
             page.wait_for_function("() => window.__mcelWorker?.app.readState('state:selected-network')==='testnet'")
             assert page.get_by_role('button', name='Apply Hub choice').count() == 0
-            assert not page.locator('input[name="requestedRing"]').is_visible()
+            assert not page.locator('select[name="requestedRing"]').is_visible()
             page.locator('[data-mcel-purpose="navigation"] [data-value="worker"]').click()
-            assert page.locator('input[name="requestedRing"]').is_visible()
+            assert page.locator('select[name="requestedRing"]').is_visible()
             assert page.get_by_role('button',name='Update worker ring').is_visible()
-            page.locator('input[name="requestedRing"]').fill('2')
+            page.locator('select[name="requestedRing"]').select_option('0')
             page.get_by_role('button',name='Update worker ring').click()
             page.wait_for_function('''() => window.workerRequests.some(r=>r.method==='POST' &&
               r.address.endsWith('/network-session') && r.body.network==='testnet' &&
-              r.body.requested_ring==='2')''')
-            page.wait_for_function('''() => window.__mcelWorker.app.readState('state:destination')?.requestedRing===2''')
+              r.body.requested_ring==='0')''')
+            page.wait_for_function("() => window.__mcelWorker.app.readState('state:destination')?.requestedRing === '0'")
             assert page.locator('[data-mcel-purpose="navigation"] [data-value="hub-choice"]').inner_text() == 'Hub Choice\nTestnet'
             assert errors == [], errors
         finally:

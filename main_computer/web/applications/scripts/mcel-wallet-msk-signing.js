@@ -145,6 +145,13 @@
         chainId: requestedChainId,
         origin
       });
+      if (!revocationKeyId && Object.hasOwn(requestContext, "ring0_pass_id")) {
+        const passId = requestContext.ring0_pass_id;
+        if (typeof passId !== "string" || !/^r0p-[0-9a-f]{64}$/.test(passId)) {
+          throw new Error("Invalid Ring 0 pass ID.");
+        }
+        message.ring0_pass_id = passId;
+      }
       if (revocationKeyId) {
         // The Hub binds revocation to this exact key and recovered wallet.
         // The key identifier is never logged or persisted in browser storage.

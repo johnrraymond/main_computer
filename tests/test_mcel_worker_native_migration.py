@@ -165,7 +165,7 @@ const calls=[];
 const observation={ok:true,schema:'mcel.worker.observation.v1',hubChoice:'none',
   destinations:['none','mainnet','testnet','test','dev','slh'].map(network=>({network,label:network})),
   destination:{selectedNetwork:'none',connectionStatus:'disconnected',hub:'',chainId:'',
-    requestedRing:3,assignedRing:'',workerId:'',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
+    requestedRing:'3',assignedRing:'',entitledRing:'3',availableRings:'3',ringEntitlementState:'ENTITLED',workerId:'',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
   slhTarget:{hubUrl:'',authenticationState:'NOT_VERIFIED'},
   runtime:{state:'READY',phase:'not_accepting',reason:'',activeJobs:0,allowedToAccept:false},
   policy:{sellerEnabled:false,availabilityMode:'totally_idle',remoteEnabled:false,remoteMode:'never'}};
@@ -174,7 +174,7 @@ const fetcher=async(url,req)=>{
   if(url.endsWith('/network-session')){
     const body=JSON.parse(req.body);
     observation.destination.selectedNetwork=body.network;
-    observation.destination.requestedRing=Number(body.requested_ring);
+    observation.destination.requestedRing=String(body.requested_ring);
     observation.destination.slhEnrollment=body.network==='slh'?'NOT_VERIFIED':'NOT_APPLICABLE';
   }
   if(url.endsWith('/settings')){
@@ -197,7 +197,7 @@ function req(name,cap,op,method,risk,args={}){
 (async()=>{
   const port=globalThis.McelSemanticWorkerPorts.create({appId:'worker',fetcher});
   const select=req('select-destination','worker-destination-control','select',
-    'selectWorkerDestination','consequential',{network:'slh',requestedRing:3});
+    'selectWorkerDestination','consequential',{network:'slh',requestedRing:'3'});
   assert.equal(port.authorize(select),false);
   const read=req('refresh-destinations','worker-observer','destinations',
     'observeWorkerDestinations','external-read');
@@ -216,8 +216,8 @@ function req(name,cap,op,method,risk,args={}){
   assert.deepEqual(choicePatch,{mcelHubChoice:'slh',changed_fields:['mcelHubChoice']});
   assert.equal(calls.some(x=>x.url.endsWith('/network-session')),false);
   assert.equal(port.authorize({...select,capabilityId:'capability:worker-observer'}),false);
-  assert.equal(port.authorize({...select,arguments:{network:'slh',requestedRing:3,credential:'abc'}}),false);
-  assert.equal(port.authorize({...select,arguments:{network:'slh',requestedRing:99}}),false);
+  assert.equal(port.authorize({...select,arguments:{network:'slh',requestedRing:'3',credential:'abc'}}),false);
+  assert.equal(port.authorize({...select,arguments:{network:'slh',requestedRing:'99'}}),false);
   const result=await port.invoke(select);
   assert.equal(result.selectedNetwork,'slh');
   assert.equal(result.slhEnrollment,'NOT_VERIFIED');

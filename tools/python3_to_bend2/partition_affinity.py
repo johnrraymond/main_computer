@@ -22,8 +22,8 @@ def inventory(source):
     return inventory_from_graph(blocks, graph)
 
 
-def inventory_from_graph(blocks, graph):
-    roots = {n for n in blocks if part.METHOD.fullmatch(n)}
+def inventory_from_graph(blocks, graph, promoted=None):
+    roots = {n for n in blocks if part.METHOD.fullmatch(n)} | set(promoted or ())
     cut = {n: set() if n in roots else deps for n, deps in graph.items()}
     base = {n for n,b in blocks.items() if b.startswith('type ') or 'import "./' in b}
     closures = {n:part.bake.closure(cut, graph[n]|{n})|base for n in roots}

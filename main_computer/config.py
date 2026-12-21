@@ -214,6 +214,8 @@ class MainComputerConfig:
         if not model:
             if provider == "openai":
                 model = os.environ.get("OPENAI_MODEL", "gpt-5.2")
+            elif provider in {"muse-canon", "muse"}:
+                model = "muse-wonder-1.0"
             elif provider == "nanojev":
                 model = "nanojev-clef"
             else:

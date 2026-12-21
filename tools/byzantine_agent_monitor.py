@@ -29,6 +29,7 @@ class Monitor:
         self.recent=[]
         self.completed=0
         self.failed=0
+        self.skipped=0
         self.sequence=0
         self.error=None
         self.retry=set()
@@ -61,7 +62,7 @@ class Monitor:
                         active=[dict(campaign=c,response=s,worker=i+1,reason=self.reasons[i]) for i,(c,s) in self.active.items()],
                         outstanding=len([x for x in queue if (campaign,x['response']) not in self.active.values()]),
                         priorities={reason:sum(x['reason']==reason and (campaign,x['response']) not in self.active.values() for x in queue) for reason in ('Reported response','Reported Worker','Routine')},
-                        completed=self.completed,failed=self.failed,sequence=self.sequence,
+                        completed=self.completed,failed=self.failed,skipped=self.skipped,sequence=self.sequence,
                         blackballs=len(bans),recent=list(reversed(self.recent)),error=self.error,
                         requesterRing=0 if self.verifiers and self.review is None else None)
 
@@ -97,9 +98,17 @@ class Monitor:
                         c,s=self.active.pop(i);reason=self.reasons.pop(i);del pending[i]
                         try:
                             receipt=future.result()
-                            if receipt is None:continue
-                            self.completed+=1
-                            entry=dict(campaign=c,response=s,worker=i+1,reason=reason,verdict=receipt['verdict'],charge=receipt.get('hub',{}).get('charged_credits'))
+                            if receipt is None:
+                                # No receipt: origin was not the monitor, or an
+                                # adapter returned nothing. Count it, record it,
+                                # and exclude the item until resume clears the
+                                # retry set -- never redispatch it in a silent
+                                # spin while it stays queued.
+                                self.skipped+=1;self.retry.add((c,s))
+                                entry=dict(campaign=c,response=s,worker=i+1,reason=reason,verdict='skipped',error='review returned no receipt; excluded until resume')
+                            else:
+                                self.completed+=1
+                                entry=dict(campaign=c,response=s,worker=i+1,reason=reason,verdict=receipt['verdict'],charge=receipt.get('hub',{}).get('charged_credits'))
                         except Exception as e:
                             self.failed+=1;self.error=str(e);self.retry.add((c,s))
                             entry=dict(campaign=c,response=s,worker=i+1,reason=reason,verdict='not completed',error=str(e))

@@ -286,7 +286,7 @@ cd "$env:USERPROFILE\dsl\main_computer_test"
 .\export-main-computer-test.ps1
 ```
 
-It writes a timestamped zip to `$env:USERPROFILE\dsl\archive` and keeps `aider.log` in the bundle.
+The PowerShell entry point delegates to `export-main-computer-test.py`. Use `-Follow` for continuous incremental exports; unchanged source and linker artifacts are reused automatically. Archives are written to `$env:USERPROFILE\dsl\archive` with prefixes `main_computer`, `game_mc`, `nanojev_mc`, and `bend_mc`. The explicit deprecated fallback is `export-main-computer-test-deprecated.ps1`.
 
 Default text console:
 

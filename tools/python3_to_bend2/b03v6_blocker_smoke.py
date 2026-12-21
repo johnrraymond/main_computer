@@ -112,13 +112,13 @@ def localize(obj, i):
     if link.symbols(obj)!=exports:raise ValueError('ELF exports drift')
     return sorted(exports)
 
-def plan_files(folder,source,*,forced=None,max_decls=2400,strategy=None,weights=None):
+def plan_files(folder,source,*,forced=None,max_decls=2400,strategy=None,weights=None,promoted=None):
     policy=None
     if forced is None:
         forced,policy=affinity.build_policy(source,strategy or affinity.DEFAULT_BUILD_STRATEGY,max_decls=max_decls,weights=weights)
     elif strategy is not None or weights is not None:
         raise ValueError('forced ownership cannot be combined with a partition strategy')
-    folder.mkdir(parents=True,exist_ok=True);prefix,blocks,specs,parts=part.plan(source,forced=forced,max_decls=max_decls)
+    folder.mkdir(parents=True,exist_ok=True);prefix,blocks,specs,parts=part.plan(source,forced=forced,max_decls=max_decls,promoted=promoted)
     owners=Counter(n for p in parts for n in p['owned'])
     if set(owners)!=set(specs) or set(owners.values())!={1}:raise ValueError('ownership incomplete or duplicate')
     for p in parts:
@@ -128,7 +128,7 @@ def plan_files(folder,source,*,forced=None,max_decls=2400,strategy=None,weights=
         for n,data in assets.items():(d/n).write_bytes(data)
         p.update(row,asset_sha256={n:part.sha(data) for n,data in assets.items()},generated_declarations=len(bake.parse(code)[1]))
     (folder/'b03v6_parts.h').write_text(part.header(specs,parts),encoding='utf8')
-    manifest={'schema':'py2bend.b03v6-partitions.v2','abi':'scheduler-mailbox-v1','source_sha256':part.sha(source),'original_declarations':len(blocks),'functions':len(specs),'specs':specs,'parts':parts,'driver_sha256':split.digest(DRIVER),'header_sha256':split.digest(folder/'b03v6_parts.h'),'scope':'ALL_ORIGINAL_BODIES_ACCOUNTED_FOR; ROOT_ENTRY_RENAMED_AND_WRAPPED; HELPERS_MAY_BE_CLONED; NO_PROOF_OF_RUNTIME_REFINEMENT'}
+    manifest={'schema':'py2bend.b03v6-partitions.v2','abi':'scheduler-mailbox-v1','source_sha256':part.sha(source),'original_declarations':len(blocks),'functions':len(specs),'specs':specs,'parts':parts,'driver_sha256':split.digest(DRIVER),'header_sha256':split.digest(folder/'b03v6_parts.h'),'scope':'ALL_ORIGINAL_BODIES_ACCOUNTED_FOR; ROOT_ENTRY_RENAMED_AND_WRAPPED; HELPERS_MAY_BE_CLONED; PROMOTED_HELPERS_OWNED_ONCE; NO_PROOF_OF_RUNTIME_REFINEMENT','promoted':sorted(promoted or ())}
     if policy is not None:manifest['partition_policy']=policy
     affinity.verify_policy(source,manifest)
     atomic_json(folder/'manifest.json',manifest)
@@ -161,8 +161,8 @@ def _verify_plan(folder,source,manifest,*,historical_runtime):
         if not (historical_runtime and manifest['driver_sha256']==LEGACY_DRIVER_SHA256
                 and LEGACY_DRIVER.is_file() and split.digest(LEGACY_DRIVER)==LEGACY_DRIVER_SHA256):
             raise ValueError('driver drift')
-    methods=sorted(n for n in blocks if part.METHOD.fullmatch(n))
-    if set(methods)!=set(specs) or [p['id'] for p in parts]!=list(range(len(parts))):raise ValueError('original symbol inventory mismatch')
+    methods=sorted(specs)
+    if not {n for n in blocks if part.METHOD.fullmatch(n)}<=set(specs) or not set(specs)<=set(blocks) or [p['id'] for p in parts]!=list(range(len(parts))):raise ValueError('original symbol inventory mismatch')
     for i,n in enumerate(methods,2):
         expected=part.spec(n,blocks[n],i)
         if any(specs[n].get(k)!=v for k,v in expected.items()):raise ValueError('original signature mismatch: '+n)
@@ -203,7 +203,10 @@ def lean_manifest(folder,source,manifest,timeout=300):
     # C/Bend/bridge semantics are correct. Actual artifact observations and
     # expected originals are separately derived. The existing source-law
     # proof campaigns below remain separate obligations.
-    lines=['import Lean','set_option autoImplicit false','set_option maxRecDepth 4096','set_option maxHeartbeats 2000000','namespace B03V6Manifest'];names=[]
+    # Owner-inventory theorems list every spec id; elaboration recursion and
+    # heartbeats scale with the inventory, so size both from the plan.
+    depth=max(4096,16*len(specs));beats=max(2000000,4000*len(specs))
+    lines=['import Lean','set_option autoImplicit false',f'set_option maxRecDepth {depth}',f'set_option maxHeartbeats {beats}','namespace B03V6Manifest'];names=[]
     def theorem(name,left,right,neq=False):
         names.append('B03V6Manifest.'+name);lines.append(f'theorem {name} : {left} {"≠" if neq else "="} {right} := by '+('decide' if neq else 'rfl'))
     def q(s):return json.dumps(s,ensure_ascii=True)
@@ -362,8 +365,10 @@ def retained_logs(folder):
     return logs
 
 
-def compile_control(folder,code,cc,bend,env,budget,expected):
-    result=bake.compile_arm(folder,code,cc,bend,env,budget,None)
+def compile_control(folder,code,cc,bend,env,budget,expected,*,native_emitter=None):
+    if native_emitter is not None:native_emitter.check_ready()
+    result=bake.compile_arm(folder,code,cc,bend,env,budget,None,**({"native_command":native_emitter.command} if native_emitter is not None else {}))
+    if native_emitter is not None:native_emitter.check_ready()
     if result['status']!='FULL_ELF_BUILT_NOT_CERTIFIED':
         result['logs']=retained_logs(folder);return result
     elf=folder/'input'/'program.bin';elf.chmod(0o700)
@@ -386,22 +391,26 @@ def run_flow_codec(folder,bend,cc,env,budget):
     return result
 
 
-def run_probe(folder,make,bend,cc,env,budget,cache,*,min_pending=1):
+def run_probe(folder,make,bend,cc,env,budget,cache,*,min_pending=1,emitter_factory=None,planner=None):
     folder.mkdir(parents=True,exist_ok=True);code,forced,expected=make(folder)
-    m=plan_files(folder,code,forced=forced);build=build_all(folder,m,bend,cc,env,budget,cache)
+    m=planner(folder,code,forced) if planner is not None else plan_files(folder,code,forced=forced)
+    native_emitter=emitter_factory(m) if emitter_factory is not None else None
+    build=build_all(folder,m,bend,cc,env,budget,cache,**({"native_emitter":native_emitter} if native_emitter is not None else {}))
     if build['status']!='COMPLETE_ELF_BUILT_NOT_CERTIFIED':return {'status':build['status'],'build':str(folder/'build.json'),'logs':retained_logs(folder)}
-    base=compile_control(folder/'monolithic',code,cc,bend,env,budget,expected)
+    base=compile_control(folder/'monolithic',code,cc,bend,env,budget,expected,**({"native_emitter":native_emitter} if native_emitter is not None else {}))
     if base['status']!='PROBE_DIFFERENTIAL_PASS':return {'status':'MONOLITHIC_CONTROL_FAILED','baseline':base}
     positive=execute(folder,env,budget,expected,minimum_pending=min_pending);negative=execute(folder,env,budget,expected,fault=True) if positive['status']=='PASS' else {'status':'NOT_RUN'}
     verify_plan(folder,code,m)
     return {'status':'PASS' if positive['status']==negative['status']=='PASS' else 'NATIVE_DIFFERENTIAL_OR_CONTROL_FAILED','positive':positive,'negative':negative,'baseline':base,'linked':build['linked']}
 
-def run_fdb(folder,bend,cc,env,budget,cache):
+def run_fdb(folder,bend,cc,env,budget,cache,*,emitter_factory=None,planner=None):
     folder.mkdir(parents=True,exist_ok=True);src,h,linked=fdb.transaction_source(ROOT)
     code=Compiler(src,'probe.py').compile(service_entry=True)
     _,blocks=bake.parse(code);target=link.name('probe','_configure_fdb_transaction_safety')
     if target not in blocks:raise ValueError('FDB safety boundary unresolved: '+target)
-    m=plan_files(folder,code,forced={target:1});build=build_all(folder,m,bend,cc,env,budget,cache)
+    m=planner(folder,code,{target:1}) if planner is not None else plan_files(folder,code,forced={target:1})
+    native_emitter=emitter_factory(m) if emitter_factory is not None else None
+    build=build_all(folder,m,bend,cc,env,budget,cache,**({"native_emitter":native_emitter} if native_emitter is not None else {}))
     if build['status']!='COMPLETE_ELF_BUILT_NOT_CERTIFIED':return {'status':build['status'],'build':str(folder/'build.json'),'logs':retained_logs(folder)}
     fixture=ROOT/fdb.SDK_FIXTURE;lib=folder/'libfdb_c.so';subprocess.run([cc,'-std=c11','-shared','-fPIC','-pthread',str(fixture),'-o',str(lib)],check=True)
     runtime=dict(env);runtime['LD_LIBRARY_PATH']=str(folder)

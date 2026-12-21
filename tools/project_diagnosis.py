@@ -194,6 +194,8 @@ def check_required_release_files(repo_root: Path) -> HealthCheck:
         "tools/ollama_prompt_space_tester.py",
         "new_patch.py",
         "export-main-computer-test.ps1",
+        "export-main-computer-test.py",
+        "export-main-computer-test-deprecated.ps1",
     ]
     missing = [path for path in required if not (repo_root / path).exists()]
     status = "pass" if not missing else "fail"

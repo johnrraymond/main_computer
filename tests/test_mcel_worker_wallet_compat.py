@@ -24,7 +24,7 @@ BACKEND = r'''() => {
         .map(([network,label])=>({network,label})),
       hubChoice:state.hubChoice,
       destination:{selectedNetwork:state.session,connectionStatus:state.connection,hub:'',chainId:'',
-        requestedRing:state.ring,assignedRing:'',workerId:'',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
+        requestedRing:String(state.ring),assignedRing:'',entitledRing:'3',availableRings:'3',ringEntitlementState:'ENTITLED',workerId:'',explanation:'',slhEnrollment:'NOT_APPLICABLE'},
       slhTarget:{hubUrl:'',authenticationState:'NOT_VERIFIED'},
       runtime:{state:'READY',phase:'not_accepting',reason:'',activeJobs:0,allowedToAccept:false},
       policy:{sellerEnabled:false,availabilityMode:'totally_idle',remoteEnabled:false,remoteMode:'never'}});
@@ -203,12 +203,22 @@ def test_promoted_wallet_clicks_connect_disconnect_and_guard_mismatched_hub():
             page.evaluate("window.workerState.session='mainnet'")
             assert page.evaluate("() => window.McelWorkerLegacyMarketplace.refresh().then(()=>'accepted',()=> 'rejected')") == 'rejected'
             page.wait_for_function("() => !window.__mcelWorker.app.readState('state:wallet-guards').sessionReady")
+            # Wallet connect/disconnect stay independent of Hub session match,
+            # while Hub-dependent controls remain disabled.
+            assert connect.is_enabled()
+            assert disconnect.is_disabled()
+            for name in ('wallet-faucet-request','wallet-request-key','wallet-fund'):
+                assert page.locator(node(name)+' button').is_disabled(), name
+            connect.click()
+            page.wait_for_function("() => workerBridgeState.wallet.connected && workerWalletHookState==='idle' && document.querySelector('[data-mcel-node=\"surface-node:worker.wallet-disconnect\"] button').disabled===false")
             assert connect.is_disabled()
-            # Even forcibly removing the disabled state cannot bypass the
-            # existing capturing session guard on the actual wallet button.
-            page.evaluate("() => {const b=document.querySelector('[data-mcel-node=\"surface-node:worker.wallet-connect\"] button');b.disabled=false;b.click()}")
-            assert page.evaluate('window.walletRpc.map(r=>r.method)') == ['eth_requestAccounts','wallet_revokePermissions'] * 2
-            assert not page.evaluate('workerBridgeState.wallet.connected')
+            assert disconnect.is_enabled()
+            assert page.evaluate('window.walletRpc.map(r=>r.method)') == ['eth_requestAccounts','wallet_revokePermissions'] * 2 + ['eth_requestAccounts']
+            for name in ('wallet-faucet-request','wallet-request-key','wallet-fund'):
+                assert page.locator(node(name)+' button').is_disabled(), name
+            disconnect.click()
+            page.wait_for_function("() => !workerBridgeState.wallet.connected && workerWalletHookState==='idle' && !document.querySelector('[data-mcel-node=\"surface-node:worker.wallet-connect\"] button').disabled")
+            assert disconnect.is_disabled()
             assert not any(r['method']=='POST' and r['address'].endswith(('/network-session','/settings','/multisession-key/request','/multisession-key/revoke','/wallet-funding/complete')) for r in page.evaluate('window.requests'))
             assert errors == [], errors
         finally:

@@ -18,16 +18,17 @@
     if (route.includes("mcel-semantic-code-editor")) return {app:"code-editor",variant:"semantic"};
     if (route.includes("mcel-semantic-file-manager")) return {app:"file-manager",variant:"semantic"};
     if (route.includes("mcel-semantic-task-manager")) return {app:"task-manager",variant:"semantic"};
-    const candidate = global.document?.querySelector?.("#mcel-workbench-ir");
+    const candidate = global.document?.querySelector?.("#mcel-expanded-ir, #mcel-workbench-ir");
     if (candidate) {
       try {
         const id = JSON.parse(candidate.textContent).application.appId;
         if (/^semantic-(code-editor|file-manager|task-manager)$/.test(id))
           return {app:id.substring(9),variant:"semantic"};
-        // Canonical paired-source Code Editor retains the semantic renderer.
-        // In browser harnesses the route can be about:blank, so use the IR.
-        if (id === "code-editor" && global.document?.querySelector?.("#mcel-workbench"))
-          return {app:"code-editor",variant:"semantic"};
+        // Canonical paired-source apps retain the semantic renderer. In browser
+        // harnesses the route can be synthetic, so use the authored IR identity.
+        if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) &&
+            global.document?.querySelector?.("#mcel-expanded-root, #mcel-workbench"))
+          return {app:id,variant:"semantic"};
       } catch (_) { /* A failed candidate still produces startup errors. */ }
     }
     if (route.includes("code-editor")) return {app:"code-editor",variant:"production"};
@@ -51,7 +52,7 @@
       const url = new URL(target, origin && origin !== "null" ? origin : "http://127.0.0.1/");
       // API path only, never query string (which can contain search terms or tokens).
       const path = url.pathname;
-      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task)(?:\/|$)/.test(path) ||
+      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task|pantry|byzantine-scheduler)(?:\/|$)/.test(path) ||
         path==="/api/heartbeat/control") ? path : "";
     } catch (_) {return "";}
   }
@@ -116,6 +117,13 @@
         visibleRows:counts(root,'[data-record-key], tr[data-pid], [data-process-key]'),
         visibleTabs:counts(root,'[role="tab"]'),
         autoRefreshEnabled:who.variant==="semantic" ? root?.querySelector('[data-mcel-refresh-toggle]')?.getAttribute('aria-pressed')==="true" : null};
+    }
+    if (who.variant==="semantic") {
+      const root=d.querySelector("#mcel-expanded-root, #mcel-workbench");
+      return {app:who.app,variant:who.variant,rootPresent:!!root,
+        regions:counts(root,"[data-mcel-region]"),
+        visibleRegions:[...(root?.querySelectorAll?.("[data-mcel-region]")||[])]
+          .filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0;}).length};
     }
     return {app:who.app,variant:who.variant};
   }

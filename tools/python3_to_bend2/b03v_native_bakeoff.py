@@ -77,12 +77,12 @@ def check_ffi(companions):
             raise ValueError('opaque generated-symbol reference in '+name)
 
 
-def prune(source, companions):
+def prune(source, companions, generated=GENERATED):
     check_ffi(companions)
     prefix,blocks=parse(source);deps=graph(blocks)
     # Preserve every runtime declaration, foreign entry, and datatype. Only
     # compiler-generated Python functions and continuations may be discarded.
-    roots={n for n in blocks if not GENERATED.fullmatch(n)}
+    roots={n for n in blocks if not generated.fullmatch(n)}
     keep=closure(deps,roots)
     removed=set(blocks)-keep
     result=prefix+''.join(b for n,b in blocks.items() if n in keep)
@@ -274,12 +274,12 @@ def budget_stage(folder,report,label,cmd,*,cwd,env,budget):
     return row
 
 
-def compile_arm(folder,code,cc,bend,env,budget,expected=None,emit_only=False):
+def compile_arm(folder,code,cc,bend,env,budget,expected=None,emit_only=False,*,native_command=None):
     folder.mkdir(parents=True,exist_ok=False);r={'stages':{},'source_sha256':hashlib.sha256(code.encode()).hexdigest(),'status':'FAILED'}
     try:
         r['runtime_sha256']=split.stage_assets(code.encode(),folder/'input');dest=folder/'input'
         def run(label,cmd):return budget_stage(folder,r,label,cmd,cwd=dest,env=env,budget=budget)
-        row=run('BEND_TO_C',[bend,'program.bend','-o','program.c'])
+        row=run('BEND_TO_C',[*(native_command if native_command is not None else [bend]),'program.bend','-o','program.c'])
         if row['status']!='PASS':r['status']='BEND_TO_C_'+row['status'];return r
         c=dest/'program.c'
         if not c.is_file() or not c.stat().st_size:raise ValueError('missing C output')

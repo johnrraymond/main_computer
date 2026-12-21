@@ -11,6 +11,7 @@ def blocked():
     bytes(x for x in [1,2])
     target(4)
     eval('1')
+    exec('x=1')
 
 def independent():
     return target(5)
@@ -29,7 +30,7 @@ def test_source_and_independent_diagnostics():
 
 def test_census_keeps_calls_even_if_unobserved():
     v=Census('fixture.py','fixture',{});v.visit(ast.parse(SOURCE))
-    assert [r['callee'] for r in v.calls]==['bytes','target','eval','target']
+    assert [r['callee'] for r in v.calls]==['bytes','target','eval','exec','target']
     assert {r['owner'] for r in v.calls}=={'fixture:blocked','fixture:independent'}
     assert category('foreign call not linked')=='LIBRARY_OR_LINKAGE'
 

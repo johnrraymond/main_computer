@@ -1124,6 +1124,26 @@ class StableHubMultiSessionKeyService:
             },
         }
 
+    def ring_entitlement(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Ring entitlement for the MSK-authenticated wallet.
+
+        This is the read model behind the worker app ring selector: the
+        dropdown populates from available_rings once the user has an MSK.
+        Entitlement is derived server-side from the registry; the client
+        only chooses within it.
+        """
+        validation = self.validate_key(body, allow_blackballed=True)
+        if not validation.get("valid"):
+            return {**validation, "entitled_ring": None, "available_rings": []}
+        entitlement = self.ring0_registry.entitlement(validation["wallet_address"])
+        return {
+            "ok": True,
+            "valid": True,
+            "hub_id": self.hub_id,
+            "cluster_id": self.cluster_id,
+            **entitlement,
+        }
+
     def revoke_key(self, body: dict[str, Any]) -> dict[str, Any]:
         """Revoke a single bearer key using a short-lived, wallet-signed intent.
 

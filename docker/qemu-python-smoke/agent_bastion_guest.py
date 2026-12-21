@@ -61,12 +61,14 @@ def guest_disk():
 
 def main():
     bridge = rag.ControllerBridge()
+    schedule = bridge({'op':'review-plan'})['schedule']
+    if schedule is not None:schedule={int(k):v for k,v in schedule.items()}
     with guest_disk() as (fs, metadata, fs_uuid):
         writer = QemuWriter()
         writer.filesystem_uuid = fs_uuid
         result = rag.qualification(fs, metadata, writer, bridge=bridge,
-            observe=lambda event: bridge({'op':'observe', 'event':event}), command_mode=True)
-        cow.require(result.get('ok') is True, 'Guest Agent recovery failed')
+            observe=lambda event: bridge({'op':'observe', 'event':event}), command_mode=True, schedule=schedule)
+        cow.require(result.get('ok') is True or (schedule is not None and result.get('execution_completed') is True), 'Guest Agent recovery failed')
         # Retain real original/recovered snapshots and the ledger for audit.
         # Btrfs cleanup would delete the computational history being tested.
         result.update(native_qemu_btrfs_qualified=True, guest_device=str(DEVICE),

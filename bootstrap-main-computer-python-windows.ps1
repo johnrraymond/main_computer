@@ -188,12 +188,13 @@ function Resolve-UserToolRoot {
 }
 
 function Invoke-InstallerReHome {
-    param([Parameter(Mandatory = $true)][string]$SourceRoot)
+    param([Parameter(Mandatory = $true)][string]$SourceRoot, [Parameter(Mandatory = $true)][string]$ExporterPython)
 
     $sourceFull = Resolve-FullPath $SourceRoot
     $exportScript = Join-Path $sourceFull "export-main-computer-test.ps1"
-    if (-not (Test-Path -LiteralPath $exportScript -PathType Leaf)) {
-        Fail "Clean export script is missing; cannot perform installer rehome: $exportScript"
+    if (-not (Test-Path -LiteralPath $exportScript -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $sourceFull "export-main-computer-test.py") -PathType Leaf)) {
+        Fail "Clean export scripts are missing; cannot perform installer rehome: $exportScript"
     }
 
     Write-Host ""
@@ -201,7 +202,7 @@ function Invoke-InstallerReHome {
     Write-Host "  source: $sourceFull"
     Write-Host "  export: $exportScript"
 
-    $output = @(& $exportScript -SourceRoot $sourceFull -InstallerReHome)
+    $output = @(& $exportScript -SourceRoot $sourceFull -InstallerReHome -PythonCommand $ExporterPython)
     $reHomeRoot = @(
         $output |
             ForEach-Object { [string]$_ } |
@@ -526,12 +527,13 @@ $reHomeLocationPushed = $false
 
 try {
     $resolvedRepoRoot = Resolve-FullPath $RepoRoot
+    $pythonExe = Resolve-ManagedPython
 
     if ($NoReHome) {
         Write-Host "Installer rehome disabled by -NoReHome; using requested repo root."
     }
     else {
-        $resolvedRepoRoot = Invoke-InstallerReHome -SourceRoot $resolvedRepoRoot
+        $resolvedRepoRoot = Invoke-InstallerReHome -SourceRoot $resolvedRepoRoot -ExporterPython $pythonExe
         Push-Location -LiteralPath $resolvedRepoRoot
         $reHomeLocationPushed = $true
     }
@@ -540,8 +542,6 @@ try {
     if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) {
         Fail "Python bootstrap driver is missing: $driverPath"
     }
-
-    $pythonExe = Resolve-ManagedPython
 
     $installTargetSource = "managed default selected by Python"
     $installTargetDisplay = ""

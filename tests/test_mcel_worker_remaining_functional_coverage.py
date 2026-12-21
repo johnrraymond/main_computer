@@ -25,7 +25,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'),{filename:process.argv[1]});
 const action=process.argv[2];
-const state={hubChoice:'mainnet',active:'none',ring:2,sellerEnabled:true,
+const state={hubChoice:'mainnet',active:'none',ring:3,sellerEnabled:true,
  rentalEnabled:true,remoteEnabled:true,sellerAvailabilityMode:'totally_idle',
  sellerTargetTokens:1024,requests:[],rejectSession:false,ignoreSession:false,
  ignoreSettings:false};
@@ -41,7 +41,7 @@ const fetcher=async(path,opts={})=>{
   return reply({ok:true,schema:'mcel.worker.observation.v1',hubChoice:state.hubChoice,
     destinations,destination:{selectedNetwork:state.active,
       connectionStatus:state.active==='none'?'disconnected':'connected',
-      hub:'',chainId:'',requestedRing:state.ring,assignedRing:'',workerId:'',
+      hub:'',chainId:'',requestedRing:String(state.ring),assignedRing:'',entitledRing:'3',availableRings:'3',ringEntitlementState:'ENTITLED',workerId:'',
       explanation:'',slhEnrollment:state.active==='slh'?'NOT_VERIFIED':'NOT_APPLICABLE'},
     slhTarget:{hubUrl:'',authenticationState:'NOT_VERIFIED'},
     runtime:{state:'READY',phase:'not_accepting',reason:'',activeJobs:0,allowedToAccept:false},
@@ -96,9 +96,9 @@ const writes=()=>state.requests.filter(r=>r.method==='POST');
   assert(port.authorize(retry));
   const output=await port.invoke(retry);
   assert.equal(output.selectedNetwork,'mainnet');
-  assert.equal(output.requestedRing,2);
+  assert.equal(output.requestedRing,'3');
   assert.equal(state.active,'mainnet');assert.equal(state.hubChoice,'mainnet');
-  assert.deepEqual(writes()[0].body,{network:'mainnet',requested_ring:'2'});
+  assert.deepEqual(writes()[0].body,{network:'mainnet',requested_ring:'3'});
   assert.equal(writes().length,1);
   state.hubChoice='slh';await observe();const before=writes().length;
   await assert.rejects(()=>port.invoke(retry),/marketplace-hub-required/);

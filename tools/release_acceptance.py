@@ -1016,7 +1016,31 @@ def proof_receipt_validation(key, found, rejected):
                       'rejected_receipts': failures, 'certification_evidence': False})
 
 
-def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signing=False, progress=False, checkpoint=None):
+FA01_LIVE_PROOFS = ('fa01-public-mainnet', 'fa01-public-testnet', 'fa01-topology-finality', 'fa01-all-hubs')
+
+
+def mother_state_binding(root, mother_state_root=None):
+    """Bound external operator Mother state: explicit, recorded, never assumed.
+
+    Certification producers that verify live topology need operator Mother
+    state, which legitimately lives outside the frozen candidate.  The
+    binding names where it is; absence is a named precondition failure,
+    not a mid-run producer death.  No state is copied into the candidate.
+    """
+    state_root = Path(mother_state_root) if mother_state_root else Path(root) / 'runtime/state'
+    evidence = state_root / 'mother' / 'evidence'
+    manifest = state_root / 'mother' / 'private-recovery' / 'manifest.json'
+    return {
+        'kind': 'operator-mother-state',
+        'bound': mother_state_root is not None,
+        'root_name': state_root.name,
+        'evidence_present': evidence.is_dir(),
+        'private_state_committed': manifest.is_file(),
+        'usable': evidence.is_dir() and manifest.is_file(),
+    }
+
+
+def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signing=False, progress=False, checkpoint=None, mother_state_root=None):
     """Execute only trusted proof-specific producers, then rediscover evidence.
 
     Gate command suggestions and receipt contents are never executable inputs.
@@ -1029,6 +1053,11 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
     found = resolve_alternative_proofs(found)
     required = {key for keys in REQUIRED_PROOFS.values() for key in keys}
     commands = dict(SAFE_REFRESH)
+    binding = mother_state_binding(root, mother_state_root)
+    if mother_state_root is not None:
+        for key in FA01_LIVE_PROOFS:
+            if key in commands:
+                commands[key] = [*commands[key], '--mother-state-root', str(mother_state_root)]
     readiness = 'fa07-testnet-readiness'
     if authorize_testnet_org_signing:
         commands[readiness] = TESTNET_READINESS_REFRESH
@@ -1046,6 +1075,11 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
                     'CURRENT_SOURCE_OR_EQUIVALENT' if found[key].get('matches_current_source') is True
                     or found[key].get('source_scope_comparison', {}).get('equivalent') is True
                     else 'HISTORICAL_ONLY_CANDIDATE_BINDING_REQUIRED')}
+            elif key in FA01_LIVE_PROOFS and not binding['usable']:
+                rows[key] = {'status': 'BLOCKED_EXTERNAL_STATE_MISSING',
+                             'reason': 'OPERATOR_MOTHER_STATE_BINDING_REQUIRED',
+                             'external_state_binding': binding}
+                update(f"proof {key} BLOCKED_EXTERNAL_STATE_MISSING")
             elif key in commands:
                 groups.setdefault(tuple(commands[key]), []).append(key)
             else:
@@ -1368,7 +1402,7 @@ def summarize_rehearsal(report, application):
 
 
 def evaluate(root, review, *, approve=None, reviewer=None, source=None, observations=None, progress=False,
-             revalidate=False, authorize_testnet_org_signing=False, dry_run=False, checkpoint=None):
+             revalidate=False, authorize_testnet_org_signing=False, dry_run=False, checkpoint=None, mother_state_root=None):
     if dry_run:
         if not revalidate or approve is not None or reviewer is not None or authorize_testnet_org_signing:
             raise ValueError('REHEARSAL_REQUIRES_SAFE_EXECUTION_WITHOUT_APPROVAL_OR_SIGNING')
@@ -1394,7 +1428,7 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     execute_refresh = revalidate
     if execute_refresh:
         found, rejected, refresh = refresh_missing_proofs(root, found, rejected,
-            authorize_testnet_org_signing=authorize_testnet_org_signing, progress=progress,
+            authorize_testnet_org_signing=authorize_testnet_org_signing, progress=progress, mother_state_root=mother_state_root,
             **({'checkpoint': checkpoint} if checkpoint else {}))
     application_refresh = None
     if execute_refresh and 'APPLICATIONS' in SPECS:
@@ -1417,6 +1451,7 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     report={'schema':SCHEMA,'version':VERSION,'generated_at':now(),'source':source,'candidate':c,'gates':{},'historical_evidence':found,'rejected_historical_reports':rejected,'limitations':['Historical proof never automatically becomes candidate proof.','Candidate reviews are operator attestations, not independently verified runtime signatures.','No test, deployment, payment, release tag or package publication is executed.' if not revalidate else 'Only approved proof-specific refresh producers execute; no automatic payment, deployment, resident restart, release tag or publication.','Full candidate fingerprint changes conservatively invalidate reviews. No automatic scope exemptions.','RC01A validates portable source ZIP bytes and observed deployment identities, not installed package or deployed binary equivalence.','Installation fixture evidence is source-bound only; clean install and upgrade/rollback still require exact installed candidate evidence. Critical review binds admitted gates and known findings; unverified P1 restrictions remain blocked.']}
     if refresh is not None:
         report['proof_revalidation_execution'] = refresh
+    report['external_state_bindings'] = {'mother_state_root': mother_state_binding(root, mother_state_root)}
     if application_refresh is not None:
         report['application_acceptance_refresh'] = application_refresh
     from tools.release_application_gate import audit as application_audit
@@ -1800,6 +1835,7 @@ def _argument_parser(*, lifecycle=False):
     parser.add_argument('--certify',action='store_true',help='Exact-candidate certification; automatically refresh eligible missing or rejected proofs.')
     parser.add_argument('--report-only',action='store_true',help='Inspect existing certification evidence without executing tests.')
     parser.add_argument('--dry-run',action='store_true',help='Execute safe release rehearsal against stable working source, including uncommitted changes; never certify or approve.')
+    parser.add_argument('--mother-state-root',type=Path,help='Bound external operator Mother state root (runtime/state) for topology verification; recorded in report, never copied into candidate.')
     parser.add_argument('--authorize-testnet-org-signing',action='store_true',help='Permit the existing separate Testnet readiness producer to issue/revoke disposable authorization, without payment.')
     parser.add_argument('--review',type=Path,default=BASE/'review.json',help='Optional candidate-bound operator evidence review; default review.json is never overwritten.')
     parser.add_argument('--write-review-template',action='store_true',help='Write review.template.json, never overwrite the operator review.')
@@ -1814,6 +1850,7 @@ def _argument_parser(*, lifecycle=False):
         operation.add_argument('--preflight', action='store_true', help='Run existing source/package preflight in the frozen candidate.')
         operation.add_argument('--build-installer', action='store_true', help='Run existing Windows release installer builder in the frozen candidate.')
         parser.add_argument('--preflight-timeout', type=int, default=None, help='Preflight command timeout (default 900 seconds).')
+        parser.add_argument('--deployment-manifests-root', type=Path, default=None, help='Explicit deployment manifests root (containing mainnet/latest.json and testnet/latest.json); default provisions from source runtime/deployments with receipt.')
     return parser
 
 
@@ -1863,7 +1900,7 @@ def main(argv=None):
         print(f'RELEASE_DIAGNOSTIC CHECKPOINT {partial_path}', flush=True)
     try:
         report=evaluate(ROOT,review,approve=args.approve_release,reviewer=args.reviewer,progress=True,
-                        revalidate=revalidate,authorize_testnet_org_signing=args.authorize_testnet_org_signing,
+                        revalidate=revalidate,authorize_testnet_org_signing=args.authorize_testnet_org_signing,mother_state_root=args.mother_state_root,
                         dry_run=args.dry_run, **({'checkpoint': checkpoint} if revalidate else {}))
     except (Exception, KeyboardInterrupt) as exc:
         if not revalidate: raise
@@ -1941,11 +1978,11 @@ def cli(argv=None):
     # Forward only existing certification flags. The child calls main directly
     # under the candidate operation lock, not this routing CLI recursively.
     cert_args = []
-    for name in ('report_only', 'write_review_template', 'authorize_testnet_org_signing', 'approve_release', 'reviewer'):
+    for name in ('report_only', 'write_review_template', 'authorize_testnet_org_signing', 'approve_release', 'reviewer', 'mother_state_root'):
         value = getattr(args, name)
         if value:
             cert_args.append('--'+name.replace('_', '-'))
-            if isinstance(value, str):
+            if isinstance(value, (str, Path)):
                 cert_args.append(value)
     if args.review != BASE/'review.json':
         cert_args.extend(['--review', str(args.review)])

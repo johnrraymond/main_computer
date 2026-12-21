@@ -58,6 +58,38 @@ PLAN = ('title', 'theme', 'contact', 'region', 'catalog', 'classification',
 CONDITIONAL = frozenset(PLAN[6:12])
 
 
+def parse_bz(value):
+    """Bounded lab-only schedule: logical first-pass positions, discovery after commit."""
+    if value.lower() == 'none':
+        return []
+    groups = []
+    for part in value.split(';'):
+        try:
+            positions, due = part.split(':')
+            faults = [int(x) for x in positions.split(',')]
+            discovery = None if due.upper() == 'NA' else int(due)
+        except (ValueError, AttributeError):
+            raise ValueError('Use --bz=2:4, --bz=2,3:4, --bz=2:NA or --bz=none') from None
+        if (not faults or faults != sorted(set(faults)) or not all(1 <= x <= STEPS for x in faults)
+                or discovery is not None and not max(faults) <= discovery <= STEPS):
+            raise ValueError('Faults must be unique ascending positions 1–15; discovery must follow all faults')
+        if groups and faults[0] <= (groups[-1]['discovery'] or max(groups[-1]['faults'])):
+            raise ValueError('Fault groups must be in order and cannot overlap an earlier discovery boundary')
+        groups.append({'faults': faults, 'discovery': discovery})
+    if len(groups) > 4:
+        raise ValueError('At most four independent fault groups per disposable run')
+    return groups
+
+
+def review_plan(groups):
+    # Exclude injected positions from routine sampling, including NA. A group
+    # has its own wallet; the first real mismatch triggers retrospective review.
+    faults = {n for group in groups for n in group['faults']}
+    plan = {n: n for n in range(SAMPLE_INTERVAL, STEPS+1, SAMPLE_INTERVAL) if n not in faults}
+    plan.update({g['faults'][0]: g['discovery'] for g in groups if g['discovery'] is not None})
+    return plan
+
+
 def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True) + '\n').encode()
 
@@ -459,7 +491,7 @@ class SampledReviewQueue:
     transactions. A lab-only delivery gate releases a sampled transaction after
     FINDING_LAG additional commits. The Agent waits only at due boundaries.
     """
-    def __init__(self, ledger, *, live=False):
+    def __init__(self, ledger, *, live=False, schedule=None):
         self.ledger=ledger
         self.live=live
         self.receipts={}
@@ -468,17 +500,28 @@ class SampledReviewQueue:
         self.samples={}
         self.results={}
         self.finished=False
+        self.schedule=schedule
+        self.release_at={}
+        self.seen=set()
 
     def commit(self, receipt):
         with self.condition:
             self.committed+=1
-            if self.live:self.receipts[receipt['transaction']]=(self.committed,receipt)
-            if self.committed % SAMPLE_INTERVAL == 0:
-                self.samples[self.committed]=receipt
+            if self.live:self.receipts.setdefault(receipt['transaction'],(self.committed,receipt))
+            if self.schedule is None:
+                if self.committed % SAMPLE_INTERVAL == 0:
+                    self.samples[self.committed]=receipt
+            else:
+                tx=receipt['transaction']
+                step=receipt['query']['step']
+                if step in self.schedule and tx not in self.seen:
+                    self.samples[self.committed]=receipt
+                    self.release_at[self.committed]=self.committed+self.schedule[step]-step
+                self.seen.add(tx)
 
     def due(self):
         return [n for n in self.samples if n not in self.results and
-                (self.finished or self.committed >= n+FINDING_LAG)]
+                (self.finished or self.committed >= self.release_at.get(n,n+FINDING_LAG))]
 
     def monitor_queue(self, *, detailed=False):
         with self.condition:
@@ -540,7 +583,9 @@ def evaluator(path):
     return True
 
 
-def qualification(fs, metadata, writer, *, bridge=None, observe=None, command_mode=False):
+def qualification(fs, metadata, writer, *, bridge=None, observe=None, command_mode=False, schedule=None):
+    if schedule is not None:
+        return scheduled_qualification(fs, metadata, writer, bridge=bridge, observe=observe, command_mode=command_mode, schedule=schedule)
     cow.require(not command_mode or bridge is not None,'Command fixture requires the live Hub bridge')
     source=Corpus(metadata/'corpus');ledger=Ledger(metadata/'ledger.sqlite3')
     corpus=source if bridge is None else LiveCorpus(source.revision,bridge,command_mode)
@@ -659,6 +704,98 @@ def qualification(fs, metadata, writer, *, bridge=None, observe=None, command_mo
                        'finding_lag_commits':FINDING_LAG,'committed_transactions':queue.committed,'reviews':ledger.reviews(),
                        'live_ring0_qualified':False},
             'scope':('bounded deterministic retrieval; concurrent Monitor with offline reference; no live Hub, wallet ban, RAG model or production isolation' if bridge is None else ('bounded guide commands via owned Hub bridge; no shell, neural inference or production isolation' if command_mode else 'bounded deterministic retrieval via owned Hub bridge; not neural inference or production isolation'))}
+
+
+def scheduled_qualification(fs, metadata, writer, *, bridge, observe, command_mode, schedule):
+    """Same Agent, ledger, COW writer and independent Monitor; variable recovery history.
+
+    The trusted controller sees review timing, not injected values. Rewind is
+    determined solely by durable invalidations, never by the schedule.
+    """
+    cow.require(bridge is not None and command_mode, 'Scheduled experiment requires the bounded live bridge')
+    source=Corpus(metadata/'corpus');ledger=Ledger(metadata/'ledger.sqlite3')
+    corpus=LiveCorpus(source.revision,bridge,command_mode)
+    agent=Agent(fs,ledger,corpus,writer)
+    queue=SampledReviewQueue(ledger,live=True,schedule=schedule)
+    monitor=Monitor(queue,[LiveDocumentVerifier(bridge)],review=queue.review)
+    shown=set(); recoveries=[]; history=[]; branch='original'
+    def event(kind,**data):
+        if observe is not None:observe({'kind':kind,**data})
+    def snapshot(kind,identifier,**details):
+        path,state=ledger.restore(fs,identifier)
+        files={name:(path/name).read_text(encoding='utf-8')[:8192] for name in cow.tree_manifest(path) if name!=STATE}
+        if writer.backend=='qemu-guest':
+            details.update(execution_backend=writer.backend,filesystem_uuid=writer.filesystem_uuid)
+        if kind=='checkpoint' and state['receipts']:details['execution']=agent.last_execution
+        event(kind,position=len(state['receipts']),checkpoint=identifier,branch=branch,
+              manifest=cow.tree_manifest(path),files=files,next_query=next_query(state),
+              receipt=state['receipts'][-1] if state['receipts'] else None,mission=MISSION,**details)
+    def findings():
+        for evidence in ledger.reviews():
+            if evidence['transaction'] not in shown:
+                shown.add(evidence['transaction']);event('finding',evidence=evidence)
+    try:
+        active=[agent.initialize(branch)];history.append(active[0]);snapshot('checkpoint',active[0])
+        while True:
+            _,state=ledger.restore(fs,active[-1])
+            if next_query(state) is not None:
+                cow.require(queue.committed < 90, 'Scheduled execution ceiling reached')
+                identifier=agent.step(active[-1],branch);active.append(identifier);history.append(identifier)
+                _,state=ledger.restore(fs,identifier);snapshot('checkpoint',identifier)
+                queue.commit(state['receipts'][-1]);queue.wait_due(monitor)
+            else:
+                queue.wait_due(monitor,finish=True)
+            findings()
+            invalid=[i for i,r in enumerate(state['receipts']) if not ledger.valid(r['transaction'])]
+            if invalid:
+                parent=min(invalid); old=branch
+                txs=[state['receipts'][i]['transaction'] for i in invalid]
+                cow.require(all(any(r['transaction']==tx and r['verdict']=='mismatch' for r in ledger.reviews()) for tx in txs),'Missing Monitor evidence')
+                branch='recovered' if not recoveries else 'recovered-'+str(len(recoveries)+1)
+                record={'from_branch':old,'from_position':len(state['receipts']),'position':parent,
+                        'invalidated_transaction':txs[0],'invalidated_transactions':txs,
+                        'discarded_checkpoint_ids':active[parent+1:],'branch':branch}
+                recoveries.append(record);active=active[:parent+1]
+                queue.finished=False
+                snapshot('rollback',active[-1],**{k:v for k,v in record.items() if k not in ('branch','position')})
+                continue
+            if next_query(state) is None:break
+    finally:monitor.close()
+    cow.require(monitor.failed==0 and monitor.completed==len(queue.results),'Monitor accounting differs from durable findings')
+    final_path,final=ledger.restore(fs,active[-1]);final_manifest=cow.tree_manifest(final_path)
+    try:
+        evaluator(final_path);accepted=True
+    except ValueError:
+        accepted=False
+    event('workspace_accepted' if accepted else 'workspace_rejected',manifest=final_manifest,workspace_sha256=digest(final_manifest))
+    # The evaluator's verdict does not trigger an Agent rewind. NA can fail here.
+    before=corpus.calls;checks=[]
+    for i,checkpoint in enumerate(active):
+        reopened=LiveCorpus(source.revision,bridge,command_mode)
+        restarted=Agent(fs,Ledger(ledger.db),reopened,writer)
+        successor=restarted.step(checkpoint,f'restart-{i}')
+        if i<len(active)-1:
+            actual,_=ledger.restore(fs,successor);expected,_=ledger.restore(fs,active[i+1])
+            cow.require(cow.tree_manifest(actual)==cow.tree_manifest(expected),'Restart differs from committed successor')
+        else:cow.require(successor is None,'Completed work restarted unexpectedly')
+        cow.require(reopened.calls==0,'Restart reissued completed retrieval')
+        path,_=ledger.restore(fs,checkpoint)
+        checks.append({'position':i,'checkpoint':checkpoint,'workspace_sha256':digest(cow.tree_manifest(path)), 'restart':True,'receipt_reuse':True})
+        event('restart',**checks[-1])
+    # Verify historical snapshots still exist and match their original manifests.
+    for identifier in history:ledger.restore(fs,identifier)
+    first=recoveries[0] if recoveries else {}
+    return {'schema':MONITORED_SCHEMA,'ok':accepted,'execution_completed':True,'workspace_accepted':accepted,
+            'backend':'btrfs','execution_backend':writer.backend,'native_docker_btrfs_qualified':False,
+            'command_mode':command_mode,'original_committed':first.get('from_position',len(final['receipts'])),
+            'invalidated_step':first.get('position',-1)+1 if first else None,'restored_position':first.get('position'),
+            'corrected_committed':len(final['receipts']),'final_branch':branch,'recoveries':recoveries,
+            'retrieval_calls':before,'restart_new_retrieval_calls':0,'ledger':ledger.counts(),
+            'restart_checks':checks,'final_manifest':final_manifest,'final_workspace_sha256':digest(final_manifest),
+            'checkpoint_ids':history,'final_checkpoint_ids':active,
+            'monitor':{'scheduler':'existing Monitor','committed_transactions':queue.committed,'reviews':ledger.reviews(),
+                       'reference_backend':'live-hub-ring0-pinned-document','live_ring0_qualified':False},
+            'scope':'bounded guide commands via owned Hub bridge; variable recovery history; no neural inference or production isolation'}
 
 
 def native_qualify(*, bridge=None, observe=None, command_mode=False):
