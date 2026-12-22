@@ -154,5 +154,41 @@
       "request_id": "manual_77cf7b90d9df4a699b29aaa777f5d3d7",
       "message": "Outcome unverified; automatic replay refused."
     }
+  },
+  "manual_ca8201da5aec4fe4b57b6627d9fec4de": {
+    "key": "c3b9e849a560a0783b802a36b01ad4c41cabfb9e0572f60ac76e1a78fdc61220",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 15448 handled via kill_pid.",
+      "pid": 15448,
+      "verified_created_at": "2026-12-22T00:39:06.752+00:00",
+      "request_id": "manual_ca8201da5aec4fe4b57b6627d9fec4de",
+      "outcome": "command-returned"
+    }
+  },
+  "manual_5b3efe6110654a5b86028890ed2ddf6e": {
+    "key": "0402e1b5b86b6d757917999c3e6485634bcb8fa2b7ead7a345c2d84db8e2f541",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 8256 handled via kill_pid.",
+      "pid": 8256,
+      "verified_created_at": "2026-12-22T00:41:42.527+00:00",
+      "request_id": "manual_5b3efe6110654a5b86028890ed2ddf6e",
+      "outcome": "command-returned"
+    }
+  },
+  "manual_7b77c6b818b3427081bb8b5a8835b6e8": {
+    "key": "9610df18625cdcc2b46aec272ad077e4e4a0fe980915edc84ce4a8fe701c728d",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 22068 handled via kill_pid.",
+      "pid": 22068,
+      "verified_created_at": "2026-12-22T00:48:46.482+00:00",
+      "request_id": "manual_7b77c6b818b3427081bb8b5a8835b6e8",
+      "outcome": "command-returned"
+    }
   }
 }

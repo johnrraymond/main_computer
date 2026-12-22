@@ -251,8 +251,12 @@ class Ring0Verifier:
                         raise ValueError('Reference work failed')
                     time.sleep(.1)
                 raise ValueError('Reference work timed out')
-            except Exception:
-                raise ValueError('Live Ring 0 verification failed; no verification recorded') from None
+            except Exception as exc:
+                # Keep the reason: a generic failure here hid a work-summary
+                # regression behind an unactionable message.
+                raise ValueError(
+                    'Live Ring 0 verification failed; no verification recorded: '
+                    f'{type(exc).__name__}: {exc}') from None
 
     def close(self):
         self.stop.set()

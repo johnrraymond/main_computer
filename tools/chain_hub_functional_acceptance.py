@@ -153,7 +153,16 @@ def live_network(network, mother_state_root=None):
     # snapshot saved as its own expected genesis.
     paths = mother.MotherPaths(runtime_state_root=state_root).resolve_private_state_paths()
     private = mother.read_private_state(paths, operation=mother._operation(network))
-    genesis, source = _discover_genesis(paths, private, network=network, genesis_sha256=topology['genesis_sha256'])
+    try:
+        genesis, source = _discover_genesis(paths, private, network=network, genesis_sha256=topology['genesis_sha256'])
+    except Exception:
+        print('FA01 chain-'+network, 'GENESIS_DIAGNOSTICS', json.dumps({
+            'genesis_sha256': topology.get('genesis_sha256'),
+            'mother_root_name': paths.root.name,
+            'search_roots': {n: (paths.root / n).exists() for n in ('actions', 'evidence', 'harness-runs')},
+            'evidence_path_name': path.name,
+        }, sort_keys=True), flush=True)
+        raise
     controllers = {topology['services'][node]['controller_id'] for node in topology['nodes']}
     require(bool(controllers), 'VALIDATOR_CONTROLLER_SET_MISSING')
     candidates = mother._controller_local_rpc_candidates(private, network=network, route_url=profile.chain_rpc_url)
@@ -203,15 +212,10 @@ def live_hubs(network, mother_state_root=None):
         return result
     context = HubContext.from_repo(ROOT)
     if mother_state_root:
-        mother_root = Path(mother_state_root) / 'mother'
-        context = HubContext(
-            repo_root=context.repo_root,
-            hub_state_root=context.hub_state_root,
-            fdb_state_root=context.fdb_state_root,
-            chain_state_root=context.chain_state_root,
-            mother_private_path=mother_root / 'identity.private.yaml',
-            mother_metadata_path=mother_root / 'identity.private.meta.json',
-        )
+        # Bound operator state: whole context derives from operator repo
+        # (state root is <repo>/runtime/state), not candidate-local roots.
+        operator_root = Path(mother_state_root).resolve().parents[1]
+        context = HubContext.from_repo(operator_root)
     result = observe_topology(context, network, hub_observer=observer)
     if not (result['status'] == 'PASS' and result['errors'] == [] and result['accepted_projection']['status'] == 'current'):
         detail = {'status': safe_token(result['status']), 'error_codes': [safe_token(e.get('code')) for e in result['errors']], 'reason_codes': sorted({code for e in result['errors'] for code in re.findall(r'\b(?:HUB|INCOMPATIBLE_HUB|CONCRETE_HUB)_[A-Z0-9_]+\b', str(e.get('message', '')))}), 'projection': safe_token(result.get('accepted_projection', {}).get('status')), 'observations': diagnostics, 'missing_hubs': result.get('missing_hubs', []), 'extra_hubs': result.get('extra_hubs', []), 'admin_location_drift': result.get('admin_location_drift', [])}

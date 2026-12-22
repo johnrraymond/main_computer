@@ -425,6 +425,13 @@
             await json("/api/applications/worker/settings","POST",{
               settings:{discountDial:dial,basePrice:base},
               changed_fields:["discountDial","basePrice"]});
+            // Verify the layer this write owns: local settings persistence.
+            // Observed market values prefer the Hub-published profile, which
+            // legitimately lags until republish is acknowledged, so they
+            // cannot be the postcondition.
+            const saved=await readSettings();
+            if(Number(saved.discountDial)!==dial||Number(saved.basePrice)!==base)
+              throw Error("MCEL_WORKER:market-profile-postcondition-unverified");
             const data=await observe();
             return project(data,"market-values");
           });

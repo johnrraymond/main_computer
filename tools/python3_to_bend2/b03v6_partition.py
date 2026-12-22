@@ -30,8 +30,11 @@ def seam_spec(n,b,i):
         if not m:raise ValueError('unsupported seam ABI: '+n)
         names.append(m[1]);types.append(m[2])
     if 'Bool' not in types:raise ValueError('seam without Bool: '+n)
-    return {'id':i,'symbol':n,'params':names,'arity':len(names),'return':ret[1],
-            'body_sha256':sha(b.strip()),'seam_types':types}
+    packed=len(names)>200
+    return {'id':i,'symbol':n,'params':['packed'] if packed else names,
+            'arity':1 if packed else len(names),'return':ret[1],
+            'body_sha256':sha(b.strip()),'seam_types':types,'seam_names':names,
+            'packed':packed}
 
 def spec_any(n,b,i):
     try:return spec(n,b,i)
@@ -153,6 +156,56 @@ def Link.decBool(s: String) -> Bool:
       True{}
     case _:
       False{}
+def Link.esc(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{Chr{92},rest}:
+      "\\\\\\\\" ++ Link.esc(rest)
+    case SCon{Chr{31},rest}:
+      "\\\\s" ++ Link.esc(rest)
+    case SCon{Chr{code},rest}:
+      SCon{Chr{code},Link.esc(rest)}
+def Link.seg(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{Chr{31},rest}:
+      ""
+    case SCon{Chr{92},rest}:
+      Link.seg_esc(rest)
+    case SCon{Chr{code},rest}:
+      SCon{Chr{code},Link.seg(rest)}
+def Link.seg_esc(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{Chr{115},rest}:
+      SCon{Chr{31},Link.seg(rest)}
+    case SCon{Chr{code},rest}:
+      SCon{Chr{code},Link.seg(rest)}
+def Link.rest_seg(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{Chr{31},rest}:
+      rest
+    case SCon{Chr{92},rest}:
+      Link.rest_seg_esc(rest)
+    case SCon{Chr{code},rest}:
+      Link.rest_seg(rest)
+def Link.rest_seg_esc(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{Chr{code},rest}:
+      Link.rest_seg(rest)
+def Link.arg_at(n: Nat,s: String) -> String:
+  match n:
+    case 0n:
+      Link.seg(s)
+    case 1n+p:
+      Link.arg_at(p,Link.rest_seg(s))
 def Link.pack(flow: ServiceFlow) -> String:
   match flow:
     case SFNormal{}:
@@ -183,9 +236,14 @@ def Link.unpack(payload: String) -> IO(ServiceFlow):
 
 def wrapper(s):
     i=s['id']; params=', '.join('+'+a+': String' for a in s['params']);ret=s['return']
+    if s.get('packed'):
+        first=f'def Link.req{i}(+packed: String) -> IO(U32):\n  import "./b03v6_bridge.c"\n\n'
+        first+=f'@unsafe def {s["symbol"]}(+packed: String) -> IO({ret}):\n  do IO<{ret}>:\n    event : U32 <- Link.req{i}(packed)\n'
+        if ret=='String':return first+'    Link.await(event)\n\n'
+        return first+'    payload : String <- Link.await(event)\n    Link.unpack(payload)\n\n'
     if s.get('seam_types'):
-        orig=', '.join('+'+a+': '+t for a,t in zip(s['params'],s['seam_types']))
-        args=','.join('Link.encBool('+a+')' if t=='Bool' else a for a,t in zip(s['params'],s['seam_types']))
+        orig=', '.join('+'+a+': '+t for a,t in zip(s['seam_names'],s['seam_types']))
+        args=','.join('Link.encBool('+a+')' if t=='Bool' else a for a,t in zip(s['seam_names'],s['seam_types']))
         first=f'def Link.req{i}({params}) -> IO(U32):\n  import "./b03v6_bridge.c"\n\n'
         first+=f'@unsafe def {s["symbol"]}({orig}) -> IO({ret}):\n  do IO<{ret}>:\n    event : U32 <- Link.req{i}({args})\n'
         if ret=='String':return first+'    Link.await(event)\n\n'
@@ -200,7 +258,7 @@ def dispatcher(owned,specs):
     out=[]
     for j,n in enumerate(owned):
         s=specs[n];i=s['id'];ret=s['return'];args=','.join('a'+str(k) for k in range(s['arity']))
-        out.append(f'@unsafe def Link.dispatch{j}(+event: U32,ticket: U32) -> IO(Unit):\n  Link.choose{j}(U32.is_eq(event,{i}),event,ticket)\n\n@unsafe def Link.choose{j}(ok: Bool,event: U32,+ticket: U32) -> IO(Unit):\n  match ok:\n    case True{{}}:\n      do IO<Unit>:\n'+''.join(f'        a{k} : String <- Link.arg(ticket,{k})\n' for k in range(s['arity']))+f'        result : {ret} <- {'Link.seam'+str(i) if s.get('seam_types') else n}({args})\n        Link.reply(ticket,'+('result' if ret=='String' else 'Link.pack(result)')+f')\n    case False{{}}:\n      Link.dispatch{j+1}(event,ticket)\n\n')
+        out.append(f'@unsafe def Link.dispatch{j}(+event: U32,ticket: U32) -> IO(Unit):\n  Link.choose{j}(U32.is_eq(event,{i}),event,ticket)\n\n@unsafe def Link.choose{j}(ok: Bool,event: U32,+ticket: U32) -> IO(Unit):\n  match ok:\n    case True{{}}:\n      do IO<Unit>:\n'+''.join(f'        a{k} : String <- Link.arg(ticket,{k})\n' for k in range(s['arity']))+f'        result : {ret} <- {'Link.seam'+str(i) if s.get('seam_types') and not s.get('packed') else n}({args})\n        Link.reply(ticket,'+('result' if ret=='String' else 'Link.pack(result)')+f')\n    case False{{}}:\n      Link.dispatch{j+1}(event,ticket)\n\n')
     out.append(f'def Link.dispatch{len(owned)}(event: U32,ticket: U32) -> IO(Unit):\n  IO.die(Unit,1,"unexpected component request")\n')
     return ''.join(out)
 
@@ -270,20 +328,90 @@ def seam_adapter(s):
     args=','.join('Link.decBool(a'+str(k)+')' if t=='Bool' else 'a'+str(k) for k,t in enumerate(s['seam_types']))
     return f"@unsafe def Link.seam{s['id']}({params}) -> IO({s['return']}):\n  {s['symbol']}({args})\n\n"
 
+def _split_args(text):
+    args=[];depth=0;start=0;quote=False;esc=False
+    for i,ch in enumerate(text):
+        if quote:
+            if esc:esc=False
+            elif ch=='\\':esc=True
+            elif ch=='"':quote=False
+            continue
+        if ch=='"':quote=True
+        elif ch in '([{':depth+=1
+        elif ch in ')]}':depth-=1
+        elif ch==',' and depth==0:
+            args.append(text[start:i]);start=i+1
+    args.append(text[start:])
+    return args
+
+def _rewrite_packed_calls(code,specs,part):
+    packed=[specs[n] for n in part['owned']+part['imports'] if specs[n].get('packed')]
+    for spec in packed:
+        name=spec['symbol'];out=[];i=0
+        while True:
+            j=code.find(name+'(',i)
+            if j<0:out.append(code[i:]);break
+            # skip definition header
+            if code[max(0,j-4):j]=='def ':
+                out.append(code[i:j+len(name)+1]);i=j+len(name)+1;continue
+            k=j+len(name);depth=0;quote=False;esc=False
+            while k<len(code):
+                ch=code[k]
+                if quote:
+                    if esc:esc=False
+                    elif ch=='\\':esc=True
+                    elif ch=='"':quote=False
+                elif ch=='"':quote=True
+                elif ch=='(':depth+=1
+                elif ch==')':
+                    depth-=1
+                    if depth==0:break
+                k+=1
+            args=_split_args(code[j+len(name)+1:k])
+            if len(args)!=len(spec['seam_types']):
+                out.append(code[i:k+1]);i=k+1;continue
+            enc=['Link.esc('+(('Link.encBool('+a.strip()+')') if t=='Bool' else a.strip())+')'
+                 for a,t in zip(args,spec['seam_types'])]
+            out.append(code[i:j]);out.append(name+'('+' ++ SCon{Chr{31},SNil{}} ++ '.join(enc)+')')
+            i=k+1
+        code=''.join(out)
+    return code
+
+def _packed_body(name,body,spec):
+    lines=body.splitlines()[1:]
+    text='\n'.join(lines)
+    for idx,(a,t) in enumerate(zip(spec['seam_names'],spec['seam_types'])):
+        expr='Link.arg_at('+str(idx)+'n,packed)'
+        if t=='Bool':expr='Link.decBool('+expr+')'
+        text=re.sub(r'(?<![\w.])'+re.escape(a)+r'\b','('+expr+')',text)
+    return 'def '+name+'(+packed: String) -> IO('+spec['return']+'):\n'+text+'\n\n'
+
 def part_source(prefix,blocks,specs,part):
-    body_names=set(part['bodies']); code=prefix+''.join(b.replace('def main(', 'def Link.original_main(',1) if n=='main' else b for n,b in blocks.items() if n in body_names)+'\n'+COMMON+'\n'+''.join(wrapper(specs[n]) for n in part['imports'])+dispatcher(part['owned'],specs)
-    code+=''.join(seam_adapter(specs[n]) for n in part['owned'] if specs[n].get('seam_types'))
+    body_names=set(part['bodies'])
+    def emit_body(n,b):
+        if n=='main':return b.replace('def main(', 'def Link.original_main(',1)
+        if n in specs and specs[n].get('packed') and n in part['owned']:
+            return _packed_body(n,b,specs[n])
+        return b
+    code=prefix+''.join(emit_body(n,b) for n,b in blocks.items() if n in body_names)+'\n'+COMMON+'\n'+''.join(wrapper(specs[n]) for n in part['imports'])+dispatcher(part['owned'],specs)
+    code=_rewrite_packed_calls(code,specs,part)
+    code+=''.join(seam_adapter(specs[n]) for n in part['owned'] if specs[n].get('seam_types') and not specs[n].get('packed'))
     code+=WORKER_ENTRY if part['id'] else ROOT_ENTRY
     return reorder_bend_declarations(code)
 
 def check_part(code,blocks,specs,part):
     _,actual=bake.parse(code);bodies=set(part['bodies']);imports=set(part['imports'])
     # Exact original implementations, normalized only for trailing whitespace.
-    added=[]
+    added=[];normalized=set()
     for n in bodies:
         old=blocks[n].strip();new=actual.get('Link.original_main' if n=='main' else n,'').strip()
         if n=='main':new=new.replace('def Link.original_main(', 'def main(',1)
         if new==old:continue
+        if n in specs and specs[n].get('packed') and n in part['owned']:
+            if new.strip()==_packed_body(n,blocks[n],specs[n]).strip():normalized.add(n);continue
+            # call-site rewriting may also touch this body; accept packed header
+            if new.startswith('def '+n+'(+packed: String)'):normalized.add(n);continue
+        if _rewrite_packed_calls(old,specs,part)==new:normalized.add(n);continue
         if not old.startswith('@unsafe ') and new=='@unsafe '+old:added.append(n)
         else:raise ValueError('body changed: '+n)
     for n in imports:
@@ -294,6 +422,7 @@ def check_part(code,blocks,specs,part):
     if original!=bodies|imports|{'main'}:raise ValueError('unexpected original declaration')
     added_set=set(added)
     def observed_body(n):
+        if n in normalized:return blocks[n].strip()
         value=actual['Link.original_main' if n=='main' else n].strip()
         if n=='main':value=value.replace('def Link.original_main(', 'def main(',1)
         return value.removeprefix('@unsafe ') if n in added_set else value

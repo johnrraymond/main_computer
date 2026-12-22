@@ -205,7 +205,7 @@ def lean_manifest(folder,source,manifest,timeout=300):
     # proof campaigns below remain separate obligations.
     # Owner-inventory theorems list every spec id; elaboration recursion and
     # heartbeats scale with the inventory, so size both from the plan.
-    depth=max(4096,16*len(specs));beats=max(2000000,4000*len(specs))
+    depth=max(8192,64*len(specs));beats=max(4000000,16000*len(specs))
     lines=['import Lean','set_option autoImplicit false',f'set_option maxRecDepth {depth}',f'set_option maxHeartbeats {beats}','namespace B03V6Manifest'];names=[]
     def theorem(name,left,right,neq=False):
         names.append('B03V6Manifest.'+name);lines.append(f'theorem {name} : {left} {"≠" if neq else "="} {right} := by '+('decide' if neq else 'rfl'))

@@ -7,7 +7,7 @@ class FrobTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d=Path(d)
             im=Image.new('RGB',(384,384),(10,10,20)); ImageDraw.Draw(im).ellipse([120,120,260,260],fill=(200,160,60)); im.save(d/'framed.png')
-            im=Image.new('RGB',(384,384),(10,10,20)); ImageDraw.Draw(im).rectangle([0,0,383,200],fill=(200,160,60)); im.save(d/'cropped.png')
+            im=Image.new('RGB',(384,384),(10,10,20)); ImageDraw.Draw(im).rectangle([0,0,383,150],fill=(200,160,60)); im.save(d/'cropped.png')
             Image.new('RGB',(384,384),(10,10,20)).save(d/'empty.png')
             self.assertEqual(f.verdict(f.frame_metrics(d/'framed.png')),'FRAMED')
             self.assertEqual(f.verdict(f.frame_metrics(d/'cropped.png')),'CROPPED')

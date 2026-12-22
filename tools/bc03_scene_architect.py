@@ -6,6 +6,7 @@ import argparse
 import gc
 import hashlib
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 import shutil
@@ -173,6 +174,31 @@ def validate(raw, domain, previous=None, *, author_envelope=False):
     mats=spec['materials']; used={o['material'] for o in spec['objects']}
     if used!=set(mats) or len(mats)>3: raise ValueError('require 1..3 used materials, no unused materials')
     if not 1<=sum('texture_prompt' in m for m in mats.values())<=2: raise ValueError('require 1..2 texture requests')
+    if author_envelope:
+        # Taguchi frob 2026-12-21: 12/14 frames CROPPED across domain/seed/
+        # attempts/resolution; framing is systematic, not factor-tunable.
+        cam=spec['camera']; target=cam['target']
+        extents=sorted(math.dist(o['position'],target)+max(o['scale']) for o in spec['objects'])
+        # Effective radius: one far outlier must not inflate the band and
+        # shrink the actual subject to EMPTY (craft seed43, 2026-12-21).
+        radius=extents[min(len(extents)-1,int(0.75*len(extents)))]
+        distance=math.dist(cam['position'],target)
+        ratio=1.8 if domain in ('craft','space') else 1.1
+        # Concrete passing camera: same direction, 2.4x radius (seed43
+        # oscillated too-close -> too-far with bounds-only feedback).
+        scale=(2.4*radius/distance) if distance else 1
+        suggested=[round(target[i]+(cam['position'][i]-target[i])*scale,2) for i in range(3)]
+        if distance<ratio*radius:
+            raise ValueError(f'camera framing too close: distance {distance:.2f} < {ratio}*scene radius {radius:.2f}; set camera position to {suggested} (same direction, distance {2.4*radius:.2f}) and change nothing else')
+        # Confirmation Taguchi 2026-12-21: craft seed43 overshot to EMPTY
+        # (coverage 0.003); framing is a band, not a floor.
+        centroid=[sum(o['position'][i] for o in spec['objects'])/len(spec['objects']) for i in range(3)]
+        if math.dist(target,centroid)>0.6*radius:
+            raise ValueError(f'camera target off-center: target {target} is {math.dist(target,centroid):.2f} from scene centroid {[round(c,2) for c in centroid]}; set camera target to {[round(c,2) for c in centroid]} and change nothing else')
+        if spec['light']['energy']<800 or sum(spec['world'])<0.45:
+            raise ValueError(f"lighting too dark: light energy {spec['light']['energy']} world {spec['world']}; set light energy to at least 1200 and world to [0.18,0.22,0.30] and change nothing else")
+        if domain in ('craft','space') and distance>3.0*radius:
+            raise ValueError(f'camera framing too far: distance {distance:.2f} > 3.0*scene radius {radius:.2f}; set camera position to {suggested} (same direction, distance {2.4*radius:.2f}) and change nothing else')
     sig=geometry_signature(spec)
     if form_signature(spec)==form_signature(registry.compile_scene(registry.example(domain))): raise ValueError('fixture copy rejected')
     if previous is not None and (sig==geometry_signature(previous) or form_signature(spec)==form_signature(previous)): raise ValueError('revision must change actual form or placement, not just tessellation')

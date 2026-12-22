@@ -17,15 +17,19 @@ def frame_metrics(path):
     q=(im//16).astype(int); keys=q[:,:,0]*256+q[:,:,1]*16+q[:,:,2]; bg=np.array([np.bincount(keys.ravel()).argmax()//256*16+8,(np.bincount(keys.ravel()).argmax()//16%16)*16+8,(np.bincount(keys.ravel()).argmax()%16)*16+8],dtype=float)
     fg=np.abs(im-bg).max(axis=2)>24
     edge=np.concatenate([fg[0,:],fg[-1,:],fg[:,0],fg[:,-1]])
+    # v2: bottom contact is terrain, not cropping. Top/side contact is.
+    half=fg.shape[0]//2; side=np.concatenate([fg[0,:],fg[:half,0],fg[:half,-1]])
     ys,xs=np.nonzero(fg)
     bbox=[int(xs.min()),int(ys.min()),int(xs.max()),int(ys.max())] if len(xs) else None
-    return dict(coverage=round(float(fg.mean()),4),edge_touch=round(float(edge.mean()),4),bbox=bbox,
+    return dict(coverage=round(float(fg.mean()),4),edge_touch=round(float(edge.mean()),4),
+                side_edge=round(float(side.mean()),4),luminance=round(float(im.mean()/255),4),bbox=bbox,
                 cropped=bool(bbox and (bbox[0]<=2 or bbox[1]<=2 or bbox[2]>=im.shape[1]-3 or bbox[3]>=im.shape[0]-3)))
 
 def verdict(m):
     if m['coverage']<0.03: return 'EMPTY'
+    if m.get('luminance',1)<0.08: return 'DARK'
     if m['coverage']>0.92: return 'OVERFULL'
-    if m['cropped'] and m['edge_touch']>0.25: return 'CROPPED'
+    if m.get('side_edge',m['edge_touch'])>0.35: return 'CROPPED'
     return 'FRAMED'
 
 def collect(run):

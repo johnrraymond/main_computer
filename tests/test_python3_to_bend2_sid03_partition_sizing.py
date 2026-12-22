@@ -79,7 +79,7 @@ def test_actual_financial_plan_preserves_all_oracles_and_required_owners(tmp_pat
     assert len(manifest['promoted'])==43
     assert len(manifest['parts'])==11
     assert manifest['parts'][0]['owned']==[]
-    assert max(p['generated_declarations'] for p in manifest['parts'])==1257
+    assert max(p['generated_declarations'] for p in manifest['parts'])==1263
     assert all(manifest['specs'][n]['owner']==i for n,i in pins.items())
     assert all(manifest['specs'][n]['owner']>=3 for n in manifest['specs'].keys()-pins.keys())
     receipt=json.loads((tmp_path/'weighted/sid03-sizing.json').read_text())

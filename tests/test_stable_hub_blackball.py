@@ -4,7 +4,7 @@ import pytest
 from main_computer import stable_hub_blackball as bb
 from main_computer.stable_hub_ring0 import Ring0Registry, Ring0PassError
 from main_computer.stable_hub_msk import FoundationDbStableMultiSessionKeyStore
-from main_computer.stable_hub_worker_sessions import FoundationDbStableWorkerSessionStore, StableHubAcceptedWorkSessionDirectory
+from main_computer.stable_hub_worker_sessions import FoundationDbStableWorkerSessionStore, StableHubAcceptedWorkSessionDirectory, _work_summary
 from main_computer.stable_hub_topology import load_stable_hub_topology
 from test_stable_hub_fdb_atomic_accounting import _FakeDatabase, _FakeFdb
 from test_stable_hub_ring0_enrollment import make_pass
@@ -57,7 +57,7 @@ def test_shared_automatic_exclusion(economy,initiator):
     authority=store.atomic(authorize)
     assert remote.assigned_ring(TARGET)==3
     record={'session_id':'verification-session','status':'succeeded','partition':'ring-0','requester_account_id':initiator,
-        'work':work,'worker_result':response('12'),'payout':{'worker_account_id':REFERENCE,'charged_credits':'10','verification_authority':authority}}
+        'work':_work_summary(work),'worker_result':response('12'),'payout':{'worker_account_id':REFERENCE,'charged_credits':'10','verification_authority':authority}}
     assert store.atomic(lambda:bb.settle(record,directory,registry,store))=='blackballed'
     assert remote.assigned_ring(TARGET)==-1
     assert store.atomic(lambda:bb.settle(record,directory,registry,store))=='already_blackballed'

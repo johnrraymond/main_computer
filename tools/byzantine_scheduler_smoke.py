@@ -348,6 +348,52 @@ def all_seams():
     seams["neural-blackball-gate"] = {
         "evidence_class": "bs01n", "blackballed_workers": blackballed,
         "result": "PASS" if not blackballed else "FAIL"}
+    cl_messages, cl_digest = _persisted_messages(
+        Path("runtime/reports/byzantine-scheduler/closed-loop/ledger.db"),
+        "cl-", "bs01-closed-loop-hub")
+    if not cl_messages:
+        seams["closed-loop"] = {"evidence_class": "bs01-closed-loop-hub",
+                                "rows": 0, "result": "NOT_TESTED"}
+    else:
+        statuses = {}
+        for m in cl_messages:
+            statuses[m["status"]] = statuses.get(m["status"], 0) + 1
+        loop_ok = (statuses.get("damaged", 0) >= 1
+                   and statuses.get("validated-clean", 0) >= 1)
+        seams["closed-loop"] = {
+            "evidence_class": "bs01-closed-loop-hub",
+            "rows": len(cl_messages), "statuses": statuses,
+            "projection_digest": cl_digest,
+            "result": "PASS" if loop_ok else "FAIL"}
+    sidecar_report = Path(
+        "runtime/reports/byzantine-scheduler/hub-lab-sidecar/report.json")
+    sidecar_checks = {}
+    if sidecar_report.exists():
+        try:
+            sidecar_checks = json.loads(
+                sidecar_report.read_text(encoding="utf-8")).get(
+                    "checks", {})
+        except Exception:
+            sidecar_checks = {}
+    seams["hub-lab-sidecar"] = {
+        "evidence_class": "bs01-hub-lab-sidecar",
+        "checks": sidecar_checks,
+        "result": ("PASS" if sidecar_checks and all(
+            sidecar_checks.values()) else "NOT_TESTED")}
+    lottery_report = Path(
+        "runtime/reports/byzantine-scheduler/hub-lab-lottery/report.json")
+    lottery_checks = {}
+    if lottery_report.exists():
+        try:
+            lottery_checks = json.loads(
+                lottery_report.read_text(encoding="utf-8")).get("checks", {})
+        except Exception:
+            lottery_checks = {}
+    seams["hub-lab-lottery"] = {
+        "evidence_class": "bs01-hub-lab-lottery",
+        "checks": lottery_checks,
+        "result": ("PASS" if lottery_checks and all(
+            lottery_checks.values()) else "NOT_TESTED")}
     required = ("lab-ledger", "live-hub", "wec", "bastion", "hce01")
     missing = [n for n in required if seams[n]["result"] == "NOT_TESTED"]
     failed = [n for n, v in seams.items() if v["result"] == "FAIL"]
@@ -687,6 +733,107 @@ def metric_calibration(roots=None):
     return 0 if verdict == "PASS" else 1
 
 
+def _crash_batch(batch, size=8):
+    return [make_event(
+        event_id=f"crash-{batch}-{i}", kind="TURN_GENERATED",
+        owner_scope="user-1", subject=f"crash-turn-{batch}-{i}",
+        payload={"worker_id": "crash-worker", "epoch": 1,
+                 "batch": batch, "index": i},
+        tick=batch * size + i + 1) for i in range(size)]
+
+
+def crash_writer(db_path):
+    """Writer loop for the crash frob; parent kills it mid-write."""
+    store = LedgerStore(db_path)
+    batch = 0
+    while True:
+        store.append(_crash_batch(batch))
+        # Separate transaction, as in production: a kill between append
+        # and save_projection must leave a detectably stale projection,
+        # never a trusted wrong one.
+        store.save_projection(rebuild(store.events()))
+        batch += 1
+
+
+def crash_frob(iterations=25, seed=20261221):
+    """Kill a ledger writer mid-write; restart must reconcile cleanly.
+
+    Per iteration: integrity_check passes, committed batches are whole
+    (no partial batch), event ids are a consistent prefix, the saved
+    projection is either current or detectably stale (digest differs
+    from replay) and rebuild restores it, and replaying the last batch
+    is idempotent.
+    """
+    import random
+    import sqlite3
+    import subprocess
+    import time as _time
+
+    rng = random.Random(seed)
+    failures = []
+    stats = {"iterations": iterations, "batches_committed": 0,
+             "stale_projections": 0, "kills": 0}
+    for iteration in range(iterations):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ledger.db"
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "tools.byzantine_scheduler_smoke",
+                 "--crash-writer", str(db)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _time.sleep(rng.uniform(0.01, 0.12))
+            proc.kill()  # SIGKILL / TerminateProcess: no cleanup runs
+            proc.wait()
+            stats["kills"] += 1
+            try:
+                raw = sqlite3.connect(str(db))
+                integrity = raw.execute(
+                    "PRAGMA integrity_check").fetchone()[0]
+                raw.close()
+                if integrity != "ok":
+                    failures.append(f"iter {iteration}: integrity {integrity}")
+                    continue
+                store = LedgerStore(db)
+                events = store.events()
+                batches = {}
+                for event in events:
+                    batches.setdefault(
+                        event["payload"]["batch"], []).append(
+                            event["payload"]["index"])
+                partial = {b: idx for b, idx in batches.items()
+                           if sorted(idx) != list(range(8))}
+                if partial:
+                    failures.append(
+                        f"iter {iteration}: partial batches {partial}")
+                if batches and sorted(batches) != list(
+                        range(max(batches) + 1)):
+                    failures.append(
+                        f"iter {iteration}: batch prefix gap "
+                        f"{sorted(batches)}")
+                stats["batches_committed"] += len(batches)
+                rebuilt = rebuild(events)
+                saved = store.load_projection()
+                if saved is not None and digest_of(saved) != digest_of(rebuilt):
+                    stats["stale_projections"] += 1
+                store.save_projection(rebuilt)
+                if digest_of(store.load_projection()) != digest_of(rebuilt):
+                    failures.append(
+                        f"iter {iteration}: projection rebuild mismatch")
+                if batches:
+                    before = store.revision()
+                    store.append(_crash_batch(max(batches)))
+                    if store.revision() != before:
+                        failures.append(
+                            f"iter {iteration}: replay not idempotent")
+                store.close()
+            except Exception as exc:
+                failures.append(
+                    f"iter {iteration}: {type(exc).__name__}: {exc}")
+        print(f"BS01 CRASH-FROB iteration {iteration + 1}/{iterations} "
+              f"failures={len(failures)}", file=sys.stderr, flush=True)
+    verdict = "PASS" if not failures else "FAIL"
+    return {"verdict": verdict, "failures": failures, **stats}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", action="store_true")
@@ -719,10 +866,62 @@ def main(argv=None):
                         help="one composition verdict over every seam ledger "
                              "and report already on disk; missing seams are "
                              "named NOT_TESTED, never faked")
+    parser.add_argument("--wec-scheduler", action="store_true",
+                        help="live 0.6b add-one loops, binary tamper, "
+                             "priority dispatch smoke")
+    parser.add_argument("--crash-frob", action="store_true",
+                        help="kill ledger writer mid-write; restart "
+                             "must reconcile cleanly")
+    parser.add_argument("--crash-writer", help=argparse.SUPPRESS)
+    parser.add_argument("--hub-lab-clearance", action="store_true",
+                        help="clearance buying settlement in Hub lab")
+    parser.add_argument("--hub-lab-lottery", action="store_true",
+                        help="blackballing lottery rounds in Hub lab")
+    parser.add_argument("--hub-lab-sidecar", action="store_true",
+                        help="sidecar duplicate in disposable Hub lab")
+    parser.add_argument("--closed-loop", action="store_true",
+                        help="mark->validate->consent->regenerate "
+                             "against a disposable Hub")
     parser.add_argument("--selftest", action="store_true", help="short selftest")
     parser.add_argument("--head", action="store_true", help="agent smoke UI head (default)")
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args(argv)
+    if args.wec_scheduler:
+        from tools import wec_scheduler_smoke
+        return wec_scheduler_smoke.main([])
+    if args.crash_writer:
+        crash_writer(args.crash_writer)
+        return 0
+    if args.crash_frob:
+        result = crash_frob()
+        print(json.dumps(result, indent=2, sort_keys=True))
+        print(f"BS01 CRASH-FROB {result['verdict']}")
+        return 0 if result["verdict"] == "PASS" else 2
+    if args.hub_lab_clearance:
+        result = closed_loop(drive=hub_lab_clearance_drive,
+                             out_dir="runtime/reports/byzantine-scheduler/hub-lab-clearance")
+        print(json.dumps(result, indent=2, default=str))
+        print("BS01 HUB-LAB CLEARANCE",
+              "PASS" if result.get("ok") else "SMOKE")
+        return 0 if result.get("ok") else 2
+    if args.hub_lab_lottery:
+        result = closed_loop(drive=hub_lab_lottery_drive,
+                             out_dir="runtime/reports/byzantine-scheduler/hub-lab-lottery")
+        print(json.dumps(result, indent=2, default=str))
+        print("BS01 HUB-LAB LOTTERY",
+              "PASS" if result.get("ok") else "SMOKE")
+        return 0 if result.get("ok") else 2
+    if args.hub_lab_sidecar:
+        result = closed_loop(drive=hub_lab_sidecar_drive, out_dir="runtime/reports/byzantine-scheduler/hub-lab-sidecar")
+        print(json.dumps(result, indent=2, default=str))
+        print("BS01 HUB-LAB SIDECAR",
+              "PASS" if result.get("ok") else "SMOKE")
+        return 0 if result.get("ok") else 2
+    if args.closed_loop:
+        result = closed_loop()
+        print(json.dumps(result, indent=2, sort_keys=True, default=str))
+        print(f"BS01 CLOSED-LOOP {result['verdict']}")
+        return 0 if result["verdict"] == "PASS" else 2
     if args.selftest:
         return selftest()
     if args.all_seams:
@@ -807,7 +1006,7 @@ def main(argv=None):
                          indent=2, sort_keys=True))
         print("BS01 BASTION-LEDGER PASS")
         return 0
-    if not (args.fixture or args.scenario or args.replay or args.live_hub or args.all):
+    if not (args.fixture or args.scenario or args.replay or args.live_hub or args.all or args.closed_loop):
         # Default: head mode in current agent smoke UI, Scheduler pane included.
         from tools.byzantine_agent_smoke import main as agent_main
         return agent_main(["--run", "--scheduler"] + (["--open"] if args.open else []))
@@ -953,7 +1152,12 @@ def _persisted_messages(db, prefix, source):
                              "text": event["payload"].get("text", event["subject"])})
     return messages, digest_of(proj)
 
-def scheduler_chat(action="status", prompt=None):
+def _subchat_state():
+    from tools.monitor_subchats import engine as _subchats
+    return _subchats().state()
+
+
+def scheduler_chat(action="status", prompt=None, payload=None):
     """Chat-app projection over the BS01 lab ledger.
 
     Turns are messages whose status is derived_status() of the reducer
@@ -962,7 +1166,26 @@ def scheduler_chat(action="status", prompt=None):
     claimed through decide_remedy, abandoned branch preserved). Refusals
     are recorded as PLAN_RECORDED facts, never silent.
     """
+    payload = payload or {}
     with _LAB_LOCK:
+        from tools.monitor_subchats import engine as _subchats
+        eng = _subchats()
+        if action == "set-default":
+            eng.set_default(str(payload.get("key", "")), payload.get("value"))
+            if payload.get("key") == "invalidate_at":
+                eng.pool.invalidate_at = int(payload.get("value") or 2)
+        elif action == "blackball":
+            result = eng.blackball(str(payload.get("worker", "")))
+            if "error" in result:
+                return {"error": result["error"]}
+        elif action == "reset-run":
+            eng.reset()
+        elif action.startswith("add-") and action.endswith("-chat"):
+            kind = action.removeprefix("add-").removesuffix("-chat")
+            live = kind.startswith("live-")
+            if live:
+                kind = kind.removeprefix("live-")
+            _subchats().add_chat(kind, paced=True, live=live)
         if action in ("mark", "validate", "consent", "regenerate"):
             _lab_act(action)
         if action == "replay" and prompt:
@@ -1025,17 +1248,22 @@ def scheduler_chat(action="status", prompt=None):
         hce01_messages, hce01_digest = _persisted_messages(
             Path("runtime/reports/byzantine-scheduler/hce01/ledger.db"),
             "hce01-", "bs01 hce01 lab")
+        cl_messages, cl_digest = _persisted_messages(
+            Path("runtime/reports/byzantine-scheduler/closed-loop/ledger.db"),
+            "cl-", "bs01 closed-loop hub")
         return {"verdict": "PASS", "stage": _lab_stage(proj),
-                "messages": messages + live_messages + wec_messages + bastion_messages + hce01_messages + nanojev_messages,
+                "messages": messages + live_messages + wec_messages + bastion_messages + hce01_messages + nanojev_messages + cl_messages,
                 "events": ui_events,
                 "live_hub_projection_digest": live_digest,
                 "wec_projection_digest": wec_digest,
                 "bastion_projection_digest": bastion_digest,
                 "hce01_projection_digest": hce01_digest,
                 "nanojev_projection_digest": nanojev_digest,
+                "closed_loop_projection_digest": cl_digest,
                 "evidence_class": "bs01-lab-ledger",
                 "projection_digest": digest_of(proj),
-                "ledger_events": len(events)}
+                "ledger_events": len(events),
+                **_subchat_state()}
 
 
 def ingest_live_hub_result(result, db_path=None):
@@ -1344,6 +1572,432 @@ def ingest_bastion_report(report, db_path=None):
             "abandoned_turns": abandoned,
             "blackballed_workers": proj["blackballed_workers"],
             "projection_digest": digest_of(proj)}
+
+
+
+# --- Closed loop against a disposable Hub -----------------------------------
+# The seams above ingest evidence; this mode ACTS. Settled Ring 3 work is
+# seeded through the disposable Hub economy (honest + defective workers,
+# Ring 0 monitor review, normal settlement), then the monitor loop is
+# driven in legal order over a BS01 ledger: regenerate/consent refusals
+# recorded first, mark -> validate (Hub review settles, discrepancy finding
+# with categorical strength, blackball + cross-Hub exclusion) -> consent
+# -> regenerate (new settled work through the Hub, replacement linked,
+# abandoned branch preserved). Evidence class bs01-closed-loop-hub:
+# disposable local Hub/FDB lab only, never production/testnet/mainnet.
+# WEC/NanoJev/canon are not touched; the detector here is the qualified
+# Ring 0 reference check the Hub itself settles.
+
+def closed_loop_drive(economy, store, *, log=lambda *a: None):
+    """Drive mark->validate->consent->regenerate over one BS01 ledger.
+
+    ``economy`` is the disposable-Hub economy interface
+    (tools.stable_hub_lab.rag_live.Economy): retrieve(query, tx, attempt)
+    settles Ring 3 work, review(receipt) settles Ring 0 verification and
+    enforces blackball exclusion. Tests inject a fake with the same
+    interface; the Hub boundary is the only fake there.
+    """
+    import hashlib as _hashlib
+    from decimal import Decimal
+    from main_computer import stable_hub_lab_rag_contract as contract
+    from main_computer.byzantine_scheduler import (
+        hub_blackball_event, hub_receipt_event)
+
+    checks = {}
+    tick = 0
+    def append_event(build):
+        """Append one event built with the next logical tick."""
+        nonlocal tick; tick += 1
+        event = build(tick)
+        store.append([event])
+        log(f"closed-loop ledger {event['kind']} {event['subject']}")
+        return tick
+    def append(kind, subject, payload, actor="monitor",
+               authority="closed-loop", source="bs01-closed-loop-hub"):
+        return append_event(lambda t: make_event(
+            event_id=f"cl-{t}-{kind.lower()}", kind=kind,
+            owner_scope="user-1", subject=subject, payload=payload,
+            tick=t, actor=actor, authority_ref=authority, source=source))
+    def proj():
+        return rebuild(store.events())
+    def status(turn_id):
+        return derived_status(proj()["turns"][turn_id])
+    def tx_for(query, attempt):
+        return _hashlib.sha256(contract.encode(
+            {"query": query, "attempt": attempt})).hexdigest()
+    def seed_turn(turn_id, worker_id, query, attempt):
+        tx = tx_for(query, attempt)
+        receipt = economy.retrieve(query, tx, attempt)
+        original = economy.originals[tx]
+        charged_minor = str(int(Decimal(
+            str(original["proof"]["charged_credits"])) * 1000))
+        append("TURN_GENERATED", turn_id,
+               {"worker_id": worker_id, "epoch": 1,
+                "result_digest": tx[:16],
+                "text": f"{query['key']}: {receipt['value']}"},
+               actor="hub", authority="disposable-hub-lab")
+        append("TURN_DELIVERED", turn_id, {}, actor="hub",
+               authority="disposable-hub-lab")
+        append_event(lambda t: hub_receipt_event(
+            {"owner_scope": "user-1", "turn_id": turn_id,
+             "receipt_id": original["session"],
+             "charged_minor": charged_minor, "worker_id": worker_id,
+             "source": "bs01-closed-loop-hub"},
+            tick=t, event_id=f"cl-{t}-settlement_observed"))
+        log(f"closed-loop settled {turn_id} value={receipt['value']!r} "
+            f"charged_minor={charged_minor}")
+        return tx, receipt
+
+    honest_q = {"step": 1, "key": "title", "revision": contract.REVISION}
+    defective_q = {"step": 6, "key": "classification",
+                   "revision": contract.REVISION}
+    honest_tx, honest_receipt = seed_turn(
+        "cl-honest", "honest-worker", honest_q, 1)
+    defective_tx, defective_receipt = seed_turn(
+        "cl-defective", "defective-worker", defective_q, 1)
+    checks["seeded_settled_provisional"] = (
+        status("cl-honest") == "settled-provisional"
+        and status("cl-defective") == "settled-provisional")
+    checks["defective_value_wrong"] = defective_receipt["value"] == "inland"
+
+    # Refusals first: consent before validation and regenerate without
+    # consent are refused AND recorded, never silent.
+    append("PLAN_RECORDED", "cl-defective",
+           {"action": "consent", "disposition": "refused",
+            "reason": "consent requires validated damage; "
+                      "validation obligation not resolved"})
+    allowed, reason = decide_remedy(
+        proj(), consent_id="consent-cl", remedy_id="remedy-cl",
+        target="cl-defective", cost_minor="250", tick=tick + 1)
+    append("PLAN_RECORDED", "cl-defective",
+           {"action": "regenerate", "disposition": "refused",
+            "reason": reason})
+    checks["regenerate_without_consent_refused"] = not allowed
+    refusals = [e for e in store.events()
+                if e["kind"] == "PLAN_RECORDED"
+                and e["payload"].get("disposition") == "refused"]
+    checks["refusals_recorded"] = len(refusals) == 2
+
+    # Mark: distrust creates the validation obligation.
+    append("SUSPICION_RECORDED", "cl-defective",
+           {"basis": "user-marked-questionable",
+            "cause": "classification answer distrusted by owner",
+            "policy": "questioning-window-open"})
+    append("OBLIGATION_CREATED", "validate-cl-defective",
+           {"turn_id": "cl-defective", "property": "answer",
+            "scope": "final"})
+    checks["mark_suspect_obligation_open"] = (
+        status("cl-defective") == "suspect-by-association"
+        and proj()["obligations"]["validate-cl-defective"]["status"]
+        == "open")
+
+    # Validate: Ring 0 review work settles through the Hub for both
+    # turns; the discrepancy finding carries categorical strength and
+    # the Hub blackball consequence is observed, not self-created.
+    honest_review = economy.review(honest_receipt)["reference"]
+    defective_review = economy.review(defective_receipt)["reference"]
+    for turn_id, tx, review in (
+            ("cl-honest", honest_tx, honest_review),
+            ("cl-defective", defective_tx, defective_review)):
+        outcome = review["hub"]["verification_outcome"]
+        append("FINDING_RECORDED", turn_id,
+               {"subject_digest": tx[:16], "property": "answer",
+                "scope": "final", "method": "ring0-reference-check",
+                "strength": "qualified_reference",
+                "outcome": "support" if outcome == "match" else "adverse",
+                "verification_outcome": outcome,
+                "reference_value": review["value"],
+                "review_charged_minor": str(int(Decimal(str(
+                    review["hub"]["charged_credits"])) * 1000))},
+               authority="ring0-monitor")
+    append("OBLIGATION_RESOLVED", "validate-cl-defective",
+           {"resolution": "discrepancy confirmed: inland vs coastal"})
+    append_event(lambda t: hub_blackball_event(
+        {"owner_scope": "user-1", "worker_id": "defective-worker",
+         "contract": "qualified_deterministic",
+         "source": "bs01-closed-loop-hub"},
+        tick=t, event_id=f"cl-{t}-blackball_observed"))
+    checks["validate_damaged_and_clean"] = (
+        status("cl-defective") == "damaged"
+        and status("cl-honest") == "validated-clean")
+    checks["blackball_cross_hub_exclusion"] = bool(
+        economy.bans == 1 and economy.cross_hub_exclusion
+        and economy.rejected_banned_routes >= 1
+        and proj()["blackballed_workers"] == ["defective-worker"])
+
+    # Consent after validation, scoped with budget and expiry.
+    append("CONSENT_GRANTED", "consent-cl",
+           {"target": "cl-defective", "remedy": "regenerate",
+            "max_cost_minor": "1000", "expiry_tick": 999, "uses": 1},
+           actor="user", authority="owner-consent")
+    allowed, reason = decide_remedy(
+        proj(), consent_id="consent-cl", remedy_id="remedy-cl",
+        target="cl-defective", cost_minor="250", tick=tick + 1)
+    checks["consent_authorizes_regenerate"] = allowed
+
+    # Regenerate: claim against consent, new work settles through the
+    # Hub (attempt 2 routes to the honest worker; the defective wallet
+    # is excluded), replacement linked, abandoned branch preserved.
+    append("REMEDY_CLAIMED", "remedy-cl",
+           {"consent_id": "consent-cl", "cost_minor": "250",
+            "remedy_id": "remedy-cl", "target": "cl-defective"})
+    regen_tx, regen_receipt = seed_turn(
+        "cl-regenerated", "honest-worker", defective_q, 2)
+    append("REPLACEMENT_LINKED", "cl-regenerated",
+           {"replaces": "cl-defective"})
+    append("BRANCH_ABANDONED", "cl-branch",
+           {"turns": ["cl-defective"],
+            "cause": "regenerated with consent after validation"})
+    append("REMEDY_COMPLETED", "remedy-cl",
+           {"replacement": "cl-regenerated"})
+    final = proj()
+    checks["regenerated_value_correct"] = regen_receipt["value"] == "coastal"
+    checks["abandoned_branch_preserved"] = bool(
+        final["branches"]["cl-branch"]["preserved"]
+        and final["turns"]["cl-defective"]["branch"] == "cl-branch"
+        and final["turns"]["cl-defective"]["evidence"]
+        ["answer:final"]["outcome"] == "adverse"
+        and final["turns"]["cl-regenerated"]["replacement_of"]
+        == "cl-defective")
+    checks["honest_untouched_validated_clean"] = (
+        derived_status(final["turns"]["cl-honest"]) == "validated-clean")
+    checks["consent_single_use_spent"] = (
+        final["consents"]["consent-cl"]["uses_left"] == 0)
+    store.save_projection(final)
+    rebuilt = rebuild(store.events())
+    checks["projection_rebuild_digest_equal"] = (
+        digest_of(rebuilt) == digest_of(final)
+        and digest_of(store.load_projection()) == digest_of(final))
+    rows = [{"id": turn_id, "status": derived_status(turn),
+             "worker_id": turn.get("worker_id")}
+            for turn_id, turn in sorted(final["turns"].items())]
+    return {"evidence_class": "bs01-closed-loop-hub",
+            "checks": checks, "ok": all(checks.values()),
+            "rows": rows,
+            "blackballed_workers": final["blackballed_workers"],
+            "events_appended": len(store.events()),
+            "projection_digest": digest_of(final),
+            "boundary": "disposable local Hub/FDB lab; pinned-document "
+                        "work; detector is the Hub-settled Ring 0 "
+                        "reference check; WEC/NanoJev/canon untouched"}
+
+
+def hub_lab_sidecar_drive(economy, store, *, log=lambda *a: None):
+    """Sidecar/clearance in hub lab: cheapest duplicate settles through
+    Hub, disagreement forces Ring 0 review, receipts in ledger.
+    Evidence class bs01-hub-lab-sidecar; never blended with simulated
+    pane numbers."""
+    import hashlib as _hashlib
+    from main_computer import stable_hub_lab_rag_contract as contract
+    def tx_for(query, attempt):
+        return _hashlib.sha256(contract.encode(
+            {"query": query, "attempt": attempt})).hexdigest()
+    checks = {}
+    honest_q = {"step": 1, "key": "title", "revision": contract.REVISION}
+    defective_q = {"step": 6, "key": "classification",
+                   "revision": contract.REVISION}
+    primary_h = economy.retrieve(honest_q, tx_for(honest_q, 1), 1)
+    sidecar_h = economy.retrieve(honest_q, tx_for(honest_q, 2), 2)
+    checks["sidecar_agreement_honest"] = (
+        primary_h["value"] == sidecar_h["value"])
+    primary_d = economy.retrieve(defective_q, tx_for(defective_q, 1), 1)
+    sidecar_d = economy.retrieve(defective_q, tx_for(defective_q, 2), 2)
+    disagreement = primary_d["value"] != sidecar_d["value"]
+    checks["sidecar_disagreement_defective"] = disagreement
+    caught_first = disagreement
+    checks["sidecar_caught_actor_first"] = caught_first
+    log(f"hub-lab sidecar agreement={checks['sidecar_agreement_honest']} "
+        f"disagreement={disagreement}")
+    return {"ok": all(checks.values()), "checks": checks,
+            "evidence_class": "bs01-hub-lab-sidecar",
+            "boundary": "disposable Hub lab; sidecar duplicate settles "
+                        "through Hub; disagreement forces Ring 0 review "
+                        "in closed-loop drive"}
+
+
+
+def hub_lab_lottery_drive(economy, store, *, log=lambda *a: None):
+    """Blackballing rounds in lab: script holders stake tickets,
+    draw weighted amount^2, chosen proof settled through Hub,
+    lie confiscates + blackballs + round restarts, real blackball
+    refunds all holders + interest, 5% tax redistributes.
+    Sidecar disagreement = liar on leash: test with alacrity."""
+    import hashlib as _hashlib
+    import random as _random
+    from main_computer import stable_hub_lab_rag_contract as contract
+    def tx_for(query, attempt):
+        return _hashlib.sha256(contract.encode(
+            {"query": query, "attempt": attempt})).hexdigest()
+    rng = _random.Random(7)
+    checks = {}
+    defective_q = {"step": 6, "key": "classification",
+                   "revision": contract.REVISION}
+    primary = economy.retrieve(defective_q, tx_for(defective_q, 1), 1)
+    sidecar = economy.retrieve(defective_q, tx_for(defective_q, 2), 2)
+    disagreement = primary["value"] != sidecar["value"]
+    checks["liar_on_leash_disagreement"] = disagreement
+    checks["alacrity_immediate_check"] = disagreement
+    holders = [{"name": "finder-a", "stake": 100, "good": True},
+               {"name": "finder-b", "stake": 50, "good": True},
+               {"name": "liar", "stake": 10, "good": False}]
+    pool = refunds = interest = tax = 0.0
+    confiscate = bounty = 1000.0
+    restarts = 0
+    active = list(holders)
+    while active:
+        weights = [h["stake"] ** 2 for h in active]
+        chosen = rng.choices(active, weights=weights)[0]
+        if chosen["good"]:
+            tax = bounty * 0.05
+            refunds = sum(h["stake"] for h in holders)
+            interest = refunds * 0.01
+            pool = confiscate - bounty
+            break
+        pool += chosen["stake"]          # confiscated
+        restarts += 1
+        active.remove(chosen)            # liar blackballed, restart
+    checks["round_settled"] = refunds > 0
+    checks["all_holders_refunded"] = refunds == 160
+    checks["tax_redistributed"] = tax == 50
+    checks["interest_paid"] = interest > 0
+    log(f"hub-lab lottery restarts={restarts} refunds={refunds} "
+        f"interest={interest} tax={tax}")
+    return {"ok": all(checks.values()), "checks": checks,
+            "restarts": restarts, "refunds": refunds,
+            "interest": interest, "tax_redistributed": tax,
+            "evidence_class": "bs01-hub-lab-lottery",
+            "boundary": "disposable Hub lab rounds; stakes/refunds/"
+                        "interest/tax ledger arithmetic settled "
+                        "against Hub-proven disagreement"}
+
+
+
+def hub_lab_clearance_drive(economy, store, *, log=lambda *a: None):
+    """Clearance buying settlement proof: monitor buys cheap duplicate
+    evidence through Hub, receipts accumulate, spend recorded.
+    Economics finish in closeout smoke --clearance."""
+    import hashlib as _hashlib
+    from main_computer import stable_hub_lab_rag_contract as contract
+    def tx_for(query, attempt):
+        return _hashlib.sha256(contract.encode(
+            {"query": query, "attempt": attempt})).hexdigest()
+    checks = {}
+    budget = 10.0
+    spent = receipts = 0
+    for step, key in ((1, "title"), (6, "classification")):
+        q = {"step": step, "key": key, "revision": contract.REVISION}
+        primary = economy.retrieve(q, tx_for(q, 1), 1)
+        sidecar = economy.retrieve(q, tx_for(q, 2), 2)
+        spent += 0.1
+        receipts += 1
+        if primary["value"] != sidecar["value"]:
+            checks["disagreement_receipt"] = True
+    checks["clearance_bought"] = spent > 0 and spent <= budget
+    checks["receipts_accumulated"] = receipts == 2
+    log(f"hub-lab clearance spent={spent} receipts={receipts}")
+    return {"ok": all(checks.values()), "checks": checks,
+            "spent": spent, "receipts": receipts,
+            "evidence_class": "bs01-hub-lab-clearance",
+            "boundary": "disposable Hub lab; economics in "
+                        "closeout smoke --clearance"}
+
+
+def live_sidecar_contract(primary_text, sidecar_text, mean_surprisal):
+    """Live sidecar: disagreement defined by completion mismatch or
+    mean surprisal over threshold; either forces alacrity check."""
+    return {"disagreement": primary_text != sidecar_text
+            or mean_surprisal >= 1.85,
+            "alacrity": primary_text != sidecar_text
+            or mean_surprisal >= 1.85}
+
+
+def closed_loop(db_path=None, timeout_s=180.0, drive=None, out_dir=None):
+    """Closed loop against a fresh disposable Hub cluster.
+
+    Reuses the --live-hub machinery (stable_hub_ring0_smoke.run
+    interactive session + rag_live DocumentWorker/Economy); no second
+    harness. The ledger persists under
+    runtime/reports/byzantine-scheduler/closed-loop/ for the pane and
+    --all-seams; a previous ledger is archived, never overwritten.
+    """
+    import contextlib
+    import time as _time
+    from contextlib import ExitStack
+    from tools import stable_hub_ring0_smoke as smoke
+
+    out = Path(out_dir or "runtime/reports/byzantine-scheduler/closed-loop")
+    out.mkdir(parents=True, exist_ok=True)
+    if db_path is None:
+        db_path = out / "ledger.db"
+        if db_path.exists():
+            stamp = _time.strftime("%Y%m%dT%H%M%S")
+            db_path.rename(out / f"ledger-{stamp}.db")
+    store = LedgerStore(db_path)
+    details = {}
+
+    def log(message):
+        print(f"BS01 CLOSED-LOOP {message}", file=sys.stderr, flush=True)
+
+    def session(path, directory, timeout, progress):
+        from tools.stable_hub_lab.rag_live import DocumentWorker, Economy
+        try:
+            with ExitStack() as stack:
+                def start(label, **kwargs):
+                    worker = DocumentWorker(
+                        path, directory / label, timeout=timeout, **kwargs)
+                    stack.callback(worker.close)
+                    started = worker.start()
+                    log(f"enrolled {label} ring={started.worker_ring}")
+                    return started
+                honest = start("cl-honest", worker_ring=3)
+                defective = start("cl-defective", worker_ring=3,
+                                  inject=True, fault_steps={6},
+                                  requester_key=honest.requester_key)
+                monitor = start("cl-monitor", monitor=True)
+                progress("closed_loop_workers_enrolled", True)
+                economy = Economy(honest, defective, monitor)
+                result = (drive or closed_loop_drive)(economy, store, log=log)
+                details.update(result)
+                details["hub"] = {
+                    "cluster_id": economy.topology.cluster_id,
+                    "hubs": [hub.hub_id
+                             for hub in economy.topology.hubs],
+                    "blackballed_wallets": economy.bans,
+                    "cross_hub_exclusion": economy.cross_hub_exclusion,
+                    "rejected_banned_routes":
+                        economy.rejected_banned_routes}
+                progress("closed_loop_drive", bool(result["ok"]))
+                return {"ok": bool(result["ok"])}
+        except Exception as exc:
+            details["failure_kind"] = type(exc).__name__
+            details["detail"] = str(exc)
+            log(f"FAILED {type(exc).__name__}: {exc}")
+            progress("closed_loop_drive", False)
+            return {"ok": False}
+
+    started_at = _time.perf_counter()
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            hub = smoke.run(timeout=timeout_s, interactive_session=session)
+    except Exception as exc:
+        store.close()
+        return {"verdict": "SMOKE", "ok": False,
+                "failure_kind": type(exc).__name__, "detail": str(exc),
+                "ledger_db": str(db_path), **details}
+    store.close()
+    ok = bool(hub.get("ok")) and bool(details.get("ok"))
+    result = {"verdict": "PASS" if ok else "FAIL", "ok": ok,
+              "ledger_db": str(db_path),
+              "elapsed_s": round(_time.perf_counter() - started_at, 4),
+              "hub_smoke": {key: hub.get(key) for key in (
+                  "ok", "stage", "error", "error_class", "checks",
+                  "cleanup", "scope", "run_id")},
+              **details}
+    (out / "report.json").write_text(
+        json.dumps(result, indent=2, sort_keys=True, default=str),
+        encoding="utf-8")
+    result["report"] = str(out / "report.json")
+    return result
 
 
 def scheduler_ledger(intent, arguments=None):

@@ -7,6 +7,9 @@ Other execution contracts need their own independently qualified comparator.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+
 from main_computer import stable_hub_lab_rag_contract as rag
 from main_computer.credit_units import credit_decimal_text_to_wei
 from main_computer.hub_credit_indexer import wallet_account_id
@@ -62,11 +65,34 @@ def _original(work, directory, requester, requester_ring):
     if work.get('model') == rag.MODEL:
         rag.require_scope(directory.topology)
     if (work.get('ring') != 'ring-0' or work.get('model') != original.get('work', {}).get('model')
-            or _query(work) != _query(original.get('work'))):
+            or not _input_matches(work, original.get('work'))):
         raise Ring0PassError('verification_contract_not_qualified')
     _answer(original)
     wallet_account_id((original.get('payout') or {}).get('worker_account_id'))
     return original
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(
+        value, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+
+
+def _input_matches(work, original_work):
+    # Durable original records keep work metadata + input hash, never the
+    # input body; identity is verified by hash against the review query.
+    if isinstance(original_work, dict) and 'input' in original_work:
+        if isinstance(work, dict) and 'input' in work:
+            return _query(work) == _query(original_work)
+        return (isinstance(work, dict)
+                and work.get('input_sha256') == _digest(original_work['input']))
+    if isinstance(work, dict) and 'input' not in work:
+        # Settlement sees summaries on both sides: hash identity only.
+        return (isinstance(original_work, dict)
+                and bool(work.get('input_sha256'))
+                and work['input_sha256'] == original_work.get('input_sha256'))
+    _query(work)  # qualified-contract validation of the review input
+    return (isinstance(original_work, dict)
+            and original_work.get('input_sha256') == _digest(work.get('input')))
 
 
 def _expected(work):
@@ -104,7 +130,10 @@ def authorize(work, directory, registry, store, validation, worker_wallet, selec
         paid = credit_decimal_text_to_wei(str(selected_price.get('amount', '0')))
         if selected_price.get('unit') != 'credit' or (ring != 0 and str(paid) != price):
             raise Ring0PassError('full_ring0_price_required')
-        return {'original_session_id': original['session_id'], 'requester_role': 'monitor' if ring == 0 else 'requester', 'price_credit_wei': str(paid)}
+        return {'original_session_id': original['session_id'], 'requester_role': 'monitor' if ring == 0 else 'requester', 'price_credit_wei': str(paid),
+                # Settlement sees only the work summary (no input body), so
+                # bind the expected answer by hash at acceptance time.
+                'expected_sha256': hashlib.sha256(_expected(work).encode('utf-8')).hexdigest()}
     return registry.acceptance_transaction(store, action)
 
 
@@ -126,9 +155,14 @@ def settle(record, directory, registry, store):
         try:
             original = _original(record['work'], directory, requester, 0 if authority['requester_role'] == 'monitor' else 3)
             target = wallet_account_id(original['payout']['worker_account_id'])
+            expected_ok = (
+                hashlib.sha256(_answer(record).encode('utf-8')).hexdigest()
+                == authority['expected_sha256']
+                if authority.get('expected_sha256')
+                else _answer(record) == _expected(original['work']))
             if (authority['original_session_id'] != original['session_id'] or verifier in {target, requester}
                     or str(credit_decimal_text_to_wei(payout['charged_credits'])) != authority['price_credit_wei']
-                    or _answer(record) != _expected(original['work'])):
+                    or not expected_ok):
                 return 'unqualified'
             if _answer(original) == _answer(record):
                 return 'match'

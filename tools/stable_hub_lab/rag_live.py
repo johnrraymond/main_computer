@@ -26,6 +26,13 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def input_digest(query):
+    # Durable Hub records keep work metadata + input hash, never prompt
+    # bodies (_work_summary); identity is verified by hash, not storage.
+    return hashlib.sha256(json.dumps(
+        query, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+
+
 class DocumentWorker(Ring0Verifier):
     model = contract.MODEL
     operation = contract.OPERATION
@@ -116,7 +123,7 @@ class Economy:
         proof=worker.verify(q,request_id='req_'+tx)
         record=self.directory.get_session(proof['session_id'])
         require(record and record['status']=='succeeded' and record['partition']=='ring-3'
-                and record['work']['input']==q and record['payout']['worker_account_id']==worker.worker_wallet
+                and record['work'].get('input_sha256')==input_digest(q) and record['payout']['worker_account_id']==worker.worker_wallet
                 and record['payout']['charged_credits']==worker.ring3_price,'Missing settled Ring 3 session')
         receipt={'query':q,'transaction':tx,**contract.parse_content(proof['expected'])}
         # This map stays outside the Bastion. No wallet identity enters receipts.
@@ -134,11 +141,18 @@ class Economy:
         proof=self.monitor.verify(q,original_session=original['session'],request_id='req_review_'+tx)
         record=self.directory.get_session(proof['session_id'])
         outcome=proof.get('verification_outcome')
-        require(record and record['status']=='succeeded' and record['partition']=='ring-0'
-                and record['work']['verification_of']==original['session']
-                and record['work']['input']==q and record['payout']['verification_authority']['requester_role']=='monitor'
-                and outcome in ('match','blackballed','already_blackballed')
-                and record['payout']['verification_outcome']==outcome,'Missing qualified Hub verification')
+        checks={
+            'record':bool(record),
+            'succeeded':bool(record) and record.get('status')=='succeeded',
+            'ring0':bool(record) and record.get('partition')=='ring-0',
+            'verification_of':bool(record) and record.get('work',{}).get('verification_of')==original['session'],
+            'input_hash':bool(record) and record.get('work',{}).get('input_sha256')==input_digest(q),
+            'monitor_role':bool(record) and record.get('payout',{}).get('verification_authority',{}).get('requester_role')=='monitor',
+            'outcome_qualified':outcome in ('match','blackballed','already_blackballed'),
+            'outcome_recorded':bool(record) and record.get('payout',{}).get('verification_outcome')==outcome,
+        }
+        require(all(checks.values()),
+                f"Missing qualified Hub verification: outcome={outcome!r} checks={checks}")
         result=contract.parse_content(proof['expected'])
         equal=all(original['receipt'][k]==result[k] for k in ('value','document_sha256'))
         require(equal==(outcome=='match'),'Hub finding disagrees with reference')

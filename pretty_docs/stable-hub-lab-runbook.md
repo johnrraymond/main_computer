@@ -797,3 +797,10 @@ python -u -m tools.byzantine_agent_smoke --run --open
 Select **Stateful Chat** in the left navigation and click **Run stage A qualification**. The host invokes the exact same campaign via its authenticated local observer API and renders the resulting baseline, prospective worker offers, and contract checks. No new public worker listener or live `/chat` endpoint is created. Existing experiments and default selection remain unchanged. Follow the existing host prerequisites if the interactive invocation starts other lab resources.
 
 The Stage A preview cannot admit a real chat worker. An offer match is not a reservation, accepted retention commitment, verified runtime, measured cache reuse or cost saving. Later stages will extend this same experiment and report schema. See `pretty_docs/hce01-chat-continuation-architecture.md` sections 15-16.
+
+## Close-out operations
+
+Blackball / close-out scheme operations, scheduler lottery, money
+rules, and boundaries: see `pretty_docs/stable-hub-closeout-operations.md`.
+Simulation and HTML artifacts: `python -u -m tools.closeout_scheduler_smoke`
+(also `--monte-carlo`, `--scheduler`, `--lottery`).

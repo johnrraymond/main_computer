@@ -313,11 +313,16 @@ def _work_summary(work: dict[str, Any]) -> dict[str, Any]:
     for key in ("model", "models", "operation", "capabilities", "required_capabilities",
                 "context_tokens", "max_tokens", "session_id",
                 "min_reliability", "exclude_wallet_categories", "hard_requirements",
-                "max_price", "ring", "partition"):
+                "max_price", "ring", "partition", "verification_of"):
         if key in work:
             keep[key] = work[key]
-    if isinstance(work.get("input"), dict) and work["input"].get("kind"):
-        keep["input"] = {"kind": work["input"]["kind"]}
+    if "input" in work:
+        # Input identity without the body: consumers verify the exact
+        # input by hash (e.g. lab Economy), never by stored prompt text.
+        keep["input_sha256"] = _hashlib.sha256(json.dumps(
+            work["input"], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        if isinstance(work["input"], dict) and work["input"].get("kind"):
+            keep["input"] = {"kind": work["input"]["kind"]}
     keep["work_sha256"] = _hashlib.sha256(raw).hexdigest()
     keep["work_bytes"] = len(raw)
     return keep

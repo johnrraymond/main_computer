@@ -1337,8 +1337,12 @@ def _discover_genesis(paths: PrivateStatePaths, private_state: PrivateStateReadR
     for root in search_roots:
         if not root.exists():
             continue
-        for path in root.rglob("*.json"):
+        for path in sorted(root.rglob("*.json")):
             try:
+                # Prefilter: artifact-bearing files record the expected
+                # genesis SHA; parsing every JSON in state is minutes.
+                if expected.encode() not in path.read_bytes():
+                    continue
                 document, _raw, _file_sha = _canonical_file(path)
             except Exception:
                 continue

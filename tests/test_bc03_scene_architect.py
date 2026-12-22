@@ -247,4 +247,13 @@ class ArchitectTests(unittest.TestCase):
         with self.assertRaises(RuntimeError): e.parse_stream(lines[:1])
         with self.assertRaises(TimeoutError): e.parse_stream(lines,deadline=0)
 
+    def test_camera_framing_gate(self):
+        s=author_fixture(); s['camera']['position']=[1,-1,1]
+        with self.assertRaisesRegex(ValueError,'camera framing too close'):
+            e.validate(json.dumps(s),'surface',author_envelope=True)
+        e.validate(json.dumps(author_fixture()),'surface',author_envelope=True)
+        s=author_fixture(); s['domain']='craft'; s['camera']['position']=[60,-80,50]
+        with self.assertRaisesRegex(ValueError,'camera framing too far'):
+            e.validate(json.dumps(s),'craft',author_envelope=True)
+
 if __name__=='__main__': unittest.main()

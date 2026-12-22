@@ -32,7 +32,7 @@ def sha_file(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
-def model_file(root=None, override=None, *, trust_model_manifest=False):
+def model_file(root=None, override=None, *, trust_model_manifest=False, model_tag=None):
     """Resolve the model layer in the *local* Ollama store, never call its API."""
     if override is not None:
         path = Path(override).expanduser().resolve()
@@ -40,7 +40,7 @@ def model_file(root=None, override=None, *, trust_model_manifest=False):
         source = 'explicit_override_not_default_qualified'
     else:
         root = Path(root or os.getenv('OLLAMA_MODELS') or Path.home()/'.ollama/models').expanduser()
-        name, tag = DEFAULT_OLLAMA_MODEL.rsplit(':', 1)
+        name, tag = (model_tag or DEFAULT_OLLAMA_MODEL).rsplit(':', 1)
         parts = name.split('/')
         if len(parts) == 1:
             parts = ['registry.ollama.ai', 'library', *parts]
@@ -68,7 +68,7 @@ def model_file(root=None, override=None, *, trust_model_manifest=False):
     actual = None if trust_model_manifest and expected else sha_file(path)
     if expected and actual is not None and actual != expected:
         raise RuntimeError('Model digest differs from local manifest')
-    return path, {'model_tag': DEFAULT_OLLAMA_MODEL if expected else None,
+    return path, {'model_tag': (model_tag or DEFAULT_OLLAMA_MODEL) if expected else None,
                   'path': str(path), 'source': source, 'sha256': actual,
                   'manifest_sha256': expected, 'sha256_verified': actual is not None,
                   'bytes': path.stat().st_size}

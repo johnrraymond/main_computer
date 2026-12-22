@@ -180,7 +180,11 @@ def test_refresh_policy_ui_reads_current_server_policy_without_writing():
               window.mock.settings.rentalEnabled = false;
               window.requestLog=[];
             }''')
-            page.locator('button[data-intent="intent:refresh-policy"]').click()
+            # Refresh buttons were removed as semantic clutter; activation
+            # refresh on Worker view entry is the refresh path under test.
+            assert page.locator('button[data-intent="intent:refresh-policy"]').count() == 0
+            page.locator('[data-mcel-purpose="navigation"] [data-value="hub-choice"]').click()
+            page.locator('[data-mcel-purpose="navigation"] [data-value="worker"]').click()
             page.wait_for_function('''() => {
               const p=window.__mcelWorker.app.readState('state:policy');
               return p?.sellerEnabled===false && p?.availabilityMode==='ai_idle';
@@ -203,7 +207,9 @@ def test_refresh_runtime_ui_reconciles_new_observation_without_writing():
             page.set_default_timeout(9000)
             errors = _mount_worker(page, intercept_runtime=True)
             page.evaluate('''() => {window.workerRuntimePhase='accepting'; window.requestLog=[];}''')
-            page.locator('button[data-intent="intent:refresh-runtime"]').click()
+            assert page.locator('button[data-intent="intent:refresh-runtime"]').count() == 0
+            page.locator('[data-mcel-purpose="navigation"] [data-value="hub-choice"]').click()
+            page.locator('[data-mcel-purpose="navigation"] [data-value="worker"]').click()
             page.wait_for_function('''() => {
               const r=window.__mcelWorker.app.readState('state:runtime');
               return r?.phase==='accepting' && r.activeJobs===2 && r.allowedToAccept===true;
