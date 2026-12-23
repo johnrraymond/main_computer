@@ -19,8 +19,8 @@ from .docker_guest import atomic_json
 # 1 per declaration + 1 per 256 bytes + 1 per match arm + 1 per IO bind.
 # Byte count includes literals; branch/bind counts use generated line syntax.
 WEIGHT_POLICY = 'declaration-byte-branch-bind-v1'
-TARGET_COST = 3000
-TARGET_DECLARATIONS = 1000
+TARGET_COST = 2000
+TARGET_DECLARATIONS = 600
 # Helpers meeting the mailbox boundary ABI and cloned into at least this many
 # method closures are promoted to owned roots instead of cloned per part.
 PROMOTE_MIN_PARTS = 5
@@ -29,7 +29,7 @@ PROMOTE_MIN_PARTS = 5
 MAX_OWNERS_PER_PART = 32
 # Large Bool+String continuation helpers are closure-splitting seams: Bool is
 # encoded as String across the mailbox so an indivisible chain can split.
-SEAM_MIN_BYTES = 4096
+SEAM_MIN_BYTES = 1024
 BRANCH = re.compile(r'^\s*case\s', re.M)
 BIND = re.compile(r'^\s*\+?[A-Za-z_]\w*\s*:[^\n]*<-', re.M)
 
@@ -63,7 +63,7 @@ def promoted_helpers(source):
     for n, b in blocks.items():
         if n in promoted or part.METHOD.fullmatch(n):
             continue
-        if len(b.encode('utf8')) < SEAM_MIN_BYTES:
+        if b.splitlines()[0].count(':') < 6:
             continue
         if re.search(r'IO\.spawn|SOAsync\.poll|Chan\.', b):
             continue

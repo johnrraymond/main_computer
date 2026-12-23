@@ -126,6 +126,8 @@ class MonitorSubchats:
                          "sidecars": 1,
                          "sidecar_price_band": "cheapest",
                          "clearance_budget": 10,
+                         "uncertainty_threshold": 1.0,
+                         "paranoia_threshold_factor": 0.1,
                          "lottery_tax_rate": 0.05}
         self.blackball_history = []
         self.clearance_spent = 0.0
@@ -135,6 +137,69 @@ class MonitorSubchats:
     def backlog_paused(self, unvalidated):
         return unvalidated > self.defaults.get(
             "max_unvalidated_backlog", 24)
+
+
+    def duty_cycle(self, scripts=None):
+        """Simple duty cycle over completions (scripts).
+
+        Close the current script first. If bits of uncertainty are
+        over threshold, lower uncertainty by checking weakest
+        endpoints. Then resume closing scripts, backfilling whole
+        scripts largest remainder first until a new completion
+        arrives and takes priority. Improbability builds up as
+        completions arrive; total close-out speed is what lets the
+        remainder be held under threshold.
+        scripts: list of {id,total_uncertainty,remainder,current}
+        Returns ordered actions for one cycle.
+        """
+        threshold=float(self.defaults.get("uncertainty_threshold",1.0))
+        if scripts is None:
+            scripts=[]
+            for chat in self.chats:
+                unvalidated=sum(1 for t in chat["turns"]
+                                if t["completion_match"] is None)
+                if unvalidated:
+                    scripts.append({"id":chat["id"],"paranoia":bool(chat.get("paranoia")),
+                                    "total_uncertainty":unvalidated*0.1,
+                                    "remainder":unvalidated*0.1,
+                                    "current":chat["status"]=="running"})
+        actions=[]
+        current=[x for x in scripts if x.get("current")]
+        paranoia=[x for x in scripts if x.get("paranoia") and not x.get("current")]
+        ordered=current+paranoia+sorted(
+            [x for x in scripts if not x.get("current") and not x.get("paranoia")],
+            key=lambda x:x["remainder"],reverse=True)
+        total_remainder=sum(x["remainder"] for x in scripts)
+        for script in ordered:
+            if script["remainder"]<=0:
+                continue
+            script_threshold=threshold*(float(self.defaults.get(
+                "paranoia_threshold_factor",0.1)) if script.get("paranoia") else 1.0)
+            if total_remainder>threshold or script.get("current") or script["remainder"]>script_threshold:
+                actions.append({"action":"lower_uncertainty",
+                                "script":script["id"],
+                                "remainder_before":script["remainder"],
+                                "threshold":threshold})
+            else:
+                actions.append({"action":"backfile_close",
+                                "script":script["id"],
+                                "remainder_before":script["remainder"],
+                                "threshold":threshold})
+        return {"threshold":threshold,"total_remainder":total_remainder,
+                "under_threshold":total_remainder<=threshold,
+                "actions":actions}
+
+
+    def set_paranoia(self, chat_id, paranoia=True):
+        """Last agent flag: a chat marked paranoia gets a lowered
+        uncertainty threshold, deeper checking, and duty-cycle
+        priority. Paranoia is priced checking depth, not suspicion
+        of content: we only care whether it is a forgery."""
+        for chat in self.chats:
+            if chat["id"] == chat_id:
+                chat["paranoia"] = bool(paranoia)
+                return chat
+        return None
 
     def set_priority(self, chat_id, priority=True):
         for chat in self.chats:
@@ -616,3 +681,91 @@ def engine():
     if _ENGINE is None:
         _ENGINE = MonitorSubchats()
     return _ENGINE
+
+def paranoia_priority_smoke():
+    """Prove a paranoid chat gets duty-cycle priority and deeper
+    checking: current script first, paranoia second ahead of a
+    larger-remainder ordinary script, lower-uncertainty action at
+    remainder where ordinary script only backfiles."""
+    engine=MonitorSubchats()
+    result=engine.duty_cycle([
+        {"id":"ordinary-big","remainder":0.9,"current":False},
+        {"id":"paranoid","remainder":0.5,"current":False,"paranoia":True},
+        {"id":"current","remainder":0.2,"current":True},
+        {"id":"ordinary-small","remainder":0.5,"current":False},
+    ])
+    order=[a["script"] for a in result["actions"]]
+    actions={a["script"]:a["action"] for a in result["actions"]}
+    checks={
+        "current_first":order[0]=="current",
+        "paranoia_second":order[1]=="paranoid",
+        "paranoia_ahead_of_bigger_ordinary":order.index("paranoid")<order.index("ordinary-big"),
+        "paranoia_lower_uncertainty":actions["paranoid"]=="lower_uncertainty",
+    }
+    # Same remainder, no current: paranoia lowers, ordinary backfiles
+    # when total is under threshold.
+    engine2=MonitorSubchats()
+    result2=engine2.duty_cycle([
+        {"id":"ordinary","remainder":0.5,"current":False},
+        {"id":"paranoid","remainder":0.5,"current":False,"paranoia":True},
+    ])
+    actions2={a["script"]:a["action"] for a in result2["actions"]}
+    checks["paranoia_deeper_same_remainder"]=(
+        actions2["paranoid"]=="lower_uncertainty"
+        and actions2["ordinary"]=="backfile_close")
+    # Proof metric: identical scripts, one paranoid, one ordinary,
+    # competing for one check per cycle. Each check closes 60% of
+    # remainder (falloff). Measure cycles to close, checks received,
+    # and remainder area under curve. Priority is proven if the
+    # paranoid script closes in fewer cycles with lower AUC.
+    scripts=[{"id":"paranoid","remainder":1.0,"current":False,"paranoia":True},
+             {"id":"ordinary","remainder":1.0,"current":False}]
+    metrics={x["id"]:{"checks":0,"cycles_to_close":None,"remainder_auc":0.0}
+             for x in scripts}
+    engine3=MonitorSubchats()
+    for cycle in range(1,51):
+        for x in scripts:
+            metrics[x["id"]]["remainder_auc"]+=x["remainder"]
+        result3=engine3.duty_cycle([dict(x) for x in scripts])
+        if not result3["actions"]:
+            break
+        target_id=result3["actions"][0]["script"]
+        target=[x for x in scripts if x["id"]==target_id][0]
+        target["remainder"]*=0.4
+        metrics[target_id]["checks"]+=1
+        if target["remainder"]<=0.01 and metrics[target_id]["cycles_to_close"] is None:
+            target["remainder"]=0.0
+            metrics[target_id]["cycles_to_close"]=cycle
+        if all(x["remainder"]==0.0 for x in scripts):
+            break
+    checks["paranoia_closes_faster"]=(
+        metrics["paranoid"]["cycles_to_close"] is not None
+        and metrics["ordinary"]["cycles_to_close"] is not None
+        and metrics["paranoid"]["cycles_to_close"]<metrics["ordinary"]["cycles_to_close"])
+    checks["paranoia_lower_remainder_auc"]=(
+        metrics["paranoid"]["remainder_auc"]<metrics["ordinary"]["remainder_auc"])
+    passed=all(checks.values())
+    return {"checks":checks,"order":order,"actions":actions,
+            "metrics":metrics,
+            "priority_ratio_cycles":(
+                metrics["ordinary"]["cycles_to_close"]/metrics["paranoid"]["cycles_to_close"]
+                if metrics["paranoid"]["cycles_to_close"] else None),
+            "verdict":"PASS" if passed else "FAIL"}
+
+
+def main(argv=None):
+    import argparse, json
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--paranoia-priority",action="store_true",
+                        help="prove paranoid chat duty-cycle priority metric")
+    args=parser.parse_args(argv)
+    if args.paranoia_priority:
+        result=paranoia_priority_smoke()
+        print(json.dumps(result,indent=2))
+        print(f"PARANOIA PRIORITY {result['verdict']}")
+        return 0 if result["verdict"]=="PASS" else 2
+    parser.print_help()
+    return 2
+
+if __name__=="__main__":
+    raise SystemExit(main())

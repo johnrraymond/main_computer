@@ -372,14 +372,20 @@ class _WorkerHubLiveSessionClient:
                 "last_offer": _worker_runtime_public_redacted(dict(self.last_offer)),
                 "last_result": _worker_runtime_public_redacted(dict(self.last_result)),
                 "active_work_count": self.active_work_count,
-                "slot_advertisement": self.slot_scheduler.advertisement(),
+                "slot_advertisement": self.slot_advertisement(),
+                "scheduler_diagnostics": self.scheduler_diagnostics(),
                 "has_active_work": self.active_work_count > 0,
                 "alive": self.is_alive,
             }
 
     def slot_advertisement(self) -> dict[str, Any]:
         with self._state_lock:
+            self.slot_scheduler.tick(self.keepalive_interval_s)
             return self.slot_scheduler.advertisement()
+
+    def scheduler_diagnostics(self) -> dict[str, Any]:
+        with self._state_lock:
+            return self.slot_scheduler.diagnostics()
 
     def _send_keepalive(self) -> None:
         self._send_json(

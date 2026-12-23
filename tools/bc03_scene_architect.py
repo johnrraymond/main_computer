@@ -188,17 +188,20 @@ def validate(raw, domain, previous=None, *, author_envelope=False):
         # oscillated too-close -> too-far with bounds-only feedback).
         scale=(2.4*radius/distance) if distance else 1
         suggested=[round(target[i]+(cam['position'][i]-target[i])*scale,2) for i in range(3)]
+        # All gate violations in ONE rejection: sequential gates exhausted
+        # attempts one fix at a time (craft seed43, 2026-12-22).
+        fixes=[]
         if distance<ratio*radius:
-            raise ValueError(f'camera framing too close: distance {distance:.2f} < {ratio}*scene radius {radius:.2f}; set camera position to {suggested} (same direction, distance {2.4*radius:.2f}) and change nothing else')
-        # Confirmation Taguchi 2026-12-21: craft seed43 overshot to EMPTY
-        # (coverage 0.003); framing is a band, not a floor.
+            fixes.append(f'camera framing too close: set camera position to {suggested}')
+        if domain in ('craft','space') and distance>3.0*radius:
+            fixes.append(f'camera framing too far: set camera position to {suggested}')
         centroid=[sum(o['position'][i] for o in spec['objects'])/len(spec['objects']) for i in range(3)]
         if math.dist(target,centroid)>0.6*radius:
-            raise ValueError(f'camera target off-center: target {target} is {math.dist(target,centroid):.2f} from scene centroid {[round(c,2) for c in centroid]}; set camera target to {[round(c,2) for c in centroid]} and change nothing else')
+            fixes.append(f'camera target off-center: set camera target to {[round(c,2) for c in centroid]}')
         if spec['light']['energy']<800 or sum(spec['world'])<0.45:
-            raise ValueError(f"lighting too dark: light energy {spec['light']['energy']} world {spec['world']}; set light energy to at least 1200 and world to [0.18,0.22,0.30] and change nothing else")
-        if domain in ('craft','space') and distance>3.0*radius:
-            raise ValueError(f'camera framing too far: distance {distance:.2f} > 3.0*scene radius {radius:.2f}; set camera position to {suggested} (same direction, distance {2.4*radius:.2f}) and change nothing else')
+            fixes.append('lighting too dark: set light energy to at least 1200 and world to [0.18,0.22,0.30]')
+        if fixes:
+            raise ValueError('apply ALL of these exact fixes and change nothing else: '+'; '.join(fixes))
     sig=geometry_signature(spec)
     if form_signature(spec)==form_signature(registry.compile_scene(registry.example(domain))): raise ValueError('fixture copy rejected')
     if previous is not None and (sig==geometry_signature(previous) or form_signature(spec)==form_signature(previous)): raise ValueError('revision must change actual form or placement, not just tessellation')

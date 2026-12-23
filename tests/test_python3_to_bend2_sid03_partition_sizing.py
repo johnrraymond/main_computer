@@ -75,15 +75,15 @@ def test_actual_financial_plan_preserves_all_oracles_and_required_owners(tmp_pat
     code,pins,expected=v6.financial_source(tmp_path/'source')
     assert len(expected)==12 and len(pins)==5
     manifest=sizing.plan_files(tmp_path/'weighted',code,pins)
-    assert manifest['functions']==101
-    assert len(manifest['promoted'])==43
-    assert len(manifest['parts'])==11
+    assert manifest['functions']==928
+    assert len(manifest['promoted'])==870
+    assert len(manifest['parts'])==40
     assert manifest['parts'][0]['owned']==[]
-    assert max(p['generated_declarations'] for p in manifest['parts'])==1263
+    assert max(p['generated_declarations'] for p in manifest['parts'])==912
     assert all(manifest['specs'][n]['owner']==i for n,i in pins.items())
     assert all(manifest['specs'][n]['owner']>=3 for n in manifest['specs'].keys()-pins.keys())
     receipt=json.loads((tmp_path/'weighted/sid03-sizing.json').read_text())
-    assert receipt['oversize_parts']==2
+    assert receipt['oversize_parts']==3
     assert {r['oversize_reason'] for r in receipt['parts'] if r['oversize_reason']}=={'fixed-entry-closure','indivisible-function-closure'}
     assert sizing.verify_sizing(tmp_path/'weighted',code,manifest,pins)==receipt
     manifest['specs'][next(iter(pins))]['owner']=0

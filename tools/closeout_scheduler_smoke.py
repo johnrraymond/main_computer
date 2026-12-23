@@ -226,7 +226,7 @@ problem, fees are regained and a little bounty pays. Protection is
 free to start, accusation costs stake, proof pays.</p>
 
 <h2>Lottery, clearance, sidecars</h2>
-<p>Ticket lottery per duty cycle (not auction): pay any amount,
+<p>SUPERSEDED 2026-12-22 historical simulation, not current design. Ticket lottery per duty cycle (not auction): pay any amount,
 chance proportional to amount^2. Good proof: full bridged bounty
 taxed 5%, tax redistributed to other script holders; every holder
 refunded plus interest on held fees. Lie: amount confiscated, liar
@@ -547,7 +547,7 @@ def simulate_lottery(seed=7, rounds=200, honest=8, liars=4, bounty=1000,
                      honest_stake=100, liar_stake=20, exponent=1.0,
                      stake_spread=0.5, tax_rate=0.05,
                      interest_rate=0.01, confiscate=1000):
-    """Ticket lottery per scheduler duty cycle: pay any amount, chance
+    """SUPERSEDED 2026-12-22 historical simulation, not current design. Ticket lottery per scheduler duty cycle: pay any amount, chance
     proportional to amount**exponent. Chosen proof good -> full bounty.
     Proof a lie -> amount confiscated, liar blackballed, round restarts.
     Honest entrants risk more because the redo will agree; liars risk
@@ -625,7 +625,7 @@ def lottery_monte_carlo(seeds=16):
 
 LOTTERY_WRITEUP = """
 <h2>Lottery close-out: what the numbers say</h2>
-<p>Ticket lottery per scheduler duty cycle: anyone pays any amount for
+<p>SUPERSEDED 2026-12-22 historical simulation, not current design. Ticket lottery per scheduler duty cycle: anyone pays any amount for
 a script to be chosen; chance proportional to amount raised to the
 ticket exponent. Chosen proof good: full bridged bounty. Proof a lie:
 whole amount confiscated, liar blackballed, round restarts with the

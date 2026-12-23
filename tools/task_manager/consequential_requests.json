@@ -190,5 +190,29 @@
       "request_id": "manual_7b77c6b818b3427081bb8b5a8835b6e8",
       "outcome": "command-returned"
     }
+  },
+  "manual_58fc918cf7944a7596262ae015f25c3c": {
+    "key": "cf043f202faaf033d9aba1f5a85e79ddbb969167657385c9fb6cd050a5e865c9",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 36140 handled via kill_pid.",
+      "pid": 36140,
+      "verified_created_at": "2026-12-22T22:56:11.748+00:00",
+      "request_id": "manual_58fc918cf7944a7596262ae015f25c3c",
+      "outcome": "command-returned"
+    }
+  },
+  "manual_f3eb30c9c1544de2acd0a86e04c2341c": {
+    "key": "c50813d15d71dd3155e19c2c317b5f8b7eaf73c3aa124d68ed123cf17b1c4f7a",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 33516 handled via kill_pid.",
+      "pid": 33516,
+      "verified_created_at": "2026-12-22T23:12:18.666+00:00",
+      "request_id": "manual_f3eb30c9c1544de2acd0a86e04c2341c",
+      "outcome": "command-returned"
+    }
   }
 }

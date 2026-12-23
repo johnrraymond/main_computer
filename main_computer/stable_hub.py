@@ -2466,6 +2466,40 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
                 # enrollment/request acceptance paths.
                 self._send_json(200, self.server.multisession_key_service.ring_entitlement(self._read_json()))
                 return
+            if path in ("/api/hub/v1/blackball", "/api/hub/v1/blackball/list"):
+                # MSK required; from there cert, whitelist, proof,
+                # chooser, and offered-workers filtering work out.
+                # Ring 0 actors can request list for agent work.
+                from main_computer.stable_hub_blackball_endpoint import (
+                    handle_blackball, handle_blackball_list)
+                from main_computer.stable_hub_blackball_store import (
+                    PersistentBlackballRegistry)
+                registry = getattr(self.server, "blackball_registry", None)
+                if registry is None:
+                    registry = PersistentBlackballRegistry(
+                        "runtime/blackball-registry.sqlite3")
+                    self.server.blackball_registry = registry
+                handler = (handle_blackball_list if path.endswith("/list")
+                           else handle_blackball)
+                self._send_json(200, handler(
+                    self.server.multisession_key_service, registry,
+                    self._read_json()))
+                return
+            if path == "/api/hub/v1/integrated-economics":
+                from main_computer.stable_hub_integrated_economics import (
+                    handle_integrated_economics)
+                from main_computer.stable_hub_blackball_store import (
+                    PersistentBlackballRegistry)
+                registry = getattr(self.server, "blackball_registry", None)
+                if registry is None:
+                    registry = PersistentBlackballRegistry(
+                        "runtime/blackball-registry.sqlite3")
+                    self.server.blackball_registry = registry
+                self._send_json(200, handle_integrated_economics(
+                    self.server.multisession_key_service, registry,
+                    self.server.worker_market_directory,
+                    self._read_json()))
+                return
             if path == "/api/hub/v1/credits/multisession-keys/revoke":
                 self._send_json(200, self.server.multisession_key_service.revoke_key(self._read_json()))
                 return

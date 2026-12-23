@@ -76,7 +76,7 @@ class LiveRuntime:
             path, info = model_file(model_tag=MODEL_TAG,
                                     trust_model_manifest=True)
         self.info = info
-        self.model = PythonModel(path, context=4096, gpu_layers=99,
+        self.model = PythonModel(path, context=8192, gpu_layers=99,
                                  batch=128, max_tokens=64, seed=42)
 
     def generate(self, prompt):
@@ -110,6 +110,31 @@ class LiveRuntime:
         regen = self.generate(prompt)
         return {"match": regen["text"].strip() == text.strip(),
                 "check_seconds": regen["generation_seconds"]}
+
+    def kv_copy_test(self, prompt):
+        import time, tempfile, os
+        ids=self.model.tokenize(self.model.render(prompt,False))
+        self.model.reset()
+        t0=time.perf_counter(); self.model.prefill(ids)
+        cold=time.perf_counter()-t0
+        state=self.model.save_state_ram()
+        self.model.reset()
+        t0=time.perf_counter(); self.model.load_state_ram(state)
+        ram=time.perf_counter()-t0
+        self.model.position=len(ids)
+        with tempfile.NamedTemporaryFile(delete=False) as f:
+            f.write(state); path=f.name
+        self.model.reset()
+        t0=time.perf_counter()
+        with open(path,'rb') as f:
+            data=f.read()
+        self.model.load_state_ram(data)
+        disk=time.perf_counter()-t0
+        os.unlink(path)
+        return {"tokens":len(ids),"state_bytes":len(state),
+                "cold_prefill_s":round(cold,4),
+                "ram_copy_s":round(ram,4),
+                "disk_copy_s":round(disk,4)}
 
     def close(self):
         self.model.close()
@@ -413,6 +438,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--fake", action="store_true",
                         help="deterministic fake runtime (policy only)")
+    parser.add_argument("--docker", action="store_true",
+                        help="opt-in Docker guest verification path")
+    parser.add_argument("--model", default=MODEL_TAG)
     parser.add_argument("--guest", action="store_true",
                         help=argparse.SUPPRESS)
     parser.add_argument("--gguf", help=argparse.SUPPRESS)
@@ -420,10 +448,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     runtime = None
     try:
-        if not args.fake and not args.guest:
+        if args.docker and not args.fake and not args.guest:
             report, _rc = docker_run()
+        elif args.fake:
+            runtime = FakeRuntime()
+            report = run(runtime, out_dir=args.out)
+        elif args.guest:
+            runtime = LiveRuntime(args.gguf)
+            report = run(runtime, out_dir=args.out)
         else:
-            runtime = FakeRuntime() if args.fake else LiveRuntime(args.gguf)
+            from tools.wec_guest import default_runtime
+            runtime = default_runtime(model_tag=args.model)
             report = run(runtime, out_dir=args.out)
     except Exception as exc:
         print(json.dumps({"verdict": "SMOKE",

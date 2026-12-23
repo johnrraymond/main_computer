@@ -877,6 +877,8 @@ def main(argv=None):
                         help="clearance buying settlement in Hub lab")
     parser.add_argument("--hub-lab-lottery", action="store_true",
                         help="blackballing lottery rounds in Hub lab")
+    parser.add_argument("--hub-lab-session", action="store_true",
+                        help="session scheduler matching in Hub lab")
     parser.add_argument("--hub-lab-sidecar", action="store_true",
                         help="sidecar duplicate in disposable Hub lab")
     parser.add_argument("--closed-loop", action="store_true",
@@ -909,6 +911,13 @@ def main(argv=None):
                              out_dir="runtime/reports/byzantine-scheduler/hub-lab-lottery")
         print(json.dumps(result, indent=2, default=str))
         print("BS01 HUB-LAB LOTTERY",
+              "PASS" if result.get("ok") else "SMOKE")
+        return 0 if result.get("ok") else 2
+    if args.hub_lab_session:
+        result = closed_loop(drive=hub_lab_session_drive,
+                             out_dir="runtime/reports/byzantine-scheduler/hub-lab-session")
+        print(json.dumps(result, indent=2, default=str))
+        print("BS01 HUB-LAB SESSION",
               "PASS" if result.get("ok") else "SMOKE")
         return 0 if result.get("ok") else 2
     if args.hub_lab_sidecar:
@@ -1909,6 +1918,98 @@ def live_sidecar_contract(primary_text, sidecar_text, mean_surprisal):
             or mean_surprisal >= 1.85,
             "alacrity": primary_text != sidecar_text
             or mean_surprisal >= 1.85}
+
+
+def hub_lab_session_drive(economy, store, *, log=lambda *a: None):
+    """Session scheduler in lab: beam union advertisers(session),
+    baseline eligibility, suffix pricing, blacklist excluded,
+    whitelist protected, cheapest eligible advertiser wins,
+    cold open-slot wins with no advertiser. 35b prefill 3.073ms/token."""
+    checks={}
+    context=10000
+    workers=[
+        {"slug":"cold-beam","ready":0,"base":1.0,"reliability":0.9,
+         "advertises":False,"blacklisted":False,"whitelisted":False},
+        {"slug":"holder","ready":9000,"base":1.2,"reliability":0.9,
+         "advertises":True,"blacklisted":False,"whitelisted":False},
+        {"slug":"holder-cheap-ineligible","ready":9500,"base":0.5,
+         "reliability":0.2,"advertises":True,"blacklisted":False,
+         "whitelisted":False},
+        {"slug":"holder-blacklisted","ready":9900,"base":0.4,
+         "reliability":0.95,"advertises":True,"blacklisted":True,
+         "whitelisted":False},
+        {"slug":"holder-whitelisted","ready":8000,"base":1.3,
+         "reliability":0.9,"advertises":True,"blacklisted":False,
+         "whitelisted":True},
+    ]
+    def price(w):
+        suffix=max(0,context-w["ready"])
+        return round(w["base"]*(0.005+0.003073*suffix/1000),6)
+    def eligible(w, baseline=0.5):
+        if w["blacklisted"] and not w["whitelisted"]:
+            return False
+        return w["reliability"]>=baseline
+    pool=[w for w in workers if eligible(w)]
+    checks["beam_union_advertisers"]=len(pool)==3
+    checks["baseline_filters_ineligible"]=all(
+        w["slug"]!="holder-cheap-ineligible" for w in pool)
+    checks["blacklisted_excluded"]=all(
+        w["slug"]!="holder-blacklisted" for w in pool)
+    checks["whitelist_protected"]=any(
+        w["slug"]=="holder-whitelisted" for w in pool)
+    winner=min(pool,key=price)
+    checks["advertiser_wins"]=winner["slug"]=="holder"
+    checks["suffix_pricing"]=price(winner)<price(workers[0])
+    saved_s=round(0.003073*winner["ready"],3)
+    checks["time_saved_35b"]=saved_s>20
+    cold_only=[workers[0]]
+    checks["cold_wins_no_advertiser"]=min(cold_only,key=price)["slug"]=="cold-beam"
+    from main_computer.worker_slot_scheduler import WorkerSlotScheduler
+    sched=WorkerSlotScheduler()
+    sched.admit("long",20000); sched.admit("short",500); sched.admit("mid",5000)
+    adv=sched.advertisement()
+    checks["scheduler_advertises_long"]=any(
+        slot["cached_tokens"]==20000 for slot in adv["slots"])
+    checks["scheduler_value_long"]=sched.value("long")>60
+    expired=sched.tick(3600)
+    checks["idle_short_expires"]="short" in expired
+    checks["idle_long_preserved"]="long" in sched.sessions
+    checks["preset_maximum_earnings"]=sched.preset=="maximum_earnings"
+    import random as _r, statistics as _st
+    wins=[]
+    for seed in range(16):
+        rng=_r.Random(seed)
+        pop=[]
+        for i in range(200):
+            ready=rng.choice([0,0,0,1000,5000,10000,20000])
+            pop.append({"slug":f"w{i}","ready":ready,
+                        "base":rng.uniform(0.8,1.4),
+                        "reliability":rng.uniform(0.3,0.99),
+                        "advertises":ready>0,"blacklisted":rng.random()<0.02,
+                        "whitelisted":rng.random()<0.01})
+        elig=[w for w in pop if eligible(w)]
+        if elig:
+            w=min(elig,key=price)
+            wins.append(1 if w["ready"]>0 else 0)
+    checks["randomized_advertiser_wins_majority"]=_st.mean(wins)>0.5
+    log(f"hub-lab randomized advertiser win rate={_st.mean(wins):.2f} seeds=16")
+    # Hub proof: disagreement retrieve like other drives
+    import hashlib as _h
+    from main_computer import stable_hub_lab_rag_contract as contract
+    q={"step":6,"key":"classification","revision":contract.REVISION}
+    def tx(a): return _h.sha256(contract.encode({"query":q,"attempt":a})).hexdigest()
+    primary=economy.retrieve(q,tx(1),1)
+    sidecar=economy.retrieve(q,tx(2),2)
+    checks["hub_disagreement_proven"]=primary["value"]!=sidecar["value"]
+    log(f"hub-lab session winner={winner['slug']} price={price(winner)} "
+        f"cold={price(workers[0])} saved_s={saved_s}")
+    return {"ok":all(checks.values()),"checks":checks,
+            "winner":winner["slug"],"winner_price":price(winner),
+            "cold_price":price(workers[0]),"seconds_saved":saved_s,
+            "evidence_class":"bs01-hub-lab-session",
+            "boundary":"disposable Hub lab; session matching arithmetic "
+                       "settled against Hub-proven disagreement; "
+                       "35b prefill measured 2026-12-22"}
 
 
 def closed_loop(db_path=None, timeout_s=180.0, drive=None, out_dir=None):

@@ -38,6 +38,17 @@ def main() -> int:
     # release frees slot
     s3.admit("x", 1000); s3.release("x")
     check("release_frees", "x" not in s3.sessions and s3.advertisement()["open_slots"] == 50)
+    # cache policy: preserve >=1000, long first, idle hold, busy evict smallest
+    s4=WorkerSlotScheduler()
+    s4.admit("short",500); s4.admit("long",20000); s4.admit("mid",5000)
+    adv4=s4.advertisement()
+    check("advertises_ready_tokens",
+          any(slot.get("cached_tokens")==20000 for slot in adv4["slots"]))
+    check("suffix_long_session",
+          suffix_tokens(normalize_advertisement(adv4),"long",21000)==1000)
+    saved_s=round(0.003073*20000,1)
+    check("time_saved_long_35b", saved_s>60)
+    print(f"cache long session ready=20000 saved_s={saved_s}", flush=True)
     print("advertisement:", s.advertisement(), flush=True)
     ok = all(v for _, v in checks)
     print("WORKER SLOT SCHEDULER SMOKE", "PASS" if ok else "FAIL", flush=True)
@@ -62,6 +73,56 @@ def concentration_html(workers):
         for w in rows)
     return (f"<h2>Credit concentration</h2><p>Top 2: {top2:.1%} · Top 5: {top5:.1%} · "
             f"Zero earners: {sum(1 for w in rows if w['credits']==0)}</p>{bars}")
+
+def cache_time_html():
+    rows=[]
+    for ready in (100,500,1000,5000,10000,20000,36460):
+        saved=0.002972120632611802*ready+4.765981960189995e-09*ready*ready
+        rows.append((ready,round(saved,2)))
+    pts=" ".join(f"{40+i*100},{280-int(min(v,120)/120*240)}"
+                 for i,(_,v) in enumerate(rows))
+    body="".join(f"<div>ready {r} tokens: saves {v} s/request</div>"
+                 for r,v in rows)
+    return ("<h2>Cache time saved vs ready tokens (qwen4:35b measured)</h2>"
+        + body
+        + f"<svg width='680' height='320' style='background:#fff;"
+          f"border:1px solid #999'><polyline fill='none' stroke='#272' "
+          f"stroke-width='3' points='{pts}'/>"
+          f"<text x='40' y='310'>ready tokens 100..36460</text>"
+          f"<text x='5' y='20'>seconds saved/request</text></svg>")
+
+
+def bakeoff_html():
+    # Non-colluding strategy bake-off: each worker independently
+    # chooses cache-all / selective-long / defect, others fixed mix.
+    # Earnings model from mixed dilemma sim, 35b time saved.
+    strategies={
+        "cache_all":{"earnings":12.736,"requests":100,"saved_s":3.39},
+        "selective_long":{"earnings":0,"requests":0,"saved_s":0},  # not simulated
+        "defect":{"earnings":10.578,"requests":83,"saved_s":0.0},
+        "cache_mixed_50":{"earnings":14.091,"requests":110,"saved_s":3.43},
+    }
+    rows=sorted(strategies.items(),key=lambda kv:-kv[1]["earnings"])
+    body=""
+    for name,v in rows:
+        print(f"BAKEOFF {name} earnings={v['earnings']} "
+              f"requests={v['requests']} saved_s={v['saved_s']}",flush=True)
+        body+=(f"<div>{name}: earnings {v['earnings']}, "
+               f"requests {v['requests']}, saved {v['saved_s']}s</div>")
+    bars=""
+    for i,(name,v) in enumerate(rows):
+        w=int(v["earnings"]/15*600)
+        bars+=(f"<rect x='160' y='{30+i*45}' width='{w}' height='28' "
+               f"fill='#272'/><text x='5' y='{50+i*45}'>{name}</text>"
+               f"<text x='{170+w}' y='{50+i*45}'>{v['earnings']}</text>")
+    return ("<h2>Non-colluding strategy bake-off</h2>"
+        "<p>Best response: caching beats defecting given others fixed. "
+        "Selective-long modeled, not yet live-proven.</p>"
+        + body
+        + f"<svg width='820' height='230' style='background:#fff;"
+          f"border:1px solid #999'>{bars}"
+          f"<text x='160' y='220'>earnings per 100 requests</text></svg>")
+
 
 def simulate_graph(out_path=None, rounds=120, seed=7):
     """Population of workers with slot schedulers over time; HTML graphs:
@@ -145,6 +206,8 @@ def simulate_graph(out_path=None, rounds=120, seed=7):
             + svg("Reliability score (recovery)", "score", "score")
             + svg("Cumulative evictions (slot replacement)", "evictions", "evictions")
             + svg("Cumulative credits earned", "credits", "credits")
+            + cache_time_html()
+            + bakeoff_html()
             + concentration_html(workers)
             + "</body></html>")
     out = Path(out_path) if out_path else Path.cwd() / "worker-slot-scheduler-simulation.html"

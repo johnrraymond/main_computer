@@ -380,6 +380,14 @@ def _rewrite_packed_calls(code,specs,part):
 def _packed_body(name,body,spec):
     lines=body.splitlines()[1:]
     text='\n'.join(lines)
+    if spec['seam_types'] and spec['seam_types'][0]=='Bool':
+        bad=spec['seam_names'][0]
+        m=re.search(r'(?m)^(\s*)match '+re.escape(bad)+r':\n(\s*)case (True|False)\{\}:',text)
+        if m:
+            indent,case_indent,first=m.groups()
+            second='False' if first=='True' else 'True'
+            text=text[:m.start()]+indent+'match packed:\n'+case_indent+'case SCon{Chr{'+('49' if first=='True' else '48')+'},packed_rest}:'+text[m.end():]
+            text=re.sub(r'(?m)^'+re.escape(case_indent)+r'case '+second+r'\{\}:',case_indent+'case SCon{Chr{'+('48' if first=='True' else '49')+'},packed_rest}:',text,count=1)
     for idx,(a,t) in enumerate(zip(spec['seam_names'],spec['seam_types'])):
         expr='Link.arg_at('+str(idx)+'n,packed)'
         if t=='Bool':expr='Link.decBool('+expr+')'

@@ -40,6 +40,8 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Validate or run the stable Hub dev topology contract.",
     )
     parser.add_argument("--verify-chat", action="store_true", help="Run HCE offline chat qualification.")
+    parser.add_argument("--verify-integrated-economics", action="store_true",
+                        help="Auto-start smoke Hubs, issue MSK, drive integrated economics endpoint, cleanup children started.")
     parser.add_argument("--chat-stage", choices=list("ABCDEFG") + ["all"], default=None)
     parser.add_argument("--verify-bastion-recovery", action="store_true",
                         help="Qualify offline Bastioned Agent checkpoint rollback and restart.")
@@ -2463,6 +2465,76 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     _auto_children = []
+    if getattr(args, "verify_integrated_economics", False):
+        topology_pre = load_stable_hub_topology(args.topology)
+        cluster_file = Path(topology_pre.storage["cluster_file"])
+        if not cluster_file.is_absolute():
+            cluster_file = Path.cwd() / cluster_file
+        from tools.hub_crash_lab.run_lab import _preflight_local_docker_fdb
+        _preflight_local_docker_fdb(cluster_file)
+        children = _auto_start_cluster(args.topology)
+        try:
+            topology = load_stable_hub_topology(args.topology)
+            request_id = (args.request_hub_id
+                          if any(h.hub_id == args.request_hub_id
+                                 for h in topology.hubs)
+                          else topology.hubs[0].hub_id)
+            validate_id = (args.validate_hub_id
+                           if any(h.hub_id == args.validate_hub_id
+                                  for h in topology.hubs)
+                           else topology.hubs[-1].hub_id)
+            smoke = None
+            for attempt in range(1, 6):
+                try:
+                    smoke = build_stable_msk_smoke_result(
+                        topology_path=args.topology, wallet_path=args.wallet,
+                        request_hub_id=request_id,
+                        validate_hub_id=validate_id,
+                        timeout=max(args.startup_timeout, 30.0))
+                    break
+                except Exception as exc:
+                    print(f"integrated economics MSK attempt {attempt}/5: {exc}",
+                          flush=True)
+                    if attempt == 5:
+                        raise
+                    time.sleep(5.0)
+            hub = topology.hub_by_id(request_id)
+            from tools.stable_hub_lab.integrated_economics import report
+            from tools.worker_calibration import calibrate
+            payload = {
+                "multisession_authorization": {
+                    "kind": "multisession_key",
+                    "multisession_key_id": smoke["multisession_key_id"]},
+                "calibration_rows": calibrate(fake=True)["rows"],
+                "blackball_target": "liar",
+                "blackball_target_address":
+                    "0x0000000000000000000000000000000000000002",
+                "proof_skeleton": "proof-skeleton-liar",
+                "workers": [
+                    {"name": "honest", "wallet_address": "0x0000000000000000000000000000000000000001", "actual_seconds": 20},
+                    {"name": "liar", "wallet_address": "0x0000000000000000000000000000000000000002", "actual_seconds": 500},
+                    {"name": "empty", "wallet_address": "0x0000000000000000000000000000000000000003", "actual_seconds": 1,
+                     "script_present": False},
+                    {"name": "partial", "wallet_address": "0x0000000000000000000000000000000000000004", "actual_seconds": 5,
+                     "partial": True},
+                    {"name": "ring0", "wallet_address": "0x0000000000000000000000000000000000000005", "actual_seconds": 20}]}
+            hub_result = _post_json_url(
+                hub.hub_url.rstrip("/") + "/api/hub/v1/integrated-economics",
+                payload, timeout=max(args.startup_timeout, 30.0))
+            result = {"fake": True,
+                      "dashboard": hub_result.get("dashboard", {}),
+                      "checks": hub_result.get("checks", {}),
+                      "verdict": hub_result.get("verdict", "FAIL")}
+            rep = report(result)
+            print(rep["report"], flush=True)
+            print(json.dumps({"slug": rep["slug"],
+                              "checks": result["checks"],
+                              "verdict": rep["verdict"]}, indent=2))
+            print("INTEGRATED ECONOMICS " + rep["verdict"])
+            print(rep["report"])
+            return 0 if rep["verdict"] == "PASS" else 1
+        finally:
+            _terminate_children(children)
     if getattr(args, "verify_stress", False) and getattr(args, "auto_cluster", False):
         _auto_children = _auto_start_cluster(args.topology)
         import atexit

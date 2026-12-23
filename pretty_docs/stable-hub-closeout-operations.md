@@ -186,3 +186,99 @@ blacklisting needs no close-out cost and no scheduler draw: say-so
 authority. Time-gated bridged credit removal drain slows exit so
 polluters cannot yank credits before confiscation. Sim:
 `--wealth-lottery`.
+
+## Deterministic completion audit (2026-12-22)
+
+NanoJev latent detection is tabled until this audit is proven in the
+smoke test. Workers run the agreed model at temperature 0.0 always.
+Users who want variation supply random variation in their own prompt;
+the prompt, including that variation, is fixed and hashed into the
+receipt before work is assigned. Given that exact prompt, the
+completion is a deterministic function. A redo that diverges at a
+highly surprising token is evidence something happened to the result:
+tampering, a different model, or a different prompt than claimed.
+Near-tie divergence is weaker evidence and must be weighed by
+certainty, never treated as blackball-grade by itself.
+
+Detection stack, proven on the larger model through managed
+llama-server (Docker retained opt-in only, `WEC_RUNTIME=docker` or
+`--docker`): token surprisal, moving windows (width 4/8/16, every
+token in checked windows, length cannot dilute), top-3 mean, and
+localized deterministic redo from just before the most surprising
+token. Short no-think probe, 12 samples: natural mean max 0.07,
+tampered mean min 1.38; window8 natural max 0.087, tampered min
+1.55; top3 natural max 0.23, tampered min 4.13; redo natural match
+12/12, tampered match 0/12. Thinking-enabled long-completion variant
+is in the same probe; its run is still owed.
+
+Forgery framing: constructing a low-surprisal fabrication under a
+fixed, hashed prompt is an inversion problem. Forward computation is
+cheap; finding a prompt, variation, splice, or steering that makes
+the model produce a chosen fabrication while appearing to answer the
+user's prompt should be expensive unless the adversary knows how to
+steer the completion away from the truth into the fabrication.
+Semantic steering is trivial only if the adversary may choose the
+prompt, which prompt binding forbids. Inversion cost must be
+measured empirically (adversary budget, methods, attempts to first
+low-surprisal forgery passing window and redo); a language model is
+not a cryptographic hash and one-wayness is not claimed as proven.
+
+Certainty audit and branchpoint tree: a completion is a path through
+a tree of possible continuations. Each endpoint is scored by
+surprisal and margin over the best alternative; a sorting function
+over weakness (surprisal, low margin, window score) pinpoints each
+branchpoint in the intelligence, weakest first. High-certainty
+endpoints are forced tokens with nowhere for pollution to hide.
+Low-certainty endpoints are where steering is cheap, forgeries can
+be low-surprisal, and honest divergence is possible. Sidecar checks
+are spent on the weakest endpoints first (clearance budget), each
+sidecar redoing that endpoint deterministically and independently.
+Closing the tree out means every branchpoint above a stated weakness
+threshold is checked and the unchecked remainder is only forced
+tokens with bounded unexplored probability mass.
+
+Spot checks and pollution bound: as the bigger branchpoints close,
+remaining weakness flattens and the next endpoint picked in the
+cycle becomes more random among the remainder. That randomness is
+required: predictable checking lets pollution move to unchecked
+endpoints, while random spot checks give an unbiased sample and a
+statistical bound on unseen pollution at stated confidence. The
+hope is there is no pollution to pick and the audit picks our own
+genuine branchpoints, confirming them and calibrating the evidence
+rule. NanoJev returns only if it shrinks the remainder or catches
+pollution inside open branches better than additional spot checks
+for the same cost.
+
+Smoke: `python -u -m tools.wec_guest --audit --model qwen4:35b-a3b-q4_K_M`
+(certainty audit, weakest endpoints, sidecar redo; natural must
+reproduce, tampered must diverge). Low-surprise forgery dataset
+generator v346 is known flawed (holdout leaks by prompt, answer in
+math prompt, no low-surprise filter) and must not be used as
+evidence about low-surprise forgeries without correction.
+
+Uncertainty accounting: each endpoint contributes a weakness value;
+the script accumulates total uncertainty, checked uncertainty (the
+sidecar-checked weakest endpoints), remainder, and coverage. A
+script is closed out when coverage is at least 90% or the remainder
+is below 0.5 nats. The accumulated uncertainty is the value at risk
+on that script: high-uncertainty scripts need more sidecar budget
+to close, low-uncertainty scripts close cheaply, and the remainder
+is the quantified pollution that could remain unseen on that script.
+
+Duty cycle (agent smoke): completions are scripts. Improbability
+builds up as completions arrive and need to be looked at; total
+close-out speed is what lets accumulated uncertainty be held under
+threshold. The duty cycle is simple: close the current script first;
+if bits of uncertainty are over threshold, lower uncertainty by
+checking weakest endpoints; then resume closing scripts, backfilling
+whole scripts largest remainder first until a new completion arrives
+and takes priority. Implemented as `MonitorSubchats.duty_cycle` with
+`uncertainty_threshold` default 1.0 nat, connected to the audit
+simulation backfile use case.
+
+Paranoia flag: the last agent flag is per chat. A chat marked
+paranoia gets a lowered uncertainty threshold (default factor 0.1),
+deeper checking, and duty-cycle priority after the current script.
+Paranoia is priced checking depth. It does not change the evidence
+rule and it is not suspicion of content; we only care whether the
+completion is a forgery.

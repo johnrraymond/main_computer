@@ -11,6 +11,60 @@ import time
 
 
 def load_binding(require_gpu=True):
+    # Preload DLL sequence proven on user machine 2026-12-22:
+    # Ollama cuda_v13 runtimes + venv llama_cpp ggml/llama, GPU offload True.
+    import os, sys
+    if sys.platform.startswith("win"):
+        import ctypes
+        root=os.path.join(sys.prefix,"Lib","site-packages")
+        llama=os.path.join(root,"llama_cpp","lib")
+        torch_lib=os.path.join(root,"torch","lib")
+        cuda=os.path.join(os.environ.get("LOCALAPPDATA",""),
+            "Programs","Ollama","lib","ollama","cuda_v13")
+        system=os.path.join(os.environ.get("WINDIR",r"C:\Windows"),"System32")
+        for _p in (llama,cuda,torch_lib,system):
+            if os.path.isdir(_p):
+                try:
+                    os.add_dll_directory(_p)
+                except Exception:
+                    pass
+        sequence=[
+            (system,"VCOMP140.DLL"),
+            (cuda,"VCRUNTIME140.dll"),
+            (cuda,"VCRUNTIME140_1.dll"),
+            (cuda,"MSVCP140.dll"),
+            (cuda,"cudart64_13.dll"),
+            (cuda,"cublasLt64_13.dll"),
+            (cuda,"cublas64_13.dll"),
+            (llama,"ggml-base.dll"),
+            (llama,"ggml-cpu.dll"),
+            (llama,"ggml-cuda.dll"),
+            (llama,"ggml.dll"),
+            (llama,"llama.dll"),
+        ]
+        for _dir,_name in sequence:
+            _path=os.path.join(_dir,_name)
+            if os.path.isfile(_path):
+                try:
+                    ctypes.WinDLL(_path)
+                except OSError:
+                    pass
+        # Register Ollama ggml backends explicitly (proven 2026-12-22).
+        try:
+            _root=os.path.join(os.environ.get("LOCALAPPDATA",""),
+                "Programs","Ollama","lib","ollama")
+            _cuda=os.path.join(_root,"cuda_v13")
+            os.environ["PATH"]=os.pathsep.join([_root,_cuda,os.environ.get("PATH","")])
+            for _p in (_root,_cuda):
+                if os.path.isdir(_p):
+                    os.add_dll_directory(_p)
+            _ggml=ctypes.CDLL(os.path.join(_root,"ggml.dll"))
+            _ggml.ggml_backend_load.argtypes=[ctypes.c_char_p]
+            _ggml.ggml_backend_load.restype=ctypes.c_void_p
+            _ggml.ggml_backend_load(os.fsencode(os.path.join(_root,"ggml-cpu-x64.dll")))
+            _ggml.ggml_backend_load(os.fsencode(os.path.join(_cuda,"ggml-cuda.dll")))
+        except Exception:
+            pass
     try:
         import llama_cpp as api
         import numpy as np
@@ -24,6 +78,24 @@ def load_binding(require_gpu=True):
     missing = [name for name in required if not callable(getattr(api, name, None))]
     if missing:
         raise RuntimeError('Python binding lacks required native API: '+', '.join(missing))
+    # Register ggml backends from Ollama plugin folders if API exists.
+    import os as _os
+    for _fn in ("ggml_backend_load_all_from_path","llama_backend_load_all_from_path",
+                "ggml_backend_load_all"):
+        _f=getattr(api,_fn,None)
+        if callable(_f):
+            for _cand in (
+                _os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\lib\ollama\cuda_v12"),
+                _os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\lib\ollama"),
+            ):
+                try:
+                    _f(_cand.encode())
+                except Exception:
+                    try:
+                        _f(_cand)
+                    except Exception:
+                        pass
+            break
     gpu = bool(api.llama_supports_gpu_offload())
     if require_gpu and not gpu:
         raise RuntimeError('Installed binding has no GPU offload support; check the Docker runtime, or explicitly select --gpu-layers 0')
@@ -181,6 +253,39 @@ class PythonModel:
             rows.append(self.np.ctypeslib.as_array(ptr,shape=(self.n_vocab,)).copy())
         self.position += n
         return rows
+
+    def state_size(self, seq_id=0):
+        fn=getattr(self.api,'llama_state_seq_get_size',None)
+        if fn:
+            try:
+                return int(fn(self.ctx,seq_id))
+            except TypeError:
+                return int(fn(self.ctx))
+        fn=getattr(self.api,'llama_state_get_size',None)
+        return int(fn(self.ctx)) if fn else None
+
+    def save_state_ram(self):
+        import ctypes
+        size=self.state_size()
+        if not size or size>500_000_000:
+            raise RuntimeError(f'llama_state_get_size bad: {size}')
+        buf=(ctypes.c_ubyte*size)()
+        fn=getattr(self.api,'llama_state_seq_get_data',None) or self.api.llama_state_get_data
+        try:
+            written=int(fn(self.ctx,buf,size,0))
+        except TypeError:
+            written=int(fn(self.ctx,buf,size))
+        return bytes(buf[:written])
+
+    def load_state_ram(self,data):
+        import ctypes
+        buf=(ctypes.c_ubyte*len(data)).from_buffer_copy(data)
+        fn=getattr(self.api,'llama_state_seq_set_data',None) or self.api.llama_state_set_data
+        try:
+            read=int(fn(self.ctx,buf,len(data),0))
+        except TypeError:
+            read=int(fn(self.ctx,buf,len(data)))
+        return read
 
     def prefill(self, ids):
         ids=list(ids)

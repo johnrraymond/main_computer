@@ -18,9 +18,20 @@ def _manifests(base: Path, marker: str = "a") -> Path:
     return base
 
 
+def _artifacts(source: Path) -> None:
+    for rel in (
+        "contracts/out/XLagBridgeReserve.sol/XLagBridgeReserve.json",
+        "contracts/out/HubCreditBridgeEscrow.sol/HubCreditBridgeEscrow.json",
+    ):
+        path = source / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+
+
 def test_provision_from_source_writes_receipt(tmp_path):
     source = tmp_path / "dev"
     _manifests(source / "runtime" / "deployments")
+    _artifacts(source)
     root = tmp_path / "candidate"
     receipt = provision_deployment_manifests(source, root)
     assert receipt["explicit_source"] is False
@@ -35,6 +46,7 @@ def test_provision_from_source_writes_receipt(tmp_path):
 def test_provision_idempotent(tmp_path):
     source = tmp_path / "dev"
     _manifests(source / "runtime" / "deployments")
+    _artifacts(source)
     root = tmp_path / "candidate"
     provision_deployment_manifests(source, root)
     receipt = provision_deployment_manifests(source, root)
@@ -44,6 +56,7 @@ def test_provision_idempotent(tmp_path):
 def test_provision_explicit_root_override(tmp_path):
     explicit = _manifests(tmp_path / "elsewhere")
     root = tmp_path / "candidate"
+    _artifacts(tmp_path / "dev")
     receipt = provision_deployment_manifests(tmp_path / "dev", root, explicit)
     assert receipt["explicit_source"] is True
 
@@ -56,6 +69,7 @@ def test_provision_missing_source_fails_named(tmp_path):
 def test_provision_divergence_refused(tmp_path):
     source = tmp_path / "dev"
     _manifests(source / "runtime" / "deployments", marker="a")
+    _artifacts(source)
     root = tmp_path / "candidate"
     provision_deployment_manifests(source, root)
     _manifests(source / "runtime" / "deployments", marker="b")

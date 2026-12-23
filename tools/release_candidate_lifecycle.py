@@ -127,10 +127,44 @@ def provision_deployment_manifests(source, root, manifests_root=None):
                             'source_name': src.parent.name + '/latest.json'}
         print(f'RELEASE_HARNESS DEPLOYMENT_MANIFEST {network} {action} sha256={digest}',
               flush=True)
+    # Genesis reconstruction needs compiled contract artifacts that live
+    # under ignored runtime/contracts-out in the operator tree; the freeze
+    # cannot capture them.  Provision first existing candidate per artifact.
+    artifact_groups = {
+        'XLagBridgeReserve': (
+            'runtime/smoke-besu-qbft-four-validators/reserve-foundry/out/XLagBridgeReserve.sol/XLagBridgeReserve.json',
+            'contracts/out/XLagBridgeReserve.sol/XLagBridgeReserve.json'),
+        'HubCreditBridgeEscrow': (
+            'runtime/genesis-hub-credit-escrow-foundry/out/HubCreditBridgeEscrow.sol/HubCreditBridgeEscrow.json',
+            'contracts/out/HubCreditBridgeEscrow.sol/HubCreditBridgeEscrow.json'),
+    }
+    artifacts = {}
+    for name, rels in artifact_groups.items():
+        src = next((Path(source) / r for r in rels
+                    if (Path(source) / r).is_file()), None)
+        rc.require(src is not None,
+                   f'GENESIS_CONTRACT_ARTIFACT_SOURCE_MISSING artifact={name}')
+        rel = src.relative_to(Path(source))
+        dst = Path(root) / rel
+        digest = _sha256(src)
+        if dst.is_file():
+            rc.require(_sha256(dst) == digest,
+                       f'GENESIS_CONTRACT_ARTIFACT_DIVERGES artifact={name}')
+            action = 'already-provisioned'
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            rc.require(_sha256(dst) == digest,
+                       f'GENESIS_CONTRACT_ARTIFACT_COPY_MISMATCH artifact={name}')
+            action = 'provisioned'
+        artifacts[name] = {'sha256': digest, 'action': action,
+                           'path': rel.as_posix()}
+        print(f'RELEASE_HARNESS GENESIS_ARTIFACT {name} {action} sha256={digest}',
+              flush=True)
     receipt_path = Path(root) / PROVISIONING_RECEIPT
     receipt = {'schema': 'main-computer.deployment-manifest-provisioning.v1',
                'explicit_source': manifests_root is not None,
-               'manifests': entries}
+               'manifests': entries, 'genesis_artifacts': artifacts}
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = receipt_path.with_suffix('.partial')
     tmp.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n', encoding='utf-8')
