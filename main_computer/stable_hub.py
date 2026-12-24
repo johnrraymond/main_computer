@@ -1579,7 +1579,13 @@ class StableHubRequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, reply)
 
     def _work_payloads_match(self, left: Any, right: Any) -> bool:
+        # Stored session work is a summary (metadata + work_sha256, never
+        # prompt bodies); compare incoming work by that hash when present.
         try:
+            if isinstance(left, dict) and left.get("work_sha256"):
+                import hashlib as _hashlib
+                raw = json.dumps(right, sort_keys=True, default=str).encode("utf-8")
+                return _hashlib.sha256(raw).hexdigest() == left["work_sha256"]
             return json.dumps(left, sort_keys=True, separators=(",", ":")) == json.dumps(
                 right,
                 sort_keys=True,

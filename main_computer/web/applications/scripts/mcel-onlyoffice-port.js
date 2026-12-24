@@ -60,7 +60,13 @@
   function create(getHost,getFile,{fetcher=global.fetch.bind(global),mount=mountEditor,onStatus=()=>{},onIdle=()=>{},admitTransition=()=>true}={}){
     let busy=false,closed=false,active='',editor=null,known=new Set(),writtenPath='',pending=null,editorToken='',selectionEpoch=0,selectionPending=false;
     function authorize(req){const name=req?.intentId?.replace(/^intent:/,''),r=rules[name];return !closed&&!!r&&req.appId==='onlyoffice'&&req.intentId==='intent:'+name&&req.effectId==='effect:'+name+'.request'&&req.capabilityId==='capability:'+r[0]&&req.operation===r[1]&&req.runtimeMethod===r[2]&&req.risk===r[3]&&Object.keys(req.arguments||{}).sort().join('|')===r[4].slice().sort().join('|')&&Object.values(req.arguments||{}).every(v=>typeof v==='string');}
-    async function post(route,body={}){const response=await fetcher('/api/applications/onlyoffice/'+route,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok||data.ok!==true)throw Error(data.error||'HTTP '+response.status);if(closed)throw Error('Application closed');return data;}
+    let parityRequestId=0;
+    function parityTransport(detail){try{global.document?.dispatchEvent(new global.CustomEvent('mcel:parity-transport',{detail}));}catch(_){}}
+    async function post(route,body={}){const endpoint='/api/applications/onlyoffice/'+route,requestId=++parityRequestId,start=performance.now();let status=0;
+      parityTransport({phase:'request',requestId,endpoint,method:'POST'});
+      try{const response=await fetcher(endpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});status=response.status;const data=await response.json();if(!response.ok||data.ok!==true)throw Error(data.error||'HTTP '+response.status);if(closed)throw Error('Application closed');
+        parityTransport({phase:'response',requestId,endpoint,status,outcome:'http-ok',durationMs:Math.round(performance.now()-start)});return data;
+      }catch(error){parityTransport({phase:'response',requestId,endpoint,status,outcome:status>=400?'http-failed':'rejected',durationMs:Math.round(performance.now()-start)});throw error;}}
     async function list(settlement){const data=await post('files');const rows=(data.files||[]).map(f=>({path:String(f.path),size:Number(f.bytes||0).toLocaleString()+' B'}));
       const publish=()=>{known=new Set(rows.map(f=>f.path));};
       if(settlement)settlement.stageCommit(publish);else publish();return rows;}

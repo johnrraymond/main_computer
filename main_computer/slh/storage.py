@@ -14,7 +14,15 @@ import subprocess
 
 
 def machine_root() -> Path:
-    """Installation-owned runtime state, stable across working directories."""
+    """Installation-owned runtime state, stable across working directories.
+
+    Explicit bound external state (release certification against an operator
+    installation) may override via MAIN_COMPUTER_RUNTIME_STATE_ROOT; unset
+    means this installation's own runtime/state, never a guessed location.
+    """
+    override = os.environ.get('MAIN_COMPUTER_RUNTIME_STATE_ROOT', '').strip()
+    if override:
+        return Path(override).expanduser()
     return Path(__file__).resolve().parents[2] / 'runtime' / 'state'
 
 

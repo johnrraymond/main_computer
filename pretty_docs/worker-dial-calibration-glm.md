@@ -1,7 +1,8 @@
 # Worker dial section and calibration GLM
 
-Date: 2026-12-23. Status: design preserved for wiring; mockup approved
-for discussion, not yet production UI. Mockup image:
+Date: 2026-12-23. Status: wired into worker app 2026-12-23 (dial region, Calibrate
+button, observation shape, single-flight calibration record,
+offer advertisement). Live calibration click on user machine owed. Mockup image:
 `worker-dial-mockup.png` in monitor delivery files. Real calibration
 example slug: `20261223-000147-worker-calibration-9f45e76f`,
 model `qwen4:35b-a3b-q4_K_M`.

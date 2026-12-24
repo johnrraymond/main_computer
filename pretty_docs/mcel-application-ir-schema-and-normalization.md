@@ -1118,3 +1118,6 @@ The Counter-bounded projector now consumes normalized `mcel.application-ir.v1` a
 ### TL;DR
 
 The IR now has one proven round trip: DSL to IR to isolated Counter package to the same IR.
+
+## Exact decimal IR schema (SLV01E)
+A decimal schema node is `{kind:"decimal", precision?: nonnegative integer, minimum?: exact decimal text, maximum?: exact decimal text, exclusiveMinimum?: boolean, exclusiveMaximum?: boolean}`. Minimum/maximum are strings, never JSON numbers. Normalization preserves the strongest declared bounds and rejects contradictory bounds. Defaults and capability arguments conform only when they are exact decimal text satisfying precision and bounds; floating-point numbers do not conform. String observation schemas may bind directionally to decimal form fields, with empty/unavailable distinct from zero.

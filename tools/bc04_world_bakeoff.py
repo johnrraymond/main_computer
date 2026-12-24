@@ -14,6 +14,9 @@ import time
 import uuid
 
 ROOT=Path(__file__).resolve().parents[1]
+import sys as _sys
+try: _sys.stdout.reconfigure(encoding='utf-8',errors='replace')
+except Exception: pass
 GUEST=Path(__file__).with_name('bc04_world_bakeoff_guest.py')
 CANDIDATES={
  'infinigen':dict(repo='https://github.com/princeton-vl/infinigen.git',ref='refs/tags/v1.19.0',scope='native_asset_factory',tag='mc-bc04a-infinigen:local'),

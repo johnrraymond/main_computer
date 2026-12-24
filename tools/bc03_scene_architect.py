@@ -173,7 +173,12 @@ def validate(raw, domain, previous=None, *, author_envelope=False):
     if spec['counts']['vertices']>40_000 or spec['counts']['faces']>40_000: raise ValueError('experiment mesh budget exceeded')
     mats=spec['materials']; used={o['material'] for o in spec['objects']}
     if used!=set(mats) or len(mats)>3: raise ValueError('require 1..3 used materials, no unused materials')
-    if not 1<=sum('texture_prompt' in m for m in mats.values())<=2: raise ValueError('require 1..2 texture requests')
+    textured=[k for k,m in mats.items() if 'texture_prompt' in m]
+    if not 1<=len(textured)<=2:
+        if not textured:
+            first=sorted(mats)[0]
+            raise ValueError(f"require 1..2 texture requests: none present; add a texture_prompt field to material '{first}' only, for example \"texture_prompt\": \"brushed alloy surface with fine parallel striations\", and change nothing else")
+        raise ValueError(f"require 1..2 texture requests: {len(textured)} present in {textured}; remove texture_prompt from all except {textured[:2]} and change nothing else")
     if author_envelope:
         # Taguchi frob 2026-12-21: 12/14 frames CROPPED across domain/seed/
         # attempts/resolution; framing is systematic, not factor-tunable.

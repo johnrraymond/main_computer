@@ -87,7 +87,7 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
             for clause in clauses:
                 check_condition(clause, depth+1)
             return
-        if not {"state", "equals"} <= set(when) or set(when)-{"state","path","equals","maxAgeSeconds"}:
+        if "state" not in when or len({"equals","notEquals"} & set(when))!=1 or set(when)-{"state","path","equals","notEquals","maxAgeSeconds"}:
             raise ValueError("Unknown visibility condition fields")
         state_id = _ref(when["state"])
         target = states.get(state_id, {})
@@ -105,9 +105,9 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
             if schema.get("kind") != "record" or when["path"] not in schema.get("fields", {}):
                 raise ValueError("Visibility requires a declared record field")
             schema = schema["fields"][when["path"]]
-        value = when["equals"]
+        value = when.get("equals", when.get("notEquals"))
         valid = (schema.get("kind") == "string" and isinstance(value, str) and
-                 ("enum" not in schema or value in schema["enum"])) or (
+                 ("enum" not in schema or "notEquals" in when or value in schema["enum"])) or (
                  schema.get("kind") == "boolean" and type(value) is bool) or (
                  schema.get("kind") == "integer" and type(value) is int)
         if not valid:
@@ -287,7 +287,7 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
             return (1,identifier)
         return (order_in_rail.get(navigation_kinds.get(identifier),5),identifier)
     groups["navigation"].sort(key=navigation_rank)
-    if not any(n.get("nodeKind") in {"collection", "record-notebook", "operation-notebook"} for n in nodes):
+    if policy == POLICY and not any(n.get("nodeKind") in {"collection", "record-notebook", "operation-notebook"} for n in nodes):
         raise ValueError("P1 vertical slice requires an authentic keyed collection")
     # Application purpose controls organization, but cannot create reads, timers, or actions.
     order = ("navigation", "controls", "queries", "collection", "selection-echo", "operations", "task", "commands", "inspection", "results", "defaults", "evidence") if purpose == "monitor" else (
@@ -378,6 +378,20 @@ def synthesize_composition(ir: Mapping, *, policy: str = POLICY) -> dict:
                         recipe in {"collection", "results"} else [],
              "members": [{"ref": ident} for ident in groups[recipe]],
              "reasons": ["purpose:" + purpose, "verified-node-kinds", *sorted(set(source_reasons[i] for i in groups[recipe]))]})
+    # Density is the existing V1 semantic preference, not authored geometry.
+    # Do not silently apply it to unrelated nodes if synthesis merged/split
+    # the authored region. A preference requires one exact generated owner.
+    for authored in declared_intent.get("regions", []):
+        density = authored.get("prefer", {}).get("density")
+        if density is None:
+            continue
+        owned = {_ref(m) for m in authored["members"]}
+        matches = [r for r in regions if owned == {_ref(m) for m in r["members"]}]
+        if len(matches) != 1:
+            raise ValueError("Density preference requires intact generated region ownership: " + authored["id"])
+        target = matches[0]
+        target["preferences"] = {"density": density}
+        target["reasons"].append("authored-density:" + authored["id"] + ":" + density)
     # Inspector membership is explicit and validated against derived states;
     # a renderer-local selected key alone never manufactures an inspector.
     result = {"schema": SCHEMA, "policy": policy,

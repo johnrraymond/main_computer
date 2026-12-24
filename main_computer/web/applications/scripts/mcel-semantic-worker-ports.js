@@ -41,6 +41,12 @@
     "intent:refresh-identities":["worker-observer","identities","observeWorkerIdentities","external-read",[]],
     "intent:refresh-identity-status":["worker-observer","identity-status","observeWorkerIdentityStatus","external-read",[]],
     "intent:refresh-market-values":["worker-observer","market-values","observeWorkerMarketValues","external-read",[]],
+    "intent:refresh-calibration-dial":["worker-observer","calibration-dial","observeWorkerCalibrationDial","external-read",[]],
+    "intent:refresh-calibration-progress":["worker-observer","calibration-progress","observeWorkerCalibrationProgress","external-read",[]],
+    "intent:refresh-observed-behavior":["worker-observer","calibration-observed-behavior","observeWorkerCalibrationBehavior","external-read",[]],
+    "intent:refresh-progress-view":["worker-observer","calibration-progress-view","observeWorkerCalibrationProgressView","external-read",[]],
+    "intent:calibrate-worker":["worker-calibration-control","calibrate","runWorkerCalibration","consequential",["lifecycle"]],
+    "intent:cancel-calibration":["worker-calibration-control","cancel","cancelWorkerCalibration","consequential",["lifecycle"]],
     "intent:select-destination":["worker-destination-control","select","selectWorkerDestination","consequential",["network","requestedRing"]],
     "intent:commit-hub-choice":["worker-hub-choice-control","save","saveWorkerHubChoice","consequential",["network"]],
     "intent:disconnect":["worker-destination-control","disconnect","disconnectWorkerDestination","consequential",[]],
@@ -55,7 +61,7 @@
     "intent:save-requester":["worker-marketplace-settings","requester","saveMarketplaceRequester","consequential",
       ["remoteEnabled","remoteMode","remoteCreditsPerToken","remoteMaxOutputTokens","remoteDailyLimit","remoteAskBeforeSpend","remoteOnlyWhenBusy"]],
     "intent:save-market-profile":["worker-marketplace-settings","profile","saveWorkerMarketProfile","consequential",
-      ["discountDial","basePrice"]],
+      ["discountDial","basePrice","speedPromiseBucket"]],
     "intent:register-offer":["worker-marketplace-actions","register","registerMarketplaceOffer","consequential",[]],
     "intent:work-now":["worker-marketplace-actions","work-now","startMarketplaceWorkNow","consequential",["minutes"]],
     "intent:finish-work-now":["worker-marketplace-actions","finish","finishMarketplaceWorkNow","consequential",[]],
@@ -72,8 +78,7 @@
   const modes=new Set(["totally_idle","ai_idle"]);
   const remoteModes=new Set(["never","ask-when-busy","auto-when-busy"]);
   const own=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
-  const positiveDecimal=v=>typeof v==="string" && /^\d+(?:\.\d{1,18})?$/.test(v) &&
-    v.length<=38 && /[1-9]/.test(v);
+  const positiveDecimal=v=>(typeof v==="number"&&Number.isFinite(v)&&v>=1e-18)||(typeof v==="string" && /^\d+(?:\.\d{1,18})?$/.test(v) && v.length<=38 && /[1-9]/.test(v));
   const positiveInt=(v,max)=>Number.isSafeInteger(v)&&v>=1&&v<=max;
   const sellerKeys=["sellerTargetTokens","sellerCreditsPerToken","maxConcurrency","models","capability","executionMode"];
   const requesterKeys=["remoteEnabled","remoteMode","remoteCreditsPerToken","remoteMaxOutputTokens",
@@ -129,6 +134,13 @@
        !modes.has(data.policy.availabilityMode)||!remoteModes.has(data.policy.remoteMode))return false;
     return true;
   }
+  function validCalibrationLifecycle(row){
+    return plain(row) && keysEqual(row,["phase","revision","canStart","canCancel","progressSummary","measurementRevision"]) &&
+      ["IDLE","RUNNING","CANCELLING","COMPLETED","CANCELED","FAILED"].includes(row.phase) &&
+      Number.isSafeInteger(row.revision) && row.revision>=0 && Number.isSafeInteger(row.measurementRevision) && row.measurementRevision>=0 &&
+      row.canStart===(row.phase!=="RUNNING" && row.phase!=="CANCELLING") &&
+      row.canCancel===(row.phase==="RUNNING") && typeof row.progressSummary==="string";
+  }
   function specification(req){
     if(!plain(req)||req.appId!=="worker"||!plain(req.arguments))return null;
     const spec=requests[req.intentId];
@@ -136,7 +148,11 @@
        req.capabilityId!=="capability:"+spec[0]||req.operation!==spec[1]||
        req.runtimeMethod!==spec[2]||req.risk!==spec[3]||!keysEqual(req.arguments,spec[4]))return null;
     const args=req.arguments;
-    if(["intent:request-enrollment","intent:observe-enrollment"].includes(req.intentId)){
+    if(["intent:calibrate-worker","intent:cancel-calibration"].includes(req.intentId)){
+      const life=args.lifecycle;
+      if(!validCalibrationLifecycle(life) ||
+        !(req.intentId==="intent:calibrate-worker"?life.canStart:life.canCancel))return null;
+    }else if(["intent:request-enrollment","intent:observe-enrollment"].includes(req.intentId)){
       if(!short(args.deviceId,64)||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(args.deviceId)||
         !["local","slh","seh"].includes(args.transport)||!short(args.endpoint,512))return null;
     }else if(req.intentId==="intent:commit-hub-choice"){
@@ -166,14 +182,37 @@
     let identityAccepted=0;
     let observationIssued=0;
     let observationAccepted=0;
-    let selectedDestinationEpoch=0;
+    let selectedDestinationEpoch=0;let destinationInFlight=false;
     let operationInFlight=false;
+    // Calibration uses its own backend lifecycle, not the marketplace lock.
+    let calibrationRevision=-1; let measurementRevision=-1; let measurementLifecycle=-1;
+    function acceptCalibration(data,settlement){
+      const lifecycle=data.calibrationLifecycle;
+      if(!validCalibrationLifecycle(lifecycle))throw Error("MCEL_WORKER:calibration-lifecycle-invalid");
+      const stale=()=>lifecycle.revision<calibrationRevision ||
+        (lifecycle.revision===measurementLifecycle &&
+         lifecycle.measurementRevision<measurementRevision);
+      const commit=()=>{
+        if(stale())throw Error("MCEL_WORKER:calibration-observation-stale");
+        calibrationRevision=lifecycle.revision;
+        if(lifecycle.revision!==measurementLifecycle){
+          measurementLifecycle=lifecycle.revision; measurementRevision=-1;
+        }
+        measurementRevision=Math.max(measurementRevision,lifecycle.measurementRevision);
+      };
+      // Validate again at the synchronous MCEL publication boundary, not only
+      // when the HTTP response arrives.
+      if(stale())throw Error("MCEL_WORKER:calibration-observation-stale");
+      if(settlement?.stageCommit)settlement.stageCommit(commit);
+      else commit();
+      return lifecycle;
+    }
     let settingsIssued=0;
     let settingsAccepted=0;
     let lastMarketplaceSettings=null;
     function sellerProjection(s){
       return {sellerTargetTokens:Number(s.sellerTargetTokens||1024),
-        sellerCreditsPerToken:String(s.sellerCreditsPerToken||"0.001"),
+        sellerCreditsPerToken:String(s.sellerCreditsPerToken??""),
         maxConcurrency:Number(s.maxConcurrency||1),
         models:String(s.models||"gemma4:26b-a4b-it-q4_K_M"),
         capability:String(s.capability||"chat.completions"),
@@ -182,7 +221,7 @@
     function requesterProjection(s){
       return {remoteEnabled:s.remoteEnabled===true,
         remoteMode:remoteModes.has(s.remoteMode)?s.remoteMode:"ask-when-busy",
-        remoteCreditsPerToken:String(s.remoteCreditsPerToken||"0.001"),
+        remoteCreditsPerToken:String(s.remoteCreditsPerToken??""),
         remoteMaxOutputTokens:Number(s.remoteMaxOutputTokens||1024),
         remoteDailyLimit:Number(s.remoteDailyLimit??100000),
         remoteAskBeforeSpend:s.remoteAskBeforeSpend!==false,
@@ -295,6 +334,7 @@
     function project(data,operation){
       return operation==="destinations"?data.destinations:operation==="destination"?data.destination:
         operation==="runtime"?data.runtime:operation==="slh-target"?data.slhTarget:
+        operation==="calibration-progress-view"?{progressStep:(data.calibrationDial||{}).progressStep||"",progressPercent:(data.calibrationDial||{}).progressPercent||"",progressElapsed:(data.calibrationDial||{}).progressElapsed||"",progressSummary:(data.calibrationDial||{}).progressSummary||""}:operation==="calibration-observed-behavior"?{observedContext:(data.calibrationDial||{}).observedContext||"",observedTps:(data.calibrationDial||{}).observedTps||"",observedPrefill:(data.calibrationDial||{}).observedPrefill||""}:operation==="calibration-progress"?data.calibrationLifecycle:operation==="calibration-dial"?(data.calibrationDial||{calibrationState:"UNAVAILABLE",calibrationError:"",model:"unavailable",slug:"",report:"",source:"unavailable",glmEquation:"unavailable",promisedTps:"unavailable",bucketShort:"unavailable",bucketLong:"unavailable",contextBuckets:"unavailable",prefillLong:"unavailable",decodeLong:"unavailable",freshness:"unavailable",progressStep:"",progressPercent:"",progressElapsed:"",progressSummary:"",observedContext:"",observedTps:"",observedPrefill:"",speedPromiseBucket:"",speedPromiseWarning:"",discountDial:"0.75",basePrice:"50",reliabilityOverall:"0.5",priceUnder:"50",priceUnderWarning:"Based on reliability 0.50, price under 50 to catch a job",calibrateNote:"Calibrate loads one shared model, warmup discarded, cache off, windows 0-16k."}):
         operation==="market-values"?(data.marketValues||{ring:"3",reliabilitySource:"unavailable",
           reliabilityOverall:"unavailable",reliabilityWorst:"unavailable",discountDial:"0.75",
           basePrice:"unavailable",effectivePrice:"unavailable",slotsHeld:0,openAdvertisementSlot:0,freeSlotCapacity:0,
@@ -308,7 +348,7 @@
             (lastObservation!==null && (!["intent:select-destination","intent:commit-hub-choice"].includes(req.intentId)||
               lastObservation.destinations.some(row=>row.network===req.arguments.network))))
       ),
-      invoke:async req=>{
+      invoke:async (req,settlement)=>{
         const spec=specification(req);
         if(!spec)throw Error("MCEL_WORKER:operation-not-admitted");
         if(spec[0]==="worker-wallet-observer" || spec[0]==="worker-wallet-control"){
@@ -359,7 +399,29 @@
           return requesterProjection(settings);
         }
         if(req.intentId==="intent:refresh-marketplace-status")return runtimeProjection();
-        if(spec[3]==="external-read")return project(await observe(),spec[1]);
+        if(req.intentId==="intent:calibrate-worker"||req.intentId==="intent:cancel-calibration"){
+          if(!lastObservation)throw Error("MCEL_WORKER:observation-required-before-mutation");
+          const cancel=req.intentId==="intent:cancel-calibration";
+          const result=await json("/api/applications/worker/calibration","POST",
+            {action:cancel?"cancel":"calibrate",expectedRevision:req.arguments.lifecycle.revision});
+          // A command acknowledgement never writes observed lifecycle or dial.
+          // Advance the stale-response floor even on a refused command.
+          const life=result.calibrationLifecycle;
+          if(!validCalibrationLifecycle(life))throw Error("MCEL_WORKER:calibration-lifecycle-invalid");
+          calibrationRevision=Math.max(calibrationRevision,life.revision);
+          if(result[cancel?"cancelled":"started"]!==true)
+            throw Error("MCEL_WORKER:calibration-command-refused:"+String(result.state||"unknown"));
+          return true;
+        }
+        if(spec[3]==="external-read"){
+          const data=await observe();
+          if(["calibration-progress","calibration-dial","calibration-observed-behavior","calibration-progress-view"].includes(spec[1])){
+            acceptCalibration(data,settlement);
+            if(spec[1]==="calibration-dial" && !plain(data.calibrationDial))
+              throw Error("MCEL_WORKER:calibration-dial-invalid");
+          }
+          return project(data,spec[1]);
+        }
         if(!lastObservation)throw Error("MCEL_WORKER:observation-required-before-mutation");
         if(req.intentId==="intent:commit-hub-choice"){
           const choice=req.arguments.network;
@@ -373,7 +435,7 @@
             throw Error("MCEL_WORKER:hub-choice-postcondition-unverified");
           return observed.hubChoice;
         }
-        if(spec[1]==="select"){
+        if(spec[1]==="select"){if(destinationInFlight)throw Error("MCEL_WORKER:destination-operation-in-flight");destinationInFlight=true;try{
           if(!lastObservation.destinations.some(row=>row.network===req.arguments.network))
             throw Error("MCEL_WORKER:destination-not-observed");
           // Ring selection is entitlement-gated: Ring 0 only when the
@@ -393,9 +455,9 @@
           if(result.destination.selectedNetwork!==req.arguments.network ||
              String(result.destination.requestedRing)!==String(req.arguments.requestedRing))
             throw Error("MCEL_WORKER:destination-postcondition-unverified");
-          return result.destination;
+          return result.destination;}finally{destinationInFlight=false;}
         }
-        if(spec[1]==="disconnect"){
+        if(spec[1]==="disconnect"){if(destinationInFlight)throw Error("MCEL_WORKER:destination-operation-in-flight");destinationInFlight=true;try{
           const epoch=++selectedDestinationEpoch;
           await json("/api/applications/worker/network-session","POST",{
             network:"none",requested_ring:lastObservation.destination.requestedRing||"3"});
@@ -403,9 +465,9 @@
           if(epoch!==selectedDestinationEpoch)throw Error("MCEL_WORKER:destination-operation-superseded");
           if(result.destination.selectedNetwork!=="none")
             throw Error("MCEL_WORKER:disconnect-postcondition-unverified");
-          return result.destination;
+          return result.destination;}finally{destinationInFlight=false;}
         }
-        if(req.intentId==="intent:retry-hub"){
+        if(req.intentId==="intent:retry-hub"){if(destinationInFlight)throw Error("MCEL_WORKER:destination-operation-in-flight");destinationInFlight=true;try{
           const selected=lastObservation.hubChoice;
           if(!marketplaceNetworks.has(selected))throw Error("MCEL_WORKER:marketplace-hub-required");
           const ring=lastObservation.destination.requestedRing;
@@ -416,15 +478,22 @@
           const observed=await observe();
           if(epoch!==selectedDestinationEpoch||observed.destination.selectedNetwork!==selected)
             throw Error("MCEL_WORKER:retry-postcondition-unverified");
-          return observed.destination;
+          return observed.destination;}finally{destinationInFlight=false;}
         }
         if(req.intentId==="intent:save-market-profile"){
           return runExclusive(async()=>{
             const dial=Number(req.arguments.discountDial), base=Number(req.arguments.basePrice);
-            if(!(dial>=0&&dial<=2)||!(base>=0))throw Error("MCEL_WORKER:market-profile-out-of-range");
+            let promise=String(req.arguments.speedPromiseBucket??"").trim();
+            const beforeSave=await observe();
+            const dialState=beforeSave.calibrationDial||{};
+            if(dialState.calibrationState!=="READY")
+              throw Error("MCEL_WORKER:uncalibrated-market-preferences-refused-calibrate-first");
+            if(promise==="")promise=String(dialState.speedPromiseBucket||"").trim();
+            if(!(dial>=0&&dial<=2)||!(base>=0)||promise===""||!(Number(promise)>=0))
+              throw Error("MCEL_WORKER:market-profile-out-of-range");
             await json("/api/applications/worker/settings","POST",{
-              settings:{discountDial:dial,basePrice:base},
-              changed_fields:["discountDial","basePrice"]});
+              settings:{discountDial:dial,basePrice:base,speedPromiseBucket:promise},
+              changed_fields:["discountDial","basePrice","speedPromiseBucket"]});
             // Verify the layer this write owns: local settings persistence.
             // Observed market values prefer the Hub-published profile, which
             // legitimately lags until republish is acknowledged, so they

@@ -97,7 +97,7 @@ def test_native_requester_http_admission_reservation_and_replay(tmp_path):
         assert _ws_recv_json(sock)['type']=='hub.work.result.accepted'
         after=balance();assert after==(5*10**16,0,5*10**16)
         status,replay=post(payload)
-        assert status==200 and replay['session_id']==row['session_id'] and replay['idempotent'] is True
+        assert status==200 and replay.get('session_id')==row['session_id'] and replay.get('idempotent') is True, replay
         changed=body('fa11-paid');changed['work']['messages'][0]['content']='different'
         status,conflict=post(changed)
         assert status==409 and conflict['error']=='duplicate_request_id_work_mismatch'

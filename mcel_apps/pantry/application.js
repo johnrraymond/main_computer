@@ -20,7 +20,7 @@ module.exports=mcel.defineApp({id:'pantry',title:'Pantry'},dsl=>{
  // consequential and receipted.
  const read=dsl.capability.external('pantry-store',
    {risk:'external-read',description:'Read pantry inventory, low-stock shopping list, and expiring items.'});
- const listFields={location:text,query:text};
+ const listFields={location:text,query:text.optional()};
  read.operation('list-items','listPantryItems',{inputs:listFields,result:items});
  read.operation('shopping-list','pantryShoppingList',{inputs:listFields,result:items});
  read.operation('expiring','pantryExpiringItems',{inputs:{withinDays:text},result:items});

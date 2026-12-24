@@ -74,7 +74,8 @@
       "intent:mark-questionable":["scheduler-remedy","mark","markChatQuestionable",["chatId","turnId","reason"]],
       "intent:grant-consent":["scheduler-remedy","consent","grantRemedyConsent",["chatId","remedy","budgetMinor","expiresTick","maxUses"]],
       "intent:validate-work":["scheduler-remedy","validate","validateQuestionableWork",["chatId","turnId","property","scope"]],
-      "intent:update-policy":["scheduler-remedy","policy","updateSchedulerPolicy",["preset","windowDays","coveragePct","autoValidation"]]
+      "intent:update-policy":["scheduler-remedy","policy","updateSchedulerPolicy",["preset","windowDays","coveragePct","autoValidation"]],
+      "intent:regenerate-work":["scheduler-remedy","regenerate","regenerateQuestionableWork",["chatId","turnId"]]
     }),
     "semantic-code-editor":Object.freeze({
       "intent:list-files":["source-reader","list","listSourceFiles",[]],
@@ -125,7 +126,7 @@
   function permitted(req){
     const consequential=new Set(["intent:terminate-process","intent:kill-process","intent:start-server",
       "intent:restart-server","intent:shutdown-server","intent:create-schedule","intent:delete-schedule","intent:run-schedule",
-      "intent:add-item","intent:adjust-quantity","intent:update-settings","intent:mark-questionable","intent:grant-consent","intent:validate-work","intent:update-policy","intent:run-aider","intent:archive-aider-context","intent:reset-aider-context","intent:load-aider-archive"]);
+      "intent:add-item","intent:adjust-quantity","intent:update-settings","intent:mark-questionable","intent:grant-consent","intent:validate-work","intent:update-policy","intent:regenerate-work","intent:run-aider","intent:archive-aider-context","intent:reset-aider-context","intent:load-aider-archive"]);
     const expectedRisk=(["task-manager","semantic-task-manager-generated-p3","semantic-code-editor","code-editor","pantry","byzantine-scheduler"].includes(req.appId)) && consequential.has(req.intentId)?"consequential":
       ["semantic-code-editor","code-editor"].includes(req.appId) && ["intent:save-source","intent:apply-reviewed-change"].includes(req.intentId)?"source-write":"external-read";
     if(!plain(req) || req.risk!==expectedRisk)return false;
@@ -616,11 +617,25 @@
       }
     }
     async function get(url){
-      const response=await fetcher(url,{method:"GET",credentials:"same-origin"});
-      if(!response?.ok)err("backend-http-failed:"+url+":"+String(response?.status||0));
-      const payload=await response.json();
-      if(!plain(payload) || payload.ok===false || typeof payload.error==="string")err("backend-refused:"+url);
-      return payload;
+      const requestId=++parityRequestId;
+      const start=typeof performance!=="undefined" ? performance.now() : Date.now();
+      let status=0;
+      parityTransport({phase:"request",requestId,endpoint:url,method:"GET"});
+      try {
+        const response=await fetcher(url,{method:"GET",credentials:"same-origin"});
+        status=Number(response?.status)||0;
+        if(!response?.ok)err("backend-http-failed:"+url+":"+status);
+        const payload=await response.json();
+        if(!plain(payload) || payload.ok===false || typeof payload.error==="string")err("backend-refused:"+url);
+        parityTransport({phase:"response",requestId,endpoint:url,status,outcome:"http-ok",
+          durationMs:Math.round((typeof performance!=="undefined" ? performance.now() : Date.now())-start)});
+        return payload;
+      } catch (error) {
+        parityTransport({phase:"response",requestId,endpoint:url,status,
+          outcome:status>=400?"http-failed":"rejected",
+          durationMs:Math.round((typeof performance!=="undefined" ? performance.now() : Date.now())-start)});
+        throw error;
+      }
     }
     function readAiderStatus(payload){
       if(!plain(payload.active) || !Array.isArray(payload.archives) || !Array.isArray(payload.activities))
@@ -647,7 +662,8 @@
         case "intent:mark-questionable":
         case "intent:grant-consent":
         case "intent:validate-work":
-        case "intent:update-policy":{
+        case "intent:update-policy":
+        case "intent:regenerate-work":{
           const payload=await post("/api/applications/byzantine-scheduler/ledger",{intent:req.intentId,arguments:a});
           if(!Array.isArray(payload.rows))err("scheduler-rows-missing");
           return unique(payload.rows.map(v=>{row(v,["id","title","detail","value"]);

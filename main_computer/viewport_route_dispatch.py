@@ -2839,6 +2839,9 @@ def dispatch_post(self) -> None:
     if self.path == "/api/applications/worker/settings":
         self._handle_worker_settings_save()
         return
+    if self.path == "/api/applications/worker/calibration":
+        self._handle_worker_calibration()
+        return
     if self.path == "/api/applications/worker/process-control":
         self._handle_worker_process_control()
         return

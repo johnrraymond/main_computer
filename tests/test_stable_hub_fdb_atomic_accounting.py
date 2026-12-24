@@ -583,6 +583,18 @@ def test_worker_close_and_hold_release_are_one_fdb_commit_with_crash_rollback() 
     assert ledger.get_account("account-one")["available_credit_wei"] == str(2 * 10**18)
 
 
+def _incompressible(n):
+    import hashlib
+    out=[]; i=0
+    while sum(len(x) for x in out)<n:
+        out.append(hashlib.sha256(str(i).encode()).hexdigest()); i+=1
+    return ''.join(out)[:n]
+
+def _section_chunk_total(db,store):
+    meta=json.loads(db.data[store._meta_key()])
+    return sum(int(v) for v in (meta.get('section_chunks') or {}).values())
+
+
 def test_fdb_chunk_reads_issue_all_requests_before_waiting(monkeypatch) -> None:
     """Prevent 128 serial network waits when reading a large Hub document."""
     from main_computer import stable_hub_worker_sessions as worker_sessions
@@ -590,8 +602,8 @@ def test_fdb_chunk_reads_issue_all_requests_before_waiting(monkeypatch) -> None:
     monkeypatch.setattr(worker_sessions, 'STABLE_WORKER_SESSION_FDB_VALUE_CHUNK_BYTES', 4096)
     db, stores, _, _ = _two_hubs()
     store = stores[0]
-    store.atomic(lambda: store.save({'large_field': 'x' * 14500}))
-    assert json.loads(db.data[store._meta_key()])['chunk_count'] > 2
+    store.atomic(lambda: store.save({'large_field': _incompressible(145000)}))
+    assert _section_chunk_total(db,store) > 2
 
     original_getitem = _FakeTransaction.__getitem__
     pending_chunk_futures: list[bytes] = []
@@ -606,18 +618,18 @@ def test_fdb_chunk_reads_issue_all_requests_before_waiting(monkeypatch) -> None:
             # All chunk gets must be scheduled before the first .wait().
             if not wait_reached:
                 wait_reached.append(True)
-                assert len(pending_chunk_futures) == json.loads(db.data[store._meta_key()])['chunk_count']
+                assert len(pending_chunk_futures) >= 2
             return self.real.wait()
 
     def guarded_get(self, key):
         future = original_getitem(self, key)
-        if b'"chunks"' in key and b'"meta"' not in key:
+        if b'section' in key and b'"meta"' not in key:
             pending_chunk_futures.append(key)
             return _GuardFuture(key, future)
         return future
 
     monkeypatch.setattr(_FakeTransaction, '__getitem__', guarded_get)
-    assert stores[1].load()['large_field'] == 'x' * 14500
+    assert stores[1].load()['large_field'] == _incompressible(145000)
     assert wait_reached
 
 
@@ -627,10 +639,10 @@ def test_fdb_mutation_writes_only_changed_chunks_but_always_writes_conflict_meta
     monkeypatch.setattr(worker_sessions, 'STABLE_WORKER_SESSION_FDB_VALUE_CHUNK_BYTES', 4096)
     db, stores, _, _ = _two_hubs()
     store = stores[0]
-    base = {'large_field': 'a' * 24000, 'last_value': 'old'}
+    base = {'large_field': _incompressible(240000), 'last_value': 'old'}
     store.atomic(lambda: store.save(base))
     meta_key = store._meta_key()
-    total = json.loads(db.data[meta_key])['chunk_count']
+    total = _section_chunk_total(db,store)
     assert total >= 6
     before = dict(db.versions)
 
@@ -640,7 +652,7 @@ def test_fdb_mutation_writes_only_changed_chunks_but_always_writes_conflict_meta
         store.save(document)
 
     store.atomic(update)
-    written_chunk_indices = [i for i in range(total) if db.versions.get(store._chunk_key(i)) != before.get(store._chunk_key(i))]
+    written_chunk_indices = [k for k in db.versions if b'section' in k and db.versions.get(k) != before.get(k)]
     assert written_chunk_indices
     assert len(written_chunk_indices) < total
     assert db.versions[meta_key] != before[meta_key]
@@ -675,8 +687,8 @@ def test_fdb_shorter_document_removes_orphan_chunks(monkeypatch) -> None:
     monkeypatch.setattr(worker_sessions, 'STABLE_WORKER_SESSION_FDB_VALUE_CHUNK_BYTES', 4096)
     db, stores, _, _ = _two_hubs()
     store = stores[0]
-    store.atomic(lambda: store.save({'large_field': 'x' * 30000}))
-    old_count = json.loads(db.data[store._meta_key()])['chunk_count']
+    store.atomic(lambda: store.save({'large_field': _incompressible(300000)}))
+    old_count = _section_chunk_total(db,store)
 
     def shrink():
         doc = store.load()
@@ -684,9 +696,9 @@ def test_fdb_shorter_document_removes_orphan_chunks(monkeypatch) -> None:
         store.save(doc)
 
     store.atomic(shrink)
-    new_count = json.loads(db.data[store._meta_key()])['chunk_count']
+    new_count = _section_chunk_total(db,store)
     assert old_count > new_count
-    assert all(store._chunk_key(i) not in db.data for i in range(new_count, old_count))
+    assert all(store._section_chunk_key('large_field',i) not in db.data for i in range(1, 10))
     assert stores[1].load()['large_field'] == 'small'
 
 

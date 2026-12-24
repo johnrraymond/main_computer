@@ -38,10 +38,17 @@
    function dirty(){capture();try{return Object.keys(drafts).length>0||Object.keys(assetDraft).length>0||!!design?.changed();}catch(_){return true;}}
    const canDepart=()=>!closed&&!busy&&!dirty()&&!chat?.navigationBusy();
    const stage=(s,fn)=>s?s.stageCommit(fn):fn();
-   async function api(path='',body,absolute=false,controller=new AbortController()){controllers.add(controller);try{
-     const r=await fetcher(absolute?path:base+path,{credentials:'same-origin',cache:'no-store',signal:controller.signal,...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
-     const v=await r.json();check(r.ok&&v.ok===true,v.error||v.message||'Website request failed');return v;
-   }finally{controllers.delete(controller);}}
+   let parityRequestId=0;
+   function parityTransport(detail){try{global.document?.dispatchEvent(new global.CustomEvent('mcel:parity-transport',{detail}));}catch(_){}}
+   async function api(path='',body,absolute=false,controller=new AbortController()){controllers.add(controller);
+     const endpoint=(absolute?path:base+path).split('?')[0],method=body===undefined?'GET':'POST',requestId=++parityRequestId,start=performance.now();let status=0;
+     parityTransport({phase:'request',requestId,endpoint,method});
+     try{
+       const r=await fetcher(absolute?path:base+path,{credentials:'same-origin',cache:'no-store',signal:controller.signal,...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
+       status=r.status;const v=await r.json();check(r.ok&&v.ok===true,v.error||v.message||'Website request failed');
+       parityTransport({phase:'response',requestId,endpoint,status,outcome:'http-ok',durationMs:Math.round(performance.now()-start)});return v;
+     }catch(error){parityTransport({phase:'response',requestId,endpoint,status,outcome:status>=400?'http-failed':'rejected',durationMs:Math.round(performance.now()-start)});throw error;}
+     finally{controllers.delete(controller);}}
    function invalidateAi(){aiProposal=null;}
    function cancelAi(){
      const run=aiRun;if(!run)return false;

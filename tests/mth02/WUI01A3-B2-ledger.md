@@ -1,0 +1,7 @@
+valid/empty/nonnumeric/bounds/boundaries/transitions: test_string_observation_to_number
+zero vs unavailable observation: test_observation_zero_vs_unavailable
+fractional integer observation: test_observation_fractional_integer
+operational conjunction: test_number_operational_observation
+direct invalid: test_number_runtime
+direct string schema: test_number_zero_and_direct_string
+result publication: test_number_runtime

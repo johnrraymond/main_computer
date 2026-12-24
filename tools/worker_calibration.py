@@ -12,7 +12,7 @@ from tools.proof_packet import promised_tokens_per_second
 from tools.reliability_price_simulation import calibrate_worker, price_to_catch
 
 
-def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False):
+def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False, progress=None):
     rows = []
     prompts = [
         "Write the math phrase for this: add 1 to 6. Answer with only the phrase, like: 6 + 1 = 7",
@@ -38,17 +38,24 @@ def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False):
                          "prefill_seconds": prefill,
                          "context_tokens": ctx, "text": "fake",
                          "measured_tps": decode_rate})
+            if progress: progress(
+                f"measured context {ctx}", windows.index(ctx)+1,
+                len(windows)+1,
+                {"contextTokens": ctx, "measuredTps": decode_rate,
+                 "prefillSeconds": prefill})
     else:
         if runtime is None:
             from tools.wec_guest import default_runtime
             runtime = default_runtime(model_tag=model)
         try:
+            if progress: progress("loading model / warmup discarded", 0, len(windows)+1)
             # Warmup discarded.
             try:
                 runtime.generate(prompts[0], think=False)
             except TypeError:
                 runtime.generate(prompts[0])
-            for ctx in windows:
+            for index, ctx in enumerate(windows):
+                if progress: progress(f"measuring context {ctx}", index, len(windows)+1)
                 prompt = (("word " * max(0, ctx // 2))
                           + "Repeat this phrase 10 times: "
                           "6 + 1 = 7. Answer with only repeats.")
@@ -75,6 +82,11 @@ def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False):
                     "context_tokens": ctx,
                     "text": gen.get("text", ""),
                     "measured_tps": decode_rate})
+                if progress: progress(
+                    f"measured context {ctx}", index+1, len(windows)+1,
+                    {"contextTokens": ctx, "measuredTps": decode_rate,
+                     "prefillSeconds": gen.get("prefill_seconds", 0)})
+            if progress: progress("fitting GLM / writing report", len(windows), len(windows)+1)
         finally:
             runtime.close()
     total_tokens = sum(r["completion_tokens"] for r in rows)

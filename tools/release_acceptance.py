@@ -1058,6 +1058,10 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
         for key in FA01_LIVE_PROOFS:
             if key in commands:
                 commands[key] = [*commands[key], '--mother-state-root', str(mother_state_root)]
+        # fa04/resident/passthrough producers read installation-owned SLH
+        # state via machine_root(); bound operator state is explicit here,
+        # inherited by producer subprocesses, never copied into candidate.
+        os.environ['MAIN_COMPUTER_RUNTIME_STATE_ROOT'] = str(mother_state_root)
     readiness = 'fa07-testnet-readiness'
     if authorize_testnet_org_signing:
         commands[readiness] = TESTNET_READINESS_REFRESH

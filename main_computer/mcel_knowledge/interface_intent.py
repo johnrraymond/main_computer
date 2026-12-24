@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 import re
 
+from main_computer.mcel_semantic_html import DENSITIES
+
 ROLES = frozenset({
     'main-workarea', 'navigation', 'collection', 'document', 'inspector',
     'commands', 'task', 'operational', 'results', 'status', 'auxiliary-workarea', 'mode-selector', 'defaults',
@@ -66,8 +68,10 @@ def interface_intent_errors(surface: Mapping) -> list[str]:
             errors.append(f'{where} has invalid priority')
         if 'prefer' in region:
             preference = region['prefer']
-            if (not isinstance(preference, Mapping) or set(preference) != {'side'}
-                    or preference.get('side') not in SIDES):
+            if (not isinstance(preference, Mapping) or not preference
+                    or set(preference) - {'side', 'density'}
+                    or any(not isinstance(v, str) or v not in {'side': SIDES, 'density': DENSITIES}[k]
+                           for k, v in preference.items() if k in {'side', 'density'})):
                 errors.append(f'{where} has invalid soft placement preference')
         members = region.get('members')
         if not isinstance(members, list) or not members:

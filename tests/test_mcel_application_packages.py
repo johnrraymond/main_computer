@@ -36,7 +36,7 @@ def _copy_package(repo: Path, directory_name: str | None = None) -> Path:
 
 
 def _write_json(path: Path, value: object) -> None:
-    path.write_text(json.dumps(value, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(value, indent=2, sort_keys=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def _error_codes(record: object) -> set[str]:
@@ -54,80 +54,129 @@ def test_repository_catalog_discovers_checked_in_packages_without_fixture_names(
     assert {record.app_id for record in catalog.packages} == expected_ids
 
     for record in catalog.packages:
+        manifest = json.loads(record.files["mcel.app.json"].decode("utf-8"))
         assert record.valid is True
-        assert record.app_id
+        assert record.app_id == manifest["appId"] == record.directory_name
         assert record.package_root == f"mcel_apps/{record.directory_name}"
         assert record.manifest == f"{record.package_root}/mcel.app.json"
         assert record.requirements == f"{record.package_root}/requirements.md"
-        assert record.blueprint == f"{record.package_root}/blueprint.json"
-        assert record.contracts["adapter"] == f"{record.package_root}/contracts/adapter.js"
-        if record.runtime:
-            assert record.runtime["document"] == f"{record.package_root}/src/index.html"
+        declared_blueprint = manifest.get("blueprint")
+        assert record.blueprint == (
+            f"{record.package_root}/{declared_blueprint}" if declared_blueprint else None
+        )
+        assert dict(record.contracts) == {
+            name: f"{record.package_root}/{path}"
+            for name, path in sorted((manifest.get("contracts") or {}).items())
+        }
+        assert dict(record.runtime) == {
+            name: f"{record.package_root}/{path}"
+            for name, path in sorted((manifest.get("runtime") or {}).items())
+        }
         assert record.tests_root == f"{record.package_root}/tests"
-        assert record.acceptance_bindings == f"{record.package_root}/tests/mcel_acceptance_bindings.json"
+        declared_bindings = (manifest.get("tests") or {}).get("acceptanceBindings")
+        assert record.acceptance_bindings == (
+            f"{record.package_root}/{declared_bindings}" if declared_bindings else None
+        )
         assert record.fingerprint is not None and record.fingerprint.startswith("sha256:")
         assert record.fingerprint_algorithm == PACKAGE_FINGERPRINT_ALGORITHM
-        assert record.conformance["currentMode"] == "semantic-runtime-proven"
+        assert dict(record.conformance) == manifest["conformance"]
         assert record.conformance["targetMode"] == "semantic-runtime-proven"
         assert "application-package-discovery" not in record.conformance["missingBridges"]
+        if manifest["template"] == {
+            "id": "mcel.canonical-application-template",
+            "version": "2.0.0",
+        }:
+            # Paired-source authority forbids a second blueprint/contracts tree.
+            assert record.conformance["currentMode"] == "paired-source-compiled"
+            assert record.blueprint is None
+            assert record.contracts == {}
+            assert record.acceptance_bindings is None
+            assert {"application.html", "application.js", "requirements.md"} <= set(record.files)
+            assert not any(
+                path == "blueprint.json" or path.startswith(("contracts/", "generated/"))
+                for path in record.files
+            )
+        else:
+            assert manifest["template"]["id"] == "mcel.host-bound-authoritative-application"
+            assert record.conformance["currentMode"] == "structural-only"
+            assert record.blueprint == f"{record.package_root}/blueprint.json"
+            assert record.acceptance_bindings == (
+                f"{record.package_root}/tests/mcel_acceptance_bindings.json"
+            )
+            if manifest["template"]["version"] == "0.2.0":
+                assert record.contracts == {}
+                assert record.runtime == {}
+            else:
+                assert record.contracts["adapter"] == f"{record.package_root}/contracts/adapter.js"
 
 
-def test_task_manager_design_fixture_is_not_an_application_package() -> None:
-    """Task Manager design and frob obligations are research documents, not a valid application package.
-
-    An incomplete package inside mcel_apps must still fail closed.
-    """
+def test_task_manager_design_fixture_coexists_with_paired_application_package() -> None:
+    """Design research remains separate from the now-checked-in paired package."""
     design_root = ROOT / "tools" / "fixtures" / "mcel" / "task-manager"
     assert (design_root / "design.yaml").is_file()
     assert (design_root / "frob_crosscheck.yaml").is_file()
-    old_package_dir = ROOT / "mcel_apps" / "task-manager"
-    assert not old_package_dir.exists() or not any(old_package_dir.iterdir())
+    package_dir = ROOT / "mcel_apps" / "task-manager"
+    assert (package_dir / "application.html").is_file()
+    assert (package_dir / "application.js").is_file()
     catalog = build_application_package_catalog(ROOT)
     assert catalog.ok
     assert catalog.invalid_count == 0
-    assert "task-manager" not in {record.directory_name for record in catalog.packages}
+    record = next(item for item in catalog.packages if item.directory_name == "task-manager")
+    assert record.valid is True
+    assert record.conformance["currentMode"] == "paired-source-compiled"
 
 
-def test_repository_catalog_materializes_calculator_authoritative_contracts_in_memory() -> None:
+def test_repository_catalog_preserves_calculator_paired_source_authority() -> None:
     catalog = build_application_package_catalog(ROOT)
     record = next(item for item in catalog.packages if item.app_id == "calculator")
 
     assert record.valid is True
-    assert record.conformance["currentMode"] == "semantic-runtime-proven"
-    assert record.conformance["shadow"] is False
+    assert record.conformance == {
+        "currentMode": "paired-source-compiled",
+        "targetMode": "semantic-runtime-proven",
+        "missingBridges": ["host-route-adoption", "browser-runtime-acceptance"],
+    }
+    assert record.blueprint is None
+    assert record.contracts == {}
     assert record.runtime == {}
-    assert record.files["contracts/domain.js"]
-    assert record.files["contracts/adapter.js"]
-    assert record.files["contracts/surface-bundle.json"]
-    assert record.contracts["surfaceBundle"] == "mcel_apps/calculator/contracts/surface-bundle.json"
-    surface_bundle = json.loads(record.files["contracts/surface-bundle.json"].decode("utf-8"))
-    assert surface_bundle["appId"] == "calculator"
-    assert surface_bundle["semanticSurface"]["id"] == "calculator.semantic-surface.semantic-runtime-workspace"
-    assert surface_bundle["layoutGrammar"]["id"] == "calculator.layout.semantic-runtime-workspace"
-    assert record.files["generated/mcel.application.normalized.json"]
-    assert record.files["mcel.generated.json"]
+    assert record.acceptance_bindings is None
+    assert set(record.files) == {
+        "application.html",
+        "application.js",
+        "mcel.app.json",
+        "requirements.md",
+        "tests/test_source_contract.py",
+    }
+    assert b"calculator" in record.files["application.js"].lower()
     assert not (ROOT / "mcel_apps/calculator/contracts").exists()
     assert not (ROOT / "mcel_apps/calculator/generated").exists()
+    assert not (ROOT / "mcel_apps/calculator/blueprint.json").exists()
 
-
-def test_repository_catalog_materializes_code_editor_authoritative_contracts_in_memory() -> None:
+def test_repository_catalog_preserves_code_editor_paired_source_authority() -> None:
     catalog = build_application_package_catalog(ROOT)
     record = next(item for item in catalog.packages if item.app_id == "code-editor")
 
     assert record.valid is True
-    assert record.conformance["currentMode"] == "semantic-runtime-proven"
-    assert record.conformance["shadow"] is False
+    assert record.conformance == {
+        "currentMode": "paired-source-compiled",
+        "targetMode": "semantic-runtime-proven",
+        "missingBridges": ["host-route-adoption", "browser-runtime-acceptance"],
+    }
+    assert record.blueprint is None
+    assert record.contracts == {}
     assert record.runtime == {}
-    assert record.files["contracts/domain.js"]
-    assert record.files["contracts/adapter.js"]
-    assert record.files["generated/mcel.application.normalized.json"]
-    assert record.files["mcel.generated.json"]
-    adapter = record.files["contracts/adapter.js"].decode("utf-8")
-    assert "globalThis.MainComputerCodeEditorRuntime" in adapter
-    assert "MainComputerCodeStudio" not in adapter
+    # The bindings file is checked in, but the paired manifest does not declare
+    # it as catalog authority; discovery must not invent that declaration.
+    assert "tests/mcel_acceptance_bindings.json" in record.files
+    assert record.acceptance_bindings is None
+    assert {"application.html", "application.js", "requirements.md"} <= set(record.files)
+    assert not any(
+        path == "blueprint.json" or path.startswith(("contracts/", "generated/"))
+        for path in record.files
+    )
     assert not (ROOT / "mcel_apps/code-editor/contracts").exists()
     assert not (ROOT / "mcel_apps/code-editor/generated").exists()
-
+    assert not (ROOT / "mcel_apps/code-editor/blueprint.json").exists()
 
 def test_repository_catalog_is_deterministic_and_location_independent(tmp_path: Path) -> None:
     first_repo = tmp_path / "first"
@@ -151,6 +200,7 @@ def test_repository_catalog_fingerprint_changes_with_package_contents(tmp_path: 
     requirements.write_text(
         requirements.read_text(encoding="utf-8") + "\n<!-- fingerprint change -->\n",
         encoding="utf-8",
+        newline="\n",
     )
     after = build_application_package_catalog(tmp_path)
 
@@ -173,7 +223,7 @@ def test_repository_catalog_ignores_empty_directory_left_after_design_move(tmp_p
 def test_repository_catalog_refuses_missing_manifest_candidate(tmp_path: Path) -> None:
     candidate = tmp_path / "mcel_apps" / "unfinished-app"
     candidate.mkdir(parents=True)
-    (candidate / "README.md").write_text("unfinished\n", encoding="utf-8")
+    (candidate / "README.md").write_text("unfinished\n", encoding="utf-8", newline="\n")
 
     catalog = build_application_package_catalog(tmp_path)
 
@@ -235,7 +285,7 @@ def test_repository_catalog_refuses_unsafe_manifest_reference(tmp_path: Path) ->
 def test_repository_catalog_refuses_internal_symlink_escape(tmp_path: Path) -> None:
     package = _copy_package(tmp_path)
     outside = tmp_path / "outside.js"
-    outside.write_text("export const escaped = true;\n", encoding="utf-8")
+    outside.write_text("export const escaped = true;\n", encoding="utf-8", newline="\n")
     contracts = package / "contracts"
     contracts.mkdir(exist_ok=True)
     target = contracts / "escaped.js"
@@ -271,7 +321,7 @@ def test_repository_catalog_refuses_symlink_package_root(tmp_path: Path) -> None
 
 def test_repository_catalog_ignores_non_directory_entries_with_warning(tmp_path: Path) -> None:
     _copy_package(tmp_path)
-    (tmp_path / "mcel_apps" / "README.md").write_text("catalog note\n", encoding="utf-8")
+    (tmp_path / "mcel_apps" / "README.md").write_text("catalog note\n", encoding="utf-8", newline="\n")
 
     catalog = build_application_package_catalog(tmp_path)
 
@@ -313,6 +363,9 @@ def test_repository_catalog_cli_json_is_machine_readable() -> None:
 def test_repository_catalog_cli_returns_invalid_catalog_exit_class(tmp_path: Path) -> None:
     candidate = tmp_path / "mcel_apps" / "broken-app"
     candidate.mkdir(parents=True)
+    # Empty directories are explicitly ignored as patch-bundle leftovers; a
+    # nonempty candidate without a manifest is the invalid-catalog case.
+    (candidate / "README.md").write_text("broken package\n", encoding="utf-8", newline="\n")
 
     completed = subprocess.run(
         [sys.executable, str(TOOL), "--repo-root", str(tmp_path), "--json"],
@@ -348,7 +401,9 @@ def test_repository_catalog_human_report_has_fast_readout() -> None:
     for app_id in expected_ids:
         assert app_id in completed.stdout
     assert "package: valid" in completed.stdout
-    assert "current conformance: semantic-runtime-proven" in completed.stdout
+    assert "current conformance: paired-source-compiled" in completed.stdout
+    assert "current conformance: structural-only" in completed.stdout
+    assert "target conformance: semantic-runtime-proven" in completed.stdout
 
 
 def test_repository_catalog_ignores_generated_python_cache_files(tmp_path: Path) -> None:

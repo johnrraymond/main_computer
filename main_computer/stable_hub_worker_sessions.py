@@ -696,13 +696,17 @@ class FoundationDbStableWorkerSessionStore:
             sections = list(meta.get("sections") or [])
             counts = dict(meta.get("section_chunks") or {})
             payload = {}
+            # Issue every section/chunk get before waiting on any: serial
+            # waits multiply network round trips per section and chunk.
+            pending = {}
             for name in sections:
                 count = int(counts.get(name) or 1)
                 if count <= 1:
-                    raw = _fdb_value_bytes(tr[self._section_key(name)].wait())
+                    pending[name] = [tr[self._section_key(name)]]
                 else:
-                    parts = [_fdb_value_bytes(tr[self._section_chunk_key(name, i)].wait()) or b"" for i in range(count)]
-                    raw = b"".join(parts)
+                    pending[name] = [tr[self._section_chunk_key(name, i)] for i in range(count)]
+            for name in sections:
+                raw = b"".join(_fdb_value_bytes(future.wait()) or b"" for future in pending[name])
                 if raw:
                     payload[name] = json.loads(_gzip.decompress(raw).decode("utf-8"))
             normalized = _normalize_store(payload)
@@ -764,7 +768,10 @@ class FoundationDbStableWorkerSessionStore:
                 continue
             encoded = _gzip.compress(json.dumps(value, default=str).encode("utf-8"), compresslevel=6)
             chunks = [encoded[i:i+60000] for i in range(0, len(encoded), 60000)] or [b""]
+            previous_count = int(section_chunks.get(section) or 0)
             section_chunks[section] = len(chunks)
+            for i in range(len(chunks), previous_count):
+                del tr[self._section_chunk_key(section, i)]
             if len(chunks) == 1:
                 tr[self._section_key(section)] = chunks[0]
             else:

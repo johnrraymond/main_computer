@@ -50,7 +50,8 @@ def compile_worker_application(repo: Path = ROOT) -> tuple[dict, dict]:
     if set(capabilities) != {"capability:worker-observer", "capability:worker-hub-choice-control",
                              "capability:worker-destination-control", "capability:worker-policy-control",
                              "capability:worker-slh-target-control", "capability:worker-marketplace-observer",
-                             "capability:worker-marketplace-settings", "capability:worker-marketplace-actions", "capability:worker-enrollment", "capability:worker-wallet-observer", "capability:worker-wallet-control"}:
+                             "capability:worker-marketplace-settings", "capability:worker-marketplace-actions", "capability:worker-enrollment", "capability:worker-wallet-observer", "capability:worker-wallet-control",
+                             "capability:worker-calibration-control"}:
         raise WorkerSemanticApplicationError("Worker migration may not invent external authorities")
     risks = {"capability:worker-observer": "external-read",
              "capability:worker-hub-choice-control": "consequential",
@@ -62,7 +63,8 @@ def compile_worker_application(repo: Path = ROOT) -> tuple[dict, dict]:
              "capability:worker-marketplace-actions": "consequential",
              "capability:worker-enrollment": "consequential",
              "capability:worker-wallet-observer": "external-read",
-             "capability:worker-wallet-control": "consequential"}
+             "capability:worker-wallet-control": "consequential",
+             "capability:worker-calibration-control": "consequential"}
     if any(capabilities[key].get("risk") != risk for key, risk in risks.items()):
         raise WorkerSemanticApplicationError("Worker capability risk mismatch")
     try:
@@ -293,9 +295,10 @@ try{{
       const seller=await app.execute("intent:refresh-seller");
       const marketplace=await app.execute("intent:refresh-marketplace-status");
       const marketValues=await app.execute("intent:refresh-market-values");
+      const calibrationObserved=await refreshCalibration();
       complete=complete && runtime?.disposition==="completed" && policy?.disposition==="completed" &&
         seller?.disposition==="completed" && marketplace?.disposition==="completed" &&
-        marketValues?.disposition==="completed";
+        marketValues?.disposition==="completed" && calibrationObserved;
     }} else if(view==="defaults"){{
       const policy=await app.execute("intent:refresh-policy");
       const seller=await app.execute("intent:refresh-seller");
@@ -401,6 +404,9 @@ try{{
           ? (receipt?.reason==="operational-condition-not-satisfied" ? "Ring 0 request unavailable: check the connected Hub, wallet, requested ring and active key." : "Ring 0 request refused. Review the prerequisite and key status.") : "";
       }}
     }}
+    if(event.detail?.phase==="settled" &&
+       ["intent:calibrate-worker","intent:cancel-calibration"].includes(event.detail?.intentId))
+      void refreshCalibration();
     if(event.detail?.phase!=="settled" || !( ["completed","selected"].includes(event.detail?.disposition)) || refreshing)return;
     const intent=event.detail?.intentId;
     if(intent==="intent:switch-view") refreshWalletContext();
@@ -428,8 +434,34 @@ try{{
       .catch(()=>{{}}).finally(()=>{{marketplaceReadBusy=false;}});
   }};
   const marketplaceMonitor=setInterval(monitorMarketplace,5000);
+  // Poll observed lifecycle even when the previous observation was idle.
+  // A second tab can start a run; polling is single-flight and a command
+  // settlement queues a fresh observation if a previous read is in flight.
+  let calibrationRead=null, calibrationReadAgain=false, calibrationDisposed=false;
+  function refreshCalibration(){{
+    if(calibrationDisposed)return Promise.resolve(false);
+    if(calibrationRead){{calibrationReadAgain=true;return calibrationRead;}}
+    calibrationRead=(async()=>{{
+      let complete=false;
+      do{{
+        calibrationReadAgain=false;
+        const progress=await app.execute("intent:refresh-calibration-progress");
+        const dial=await app.execute("intent:refresh-calibration-dial");
+        const behavior=await app.execute("intent:refresh-observed-behavior");
+        const view=await app.execute("intent:refresh-progress-view");
+        complete=progress?.disposition==="completed" && dial?.disposition==="completed" && behavior?.disposition==="completed" && view?.disposition==="completed";
+      }}while(calibrationReadAgain && !calibrationDisposed);
+      return complete;
+    }})().catch(()=>false).finally(()=>{{calibrationRead=null;}});
+    return calibrationRead;
+  }}
+  const calibrationMonitor=setInterval(()=>{{
+    if(document.visibilityState!=="hidden" &&
+       app.readState("state:worker-view")==="worker" && !calibrationRead)
+      void refreshCalibration();
+  }},2000);
   app.onDispose(()=>{{
-    clearInterval(marketplaceMonitor);identityLeaving=true;
+    clearInterval(marketplaceMonitor);clearInterval(calibrationMonitor);calibrationDisposed=true;identityLeaving=true;
     if(identityRetryTimer!==null)clearTimeout(identityRetryTimer);
     identityRetryTimer=null;
   }});

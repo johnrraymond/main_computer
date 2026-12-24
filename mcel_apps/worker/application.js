@@ -90,6 +90,45 @@ module.exports = mcel.defineApp(
       {operation:"policy",resultTo:policy});
     const refreshMarketValues=dsl.intent.capabilityRequest("refresh-market-values",observer,
       {operation:"market-values",resultTo:marketValues});
+    // Worker dial: calibration GLM advertisement the worker acts on.
+    // Unavailable is named; fake calibration is labeled fake in source.
+    const calibrationDialShape=dsl.field.record({
+      calibrationState:text,calibrationError:text,model:text,slug:text,report:text,
+      source:text,glmEquation:text,promisedTps:text,bucketShort:text,bucketLong:text,
+      contextBuckets:text,prefillLong:text,decodeLong:text,freshness:text,progressStep:text,progressPercent:text,progressElapsed:text,progressSummary:text,observedContext:text,observedTps:text,observedPrefill:text,
+      speedPromiseBucket:text,speedPromiseWarning:text,discountDial:text,basePrice:text,reliabilityOverall:text,priceUnder:text,
+      priceUnderWarning:text,calibrateNote:text});
+    const calibrationDial=dsl.state.derived("calibration-dial",calibrationDialShape);
+    observer.operation("calibration-dial","observeWorkerCalibrationDial",{result:calibrationDialShape});
+    const refreshCalibrationDial=dsl.intent.capabilityRequest("refresh-calibration-dial",observer,
+      {operation:"calibration-dial",resultTo:calibrationDial});
+    const calibrationProgressShape=dsl.field.record({phase:text.oneOf(["IDLE","RUNNING","CANCELLING","COMPLETED","CANCELED","FAILED"]),
+      revision:dsl.field.integer(),canStart:dsl.field.boolean(),canCancel:dsl.field.boolean(),progressSummary:text,measurementRevision:dsl.field.integer()});
+    const calibrationProgress=dsl.state.derived("calibration-progress",calibrationProgressShape);
+    observer.operation("calibration-progress","observeWorkerCalibrationProgress",{result:calibrationProgressShape});
+    const refreshCalibrationProgress=dsl.intent.capabilityRequest("refresh-calibration-progress",observer,
+      {operation:"calibration-progress",resultTo:calibrationProgress});
+    const observedBehaviorShape=dsl.field.record({
+      observedContext:text,observedTps:text,observedPrefill:text});
+    const observedBehavior=dsl.state.derived("calibration-observed-behavior",observedBehaviorShape);
+    observer.operation("calibration-observed-behavior","observeWorkerCalibrationBehavior",{result:observedBehaviorShape});
+    const refreshObservedBehavior=dsl.intent.capabilityRequest("refresh-observed-behavior",observer,
+      {operation:"calibration-observed-behavior",resultTo:observedBehavior});
+    const progressViewShape=dsl.field.record({
+      progressStep:text,progressPercent:text,progressElapsed:text,progressSummary:text});
+    const progressView=dsl.state.derived("calibration-progress-view",progressViewShape);
+    observer.operation("calibration-progress-view","observeWorkerCalibrationProgressView",{result:progressViewShape});
+    const refreshProgressView=dsl.intent.capabilityRequest("refresh-progress-view",observer,
+      {operation:"calibration-progress-view",resultTo:progressView});
+    const calibrationControl=dsl.capability.external("worker-calibration-control",{
+      risk:"consequential",
+      description:"Start one shared bounded calibration (warmup discarded, cache off, windows 0-16k); single-flight, never per-click model loads"});
+    calibrationControl.operation("calibrate","runWorkerCalibration",{inputs:{lifecycle:calibrationProgressShape},result:dsl.field.boolean(),risk:"consequential"});
+    const calibrateWorker=dsl.intent.capabilityRequest("calibrate-worker",calibrationControl,{
+      operation:"calibrate",arguments:{lifecycle:calibrationProgress},confirmationRequired:true});
+    calibrationControl.operation("cancel","cancelWorkerCalibration",{inputs:{lifecycle:calibrationProgressShape},result:dsl.field.boolean(),risk:"consequential"});
+    const cancelCalibration=dsl.intent.capabilityRequest("cancel-calibration",calibrationControl,{
+      operation:"cancel",arguments:{lifecycle:calibrationProgress},confirmationRequired:true});
     const refreshSlhTarget=dsl.intent.capabilityRequest("refresh-slh-target",observer,
       {operation:"slh-target",resultTo:slhTarget});
 
@@ -136,10 +175,10 @@ module.exports = mcel.defineApp(
       description:"Explicitly configure only the Worker managed SLH endpoint; never connect, authenticate or enroll"
     });
     slhWriter.operation("save","saveWorkerSlhTarget",{
-      inputs:{hubUrl:text},result:slhTargetShape,risk:"consequential"
+      inputs:{hubUrl:text.pattern("^https://[^\\s/?#@]+(?::[0-9]{1,5})?/?$")},result:slhTargetShape,risk:"consequential"
     });
     const saveSlhTarget=dsl.intent.capabilityRequest("save-slh-target",slhWriter,{
-      operation:"save",inputs:{hubUrl:text},resultTo:slhTarget,confirmationRequired:true
+      operation:"save",inputs:{hubUrl:text.pattern("^https://[^\\s/?#@]+(?::[0-9]{1,5})?/?$")},resultTo:slhTarget,confirmationRequired:true
     });
     const enrollmentShape=dsl.field.record({deviceId:text,transport:text,endpoint:text,status:text,requestId:text,role:text});
     const enrollment=dsl.state.derived("worker-enrollment",enrollmentShape);
@@ -166,15 +205,15 @@ module.exports = mcel.defineApp(
 
     // Legacy marketplace parity is an explicit, typed MCEL authority. The
     // existing P-256/MetaMask/MSK registration implementation remains the signer.
-    const decimalText=text;
+    const decimalText=dsl.field.decimal().precision(18).positive();
     const sellerShape=dsl.field.record({
-      sellerTargetTokens:dsl.field.integer(),sellerCreditsPerToken:decimalText,
-      maxConcurrency:dsl.field.integer(),models:text,capability:text,executionMode:text
+      sellerTargetTokens:dsl.field.integer().minimum(1).maximum(128000),sellerCreditsPerToken:decimalText,
+      maxConcurrency:dsl.field.integer().minimum(1).maximum(128),models:text.pattern("^[a-zA-Z0-9_.,:\\-/ ]+$"),capability:text.oneOf(["chat.completions"]),executionMode:text.oneOf(["worker_pull_v0"])
     });
     const requesterShape=dsl.field.record({
       remoteEnabled:dsl.field.boolean(),remoteMode:dsl.field.text().oneOf(["never","ask-when-busy","auto-when-busy"]),
-      remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer(),
-      remoteDailyLimit:dsl.field.integer(),remoteAskBeforeSpend:dsl.field.boolean(),
+      remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer().minimum(1).maximum(128000),
+      remoteDailyLimit:dsl.field.integer().minimum(0).maximum(1000000000),remoteAskBeforeSpend:dsl.field.boolean(),
       remoteOnlyWhenBusy:dsl.field.boolean()
     });
     const marketplaceStatusShape=dsl.field.record({
@@ -200,33 +239,33 @@ module.exports = mcel.defineApp(
       risk:"consequential",description:"Save bounded seller price and requester budget fields through existing Worker settings authority"
     });
     marketWriter.operation("seller","saveMarketplaceSeller",{
-      inputs:{sellerTargetTokens:dsl.field.integer(),sellerCreditsPerToken:decimalText,
-        maxConcurrency:dsl.field.integer(),models:text,capability:text,executionMode:text},
+      inputs:{sellerTargetTokens:dsl.field.integer().minimum(1).maximum(128000),sellerCreditsPerToken:decimalText,
+        maxConcurrency:dsl.field.integer().minimum(1).maximum(128),models:text.pattern("^[a-zA-Z0-9_.,:\\-/ ]+$"),capability:text.oneOf(["chat.completions"]),executionMode:text.oneOf(["worker_pull_v0"])},
       result:sellerShape,risk:"consequential"
     });
     marketWriter.operation("requester","saveMarketplaceRequester",{
       inputs:{remoteEnabled:dsl.field.boolean(),remoteMode:dsl.field.text().oneOf(["never","ask-when-busy","auto-when-busy"]),
-        remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer(),
-        remoteDailyLimit:dsl.field.integer(),remoteAskBeforeSpend:dsl.field.boolean(),
+        remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer().minimum(1).maximum(128000),
+        remoteDailyLimit:dsl.field.integer().minimum(0).maximum(1000000000),remoteAskBeforeSpend:dsl.field.boolean(),
         remoteOnlyWhenBusy:dsl.field.boolean()},result:requesterShape,risk:"consequential"
     });
     const saveSeller=dsl.intent.capabilityRequest("save-seller",marketWriter,{
-      operation:"seller",inputs:{sellerTargetTokens:dsl.field.integer(),sellerCreditsPerToken:decimalText,
-        maxConcurrency:dsl.field.integer(),models:text,capability:text,executionMode:text},
+      operation:"seller",inputs:{sellerTargetTokens:dsl.field.integer().minimum(1).maximum(128000),sellerCreditsPerToken:decimalText,
+        maxConcurrency:dsl.field.integer().minimum(1).maximum(128),models:text.pattern("^[a-zA-Z0-9_.,:\\-/ ]+$"),capability:text.oneOf(["chat.completions"]),executionMode:text.oneOf(["worker_pull_v0"])},
       resultTo:seller,confirmationRequired:true
     });
     marketWriter.operation("profile","saveWorkerMarketProfile",{
-      inputs:{discountDial:decimalText,basePrice:decimalText},
+      inputs:{discountDial:dsl.field.number().minimum(0).maximum(2),basePrice:dsl.field.number().minimum(0),speedPromiseBucket:dsl.field.number().minimum(0)},
       result:marketValuesShape,risk:"consequential"
     });
     const saveMarketProfile=dsl.intent.capabilityRequest("save-market-profile",marketWriter,{
-      operation:"profile",inputs:{discountDial:decimalText,basePrice:decimalText},
+      operation:"profile",inputs:{discountDial:dsl.field.number().minimum(0).maximum(2),basePrice:dsl.field.number().minimum(0),speedPromiseBucket:dsl.field.number().minimum(0)},
       resultTo:marketValues,confirmationRequired:true
     });
     const saveRequester=dsl.intent.capabilityRequest("save-requester",marketWriter,{
       operation:"requester",inputs:{remoteEnabled:dsl.field.boolean(),remoteMode:dsl.field.text().oneOf(["never","ask-when-busy","auto-when-busy"]),
-        remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer(),
-        remoteDailyLimit:dsl.field.integer(),remoteAskBeforeSpend:dsl.field.boolean(),
+        remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer().minimum(1).maximum(128000),
+        remoteDailyLimit:dsl.field.integer().minimum(0).maximum(1000000000),remoteAskBeforeSpend:dsl.field.boolean(),
         remoteOnlyWhenBusy:dsl.field.boolean()},resultTo:requester,confirmationRequired:true
     });
     const marketActions=dsl.capability.external("worker-marketplace-actions",{
@@ -234,7 +273,7 @@ module.exports = mcel.defineApp(
     });
     marketActions.operation("register","registerMarketplaceOffer",{result:marketplaceResultShape,risk:"consequential"});
     marketActions.operation("work-now","startMarketplaceWorkNow",{
-      inputs:{minutes:dsl.field.integer()},result:marketplaceResultShape,risk:"consequential"
+      inputs:{minutes:dsl.field.integer().minimum(1).maximum(10080)},result:marketplaceResultShape,risk:"consequential"
     });
     marketActions.operation("finish","finishMarketplaceWorkNow",{result:marketplaceResultShape,risk:"consequential"});
     marketActions.operation("pause","pauseMarketplaceSelling",{result:marketplaceResultShape,risk:"consequential"});
@@ -244,7 +283,7 @@ module.exports = mcel.defineApp(
       operation:"register",resultTo:marketplaceResult,confirmationRequired:true
     });
     const startWorkNow=dsl.intent.capabilityRequest("work-now",marketActions,{
-      operation:"work-now",inputs:{minutes:dsl.field.integer()},resultTo:marketplaceResult,confirmationRequired:true
+      operation:"work-now",inputs:{minutes:dsl.field.integer().minimum(1).maximum(10080)},resultTo:marketplaceResult,confirmationRequired:true
     });
     const finishWorkNow=dsl.intent.capabilityRequest("finish-work-now",marketActions,{
       operation:"finish",resultTo:marketplaceResult,confirmationRequired:true
@@ -296,8 +335,8 @@ module.exports = mcel.defineApp(
     });
     const hubConnection=dsl.surface.region("hub-connection",{
       role:"main-workarea",priority:"supporting",children:[
-        dsl.surface.action("retry-hub",{intent:retryHub,when:inWalletHub}),
-        dsl.surface.action("disconnect",{intent:disconnect,when:inView("hub-choice")}),
+        dsl.surface.action("retry-hub",{intent:retryHub,when:inWalletHub,enabledWhen:{state:destination,path:"selectedNetwork",notEquals:"none"}}),
+        dsl.surface.action("disconnect",{intent:disconnect,when:inView("hub-choice"),enabledWhen:{state:destination,path:"selectedNetwork",notEquals:"none"}}),
         dsl.surface.text("active-hub-session",{value:destination,label:"Active Worker session (not Hub Choice)",when:inView("hub-choice")})
       ]
     });
@@ -310,7 +349,7 @@ module.exports = mcel.defineApp(
         dsl.surface.form("configure-worker-ring",{
           label:"Select your ring (Ring 0 only if your multi-session key is entitled; otherwise Ring 3)",
           fields:{requestedRing},defaults:{requestedRing:"3"},
-          resetControl:false,submitLabel:"Update worker ring",intent:selectDestination,
+          resetControl:false,submitLabel:"Update worker ring",intent:selectDestination,enabledWhen:{state:destination,path:"selectedNetwork",notEquals:"none"},
           acceptResult:{requestedRing:{state:destination,field:"requestedRing",pick:"requestedRing",whenIntent:refreshDestination}},
           when:inView("worker")
         }),
@@ -321,7 +360,7 @@ module.exports = mcel.defineApp(
       role:"main-workarea",priority:"primary",children:[
         dsl.surface.form("configure-slh-target",{
           label:"SLH/SEH Hub endpoint (HTTPS)",
-          fields:{hubUrl:text},defaults:{hubUrl:""},
+          fields:{hubUrl:text.pattern("^https://[^\\s/?#@]+(?::[0-9]{1,5})?/?$")},
           placeholders:{hubUrl:"https://localhost:8898"},resetControl:false,
           submitLabel:"Save SLH/SEH target",intent:saveSlhTarget,
           acceptResult:{hubUrl:{state:slhTarget,field:"hubUrl",pick:"hubUrl",whenIntent:refreshSlhTarget}},
@@ -333,13 +372,13 @@ module.exports = mcel.defineApp(
         }),
         dsl.surface.form("request-worker-enrollment",{
           label:"Request Worker enrollment (SLH or SEH)",fields:enrollmentInputs,
-          defaults:{transport:"local",endpoint:""},
+          defaults:{transport:"local"},
           placeholders:{endpoint:"Local: empty; SLH: https://IP:API-port; SEH: wss://host"},
           submitLabel:"Request enrollment",resetControl:false,intent:requestEnrollment,when:inView("hub-choice")
         }),
         dsl.surface.form("observe-worker-enrollment",{
           label:"Verify enrollment / authentication",fields:enrollmentInputs,
-          defaults:{transport:"local",endpoint:""},
+          defaults:{transport:"local"},
           placeholders:{endpoint:"Same endpoint as enrollment"},
           submitLabel:"Verify access",resetControl:false,intent:observeEnrollment,when:inView("hub-choice")
         }),
@@ -424,10 +463,10 @@ module.exports = mcel.defineApp(
     const cmdDisconnect=dsl.intent.capabilityRequest("wallet-disconnect",walletWriter,{operation:"disconnect",resultTo:guards,confirmationRequired:false}); walletIntents.push(cmdDisconnect);
     walletWriter.operation("faucet","executeWalletFaucet",{result:guardsShape,risk:"consequential"});
     const cmdFaucet=dsl.intent.capabilityRequest("wallet-faucet",walletWriter,{operation:"faucet",resultTo:guards,confirmationRequired:true}); walletIntents.push(cmdFaucet);
-    walletWriter.operation("add-email","executeWalletAddEmail",{inputs:{value:text},result:guardsShape,risk:"consequential"});
-    const cmdAddEmail=dsl.intent.capabilityRequest("wallet-add-email",walletWriter,{operation:"add-email",inputs:{value:text},resultTo:guards,confirmationRequired:false}); walletIntents.push(cmdAddEmail);
-    walletWriter.operation("add-wallet","executeWalletAddWallet",{inputs:{value:text},result:guardsShape,risk:"consequential"});
-    const cmdAddWallet=dsl.intent.capabilityRequest("wallet-add-wallet",walletWriter,{operation:"add-wallet",inputs:{value:text},resultTo:guards,confirmationRequired:false}); walletIntents.push(cmdAddWallet);
+    walletWriter.operation("add-email","executeWalletAddEmail",{inputs:{value:text.pattern("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")},result:guardsShape,risk:"consequential"});
+    const cmdAddEmail=dsl.intent.capabilityRequest("wallet-add-email",walletWriter,{operation:"add-email",inputs:{value:text.pattern("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")},resultTo:guards,confirmationRequired:false}); walletIntents.push(cmdAddEmail);
+    walletWriter.operation("add-wallet","executeWalletAddWallet",{inputs:{value:text.pattern("^0x[0-9a-fA-F]{40}$")},result:guardsShape,risk:"consequential"});
+    const cmdAddWallet=dsl.intent.capabilityRequest("wallet-add-wallet",walletWriter,{operation:"add-wallet",inputs:{value:text.pattern("^0x[0-9a-fA-F]{40}$")},resultTo:guards,confirmationRequired:false}); walletIntents.push(cmdAddWallet);
     walletWriter.operation("remove-email","executeWalletRemoveEmail",{inputs:{id:text},result:guardsShape,risk:"consequential"});
     const cmdRemoveEmail=dsl.intent.capabilityRequest("wallet-remove-email",walletWriter,{operation:"remove-email",arguments:{id:selectedEmail},resultTo:guards,confirmationRequired:true}); walletIntents.push(cmdRemoveEmail);
     walletWriter.operation("remove-wallet","executeWalletRemoveWallet",{inputs:{id:text},result:guardsShape,risk:"consequential"});
@@ -440,11 +479,11 @@ module.exports = mcel.defineApp(
     const cmdRevokeKey=dsl.intent.capabilityRequest("wallet-revoke-key",walletWriter,{operation:"revoke-key",resultTo:guards,confirmationRequired:true}); walletIntents.push(cmdRevokeKey);
     walletWriter.operation("check-balances","executeWalletCheckBalances",{result:guardsShape,risk:"consequential"});
     const cmdCheckBalances=dsl.intent.capabilityRequest("wallet-check-balances",walletWriter,{operation:"check-balances",resultTo:guards,confirmationRequired:false}); walletIntents.push(cmdCheckBalances);
-    walletWriter.operation("fund","executeWalletFund",{inputs:{amountCredits:text},result:guardsShape,risk:"consequential"});
-    const cmdFund=dsl.intent.capabilityRequest("wallet-fund",walletWriter,{operation:"fund",inputs:{amountCredits:text},resultTo:guards,confirmationRequired:true}); walletIntents.push(cmdFund);
+    walletWriter.operation("fund","executeWalletFund",{inputs:{amountCredits:decimalText},result:guardsShape,risk:"consequential"});
+    const cmdFund=dsl.intent.capabilityRequest("wallet-fund",walletWriter,{operation:"fund",inputs:{amountCredits:decimalText},resultTo:guards,confirmationRequired:true}); walletIntents.push(cmdFund);
     const gate=path=>({state:guards,path,equals:true});
     const walletText=(name,label,value)=>dsl.surface.text(name,{label,value,when:inWalletHub});
-    const walletAction=(name,label,intent,path)=>dsl.surface.action(name,{label,intent,when:inWalletHub,...(path?{enabledWhen:gate(path)}:{})});
+    const walletAction=(name,label,intent,path)=>dsl.surface.action(name,{label,intent,when:inWalletHub,...(path?{enabledWhen:typeof path==="string"?gate(path):path}:{})});
     const walletForm=(name,label,intent,fields,defaults,path)=>dsl.surface.form(name,{label,fields,defaults,intent,submitLabel:label,resetControl:false,when:inWalletHub,...(path?{enabledWhen:gate(path)}:{})});
     const walletCard=(name,children)=>dsl.surface.region(name,{role:"operational",priority:"supporting",children});
     const walletReadiness=walletCard("wallet-readiness",[
@@ -460,12 +499,12 @@ module.exports = mcel.defineApp(
       walletText("wallet-faucet-result","Faucet result",faucetResult)
     ]);
     const walletRecovery=walletCard("recovery-methods",[
-      walletForm("wallet-add-email","Add recovery email",cmdAddEmail,{value:text},{value:""}),
-      walletForm("wallet-add-wallet","Add recovery wallet",cmdAddWallet,{value:text},{value:""}),
+      walletForm("wallet-add-email","Add recovery email",cmdAddEmail,{value:text.pattern("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")},{} ),
+      walletForm("wallet-add-wallet","Add recovery wallet",cmdAddWallet,{value:text.pattern("^0x[0-9a-fA-F]{40}$")},{} ),
       dsl.surface.collection("wallet-recovery-emails",{label:"Recovery emails",state:emails,key:"id",fields:["value"],select:chooseEmail,clearable:true,when:inWalletHub}),
-      walletAction("wallet-remove-email","Remove selected email",cmdRemoveEmail),
+      walletAction("wallet-remove-email","Remove selected email",cmdRemoveEmail,{state:selectedEmail,notEquals:""}),
       dsl.surface.collection("wallet-recovery-wallets",{label:"Recovery wallets",state:wallets,key:"id",fields:["value"],select:chooseRecoveryWallet,clearable:true,when:inWalletHub}),
-      walletAction("wallet-remove-wallet","Remove selected wallet",cmdRemoveWallet),
+      walletAction("wallet-remove-wallet","Remove selected wallet",cmdRemoveWallet,{state:selectedRecoveryWallet,notEquals:""}),
       walletAction("wallet-confirm-recovery","Confirm Local Recovery Setup",cmdConfirmRecovery,"recoveryConfirmReady"),
       walletText("wallet-recovery-result","Recovery status",recoveryResult)
     ]);
@@ -479,7 +518,7 @@ module.exports = mcel.defineApp(
       walletText("wallet-funding-reason","Funding prerequisite",fundingReason),
       walletAction("wallet-check-balances","Check Balances",cmdCheckBalances,"balanceCheckReady"),
       walletText("wallet-balances","Balance review",balances),
-      walletForm("wallet-fund","Fund my bridge account",cmdFund,{amountCredits:text},{amountCredits:"1"},
+      walletForm("wallet-fund","Fund my bridge account",cmdFund,{amountCredits:decimalText},{amountCredits:"1"},
         "fundingReady"),
       walletText("wallet-funding-result","Funding result",fundingResult)
     ]);
@@ -502,8 +541,8 @@ module.exports = mcel.defineApp(
       role:"defaults",priority:"supporting",prefer:{side:"bottom"},children:[
         dsl.surface.form("seller-offer-settings",{
           label:"Seller Offer Configuration",fields:{
-            sellerTargetTokens:dsl.field.integer(),sellerCreditsPerToken:decimalText,
-            maxConcurrency:dsl.field.integer(),models:text,capability:text,executionMode:text
+            sellerTargetTokens:dsl.field.integer().minimum(1).maximum(128000),sellerCreditsPerToken:decimalText,
+            maxConcurrency:dsl.field.integer().minimum(1).maximum(128),models:text.pattern("^[a-zA-Z0-9_.,:\\-/ ]+$"),capability:text.oneOf(["chat.completions"]),executionMode:text.oneOf(["worker_pull_v0"])
           },defaults:{sellerTargetTokens:1024,sellerCreditsPerToken:"0.001",maxConcurrency:1,
             models:"gemma4:26b-a4b-it-q4_K_M",capability:"chat.completions",executionMode:"worker_pull_v0"},
           resetControl:false,submitLabel:"Save Seller Offer",intent:saveSeller,
@@ -522,32 +561,47 @@ module.exports = mcel.defineApp(
     const workNowTask=dsl.surface.region("worker-execution",{
       role:"main-workarea",priority:"primary",children:[
         dsl.surface.form("worker-work-now",{
-          label:"Work Now",fields:{minutes:dsl.field.integer()},defaults:{minutes:60},
+          label:"Work Now",fields:{minutes:dsl.field.integer().minimum(1).maximum(10080)},defaults:{minutes:60},
           resetControl:false,submitLabel:"Start Work Now",intent:startWorkNow,when:inView("worker")
         }),
         dsl.surface.text("marketplace-action-result",{value:marketplaceResult,label:"Last marketplace action",when:inView("worker")})
       ]
     });
     const marketPreferencesTask=dsl.surface.region("worker-market-preferences-region",{
-      role:"defaults",priority:"supporting",prefer:{side:"bottom"},children:[
+      role:"main-workarea",priority:"primary",children:[
         dsl.surface.text("defaults-hub-context",{value:selected,label:"Defaults for selected hub",when:inView("worker")}),
         dsl.surface.form("worker-market-preferences",{
-          label:"Worker Market Preferences (discount dial 0-2, default 0.75; base price credits)",
-          fields:{discountDial:decimalText,basePrice:decimalText},
-          defaults:{discountDial:"0.75",basePrice:"10"},
+          label:"Worker dials: calibrate first, then frob",
+          fields:{speedPromiseBucket:dsl.field.number().minimum(0),discountDial:dsl.field.number().minimum(0).maximum(2),basePrice:dsl.field.number().minimum(0)},
+          defaults:{discountDial:0.75,basePrice:10},
           resetControl:false,submitLabel:"Save Market Preferences",intent:saveMarketProfile,
           acceptResult:{
+            speedPromiseBucket:{state:calibrationDial,field:"speedPromiseBucket",pick:"speedPromiseBucket",whenIntent:refreshCalibrationDial},
             discountDial:{state:marketValues,field:"discountDial",pick:"discountDial",whenIntent:refreshMarketValues},
             basePrice:{state:marketValues,field:"basePrice",pick:"basePrice",whenIntent:refreshMarketValues}
           },when:inView("worker")
-        })
+        }),
+        dsl.surface.text("worker-dial-values",{value:calibrationDial,label:"Worker dial and calibration GLM",when:inView("worker")})
+      ]
+    });
+    const calibrationTask=dsl.surface.region("worker-calibration-region",{
+      role:"operational",priority:"primary",children:[
+        dsl.surface.action("calibrate-worker",{label:"Calibrate",intent:calibrateWorker,
+          when:{all:[inView("worker"),{state:calibrationProgress,path:"canCancel",equals:false}]},
+          enabledWhen:{state:calibrationProgress,path:"canStart",equals:true},
+          labelByState:{state:calibrationProgress,path:"phase",labels:{CANCELLING:"Canceling…"},fallback:"Calibrate"}}),
+        dsl.surface.action("cancel-calibration",{label:"Cancel",intent:cancelCalibration,
+          when:{all:[inView("worker"),{state:calibrationProgress,path:"canCancel",equals:true}]},
+          enabledWhen:{state:calibrationProgress,path:"canCancel",equals:true}}),
+        dsl.surface.text("calibration-progress",{value:progressView,label:"Calibration progress",when:inView("worker")}),
+        dsl.surface.text("calibration-observed-behavior",{value:observedBehavior,label:"Observed behavior",when:inView("worker")})
       ]
     });
     const marketplaceCommands=dsl.surface.region("marketplace-commands",{
       role:"commands",priority:"primary",children:[
-        dsl.surface.action("register-offer",{label:"Register / Update Offer",intent:registerOffer,when:inView("worker")}),
+        dsl.surface.action("register-offer",{label:"Register / Update Offer",intent:registerOffer,when:inView("worker"),enabledWhen:{all:[{state:destination,path:"selectedNetwork",notEquals:"none"},{state:destination,path:"connectionStatus",equals:"connected"}]}}),
         dsl.surface.action("finish-after-current-request",{label:"Finish after current request",intent:finishWorkNow,when:inView("worker")}),
-        dsl.surface.action("pause-selling",{intent:pauseSelling,when:inView("worker")}),
+        dsl.surface.action("pause-selling",{intent:pauseSelling,when:inView("worker"),enabledWhen:{all:[{state:destination,path:"selectedNetwork",notEquals:"none"},{state:destination,path:"connectionStatus",equals:"connected"}]}}),
         dsl.surface.action("kill-worker",{label:"Kill worker process",intent:killWorker,when:inView("worker")}),
         dsl.surface.action("restart-worker",{label:"Restart worker process",intent:restartWorker,when:inView("worker")})
       ]
@@ -557,8 +611,8 @@ module.exports = mcel.defineApp(
         dsl.surface.form("requester-spending-policy",{
           label:"Requester Spending and Consent",fields:{
             remoteEnabled:dsl.field.boolean(),remoteMode:dsl.field.text().oneOf(["never","ask-when-busy","auto-when-busy"]),
-            remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer(),
-            remoteDailyLimit:dsl.field.integer(),remoteAskBeforeSpend:dsl.field.boolean(),
+            remoteCreditsPerToken:decimalText,remoteMaxOutputTokens:dsl.field.integer().minimum(1).maximum(128000),
+            remoteDailyLimit:dsl.field.integer().minimum(0).maximum(1000000000),remoteAskBeforeSpend:dsl.field.boolean(),
             remoteOnlyWhenBusy:dsl.field.boolean()
           },defaults:{remoteEnabled:false,remoteMode:"ask-when-busy",remoteCreditsPerToken:"0.001",
             remoteMaxOutputTokens:1024,remoteDailyLimit:100000,remoteAskBeforeSpend:true,remoteOnlyWhenBusy:true},
@@ -610,6 +664,12 @@ module.exports = mcel.defineApp(
           dsl.activity.info("Policy saved",{intent:savePolicy,dispositions:["completed"]}),
           dsl.activity.warn("Policy save refused",{intent:savePolicy,dispositions:["refused","failed","unknown"]}),
           dsl.activity.info("Seller offer saved",{intent:saveSeller,dispositions:["completed"]}),
+          dsl.activity.info("Market preferences saved",{intent:saveMarketProfile,dispositions:["completed"]}),
+          dsl.activity.warn("Market preferences refused",{intent:saveMarketProfile,dispositions:["refused","failed","unknown"]}),
+          dsl.activity.info("Calibration start accepted",{intent:calibrateWorker,dispositions:["completed"]}),
+          dsl.activity.info("Calibration cancellation requested",{intent:cancelCalibration,dispositions:["completed"]}),
+          dsl.activity.warn("Calibration cancellation refused",{intent:cancelCalibration,dispositions:["refused","failed","unknown"]}),
+          dsl.activity.warn("Calibration refused",{intent:calibrateWorker,dispositions:["refused","failed","unknown"]}),
           dsl.activity.warn("Seller offer save refused",{intent:saveSeller,dispositions:["refused","failed","unknown"]}),
           dsl.activity.info("Offer registration requested",{intent:registerOffer,dispositions:["completed"]}),
           dsl.activity.warn("Offer registration refused",{intent:registerOffer,dispositions:["refused","failed","unknown"]}),
@@ -623,7 +683,7 @@ module.exports = mcel.defineApp(
     });
     const surface=dsl.surface.define("worker",{
       purpose:"manage",
-      root:dsl.surface.region("source",{children:[navigation,identityNavigation,hubChoices,hubConnection,walletReadiness,walletFaucet,walletRecovery,walletKeys,walletBridge,slhTargetTask,workNowTask,marketplaceCommands,requesterContext,observations,policyTask,sellerTask,marketPreferencesTask,ringTask,requesterTask,activity]}),
+      root:dsl.surface.region("source",{children:[navigation,identityNavigation,hubChoices,hubConnection,walletReadiness,walletFaucet,walletRecovery,walletKeys,walletBridge,slhTargetTask,workNowTask,marketplaceCommands,requesterContext,observations,policyTask,sellerTask,calibrationTask,marketPreferencesTask,ringTask,requesterTask,activity]}),
       relations:[dsl.surface.relate(navigation,"selects",hubChoices),
         dsl.surface.relate(identityNavigation,"selects",hubChoices),
         dsl.surface.relate(observations,"informs",hubChoices),
@@ -636,11 +696,11 @@ module.exports = mcel.defineApp(
         dsl.surface.relate(activity,"reports-for",hubChoices)]
     });
     return {
-      states:[...walletStates,view,destinations,selected,identities,identitySummary,selectedIdentity,destination,savedHubChoice,runtime,policy,slhTarget,seller,requester,marketplaceStatus,marketplaceResult,enrollment,marketValues],
-      capabilities:[walletReader,walletWriter,observer,chooser,controller,policyWriter,slhWriter,marketReader,marketWriter,marketActions,enrollmentControl],
+      states:[...walletStates,view,destinations,selected,identities,identitySummary,selectedIdentity,destination,savedHubChoice,runtime,policy,slhTarget,seller,requester,marketplaceStatus,marketplaceResult,enrollment,marketValues,calibrationDial,calibrationProgress,observedBehavior,progressView],
+      capabilities:[walletReader,walletWriter,observer,chooser,controller,policyWriter,slhWriter,marketReader,marketWriter,marketActions,enrollmentControl,calibrationControl],
       intents:[...walletIntents,switchView,chooseNetwork,chooseIdentity,refreshIdentities,refreshIdentityStatus,
         refreshDestinations,refreshDestination,refreshRuntime,refreshPolicy,
-        refreshSlhTarget,refreshMarketValues,commitHubChoice,selectDestination,disconnect,savePolicy,saveSlhTarget,refreshSeller,refreshRequester,refreshMarketplaceStatus,saveSeller,saveRequester,saveMarketProfile,registerOffer,startWorkNow,finishWorkNow,pauseSelling,killWorker,restartWorker,retryHub,requestEnrollment,observeEnrollment],
+        refreshSlhTarget,refreshMarketValues,refreshCalibrationDial,refreshCalibrationProgress,refreshObservedBehavior,refreshProgressView,calibrateWorker,cancelCalibration,commitHubChoice,selectDestination,disconnect,savePolicy,saveSlhTarget,refreshSeller,refreshRequester,refreshMarketplaceStatus,saveSeller,saveRequester,saveMarketProfile,registerOffer,startWorkNow,finishWorkNow,pauseSelling,killWorker,restartWorker,retryHub,requestEnrollment,observeEnrollment],
       surfaces:[surface]
     };
   }

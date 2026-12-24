@@ -176,7 +176,7 @@ def render_semantic_page(name: str, repo: Path = ROOT, *, promoted: bool = False
  const status=document.getElementById("mcel-workbench-status");
  try{{const ir=JSON.parse(document.getElementById("mcel-workbench-ir").textContent);
  const repositoryWorkspace={str(name == "code-editor" and promoted).lower()}&&location.pathname==='/applications/code-editor'?await McelCodeEditorWorkspace.prepare(document.getElementById("mcel-workbench"),status):null;
- {'const port=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository});' if name == 'code-editor' else 'const port=McelSemanticReadPorts.create({appId:ir.application.appId});'}
+ {'const port=McelSemanticReadPorts.create({appId:ir.application.appId,editorRepository:repositoryWorkspace?.repository,navigate:typeof window.__mcelDevLoopNavigate==="function"?window.__mcelDevLoopNavigate:undefined});' if name == 'code-editor' else 'const port=McelSemanticReadPorts.create({appId:ir.application.appId,navigate:typeof window.__mcelDevLoopNavigate==="function"?window.__mcelDevLoopNavigate:undefined});'}
  const workspacePlan=JSON.parse(document.getElementById("mcel-workbench-plan").textContent);
  const initialView={initial_view_payload};
  const app=McelSemanticOperationalRuntime.mount(document.getElementById("mcel-workbench"),ir,{{capabilities:port,editorWorkspace:repositoryWorkspace?.options,presentation:"expert",workspacePlan,expectedAppId:{json.dumps(APPS[name][0])},

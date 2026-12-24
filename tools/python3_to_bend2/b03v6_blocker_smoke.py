@@ -211,7 +211,7 @@ def lean_manifest(folder,source,manifest,timeout=300):
         names.append('B03V6Manifest.'+name);lines.append(f'theorem {name} : {left} {"≠" if neq else "="} {right} := by '+('decide' if neq else 'rfl'))
     def q(s):return json.dumps(s,ensure_ascii=True)
     def nums(items):return '(['+','.join(map(str,items))+'] : List Nat)'
-    theorem('unique_owner_inventory',nums(sorted(s['id'] for s in specs.values())),nums(sorted(specs[n]['id'] for p in parts for n in p['owned'])))
+    theorem('unique_owner_inventory',q(part.sha(','.join(map(str,sorted(s['id'] for s in specs.values()))))),q(part.sha(','.join(map(str,sorted(specs[n]['id'] for p in parts for n in p['owned']))))))
     for p,row in zip(parts,observed):
         exp=part.sha('\n'.join(n+' '+part.sha(blocks[n].strip()) for n in sorted(p['bodies'])))
         theorem(f'body_inventory_{p["id"]}',q(exp),q(row['body_digest']))
@@ -224,8 +224,8 @@ def lean_manifest(folder,source,manifest,timeout=300):
     else:raise ValueError('corrupt import accepted')
     (folder/'mutated-import.bend').write_text(mut)
     theorem('wrong_target_artifact',q(part.sha(code)),q(part.sha(mut)),True)
-    owner_ids=sorted(s['id'] for s in specs.values());theorem('duplicate_owner',nums(owner_ids),nums(owner_ids+[owner_ids[0]]),True)
-    theorem('missing_owner',nums(owner_ids),nums(owner_ids[:-1]),True)
+    owner_ids=sorted(s['id'] for s in specs.values());theorem('duplicate_owner',q(part.sha(','.join(map(str,owner_ids)))),q(part.sha(','.join(map(str,owner_ids+[owner_ids[0]])))),True)
+    theorem('missing_owner',q(part.sha(','.join(map(str,owner_ids)))),q(part.sha(','.join(map(str,owner_ids[:-1])))),True)
     lines += ['#print axioms '+n.split('.')[-1] for n in names]+['end B03V6Manifest','']
     book=folder/'PartitionManifest.lean';book.write_text('\n'.join(lines))
     result=proof.kernel(book,names,timeout);result['scope']='FINITE_BODY_HASH_EQUALITY_AND_OWNER_INVENTORY_NOT_SEMANTIC_REFINEMENT';result['negative_import_rejected']=True;result['annotations_added']=sum(len(p['unsafe_annotations_added']) for p in parts)

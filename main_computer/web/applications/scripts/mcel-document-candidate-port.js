@@ -45,7 +45,13 @@
     }
     function surface(){if(closed)throw Error('DOCUMENT_APPLICATION_CLOSED');const s=getApp()?.getDocumentSurface(nodeId);if(!s)throw Error('DOCUMENT_SURFACE_UNAVAILABLE');return s;}
     function authorize(req){const name=req?.intentId?.replace(/^intent:/,'');const r=rules[name];return !closed && !!r && req.appId==='document' && req.intentId==='intent:'+name && req.effectId==='effect:'+name+'.request' && req.capabilityId==='capability:'+r[0] && req.operation===r[1] && req.runtimeMethod===r[2] && req.risk===r[3] && Object.keys(req.arguments||{}).sort().join('|')===r[4].slice().sort().join('|') && Object.values(req.arguments||{}).every(v=>typeof v==='string');}
-    async function post(route,body){const response=await fetcher(base+route,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let data;try{data=await response.json();}catch(_){throw Error('HTTP '+response.status);}if(!response.ok||data.ok!==true)throw Error(data.error||'HTTP '+response.status);return data;}
+    let parityRequestId=0;
+    function parityTransport(detail){try{global.document?.dispatchEvent(new global.CustomEvent('mcel:parity-transport',{detail}));}catch(_){}}
+    async function post(route,body){const endpoint=base+route,requestId=++parityRequestId,start=performance.now();let status=0;
+      parityTransport({phase:'request',requestId,endpoint,method:'POST'});
+      try{const response=await fetcher(endpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});status=response.status;let data;try{data=await response.json();}catch(_){throw Error('HTTP '+response.status);}if(!response.ok||data.ok!==true)throw Error(data.error||'HTTP '+response.status);
+        parityTransport({phase:'response',requestId,endpoint,status,outcome:'http-ok',durationMs:Math.round(performance.now()-start)});return data;
+      }catch(error){parityTransport({phase:'response',requestId,endpoint,status,outcome:status>=400?'http-failed':'rejected',durationMs:Math.round(performance.now()-start)});throw error;}}
     function escape(text){return String(text??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
     function plain(html){const t=document.createElement('template');t.innerHTML=html;return Array.from(t.content.childNodes,n=>n.textContent).join('\n');}
     // Match the incumbent Pretty Docs markdown/text renderer (HTML source is text, not executable).
@@ -182,7 +188,10 @@
           case 'exportPdf':{
             const s=surface(),state=ensureCurrent(a.html);if(state.layout.view.mode!=='paged')throw Error('Switch to paged mode before PDF export');
             const pages=s.getExportPages();if(s.getState().revision!==state.revision||pages.length>100)throw Error('Export snapshot changed or exceeds 100 pages');
-            const response=await fetcher(base+'export/pdf',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:metadata.name||'Untitled Document',layoutState:state.layout,contentHtml:state.html,pages})});
+            const endpoint=base+'export/pdf',requestId=++parityRequestId,start=performance.now();let status=0;
+            parityTransport({phase:'request',requestId,endpoint,method:'POST'});
+            let response;try{response=await fetcher(endpoint,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:metadata.name||'Untitled Document',layoutState:state.layout,contentHtml:state.html,pages})});status=response.status;}catch(error){parityTransport({phase:'response',requestId,endpoint,status,outcome:'rejected',durationMs:Math.round(performance.now()-start)});throw error;}
+            parityTransport({phase:'response',requestId,endpoint,status,outcome:response.ok?'http-ok':'http-failed',durationMs:Math.round(performance.now()-start)});
             if(!response.ok||!String(response.headers.get('Content-Type')).includes('application/pdf'))throw Error('PDF export failed: HTTP '+response.status);
             const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='document.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);return 'PDF exported (content-page renderer)';
           }

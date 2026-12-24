@@ -18,7 +18,7 @@
     if (route.includes("mcel-semantic-code-editor")) return {app:"code-editor",variant:"semantic"};
     if (route.includes("mcel-semantic-file-manager")) return {app:"file-manager",variant:"semantic"};
     if (route.includes("mcel-semantic-task-manager")) return {app:"task-manager",variant:"semantic"};
-    const candidate = global.document?.querySelector?.("#mcel-expanded-ir, #mcel-workbench-ir");
+    const candidate = global.document?.querySelector?.("#mcel-expanded-ir, #mcel-workbench-ir, #mcel-onlyoffice-ir");
     if (candidate) {
       try {
         const id = JSON.parse(candidate.textContent).application.appId;
@@ -27,7 +27,7 @@
         // Canonical paired-source apps retain the semantic renderer. In browser
         // harnesses the route can be synthetic, so use the authored IR identity.
         if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) &&
-            global.document?.querySelector?.("#mcel-expanded-root, #mcel-workbench"))
+            global.document?.querySelector?.("#mcel-expanded-root, #mcel-workbench, #mcel-onlyoffice-root"))
           return {app:id,variant:"semantic"};
       } catch (_) { /* A failed candidate still produces startup errors. */ }
     }
@@ -52,8 +52,8 @@
       const url = new URL(target, origin && origin !== "null" ? origin : "http://127.0.0.1/");
       // API path only, never query string (which can contain search terms or tokens).
       const path = url.pathname;
-      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task|pantry|byzantine-scheduler)(?:\/|$)/.test(path) ||
-        path==="/api/heartbeat/control") ? path : "";
+      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task|pantry|byzantine-scheduler|component-docs|docs|revision|onlyoffice|web-studio)(?:\/|$)/.test(path) ||
+        path==="/api/heartbeat/control" || /^\/api\/revision(?:\/|$)/.test(path)) ? path : "";
     } catch (_) {return "";}
   }
   function localResourcePath(source) {
@@ -119,7 +119,7 @@
         autoRefreshEnabled:who.variant==="semantic" ? root?.querySelector('[data-mcel-refresh-toggle]')?.getAttribute('aria-pressed')==="true" : null};
     }
     if (who.variant==="semantic") {
-      const root=d.querySelector("#mcel-expanded-root, #mcel-workbench");
+      const root=d.querySelector("#mcel-expanded-root, #mcel-workbench, #mcel-onlyoffice-root");
       return {app:who.app,variant:who.variant,rootPresent:!!root,
         regions:counts(root,"[data-mcel-region]"),
         visibleRegions:[...(root?.querySelectorAll?.("[data-mcel-region]")||[])]

@@ -21,7 +21,7 @@ def project(tmp_path):
     git(dev, 'init', '--quiet')
     git(dev, 'config', 'user.email', 'test@example.invalid')
     git(dev, 'config', 'user.name', 'Candidate test')
-    (dev/'.gitignore').write_text('runtime/\nrelease_reports/\n.venv/\n__pycache__/\n*.ignored\n.env\n')
+    (dev/'.gitignore').write_text('runtime/\nrelease_reports/\n.venv/\n__pycache__/\n*.ignored\n.env\ncontracts/out/\n')
     (dev/'requirements.txt').write_text('# empty offline test environment\n')
     (dev/'tools').mkdir()
     for f in ('__init__.py', 'release_diagnosis.py', 'release_harness_source.py'):
@@ -45,6 +45,12 @@ def project(tmp_path):
         manifest = dev/'runtime/deployments'/network/'latest.json'
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text('{"network": "%s"}\n' % network)
+    # Genesis contract artifacts likewise live in ignored build output;
+    # dispatch provisions them for fa01 genesis reconstruction.
+    for name in ('XLagBridgeReserve', 'HubCreditBridgeEscrow'):
+        artifact = dev/'contracts/out'/f'{name}.sol'/f'{name}.json'
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text('{}\n')
     return dev, tmp_path/'candidate'
 
 

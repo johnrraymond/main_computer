@@ -384,6 +384,36 @@
         "kind",
         "target"
       ]
+    },
+    "decimalSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "const": "decimal"
+        },
+        "precision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minimum": {
+          "type": "string",
+          "pattern": "^-?\\d+(?:\\.\\d+)?$"
+        },
+        "maximum": {
+          "type": "string",
+          "pattern": "^-?\\d+(?:\\.\\d+)?$"
+        },
+        "exclusiveMinimum": {
+          "type": "boolean"
+        },
+        "exclusiveMaximum": {
+          "type": "boolean"
+        }
+      }
     }
   },
   "$id": "https://maincomputer.local/schemas/mcel.application-ir.v1.schema.json",

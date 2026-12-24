@@ -419,6 +419,18 @@ def copy_reference_self_contained_runtime_package(
         destination = target_root / "mcel_apps" / destination_name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(case.package_path, destination)
+        # Fixture construction must produce the LF text the package contract
+        # requires, independent of checkout line-ending normalization.
+        for path in destination.rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+            if normalized != text:
+                path.write_text(normalized, encoding="utf-8", newline="\n")
         return case, destination
 
     from main_computer.mcel_scaffolding import LEGACY_TEMPLATE_VERSION, render_package_files
@@ -433,7 +445,7 @@ def copy_reference_self_contained_runtime_package(
     for relative, text in files.items():
         path = destination / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     catalog = build_application_package_catalog(target_root)
     record = next(item for item in catalog.packages if item.package_root == f"mcel_apps/{destination_name}")

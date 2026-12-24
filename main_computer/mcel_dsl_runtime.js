@@ -130,14 +130,30 @@ function sourceRecord(sourcePath, lineCount) {
   };
 }
 
+function decimalParts(v){if(typeof v!=="string"||!/^-?\d+(?:\.\d+)?$/.test(v))return null;const neg=v.startsWith("-");const [w,f=""]=v.replace("-","").split(".");return{neg,w,f};}
+function decimalCompare(a,b){const x=decimalParts(a),y=decimalParts(b);if(!x||!y)return NaN;const scale=Math.max(x.f.length,y.f.length);const xv=(BigInt(x.w)*10n**BigInt(scale)+BigInt(x.f.padEnd(scale,"0")||"0"))*(x.neg?-1n:1n);const yv=(BigInt(y.w)*10n**BigInt(scale)+BigInt(y.f.padEnd(scale,"0")||"0"))*(y.neg?-1n:1n);return xv<yv?-1:xv>yv?1:0;}
+function validDecimal(schema,v){const p=decimalParts(v);return !!p&&(schema.precision===undefined||p.f.length<=schema.precision)&&(schema.minimum===undefined||decimalCompare(v,schema.minimum)>=(schema.exclusiveMinimum?1:0))&&(schema.maximum===undefined||decimalCompare(v,schema.maximum)<=(schema.exclusiveMaximum?-1:0));}
 class SchemaBuilder {
   constructor(record) {
     this.record = record;
   }
   minimum(value) {
-    assert(Number.isInteger(value), "MCEL_DSL_SCHEMA_MINIMUM_INVALID", "Integer minimum must be an integer.");
+    if(this.record.kind==="decimal"){assert(decimalParts(value),"MCEL_DSL_SCHEMA_MINIMUM_INVALID","Decimal minimum must be exact decimal text.");const stronger=this.record.minimum===undefined||decimalCompare(value,this.record.minimum)>0;const minimum=stronger?value:this.record.minimum;const exclusiveMinimum=stronger?false:(decimalCompare(value,this.record.minimum)===0?!!this.record.exclusiveMinimum:this.record.exclusiveMinimum);assert(this.record.maximum===undefined||decimalCompare(minimum,this.record.maximum)<0||(decimalCompare(minimum,this.record.maximum)===0&&!exclusiveMinimum&&!this.record.exclusiveMaximum),"MCEL_DSL_SCHEMA_RANGE_INVALID","Decimal bounds are contradictory.");return new SchemaBuilder({...this.record,minimum,exclusiveMinimum});}
+    assert((this.record.kind==="integer"&&Number.isInteger(value))||(this.record.kind==="number"&&Number.isFinite(value)), "MCEL_DSL_SCHEMA_MINIMUM_INVALID", "Numerical minimum must be finite and match field kind.");
+    assert(this.record.maximum===undefined||value<=this.record.maximum,"MCEL_DSL_SCHEMA_RANGE_INVALID","Minimum must not exceed maximum.");
     return new SchemaBuilder({...this.record, minimum: value});
   }
+  precision(value){assert(this.record.kind==="decimal"&&Number.isInteger(value)&&value>=0,"MCEL_DSL_SCHEMA_PRECISION_INVALID","Decimal precision must be nonnegative integer.");return new SchemaBuilder({...this.record,precision:value});}
+  positive(){assert(this.record.kind==="decimal","MCEL_DSL_SCHEMA_POSITIVE_INVALID","Positive requires decimal.");const stronger=this.record.minimum===undefined||decimalCompare("0",this.record.minimum)>0;const minimum=stronger?"0":this.record.minimum;const exclusiveMinimum=stronger||decimalCompare(minimum,"0")===0?true:this.record.exclusiveMinimum;assert(this.record.maximum===undefined||decimalCompare(minimum,this.record.maximum)<0||(decimalCompare(minimum,this.record.maximum)===0&&!exclusiveMinimum&&!this.record.exclusiveMaximum),"MCEL_DSL_SCHEMA_RANGE_INVALID","Decimal bounds are contradictory.");return new SchemaBuilder({...this.record,minimum,exclusiveMinimum});}
+  nonnegative(){assert(this.record.kind==="decimal","MCEL_DSL_SCHEMA_NONNEGATIVE_INVALID","Nonnegative requires decimal.");return this.minimum("0");}
+  maximum(value) {
+    if(this.record.kind==="decimal"){assert(decimalParts(value),"MCEL_DSL_SCHEMA_MAXIMUM_INVALID","Decimal maximum must be exact decimal text.");const stronger=this.record.maximum===undefined||decimalCompare(value,this.record.maximum)<0;const maximum=stronger?value:this.record.maximum;assert(this.record.minimum===undefined||decimalCompare(this.record.minimum,maximum)<0||(decimalCompare(this.record.minimum,maximum)===0&&!this.record.exclusiveMinimum&&!this.record.exclusiveMaximum),"MCEL_DSL_SCHEMA_RANGE_INVALID","Decimal bounds are contradictory.");return new SchemaBuilder({...this.record,maximum});}
+    assert((this.record.kind==="integer"&&Number.isInteger(value))||(this.record.kind==="number"&&Number.isFinite(value)), "MCEL_DSL_SCHEMA_MAXIMUM_INVALID", "Numerical maximum must be finite and match field kind.");
+    assert(this.record.minimum===undefined||this.record.minimum<=value,"MCEL_DSL_SCHEMA_RANGE_INVALID","Maximum must not be below minimum.");
+    return new SchemaBuilder({...this.record, maximum: value});
+  }
+  optional(){return new SchemaBuilder({...this.record,optional:true});}
+  pattern(value){assert(this.record.kind==="string"&&typeof value==="string"&&value.length>0,"MCEL_DSL_SCHEMA_PATTERN_INVALID","Pattern requires text.");try{new RegExp(value);}catch(_){assert(false,"MCEL_DSL_SCHEMA_PATTERN_INVALID","Pattern must be valid regex.");}return new SchemaBuilder({...this.record,pattern:value});}
   minLength(value) {
     assert(Number.isInteger(value) && value >= 0, "MCEL_DSL_SCHEMA_MIN_LENGTH_INVALID", "Minimum length must be a nonnegative integer.");
     return new SchemaBuilder({...this.record, minLength: value});
@@ -538,6 +554,8 @@ function createHostBoundApplicationBuilder(metadata) {
   return {
     field: {
       integer: () => new SchemaBuilder({kind: "integer"}),
+      number: () => new SchemaBuilder({kind: "number"}),
+      decimal: () => new SchemaBuilder({kind: "decimal"}),
       text: () => new SchemaBuilder({kind: "string"}),
       string: () => new SchemaBuilder({kind: "string"}),
       boolean: () => new SchemaBuilder({kind: "boolean"}),
@@ -631,6 +649,7 @@ function createDsl(metadata, source) {
   const field = {
     integer: () => new SchemaBuilder({kind: "integer"}),
     number: () => new SchemaBuilder({kind: "number"}),
+      decimal: () => new SchemaBuilder({kind: "decimal"}),
     text: () => new SchemaBuilder({kind: "string"}),
     boolean: () => new SchemaBuilder({kind: "boolean"}),
     record(fields) {
@@ -981,7 +1000,7 @@ function createDsl(metadata, source) {
         "MCEL_DSL_VIEW_CONDITION_INVALID", "Compound condition requires 1-12 clauses.");
       return {[kind]:when[kind].map((child,i)=>visibilityCondition(child,`${where}.${kind}[${i}]`,depth+1))};
     }
-    knownOptions(when,["state","path","equals","maxAgeSeconds"],where);
+    knownOptions(when,["state","path","equals","notEquals","maxAgeSeconds"],where);assert(Object.hasOwn(when,"equals")!==Object.hasOwn(when,"notEquals"),"MCEL_DSL_VIEW_CONDITION_INVALID","Condition requires exactly one comparison.");
     const target=when.state;
     assert(target instanceof StateHandle && stateById.get(target.id)===target &&
       ["derived","renderer-local"].includes(target.record.authority),
@@ -994,9 +1013,9 @@ function createDsl(metadata, source) {
         "MCEL_DSL_VIEW_CONDITION_INVALID", "Condition path must be a declared record field.");
       fieldSchema=schema.fields[when.path];
     }
-    const value=when.equals;
+    const value=Object.hasOwn(when,"equals")?when.equals:when.notEquals;
     assert((fieldSchema.kind==="string" && typeof value==="string" &&
-        (!fieldSchema.enum || fieldSchema.enum.includes(value))) ||
+        (!fieldSchema.enum || fieldSchema.enum.includes(value) || Object.hasOwn(when,"notEquals"))) ||
        (fieldSchema.kind==="boolean" && typeof value==="boolean") ||
        (fieldSchema.kind==="integer" && Number.isSafeInteger(value)),
       "MCEL_DSL_VIEW_CONDITION_INVALID", "Condition value must match its declared typed state field.");
@@ -1011,7 +1030,7 @@ function createDsl(metadata, source) {
         "MCEL_DSL_VIEW_CONDITION_INVALID",
         "Local visibility requires a view enum or verified collection selection.");
     }
-    return {state:ref(target),...(when.path!==undefined?{path:when.path}:{}),equals:value,
+    return {state:ref(target),...(when.path!==undefined?{path:when.path}:{}),...(Object.hasOwn(when,"notEquals")?{notEquals:value}:{equals:value}),
       ...(when.maxAgeSeconds!==undefined?{maxAgeSeconds:when.maxAgeSeconds}:{})};
   }
   function modeCondition(options, where) {
@@ -1086,9 +1105,9 @@ function createDsl(metadata, source) {
       for (const [k,v] of Object.entries(options.defaults || {})) {
         assert(Object.prototype.hasOwnProperty.call(fields,k), "MCEL_DSL_FORM_DEFAULT_UNKNOWN", "Form default refers to an undeclared field.");
         const schema=fields[k];
-        assert((schema.kind==="number" && typeof v==="number" && Number.isFinite(v)) ||
-               (schema.kind==="integer" && Number.isSafeInteger(v)) ||
-               (schema.kind==="string" && typeof v==="string" && (!schema.enum || schema.enum.includes(v))) ||
+        assert((schema.kind==="number" && typeof v==="number" && Number.isFinite(v) && (schema.minimum===undefined||v>=schema.minimum) && (schema.maximum===undefined||v<=schema.maximum)) ||
+               (schema.kind==="integer" && Number.isSafeInteger(v) && (schema.minimum===undefined||v>=schema.minimum) && (schema.maximum===undefined||v<=schema.maximum)) || (schema.kind==="decimal" && validDecimal(schema,v)) ||
+               (schema.kind==="string" && typeof v==="string" && (!schema.enum || schema.enum.includes(v)) && (!schema.pattern || new RegExp(schema.pattern).test(v)) && (schema.minLength===undefined || v.length>=schema.minLength)) ||
                (schema.kind==="boolean" && typeof v==="boolean"),
           "MCEL_DSL_FORM_DEFAULT_INVALID", "Form default must match its typed field.");
         defaults[k]=v;
@@ -1116,7 +1135,7 @@ function createDsl(metadata, source) {
         const stateSchema=item.state?.record.schema;
         const responseSchema=item.pick?stateSchema?.fields?.[item.pick]:stateSchema;
         assert(Object.hasOwn(fields,field) && item.state instanceof StateHandle && stateById.get(item.state.id)===item.state &&
-          item.state.record.authority==="derived" && JSON.stringify(responseSchema)===JSON.stringify(fields[field]) &&
+          item.state.record.authority==="derived" && (JSON.stringify(responseSchema)===JSON.stringify(fields[field])||(responseSchema?.kind==="string"&&["number","integer","decimal","string"].includes(fields[field].kind))) &&
           (!item.invoke || item.invoke instanceof IntentHandle && item.invoke.record.operationKind==="capability") &&
           (!item.whenIntent || item.whenIntent instanceof IntentHandle &&
             item.whenIntent.record.operationKind==="capability" &&
@@ -1600,9 +1619,11 @@ function createDsl(metadata, source) {
           "MCEL_DSL_REGION_PRIORITY_INVALID", "Priority must be primary, secondary or supporting.");
       }
       if (options.prefer !== undefined) {
-        knownOptions(options.prefer, ["side"], `surface.region:${name}.prefer`);
-        assert(["start", "end", "top", "bottom"].includes(options.prefer.side),
-          "MCEL_DSL_REGION_PREFERENCE_INVALID", "Preferred side must be start, end, top or bottom.");
+        knownOptions(options.prefer, ["side", "density"], `surface.region:${name}.prefer`);
+        assert(Object.keys(options.prefer).length > 0 &&
+          (options.prefer.side === undefined || ["start", "end", "top", "bottom"].includes(options.prefer.side)) &&
+          (options.prefer.density === undefined || ["automatic", "compact", "comfortable"].includes(options.prefer.density)),
+          "MCEL_DSL_REGION_PREFERENCE_INVALID", "Expected a valid side and/or density preference.");
       }
       assert(options.role !== undefined || (options.priority === undefined && options.prefer === undefined),
         "MCEL_DSL_REGION_ROLE_REQUIRED", "Region preferences or priority require an interface role.");
@@ -1712,7 +1733,7 @@ function createDsl(metadata, source) {
       const relKeys = new Set();
       for (const relation of relations) {
         assert(relation && relation.kind === "dsl.interface-relation" &&
-          seenRegions.has(relation.from.ref) && seenRegions.has(relation.to.ref),
+          regions.some(r => r.id === relation.from.ref) && regions.some(r => r.id === relation.to.ref),
           "MCEL_DSL_RELATION_UNRESOLVED", "Relationships must reference regions on this surface.");
         const key = `${relation.from.ref}:${relation.relation}:${relation.to.ref}`;
         assert(!relKeys.has(key), "MCEL_DSL_RELATION_DUPLICATE", "Duplicate semantic relationship.");

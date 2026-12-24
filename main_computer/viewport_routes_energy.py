@@ -958,6 +958,8 @@ class ViewportEnergyRoutesMixin:
                 if str(settings.get("discountDial") or "").strip() else 0.75,
             "basePrice": max(0.0, float(settings.get("basePrice") or 10.0))
                 if str(settings.get("basePrice") or "").strip() else 10.0,
+            "speedPromiseBucket": max(0.0, float(settings.get("speedPromiseBucket") or 0.0))
+                if str(settings.get("speedPromiseBucket") or "").strip() else "",
         }
         # Hub targets are selected from network profiles/worker setup, not from a
         # user-editable pane.  Do not persist legacy settings["hubs"] entries; older
@@ -1104,6 +1106,7 @@ class ViewportEnergyRoutesMixin:
                     "hubUrl": str(settings.get("managedSLHUrl") or ""),
                     "authenticationState": "NOT_VERIFIED",
                 },
+                **self._worker_calibration_snapshot(settings),
                 "marketValues": self._worker_market_values(
                     settings=settings, status=status, session=session,
                     ring=str(requested_ring_int)),
@@ -1122,6 +1125,47 @@ class ViewportEnergyRoutesMixin:
             self.server.signal("api-worker-mcel-observation-error", error=str(exc))
             self._send_json({"ok": False, "error": "Worker observation unavailable."},
                             status=HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def _worker_calibration_snapshot(self, settings):
+        from main_computer.worker_calibration_dial import calibration_snapshot
+        return calibration_snapshot(
+            discount_dial=float(settings.get("discountDial") or 0.75),
+            base_price=float(settings.get("basePrice") or 50.0),
+            speed_promise_bucket=settings.get("speedPromiseBucket"))
+
+    def _worker_calibration_dial(self, settings):
+        return self._worker_calibration_snapshot(settings)["calibrationDial"]
+
+    def _handle_worker_calibration(self) -> None:
+        """Calibrate button: one shared bounded run, single-flight."""
+        try:
+            if not self._worker_ui_client_is_local():
+                self._send_json({"ok": False, "error": "Worker calibration is local-only."},
+                                status=HTTPStatus.FORBIDDEN)
+                return
+            from main_computer.worker_calibration_dial import (
+                cancel_calibration, start_calibration)
+            body = self._read_json()
+            action = body.get("action") if isinstance(body, dict) else None
+            revision = body.get("expectedRevision") if isinstance(body, dict) else None
+            if action not in ("calibrate", "cancel") or type(revision) is not int or not 0 <= revision <= 2**53 - 1:
+                self._send_json({"ok": False, "error": "Explicit calibration action and observed revision required."},
+                                status=HTTPStatus.BAD_REQUEST)
+                return
+            result = (cancel_calibration(expected_revision=revision) if action == "cancel"
+                      else start_calibration(expected_revision=revision))
+            settings = self._load_worker_settings()
+            self._send_json({"ok": True, **result, **self._worker_calibration_snapshot(settings)})
+        except Exception as exc:
+            self.server.signal("api-worker-calibration-error", error=str(exc))
+            self._send_json({"ok": False, "error": str(exc)},
+                            status=HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def _worker_calibration_advertisement(self):
+        from main_computer.worker_calibration_dial import advertisement, load_record
+        settings = self._load_worker_settings()
+        return advertisement(load_record(),
+                             speed_promise_bucket=settings.get("speedPromiseBucket"))
 
     def _worker_market_values(self, *, settings, status, session, ring):
         """Readback: Hub-acknowledged published profile wins over local
@@ -1876,6 +1920,7 @@ class ViewportEnergyRoutesMixin:
             "active_sessions": max(0, int(active_jobs or 0)),
             "discount_dial": float(settings.get("discountDial") or 0.75),
             "base_price": float(settings.get("basePrice") or 10.0),
+            **self._worker_calibration_advertisement(),
         }
 
     def _worker_runtime_multisession_authorization(

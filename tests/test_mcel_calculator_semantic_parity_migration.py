@@ -217,3 +217,99 @@ def test_retired_result_question_port_refuses_legacy_and_forged_requests(browser
         assert result == [True, False, False, False, False]
     finally:
         page.close()
+
+
+def test_clear_symbolic_intent_clears_expression_and_result(browser):
+    page = opened(browser)
+    try:
+        page.evaluate('''() => {
+          window.fetch = async (path) => {
+            if (path === '/api/applications/calculator/mathics/prepare')
+              return {ok:true,status:200,json:async()=>({ok:true,status:'ready'})};
+            if (path === '/api/applications/calculator/mathics/evaluate')
+              return {ok:true,status:200,json:async()=>({ok:true,result_text:'x^2/2'})};
+            throw Error('unexpected request: ' + path);
+          };
+        }''')
+        page.locator('[data-mcel-mode-tabs] button[data-value="symbolic"]').click()
+        form = page.locator('form[data-intent="intent:evaluate-symbolic"]')
+        expression = form.locator('input[name="expression"]')
+        expression.fill('Integrate[x,x]')
+        form.locator('button[type="submit"]').click()
+        page.locator('[data-state="state:symbolic-result"]').get_by_text('x^2/2').wait_for()
+        before = page.evaluate(
+            'window.__mcelExpanded.app.receipts().filter(r => r.intentId === "intent:clear-symbolic").length'
+        )
+        form.locator('[data-mcel-clear-intent="intent:clear-symbolic"]').click()
+        page.wait_for_function(
+            '() => window.__mcelExpanded.app.readState("state:symbolic-result") === "Mathics ready."'
+        )
+        assert expression.input_value() == ''
+        receipts = page.evaluate(
+            'window.__mcelExpanded.app.receipts().filter(r => r.intentId === "intent:clear-symbolic")'
+        )
+        assert len(receipts) == before + 1
+        assert receipts[-1]['disposition'] == 'completed'
+    finally:
+        page.close()
+
+
+def test_edit_graph_expression_intent_insert_backspace_and_clear(browser):
+    page = opened(browser)
+    try:
+        page.locator('[data-mcel-mode-tabs] button[data-value="graphing"]').click()
+        form = page.locator('form[data-intent="intent:draw-graph"]')
+        expression = form.locator('input[name="expression"]')
+        editor = page.locator('[data-mcel-expression-editor]')
+        expression.fill('')
+
+        def snapshot():
+            return page.evaluate('''() => {
+              const el = document.querySelector(
+                'form[data-intent="intent:draw-graph"] input[name="expression"]');
+              return {
+                expression: el.value,
+                selectionStart: el.selectionStart,
+                selectionEnd: el.selectionEnd,
+                edited: window.__mcelExpanded.app.readState('state:graph-edited'),
+                receipts: window.__mcelExpanded.app.receipts()
+                  .filter(r => r.intentId === 'intent:edit-graph-expression')
+                  .map(r => r.disposition),
+              };
+            }''')
+
+        editor.locator('button[data-editor-token="sin()"]').click()
+        page.wait_for_function(
+            '() => document.querySelector(\'form[data-intent="intent:draw-graph"] input[name="expression"]\').value === "sin()"'
+        )
+        assert snapshot() == {
+            'expression': 'sin()', 'selectionStart': 4, 'selectionEnd': 4,
+            'edited': {'expression': 'sin()', 'selectionStart': 4, 'selectionEnd': 4},
+            'receipts': ['completed'],
+        }
+
+        editor.locator('button[data-editor-token="x"]').click()
+        page.wait_for_function(
+            '() => document.querySelector(\'form[data-intent="intent:draw-graph"] input[name="expression"]\').value === "sin(x)"'
+        )
+        assert snapshot()['selectionStart'] == 5
+        assert snapshot()['receipts'] == ['completed', 'completed']
+
+        editor.locator('button[data-editor-action="backspace"]').click()
+        page.wait_for_function(
+            '() => document.querySelector(\'form[data-intent="intent:draw-graph"] input[name="expression"]\').value === "sin()"'
+        )
+        assert snapshot()['selectionStart'] == 4
+        assert snapshot()['receipts'] == ['completed', 'completed', 'completed']
+
+        editor.locator('button[data-editor-action="clear"]').click()
+        page.wait_for_function(
+            '() => document.querySelector(\'form[data-intent="intent:draw-graph"] input[name="expression"]\').value === ""'
+        )
+        assert snapshot() == {
+            'expression': '', 'selectionStart': 0, 'selectionEnd': 0,
+            'edited': {'expression': '', 'selectionStart': 0, 'selectionEnd': 0},
+            'receipts': ['completed', 'completed', 'completed', 'completed'],
+        }
+    finally:
+        page.close()

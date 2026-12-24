@@ -251,13 +251,22 @@ def local_docker():
     require(result.stdout.strip().startswith(('npipe://','unix://')), 'LOCAL_DOCKER_REQUIRED')
 
 
-def advancing(height, previous, timeout=120):
-    end = time.monotonic() + timeout
+def advancing(height, previous, timeout=600):
+    # Validators run in background Docker containers; under machine load
+    # block production can lag minutes. Wait long, report progress, only
+    # then call it a timeout.
+    started = time.monotonic()
+    end = started + timeout
+    last_report = 0
     while True:
         n = height()
         if n > previous:
             return n
+        elapsed = time.monotonic() - started
         require(time.monotonic() < end, 'QUORUM_BLOCK_ADVANCE_TIMEOUT')
+        if elapsed - last_report >= 30:
+            last_report = elapsed
+            print(f'FA01 quorum waiting block advance height={n} previous={previous} elapsed={elapsed:.0f}s timeout={timeout}s', flush=True)
         time.sleep(2)
 
 

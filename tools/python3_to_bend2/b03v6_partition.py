@@ -156,6 +156,8 @@ def Link.decBool(s: String) -> Bool:
       True{}
     case _:
       False{}
+def Link.cat(a: String,b: String) -> String:
+  a ++ SCon{Chr{31},b}
 def Link.esc(s: String) -> String:
   match s:
     case SNil{}:
@@ -372,7 +374,9 @@ def _rewrite_packed_calls(code,specs,part):
                 out.append(code[i:k+1]);i=k+1;continue
             enc=['Link.esc('+(('Link.encBool('+a.strip()+')') if t=='Bool' else a.strip())+')'
                  for a,t in zip(args,spec['seam_types'])]
-            out.append(code[i:j]);out.append(name+'('+' ++ SCon{Chr{31},SNil{}} ++ '.join(enc)+')')
+            while len(enc)>1:
+                enc=['Link.cat('+enc[t]+','+enc[t+1]+')' if t+1<len(enc) else enc[t] for t in range(0,len(enc),2)]
+            out.append(code[i:j]);out.append(name+'('+enc[0]+')')
             i=k+1
         code=''.join(out)
     return code
@@ -387,7 +391,18 @@ def _packed_body(name,body,spec):
             indent,case_indent,first=m.groups()
             second='False' if first=='True' else 'True'
             text=text[:m.start()]+indent+'match packed:\n'+case_indent+'case SCon{Chr{'+('49' if first=='True' else '48')+'},packed_rest}:'+text[m.end():]
-            text=re.sub(r'(?m)^'+re.escape(case_indent)+r'case '+second+r'\{\}:',case_indent+'case SCon{Chr{'+('48' if first=='True' else '49')+'},packed_rest}:',text,count=1)
+            ls=text.splitlines();start_line=text[:m.start()].count(chr(10));subbed=False
+            for j in range(start_line+2,len(ls)):
+                if ls[j].strip() and len(ls[j])-len(ls[j].lstrip())<len(case_indent):break
+                if ls[j]==case_indent+'case '+second+'{}:':
+                    ls[j]=case_indent+'case SCon{Chr{'+('48' if first=='True' else '49')+'},packed_rest}:';subbed=True;break
+            text=chr(10).join(ls)
+            if True:
+                branch=[]
+                for ln in ls[start_line+2:]:
+                    if ln.strip() and len(ln)-len(ln.lstrip())<=len(case_indent):break
+                    branch.append(ln)
+                text=text.rstrip()+'\n'+case_indent+'case packed_other:\n'+'\n'.join(branch)+'\n'
     for idx,(a,t) in enumerate(zip(spec['seam_names'],spec['seam_types'])):
         expr='Link.arg_at('+str(idx)+'n,packed)'
         if t=='Bool':expr='Link.decBool('+expr+')'

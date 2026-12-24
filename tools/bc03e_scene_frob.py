@@ -102,12 +102,53 @@ def run_taguchi(out):
     return report
 
 
+def run_confirm(out):
+    """Frozen confirmation: craft/surface x seed42/43, attempts=3, res=384.
+    No corrective adjustments during the experiment. Per-cell reporting;
+    framing, legibility (luminance), semantic and revision fidelity are
+    assessed separately by a human from the contact sheet."""
+    state_path=out/'confirm-state.json'
+    state=json.loads(state_path.read_text(encoding='utf-8')) if state_path.is_file() else {'cells':[]}
+    done={(c['domain'],c['seed']) for c in state['cells'] if c.get('rows')}
+    for domain in ('craft','surface'):
+        for seed in (42,43):
+            if (domain,seed) in done:
+                print('BC03E CONFIRM skip completed',domain,seed,flush=True); continue
+            print('BC03E CONFIRM run',domain,seed,flush=True); start=time.monotonic()
+            proc=subprocess.run([sys.executable,'-u','-m','tools.bc03_scene_architect','--domain',domain,
+                '--seed',str(seed),'--attempts','3','--resolution','384','--pull'],cwd=ROOT,text=True,capture_output=True)
+            print(proc.stdout[-1200:],flush=True)
+            run=None
+            for line in proc.stdout.splitlines():
+                if line.startswith('BC03E REPORT '): run=Path(line.split(' ',2)[2]).parent
+            rows=collect(run) if run else []
+            state['cells']=[c for c in state['cells'] if (c['domain'],c['seed'])!=(domain,seed)]+[dict(
+                domain=domain,seed=seed,run=str(run) if run else None,exit=proc.returncode,
+                seconds=round(time.monotonic()-start,1),rows=rows)]
+            state_path.write_text(json.dumps(state,indent=2),encoding='utf-8')
+    rows=[r for c in state['cells'] for r in c.get('rows',[])]
+    sheet=contact_sheet(rows,out/'confirm-contact-sheet.png')
+    report=dict(schema='mc.bc03e.frob.confirm.v1',frozen=dict(attempts=3,resolution=384),
+                cells=state['cells'],contact_sheet=str(sheet) if sheet else None)
+    (out/'confirm-report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+    for c in state['cells']:
+        for r in c.get('rows',[]):
+            print('BC03E CONFIRM',c['domain'],c['seed'],r['stage'],r['verdict'],
+                  'coverage',r['coverage'],'side_edge',r.get('side_edge'),'luminance',r.get('luminance'),flush=True)
+        if not c.get('rows'): print('BC03E CONFIRM',c['domain'],c['seed'],'NO_FRAMES exit',c['exit'],flush=True)
+    print('BC03E CONFIRM DONE',out/'confirm-report.json',flush=True)
+    return report
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run',type=Path,help='Existing BC03E run directory to frob without rerunning')
     p.add_argument('--domains',default='space,craft,surface,subsurface')
-    p.add_argument('--seed',type=int,default=42); p.add_argument('--taguchi',action='store_true',help='Run resumable L8 Taguchi screening over domain/seed/attempts/resolution')
+    p.add_argument('--seed',type=int,default=42); p.add_argument('--taguchi',action='store_true',help='Run resumable L8 Taguchi screening over domain/seed/attempts/resolution'); p.add_argument('--confirm',action='store_true',help='Frozen confirmation: craft/surface x seed42/43, attempts=3, resolution=384, per-cell report')
     a=p.parse_args(argv)
+    if a.confirm:
+        out=ROOT/'runtime'/'reports'/'bc03-blender'/'BC03E-FROB'; out.mkdir(parents=True,exist_ok=True)
+        run_confirm(out); return 0
     if a.taguchi:
         out=ROOT/'runtime'/'reports'/'bc03-blender'/'BC03E-FROB'; out.mkdir(parents=True,exist_ok=True)
         run_taguchi(out); return 0

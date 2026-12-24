@@ -1626,3 +1626,23 @@ body.mcel-workbench-page:has([data-mcel-document-workbench]) > #mcel-workbench-s
 [data-mcel-compact-picker]{max-height:none!important;overflow:visible!important}
 [data-mcel-compact-picker] select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
 [data-mcel-workarea-panel] button:disabled{opacity:.48;cursor:not-allowed}
+
+/* Peer action buttons flow horizontal wherever they live (2026-12-23). */
+:where(body.mcel-workbench-page) [data-mcel-region] > button[data-mcel-action],
+:where(body.mcel-workbench-page) [data-mcel-region] > [data-mcel-action]{
+  display:inline-flex;align-items:center;margin:0 8px 8px 0;vertical-align:top;
+}
+:where(body.mcel-workbench-page) [data-mcel-node][data-node-kind="control"]{
+  display:inline-block;margin:0 8px 8px 0;vertical-align:top;
+}
+
+/* SLV01A: semantic density on intact generated regions; never shrink controls,
+   text, or focus targets. Automatic intentionally retains existing defaults. */
+:where(body.mcel-workbench-page) [data-mcel-presentation="expert"]
+  [data-mcel-natural-layout] > [data-mcel-natural-scroller] > [data-mcel-generated-density][data-mcel-density="compact"] {
+  padding:8px;
+}
+:where(body.mcel-workbench-page) [data-mcel-presentation="expert"]
+  [data-mcel-natural-layout] > [data-mcel-natural-scroller] > [data-mcel-generated-density][data-mcel-density="comfortable"] {
+  padding:18px;
+}

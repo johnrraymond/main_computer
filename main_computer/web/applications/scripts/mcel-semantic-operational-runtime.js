@@ -42,12 +42,16 @@
     } finally { receiver.hydrating=false; }
     return true;
   }
+  function decimalParts(v){if(typeof v!=="string"||!/^-?\d+(?:\.\d+)?$/.test(v))return null;const neg=v.startsWith("-");const parts=v.replace("-","").split(".");return{neg,w:parts[0],f:parts[1]||""};}
+  function decimalCompare(a,b){const x=decimalParts(a),y=decimalParts(b);if(!x||!y)return NaN;const scale=Math.max(x.f.length,y.f.length);const xv=(BigInt(x.w)*10n**BigInt(scale)+BigInt(x.f.padEnd(scale,"0")||"0"))*(x.neg?-1n:1n);const yv=(BigInt(y.w)*10n**BigInt(scale)+BigInt(y.f.padEnd(scale,"0")||"0"))*(y.neg?-1n:1n);return xv<yv?-1:xv>yv?1:0;}
+  function validDecimal(schema,v){const p=decimalParts(v);return !!p&&(schema.precision===undefined||p.f.length<=schema.precision)&&(schema.minimum===undefined||decimalCompare(v,schema.minimum)>=(schema.exclusiveMinimum?1:0))&&(schema.maximum===undefined||decimalCompare(v,schema.maximum)<=(schema.exclusiveMaximum?-1:0));}
   function checkSchema(schema, x, path) {
     assert(schema && typeof schema === "object", "missing-schema:" + path);
     switch (schema.kind) {
       case "string":
-        assert(typeof x === "string", "type:" + path);
+        assert(typeof x === "string", "type:" + path);if(schema.optional&&x==="")return;
         if (own(schema, "minLength")) assert(x.length >= schema.minLength, "min-length:" + path);
+        if (schema.pattern) assert(new RegExp(schema.pattern).test(x), "pattern:" + path);
         if (schema.enum) assert(Array.isArray(schema.enum) && schema.enum.includes(x), "enum:" + path);
         return;
       case "integer":
@@ -56,7 +60,11 @@
         if (own(schema, "maximum")) assert(x <= schema.maximum, "maximum:" + path);
         return;
       case "number":
-        assert(typeof x === "number" && Number.isFinite(x), "number:" + path); return;
+        assert(typeof x === "number" && Number.isFinite(x), "number:" + path);
+        if (own(schema, "minimum")) assert(x >= schema.minimum, "minimum:" + path);
+        if (own(schema, "maximum")) assert(x <= schema.maximum, "maximum:" + path);
+        return;
+      case "decimal": assert(validDecimal(schema,x), "decimal:" + path); return;
       case "boolean": assert(typeof x === "boolean", "boolean:" + path); return;
       case "record":
         assert(x && typeof x === "object" && !Array.isArray(x), "record:" + path);
@@ -100,8 +108,8 @@
       for(const clause of clauses)validateVisibility(clause,states,modeStates,depth+1);
       return;
     }
-    assert(keys.every(k=>["state","path","equals","maxAgeSeconds"].includes(k)) &&
-      own(when,"state") && own(when,"equals"),"visibility-fields-invalid");
+    assert(keys.every(k=>["state","path","equals","notEquals","maxAgeSeconds"].includes(k)) &&
+      own(when,"state") && (own(when,"equals")!==own(when,"notEquals")),"visibility-fields-invalid");
     const s=states.get(ref(when.state));
     assert(s && ["derived","renderer-local"].includes(s.authority),"visibility-state-invalid");
     let schema=s.schema;
@@ -114,15 +122,19 @@
         own(schema.fields||{},when.path),"visibility-path-invalid");
       schema=schema.fields[when.path];
     }
-    const v=when.equals;
+    const v=own(when,"equals")?when.equals:when.notEquals;
     assert((schema?.kind==="string" && typeof v==="string" &&
-      (!schema.enum || schema.enum.includes(v))) ||
+      (!schema.enum || schema.enum.includes(v) || own(when,"notEquals"))) ||
       (schema?.kind==="boolean" && typeof v==="boolean") ||
       (schema?.kind==="integer" && Number.isSafeInteger(v)),"visibility-type-invalid");
     if(s.authority==="renderer-local")assert(modeStates.has(s.id) &&
       !own(when,"path") && s.schema.kind==="string" &&
       (s.schema.enum?.includes(v) || !s.schema.enum && typeof v==="string"),
       "visibility-view-invalid");
+  }
+  function validateGeneratedRoot(composition,usedRecipes){
+    assert(usedRecipes.has("root") &&
+      composition.rootId === "interface-region:generated-root", "generated-root-invalid");
   }
   function contract(ir, composition) {
     assert(ir && ir.schema === "mcel.application-ir.v1", "ir-schema");
@@ -151,6 +163,24 @@
         task:"section",commands:"section",inspection:"aside",defaults:"section"};
       const allowedPurposes=new Set(["monitor","compare","inspect","navigate","manage"]);
       assert(allowedPurposes.has(composition.purpose),"generated-purpose-invalid");
+      const preferredDensity=(surface.interfaceIntent?.regions||[]).filter(r=>r.prefer?.density!==undefined);
+      const densityOwners=new Map();
+      for(const authored of preferredDensity){
+        const density=authored.prefer.density;
+        assert(["automatic","compact","comfortable"].includes(density),"generated-density-invalid");
+        const members=new Set(authored.members.map(ref));
+        const matches=composition.regions.filter(r=>Array.isArray(r.members) &&
+          r.members.length===members.size && r.members.every(m=>members.has(ref(m))) &&
+          new Set(r.members.map(ref)).size===members.size);
+        assert(matches.length===1 && !densityOwners.has(matches[0].id),"generated-density-owner-invalid");
+        densityOwners.set(matches[0].id,density);
+      }
+      for(const region of composition.regions){
+        const density=densityOwners.get(region.id);
+        assert(density===undefined ? region.preferences===undefined :
+          region.preferences && Object.keys(region.preferences).length===1 &&
+          region.preferences.density===density,"generated-density-binding-invalid");
+      }
       const usedRecipes=new Set();
       const usedRegionIds=new Set();
       const authoredNavigationIds=new Set((surface.interfaceIntent?.regions||[])
@@ -186,9 +216,7 @@
       }
       // A configuration task is a valid primary workspace without any
       // collection. Do not synthesize a fake record list to satisfy layout.
-      assert(usedRecipes.has("root") &&
-        (usedRecipes.has("collection") || usedRecipes.has("task") || usedRecipes.has("document")) &&
-        composition.rootId === "interface-region:generated-root", "generated-root-invalid");
+      validateGeneratedRoot(composition,usedRecipes);
       const permittedRisks=composition.policy==="mcel.semantic-structure.p3"
         ? ["local-state","external-read","consequential"] : ["local-state","external-read"];
       const capabilityRisks=composition.policy==="mcel.semantic-structure.p3"
@@ -287,7 +315,7 @@
           const target=n.fields?.[item.field];
           const picked=item.pick?source?.schema?.fields?.[item.pick]:source?.schema;
           assert(source?.authority==="derived" && target &&
-            JSON.stringify(picked)===JSON.stringify(target),"invalid-form-result:"+n.id);
+            (JSON.stringify(picked)===JSON.stringify(target)||(picked?.kind==="string"&&["number","integer","decimal","string"].includes(target.kind))),"invalid-form-result:"+n.id);
           if(item.whenIntent){
             const writer=intents.get(ref(item.whenIntent));
             assert(writer?.operationKind==="capability" && writer.resultBindings?.some(binding=>
@@ -1344,10 +1372,38 @@
         }
       }
       const value=own(when,"path")?source?.[when.path]:source;
-      return value!==undefined && value===when.equals;
+      return value!==undefined && (own(when,"notEquals")?value!==when.notEquals:value===when.equals);
     }
     const applicable = n => !n?.visibleWhen || conditionSatisfied(n.visibleWhen);
     const enabled = n => !n?.enabledWhen || conditionSatisfied(n.enabledWhen);
+    function effectiveArguments(node,controls,variant){
+      if(!controls)return undefined;
+      const args={};for(const [k,schema] of Object.entries(node?.fields||{}))args[k]=parseInput(schema,controls[k]);
+      if(variant)args[variant.field]=variant.value;
+      return args;
+    }
+    function evaluateEligibility(intent,node,controls,args){
+      const reasons=[];
+      if(!enabled(node))reasons.push("operational-restriction");
+      const effective=args||effectiveArguments(node,controls);
+      if(effective){
+        for(const [k,schema] of Object.entries(node?.fields||{})){
+          const v=effective[k];
+          if((v===""&&!schema.optional)||v===undefined||v===null){reasons.push("invalid-input");break;}
+          try{checkSchema(schema,v,k);}catch{reasons.push("invalid-input");break;}
+        }
+      }
+      if(intent?.risk==="consequential" && pendingConsequential.has(intent.id))reasons.push("pending-operation");
+      if((intent?.requestArguments||[]).some(arg=>{const value=read(ref(arg.state));return value===undefined||value===null||(value===""&&arg.allowEmpty!==true);}))reasons.push("missing-request-argument");
+      return {eligible:reasons.length===0,reasons};
+    }
+    function refreshActionEligibility(){
+      for(const {button,intent,node,controls,variant} of [...actionButtons,...guardedFormButtons]){
+        const disabled=!evaluateEligibility(intent,node,controls,effectiveArguments(node,controls,variant)).eligible;
+        if(button.disabled!==disabled)button.disabled=disabled;
+        if(node?.enabledWhen && button.getAttribute("aria-disabled")!==String(disabled))button.setAttribute("aria-disabled",String(disabled));
+      }
+    }
     function notify(exactRevision=null) {
       // A failed candidate preflight must never reuse an earlier dependency
       // snapshot. Return immediately to the incumbent before any consumer runs.
@@ -1459,11 +1515,9 @@
           if(layout.view.mode!==mode){layout.view.mode=mode;session.element.setLayout(layout);}
         },session.host);
       let semanticActionChanged=false;
-      for(const {button,intent,node} of [...actionButtons,...guardedFormButtons])
+      for(const {button,intent,node,controls} of [...actionButtons,...guardedFormButtons])
         shadowObserve('action-control',node?.id||intent.id,()=>{
-        const disabled=!enabled(node) || (intent.requestArguments||[]).some(arg=>{
-          const value=read(ref(arg.state));return value===undefined || value===null || (value==="" && arg.allowEmpty!==true);
-        });
+        const disabled=!evaluateEligibility(intent,node,controls).eligible;
         if(button.disabled!==disabled)button.disabled=disabled;
         if(node?.enabledWhen && button.getAttribute("aria-disabled")!==String(disabled))
           button.setAttribute("aria-disabled",String(disabled));
@@ -1614,6 +1668,7 @@
       const raw = element.value;
       if (s.kind === "integer") return raw.trim() === "" ? null : Number(raw);
       if (s.kind === "number") return raw.trim() === "" ? null : Number(raw);
+      if (s.kind === "decimal") return raw.trim() === "" ? null : raw.trim();
       if (s.kind === "boolean") return element.checked;
       return raw;
     }
@@ -2300,6 +2355,7 @@
         for (const choice of schema.enum) input.append(elt("option",{value:choice},fmt(choice)));
       } else if (schema.kind === "boolean") input=elt("input",{name,type:"checkbox"});
       else if (schema.kind === "integer" || schema.kind === "number") input=elt("input",{name,type:"number",step:schema.kind === "integer" ? "1" : "any"});
+      else if (schema.kind === "decimal") input=elt("input",{name,type:"text",inputmode:"decimal"});
       else if(name==="password")input=elt("input",{name,type:"password",autocomplete:"new-password"});
       else if(multiline && schema.kind === "string")input=elt("textarea",{name,rows:"2",spellcheck:"false"});
       else if(["script","code","body"].includes(name))input=elt("textarea",{name,rows:"8",spellcheck:"false"});
@@ -3334,11 +3390,15 @@
             controls[field].closest("label").hidden=true;
             for(const action of variants.actions){
               const button=elt("button",{type:"submit","data-mcel-submit-value":action.value},action.label);
-              form.append(button);guardedFormButtons.push({button,intent,node:n});
+              form.append(button);guardedFormButtons.push({button,intent,node:n,controls,variant:{field:variants.field,value:action.value}});
             }
+            for(const input of Object.values(controls))
+              input.addEventListener("input",()=>refreshActionEligibility());
           }else{
             const button=elt("button",{type:"submit"},n.submitLabel || fmt(intent.sourceName || intent.id));
-            form.append(button);guardedFormButtons.push({button,intent,node:n});
+            form.append(button);guardedFormButtons.push({button,intent,node:n,controls});
+            for(const input of Object.values(controls))
+              input.addEventListener("input",()=>refreshActionEligibility());
           }
         } else {
           // An unbound form is a configuration draft, never an executable
@@ -3422,14 +3482,14 @@
         form.addEventListener("submit",e=>{
           e.preventDefault();
           if (!intent) return; // An intentless form can never dispatch work.
-          const input={};for(const [k,schema] of Object.entries(n.fields || {}))input[k]=parseInput(schema,controls[k]);
+          let variant;
           if(formPresentation?.submitVariants){
             const variants=formPresentation.submitVariants;
-            // Keyboard submission without an explicit submitter uses the first,
-            // non-executing action configured by the host.
             const action=variants.actions.find(a=>a.value===e.submitter?.dataset.mcelSubmitValue)||variants.actions[0];
-            input[variants.field]=action.value;
+            variant={field:variants.field,value:action.value};
           }
+          const input=effectiveArguments(n,controls,variant);
+          if(!evaluateEligibility(intent,n,controls,input).eligible)return;
           if(intent.confirmationRequired !== false &&
              (intent.risk==="consequential" || intent.risk==="source-write") &&
              (typeof global.confirm!=="function" || !global.confirm(
@@ -3441,6 +3501,7 @@
               const node=c.nodes.get(ref(m));
               return ref(node?.state)===ref(b.target) || ref(node?.value?.state)===ref(b.target);
             }))))if(!workspaceForms.has(intent.id)&&!Object.values(controls).some(control=>control.type==="password"))rememberedInputs.set(intent.id,input);
+          if(!evaluateEligibility(intent,n,controls,input).eligible)return;
           if(operationStatus)operationStatus.textContent="Applying…";
           for(const control of Object.values(controls))if(control.type==="password")control.value="";
           void execute(intent.id,input).then(receipt=>{
@@ -4477,7 +4538,8 @@
       const inferredContent=r.content?.kind ||
         (r.members?.some(member=>["collection","record-notebook","operation-notebook"].includes(c.nodes.get(ref(member))?.nodeKind)) ? "collection" : "");
       const el=elt(tag,{"data-mcel-region":r.id,"data-mcel-purpose":r.purpose || "","data-mcel-priority":r.priority || "", "data-mcel-tasks":(r.tasks || []).join(" "),"data-mcel-content-kind":inferredContent,
-        ...(r.preferences?.density ? {"data-mcel-density":r.preferences.density} : {}),
+        ...(r.preferences?.density ? {"data-mcel-density":r.preferences.density,
+          ...(c.generated?{"data-mcel-generated-density":""}:{})} : {}),
         ...(r.preferences?.widthGroup ? {"data-mcel-width-group":r.preferences.widthGroup} : {}),
         ...(r.preferences?.sizing ? {"data-mcel-sizing":r.preferences.sizing} : {}),
         ...(r.preferences?.align ? {"data-mcel-align":r.preferences.align} : {}),
@@ -5458,5 +5520,5 @@
         if(documentHosts.size) global.MainComputerMonacoAdapter?.dispose?.("semantic-unmount");
         root.replaceChildren();root.removeAttribute("data-mcel-semantic-operational");}});
   }
-  global.McelSemanticOperationalRuntime = Object.freeze({mount,inspectMount,inspectSurface,checkSchema,contract,createSignalCandidate,composeEmbeddedNavigation});
+  global.McelSemanticOperationalRuntime = Object.freeze({mount,inspectMount,inspectSurface,checkSchema,contract,validateGeneratedRoot,createSignalCandidate,composeEmbeddedNavigation});
 })(typeof globalThis !== "undefined" ? globalThis : this);
