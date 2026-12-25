@@ -51,7 +51,7 @@ def render_email_page(repo=ROOT):
   function selectAttachments(files){manifest.value=port.chooseAttachments(files);manifest.dispatchEvent(new Event('input',{bubbles:true}));}
   function clearAttachments(){picker.value='';selectAttachments([]);}
   picker.addEventListener('change',()=>selectAttachments(picker.files));remove.addEventListener('click',clearAttachments);
-  window.__mcelEmail=Object.freeze({app,appId:'email',composition:data.composition});
+  window.__mcelEmail=Object.freeze({app,appId:'email',composition:data.composition});window.__mcelWorkbench=window.__mcelEmail;
   let disposed=false,queue=Promise.resolve(),handling=false,connected=false,hostSelection=false,nextPoll=0,failures=0,selectionVersion=0,inventoryTurn=false,composeQueued=false;
   class SupersededRead extends Error{}
   const say=value=>{notice.textContent=value;};

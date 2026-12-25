@@ -257,7 +257,9 @@ def advertisement(record, speed_promise_bucket=None) -> dict[str, Any]:
             "calibration_fake": bool(record.get("fake")),
             "calibration_model": record.get("model") or "",
             "speed_promise_bucket": (None if speed_promise_bucket in (None, "")
-                                     else float(speed_promise_bucket))}
+                                     else float(speed_promise_bucket)),
+            "regime_buckets": record.get("regime_buckets") or {}, "runtimeOptimization": record.get("runtime_optimization"),
+            "audit_bucket_tps": record.get("audit_bucket_tps")}
 
 
 def start_calibration(runner: Callable[[], dict[str, Any]] | None = None,

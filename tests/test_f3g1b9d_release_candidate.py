@@ -312,7 +312,7 @@ def test_harness_first_preflight_captures_dirty_source(project, monkeypatch):
     def run(root, operation, args=()):
         assert root == frozen
         assert operation == 'preflight'
-        assert args == ['--timeout', '900']
+        assert args == ['--timeout', '2700']
         assert rc.verify(root)['working_capture']['file_count'] > 0
         assert (root/'main_computer/runtime.py').read_bytes() == b'value = 5\n'
         return 0

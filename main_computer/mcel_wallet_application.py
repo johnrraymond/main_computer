@@ -59,7 +59,7 @@ def render_wallet_page(repo=ROOT):
        "surface-node:wallet.organization-wallets":{pending:"Discovering organization bindings…",empty:"No organization wallets observed."},
        ...Object.fromEntries(["portfolio-preview","detail-preview","transfer-preview","organization-preview"].map(name=>["surface-node:wallet."+name,{pending:"No archived preview loaded yet.",empty:"No matching archived evidence in this bounded preview."}]))
      }});
-   window.__mcelWallet=Object.freeze({app,appId:"wallet",composition:data.composition});
+   window.__mcelWallet=Object.freeze({app,appId:"wallet",composition:data.composition});window.__mcelWorkbench=window.__mcelWallet;
    status.textContent="User and ORG-SLH portfolio. Available credits are spendable; cumulative bridged credits are not an additional balance.";
    const root=document.getElementById("mcel-workbench");
    let chain=Promise.resolve(),refreshing=false,closed=false;

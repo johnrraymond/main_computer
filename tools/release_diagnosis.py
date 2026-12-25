@@ -270,7 +270,7 @@ def build_steps(
                     "-m",
                     "pytest",
                     *RELEASE_CRITICAL_TESTS,
-                    "-q",
+                    "-v",
                 ),
             )
         )
@@ -290,29 +290,48 @@ def build_steps(
 def run_step(step: PreflightStep, *, cwd: Path, timeout: int = DEFAULT_COMMAND_TIMEOUT_SECONDS) -> StepResult:
     started = time.perf_counter()
     try:
-        completed = subprocess.run(
+        # Stream output live so a slow suite is distinguishable from a hang:
+        # each test name appears as it runs, and the last line printed
+        # before a timeout names the test that was stuck.
+        process = subprocess.Popen(
             list(step.command),
             cwd=cwd,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
-            timeout=timeout,
-            check=False,
+            bufsize=1,
         )
+        lines = []
+        timed_out = False
+        import threading
+        def _kill():
+            nonlocal timed_out
+            timed_out = True
+            process.kill()
+        timer = threading.Timer(timeout, _kill)
+        timer.start()
+        try:
+            for line in process.stdout:
+                lines.append(line)
+                print(f"[{step.name}] {line}", end="", flush=True)
+            process.wait()
+        finally:
+            timer.cancel()
+        if timed_out:
+            return StepResult(
+                name=step.name,
+                command=step.command,
+                returncode=124,
+                stdout="".join(lines),
+                stderr=f"Timed out after {timeout} seconds.",
+                elapsed_s=round(time.perf_counter() - started, 4),
+            )
         return StepResult(
             name=step.name,
             command=step.command,
-            returncode=completed.returncode,
-            stdout=completed.stdout,
-            stderr=completed.stderr,
-            elapsed_s=round(time.perf_counter() - started, 4),
-        )
-    except subprocess.TimeoutExpired as exc:
-        return StepResult(
-            name=step.name,
-            command=step.command,
-            returncode=124,
-            stdout=exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout or "",
-            stderr=(exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr or "") + f"\nTimed out after {timeout} seconds.",
+            returncode=process.returncode,
+            stdout="".join(lines),
+            stderr="",
             elapsed_s=round(time.perf_counter() - started, 4),
         )
     except OSError as exc:

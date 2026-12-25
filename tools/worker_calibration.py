@@ -12,8 +12,10 @@ from tools.proof_packet import promised_tokens_per_second
 from tools.reliability_price_simulation import calibrate_worker, price_to_catch
 
 
-def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False, progress=None):
+def calibrate(runtime=None, optimize_runtime=False, model="qwen4:35b-a3b-q4_K_M", fake=False, progress=None):
     rows = []
+    runtime_optimization=None
+    _injected_runtime = runtime is not None
     prompts = [
         "Write the math phrase for this: add 1 to 6. Answer with only the phrase, like: 6 + 1 = 7",
         "Write the math phrase for this: add 1 to 87. Answer with only the phrase, like: 87 + 1 = 88",
@@ -47,6 +49,22 @@ def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False, progress=N
         if runtime is None:
             from tools.wec_guest import default_runtime
             runtime = default_runtime(model_tag=model)
+        if optimize_runtime and not _injected_runtime and hasattr(runtime,"model"):
+            from tools.runtime_calibration import NativeEvaluator,discover,optimize,persist,fingerprint,Threadpool,cpu_topology,affinity_cpus
+            caps=discover(gpu_vram_gib=6)
+            factors={k:v for k,v in caps["factors"].items() if k!="gpu_layers"}
+            reference={"generation_threads":factors["generation_threads"][0],
+                       "batch_threads":factors["batch_threads"][0]}
+            if "affinity" in factors: reference.update({"affinity":"ANY","poll":50})
+            evaluator=NativeEvaluator(runtime.model)
+            runtime_optimization=optimize(evaluator.evaluate,factors,reference,budget=42)
+            runtime_optimization["capabilities"]=caps
+            runtime_optimization["hardware_fingerprint"]=fingerprint(caps)
+            persist(runtime_optimization,"runtime/reports/runtime-calibration/record.json")
+            sel=runtime_optimization["selected_configuration"]
+            runtime.model.api.llama_set_n_threads(runtime.model.ctx,
+                sel["generation_threads"],sel["batch_threads"])
+            runtime._selected_config=sel
         try:
             if progress: progress("loading model / warmup discarded", 0, len(windows)+1)
             # Warmup discarded.
@@ -89,6 +107,43 @@ def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False, progress=N
             if progress: progress("fitting GLM / writing report", len(windows), len(windows)+1)
         finally:
             runtime.close()
+    regimes={}
+    if fake:
+        regimes={"thinking":{"measured_tps":6.0,"tokens":917,"seconds":917/6.0},
+                 "audit":{"measured_tps":48.0,"tokens":917,"seconds":917/48.0}}
+    elif not _injected_runtime:
+        from tools.wec_guest import default_runtime,_direct_probabilities
+        from tools.wec06a_completion_detection import model_file
+        from tools.wec06b_python_model import PythonModel
+        rt=default_runtime(model_tag=model)
+        try:
+            start=time.monotonic(); gen=rt.generate(prompts[0],think=True)
+            secs=time.monotonic()-start
+            ids=gen.get("thinking_ids") or gen.get("completion_ids") or []
+            if ids:
+                regimes["thinking"]={"measured_tps":len(ids)/secs,"tokens":len(ids),"seconds":secs}
+                direct=getattr(rt,"model",None)
+                close_direct=False
+                if direct is None:
+                    gguf,_=model_file(model_tag=model,trust_model_manifest=True)
+                    direct=PythonModel(gguf,context=8192,gpu_layers=99,batch=512,max_tokens=4096,kv_overrides={'tokenizer.ggml.pre':'qwen2'})
+                    close_direct=True
+                try:
+                    scored=_direct_probabilities(direct,gen.get("prompt_ids") or [1],ids)
+                    regimes["audit"]={"measured_tps":len(ids)/scored["evaluation_seconds"],"tokens":len(ids),"seconds":scored["evaluation_seconds"]}
+                finally:
+                    if close_direct: direct.close()
+        finally:
+            rt.close()
+    from tools.calibration_curve import regime_curves,audit_cost_ratio
+    measured={"no_think":(rows[0]["measured_tps"],2.19e-6)}
+    if "thinking" in regimes: measured["thinking"]=(regimes["thinking"]["measured_tps"],2.19e-6)
+    if "audit" in regimes: measured["audit"]=(regimes["audit"]["measured_tps"],0.0)
+    curves=regime_curves(measured)
+    regime_buckets={k:v[0]["advertised_bucket_tps"] for k,v in curves.items()}
+    audit_ratio=(audit_cost_ratio(regimes["audit"]["measured_tps"],
+                 regimes.get("thinking",{}).get("measured_tps",rows[0]["measured_tps"]))
+                 if "audit" in regimes else None)
     total_tokens = sum(r["completion_tokens"] for r in rows)
     total_seconds = sum(r["decode_seconds"] for r in rows)
     context = int(sum(r["context_tokens"] for r in rows) / len(rows))
@@ -101,6 +156,10 @@ def calibrate(runtime=None, model="qwen4:35b-a3b-q4_K_M", fake=False, progress=N
             "measured_tps": total_tokens / total_seconds if total_seconds else 0,
             **promise, **algorithm,
             "price_to_catch": price_to_catch(0.5),
+            "regimes": regimes, "regime_curves": curves,
+            "regime_buckets": regime_buckets,
+            "audit_bucket_tps": regime_buckets.get("audit"),
+            "audit_ratio": audit_ratio, "runtime_optimization": runtime_optimization,
             "curve": [{"context_tokens": r["context_tokens"],
                        "measured_tps": r.get("measured_tps", 0),
                        "promised_tps": r.get("measured_tps", 0) * 0.9,
@@ -171,8 +230,12 @@ def main(argv=None):
     parser.add_argument("--model", default="qwen4:35b-a3b-q4_K_M")
     parser.add_argument("--fake", action="store_true",
                         help="deterministic fake calibration, labeled fake")
+    parser.add_argument("--optimize-runtime", action="store_true", default=True,
+                        help="Taguchi runtime optimization before measurement (default)")
+    parser.add_argument("--no-optimize-runtime", dest="optimize_runtime",
+                        action="store_false", help="skip runtime optimization")
     args = parser.parse_args(argv)
-    result = report(calibrate(model=args.model, fake=args.fake))
+    result = report(calibrate(model=args.model, fake=args.fake, optimize_runtime=args.optimize_runtime and not args.fake))
     print(json.dumps(result, indent=2))
     print(f"WORKER CALIBRATION {result['verdict']}")
     print(result["report"])

@@ -175,7 +175,7 @@ def provision_deployment_manifests(source, root, manifests_root=None):
 def dispatch(source, args, *, cert_args):
     """Run a candidate operation; report-only/status cannot create or install."""
     inspection = bool(args.candidate_status or args.report_only or args.write_review_template
-                      or args.approve_release)
+                      or getattr(args, 'bind_review', False) or args.approve_release)
     try:
         root = select(source, args.candidate_root, args.candidate_commit, allow_create=not inspection)
         if args.candidate_status:

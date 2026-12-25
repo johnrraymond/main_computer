@@ -34,8 +34,15 @@ ASSET_BYTES = 4 * 1024 * 1024
 IMAGE_BYTES = 512 * 1024 * 1024
 
 
+import time as _time
+_LOG_START = _time.monotonic()
+
+
 def log(message):
-    print('BASTION_COW ' + str(message), file=sys.stderr, flush=True)
+    elapsed = _time.monotonic() - _LOG_START
+    stamp = _time.strftime('%H:%M:%S')
+    print(f'BASTION_COW [{stamp} +{elapsed:7.1f}s] ' + str(message),
+          file=sys.stderr, flush=True)
 
 
 def require(condition, message):

@@ -673,8 +673,11 @@
           return {state,bindAddress:host,port};
         }
         if(req.intentId==="intent:refresh-identities" || req.intentId==="intent:refresh-identity-status"){
+          const parityId=++global.__mcelSlhParityId||(global.__mcelSlhParityId=1),parityStart=performance.now();
+          try{global.document?.dispatchEvent(new global.CustomEvent('mcel:parity-transport',{detail:{phase:'request',requestId:parityId,endpoint:'/api/applications/slh/identities',method:'GET'}}));}catch(_){}
           const response=await fetcher("/api/applications/slh/identities",
             {method:"GET",credentials:"same-origin",headers:{Accept:"application/json"}});
+          try{global.document?.dispatchEvent(new global.CustomEvent('mcel:parity-transport',{detail:{phase:'response',requestId:parityId,endpoint:'/api/applications/slh/identities',status:response.status,outcome:response.ok?'http-ok':'http-failed',durationMs:Math.round(performance.now()-parityStart)}}));}catch(_){}
           if(!response?.ok)throw Error("MCEL_SLH_PORT:identities-unavailable");
           const result=await response.json();
           if(!plain(result) || result.schema!=="mcel.slh.identities.v4b" ||

@@ -23,6 +23,43 @@ def curve(steady_tps_short=4.31, alpha=2.86e-6):
     return rows
 
 
+REGIMES=("no_think","thinking","audit")
+
+def bucket(promised):
+    return int(promised) if promised<10 else int(promised//5*5)
+
+def regime_curves(measured):
+    """measured: regime -> (steady_tps_short, alpha). Thinking tokens are
+    generated tokens; audit is exhaustive native scoring throughput."""
+    out={}
+    for regime,(tps,alpha) in measured.items():
+        if regime not in REGIMES: raise ValueError(regime)
+        rows=[]
+        for ctx in WINDOWS:
+            rate=1.0/(1.0/tps+alpha*ctx); promised=rate*0.9
+            rows.append({"context_tokens":ctx,"measured_tps":rate,
+                         "promised_tps":promised,"advertised_bucket_tps":bucket(promised)})
+        out[regime]=rows
+    return out
+
+def expected_seconds(glm,context,thinking_tokens,completion_tokens):
+    """Prefill + thinking decode + completion decode, context growing.
+    GLM total(C,N)=a+bC+cN+dCN; thinking evaluated at C, completion at C+T."""
+    a,b,c,d=(glm[k] for k in ("a","b","c","d"))
+    prefill=a+b*context
+    think=(c+d*context)*thinking_tokens
+    complete=(c+d*(context+thinking_tokens))*completion_tokens
+    return {"prefill_seconds":prefill,"thinking_seconds":think,
+            "completion_seconds":complete,
+            "total_seconds":prefill+think+complete,
+            "generated_tokens":thinking_tokens+completion_tokens}
+
+def audit_cost_ratio(audit_tps,generation_tps):
+    if audit_tps<=0 or generation_tps<=0: raise ValueError("tps")
+    return {"speedup":audit_tps/generation_tps,
+            "cost_fraction":generation_tps/audit_tps,
+            "workers_per_checker":audit_tps/generation_tps}
+
 def report():
     rows = curve()
     slug = (datetime.datetime.now().strftime("%Y%m%d-%H%M%S")

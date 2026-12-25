@@ -46,8 +46,33 @@ SUPPORTED_SCENARIOS = {
     ("document", "list-documents"),
     ("onlyoffice", "refresh-workbooks"),
     ("web-studio", "list-sites"),
+    ("email", "inventory"),
+    ("slh", "refresh-identities"),
+    ("email", "load-mailbox"),
+    ("wallet", "background-summary"),
+    ("revision-control", "load-projects"),
+    ("wallet", "background-refresh"),
+    ("wallet", "portfolio-preview"),
+    ("wallet", "organization-wallets"),
+    ("wallet", "background-pending"),
+    ("wallet", "background-network-health"),
+    ("web-studio", "publish-site"),
+    ("web-studio", "discard-draft"),
+    ("web-studio", "close-preview"),
+    ("web-studio", "stage-ai"),
+    ("web-studio", "propose-ai"),
+    ("web-studio", "plan-publishing"),
+    ("web-studio", "inspect-publishing"),
+    ("web-studio", "inspect-runtime"),
+    ("web-studio", "open-preview"),
+    ("web-studio", "archive-site"),
+    ("web-studio", "save-file"),
+    ("web-studio", "open-file"),
     ("web-studio", "open-site"),
     ("web-studio", "create-site"),
+    ("onlyoffice", "refresh-server-status"),
+    ("onlyoffice", "import-file"),
+    ("onlyoffice", "import-chat-variables"),
     ("onlyoffice", "create-workbook"),
     ("document", "editor-revision-copy"),
     ("document", "editor-revision-checkpoint"),
@@ -136,6 +161,159 @@ SUPPORTED_SCENARIOS = {
     ("byzantine-scheduler", "grant-consent"),
 }
 SEMANTIC_SCENARIOS = {
+    ("onlyoffice", "refresh-server-status"): {
+        "hostKind": "onlyoffice", "intentId": "intent:refresh-server-status",
+        "endpoint": "/api/applications/onlyoffice/status", "readyText": "ONLYOFFICE ready",
+        "surfaceText": "private-workbook.xlsx", "intentClass": "manual",
+        "manualAction": "onlyoffice-refresh-server-status",
+    },
+    ("onlyoffice", "import-file"): {
+        "hostKind": "onlyoffice", "intentId": "intent:import-file",
+        "endpoint": "/api/applications/onlyoffice/import-file", "readyText": "ONLYOFFICE ready",
+        "surfaceText": "private-workbook.xlsx", "intentClass": "manual",
+        "manualAction": "onlyoffice-import-file",
+    },
+    ("onlyoffice", "import-chat-variables"): {
+        "hostKind": "onlyoffice", "intentId": "intent:import-chat-variables",
+        "endpoint": "/api/applications/onlyoffice/import-chat-variables", "readyText": "ONLYOFFICE ready",
+        "surfaceText": "Chat variables", "intentClass": "manual",
+        "manualAction": "onlyoffice-import-chat-variables",
+    },
+    ("slh", "refresh-identities"): {
+        "hostKind": "slh", "intentId": "intent:refresh-identities",
+        "endpoint": "/api/applications/slh/identities", "readyText": "SLH",
+        "surfaceText": "private-identity", "intentClass": "activation",
+    },
+    ("email", "load-mailbox"): {
+        "hostKind": "email", "intentId": "intent:load-mailbox",
+        "endpoint": "/api/applications/email", "readyText": "Connected",
+        "surfaceText": "private-subject", "intentClass": "manual",
+        "activationIntentId": "intent:inventory", "manualAction": "email-load-mailbox",
+    },
+    ("email", "inventory"): {
+        "hostKind": "email", "intentId": "intent:inventory",
+        "endpoint": "/api/applications/email", "readyText": "Connected",
+        "surfaceText": "private@example.com", "intentClass": "activation",
+    },
+    ("revision-control", "load-projects"): {
+        "hostKind": "revision-control", "intentId": "intent:load-projects",
+        "endpoint": "/api/revision/projects", "readyText": "Revision",
+        "surfaceText": "private-project-name", "intentClass": "activation",
+    },
+    ("wallet", "portfolio-preview"): {
+        "hostKind": "wallet", "intentId": "intent:portfolio-preview",
+        "endpoint": "/api/applications/wallet/backend", "readyText": "portfolio",
+        "surfaceText": "credits", "intentClass": "activation",
+    },
+    ("wallet", "background-refresh"): {
+        "hostKind": "wallet", "intentId": "intent:background-refresh",
+        "endpoint": "/api/applications/wallet/backend", "readyText": "portfolio",
+        "surfaceText": "credits", "intentClass": "activation",
+    },
+    ("wallet", "background-pending"): {
+        "hostKind": "wallet", "intentId": "intent:background-pending",
+        "endpoint": "/api/applications/wallet/backend", "readyText": "portfolio",
+        "surfaceText": "credits", "intentClass": "activation",
+    },
+    ("wallet", "organization-wallets"): {
+        "hostKind": "wallet", "intentId": "intent:organization-wallets",
+        "endpoint": "/api/applications/wallet/backend", "readyText": "portfolio",
+        "surfaceText": "credits", "intentClass": "activation",
+    },
+    ("wallet", "background-network-health"): {
+        "hostKind": "wallet", "intentId": "intent:background-network-health",
+        "endpoint": "/api/applications/wallet/backend", "readyText": "portfolio",
+        "surfaceText": "credits", "intentClass": "activation",
+    },
+    ("wallet", "background-summary"): {
+        "hostKind": "wallet", "intentId": "intent:background-summary",
+        "endpoint": "/api/applications/wallet/backend", "readyText": "portfolio",
+        "surfaceText": "credits", "intentClass": "activation",
+    },
+    ("web-studio", "publish-site"): {
+        "hostKind": "web-studio", "intentId": "intent:publish-site",
+        "endpoint": "/api/applications/web-studio/projects/publishing", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-publish-site",
+    },
+    ("web-studio", "close-preview"): {
+        "hostKind": "web-studio", "intentId": "intent:close-preview",
+        "endpoint": "/api/applications/web-studio/projects/preview", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-close-preview",
+    },
+    ("web-studio", "discard-draft"): {
+        "hostKind": "web-studio", "intentId": "intent:discard-draft",
+        "endpoint": "/api/applications/web-studio/projects/open", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-discard-draft",
+    },
+    ("web-studio", "propose-ai"): {
+        "hostKind": "web-studio", "intentId": "intent:propose-ai",
+        "endpoint": "/api/applications/web-studio/projects/ai/propose", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-propose-ai",
+    },
+    ("web-studio", "stage-ai"): {
+        "hostKind": "web-studio", "intentId": "intent:stage-ai",
+        "endpoint": "/api/applications/web-studio/projects/ai/propose", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-stage-ai",
+    },
+    ("web-studio", "inspect-publishing"): {
+        "hostKind": "web-studio", "intentId": "intent:inspect-publishing",
+        "endpoint": "/api/applications/web-studio/projects/publishing", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-inspect-publishing",
+    },
+    ("web-studio", "plan-publishing"): {
+        "hostKind": "web-studio", "intentId": "intent:plan-publishing",
+        "endpoint": "/api/applications/web-studio/projects/publishing", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-plan-publishing",
+    },
+    ("web-studio", "open-preview"): {
+        "hostKind": "web-studio", "intentId": "intent:open-preview",
+        "endpoint": "/api/applications/web-studio/projects/preview", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-open-preview",
+    },
+    ("web-studio", "inspect-runtime"): {
+        "hostKind": "web-studio", "intentId": "intent:inspect-runtime",
+        "endpoint": "/api/applications/web-studio/projects/runtime", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-inspect-runtime",
+    },
+    ("web-studio", "open-file"): {
+        "hostKind": "web-studio", "intentId": "intent:open-file",
+        "endpoint": "/api/applications/web-studio/projects/open", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-open-file",
+    },
+    ("web-studio", "save-file"): {
+        "hostKind": "web-studio", "intentId": "intent:save-file",
+        "endpoint": "/api/applications/web-studio/projects/save", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-save-file",
+    },
+    ("web-studio", "archive-site"): {
+        "hostKind": "web-studio", "intentId": "intent:archive-site",
+        "endpoint": "/api/applications/web-studio/projects/archive", "readyText": "",
+        "surfaceText": "private-site", "intentClass": "manual",
+        "activationIntentId": "intent:list-sites",
+        "manualAction": "web-studio-archive-site",
+    },
     ("web-studio", "create-site"): {
         "hostKind": "web-studio", "intentId": "intent:create-site",
         "endpoint": "/api/applications/web-studio/projects/create", "readyText": "",
@@ -1627,6 +1805,22 @@ def _semantic_declared_intent_claim(repo: Path, app_id: str, scenario: str) -> d
             from main_computer.mcel_web_studio_application import compile_web_studio
 
             ir = compile_web_studio(repo)
+        elif str(spec["hostKind"]) == "wallet":
+            from main_computer.mcel_wallet_application import compile_wallet_application
+
+            ir, _composition = compile_wallet_application(repo)
+        elif str(spec["hostKind"]) == "email":
+            from main_computer.mcel_email_application import compile_email_application
+
+            ir, _composition = compile_email_application(repo)
+        elif str(spec["hostKind"]) == "revision-control":
+            from main_computer.mcel_revision_control_application import compile_revision_control
+
+            ir = compile_revision_control(repo)
+        elif str(spec["hostKind"]) == "slh":
+            from main_computer.mcel_slh_application import compile_slh_application
+
+            ir, _composition = compile_slh_application(repo)
         else:
             from main_computer.mcel_semantic_other_apps_host import compile_semantic_app
 
@@ -1763,8 +1957,29 @@ def _semantic_init_script(repo: Path) -> str:
       payload = {ok:true,schema:"mcel.navigation-export-receipt.v1",status:"completed",operation_id:String(requestBody.blob_id||""),path:"Chat variables-"+"a".repeat(32)+".xlsx"};
     } else if (path === "/api/applications/web-studio/projects") {
       payload = {ok:true,sites:[{id:"private-site",name:"private-site-name",kind:"static"}]};
-    } else if (path === "/api/applications/web-studio/projects/create" || path === "/api/applications/web-studio/projects/open") {
+    } else if (path === "/api/applications/web-studio/projects/create" || path === "/api/applications/web-studio/projects/open" || path === "/api/applications/web-studio/projects/save") {
       payload = {ok:true,site:{id:String(requestBody.site_id||"private-site"),name:"private-site-name",kind:"static"},revision:"a".repeat(64),html:"<p>private-site</p>",css:"",js:"",builder:"",runtime_js:""};
+    } else if (path === "/api/applications/web-studio/projects/archive") {
+      payload = {ok:true,archive:{site_id:String(requestBody.site_id||"private-site")}};
+    } else if (path === "/api/applications/web-studio/projects/preview") {
+      const token="b".repeat(48);
+      payload = {ok:true,site:String(requestBody.site_id||"private-site"),revision:"a".repeat(64),mode:String(requestBody.mode||"draft"),token,digest:"c".repeat(64),origin:"http://"+token+".localhost:8765",expires_in:300};
+    } else if (path === "/api/applications/web-studio/projects/runtime") {
+      const project={site:{id:"private-site",name:"private-site-name",kind:"static"},revision:"a".repeat(64),html:"<p>private-site</p>",css:"",js:"",builder:"",runtime_js:""};
+      payload = requestBody.operation ? {ok:true,project,receipt:{site_id:"private-site",operation:String(requestBody.operation),source:"backend",action:"configured",verified:false},runtime:{site_id:"private-site",revision:"a".repeat(64)}} : {ok:true,site_id:"private-site",revision:"a".repeat(64),studio_url:"",config:{},runtime_composition:{format:"legacy",runtimes:[]}};
+    } else if (path === "/api/applications/web-studio/projects/publishing") {
+      const project={site:{id:"private-site",name:"private-site-name",kind:"static"},revision:"a".repeat(64),html:"<p>private-site</p>",css:"",js:"",builder:"",runtime_js:""};
+      payload = requestBody.operation==="publish" ? {ok:true,project,receipt:{site_id:"private-site",operation:"publish",action:"published",verified:false}} : {ok:true,site_id:"private-site",revision:"a".repeat(64),target:{lane:String(requestBody.lane||"local")},read_only:true,plan_id:"private-plan"};
+    } else if (path === "/api/applications/web-studio/projects/ai/propose") {
+      payload = {ok:true,site_id:"private-site",revision:"a".repeat(64),live_write:false,proposal_id:"d".repeat(32),terminal_state:"promotable_edit_artifact",model:"private-model",field:"html",before:"<p>private-site</p>",after:"<p>private-site-ai</p>",dry_run:true};
+    } else if (path === "/api/applications/wallet/backend" || path === "/api/applications/wallet/portfolio" || path === "/api/applications/wallet/org") {
+      payload = {ok:true,result:{credit_totals:[],native_totals:[],pending:null,coverage:"private-coverage",observed_at:0,rows:[],wallets:[],records:[],networks:[],localOrg:null,watches:[]}};
+    } else if (path === "/api/applications/slh/identities") {
+      payload = {schema:"mcel.slh.identities.v4b",state:"AVAILABLE",defaultDeviceId:"private-device",explanation:"private",identities:[{deviceId:"private-device",label:"private-identity",fingerprint:"a".repeat(64),defaultStatus:"DEFAULT"}]};
+    } else if (path === "/api/applications/email") {
+      payload = {ok:true,accounts:[],folders:[],messages:[],rows:[],done:true,result:{accounts:[],folders:[],messages:[{id:"private-message",sender:"private-sender",subject:"private-subject",snippet:"private-snippet",date:"2026-12-24",account:"private-account"}],available:1,total:1,page_size:25,truncated:false,observed_sources:["gofer"],senders:{"private-account":{email:"private@example.com",default_identity:true}}}};
+    } else if (path.startsWith("/api/revision/")) {
+      payload = {ok:true,projects:[{id:"private-project",name:"private-project-name",path:"/private/project",archived:false,locked:false,write_scope_admitted:true}],next_cursor:null,groups:[],operations:[],rows:[],items:[]};
     } else if (path === "/api/applications/editor/read") {
       payload = {ok:true,files:[{path:"private-file.txt",content:"# Private source"}]};
     } else if (path === "/api/applications/file-explorer/code-address") {
@@ -1895,6 +2110,22 @@ def _run_semantic_browser_scenario(
             from main_computer.mcel_web_studio_application import render_web_studio_page
 
             html = render_web_studio_page(repo)
+        elif str(spec["hostKind"]) == "wallet":
+            from main_computer.mcel_wallet_application import render_wallet_page
+
+            html = render_wallet_page(repo)
+        elif str(spec["hostKind"]) == "email":
+            from main_computer.mcel_email_application import render_email_page
+
+            html = render_email_page(repo)
+        elif str(spec["hostKind"]) == "revision-control":
+            from main_computer.mcel_revision_control_application import render_revision_control_page
+
+            html = render_revision_control_page(repo)
+        elif str(spec["hostKind"]) == "slh":
+            from main_computer.mcel_slh_application import render_slh_page
+
+            html = render_slh_page(repo=repo)
         else:
             from main_computer.mcel_semantic_other_apps_host import render_semantic_page
 
@@ -1953,7 +2184,7 @@ def _run_semantic_browser_scenario(
         browser_meta = {"engine": "playwright-chromium", "version": browser.version, "headless": not headed}
         snapshot: dict[str, Any] = {}
         page_error: str | None = None
-        app_url = f"http://127.0.0.1:8765/applications/{app_id}" + ("" if app_id in {"document", "web-studio"} else "?mcel_trace=1")
+        app_url = f"http://127.0.0.1:8765/applications/{app_id}" + ("" if app_id in {"document", "web-studio", "email", "wallet", "revision-control", "slh"} else "?mcel_trace=1")
         try:
             context = browser.new_context(viewport={"width": 1280, "height": 900})
             def route_handler(route: Any) -> None:
@@ -1961,7 +2192,10 @@ def _run_semantic_browser_scenario(
                 if url.startswith(f"http://127.0.0.1:8765/applications/{app_id}"):
                     route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
                 elif url.startswith(("http://", "https://")):
-                    external_requests.append(url.split("?", 1)[0])
+                    # Isolated preview iframe origin is an explicit boundary:
+                    # aborted, recorded separately, not a live effect.
+                    if ".localhost:" not in url:
+                        external_requests.append(url.split("?", 1)[0])
                     route.abort()
                 else:
                     route.continue_()
@@ -1992,10 +2226,13 @@ def _run_semantic_browser_scenario(
                         spec["intentId"],
                     )
                     action = spec.get("manualAction")
-                    if action.startswith("web-studio-"):
+                    if action == "email-load-mailbox":
+                        page.get_by_text("private@example.com").first.click()
+                        page.wait_for_timeout(800)
+                    elif action.startswith("web-studio-"):
                         page.wait_for_timeout(800)
                         page.on("dialog", lambda dialog: dialog.accept())
-                        want = "management" if action == "web-studio-create-site" else "projects"
+                        want = "management" if action in {"web-studio-create-site", "web-studio-archive-site"} else "projects"
                         page.evaluate("""(want) => { document.querySelectorAll('details').forEach(d=>d.open=true);
                           for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes(want)) { b.click(); break; } } }""", want)
                         page.wait_for_timeout(600)
@@ -2008,6 +2245,67 @@ def _run_semantic_browser_scenario(
                             page.get_by_text('private-site-name').first.click()
                             page.wait_for_timeout(600)
                             page.locator('button[data-intent="intent:open-site"]').first.click()
+                            page.wait_for_timeout(800)
+                            if action == "web-studio-open-file":
+                                form = page.locator('form[data-intent="intent:open-file"]')
+                                form.locator('select').first.select_option("css")
+                                form.locator('button[type="submit"]').click()
+                            elif action == "web-studio-save-file":
+                                form = page.locator('form[data-intent="intent:save-file"]')
+                                form.locator('textarea').first.fill("<p>private-site-edited</p>")
+                                form.locator('button[type="submit"]').click()
+                            elif action == "web-studio-open-preview":
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('preview')) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                form = page.locator('form[data-intent="intent:open-preview"]')
+                                form.locator('button[type="submit"]').click()
+                            elif action == "web-studio-inspect-runtime":
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('backend')) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                page.locator('button[data-intent="intent:inspect-runtime"]').first.click()
+                            elif action in {"web-studio-inspect-publishing", "web-studio-plan-publishing"}:
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('publishing')) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                if action == "web-studio-inspect-publishing":
+                                    page.locator('button[data-intent="intent:inspect-publishing"]').first.click()
+                                else:
+                                    form = page.locator('form[data-intent="intent:plan-publishing"]')
+                                    form.locator('button[type="submit"]').click()
+                            elif action in {"web-studio-propose-ai", "web-studio-stage-ai"}:
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('ai') && b.textContent.trim().length < 30) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                form = page.locator('form[data-intent="intent:propose-ai"]')
+                                form.locator('textarea, input').first.fill("Improve heading")
+                                form.locator('button[type="submit"]').click()
+                                page.wait_for_timeout(1000)
+                                if action == "web-studio-stage-ai":
+                                    page.locator('button[data-intent="intent:stage-ai"]').first.click()
+                            elif action == "web-studio-close-preview":
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('preview')) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                page.locator('form[data-intent="intent:open-preview"] button[type="submit"]').click()
+                                page.wait_for_timeout(1000)
+                                page.locator('button[data-intent="intent:close-preview"]').first.click()
+                            elif action == "web-studio-discard-draft":
+                                page.locator('button[data-intent="intent:discard-draft"]').first.click()
+                            elif action == "web-studio-configure-backend":
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('backend')) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                form = page.locator('form[data-intent="intent:configure-backend"]')
+                                form.locator('textarea, input').first.fill("{}")
+                                form.locator('button[type="submit"]').click()
+                            elif action == "web-studio-publish-site":
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('publishing')) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                page.locator('form[data-intent="intent:plan-publishing"] button[type="submit"]').click()
+                                page.wait_for_timeout(1000)
+                                page.locator('form[data-intent="intent:publish-site"] button[type="submit"]').click()
+                            elif action == "email-refresh":
+                                page.locator('button[data-intent="intent:refresh"]').first.click()
+                            elif action == "web-studio-archive-site":
+                                page.evaluate("""() => { for (const b of document.querySelectorAll('button')) { if (b.textContent.trim().toLowerCase().includes('management')) { b.click(); break; } } }""")
+                                page.wait_for_timeout(600)
+                                page.locator('button[data-intent="intent:archive-site"]').first.click()
                     elif action.startswith("onlyoffice-"):
                         page.wait_for_timeout(1000)
                         page.on("dialog", lambda dialog: dialog.accept())

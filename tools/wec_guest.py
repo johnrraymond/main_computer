@@ -442,6 +442,92 @@ class LlamaServerRuntime:
                 "match":regen_token==original_token,
                 "regen_text":result.get("content",""),
                 "check_seconds":secs}
+    def generate_thinking_only(self,prompt):
+        """Generate thinking tokens, stop at natural boundary, never
+        generate the standard completion."""
+        try:
+            templated,_s=self._post("/apply-template",{
+                "messages":[{"role":"user","content":prompt}],
+                "chat_template_kwargs":{"enable_thinking":True}})
+            rendered=templated.get("prompt") or prompt
+        except Exception:
+            rendered=prompt
+        result,secs=self._post("/completion",{
+            "prompt":rendered,"n_predict":4096,"temperature":0,"seed":42,
+            "cache_prompt":True,"return_tokens":True,"stream":False,
+            "stop":["</think>"],"timings_per_token":True})
+        text=result.get("content","")
+        ids=result.get("tokens") or self.tokenize_text(text)
+        timings=result.get("timings") or {}
+        return {"prompt":prompt,"rendered_prompt":rendered,
+                "prompt_ids":self.tokenize_text(rendered),
+                "thinking_ids":list(ids),"thinking_text":text,
+                "generation_seconds":secs,
+                "decode_seconds":(timings.get("predicted_ms") or 0)/1000,
+                "stopped_at_boundary":bool(result.get("stopping_word")) or result.get("stop_type") in ("word","eos"),"stop_fields":{k:result.get(k) for k in ("stopping_word","stop_type","truncated","tokens_predicted","tokens_evaluated")}}
+    def evaluate_batched(self,ids):
+        """Batched prompt evaluation, cache off. Returns server timing;
+        fails unless every token was actually evaluated."""
+        result,secs=self._post("/completion",{
+            "prompt":list(ids),"n_predict":0,"temperature":0,
+            "cache_prompt":False,"return_tokens":True,"stream":False,
+            "timings_per_token":True})
+        timings=result.get("timings") or {}
+        evaluated=timings.get("prompt_n")
+        if evaluated is None:
+            evaluated=result.get("tokens_evaluated")
+        if evaluated!=len(ids):
+            raise GuestUnavailable(f"batched evaluation evaluated {evaluated} of {len(ids)} tokens; timings={timings}")
+        if timings.get("cache_n"):
+            raise GuestUnavailable(f"batched evaluation used cache: cache_n={timings.get('cache_n')}")
+        prompt_ms=timings.get("prompt_ms")
+        return {"seconds":(prompt_ms/1000 if prompt_ms else secs),
+                "wall_seconds":secs,"tokens_evaluated":evaluated,
+                "timings":timings}
+    def evaluate_batched_probabilities(self,prompt_ids,token_ids):
+        """Batched evaluation extracting supplied-token logprobs via
+        native prompt_logprobs. Exact alignment, cache off."""
+        result,secs=self._post("/completion",{
+            "prompt":list(prompt_ids)+list(token_ids),
+            "n_predict":0,"temperature":0,"cache_prompt":False,
+            "prompt_logprobs":248320,"return_tokens":True,"stream":False,
+            "timings_per_token":True})
+        timings=result.get("timings") or {}
+        if timings.get("prompt_n") not in (None,len(prompt_ids)+len(token_ids)):
+            raise GuestUnavailable(f"probability evaluation prompt_n={timings.get('prompt_n')}")
+        if timings.get("cache_n"):
+            raise GuestUnavailable("probability evaluation used cache")
+        raw=result.get("prompt_logprobs")
+        if not isinstance(raw,list):
+            raise GuestUnavailable(f"no prompt_logprobs in response; keys={sorted(result.keys())}")
+        if len(raw)!=len(prompt_ids)+len(token_ids):
+            raise GuestUnavailable(f"alignment mismatch {len(raw)} vs {len(prompt_ids)+len(token_ids)}")
+        vals=[]
+        for entry,token in zip(raw[len(prompt_ids):],token_ids):
+            v=None
+            if isinstance(entry,dict):
+                if str(token) in entry:
+                    e=entry[str(token)]; v=float(e["logprob"] if isinstance(e,dict) else e)
+                elif "logprob" in entry and entry.get("id")==token:
+                    v=float(entry["logprob"])
+            elif isinstance(entry,list):
+                for e in entry:
+                    if isinstance(e,dict) and e.get("id")==token:
+                        v=float(e["logprob"]); break
+            if v is None:
+                raise GuestUnavailable(f"token {token} missing from batched probabilities; entry={str(entry)[:300]}")
+            vals.append(v)
+        prompt_ms=timings.get("prompt_ms")
+        return {"logprobs":vals,"seconds":(prompt_ms/1000 if prompt_ms else secs),
+                "wall_seconds":secs,"timings":timings}
+    def peak_memory_bytes(self):
+        if self._proc is None:
+            return None
+        try:
+            import psutil
+            return psutil.Process(self._proc.pid).memory_info().rss
+        except Exception:
+            return None
     def completion_check(self,prompt,text):
         regen=self.generate(prompt)
         return {"match":regen["text"].strip()==str(text).strip(),
@@ -455,12 +541,111 @@ class LlamaServerRuntime:
         if self._log is not None:
             self._log.close(); self._log=None
 
+class NativeRuntime:
+    """Direct native backend: generation and batched scoring, no server."""
+    backend="native"
+    def __init__(self,model_tag=REAL_MODEL_TAG):
+        from tools.wec06a_completion_detection import model_file
+        from tools.wec06b_python_model import PythonModel
+        self.model_tag=model_tag
+        gguf,_=model_file(model_tag=model_tag,trust_model_manifest=True)
+        self.model=PythonModel(gguf,context=32768,gpu_layers=1,batch=2048,ubatch=512,
+            max_tokens=4096,kv_overrides={'tokenizer.ggml.pre':'qwen2'})
+    def health(self): return {"runtime":"native","model":self.model_tag,"backend":"native"}
+    def tokenize_text(self,text): return self.model.tokenize(text)
+    def generate(self,prompt,think=False,cache_prompt=True):
+        result=self.model.run(prompt,think)
+        tokens=result["output_token_ids"]
+        return {"prompt_ids":result["prompt_token_ids"],"completion_ids":tokens,
+                "thinking_ids":tokens[:result["reasoning_tokens_including_markers"]],
+                "text":result["final"],"raw_completion":result["raw_completion"],
+                "generation_seconds":result["total_seconds"],
+                "prefill_seconds":result["prefill_seconds"],
+                "decode_seconds":result["decode_seconds"],
+                "predicted_tps":(len(tokens)/result["decode_seconds"] if result["decode_seconds"] else None),
+                "backend":"native"}
+    def generate_thinking_only(self,prompt):
+        gen=self.generate(prompt,think=True)
+        return {"prompt_ids":gen["prompt_ids"],"thinking_ids":gen["thinking_ids"],
+                "generation_seconds":gen["generation_seconds"],"backend":"native"}
+    def score(self,prompt_ids,completion_ids):
+        import time
+        prompt=list(prompt_ids) if isinstance(prompt_ids,list) else self.tokenize_text(str(prompt_ids))
+        completion=list(completion_ids) if isinstance(completion_ids,list) else self.tokenize_text(str(completion_ids))
+        seq=prompt+completion; self.model.reset(); stats=[]; t0=time.perf_counter()
+        for i in range(0,len(seq)-1,self.model.batch_size):
+            chunk=seq[i:i+self.model.batch_size]
+            if i+len(chunk)>=len(seq): chunk=chunk[:len(seq)-1-i]
+            if not chunk: break
+            targets=[seq[i+j+1] if i+j>=len(prompt)-1 else None for j in range(len(chunk))]
+            stats.extend(self.model.decode_score(chunk,targets))
+        surprisals=[-x["logprob"] for x in stats]
+        mean=sum(surprisals)/len(surprisals) if surprisals else 0.0
+        def worst(width):
+            width=min(width,len(surprisals)); best=-1.0; best_i=0
+            for i in range(len(surprisals)-width+1):
+                value=sum(surprisals[i:i+width])/width
+                if value>best: best,best_i=value,i
+            return best,best_i
+        w4,w4_i=worst(4); w8,w8_i=worst(8); w16,w16_i=worst(16)
+        top3=sorted(surprisals,reverse=True)[:3]
+        return {"flagged":mean>=1.85,"check_seconds":time.perf_counter()-t0,
+                "max_surprisal_nats":max(surprisals,default=0.0),"mean_surprisal_nats":mean,
+                "token_surprisals":surprisals,"top3_mean_nats":sum(top3)/len(top3) if top3 else 0.0,
+                "window4_mean_nats":w4,"window4_index":w4_i,"window8_mean_nats":w8,"window8_index":w8_i,
+                "window16_mean_nats":w16,"window16_index":w16_i,"tokens_scored":len(surprisals),
+                "token_margins":[x["margin"] for x in stats],"top_tokens":[x["top_token"] for x in stats],
+                "token_uncertainties":[x["uncertainty"] for x in stats],"backend":"native",
+                "window_coverage":"every token belongs to a scored window"}
+    def audit_completion(self,prompt_ids,completion_ids,sidecar_budget=3):
+        scored=self.score(prompt_ids,completion_ids)
+        surprisals=scored["token_surprisals"]; margins=scored["token_margins"]
+        uncertainties=scored["token_uncertainties"]; tops=scored["top_tokens"]
+        completion=list(completion_ids)
+        endpoints=[{"index":i,"surprisal_nats":surp,"uncertainty_nats":unc,
+                    "margin_nats":margin,"weakness":surp-max(margin,0.0),
+                    "certain":margin>2.0 and surp<1.0}
+                   for i,(surp,margin,unc) in enumerate(zip(surprisals,margins,uncertainties))]
+        weakest=sorted(endpoints,key=lambda e:e["weakness"],reverse=True)[:sidecar_budget]
+        checks=[{**ep,"original_token":completion[ep["index"]],
+                 "sidecar_token":tops[ep["index"]],
+                 "sidecar_match":tops[ep["index"]]==completion[ep["index"]],
+                 "check_seconds":0.0} for ep in weakest]
+        total=sum(e["uncertainty_nats"] for e in endpoints)
+        checked=sum(e["uncertainty_nats"] for e in weakest)
+        remainder=max(total-checked,0.0)
+        coverage=checked/total if total>0 else 1.0
+        return {"total_uncertainty":total,"checked_uncertainty":checked,
+                "uncertainty_remainder":remainder,"uncertainty_coverage":coverage,
+                "closed_out":bool(coverage>=0.9 or remainder<0.5),
+                "tamper_spike":max([e["weakness"] for e in endpoints],default=0.0),
+                "mean_surprisal_nats":scored["mean_surprisal_nats"],
+                "window8_mean_nats":scored["window8_mean_nats"],
+                "top3_mean_nats":scored["top3_mean_nats"],
+                "endpoints":endpoints,"weakest":weakest,"sidecar_checks":checks,
+                "sidecar_all_match":all(c["sidecar_match"] for c in checks),
+                "backend":"native"}
+    def localized_redo(self,prompt_ids,completion_ids):
+        scored=self.score(prompt_ids,completion_ids)
+        surprisals=scored["token_surprisals"]
+        if not surprisals: return {"index":None,"match":True,"surprisal_nats":0.0}
+        index=max(range(len(surprisals)),key=lambda i:surprisals[i])
+        completion=list(completion_ids); regen=scored["top_tokens"][index]
+        return {"index":index,"surprisal_nats":surprisals[index],
+                "mean_surprisal_nats":scored["mean_surprisal_nats"],
+                "original_token":completion[index],"regen_token":regen,
+                "match":regen==completion[index],"regen_text":"",
+                "check_seconds":scored["check_seconds"],"backend":"native"}
+    def close(self): self.model.close()
+
 def default_runtime(model_tag=REAL_MODEL_TAG):
-    """llama-server by default; Docker only when WEC_RUNTIME=docker."""
+    """Native by default; legacy-server or docker only when selected."""
     import os
-    if os.environ.get("WEC_RUNTIME","").lower()=="docker":
-        return GuestRuntime(model_tag=model_tag)
-    return LlamaServerRuntime(model_tag=model_tag)
+    choice=os.environ.get("WEC_RUNTIME","native").lower()
+    if choice=="docker": return GuestRuntime(model_tag=model_tag)
+    if choice in ("legacy-server","llama-server","server"):
+        return LlamaServerRuntime(model_tag=model_tag)
+    return NativeRuntime(model_tag=model_tag)
 
 
 _SHARED = {}
@@ -629,7 +814,227 @@ def threshold_report(results):
     return {"report":str(out.resolve()),"slug":slug,"results":results}
 
 
-def audit_smoke(model_tag):
+def audit_thinking_only_smoke(model_tag):
+    """Qualify batched evaluation on a short known sequence."""
+    runtime=default_runtime(model_tag=model_tag)
+    try:
+        ids=runtime.tokenize_text("The capital of France is Paris")
+        ev=runtime.evaluate_batched(ids)
+        print(f"SMOKE evaluated {ev['tokens_evaluated']}/{len(ids)} tokens in {ev['seconds']}s")
+        return ev
+    finally:
+        runtime.close()
+
+def audit_thinking_only(model_tag):
+    """Computational benchmark only: generating thinking tokens
+    autoregressively vs evaluating the known sequence batched."""
+    runtime=default_runtime(model_tag=model_tag)
+    prompt="Explain step by step why the sum of the first 100 positive integers is 5050, then give the final answer."
+    try:
+        gen=runtime.generate_thinking_only(prompt)
+        if not gen["stopped_at_boundary"]:
+            raise GuestUnavailable(f"generation did not stop at thinking boundary: {gen.get('stop_fields')}")
+        thinking=len(gen["thinking_ids"])
+        gen_secs=gen["decode_seconds"] or gen["generation_seconds"]
+        prompt_ev=runtime.evaluate_batched(gen["prompt_ids"])
+        full_ev=runtime.evaluate_batched(gen["prompt_ids"]+gen["thinking_ids"])
+        eval_secs=full_ev["seconds"]-prompt_ev["seconds"]
+        if eval_secs<=0:
+            raise GuestUnavailable(f"thinking evaluation time not positive: full={full_ev['seconds']} prompt={prompt_ev['seconds']}")
+        peak=runtime.peak_memory_bytes()
+    finally:
+        runtime.close()
+    report={
+        "Thinking tokens":thinking,
+        "Thinking generation seconds":gen_secs,
+        "Thinking generation tokens/sec":thinking/gen_secs,
+        "Prompt evaluation seconds":prompt_ev["seconds"],
+        "Thinking evaluation seconds":eval_secs,
+        "Thinking evaluation tokens/sec":thinking/eval_secs,
+        "Evaluation speedup":gen_secs/eval_secs,
+        "Peak memory":peak,
+        "tokens_evaluated":full_ev["tokens_evaluated"],
+        "stopped_at_boundary":gen["stopped_at_boundary"]}
+    for key,value in report.items():
+        print(f"{key}: {value}")
+    return report
+
+def _compare_probabilities(runtime,prompt_ids,token_ids,label):
+    ref=runtime.score(prompt_ids,token_ids)
+    ref_lp=[-v for v in ref["token_surprisals"]]
+    plain=runtime.evaluate_batched(prompt_ids+token_ids)
+    batched=runtime.evaluate_batched_probabilities(prompt_ids,token_ids)
+    diffs=[abs(a-b) for a,b in zip(ref_lp,batched["logprobs"])]
+    tol=0.5
+    result={"label":label,"tokens":len(token_ids),
+            "reference_logprobs":ref_lp,"batched_logprobs":batched["logprobs"],
+            "max_abs_diff_nats":max(diffs,default=0.0),"tolerance_nats":tol,
+            "agreement":all(d<=tol for d in diffs),
+            "plain_evaluation_seconds":plain["seconds"],
+            "probability_evaluation_seconds":batched["seconds"],
+            "extraction_overhead_seconds":batched["seconds"]-plain["seconds"]}
+    print(json.dumps(result,indent=2))
+    if not result["agreement"]:
+        raise GuestUnavailable(f"{label} probability disagreement max {result['max_abs_diff_nats']} > {tol}")
+    return result
+
+def audit_probabilities_smoke(model_tag):
+    runtime=default_runtime(model_tag=model_tag)
+    try:
+        prompt_ids=runtime.tokenize_text("The capital of France is")
+        token_ids=runtime.tokenize_text(" Paris")
+        return _compare_probabilities(runtime,prompt_ids,token_ids,"short-known")
+    finally:
+        runtime.close()
+
+def audit_thinking_probabilities(model_tag):
+    """Exhaustive token probability verification cost vs generation,
+    thinking and regular completion, no other machinery."""
+    runtime=default_runtime(model_tag=model_tag)
+    prompt="Explain step by step why the sum of the first 100 positive integers is 5050, then give the final answer."
+    try:
+        # Qualify short first inside same runtime.
+        _compare_probabilities(runtime,runtime.tokenize_text("The capital of France is"),
+                               runtime.tokenize_text(" Paris"),"short-known")
+        gen=runtime.generate_thinking_only(prompt)
+        if not gen["stopped_at_boundary"]:
+            raise GuestUnavailable(f"no thinking boundary: {gen.get('stop_fields')}")
+        thinking=len(gen["thinking_ids"]); gen_secs=gen["decode_seconds"] or gen["generation_seconds"]
+        prompt_ev=runtime.evaluate_batched(gen["prompt_ids"])
+        full=runtime.evaluate_batched_probabilities(gen["prompt_ids"],gen["thinking_ids"])
+        eval_secs=full["seconds"]-prompt_ev["seconds"]
+        # Regular completion tokens, same mechanism.
+        reg=runtime.generate(prompt,think=False)
+        reg_cmp=_compare_probabilities(runtime,reg["prompt_ids"],reg["completion_ids"][:16],"regular-completion")
+        report={"Thinking tokens":thinking,"Thinking generation seconds":gen_secs,
+                "Thinking probability evaluation seconds":eval_secs,
+                "Thinking probability tokens/sec":thinking/eval_secs if eval_secs>0 else None,
+                "Exhaustive verification speedup":gen_secs/eval_secs if eval_secs>0 else None,
+                "regular_completion_agreement":reg_cmp["agreement"],
+                "regular_completion_max_diff":reg_cmp["max_abs_diff_nats"]}
+        print(json.dumps(report,indent=2)); return report
+    finally:
+        runtime.close()
+
+def _direct_probabilities(model,prompt_ids,token_ids):
+    """Batched direct logits scored in place; no full rows retained."""
+    import time
+    seq=list(prompt_ids)+list(token_ids)
+    model.reset(); t0=time.perf_counter(); logprobs=[]
+    for i in range(0,len(seq)-1,model.batch_size):
+        chunk=seq[i:i+model.batch_size]
+        if i+len(chunk)>=len(seq): chunk=chunk[:len(seq)-1-i]
+        if not chunk: break
+        targets=[seq[i+j+1] if i+j>=len(prompt_ids)-1 else None for j in range(len(chunk))]
+        logprobs.extend(x["logprob"] for x in model.decode_score(chunk,targets))
+    secs=time.perf_counter()-t0
+    if len(logprobs)!=len(token_ids):
+        raise GuestUnavailable(f"direct alignment {len(logprobs)} vs {len(token_ids)}")
+    return {"logprobs":logprobs,"evaluation_seconds":secs,"extraction_seconds":0.0}
+
+def audit_direct_probabilities(model_tag,full=False):
+    """Direct llama-cpp-python batched probability extraction.
+    Reference: existing WEC checker via llama-server."""
+    from tools.wec06a_completion_detection import model_file
+    from tools.wec06b_python_model import PythonModel
+    runtime=default_runtime(model_tag=model_tag)
+    try:
+        prompt_ids=runtime.tokenize_text("The capital of France is")
+        token_ids=runtime.tokenize_text(" Paris")
+        ref=runtime.score(prompt_ids,token_ids)
+        ref_lp=[-v for v in ref["token_surprisals"]]
+        gguf,_info=model_file(model_tag=model_tag,trust_model_manifest=True)
+        # Server config equivalent: ctx 8192, gpu layers 99 disclosed.
+        model=PythonModel(gguf,context=8192,gpu_layers=99,batch=512,max_tokens=4096,kv_overrides={'tokenizer.ggml.pre':'qwen2'})
+        try:
+            direct=_direct_probabilities(model,prompt_ids,token_ids)
+            diffs=[abs(a-b) for a,b in zip(ref_lp,direct["logprobs"])]
+            tol=0.5
+            smoke={"label":"short-known","reference":ref_lp,"direct":direct["logprobs"],
+                   "max_abs_diff_nats":max(diffs,default=0.0),"tolerance_nats":tol,
+                   "agreement":all(d<=tol for d in diffs),
+                   "evaluation_seconds":direct["evaluation_seconds"],
+                   "extraction_seconds":direct["extraction_seconds"],
+                   "config":{"context":8192,"gpu_layers":99,"batch":512}}
+            print(json.dumps(smoke,indent=2))
+            if not smoke["agreement"]:
+                raise GuestUnavailable("direct probability disagreement")
+            if not full:
+                return smoke
+            prompt="Explain step by step why the sum of the first 100 positive integers is 5050, then give the final answer."
+            gen=runtime.generate_thinking_only(prompt)
+            if not gen["stopped_at_boundary"]:
+                raise GuestUnavailable(f"no thinking boundary {gen.get('stop_fields')}")
+            thinking=len(gen["thinking_ids"]); gen_secs=gen["decode_seconds"] or gen["generation_seconds"]
+            prompt_only=_direct_probabilities(model,gen["prompt_ids"],gen["thinking_ids"][:1])
+            full_direct=_direct_probabilities(model,gen["prompt_ids"],gen["thinking_ids"])
+            eval_secs=full_direct["evaluation_seconds"]+full_direct["extraction_seconds"]
+            reg=runtime.generate(prompt,think=False)
+            reg_direct=_direct_probabilities(model,reg["prompt_ids"],reg["completion_ids"][:16])
+            reg_ref=runtime.score(reg["prompt_ids"],reg["completion_ids"][:16])
+            reg_diff=max(abs(-a-b) for a,b in zip(reg_ref["token_surprisals"],reg_direct["logprobs"]))
+            report={"Thinking tokens":thinking,"Thinking generation seconds":gen_secs,
+                    "Direct probability evaluation seconds":eval_secs,
+                    "Direct probability tokens/sec":thinking/eval_secs,
+                    "Exhaustive verification speedup":gen_secs/eval_secs,
+                    "regular_completion_max_diff_nats":reg_diff,
+                    "regular_completion_agreement":reg_diff<=0.5,"backend":"native"}
+            print(json.dumps(report,indent=2))
+            import pathlib,datetime
+            out=pathlib.Path("runtime/reports/wec-native"); out.mkdir(parents=True,exist_ok=True)
+            stamp=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            path=out/f"direct-thinking-probabilities-{stamp}.json"
+            path.write_text(json.dumps(report,indent=2),encoding="utf-8")
+            print(f"REPORT {path.resolve()}")
+            print(f"SUMMARY tokens={thinking} generation={gen_secs:.2f}s evaluation={eval_secs:.2f}s speedup={gen_secs/eval_secs:.2f}x")
+            return report
+        finally:
+            model.close()
+    finally:
+        runtime.close()
+
+def audit_native_qualify(model_tag="qwen3:0.6b"):
+    """Sequential vs batched native probabilities, batch boundary,
+    low-probability token, misalignment negative control."""
+    from tools.wec06a_completion_detection import model_file
+    from tools.wec06b_python_model import PythonModel, token_stats
+    gguf,_info=model_file(model_tag=model_tag,trust_model_manifest=True)
+    results={}
+    for label,gpu_layers in (("cpu",0),("cuda",99)):
+        model=PythonModel(gguf,context=2048,gpu_layers=gpu_layers,batch=8,max_tokens=512)
+        try:
+            prompt=model.tokenize("The capital of France is")
+            targets=model.tokenize(" Paris is a city in Europe and banana")
+            batched=_direct_probabilities(model,prompt,targets)["logprobs"]
+            # Sequential reference: one token at a time.
+            model.reset(); model.prefill(prompt); seq=[]
+            # prefill row predicts first target; decode each target singly
+            row=model.decode([prompt[-1]],all_logits=True)[-1] if False else None
+            model.reset()
+            rows=[]
+            seq_ids=prompt+targets
+            for i in range(len(seq_ids)-1):
+                r=model.decode([seq_ids[i]],all_logits=True)[-1]
+                if i>=len(prompt)-1: rows.append(r)
+            seq=[token_stats(r,t)["log_probability"] for r,t in zip(rows,targets)]
+            diffs=[abs(a-b) for a,b in zip(seq,batched)]
+            # Misalignment negative: shift targets by one must disagree.
+            shifted=[token_stats(r,t)["log_probability"] for r,t in zip(rows,targets[1:]+targets[:1])]
+            mis=max(abs(a-b) for a,b in zip(seq,shifted))
+            results[label]={"tokens":len(targets),"per_token_diff_nats":diffs,
+                            "sequential_logprobs":seq,"batched_logprobs":batched,
+                            "max_abs_diff_nats":max(diffs),
+                            "tolerance_nats":0.5,"agreement":max(diffs)<=0.5,
+                            "misalignment_max_diff_nats":mis,
+                            "misalignment_detected":mis>0.5,"backend":"native"}
+            print(json.dumps(results[label],indent=2))
+            if not results[label]["agreement"] or not results[label]["misalignment_detected"]:
+                raise GuestUnavailable(f"native qualification failed {label}: {results[label]}")
+        finally:
+            model.close()
+    return results
+
+def audit_smoke(model_tag,think=False):
     simulation=audit_simulation()
     import random
     from tools.wec_scheduler_smoke import tamper_text
@@ -641,7 +1046,7 @@ def audit_smoke(model_tag):
             prompt=(f"Write the math phrase for this: add 1 to {value}. "
                     f"Answer with only the phrase, like: {value} + 1 = {value+1}")
             row_started=time.perf_counter()
-            gen=runtime.generate(prompt,think=False)
+            gen=runtime.generate(prompt,think=think)
             generate_seconds=time.perf_counter()-row_started
             flipped=tamper_text(gen["text"],rng)
             natural=runtime.audit_completion(gen["prompt_ids"],gen["completion_ids"])
@@ -1022,6 +1427,19 @@ def main(argv=None):
                         help="audit math simulation HTML, no model required")
     parser.add_argument("--audit", action="store_true",
                         help="certainty audit + weak endpoint sidecar smoke")
+    parser.add_argument("--audit-native-qualify", action="store_true")
+    parser.add_argument("--audit-direct-probabilities-smoke", action="store_true")
+    parser.add_argument("--audit-direct-thinking-probabilities", action="store_true")
+    parser.add_argument("--audit-probabilities-smoke", action="store_true",
+                        help="reference vs batched token probabilities, short known")
+    parser.add_argument("--audit-thinking-probabilities", action="store_true",
+                        help="exhaustive thinking token probability cost vs generation")
+    parser.add_argument("--audit-thinking-only-smoke", action="store_true",
+                        help="qualify batched verification on short known sequence")
+    parser.add_argument("--audit-thinking-only", action="store_true",
+                        help="generate thinking only, batched-verify it, report costs")
+    parser.add_argument("--audit-thinking", action="store_true",
+                        help="audit with thinking generation (long regime)")
     parser.add_argument("--no-threshold", action="store_true",
                         help="bare run: skip slow threshold probes")
     parser.add_argument("--no-think", action="store_true",
@@ -1046,9 +1464,42 @@ def main(argv=None):
         print(json.dumps({"report":result["report"],"spot":result["spot"]},indent=2))
         print("WEC AUDIT SIMULATION PASS")
         return 0
-    if args.audit:
+    if args.audit_native_qualify:
         try:
-            result=audit_smoke(args.model)
+            audit_native_qualify(); print("WEC NATIVE QUALIFY PASS"); return 0
+        except (GuestUnavailable,RuntimeError) as exc:
+            print(f"WEC NATIVE QUALIFY FAIL: {exc}"); return 2
+    if args.audit_direct_probabilities_smoke or args.audit_direct_thinking_probabilities:
+        try:
+            audit_direct_probabilities(args.model,full=args.audit_direct_thinking_probabilities)
+            print("WEC DIRECT PROBABILITIES PASS"); return 0
+        except (GuestUnavailable,RuntimeError) as exc:
+            print(f"WEC DIRECT PROBABILITIES FAIL: {exc}"); return 2
+    if args.audit_probabilities_smoke or args.audit_thinking_probabilities:
+        try:
+            if args.audit_probabilities_smoke:
+                audit_probabilities_smoke(args.model); print("WEC PROBABILITY SMOKE PASS")
+            else:
+                audit_thinking_probabilities(args.model); print("WEC THINKING PROBABILITIES PASS")
+            return 0
+        except (GuestUnavailable,RuntimeError) as exc:
+            print(f"WEC PROBABILITIES FAIL: {exc}"); return 2
+    if args.audit_thinking_only_smoke:
+        try:
+            audit_thinking_only_smoke(args.model); print("WEC THINKING EVALUATE SMOKE PASS"); return 0
+        except (GuestUnavailable,RuntimeError) as exc:
+            print(f"WEC THINKING EVALUATE SMOKE FAIL: {exc}"); return 2
+    if args.audit_thinking_only:
+        try:
+            result=audit_thinking_only(args.model)
+            print(json.dumps(result,indent=2))
+            return 0
+        except (GuestUnavailable,RuntimeError) as exc:
+            print(f"WEC AUDIT THINKING ONLY SMOKE: {exc}")
+            return 2
+    if args.audit or args.audit_thinking:
+        try:
+            result=audit_smoke(args.model,think=args.audit_thinking)
             print(json.dumps(result,indent=2))
             print(f"WEC AUDIT {result['verdict']}")
             return 0 if result["verdict"]=="PASS" else 2

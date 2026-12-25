@@ -22,11 +22,14 @@
   const tracked=profiling&&['read-start','read-poll'].includes(action), id=tracked?caseId():0, start=tracked?now():0;
   const info=tracked?{action,request_id:++requestSequence,trace_id:profileJobIds.get(args.job)||null,kind:args.request?.action||'poll',...(args.request?.action==='list'?{account:slot(args.request.account),folder:args.request.folder}:{})}:null;
   if(tracked)emit('http.start',info,id);
+  const parityId=++global.__mcelEmailParityId||(global.__mcelEmailParityId=1),parityStart=performance.now();
+  try{global.document?.dispatchEvent(new global.CustomEvent('mcel:parity-transport',{detail:{phase:'request',requestId:parityId,endpoint:'/api/applications/email',method:'POST'}}));}catch(_){}
   let response;try{response=await global.fetch('/api/applications/email',{method:'POST',signal,credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...args,...(tracked?{profile:true}:{})})});}catch(e){if(tracked)emit('http.error',{...info,duration_ms:now()-start,aborted:!!signal?.aborted},id);if(signal?.aborted)throw Error('Mail read superseded');throw Error('Email service unavailable');}
   const headers=tracked?now():0;
   let data;try{data=await response.json();}catch(_){throw Error('Invalid mail service response');}
   if(tracked&&data?.profile?.trace_id&&data.job){profileJobIds.set(data.job,data.profile.trace_id);if(profileJobIds.size>128)profileJobIds.delete(profileJobIds.keys().next().value);}
   if(tracked)emit('http.end',{...info,duration_ms:now()-start,headers_ms:headers-start,json_ms:now()-headers,status:response.status||0,done:data?.done===true,profile:data?.profile||null},id);
+  try{global.document?.dispatchEvent(new global.CustomEvent('mcel:parity-transport',{detail:{phase:'response',requestId:parityId,endpoint:'/api/applications/email',status:response.status,outcome:response.ok&&data?.ok===true?'http-ok':'http-failed',durationMs:Math.round(performance.now()-parityStart)}}));}catch(_){}
   if(!response.ok||data?.ok!==true){const error=text(data?.error);throw Error(/^[A-Z][A-Z_0-9]{1,100}$/.test(error)?error:'Mail operation refused');}return data;
  }
  function create(){

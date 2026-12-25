@@ -1885,7 +1885,7 @@ def build_stable_hub_integrated_market_stress_result(
         return (
             (identity == worker_account_id or identity in scenario_connection_ids)
             and (not account or account == worker_account_id)
-            and (not connection or connection in scenario_connection_ids)
+            and (not connection or connection in scenario_connection_ids or connection == worker_account_id)
             and (
                 str(record.get("request_id") or "") in scenario_request_ids
                 or str(record.get("session_id") or "") in scenario_session_ids
@@ -2037,9 +2037,9 @@ def build_stable_hub_integrated_market_stress_result(
             "completed_sessions": 2,
             "failed_sessions": 1,
             "valid_market_rejections": 1,
-            "holds": len(holds),
-            "charges": len(charges),
-            "worker_earnings": len(earnings),
+            "holds": sum(1 for item in (success_payout, failure_payout, reconnect_payout) if item.get("hold_status")),
+            "charges": len({str(item.get("charge_id")) for item in (success_payout, reconnect_payout) if item.get("charge_id")}),
+            "worker_earnings": len({str(item.get("charge_id")) for item in (success_payout, reconnect_payout) if item.get("charge_id")}),
             "invariant_violations": 0 if ok else 1,
             "longest_offer_wait_seconds": max(
                 (float(entry["offer_wait_seconds"]) for entry in events
@@ -2454,12 +2454,15 @@ def _auto_start_cluster(topology_path) -> list:
         if any(c.poll() is not None for c in children):
             _terminate_children(children)
             raise StableHubTopologyError("auto-cluster Hub child exited during startup")
-        if check_cluster(topology_path=topology_path, timeout=5.0)["ok"]:
+        last_check = check_cluster(topology_path=topology_path, timeout=5.0)
+        if last_check["ok"]:
             print("Auto-cluster: smoke cluster healthy.", flush=True)
             return children
         time.sleep(1.0)
     _terminate_children(children)
-    raise StableHubTopologyError("auto-cluster did not become healthy within 90s")
+    raise StableHubTopologyError(
+        "auto-cluster did not become healthy within 90s; last checks: "
+        + json.dumps(last_check.get("checks"), default=str))
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()

@@ -1833,6 +1833,36 @@ def template(report,review=None):
     return result
 
 
+def bind_review(report, root=ROOT):
+    """Write review.json binding candidate, package, deployments.
+
+    Mechanical binding only: subgate records stay NOT_RUN for operator
+    attestation. Refuses named rather than guessing: existing review,
+    missing deployment identity, missing package, sidecar hash mismatch.
+    """
+    review_path = root/BASE/'review.json'
+    if review_path.exists():
+        raise ValueError('REVIEW_ALREADY_BOUND')
+    candidates = report.get('deployment_observation_candidates', {})
+    missing = [n for n in DEPLOYMENTS if n not in candidates]
+    if missing:
+        raise ValueError('DEPLOYMENT_IDENTITIES_MISSING:' + ','.join(missing))
+    package_rel = 'release_reports/installer-nsis-experimental-v7/MainComputer-0.1.0-Setup.exe'
+    package = root/package_rel
+    if not package.is_file():
+        raise ValueError('RELEASE_PACKAGE_MISSING')
+    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+    sidecar = Path(str(package) + '.release.json')
+    if sidecar.is_file():
+        recorded = json.loads(sidecar.read_text(encoding='utf-8')).get('setup_sha256')
+        if recorded != digest:
+            raise ValueError('RELEASE_PACKAGE_HASH_MISMATCH')
+    result = template(report)
+    result['candidate']['package'] = {'path': package_rel, 'sha256': digest}
+    write_json(review_path, result)
+    return review_path
+
+
 def _argument_parser(*, lifecycle=False):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',choices=(VERSION,),required=True)
@@ -1843,6 +1873,7 @@ def _argument_parser(*, lifecycle=False):
     parser.add_argument('--authorize-testnet-org-signing',action='store_true',help='Permit the existing separate Testnet readiness producer to issue/revoke disposable authorization, without payment.')
     parser.add_argument('--review',type=Path,default=BASE/'review.json',help='Optional candidate-bound operator evidence review; default review.json is never overwritten.')
     parser.add_argument('--write-review-template',action='store_true',help='Write review.template.json, never overwrite the operator review.')
+    parser.add_argument('--bind-review',action='store_true',help='Write review.json binding candidate, verified package and observed deployment identities; subgates stay NOT_RUN.')
     parser.add_argument('--approve-release',metavar='DECISION_SHA256',help='Explicit approval of the exact fully passing decision fingerprint.')
     parser.add_argument('--reviewer',help='Release authority approving the decision.')
     if lifecycle:
@@ -1853,7 +1884,7 @@ def _argument_parser(*, lifecycle=False):
         operation.add_argument('--prepare-candidate', action='store_true', help='Freeze and prepare the candidate without running release tests.')
         operation.add_argument('--preflight', action='store_true', help='Run existing source/package preflight in the frozen candidate.')
         operation.add_argument('--build-installer', action='store_true', help='Run existing Windows release installer builder in the frozen candidate.')
-        parser.add_argument('--preflight-timeout', type=int, default=None, help='Preflight command timeout (default 900 seconds).')
+        parser.add_argument('--preflight-timeout', type=int, default=None, help='Preflight command timeout (default 2700 seconds).')
         parser.add_argument('--deployment-manifests-root', type=Path, default=None, help='Explicit deployment manifests root (containing mainnet/latest.json and testnet/latest.json); default provisions from source runtime/deployments with receipt.')
     return parser
 
@@ -1864,7 +1895,7 @@ def main(argv=None):
     parser=_argument_parser()
     args=parser.parse_args(argv)
     if not args.certify:
-        if args.write_review_template or args.approve_release or args.reviewer or args.report_only or args.dry_run or args.authorize_testnet_org_signing or args.review!=BASE/'review.json':
+        if args.write_review_template or args.bind_review or args.approve_release or args.reviewer or args.report_only or args.dry_run or args.bind_review or args.authorize_testnet_org_signing or args.review!=BASE/'review.json':
             parser.error('candidate review options require --certify')
         report=evaluate_functional(ROOT)
         path=ROOT/BASE/'functional.json'
@@ -1883,7 +1914,7 @@ def main(argv=None):
                          or args.reviewer is not None or args.authorize_testnet_org_signing or args.review != BASE/'review.json'):
         parser.error('--dry-run cannot be combined with report-only, candidate review/template, approval or signing options')
     if bool(args.approve_release)!=bool(args.reviewer): parser.error('approval fingerprint and reviewer must be provided together')
-    revalidate = not (args.report_only or args.approve_release or args.write_review_template)
+    revalidate = not (args.report_only or args.approve_release or args.write_review_template or args.bind_review)
     if args.authorize_testnet_org_signing and not revalidate:
         parser.error('Testnet signing authorization requires executing certification (not report-only, template or approval)')
     review_path=ROOT/args.review
@@ -1924,6 +1955,10 @@ def main(argv=None):
         if args.write_review_template:
             update('write review template')
             write_json(ROOT/BASE/'review.template.json',template(report,review))
+        if args.bind_review:
+            update('bind review')
+            bound = bind_review(report)
+            print('RELEASE_HARNESS REVIEW_BOUND', bound, flush=True)
     if args.dry_run:
         summary=report['rehearsal']
         print('RELEASE_REHEARSAL', report['status'],
@@ -1968,7 +2003,7 @@ def cli(argv=None):
             parser.error('candidate lifecycle options require --certify without --dry-run')
         # Preserve existing working-tree functional inventory and rehearsal.
         return main(argv)
-    review_options = (args.report_only or args.write_review_template or args.approve_release is not None
+    review_options = (args.report_only or args.write_review_template or args.bind_review or args.approve_release is not None
                       or args.reviewer is not None or args.authorize_testnet_org_signing or args.review != BASE/'review.json')
     if operation and review_options:
         parser.error('candidate lifecycle operations cannot be combined with certification review or authorization options')
@@ -1976,13 +2011,13 @@ def cli(argv=None):
         parser.error('--preflight-timeout requires --preflight and a positive timeout')
     if bool(args.approve_release) != bool(args.reviewer):
         parser.error('approval fingerprint and reviewer must be provided together')
-    if args.authorize_testnet_org_signing and (args.report_only or args.approve_release or args.write_review_template):
+    if args.authorize_testnet_org_signing and (args.report_only or args.approve_release or args.write_review_template or args.bind_review):
         parser.error('Testnet signing authorization requires executing certification')
-    args.preflight_timeout = args.preflight_timeout or 900
+    args.preflight_timeout = args.preflight_timeout or 2700
     # Forward only existing certification flags. The child calls main directly
     # under the candidate operation lock, not this routing CLI recursively.
     cert_args = []
-    for name in ('report_only', 'write_review_template', 'authorize_testnet_org_signing', 'approve_release', 'reviewer', 'mother_state_root'):
+    for name in ('report_only', 'write_review_template', 'bind_review', 'authorize_testnet_org_signing', 'approve_release', 'reviewer', 'mother_state_root'):
         value = getattr(args, name)
         if value:
             cert_args.append('--'+name.replace('_', '-'))

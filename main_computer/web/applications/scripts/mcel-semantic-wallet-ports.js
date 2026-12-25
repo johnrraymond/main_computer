@@ -23,7 +23,13 @@
   const persist=()=>{storage?.setItem(STORAGE,JSON.stringify(saved));};
   let known=new Map(),networkInfo=[],identities=[],accounts=new Set(),proofs=new Map(),busy=false,orgDiscovered=false;
   const entries=new Map();
-  async function post(path,header,body){const response=await fetcher(path,{method:"POST",credentials:"same-origin",headers:{Accept:"application/json","Content-Type":"application/json","X-MCEL-Wallet-Operation":header},body:JSON.stringify(body)});const out=await response.json();if(!response.ok||out.ok!==true)throw Error([str(out.error?.code)||"WALLET_REQUEST_FAILED",`HTTP ${response.status??"unknown"}`,str(out.error?.stage),str(out.error?.upstream_http_status??out.error?.upstream_status)].filter(Boolean).join(" / "));return out.result;}
+  let parityRequestId=0;
+  function parityTransport(detail){try{global.document?.dispatchEvent(new global.CustomEvent("mcel:parity-transport",{detail}));}catch(_){}}
+  async function post(path,header,body){const requestId=++parityRequestId,start=performance.now();let status=0;
+    parityTransport({phase:"request",requestId,endpoint:path,method:"POST"});
+    try{const response=await fetcher(path,{method:"POST",credentials:"same-origin",headers:{Accept:"application/json","Content-Type":"application/json","X-MCEL-Wallet-Operation":header},body:JSON.stringify(body)});status=response.status;const out=await response.json();if(!response.ok||out.ok!==true)throw Error([str(out.error?.code)||"WALLET_REQUEST_FAILED",`HTTP ${response.status??"unknown"}`,str(out.error?.stage),str(out.error?.upstream_http_status??out.error?.upstream_status)].filter(Boolean).join(" / "));
+      parityTransport({phase:"response",requestId,endpoint:path,status,outcome:"http-ok",durationMs:Math.round(performance.now()-start)});return out.result;}
+    catch(error){parityTransport({phase:"response",requestId,endpoint:path,status,outcome:status>=400?"http-failed":"rejected",durationMs:Math.round(performance.now()-start)});throw error;}}
   const backend=(operation,args={})=>post("/api/applications/wallet/backend","backend",{operation,...args});
   let reviewed=null,reviewEpoch=0,historyFilters={from:Math.floor(Date.now()/1000)-7*86400},historyPage=null,historyRecords=[];
   const digest=async intent=>Array.from(new Uint8Array(await global.crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical(intent)))),b=>b.toString(16).padStart(2,"0")).join("");

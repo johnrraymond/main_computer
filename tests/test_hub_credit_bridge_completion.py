@@ -49,6 +49,9 @@ class FakeBridgeClient:
         self.completed_units = COMPUTE_CREDIT_BASE_UNITS
         return {"tx_hash": "0x" + "55" * 32, "receipt": {"blockNumber": "0x7", "status": "0x1"}}
 
+    def verify_deposit_transaction(self, tx_hash: str, *, deposit_id: str, deposit) -> dict:
+        return {"blockNumber": "0x7", "status": "0x1", "transactionHash": tx_hash}
+
     def completed_deposit_units(self, account: str) -> int:
         return self.completed_units
 
@@ -81,7 +84,7 @@ def test_complete_wallet_funding_deposit_sends_chain_completion_and_records_delt
     client = FakeBridgeClient(completed=False, completed_units=0)
     service = _service(tmp_path, client)
 
-    result = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET})
+    result = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET, "tx_hash": "0x" + "99" * 32})
 
     assert result["ok"] is True
     assert result["completion_sent"] is True
@@ -99,8 +102,8 @@ def test_completed_wallet_funding_deposit_is_idempotent_locally(tmp_path: Path) 
     client = FakeBridgeClient(completed=True, completed_units=COMPUTE_CREDIT_BASE_UNITS)
     service = _service(tmp_path, client)
 
-    first = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET})
-    second = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET})
+    first = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET, "tx_hash": "0x" + "99" * 32})
+    second = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET, "tx_hash": "0x" + "99" * 32})
 
     assert first["delta_credit_wei"] == str(COMPUTE_CREDIT_BASE_UNITS)
     assert first["completion_sent"] is False
@@ -116,7 +119,7 @@ def test_fractional_completed_units_are_recorded_without_whole_credit_divisibili
     client = FakeBridgeClient(completed=True, completed_units=fractional_units)
     service = _service(tmp_path, client)
 
-    result = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET})
+    result = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET, "tx_hash": "0x" + "99" * 32})
 
     assert result["ok"] is True
     assert result["delta_credit_wei"] == str(fractional_units)
@@ -532,8 +535,8 @@ def test_fdb_wallet_funding_completion_handles_precompleted_chain_and_retry(tmp_
     service = HubCreditBridgeCompletionService(
         ledger, config, client=client, deployment=_deployment(tmp_path)
     )
-    first = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET})
-    second = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET})
+    first = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET, "tx_hash": "0x" + "99" * 32})
+    second = service.complete_wallet_funding_deposit({"deposit_id": DEPOSIT_ID, "wallet_address": WALLET, "tx_hash": "0x" + "99" * 32})
 
     assert client.complete_calls == []
     assert first["completion_sent"] is False

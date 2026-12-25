@@ -1272,7 +1272,8 @@ def scheduler_chat(action="status", prompt=None, payload=None):
                 "evidence_class": "bs01-lab-ledger",
                 "projection_digest": digest_of(proj),
                 "ledger_events": len(events),
-                **_subchat_state()}
+                **{k: v for k, v in _subchat_state().items() if k != "evidence_class"},
+                "subchat_evidence_class": _subchat_state().get("evidence_class")}
 
 
 def ingest_live_hub_result(result, db_path=None):

@@ -18,10 +18,10 @@
     if (route.includes("mcel-semantic-code-editor")) return {app:"code-editor",variant:"semantic"};
     if (route.includes("mcel-semantic-file-manager")) return {app:"file-manager",variant:"semantic"};
     if (route.includes("mcel-semantic-task-manager")) return {app:"task-manager",variant:"semantic"};
-    const candidate = global.document?.querySelector?.("#mcel-expanded-ir, #mcel-workbench-ir, #mcel-onlyoffice-ir");
+    const candidate = global.document?.querySelector?.("#mcel-expanded-ir, #mcel-workbench-ir, #mcel-onlyoffice-ir, #mcel-generated-data");
     if (candidate) {
       try {
-        const id = JSON.parse(candidate.textContent).application.appId;
+        const parsed = JSON.parse(candidate.textContent); const id = parsed.application?.appId || parsed.ir?.application.appId;
         if (/^semantic-(code-editor|file-manager|task-manager)$/.test(id))
           return {app:id.substring(9),variant:"semantic"};
         // Canonical paired-source apps retain the semantic renderer. In browser
@@ -52,7 +52,7 @@
       const url = new URL(target, origin && origin !== "null" ? origin : "http://127.0.0.1/");
       // API path only, never query string (which can contain search terms or tokens).
       const path = url.pathname;
-      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task|pantry|byzantine-scheduler|component-docs|docs|revision|onlyoffice|web-studio)(?:\/|$)/.test(path) ||
+      return (/^\/api\/applications\/(?:aider|editor|file-explorer|task|pantry|byzantine-scheduler|component-docs|docs|revision|onlyoffice|web-studio|wallet|email|slh)(?:\/|$)/.test(path) ||
         path==="/api/heartbeat/control" || /^\/api\/revision(?:\/|$)/.test(path)) ? path : "";
     } catch (_) {return "";}
   }

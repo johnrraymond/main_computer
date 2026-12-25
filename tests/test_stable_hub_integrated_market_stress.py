@@ -121,7 +121,7 @@ def test_stable_hub_integrated_market_stress_includes_payout_entropy(tmp_path: P
     assert proof["market_price_constraint_rejected_too_low_request"] is True
     assert proof["worker_earnings_created_only_for_successes"] is True
     assert proof["payout_claim_idempotency"] is True
-    assert proof["settlement_and_bridge_path_completed"] is True
+    assert proof["settlement_batch_created_bridge_gated"] is True
     assert proof["no_double_charge_on_duplicate_result"] is True
     assert proof["accepted_sessions_linked_to_payout_path"] is True
     assert result["metrics"]["invariant_violations"] == 0

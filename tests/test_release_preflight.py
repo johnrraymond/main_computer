@@ -47,7 +47,7 @@ def test_build_steps_uses_read_only_health_and_focused_pytest() -> None:
     assert "tests/test_project_health_check.py" in steps[1].command
     assert "tests/test_executor_preflight.py" in steps[1].command
     assert "tests/test_viewport_onlyoffice.py" in steps[1].command
-    assert steps[1].command[-1] == "-q"
+    assert steps[1].command[-1] == "-v"
 
 
 def test_build_steps_can_include_executor_diagnosis() -> None:
@@ -324,14 +324,14 @@ def test_preflight_reports_manifest_and_individual_stage_progress(tmp_path, monk
 
 
 def test_preflight_timeout_preserves_subprocess_bytes(monkeypatch, tmp_path):
-    import subprocess
+    import sys
     preflight = load_release_diagnosis()
-    def timeout(*args, **kwargs):
-        raise subprocess.TimeoutExpired(args[0], 1, output=b'out', stderr=b'err')
-    monkeypatch.setattr(preflight.subprocess, 'run', timeout)
-    result = preflight.run_step(preflight.PreflightStep('fixture', ('python',)), cwd=tmp_path, timeout=1)
-    assert result.returncode == 124 and result.stdout == 'out'
-    assert 'err' in result.stderr and 'Timed out' in result.stderr
+    # Streaming runner: a real child that prints then hangs past timeout.
+    # Output before the kill is preserved so the stuck point is visible.
+    command = (sys.executable, '-c', "print('out', flush=True); import time; time.sleep(30)")
+    result = preflight.run_step(preflight.PreflightStep('fixture', command), cwd=tmp_path, timeout=2)
+    assert result.returncode == 124 and 'out' in result.stdout
+    assert 'Timed out' in result.stderr
 
 
 def test_full_manifest_retains_package_only_inputs_and_bounds(tmp_path):

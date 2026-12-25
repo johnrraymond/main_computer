@@ -10,61 +10,49 @@ import math
 import time
 
 
+_NATIVE_HANDLES=[]
 def load_binding(require_gpu=True):
-    # Preload DLL sequence proven on user machine 2026-12-22:
-    # Ollama cuda_v13 runtimes + venv llama_cpp ggml/llama, GPU offload True.
-    import os, sys
+    """Native backend: Ollama coherent library set, selected before
+    importing llama_cpp. Legacy binding libraries never mixed in."""
+    import os, sys, glob
     if sys.platform.startswith("win"):
         import ctypes
-        root=os.path.join(sys.prefix,"Lib","site-packages")
-        llama=os.path.join(root,"llama_cpp","lib")
-        torch_lib=os.path.join(root,"torch","lib")
-        cuda=os.path.join(os.environ.get("LOCALAPPDATA",""),
-            "Programs","Ollama","lib","ollama","cuda_v13")
-        system=os.path.join(os.environ.get("WINDIR",r"C:\Windows"),"System32")
-        for _p in (llama,cuda,torch_lib,system):
-            if os.path.isdir(_p):
-                try:
-                    os.add_dll_directory(_p)
-                except Exception:
-                    pass
-        sequence=[
-            (system,"VCOMP140.DLL"),
-            (cuda,"VCRUNTIME140.dll"),
-            (cuda,"VCRUNTIME140_1.dll"),
-            (cuda,"MSVCP140.dll"),
-            (cuda,"cudart64_13.dll"),
-            (cuda,"cublasLt64_13.dll"),
-            (cuda,"cublas64_13.dll"),
-            (llama,"ggml-base.dll"),
-            (llama,"ggml-cpu.dll"),
-            (llama,"ggml-cuda.dll"),
-            (llama,"ggml.dll"),
-            (llama,"llama.dll"),
-        ]
-        for _dir,_name in sequence:
-            _path=os.path.join(_dir,_name)
-            if os.path.isfile(_path):
-                try:
-                    ctypes.WinDLL(_path)
-                except OSError:
-                    pass
-        # Register Ollama ggml backends explicitly (proven 2026-12-22).
-        try:
-            _root=os.path.join(os.environ.get("LOCALAPPDATA",""),
-                "Programs","Ollama","lib","ollama")
-            _cuda=os.path.join(_root,"cuda_v13")
-            os.environ["PATH"]=os.pathsep.join([_root,_cuda,os.environ.get("PATH","")])
-            for _p in (_root,_cuda):
-                if os.path.isdir(_p):
-                    os.add_dll_directory(_p)
-            _ggml=ctypes.CDLL(os.path.join(_root,"ggml.dll"))
-            _ggml.ggml_backend_load.argtypes=[ctypes.c_char_p]
-            _ggml.ggml_backend_load.restype=ctypes.c_void_p
-            _ggml.ggml_backend_load(os.fsencode(os.path.join(_root,"ggml-cpu-x64.dll")))
-            _ggml.ggml_backend_load(os.fsencode(os.path.join(_cuda,"ggml-cuda.dll")))
-        except Exception:
-            pass
+        root=os.path.join(os.environ.get("LOCALAPPDATA",""),
+            "Programs","Ollama","lib","ollama")
+        if not os.path.isdir(root):
+            raise RuntimeError(f"Ollama native runtime not found: {root}")
+        cuda_dirs=sorted(glob.glob(os.path.join(root,"cuda_v*")),reverse=True)
+        cuda=cuda_dirs[0] if cuda_dirs else None
+        os.environ["LLAMA_CPP_LIB_PATH"]=root
+        os.environ.pop("GGML_BACKEND_PATH",None)
+        for _p in [root]+([cuda] if cuda else []):
+            _NATIVE_HANDLES.append(os.add_dll_directory(_p))
+        names=[os.path.join(root,"ggml-base.dll"),os.path.join(root,"ggml.dll")]
+        if cuda:
+            for n in sorted(os.listdir(cuda)):
+                if n.lower().startswith(("cudart","cublas","nvjitlink","nvrtc")) and n.endswith(".dll"):
+                    names.append(os.path.join(cuda,n))
+            names.append(os.path.join(cuda,"ggml-cuda.dll"))
+        loaded=[]
+        for path in names:
+            if os.path.isfile(path):
+                lib=ctypes.CDLL(path); loaded.append(lib); _NATIVE_HANDLES.append(lib)
+        ggml=loaded[1]
+        load=ggml.ggml_backend_load
+        load.argtypes=[ctypes.c_char_p]; load.restype=ctypes.c_void_p
+        cpu_variants=sorted(glob.glob(os.path.join(root,"ggml-cpu-*.dll")))
+        # Prefer alderlake (no AVX-512 illegal instruction), then avx2, then any.
+        cpu=None
+        for pref in ("alderlake","avx2","x64"):
+            cpu=next((c for c in cpu_variants if pref in os.path.basename(c)),None)
+            if cpu: break
+        if cpu is None and cpu_variants: cpu=cpu_variants[0]
+        if not cpu or not load(os.fsencode(cpu)):
+            raise RuntimeError(f"CPU backend registration failed: {cpu}")
+        if require_gpu:
+            if not cuda or not load(os.fsencode(os.path.join(cuda,"ggml-cuda.dll"))):
+                raise RuntimeError("CUDA backend registration failed")
+    active_cpu_backend=os.path.basename(cpu) if sys.platform.startswith('win') and 'cpu' in locals() and cpu else 'platform-default'
     try:
         import llama_cpp as api
         import numpy as np
@@ -78,30 +66,13 @@ def load_binding(require_gpu=True):
     missing = [name for name in required if not callable(getattr(api, name, None))]
     if missing:
         raise RuntimeError('Python binding lacks required native API: '+', '.join(missing))
-    # Register ggml backends from Ollama plugin folders if API exists.
-    import os as _os
-    for _fn in ("ggml_backend_load_all_from_path","llama_backend_load_all_from_path",
-                "ggml_backend_load_all"):
-        _f=getattr(api,_fn,None)
-        if callable(_f):
-            for _cand in (
-                _os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\lib\ollama\cuda_v12"),
-                _os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\lib\ollama"),
-            ):
-                try:
-                    _f(_cand.encode())
-                except Exception:
-                    try:
-                        _f(_cand)
-                    except Exception:
-                        pass
-            break
+    api.llama_backend_init()
     gpu = bool(api.llama_supports_gpu_offload())
     if require_gpu and not gpu:
         raise RuntimeError('Installed binding has no GPU offload support; check the Docker runtime, or explicitly select --gpu-layers 0')
     return api, np, {'binding_version': api.__version__, 'numpy_version': np.__version__,
                      'jinja_version': jinja2.__version__, 'gpu_offload_supported': gpu,
-                     'binding_path': str(api.__file__)}
+                     'binding_path': str(api.__file__),'active_cpu_backend':active_cpu_backend}
 
 
 def token_stats(logits, actual):
@@ -129,7 +100,7 @@ class PythonModel:
     Use the binding's own structures rather than guessing Ollama DLL ABIs.
     No full context-by-vocabulary score matrix is retained.
     """
-    def __init__(self, path, *, context=16384, gpu_layers=99, batch=128, max_tokens=8192, seed=42):
+    def __init__(self, path, *, context=16384, gpu_layers=99, batch=128, max_tokens=8192, seed=42, kv_overrides=None, ubatch=None, n_threads=None, n_threads_batch=None, flash_attn=True):
         if not 1 <= batch <= context or not 1 <= max_tokens < context:
             raise ValueError('Invalid context, batch or generation limit')
         self.api, self.np, self.runtime_info = load_binding(gpu_layers != 0)
@@ -138,8 +109,8 @@ class PythonModel:
         start = time.perf_counter()
         try:
             self.owner = self.api.Llama(model_path=str(path), n_ctx=context,
-                n_gpu_layers=gpu_layers, n_batch=batch, n_ubatch=batch,
-                logits_all=False, seed=seed, verbose=True)
+                n_gpu_layers=gpu_layers, n_batch=batch, n_ubatch=ubatch or batch,
+                logits_all=False, seed=seed, verbose=True, kv_overrides=kv_overrides, n_threads=n_threads or max(1,(__import__('os').cpu_count() or 4)//3), n_threads_batch=n_threads_batch or max(1,(__import__('os').cpu_count() or 4)//2), flash_attn=flash_attn)
             # Prefer the documented public native handles. A binding with the
             # same required C API but older wrapper layout may expose only the
             # underlying handles. No foreign DLL or guessed struct is loaded.
@@ -253,6 +224,30 @@ class PythonModel:
             rows.append(self.np.ctypeslib.as_array(ptr,shape=(self.n_vocab,)).copy())
         self.position += n
         return rows
+
+    def decode_score(self,tokens,targets):
+        """Decode chunk, score target per position in place, no row copies.
+        targets[i] is token predicted by position i, or None."""
+        import math
+        tokens=list(tokens); n=len(tokens)
+        b=self.batch; b.n_tokens=n
+        for i,t in enumerate(tokens):
+            b.token[i]=int(t); b.pos[i]=self.position+i
+            b.n_seq_id[i]=1; b.seq_id[i][0]=0
+            b.logits[i]=int(targets[i] is not None)
+        rc=self.api.llama_decode(self.ctx,b)
+        if rc!=0: raise RuntimeError(f'llama_decode failed {rc}')
+        self.api.llama_synchronize(self.ctx)
+        out=[]
+        for i,target in enumerate(targets):
+            if target is None: continue
+            ptr=self.api.llama_get_logits_ith(self.ctx,i)
+            row=self.np.ctypeslib.as_array(ptr,shape=(self.n_vocab,))
+            peak=float(row.max())
+            log_z=peak+math.log(float(self.np.exp(row-peak).sum(dtype=self.np.float64)))
+            out.append({'logprob':float(row[target])-log_z,'uncertainty':log_z-peak,'top_token':int(row.argmax()),'margin':float(row[target])-float(self.np.partition(row,-2)[-2] if int(row.argmax())==target else peak)})
+        self.position+=n
+        return out
 
     def state_size(self, seq_id=0):
         fn=getattr(self.api,'llama_state_seq_get_size',None)

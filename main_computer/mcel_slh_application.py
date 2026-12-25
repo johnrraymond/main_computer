@@ -677,7 +677,7 @@ if(selectedTarget!=="remote-seh"){{
 }}
 window.__mcelSlh=Object.freeze({{app,appId:data.ir.application.appId,
   composition:data.composition,managementOverlay,
-  diagnostics:observeSlhDiagnostics}});
+  diagnostics:observeSlhDiagnostics}});window.__mcelWorkbench=window.__mcelSlh;
 // Reconcile discarded reads without classifying them as authorization or
 // service failures. The existing bounded recovery lanes handle contention.
 const observationActive=()=>!leaving &&

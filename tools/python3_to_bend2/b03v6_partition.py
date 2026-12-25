@@ -30,9 +30,10 @@ def seam_spec(n,b,i):
         if not m:raise ValueError('unsupported seam ABI: '+n)
         names.append(m[1]);types.append(m[2])
     if 'Bool' not in types:raise ValueError('seam without Bool: '+n)
-    packed=len(names)>200
-    return {'id':i,'symbol':n,'params':['packed'] if packed else names,
-            'arity':1 if packed else len(names),'return':ret[1],
+    packed=len(names)>80
+    chunks=(len(names)+79)//80 if packed else 0
+    return {'id':i,'symbol':n,'params':['packed'+str(c) for c in range(chunks)] if packed else names,
+            'arity':chunks if packed else len(names),'return':ret[1],
             'body_sha256':sha(b.strip()),'seam_types':types,'seam_names':names,
             'packed':packed}
 
@@ -156,6 +157,8 @@ def Link.decBool(s: String) -> Bool:
       True{}
     case _:
       False{}
+def Link.app(a: String,b: String) -> String:
+  a ++ b
 def Link.cat(a: String,b: String) -> String:
   a ++ SCon{Chr{31},b}
 def Link.esc(s: String) -> String:
@@ -239,8 +242,8 @@ def Link.unpack(payload: String) -> IO(ServiceFlow):
 def wrapper(s):
     i=s['id']; params=', '.join('+'+a+': String' for a in s['params']);ret=s['return']
     if s.get('packed'):
-        first=f'def Link.req{i}(+packed: String) -> IO(U32):\n  import "./b03v6_bridge.c"\n\n'
-        first+=f'@unsafe def {s["symbol"]}(+packed: String) -> IO({ret}):\n  do IO<{ret}>:\n    event : U32 <- Link.req{i}(packed)\n'
+        first=f'def Link.req{i}({params}) -> IO(U32):\n  import "./b03v6_bridge.c"\n\n'
+        first+=f'@unsafe def {s["symbol"]}({params}) -> IO({ret}):\n  do IO<{ret}>:\n    event : U32 <- Link.req{i}({",".join(s["params"])})\n'
         if ret=='String':return first+'    Link.await(event)\n\n'
         return first+'    payload : String <- Link.await(event)\n    Link.unpack(payload)\n\n'
     if s.get('seam_types'):
@@ -374,12 +377,33 @@ def _rewrite_packed_calls(code,specs,part):
                 out.append(code[i:k+1]);i=k+1;continue
             enc=['Link.esc('+(('Link.encBool('+a.strip()+')') if t=='Bool' else a.strip())+')'
                  for a,t in zip(args,spec['seam_types'])]
-            while len(enc)>1:
-                enc=['Link.cat('+enc[t]+','+enc[t+1]+')' if t+1<len(enc) else enc[t] for t in range(0,len(enc),2)]
-            out.append(code[i:j]);out.append(name+'('+enc[0]+')')
+            groups=[]
+            for g in range(0,len(enc),80):
+                grp=enc[g:g+80]
+                while len(grp)>1:
+                    grp=['Link.cat('+grp[t]+','+grp[t+1]+')' if t+1<len(grp) else grp[t] for t in range(0,len(grp),2)]
+                groups.append(grp[0])
+            out.append(code[i:j]);out.append(name+'('+','.join(groups)+')')
             i=k+1
         code=''.join(out)
     return code
+
+def _split_top(ln,sep):
+    parts=[];depth=0;quote=False;esc=False;i=0;start=0
+    while i<len(ln):
+        ch=ln[i]
+        if quote:
+            if esc:esc=False
+            elif ch=='\\':esc=True
+            elif ch=='"':quote=False
+        elif ch=='"':quote=True
+        elif ch in '({[':depth+=1
+        elif ch in ')}]':depth-=1
+        elif depth==0 and ln.startswith(sep,i):
+            parts.append(ln[start:i]);i+=len(sep);start=i;continue
+        i+=1
+    parts.append(ln[start:])
+    return parts
 
 def _packed_body(name,body,spec):
     lines=body.splitlines()[1:]
@@ -390,7 +414,7 @@ def _packed_body(name,body,spec):
         if m:
             indent,case_indent,first=m.groups()
             second='False' if first=='True' else 'True'
-            text=text[:m.start()]+indent+'match packed:\n'+case_indent+'case SCon{Chr{'+('49' if first=='True' else '48')+'},packed_rest}:'+text[m.end():]
+            text=text[:m.start()]+indent+'match packed0:\n'+case_indent+'case SCon{Chr{'+('49' if first=='True' else '48')+'},packed_rest}:'+text[m.end():]
             ls=text.splitlines();start_line=text[:m.start()].count(chr(10));subbed=False
             for j in range(start_line+2,len(ls)):
                 if ls[j].strip() and len(ls[j])-len(ls[j].lstrip())<len(case_indent):break
@@ -404,10 +428,17 @@ def _packed_body(name,body,spec):
                     branch.append(ln)
                 text=text.rstrip()+'\n'+case_indent+'case packed_other:\n'+'\n'.join(branch)+'\n'
     for idx,(a,t) in enumerate(zip(spec['seam_names'],spec['seam_types'])):
-        expr='Link.arg_at('+str(idx)+'n,packed)'
+        expr='Link.arg_at('+str(idx%80)+'n,packed'+str(idx//80)+')'
         if t=='Bool':expr='Link.decBool('+expr+')'
         text=re.sub(r'(?<![\w.])'+re.escape(a)+r'\b','('+expr+')',text)
-    return 'def '+name+'(+packed: String) -> IO('+spec['return']+'):\n'+text+'\n\n'
+    def _balance(m):
+        ops=re.findall(r'\(Link\.arg_at\(\d+n,packed\d+\)\)|"[^"]*"',m.group(0))
+        while len(ops)>1:
+            ops=['Link.app('+ops[t]+','+ops[t+1]+')' if t+1<len(ops) else ops[t] for t in range(0,len(ops),2)]
+        return ops[0]
+    text=re.sub(r'(?:\(Link\.arg_at\(\d+n,packed\d+\)\)|"[^"]*")(?: \+\+ (?:\(Link\.arg_at\(\d+n,packed\d+\)\)|"[^"]*")){40,}',_balance,text)
+    params=', '.join('+packed'+str(c)+': String' for c in range(spec['arity']))
+    return 'def '+name+'('+params+') -> IO('+spec['return']+'):\n'+text+'\n\n'
 
 def part_source(prefix,blocks,specs,part):
     body_names=set(part['bodies'])
@@ -431,9 +462,9 @@ def check_part(code,blocks,specs,part):
         if n=='main':new=new.replace('def Link.original_main(', 'def main(',1)
         if new==old:continue
         if n in specs and specs[n].get('packed') and n in part['owned']:
-            if new.strip()==_packed_body(n,blocks[n],specs[n]).strip():normalized.add(n);continue
+            if new.strip()==_rewrite_packed_calls(_packed_body(n,blocks[n],specs[n]),specs,part).strip():normalized.add(n);continue
             # call-site rewriting may also touch this body; accept packed header
-            if new.startswith('def '+n+'(+packed: String)'):normalized.add(n);continue
+            if new.startswith('def '+n+'(+packed0: String)'):normalized.add(n);continue
         if _rewrite_packed_calls(old,specs,part)==new:normalized.add(n);continue
         if not old.startswith('@unsafe ') and new=='@unsafe '+old:added.append(n)
         else:raise ValueError('body changed: '+n)
