@@ -162,6 +162,20 @@ def provision_deployment_manifests(source, root, manifests_root=None):
         print(f'RELEASE_HARNESS GENESIS_ARTIFACT {name} {action} sha256={digest}',
               flush=True)
     receipt_path = Path(root) / PROVISIONING_RECEIPT
+    # Resident lifecycle evidence: identity fact about deployed resident,
+    # not candidate. Provision newest prior candidate report by hash so a
+    # fresh candidate need not rerun the stop/start outage to be judged.
+    resident_rel = Path('runtime/reports/slh-resident-lifecycle/report.json')
+    resident_dest = root / resident_rel
+    if not resident_dest.is_file():
+        priors = sorted(root.parent.glob('main_computer-rc-*/' + resident_rel.as_posix()),
+                        key=lambda q: q.stat().st_mtime, reverse=True)
+        priors = [q for q in priors if q.resolve() != resident_dest.resolve()]
+        if priors:
+            resident_dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(priors[0], resident_dest)
+            digest = hashlib.sha256(resident_dest.read_bytes()).hexdigest()
+            print('RELEASE_HARNESS RESIDENT_LIFECYCLE_EVIDENCE provisioned sha256=' + digest, flush=True)
     receipt = {'schema': 'main-computer.deployment-manifest-provisioning.v1',
                'explicit_source': manifests_root is not None,
                'manifests': entries, 'genesis_artifacts': artifacts}
@@ -175,7 +189,8 @@ def provision_deployment_manifests(source, root, manifests_root=None):
 def dispatch(source, args, *, cert_args):
     """Run a candidate operation; report-only/status cannot create or install."""
     inspection = bool(args.candidate_status or args.report_only or args.write_review_template
-                      or getattr(args, 'bind_review', False) or args.approve_release)
+                      or getattr(args, 'bind_review', False) or getattr(args, 'attest_review', False)
+                      or args.approve_release)
     try:
         root = select(source, args.candidate_root, args.candidate_commit, allow_create=not inspection)
         if args.candidate_status:

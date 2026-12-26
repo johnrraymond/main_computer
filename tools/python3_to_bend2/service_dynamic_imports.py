@@ -107,7 +107,7 @@ def scope_import(c,mod,fn,n,locals_,local_imports):
         outer=next((v for _,v in ast.iter_fields(grand) if isinstance(v,list) and parent in v),[]) if grand else []
         if parent in outer:after.update(x for st in outer[outer.index(parent)+1:] for x in ast.walk(st))
     for alias,_,binding in parsed:
-        if alias in locals_ or alias in local_imports or any(isinstance(x,ast.Name) and x.id==alias and (x not in after or not isinstance(x.ctx,ast.Load)) for x in ast.walk(fn)):
+        if alias in locals_ or (alias in local_imports and local_imports[alias]!=binding) or any(isinstance(x,ast.Name) and x.id==alias and not isinstance(x.ctx,ast.Load) for x in ast.walk(fn)):
             c.fail(n,'runtime import must dominate its static alias uses without rebinding: '+alias,mod)
         if binding[0]=='value_import':locals_.add(alias)
         else:local_imports[alias]=binding

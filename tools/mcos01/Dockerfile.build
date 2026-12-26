@@ -1,0 +1,15 @@
+# Container that makes the MCOS01 executables and DLL. No host compiler, no binaries in patches.
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 file \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY mc_smoke.c main_computer_guest.c main_computer_guest.h mc_dll_test.c .
+RUN x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -static mc_smoke.c -o /mc_smoke64.exe \
+ && i686-w64-mingw32-gcc  -O2 -Wall -Wextra -static mc_smoke.c -o /mc_smoke32.exe \
+ && x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -shared main_computer_guest.c -o /main_computer_guest64.dll \
+ && i686-w64-mingw32-gcc  -O2 -Wall -Wextra -shared main_computer_guest.c -o /main_computer_guest32.dll \
+ && x86_64-w64-mingw32-gcc -O2 -Wall -Wextra mc_dll_test.c -o /mc_dll_test64.exe -L/ -l:main_computer_guest64.dll \
+ && i686-w64-mingw32-gcc  -O2 -Wall -Wextra mc_dll_test.c -o /mc_dll_test32.exe -L/ -l:main_computer_guest32.dll \
+ && file /mc_smoke64.exe /mc_smoke32.exe /main_computer_guest64.dll /main_computer_guest32.dll /mc_dll_test64.exe /mc_dll_test32.exe
+CMD ["sh","-c","cp /mc_smoke64.exe /mc_smoke32.exe /main_computer_guest64.dll /main_computer_guest32.dll /mc_dll_test64.exe /mc_dll_test32.exe /out/ && ls -l /out/"]

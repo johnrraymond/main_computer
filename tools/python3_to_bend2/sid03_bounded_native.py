@@ -164,7 +164,7 @@ def native_preconditions(folder, manifest, source, bend, cc, env, budget, cache,
     return scope
 
 
-def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_GIB, cache=None, probe_part=None, weak_values=False):
+def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_GIB, cache=None, probe_part=None, weak_values=False, service='slh'):
     root, previous, folder = Path(root).resolve(), Path(previous).resolve(), Path(folder).resolve()
     require(4 <= budget_gib <= DEFAULT_BUDGET_GIB, 'SID03 stage memory budget must be between 4 and 12 GiB')
     base = (root/REPORT_DIR).resolve()
@@ -177,7 +177,7 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
     folder.mkdir(parents=True, exist_ok=False)
     budget = int(budget_gib * 2**30)
     report = {'schema': 'py2bend.sid03-bounded-native.v1', 'status': 'FAILED',
-              'service': 'slh', 'previous_run': str(previous), 'source_only': source_only,
+              'service': service, 'previous_run': str(previous), 'source_only': source_only,
               'stage_memory_budget_bytes': budget, 'stages': {}, 'production_promotion': False,
               'whole_service_execution': 'NOT_RUN', 'whole_service_refinement': 'NOT_ESTABLISHED',
               'resume': str(cache) if cache else None, 'probe_part': probe_part, 'weak_memo_values': weak_values}
@@ -205,12 +205,12 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
         receipt_path = previous/'report.json'
         receipt_sha256 = split.digest(receipt_path)
         receipt = json.loads(receipt_path.read_text(encoding='utf8'))
-        require(receipt.get('service') == 'slh', 'SID03 requires a retained SLH entry, not Stable Hub')
+        require(receipt.get('service', 'stable_hub') == service, 'SID03 retained entry service mismatch')
         raw, entry, verify = split.retained(root, previous)
         def check_retained():
             verify()
             require(split.digest(receipt_path) == receipt_sha256 and
-                    split.digest(previous/'actual_slh/program.bend') == entry['bend_sha256'],
+                    split.digest(previous/('actual_slh' if service=='slh' else 'actual_hub')/'program.bend') == entry['bend_sha256'],
                     'retained B03D receipt or program changed')
         source = raw.decode('utf8')
         companions = assets(source)
@@ -294,7 +294,8 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--run', type=Path, required=True, help='repository-relative retained SLH B03D run')
+    p.add_argument('--service', choices=('slh','stable_hub'), default='slh')
+    p.add_argument('--run', type=Path, required=True, help='repository-relative retained B03D run')
     p.add_argument('--source-only', action='store_true', help='emit and verify the plan without native tools')
     p.add_argument('--budget-gib', type=float, default=DEFAULT_BUDGET_GIB)
     p.add_argument('--resume', type=Path, help='retained SID03 run; reuse only exact verified object recipes')
@@ -311,7 +312,7 @@ def main(argv=None):
         if routed is not None:
             return routed
     folder = ROOT/REPORT_DIR/('run-' + uuid.uuid4().hex[:16])
-    report = run(ROOT, a.run, folder, source_only=a.source_only, budget_gib=a.budget_gib, cache=a.resume, probe_part=a.probe_part, weak_values=a.weak_memo_values)
+    report = run(ROOT, a.run, folder, source_only=a.source_only, budget_gib=a.budget_gib, cache=a.resume, probe_part=a.probe_part, weak_values=a.weak_memo_values, service=a.service)
     print('SID03', report['status'], report.get('diagnostic', ''), flush=True)
     print('REPORT', folder/'report.json', flush=True)
     return 0 if report['status'] in (BUILT, PLANNED, PROBED) else 2

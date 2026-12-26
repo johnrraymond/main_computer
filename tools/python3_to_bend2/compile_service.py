@@ -47,7 +47,7 @@ def _reports(root, relative):
     return sorted(rows, key=lambda row: row[0], reverse=True)
 
 
-def resolve_emission(root):
+def resolve_emission(root, service='slh'):
     """Newest retained SLH emission whose source still matches the tree.
 
     Returns the run folder, or None when every retained emission has drifted
@@ -57,7 +57,7 @@ def resolve_emission(root):
     from . import b03v_split_native_smoke as split
 
     for _mtime, folder, report in _reports(root, B03D_REPORTS):
-        if report.get('service') != 'slh' or report.get('status') != EMITTED:
+        if report.get('service', 'stable_hub') != service or report.get('status') != EMITTED:
             continue
         try:
             split.retained(root, folder)
@@ -79,11 +79,11 @@ def resolve_resume(root):
     return None
 
 
-def _emit(root):
+def _emit(root, service='slh'):
     from . import b03d_compile
 
     folder = Path(root) / B03D_REPORTS / f'{time.time_ns()}-{uuid.uuid4().hex[:8]}'
-    report = b03d_compile.run(root, folder, source_only=True, service_name='slh')
+    report = b03d_compile.run(root, folder, source_only=True, service_name=service, without_temporal=(service=='stable_hub'))
     print('REPORT', folder / 'report.json', flush=True)
     if report['status'] != EMITTED:
         raise SystemExit(
@@ -103,8 +103,8 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
         prog='python -m tools.python3_to_bend2 compile',
         description='Compile a service to a native ELF end to end. '
                     'Receipts are resolved automatically unless supplied.')
-    parser.add_argument('--service', choices=('slh',), default='slh',
-                        help='service to compile (Stable Hub keeps its docker compile target)')
+    parser.add_argument('--service', choices=('slh','stable-hub'), default='slh',
+                        help='service to compile')
     parser.add_argument('--run', type=Path,
                         help='retained B03D emission to build; default resolves the newest '
                              'emission matching current source, emitting fresh on drift')
@@ -125,6 +125,7 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
     parser.add_argument('--budget-gib', type=float, default=None,
                         help='native stage memory budget in GiB (default: campaign default)')
     args = parser.parse_args(argv)
+    service = args.service.replace('-','_')
     root = Path(root).resolve()
 
     if args.run is not None:
@@ -132,13 +133,13 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
         print('COMPILE emission supplied:', _relative(root, run_folder), flush=True)
     elif args.fresh:
         print('COMPILE emission: fresh (--fresh)', flush=True)
-        run_folder = (emit or _emit)(root)
+        run_folder = (emit or _emit)(root, service)
     else:
-        run_folder = resolve_emission(root)
+        run_folder = resolve_emission(root, service)
         if run_folder is None:
             print('COMPILE emission: no retained emission matches current source; emitting fresh',
                   flush=True)
-            run_folder = (emit or _emit)(root)
+            run_folder = (emit or _emit)(root, service)
         else:
             print('COMPILE emission resolved:', _relative(root, run_folder), flush=True)
 
@@ -162,7 +163,7 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
             print('COMPILE resume resolved:', _relative(root, resume_folder),
                   '(exact-hash reuse only)', flush=True)
 
-    sid03_argv = ['--run', _relative(root, run_folder)]
+    sid03_argv = ['--service', service, '--run', _relative(root, run_folder)]
     if resume_folder is not None:
         sid03_argv += ['--resume', _relative(root, resume_folder)]
     if args.source_only:

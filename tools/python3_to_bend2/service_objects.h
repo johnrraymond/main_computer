@@ -3328,6 +3328,25 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("sha256_state_new")&&n==1)return so_sha256_state_new(x);
     if(CMD("sha256_state_update")&&n==2)return so_sha256_state_method(cmd,x,y);
     if((CMD("sha256_state_digest")||CMD("sha256_state_hexdigest"))&&n==1)return so_sha256_state_method(cmd,x,NULL);
+    if((CMD("gzip_compress")||CMD("gzip_decompress"))&&so_binary(x)){
+        static void *zlib_lib;static int zlib_tried;
+        if(!zlib_tried){zlib_tried=1;zlib_lib=dlopen("libz.so.1",RTLD_NOW|RTLD_LOCAL);}
+        if(!zlib_lib)return so_err("RuntimeError","zlib binding unavailable");
+        typedef struct{const unsigned char *next_in;unsigned avail_in;size_t total_in;unsigned char *next_out;unsigned avail_out;size_t total_out;char *msg;void *state;void *zalloc,*zfree,*opaque;int data_type;size_t adler;size_t reserved;}so_zstream;
+        int (*dinit2)(so_zstream*,int,int,int,int,int,const char*,int)=(int(*)(so_zstream*,int,int,int,int,int,const char*,int))dlsym(zlib_lib,"deflateInit2_");int (*iinit2)(so_zstream*,int,const char*,int)=(int(*)(so_zstream*,int,const char*,int))dlsym(zlib_lib,"inflateInit2_");
+        int (*run)(so_zstream*,int)=(int(*)(so_zstream*,int))dlsym(zlib_lib,CMD("gzip_compress")?"deflate":"inflate");
+        int (*end)(so_zstream*)=(int(*)(so_zstream*))dlsym(zlib_lib,CMD("gzip_compress")?"deflateEnd":"inflateEnd");
+        const char *(*zver)(void)=(const char*(*)(void))dlsym(zlib_lib,"zlibVersion");
+        if(!dinit2||!iinit2||!run||!end||!zver)return so_err("RuntimeError","zlib binding unavailable");
+        so_zstream zs;memset(&zs,0,sizeof zs);zs.next_in=(unsigned char*)x->text;zs.avail_in=(unsigned)x->num;
+        int level=CMD("gzip_compress")&&n==2&&so_is_number(y)?(int)y->num:6;if(level<0)level=0;if(level>9)level=9;
+        int rc=CMD("gzip_compress")?dinit2(&zs,level,8,31,8,0,zver(),(int)sizeof zs):iinit2(&zs,31,zver(),(int)sizeof zs);
+        if(rc)return so_err("RuntimeError","zlib init failed");
+        size_t cap=x->num*2+65536,len=0;unsigned char *buf=malloc(cap);if(!buf){end(&zs);return 0;}
+        for(;;){if(len==cap){cap*=2;unsigned char *nb=realloc(buf,cap);if(!nb){free(buf);end(&zs);return 0;}buf=nb;}
+            zs.next_out=buf+len;zs.avail_out=(unsigned)(cap-len);rc=run(&zs,CMD("gzip_compress")?4:0);len=cap-zs.avail_out;
+            if(rc==1)break;if(rc!=0){free(buf);end(&zs);return so_err("OSError","gzip stream error");}}
+        end(&zs);SORef r=so_bytes_new(buf,len);free(buf);return r;}
     if(CMD("crypto:sha256_bytes")&&n==1&&so_binary(x)){SO_CRYPTO_FN(sha,"SHA256",unsigned char *,const unsigned char *,size_t,unsigned char *);unsigned char out[32];return sha&&sha((unsigned char*)x->text,(size_t)x->num,out)?so_bytes_new(out,32):so_err("RuntimeError","SHA256 binding unavailable");}
     if(CMD("crypto:sha1_bytes")&&n==1&&so_binary(x)){SO_CRYPTO_FN(sha,"SHA1",unsigned char *,const unsigned char *,size_t,unsigned char *);unsigned char out[20];return sha&&sha((unsigned char*)x->text,(size_t)x->num,out)?so_bytes_new(out,20):so_err("RuntimeError","SHA1 binding unavailable");}
     if(CMD("secret_compare_digest")&&n==2){int t=so_is_text(x)&&so_is_text(y),b=so_binary(x)&&so_binary(y);if(!t&&!b)return so_err("TypeError","compare_digest requires matching text or binary values");size_t a=t?strlen(x->text):(size_t)x->num,m=t?strlen(y->text):(size_t)y->num;if(t&&(!so_ascii_text(x->text)||!so_ascii_text(y->text)))return so_err("TypeError","non-ASCII text not supported");if(a!=m)return BOOL(0);SO_CRYPTO_FN(cmp,"CRYPTO_memcmp",int,const void *,const void *,size_t);return cmp?BOOL(cmp(x->text,y->text,a)==0):so_err("RuntimeError","constant-time binding unavailable");}
@@ -3622,6 +3641,40 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("argparser")&&n==3&&(x->kind==PY3_SOBJ_NONE||so_is_text(x))&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL)return so_new(PY3_SOBJ_PARSER);
     if(CMD("argadd")&&(n==7||n==8))return so_argadd(x,args,n);
     if(CMD("argparse")&&n==2)return so_argparse(x,y);
+    if(CMD("popen_new")&&n==3){if(x->kind!=PY3_SOBJ_LIST&&x->kind!=PY3_SOBJ_TUPLE||!x->count)return so_err("ValueError","Popen requires nonempty argv");
+        char **argv=calloc(x->count+1,sizeof(char*));if(!argv)return 0;
+        for(size_t i=0;i<x->count;i++){SOValue *v=so_get(x->items[i].v);if(!so_is_text(v)){free(argv);return so_err("TypeError","Popen argv must be text");}argv[i]=v->text;}
+        posix_spawn_file_actions_t act;if(posix_spawn_file_actions_init(&act)){free(argv);return so_err("OSError","spawn unavailable");}
+        SOValue *streams[2]={y,z};int fds[2]={1,2};
+        for(int i=0;i<2;i++)if(streams[i]->kind==PY3_SOBJ_INT&&streams[i]->num==-3)posix_spawn_file_actions_addopen(&act,fds[i],"/dev/null",O_WRONLY,0);
+        pid_t pid;extern char **environ;int rc=posix_spawnp(&pid,argv[0],&act,NULL,argv,environ);
+        posix_spawn_file_actions_destroy(&act);free(argv);
+        if(rc)return so_file_error(rc,"Popen spawn failed");
+        SORef r=so_url_obj("native.subprocess.Popen");SOValue *v=so_get(r);if(!v)return 0;
+        if(!so_put_name(v,"pid",so_num(PY3_SOBJ_INT,pid))||!so_put_name(v,"returncode",so_new(PY3_SOBJ_NONE)))return 0;return r;}
+    if((CMD("popen_poll")||CMD("popen_kill")||CMD("popen_wait"))&&x->kind==PY3_SOBJ_OBJECT){
+        SORef pidr=so_lookup(x,so_text(PY3_SOBJ_STR,"pid"));SOValue *pv=so_get(pidr);if(!pv)return so_err("RuntimeError","not a Popen object");
+        SORef rcr=so_lookup(x,so_text(PY3_SOBJ_STR,"returncode"));SOValue *rcv=so_get(rcr);
+        if(rcv&&rcv->kind==PY3_SOBJ_INT){if(CMD("popen_kill"))return so_new(PY3_SOBJ_NONE);return rcr;}
+        if(CMD("popen_kill")){kill((pid_t)pv->num,SIGKILL);return so_new(PY3_SOBJ_NONE);}
+        double timeout=-1;if(CMD("popen_wait")&&n==2&&y->kind!=PY3_SOBJ_NONE){double im;if(!so_real_parts(y,&timeout,&im))return so_err("TypeError","wait timeout must be a number");}
+        struct timespec t0;clock_gettime(CLOCK_MONOTONIC,&t0);
+        for(;;){int st;pid_t p=waitpid((pid_t)pv->num,&st,WNOHANG);
+            if(p==(pid_t)pv->num){int code=WIFEXITED(st)?WEXITSTATUS(st):WIFSIGNALED(st)?-WTERMSIG(st):0;SORef cr=so_num(PY3_SOBJ_INT,code);so_put_name(x,"returncode",cr);return cr;}
+            if(p<0&&errno==ECHILD){SORef cr=so_num(PY3_SOBJ_INT,0);so_put_name(x,"returncode",cr);return cr;}
+            if(CMD("popen_poll"))return so_new(PY3_SOBJ_NONE);
+            struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);double el=(now.tv_sec-t0.tv_sec)+(now.tv_nsec-t0.tv_nsec)/1e9;
+            if(timeout>=0&&el>=timeout)return so_err("TimeoutExpired","Popen wait timed out");
+            struct timespec sl={0,10000000};nanosleep(&sl,NULL);}}
+    if(CMD("sys_executable")&&n==0){char buf[4096];ssize_t k=readlink("/proc/self/exe",buf,sizeof buf-1);if(k<0)return so_err("OSError","executable path unavailable");buf[k]=0;return so_text(PY3_SOBJ_STR,buf);}
+    if(CMD("counter_new")&&n==1){SORef out=so_new(PY3_SOBJ_DICT);SOValue *d=so_get(out);if(!d)return 0;
+        if(x->kind==PY3_SOBJ_NONE)return out;
+        if(x->kind==PY3_SOBJ_DICT){for(size_t i=0;i<x->count;i++)if(!so_add(d,x->items[i].k,x->items[i].v))return 0;return out;}
+        if(x->kind!=PY3_SOBJ_LIST&&x->kind!=PY3_SOBJ_TUPLE&&x->kind!=PY3_SOBJ_SET&&x->kind!=PY3_SOBJ_FROZENSET)return so_err("TypeError","Counter requires an iterable");
+        for(size_t i=0;i<x->count;i++){SORef k=x->items[i].v;SORef old=so_lookup(d,k);
+            if(old){SOValue *ov=so_get(old);if(!so_set(d,k,so_num(PY3_SOBJ_INT,ov->num+1)))return 0;}
+            else if(!so_add(d,k,so_num(PY3_SOBJ_INT,1)))return 0;}
+        return out;}
     if((CMD("queue")||CMD("deque"))&&n==1)return so_queue_new(x,CMD("deque"));
     if(x&&x->kind==PY3_SOBJ_QUEUE&&(!strcmp(cmd,"put_nowait")||!strcmp(cmd,"get_nowait")||!strcmp(cmd,"append")||!strcmp(cmd,"appendleft")||!strcmp(cmd,"pop")||!strcmp(cmd,"popleft")||!strcmp(cmd,"qsize")||!strcmp(cmd,"empty")||!strcmp(cmd,"full")||!strcmp(cmd,"task_done")||!strcmp(cmd,"len")))return so_queue_method(cmd,x,args,n);
     if(((CMD("collect_quiescent")&&n==1)||(CMD("collect_roots_quiescent")&&n>=1))&&x->kind==PY3_SOBJ_FRAME){if(so_gc_global||so_pending_waits||so_active_tasks||so_active_pumps)return BOOL(0);return so_collect_roots_quiescent(args,n)?BOOL(1):0;}
@@ -4090,6 +4143,14 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
             return isfinite(magnitude)?so_real_new(PY3_SOBJ_FLOAT,magnitude,0):so_err("OverflowError","absolute value too large");
         }
         return so_err("TypeError","bad operand type for abs");
+    }
+    if(CMD("ord")&&n==1){
+        if(!so_is_text(x)||!x->text||!*x->text)return so_err("TypeError","ord() expected a character");
+        const unsigned char *u=(const unsigned char*)x->text;unsigned long cp;int len;
+        if(*u<0x80){cp=*u;len=1;}else if((*u&0xE0)==0xC0){cp=*u&0x1F;len=2;}else if((*u&0xF0)==0xE0){cp=*u&0x0F;len=3;}else if((*u&0xF8)==0xF0){cp=*u&0x07;len=4;}else return so_err("TypeError","ord() invalid utf8");
+        for(int i=1;i<len;i++){if((u[i]&0xC0)!=0x80)return so_err("TypeError","ord() invalid utf8");cp=(cp<<6)|(u[i]&0x3F);}
+        if(u[len])return so_err("TypeError","ord() expected a character");
+        return so_num(PY3_SOBJ_INT,(long long)cp);
     }
     if(CMD("neg")&&n==1&&so_real_kind(x))return so_real_new(x->kind,-x->real,x->kind==PY3_SOBJ_COMPLEX?-x->imag:0);
     if(CMD("neg")&&n==1&&so_is_number(x))return x->num==LLONG_MIN?0:so_num(PY3_SOBJ_INT,-x->num);

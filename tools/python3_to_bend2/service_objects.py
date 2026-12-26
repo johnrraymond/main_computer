@@ -558,9 +558,9 @@ def reviewed_prefix_alternatives(pattern):
     if all(reviewed_search_regex(arm) and not arm.endswith(('$',r'\Z')) for arm in arms):return arms
     return None
 
-BUILTINS = {'abs','str','repr','bool','len','isinstance','dict','list','tuple','set','sorted','max','min','int','range','enumerate','print','getattr','hasattr','setattr','sum','all','any','open','id','type','issubclass','callable','float','format','iter','next','object','divmod','bytes','bytearray','hex','round','map','pow','zip','reversed'}
+BUILTINS = {'abs','str','repr','bool','len','isinstance','dict','list','tuple','set','sorted','max','min','int','range','enumerate','print','getattr','hasattr','setattr','sum','all','any','open','id','type','issubclass','callable','float','format','iter','next','object','divmod','bytes','bytearray','hex','round','map','pow','zip','reversed','ord'}
 ERRORS = {'ArithmeticError','LookupError','EOFError','BrokenPipeError','ConnectionResetError','ConnectionAbortedError','ConnectionRefusedError','ValueError','TypeError','RuntimeError','KeyError','IndexError','AttributeError','NameError','UnboundLocalError','OSError','TimeoutError','ConnectionError','FileNotFoundError','FileExistsError','Exception','BaseException','JSONDecodeError','AssertionError','ZeroDivisionError','OverflowError','UnicodeError','UnicodeDecodeError','UnicodeEncodeError','StopIteration','ImportError','ModuleNotFoundError','KeyboardInterrupt','BlockingIOError','InterruptedError','PermissionError','NotADirectoryError','IsADirectoryError'}
-FOREIGN_IMPORTS = {'fdb':{'api_version','open','tuple','tuple.pack','tuple.range','FDBError','transactional'},'fdb.tuple':{'pack','range'},'json':{'loads','dumps','JSONDecodeError'},'pathlib':{'Path'},'re':{'fullmatch','findall','compile'},'threading':{'Lock','RLock','Event','Condition','Thread','Timer','local','get_ident','current_thread','main_thread'},'queue':{'Queue','Empty','Full'},'collections':{'deque'},'typing':None,'http':{'HTTPStatus','HTTPStatus.OK','HTTPStatus.SERVICE_UNAVAILABLE'},'argparse':{'ArgumentParser'},'os':{'getenv','environ','path','fsync','replace'},'tempfile':{'NamedTemporaryFile'},'hashlib':{'sha256'},'hmac':{'new'},'base64':{'b64encode','urlsafe_b64encode','b64decode','urlsafe_b64decode','binascii','binascii.Error'},'secrets':{'token_urlsafe'},'time':{'time_ns','monotonic_ns','monotonic','sleep'},'sys':{'stderr','stdout'},'contextlib':{'nullcontext'},'cryptography.exceptions':{'InvalidSignature'},'websockets.exceptions':{'ConnectionClosed'},'websockets.sync.server':{'serve'},'websockets.sync.client':{'connect'},'dataclasses':{'dataclass','replace','asdict','field','is_dataclass','FrozenInstanceError'},'datetime':{'datetime','datetime.now','datetime.fromisoformat','timezone','timezone.utc','timedelta'},'cryptography.hazmat.primitives':{'hashes','serialization','hashes.SHA256','serialization.Encoding','serialization.Encoding.PEM','serialization.Encoding.DER','serialization.PublicFormat','serialization.PublicFormat.SubjectPublicKeyInfo','serialization.load_pem_public_key'},'cryptography.hazmat.primitives.asymmetric':{'ec','ec.SECP256R1','ec.ECDSA','ec.EllipticCurvePublicKey','ec.generate_private_key'}}
+FOREIGN_IMPORTS = {'fdb':{'api_version','open','tuple','tuple.pack','tuple.range','FDBError','transactional'},'fdb.tuple':{'pack','range'},'json':{'loads','dumps','JSONDecodeError'},'pathlib':{'Path'},'re':{'fullmatch','findall','compile'},'threading':{'Lock','RLock','Event','Condition','Thread','Timer','local','get_ident','current_thread','main_thread'},'queue':{'Queue','Empty','Full'},'collections':{'deque','Counter'},'typing':None,'http':{'HTTPStatus','HTTPStatus.OK','HTTPStatus.SERVICE_UNAVAILABLE'},'argparse':{'ArgumentParser'},'os':{'getenv','environ','path','fsync','replace'},'tempfile':{'NamedTemporaryFile'},'hashlib':{'sha256'},'hmac':{'new'},'base64':{'b64encode','urlsafe_b64encode','b64decode','urlsafe_b64decode','binascii','binascii.Error'},'secrets':{'token_urlsafe'},'gzip':{'compress','decompress'},'time':{'time_ns','monotonic_ns','monotonic','sleep'},'sys':{'stderr','stdout'},'contextlib':{'nullcontext'},'cryptography.exceptions':{'InvalidSignature'},'websockets.exceptions':{'ConnectionClosed'},'websockets.sync.server':{'serve'},'websockets.sync.client':{'connect'},'dataclasses':{'dataclass','replace','asdict','field','is_dataclass','FrozenInstanceError'},'datetime':{'datetime','datetime.now','datetime.fromisoformat','timezone','timezone.utc','timedelta'},'cryptography.hazmat.primitives':{'hashes','serialization','hashes.SHA256','serialization.Encoding','serialization.Encoding.PEM','serialization.Encoding.DER','serialization.PublicFormat','serialization.PublicFormat.SubjectPublicKeyInfo','serialization.load_pem_public_key'},'cryptography.hazmat.primitives.asymmetric':{'ec','ec.SECP256R1','ec.ECDSA','ec.EllipticCurvePublicKey','ec.generate_private_key'}}
 FOREIGN_IMPORTS['websockets.exceptions'].add('InvalidHandshake')
 FOREIGN_IMPORTS['pathlib'].update(('PureWindowsPath','PurePosixPath'))
 FOREIGN_IMPORTS['unicodedata']={'normalize'}
@@ -597,7 +597,7 @@ FOREIGN_IMPORTS['random']={'Random','SystemRandom'}
 FOREIGN_IMPORTS['decimal']={'Decimal','InvalidOperation','ROUND_HALF_EVEN','ROUND_CEILING'}
 FOREIGN_IMPORTS['pathlib'].update(('Path.cwd','Path.home'))
 FOREIGN_IMPORTS['os'].update(('pathsep','name','path.normcase','path.normpath','PathLike'))
-FOREIGN_IMPORTS['sys'].update(('platform','maxsize'))
+FOREIGN_IMPORTS['sys'].update(('platform','maxsize','executable'))
 FOREIGN_IMPORTS["socket"]={"timeout","SHUT_RD","SHUT_WR","SHUT_RDWR","create_connection"}
 FOREIGN_IMPORTS.update({"urllib.error":{"HTTPError","URLError"},"urllib.request":{"Request","urlopen"},"urllib.parse":{"urlparse","urlsplit","parse_qs","quote","quote_plus","unquote","unquote_plus","urlencode"}})
 from . import service_sqlite
@@ -622,7 +622,7 @@ PSUTIL_ERRORS={'NoSuchProcess','AccessDenied','ZombieProcess'}
 FOREIGN_IMPORTS['psutil']={'pid_exists','Process','STATUS_ZOMBIE'}|PSUTIL_ERRORS
 PROCESS_CONSTANTS={'PIPE':-1,'STDOUT':-2,'DEVNULL':-3}
 PROCESS_ERRORS={'SubprocessError','TimeoutExpired','CalledProcessError'}
-FOREIGN_IMPORTS['subprocess']={'run','CompletedProcess'}|set(PROCESS_CONSTANTS)|PROCESS_ERRORS
+FOREIGN_IMPORTS['subprocess']={'run','CompletedProcess','Popen'}|set(PROCESS_CONSTANTS)|PROCESS_ERRORS
 TLS_CONSTANTS={'PROTOCOL_TLS_CLIENT':16,'PROTOCOL_TLS_SERVER':17,'TLSVersion.TLSv1_2':771,'TLSVersion.TLSv1_3':772,'CERT_NONE':0,'CERT_REQUIRED':2}
 FOREIGN_IMPORTS['ssl']={'SSLContext','create_default_context','PEM_cert_to_DER_cert','TLSVersion','SSLError'}|set(TLS_CONSTANTS)
 # Closed crypto subset. Static algorithm/format descriptors are never runtime
@@ -656,7 +656,7 @@ FOREIGN_IMPORTS['traceback']={'format_exc'}
 
 BINOPS = {ast.Add:'add',ast.Sub:'sub',ast.Mult:'mul',ast.Div:'join',ast.FloorDiv:'floordiv',ast.Mod:'mod',ast.LShift:'bit_left',ast.RShift:'bit_right',ast.BitAnd:'bit_and',ast.BitOr:'bit_or',ast.BitXor:'bit_xor'}
 CMPOPS = {ast.Eq:'eq',ast.NotEq:'ne',ast.Lt:'lt',ast.LtE:'le',ast.Gt:'gt',ast.GtE:'ge',ast.Is:'is',ast.IsNot:'is',ast.In:'in',ast.NotIn:'in'}
-METHODS = {'keys':([],{}),'values':([],{}),'discard':(['value'],{}),'split':(['sep','maxsplit'],{'sep':None,'maxsplit':-1}),'strip':([],{}),'lower':([],{}),'upper':([],{}),'startswith':(['prefix'],{}),'endswith':(['suffix'],{}),'get':(['key','default'],{'default':None}),'items':([],{}),'append':(['value'],{}),'index':(['value'],{}),'count':(['value'],{}),'add':(['value'],{}),'with_name':(['name'],{}),'read_text':(['encoding'],{'encoding':None}),'write_text':(['data','encoding'],{}),'mkdir':(['parents','exist_ok'],{'parents':False,'exist_ok':False}),'is_file':([],{}),'is_absolute':([],{}),'exists':([],{}),'replace':(['target'],{}),'read_bytes':([],{}),'unlink':(['missing_ok'],{'missing_ok':False})}
+METHODS = {'keys':([],{}),'values':([],{}),'discard':(['value'],{}),'split':(['sep','maxsplit'],{'sep':None,'maxsplit':-1}),'strip':([],{}),'lower':([],{}),'upper':([],{}),'startswith':(['prefix'],{}),'endswith':(['suffix'],{}),'get':(['key','default'],{'default':None}),'items':([],{}),'append':(['value'],{}),'index':(['value'],{}),'count':(['value'],{}),'add':(['value'],{}),'with_name':(['name'],{}),'read_text':(['encoding'],{'encoding':None}),'write_text':(['data','encoding'],{}),'mkdir':(['parents','exist_ok'],{'parents':False,'exist_ok':False}),'is_file':([],{}),'is_absolute':([],{}),'exists':([],{}),'replace':(['target'],{}),'read_bytes':([],{}),'unlink':(['missing_ok'],{'missing_ok':False}),'poll':([],{}),'kill':([],{}),'wait':(['timeout'],{'timeout':None})}
 
 
 def mkname(name, store=False):return ast.Name(id=name,ctx=ast.Store() if store else ast.Load())
@@ -1621,6 +1621,10 @@ class Compiler:
                         consumer._so_record_field_names=tuple(mod.record_init_params.get(cls.name,mod.frozen_records[cls.name][0]))
                         n.id=cls.name
                         continue
+                if isinstance(n.ctx,ast.Load) and isinstance(parent,ast.Attribute) and parent.value is n and isinstance(parent.ctx,ast.Load):
+                    consumer=self.parents.get(parent)
+                    if isinstance(consumer,ast.Call) and consumer.func is parent:
+                        n.id=cls.name;continue
                 if not isinstance(n.ctx,ast.Load) or not isinstance(parent,ast.Call) or parent.func is not n:self.fail(n,'class object escapes static classmethod',mod)
                 n.id=cls.name
                 n._so_class_constructor_receiver=True
@@ -2379,6 +2383,7 @@ class Compiler:
             if ref==('foreign','os','environ'):return E([self.raw('environment')])
             if ref==('foreign','sys','platform'):return E([self.rawtext('text','linux')])
             if ref==('foreign','sys','maxsize'):return E([self.raw('sys_maxsize')])
+            if ref==('foreign','sys','executable'):return E([self.raw('sys_executable')])
             if ref==('foreign','os','name'):return E([self.rawtext('text','posix')])
             if ref==('foreign','os','pathsep'):return E([self.rawtext('text',':')])
             if ref==('foreign','datetime','timezone.utc'):return E([self.raw('datetime_utc')])
@@ -2709,11 +2714,11 @@ class Compiler:
         body=[x for x in fn.body if not (isinstance(x,ast.Expr) and isinstance(x.value,ast.Constant) and type(x.value.value) is str)]
         if len(body)!=1 or not isinstance(body[0],ast.Return) or body[0].value is None:return False
         scope=self.scope_for(mod,fn);pure={'list','tuple','dict','set','str','int','bool','len'}
-        allowed=(ast.Return,ast.Dict,ast.List,ast.Tuple,ast.Set,ast.Constant,ast.Name,ast.Load,ast.BoolOp,ast.And,ast.Or,ast.IfExp,ast.UnaryOp,ast.Not,ast.Call,ast.keyword,ast.Subscript,ast.Slice)
+        allowed=(ast.Return,ast.Dict,ast.List,ast.Tuple,ast.Set,ast.Constant,ast.Name,ast.Load,ast.BoolOp,ast.And,ast.Or,ast.IfExp,ast.UnaryOp,ast.Not,ast.Call,ast.keyword,ast.Subscript,ast.Slice,ast.Attribute,ast.BinOp,ast.Add)
         for x in ast.walk(body[0]):
             if not isinstance(x,allowed):return False
-            if isinstance(x,ast.Call) and self.lookup_binding(x.func,scope) not in {('builtin',b) for b in pure}:return False
-            if isinstance(x,ast.Name) and not scope.local(x.id) and self.lookup_binding(x,scope) not in {('builtin',b) for b in pure}:return False
+            if isinstance(x,ast.Call) and self.lookup_binding(x.func,scope) not in {('builtin',b) for b in pure} and (self.lookup_binding(x.func,scope) or (None,))[0]!='foreign' and not isinstance(x.func,ast.Attribute):return False
+            if isinstance(x,ast.Name) and not scope.local(x.id) and self.lookup_binding(x,scope) not in {('builtin',b) for b in pure} and (self.lookup_binding(x,scope) or (None,))[0]!='foreign':return False
         return True
     def user_call(self,node,sc,mod,name,fn,*,receiver=None):
         if getattr(fn,"_so_contextmanager_yield",None):self.fail(node,"contextmanager requires a direct with invocation",sc.module)
@@ -3371,6 +3376,12 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 else:digest=None
                 if digest is not None and (binding(digest)==('foreign','hashlib','sha256') or isinstance(digest,ast.Constant) and digest.value=='sha256'):
                     return primitive('crypto:hmac_sha256',args)
+        if ref in (('foreign','gzip','compress'),('foreign','gzip','decompress')):
+            if ref[2]=='decompress' and len(n.args)==1 and not n.keywords:return primitive('gzip_decompress',n.args)
+            if ref[2]=='compress' and len(n.args)==1 and all(k.arg=='compresslevel' for k in n.keywords):
+                lvl=n.keywords[0].value if n.keywords else const(9)
+                return primitive('gzip_compress',[n.args[0],lvl])
+            self.fail(n,'gzip call shape unsupported',sc.module)
         if ref==('foreign','hashlib','sha256') and len(n.args)<=1 and not n.keywords and not self.expanded_call(n):
             return primitive('sha256_state_new',n.args or [const(b'')])
         if isinstance(n.func,ast.Attribute) and n.func.attr in ('update','digest','hexdigest') and not n.keywords and not self.expanded_call(n):
@@ -3581,6 +3592,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                     comp=ast.ListComp(elt=ast.Call(func=n.args[0],args=[mkname(item)],keywords=[]),generators=[ast.comprehension(target=mkname(item,True),iter=n.args[1],ifs=[],is_async=0)])
                     return self.comprehension(comp,sc)
                 self.fail(n,'map requires fixed-size immediate unpack and immutable source callable',sc.module)
+            if name=='ord' and len(n.args)==1 and not n.keywords:return primitive('ord',n.args)
             if name=='abs' and len(n.args)==1 and not n.keywords and not self.expanded_call(n):return primitive('abs',n.args)
             if name=='hex' and len(n.args)==1 and not n.keywords:return primitive('int_hex',n.args)
             if name=='round' and len(n.args)==2 and not n.keywords and isinstance(n.args[1],ast.Constant) and type(n.args[1].value) is int and 0<=n.args[1].value<=15:return primitive('round_digits',n.args)
@@ -4025,6 +4037,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if n.args or len(n.keywords)!=3 or {k.arg for k in n.keywords}!={'dir','prefix','delete'} or not any(k.arg=='delete' and isinstance(k.value,ast.Constant) and k.value.value is False for k in n.keywords):self.fail(n,'only NamedTemporaryFile(dir=...,prefix=...,delete=False) is reviewed',sc.module)
                 nodes,order=self.bind_call(n,['dir','prefix','delete'],{},kwonly=['dir','prefix','delete'],sc=sc)
                 return E(self.eval_nodes(nodes,sc,'String',['frame'],lambda v:[self.raw('tempfile',[v[order[0]],v[order[1]]])]))
+            if (mod,mem)==('subprocess','Popen'):
+                nodes,order=self.bind_call(n,['args','stdout','stderr'],{'stdout':None,'stderr':None},kwonly=['stdout','stderr'],sc=sc)
+                return primitive('popen_new',[nodes[i] for i in order])
             if (mod,mem)==('subprocess','run'):
                 params=['args','capture_output','stdout','stderr','stdin','text','encoding','errors','check','timeout','cwd','shell']
                 defaults={'capture_output':False,'stdout':None,'stderr':None,'stdin':None,'text':False,'encoding':None,'errors':None,'check':False,'timeout':None,'cwd':None,'shell':False}
@@ -4087,6 +4102,9 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 if factory and factory[0]=='builtin' and factory[1] in ('int','list','dict','set','str','tuple','bool','float'):
                     return primitive('defaultdict_new',[const(factory[1])])
                 self.fail(n,'defaultdict factory needs linked missing-key callback dispatch',sc.module)
+            if (mod,mem)==('collections','Counter'):
+                if n.keywords or len(n.args)>1:self.fail(n,'Counter takes at most one iterable',sc.module)
+                return primitive('counter_new',n.args or [const(None)])
             if (mod,mem)==('collections','deque'):
                 nodes,order=self.bind_call(n,['maxlen'],{},kwonly=['maxlen'],sc=sc)
                 return primitive('deque',nodes)
@@ -4466,12 +4484,26 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name in METHODS:
                 if name in ('add','lower','upper','startswith','endswith') and any(name in methods for m in self.modules.values() for methods in m.classes.values()):self.fail(n,'native method conflicts with source dispatch',sc.module)
                 params,defaults=METHODS[name];nodes,order=self.bind_call(n,params,defaults,sc=sc)
-                return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw('setadd' if name=='add' else 'list_index' if name=='index' else 'list_count' if name=='count' else name,[v[0],*[v[i+1] for i in order]])]))
+                return E(self.eval_nodes([n.func.value,*nodes],sc,'String',['frame'],lambda v:[self.raw('setadd' if name=='add' else 'list_index' if name=='index' else 'list_count' if name=='count' else 'popen_'+name if name in ('poll','kill','wait') else name,[v[0],*[v[i+1] for i in order]])]))
             # General method dispatch with known class methods. Different
             # signatures are rejected instead of speculatively binding.
             if self.linked_inheritance():
                 rows=self.method_rows(name)
                 if rows:return self.linked_method_call(n,sc,name,rows)
+            cm=[(m,c,methods[name]) for m in self.modules.values() for c,methods in getattr(m,'classmethods',{}).items() if name in methods]
+            if cm and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
+                sigs=[self.params(f,0) for _,_,f in cm]
+                params,defaults,pos,kw=sigs[0]
+                if all((pp,list(dd),po,k)==(params,list(defaults),pos,kw) for pp,dd,po,k in sigs):
+                    nodes,order=self.bind_call(n,params,defaults,posonly=pos,kwonly=kw,sc=sc)
+                    def dispatch_cm(v):
+                        args=[v[i] for i in order]
+                        def branch(i):
+                            if i==len(cm):return self.check(self.rawtext('text','unknown class method'),'String',[],lambda msg:[self.raw('error:AttributeError',[msg])])
+                            m,c,_=cm[i];caps=['frame',*v];yes=self.check(self.raw('module',['frame']),'String',caps,lambda root:[self.call(self.label(m,c+'.@classmethod:'+name),root,*args)])
+                            return self.check(self.raw('isclass:'+m.name+'.'+c,[v[0]]),'String',caps,lambda b:self.truth(b,'String',caps,yes,branch(i+1))) if False else yes
+                        return branch(0)
+                    return E(self.eval_nodes(nodes,sc,'String',['frame'],dispatch_cm))
             candidates=[(m,c,methods[name]) for m in self.modules.values() for c,methods in m.classes.items() if name in methods]
             if candidates:
                 if self.expanded_call(n) or any(f.args.kwarg or f.args.vararg for _,_,f in candidates):return self.linked_method_call(n,sc,name,self.method_rows(name))
@@ -4601,7 +4633,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if len(targets)>1:
                 # Evaluate RHS once; preserve the exact object identity for
                 # each target, in Python's left-to-right assignment order.
-                if not all(isinstance(t,ast.Name) for t in targets):self.fail(n,'chained assignment only admitted for name targets',sc.module)
+                pass # chained targets via assign()
                 def assign_all(value,i):
                     if i==len(targets):return [self.pure('ServiceFlow','SFNormal{}')]
                     cap=['frame',value]

@@ -1,0 +1,15 @@
+# BA07B1 checkpoint guest: same runtime construction as the agent
+# bastion guest, plus the static native C fixture. Python remains only
+# as the runtime builder; the fixture process is native C.
+ARG PYTHON_MAJOR_MINOR=3.12
+FROM python:${PYTHON_MAJOR_MINOR}-alpine
+RUN apk add --no-cache linux-virt cpio btrfs-progs findmnt setpriv gcc musl-dev
+COPY build_guest_runtime.sh /usr/local/bin/build-main-computer-qemu-python-runtime
+COPY bastion_checkpoint_init.sh /sbin/mc-qemu-checkpoint-init
+COPY bastion_checkpoint_fixture.c /opt/fixture/bastion_checkpoint_fixture.c
+RUN gcc -O2 -static -o /usr/local/bin/bastion-checkpoint-fixture \
+        /opt/fixture/bastion_checkpoint_fixture.c \
+    && chmod 0755 /sbin/mc-qemu-checkpoint-init \
+        /usr/local/bin/build-main-computer-qemu-python-runtime \
+        /usr/local/bin/bastion-checkpoint-fixture
+ENTRYPOINT ["/usr/local/bin/build-main-computer-qemu-python-runtime"]

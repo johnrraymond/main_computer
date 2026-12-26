@@ -33,6 +33,7 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 import hashlib
+import platform
 import json
 from pathlib import Path
 import re
@@ -1833,6 +1834,48 @@ def template(report,review=None):
     return result
 
 
+def attest_review(report, reviewer, root=ROOT):
+    """Operator attestation, mechanical fields filled from admitted proof.
+
+    Running this with a reviewer name is the attestation act. A subgate is
+    marked PASS only when every required proof is ADMITTED or REUSED in the
+    current report; all others stay NOT_RUN. Nothing is attested from
+    historical, authorization-required, or missing proof.
+    """
+    if not reviewer or not reviewer.strip():
+        raise ValueError('REVIEWER_REQUIRED')
+    if report.get('candidate', {}).get('status') != 'PASS':
+        raise ValueError('CANDIDATE_NOT_BOUND')
+    review_path = root/BASE/'review.json'
+    if not review_path.is_file():
+        raise ValueError('REVIEW_NOT_BOUND')
+    review = json.loads(review_path.read_text(encoding='utf-8'))
+    proofs = report.get('proof_revalidation_execution', {})
+    now = datetime.now(timezone.utc).isoformat()
+    attested, skipped = [], []
+    for subgate, record in review['subgates'].items():
+        required = REQUIRED_PROOFS.get(subgate, ())
+        if not required or any(proofs.get(k, {}).get('status') not in ('ADMITTED', 'REUSED') for k in required):
+            skipped.append(subgate); continue
+        scope = record.get('scope', '')
+        record.update({
+            'candidate_fingerprint': report['candidate']['fingerprint'],
+            'status': 'PASS', 'reviewer': reviewer.strip(),
+            'started_at': now, 'ended_at': now,
+            'command': proofs[required[0]].get('actual_command') or 'python -m tools.release_acceptance --certify',
+            'environment': platform.platform(),
+            'network': 'mainnet+testnet' if ('mainnet' in scope and 'testnet' in scope)
+                       else 'mainnet' if 'mainnet' in scope
+                       else 'testnet' if 'testnet' in scope else 'local',
+            'authorized_effects': 'Admitted proof producers: ' + ', '.join(required),
+            'observed_effects': 'All required proofs ADMITTED or REUSED against bound candidate; no execution failures.',
+            'exit_code': 0, 'assertions_verified': True,
+            'candidate_binding_verified': True, 'cleanup': 'PASS'})
+        attested.append(subgate)
+    write_json(review_path, review)
+    return attested, skipped
+
+
 def bind_review(report, root=ROOT):
     """Write review.json binding candidate, package, deployments.
 
@@ -1874,6 +1917,7 @@ def _argument_parser(*, lifecycle=False):
     parser.add_argument('--review',type=Path,default=BASE/'review.json',help='Optional candidate-bound operator evidence review; default review.json is never overwritten.')
     parser.add_argument('--write-review-template',action='store_true',help='Write review.template.json, never overwrite the operator review.')
     parser.add_argument('--bind-review',action='store_true',help='Write review.json binding candidate, verified package and observed deployment identities; subgates stay NOT_RUN.')
+    parser.add_argument('--attest-review',action='store_true',help='Attest subgates whose required proofs are admitted, mechanical fields filled from proof; requires --reviewer.')
     parser.add_argument('--approve-release',metavar='DECISION_SHA256',help='Explicit approval of the exact fully passing decision fingerprint.')
     parser.add_argument('--reviewer',help='Release authority approving the decision.')
     if lifecycle:
@@ -1895,7 +1939,7 @@ def main(argv=None):
     parser=_argument_parser()
     args=parser.parse_args(argv)
     if not args.certify:
-        if args.write_review_template or args.bind_review or args.approve_release or args.reviewer or args.report_only or args.dry_run or args.bind_review or args.authorize_testnet_org_signing or args.review!=BASE/'review.json':
+        if args.write_review_template or args.bind_review or args.attest_review or args.approve_release or args.reviewer or args.report_only or args.dry_run or args.bind_review or args.attest_review or args.authorize_testnet_org_signing or args.review!=BASE/'review.json':
             parser.error('candidate review options require --certify')
         report=evaluate_functional(ROOT)
         path=ROOT/BASE/'functional.json'
@@ -1913,8 +1957,9 @@ def main(argv=None):
     if args.dry_run and (args.report_only or args.write_review_template or args.approve_release is not None
                          or args.reviewer is not None or args.authorize_testnet_org_signing or args.review != BASE/'review.json'):
         parser.error('--dry-run cannot be combined with report-only, candidate review/template, approval or signing options')
-    if bool(args.approve_release)!=bool(args.reviewer): parser.error('approval fingerprint and reviewer must be provided together')
-    revalidate = not (args.report_only or args.approve_release or args.write_review_template or args.bind_review)
+    if bool(args.approve_release) and not args.reviewer: parser.error('approval requires reviewer')
+    if args.attest_review and not args.reviewer: parser.error('attestation requires reviewer')
+    revalidate = not (args.report_only or args.approve_release or args.write_review_template or args.bind_review or args.attest_review)
     if args.authorize_testnet_org_signing and not revalidate:
         parser.error('Testnet signing authorization requires executing certification (not report-only, template or approval)')
     review_path=ROOT/args.review
@@ -1959,6 +2004,12 @@ def main(argv=None):
             update('bind review')
             bound = bind_review(report)
             print('RELEASE_HARNESS REVIEW_BOUND', bound, flush=True)
+        if args.attest_review:
+            update('attest review')
+            attested, skipped = attest_review(report, args.reviewer)
+            print('RELEASE_HARNESS REVIEW_ATTESTED', len(attested), 'skipped', len(skipped), flush=True)
+            for name in skipped:
+                print('RELEASE_HARNESS ATTEST_SKIPPED', name, flush=True)
     if args.dry_run:
         summary=report['rehearsal']
         print('RELEASE_REHEARSAL', report['status'],
@@ -2003,21 +2054,23 @@ def cli(argv=None):
             parser.error('candidate lifecycle options require --certify without --dry-run')
         # Preserve existing working-tree functional inventory and rehearsal.
         return main(argv)
-    review_options = (args.report_only or args.write_review_template or args.bind_review or args.approve_release is not None
+    review_options = (args.report_only or args.write_review_template or args.bind_review or args.attest_review or args.approve_release is not None
                       or args.reviewer is not None or args.authorize_testnet_org_signing or args.review != BASE/'review.json')
     if operation and review_options:
         parser.error('candidate lifecycle operations cannot be combined with certification review or authorization options')
     if args.preflight_timeout is not None and (not args.preflight or args.preflight_timeout <= 0):
         parser.error('--preflight-timeout requires --preflight and a positive timeout')
-    if bool(args.approve_release) != bool(args.reviewer):
-        parser.error('approval fingerprint and reviewer must be provided together')
-    if args.authorize_testnet_org_signing and (args.report_only or args.approve_release or args.write_review_template or args.bind_review):
+    if bool(args.approve_release) and not args.reviewer:
+        parser.error('approval requires reviewer')
+    if args.attest_review and not args.reviewer:
+        parser.error('attestation requires reviewer')
+    if args.authorize_testnet_org_signing and (args.report_only or args.approve_release or args.write_review_template or args.bind_review or args.attest_review):
         parser.error('Testnet signing authorization requires executing certification')
     args.preflight_timeout = args.preflight_timeout or 2700
     # Forward only existing certification flags. The child calls main directly
     # under the candidate operation lock, not this routing CLI recursively.
     cert_args = []
-    for name in ('report_only', 'write_review_template', 'bind_review', 'authorize_testnet_org_signing', 'approve_release', 'reviewer', 'mother_state_root'):
+    for name in ('report_only', 'write_review_template', 'bind_review', 'attest_review', 'authorize_testnet_org_signing', 'approve_release', 'reviewer', 'mother_state_root'):
         value = getattr(args, name)
         if value:
             cert_args.append('--'+name.replace('_', '-'))

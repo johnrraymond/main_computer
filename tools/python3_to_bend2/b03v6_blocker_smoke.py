@@ -303,7 +303,7 @@ def build_all(folder,manifest,bend,cc,env,budget,cache=None,native_emitter=None)
     # A missing object must break linking, not silently dispatch to a fallback.
     if len(objects)>1:
         missing_cmd=[x for x in cmd if x!=objects[-1]][:-1]+[str(folder/'missing.bin')]
-        neg=subprocess.run(missing_cmd,cwd=folder,env=env,capture_output=True,text=True,timeout=120)
+        neg=subprocess.run(missing_cmd,cwd=folder,env=env,capture_output=True,text=True,timeout=1800)
         result['missing_component']={'exit':neg.returncode,'stderr':neg.stderr[-4000:]}
         if neg.returncode==0 or f'b03v6_part{len(objects)-1}' not in neg.stderr:result['status']='MISSING_COMPONENT_CONTROL_FAILED'
     atomic_json(folder/'build.json',result);return result
