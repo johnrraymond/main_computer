@@ -1,0 +1,14 @@
+<Configuration>
+  <VGpu>Enable</VGpu>
+  <Networking>Disable</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\Users\subsi\main_computer\tools\mcos01\webview2</HostFolder>
+      <SandboxFolder>C:\mcos01k</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>C:\mcos01k\mc_webview2_test.exe</Command>
+  </LogonCommand>
+</Configuration>

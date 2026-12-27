@@ -1041,7 +1041,7 @@ def mother_state_binding(root, mother_state_root=None):
     }
 
 
-def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signing=False, progress=False, checkpoint=None, mother_state_root=None):
+def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signing=False, authorized_categories=(), progress=False, checkpoint=None, mother_state_root=None):
     """Execute only trusted proof-specific producers, then rediscover evidence.
 
     Gate command suggestions and receipt contents are never executable inputs.
@@ -1049,7 +1049,7 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
     owns proof admission. No candidate review or historical receipt is rewritten
     by this orchestrator.
     """
-    from tools.release_proof_provenance import (SAFE_REFRESH, TESTNET_READINESS_REFRESH,
+    from tools.release_proof_provenance import (SAFE_REFRESH, TESTNET_READINESS_REFRESH, AUTHORIZED_REFRESH,
                                                 AUTHORIZATION_REQUIRED, needs_refresh)
     found = resolve_alternative_proofs(found)
     required = {key for keys in REQUIRED_PROOFS.values() for key in keys}
@@ -1063,6 +1063,10 @@ def refresh_missing_proofs(root, found, rejected, *, authorize_testnet_org_signi
         # state via machine_root(); bound operator state is explicit here,
         # inherited by producer subprocesses, never copied into candidate.
         os.environ['MAIN_COMPUTER_RUNTIME_STATE_ROOT'] = str(mother_state_root)
+    for category in authorized_categories:
+        if category not in AUTHORIZED_REFRESH:
+            raise ValueError('UNKNOWN_AUTHORIZATION_CATEGORY:' + category)
+        commands.update(AUTHORIZED_REFRESH[category])
     readiness = 'fa07-testnet-readiness'
     if authorize_testnet_org_signing:
         commands[readiness] = TESTNET_READINESS_REFRESH
@@ -1407,7 +1411,7 @@ def summarize_rehearsal(report, application):
 
 
 def evaluate(root, review, *, approve=None, reviewer=None, source=None, observations=None, progress=False,
-             revalidate=False, authorize_testnet_org_signing=False, dry_run=False, checkpoint=None, mother_state_root=None):
+             revalidate=False, authorize_testnet_org_signing=False, authorized_categories=(), dry_run=False, checkpoint=None, mother_state_root=None):
     if dry_run:
         if not revalidate or approve is not None or reviewer is not None or authorize_testnet_org_signing:
             raise ValueError('REHEARSAL_REQUIRES_SAFE_EXECUTION_WITHOUT_APPROVAL_OR_SIGNING')
@@ -1433,7 +1437,7 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     execute_refresh = revalidate
     if execute_refresh:
         found, rejected, refresh = refresh_missing_proofs(root, found, rejected,
-            authorize_testnet_org_signing=authorize_testnet_org_signing, progress=progress, mother_state_root=mother_state_root,
+            authorize_testnet_org_signing=authorize_testnet_org_signing, authorized_categories=authorized_categories, progress=progress, mother_state_root=mother_state_root,
             **({'checkpoint': checkpoint} if checkpoint else {}))
     application_refresh = None
     if execute_refresh and 'APPLICATIONS' in SPECS:
@@ -1589,7 +1593,18 @@ def evaluate(root, review, *, approve=None, reviewer=None, source=None, observat
     report['decision_fingerprint']=decision
     approved=bool(ready and approve==decision and isinstance(reviewer,str) and reviewer.strip())
     report['approval']={'status':'PASS' if approved else 'NOT_RUN','reviewer':reviewer if approved else None,'decision_fingerprint':decision if approved else None}
-    report['status']='GO' if approved else 'NO_GO'
+    # Provisional release: every automated subgate PASS, only manual
+    # verification (browser wallet campaign, remote UI, applications
+    # judgment, critical defect review) still outstanding. Named, never
+    # blended with GO.
+    manual = {f'{g}/{n}' for g, v in report['gates'].items() for n in v['subgates']
+              if g in ('P0-15', 'APPLICATIONS', 'CRITICAL') or f'{g}/{n}' == 'P0-08/remote-ui'}
+    remaining = [f'{g}/{n}' for g, v in report['gates'].items()
+                 for n, r in v['subgates'].items() if r['status'] != 'PASS']
+    report['provisional_remaining_manual'] = sorted(set(remaining) & manual)
+    provisional = bool(c['status'] == 'PASS' and remaining
+                       and set(remaining) <= manual)
+    report['status'] = 'GO' if approved else 'PROVISIONAL_GO' if provisional else 'NO_GO'
     report['next_action']=({'reason':'CANDIDATE_MANIFEST_REQUIRED','action':'Bind clean source, exact package and reviewed deployment identities in review.json.'} if c['status']!='PASS' else next(({'gate':g,'subgate':n,'reason':r.get('reason',r['status']),'criterion':r['criterion'],'existing_commands':r['existing_commands']} for g,v in report['gates'].items() for n,r in v['subgates'].items() if r['status']!='PASS'),{'reason':'APPROVAL_REQUIRED' if not approved else 'ALL_GATES_ACCEPTED','action':'Explicitly approve this exact decision fingerprint; no automatic publication.' if not approved else 'Release authority may tag and publish the accepted package.'}))
     if guard_source and report['source_stability']['status'] != 'STABLE':
         report['next_action'] = {'reason': report['source_stability']['reason'],
@@ -1914,6 +1929,7 @@ def _argument_parser(*, lifecycle=False):
     parser.add_argument('--dry-run',action='store_true',help='Execute safe release rehearsal against stable working source, including uncommitted changes; never certify or approve.')
     parser.add_argument('--mother-state-root',type=Path,help='Bound external operator Mother state root (runtime/state) for topology verification; recorded in report, never copied into candidate.')
     parser.add_argument('--authorize-testnet-org-signing',action='store_true',help='Permit the existing separate Testnet readiness producer to issue/revoke disposable authorization, without payment.')
+    parser.add_argument('--authorize-proof-category',action='append',default=[],choices=('paid-work','settlement','enrollment','resident','browser'),help='Explicitly authorize a category of live proof producers.')
     parser.add_argument('--review',type=Path,default=BASE/'review.json',help='Optional candidate-bound operator evidence review; default review.json is never overwritten.')
     parser.add_argument('--write-review-template',action='store_true',help='Write review.template.json, never overwrite the operator review.')
     parser.add_argument('--bind-review',action='store_true',help='Write review.json binding candidate, verified package and observed deployment identities; subgates stay NOT_RUN.')
@@ -1959,7 +1975,7 @@ def main(argv=None):
         parser.error('--dry-run cannot be combined with report-only, candidate review/template, approval or signing options')
     if bool(args.approve_release) and not args.reviewer: parser.error('approval requires reviewer')
     if args.attest_review and not args.reviewer: parser.error('attestation requires reviewer')
-    revalidate = not (args.report_only or args.approve_release or args.write_review_template or args.bind_review or args.attest_review)
+    revalidate = not (args.report_only or args.approve_release or args.write_review_template or args.bind_review)
     if args.authorize_testnet_org_signing and not revalidate:
         parser.error('Testnet signing authorization requires executing certification (not report-only, template or approval)')
     review_path=ROOT/args.review
@@ -1980,7 +1996,7 @@ def main(argv=None):
         print(f'RELEASE_DIAGNOSTIC CHECKPOINT {partial_path}', flush=True)
     try:
         report=evaluate(ROOT,review,approve=args.approve_release,reviewer=args.reviewer,progress=True,
-                        revalidate=revalidate,authorize_testnet_org_signing=args.authorize_testnet_org_signing,mother_state_root=args.mother_state_root,
+                        revalidate=revalidate,authorize_testnet_org_signing=args.authorize_testnet_org_signing,authorized_categories=tuple(args.authorize_proof_category),mother_state_root=args.mother_state_root,
                         dry_run=args.dry_run, **({'checkpoint': checkpoint} if revalidate else {}))
     except (Exception, KeyboardInterrupt) as exc:
         if not revalidate: raise
@@ -2040,7 +2056,7 @@ def main(argv=None):
     if report['next_evidence_gap']: print('RELEASE_ACCEPTANCE NEXT_EVIDENCE_GAP',json.dumps(report['next_evidence_gap']))
     print('RELEASE_ACCEPTANCE',report['status'],f"p0={report['p0_passed']}/{report['p0_total']}",f'decision={report["decision_fingerprint"]}',f'report={path}')
     print(str(path.resolve()), flush=True)
-    return 0 if report['status']=='GO' else 1
+    return 0 if report['status'] in ('GO', 'PROVISIONAL_GO') else 1
 
 
 def cli(argv=None):
@@ -2076,6 +2092,8 @@ def cli(argv=None):
             cert_args.append('--'+name.replace('_', '-'))
             if isinstance(value, (str, Path)):
                 cert_args.append(value)
+    for category in args.authorize_proof_category:
+        cert_args.extend(['--authorize-proof-category', category])
     if args.review != BASE/'review.json':
         cert_args.extend(['--review', str(args.review)])
     from tools.release_candidate_lifecycle import dispatch

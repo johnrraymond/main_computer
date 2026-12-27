@@ -24,9 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 B03D_REPORTS = 'runtime/reports/python3_to_bend2_b03d'
 SID03_REPORTS = 'runtime/reports/python3_to_bend2_sid03'
 EMITTED = 'SERVICE_ENTRY_EMITTED_NOT_CERTIFIED'
-REUSABLE_SID03 = (
-    'SLH_PARTITIONED_ELF_BUILT_NOT_CERTIFIED',
-    'SLH_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED',
+REUSABLE_SID03_SUFFIXES = (
+    '_PARTITIONED_ELF_BUILT_NOT_CERTIFIED',
+    '_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED',
 )
 
 
@@ -74,7 +74,7 @@ def resolve_resume(root):
     only offers its objects as candidates.
     """
     for _mtime, folder, report in _reports(root, SID03_REPORTS):
-        if report.get('status') in REUSABLE_SID03:
+        if report.get('status','').endswith(REUSABLE_SID03_SUFFIXES):
             return folder
     return None
 
@@ -98,12 +98,12 @@ def _relative(root, folder):
     return str(folder.resolve().relative_to(Path(root).resolve()))
 
 
-def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
+def main(argv=None, *, root=ROOT, emit=None, sid03_main=None, qualify_main=None):
     parser = argparse.ArgumentParser(
         prog='python -m tools.python3_to_bend2 compile',
         description='Compile a service to a native ELF end to end. '
                     'Receipts are resolved automatically unless supplied.')
-    parser.add_argument('--service', choices=('slh','stable-hub'), default='slh',
+    parser.add_argument('--service', choices=('slh','stable-hub','seh'), default='slh',
                         help='service to compile')
     parser.add_argument('--run', type=Path,
                         help='retained B03D emission to build; default resolves the newest '
@@ -121,12 +121,21 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None):
                         metavar='PART',
                         help='probe one part (default 3) with experimental weak-value '
                              'memo tables against the cached/resolved build; '
-                             'success is SLH_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED')
+                             'success is <SERVICE>_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED')
+    parser.add_argument('--qualify', action='store_true',
+                        help='behaviorally qualify the newest built ELF for '
+                             'the service against the Python oracle in the '
+                             'Docker guest (SID03F); does not rebuild')
     parser.add_argument('--budget-gib', type=float, default=None,
                         help='native stage memory budget in GiB (default: campaign default)')
     args = parser.parse_args(argv)
     service = args.service.replace('-','_')
     root = Path(root).resolve()
+
+    if args.qualify:
+        if qualify_main is None:
+            from .sid03_qualify import main as qualify_main
+        return qualify_main(['--service', service], root=root)
 
     if args.run is not None:
         run_folder = args.run

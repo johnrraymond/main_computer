@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def run(root, folder, *, wsl=False, bend='bend', timeout=None, source_only=True, inventory=False, without_temporal=False, heartbeat=15, service_name='stable_hub'):
-    if service_name not in ('stable_hub','slh'):raise ValueError('Unsupported B03D service entry')
+    if service_name not in ('stable_hub','slh','seh'):raise ValueError('Unsupported B03D service entry')
     if service_name=='slh' and without_temporal:raise ValueError('Temporal exclusion is restricted to Stable Hub')
-    entry=ENTRY if service_name=='stable_hub' else 'main_computer/slh/organization_service.py'
+    entry=ENTRY if service_name=='stable_hub' else 'main_computer/slh/organization_service.py' if service_name=='slh' else 'main_computer/seh/relay.py'
     root, folder = Path(root).resolve(), Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=False)
     with BuildProgress(folder, heartbeat) as progress:
@@ -25,14 +25,14 @@ def run(root, folder, *, wsl=False, bend='bend', timeout=None, source_only=True,
         service = next(s for s in discover(root) if s.name == service_name)
         progress('DISCOVERY_END', modules=len(service.modules), missing=len(service.missing))
         before = fingerprint(root, set(service.modules) | set(service.required))
-        result = project_attempt(root, entry, folder/('actual_hub' if service_name=='stable_hub' else 'actual_slh'), wsl=wsl, bend=bend,
+        result = project_attempt(root, entry, folder/('actual_hub' if service_name=='stable_hub' else 'actual_slh' if service_name=='slh' else 'actual_seh'), wsl=wsl, bend=bend,
                                  timeout=timeout, source_only=source_only, service_entry=True,
                                  without_temporal=without_temporal, progress=progress)
     report = {'schema':'py3-bend2.b03d-compile.v1', 'actual_entry':result,
               'missing_inputs':list(service.missing), 'modules':list(service.modules),
               'external':list(service.external), 'production_promotion':False,
               'module_diagnostics':{}, 'status':result['status']}
-    if service_name=='slh':report.update(service='slh',entry=entry)
+    if service_name in ('slh','seh'):report.update(service=service_name,entry=entry)
     print('B03D actual_'+service_name+'_entry', result['status'], result.get('diagnostic',''), flush=True)
     if inventory:
         # Independent root attempts; each is fail-fast, not an exhaustive census.

@@ -1,0 +1,18 @@
+# Container builds the MCOS01K test; execution only in Windows Sandbox / VM.
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      g++-mingw-w64-x86-64 curl unzip ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+# WebView2 SDK (headers + import lib) from NuGet
+RUN curl -sL -o /tmp/wv2.nupkg https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2 \
+ && mkdir -p /opt/webview2 && cd /opt/webview2 && unzip -q /tmp/wv2.nupkg \
+ && find /opt/webview2 -name WebView2.h
+WORKDIR /src
+COPY mc_webview2_test.cpp .
+RUN x86_64-w64-mingw32-g++ -O2 -Wall -std=c++17 \
+      -I/opt/webview2/build/native/include \
+      mc_webview2_test.cpp -o /mc_webview2_test.exe \
+      -L/opt/webview2/build/native/x64 -lWebView2LoaderStatic \
+      -ldcomp -lole32 -loleaut32 -luuid -mwindows -static-libgcc -static-libstdc++ \
+ && ls -l /mc_webview2_test.exe
+CMD ["sh","-c","cp /mc_webview2_test.exe /out/ && ls -l /out/mc_webview2_test.exe"]

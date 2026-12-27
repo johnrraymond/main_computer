@@ -20,3 +20,13 @@ def test_full_certify_skips_bind_when_review_exists():
 def test_full_certify_skips_capture_when_candidate_exists():
     steps = plan('C:/rc-r15', 'C:/state', 'john', review_exists=False, candidate_exists=True)
     assert [name for name, _, _ in steps][0] == 'preflight'
+
+
+def test_authorized_categories_only_in_certify_steps():
+    steps = plan('C:/rc', 'C:/state', 'john', review_exists=False,
+                 authorized_categories=('paid-work',))
+    by_name = {name: cmd for name, cmd, _ in steps}
+    assert '--authorize-proof-category' in by_name['certify']
+    assert '--authorize-proof-category' in by_name['final-certify']
+    assert '--authorize-proof-category' not in by_name['bind']
+    assert '--authorize-proof-category' not in by_name['attest']

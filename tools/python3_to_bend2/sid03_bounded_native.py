@@ -31,9 +31,11 @@ GC_BODY = re.compile(r'SOG\.loop[0-9]+\.gc_body\Z')
 GENERATED = re.compile(r'(?:SOG\.(?:f|loop)\d+|SOF\.f[0-9a-f]{20}|SOG\.loop[0-9]+\.gc_body)\Z')
 MAX_GENERATED = 8000  # includes entry, foreign bridges, dispatch and runtime
 DEFAULT_BUDGET_GIB = 12
-BUILT = 'SLH_PARTITIONED_ELF_BUILT_NOT_CERTIFIED'
-PLANNED = 'SLH_PARTITION_PLAN_VERIFIED_NOT_NATIVE_CERTIFIED'
-PROBED = 'SLH_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED'
+def _label(service, suffix):
+    return service.upper() + suffix
+BUILT_SUFFIX = '_PARTITIONED_ELF_BUILT_NOT_CERTIFIED'
+PLANNED_SUFFIX = '_PARTITION_PLAN_VERIFIED_NOT_NATIVE_CERTIFIED'
+PROBED_SUFFIX = '_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED'
 
 
 def sha(code):
@@ -210,7 +212,7 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
         def check_retained():
             verify()
             require(split.digest(receipt_path) == receipt_sha256 and
-                    split.digest(previous/('actual_slh' if service=='slh' else 'actual_hub')/'program.bend') == entry['bend_sha256'],
+                    split.digest(previous/('actual_slh' if service=='slh' else 'actual_hub' if service=='stable_hub' else 'actual_seh')/'program.bend') == entry['bend_sha256'],
                     'retained B03D receipt or program changed')
         source = raw.decode('utf8')
         companions = assets(source)
@@ -239,7 +241,7 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
             save()
             print('SID03 COMPONENT_TARGET', json.dumps(report['probe_target']), flush=True)
         if source_only:
-            report['status'] = PLANNED
+            report['status'] = _label(service, PLANNED_SUFFIX)
             return report
         require(os.environ.get('PY2BEND_EXECUTION_BACKEND') == 'docker-v1', 'native SID03 must run inside certified Docker')
         bend, cc, objcopy = shutil.which('bend'), '/usr/bin/clang-19', shutil.which('objcopy')
@@ -277,11 +279,11 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
             require(split.digest(d/'part.o') == built['object']['sha256'] and
                     split.digest(d/'program.c') == built['c_sha256'], 'component artifact drift')
             report['component'] = built['object']
-            report['status'] = PROBED
+            report['status'] = _label(service, PROBED_SUFFIX)
         else:
             require(split.digest(folder/'full/linked.bin') == built['linked']['sha256'], 'linked ELF digest drift')
             report['binary'] = built['linked']
-            report['status'] = BUILT
+            report['status'] = _label(service, BUILT_SUFFIX)
         report['source_integrity_final'] = 'PASS'
     except Exception as exc:
         report['diagnostic'] = f'{type(exc).__name__}: {exc}'
@@ -294,7 +296,7 @@ def run(root, previous, folder, *, source_only=False, budget_gib=DEFAULT_BUDGET_
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--service', choices=('slh','stable_hub'), default='slh')
+    p.add_argument('--service', choices=('slh','stable_hub','seh'), default='slh')
     p.add_argument('--run', type=Path, required=True, help='repository-relative retained B03D run')
     p.add_argument('--source-only', action='store_true', help='emit and verify the plan without native tools')
     p.add_argument('--budget-gib', type=float, default=DEFAULT_BUDGET_GIB)
@@ -315,7 +317,7 @@ def main(argv=None):
     report = run(ROOT, a.run, folder, source_only=a.source_only, budget_gib=a.budget_gib, cache=a.resume, probe_part=a.probe_part, weak_values=a.weak_memo_values, service=a.service)
     print('SID03', report['status'], report.get('diagnostic', ''), flush=True)
     print('REPORT', folder/'report.json', flush=True)
-    return 0 if report['status'] in (BUILT, PLANNED, PROBED) else 2
+    return 0 if report['status'].endswith((BUILT_SUFFIX, PLANNED_SUFFIX, PROBED_SUFFIX)) else 2
 
 
 if __name__ == '__main__':

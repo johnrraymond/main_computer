@@ -41,6 +41,7 @@ class CompileServiceTests(unittest.TestCase):
             root=self.root, sid03_main=fake_sid03)
         self.assertEqual(code, 0)
         self.assertEqual(seen['argv'], [
+            '--service', 'slh',
             '--run', 'runtime/reports/python3_to_bend2_b03d/111-aaaaaaaa',
             '--resume', 'runtime/reports/python3_to_bend2_sid03/run-bbbb'])
 
@@ -65,7 +66,7 @@ class CompileServiceTests(unittest.TestCase):
         emitted = self.root / compile_service.B03D_REPORTS / '222-bbbbbbbb'
         seen = {}
 
-        def fake_emit(root):
+        def fake_emit(root, service='slh'):
             return emitted
 
         def fake_sid03(argv):
@@ -76,6 +77,7 @@ class CompileServiceTests(unittest.TestCase):
                                     root=self.root, emit=fake_emit, sid03_main=fake_sid03)
         self.assertEqual(code, 0)
         self.assertEqual(seen['argv'], [
+            '--service', 'slh',
             '--run', 'runtime/reports/python3_to_bend2_b03d/222-bbbbbbbb', '--source-only'])
 
     def test_emit_only_stops_before_native(self):
@@ -85,7 +87,7 @@ class CompileServiceTests(unittest.TestCase):
             raise AssertionError('native stage must not run under --emit-only')
 
         code = compile_service.main(['--service', 'slh', '--emit-only', '--fresh'],
-                                    root=self.root, emit=lambda root: emitted,
+                                    root=self.root, emit=lambda root, service='slh': emitted,
                                     sid03_main=forbidden_sid03)
         self.assertEqual(code, 0)
 

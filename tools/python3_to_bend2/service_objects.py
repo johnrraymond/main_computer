@@ -4300,6 +4300,8 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             if name=='groupdict' and not n.args and not n.keywords and not self.method_rows(name) and self.has_foreign_domain('re'):
                 return primitive('regex_groupdict',[n.func.value])
             if name=='group' and not self.method_rows(name) and len(n.args)<=1 and not n.keywords:return primitive('regex_group',[n.func.value,*n.args,*([const(0)] if not n.args else [])])
+            _upd_compat=name=='update' and len(n.args)==1 and not n.keywords and isinstance(n.args[0],(ast.Dict,ast.DictComp)) and not any(len([a for a in f.args.args[1:]])-len(f.args.defaults)<=1<=len(f.args.args)-1 and not f.args.kwonlyargs for m in self.modules.values() for methods in m.classes.values() for f in [methods.get('update')] if f)
+            if _upd_compat:return primitive('dict_update',[n.func.value,*n.args])
             if name in ('splitlines','setdefault','update','hex') and not any(name in methods for m in self.modules.values() for methods in m.classes.values()):
                 if name=='splitlines':
                     nodes,order=self.bind_call(n,['keepends'],{'keepends':False},sc=sc)
@@ -4525,6 +4527,11 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             # the actual field and the callback binder validates its value.
             if not self.method_rows(name) and any(name in fields for m in self.modules.values() for fields in m.callback_fields.values()):
                 return self.callback_call(n,sc,n.func)
+            # Injected dependency whose class is outside this service closure:
+            # dispatch over known rows (possibly none -> AttributeError at
+            # runtime, matching an absent optional dependency).
+            if isinstance(n.func.value,ast.Attribute):
+                return self.linked_method_call(n,sc,name,self.method_rows(name))
         self.fail(n,'call target not lowered: '+ast.unparse(n.func),sc.module)
     def flow_action(self,action,cap=('frame',)):
         return self.check(action,'ServiceFlow',list(cap),lambda _:[self.pure('ServiceFlow','SFNormal{}')])

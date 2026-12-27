@@ -105,3 +105,9 @@ def test_attest_parser_accepts_reviewer_without_approval():
         ['--version', '0.1.0', '--certify', '--attest-review', '--reviewer', 'john r raymond'])
     assert args.attest_review and args.reviewer == 'john r raymond'
     assert not args.approve_release
+
+
+def test_authorize_proof_category_parser():
+    args = ra._argument_parser(lifecycle=True).parse_args(
+        ['--version', '0.1.0', '--certify', '--authorize-proof-category', 'paid-work'])
+    assert args.authorize_proof_category == ['paid-work']

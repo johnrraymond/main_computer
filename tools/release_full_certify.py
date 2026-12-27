@@ -17,21 +17,26 @@ import sys
 from pathlib import Path
 
 
-def plan(candidate_root: str, mother_state_root: str, reviewer: str, review_exists: bool, candidate_exists: bool = False):
+def plan(candidate_root: str, mother_state_root: str, reviewer: str, review_exists: bool, candidate_exists: bool = False, authorized_categories=()):
     base = [sys.executable, '-u', '-m', 'tools.release_acceptance',
             '--version', '0.1.0', '--certify', '--candidate-root', candidate_root]
     bound = base + ['--mother-state-root', mother_state_root]
+    # Authorized producers run in certify steps only; bind and attest must
+    # not rerun live effects.
+    authorized = list(bound)
+    for category in authorized_categories:
+        authorized += ['--authorize-proof-category', category]
     steps = [] if candidate_exists else [('capture', base + ['--prepare-candidate'], True)]
     steps += [
         ('preflight', base + ['--preflight'], True),
         ('installer', base + ['--build-installer'], True),
-        ('certify', bound, False),
+        ('certify', authorized, False),
     ]
     if not review_exists:
         steps.append(('bind', bound + ['--bind-review'], True))
     steps += [
         ('attest', bound + ['--attest-review', '--reviewer', reviewer], True),
-        ('final-certify', bound, False),
+        ('final-certify', authorized, False),
     ]
     return steps
 
@@ -42,10 +47,14 @@ def main(argv=None) -> int:
     parser.add_argument('--mother-state-root', required=True)
     parser.add_argument('--reviewer', required=True)
     parser.add_argument('--dry-run', action='store_true', help='Print the plan, run nothing.')
+    parser.add_argument('--authorize', action='append', default=[],
+                        choices=('paid-work', 'settlement', 'enrollment', 'resident', 'browser'),
+                        help='Authorize a category of live proof producers.')
     args = parser.parse_args(argv)
     review = (Path(args.candidate_root) / 'runtime/reports/release_acceptance/0.1.0/review.json')
     steps = plan(args.candidate_root, args.mother_state_root, args.reviewer, review.is_file(),
-                 candidate_exists=Path(args.candidate_root).is_dir())
+                 candidate_exists=Path(args.candidate_root).is_dir(),
+                 authorized_categories=tuple(args.authorize))
     for name, command, fatal in steps:
         print(f'FULL_CERTIFY STEP {name}:', ' '.join(command), flush=True)
         if args.dry_run:
@@ -69,6 +78,22 @@ def main(argv=None) -> int:
                 continue
         if fatal and result.returncode != 0:
             print(f'FULL_CERTIFY STOPPED step={name}', flush=True)
+            # Surface the failing tests ourselves; the operator should
+            # never have to dig through diagnostics to learn what failed.
+            diagnostics = sorted(
+                (Path(args.candidate_root) / 'runtime/reports/release-preflight-diagnostics')
+                .glob('*/observations.json'), key=lambda q: q.stat().st_mtime, reverse=True)
+            if diagnostics:
+                try:
+                    steps = json.loads(diagnostics[0].read_text(encoding='utf-8'))['steps']
+                    for step in steps:
+                        if not step.get('ok'):
+                            tail = (step.get('stdout') or '').splitlines()[-15:]
+                            print('FULL_CERTIFY FAILURE', step.get('name'), flush=True)
+                            for line in tail:
+                                print('FULL_CERTIFY FAILURE', line, flush=True)
+                except Exception as exc:
+                    print('FULL_CERTIFY FAILURE diagnostics unreadable', exc, flush=True)
             return result.returncode or 1
     print('FULL_CERTIFY COMPLETE', flush=True)
     return 0

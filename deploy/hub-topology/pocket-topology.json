@@ -1,0 +1,66 @@
+{
+  "kind": "main_computer.stable_hub_topology.v1",
+  "cluster_id": "main-computer-pocket-lab",
+  "network": {
+    "network_key": "dev",
+    "network_display_name": "Main Computer Pocket Lab",
+    "network_kind": "smoke",
+    "chain_id": "42424242",
+    "chain_rpc_url": "http://127.0.0.1:18545"
+  },
+  "storage": {
+    "backend": "foundationdb",
+    "cluster_file": ".foundationdb/docker.cluster",
+    "namespace": "main-computer-hub-pocket",
+    "api_version": 740
+  },
+  "entry_urls": [
+    "http://127.0.0.1:8970",
+    "http://127.0.0.1:8971",
+    "http://127.0.0.1:8972"
+  ],
+  "selection": {
+    "default_mode": "random",
+    "lab_mode": "fixed"
+  },
+  "hubs": [
+    {
+      "hub_id": "pocket-hub1",
+      "hub_url": "http://127.0.0.1:8970",
+      "public_url": "http://127.0.0.1:8970",
+      "roles": [
+        "entry",
+        "execution"
+      ]
+    },
+    {
+      "hub_id": "pocket-hub2",
+      "hub_url": "http://127.0.0.1:8971",
+      "public_url": "http://127.0.0.1:8971",
+      "roles": [
+        "entry",
+        "execution"
+      ]
+    },
+    {
+      "hub_id": "pocket-hub3",
+      "hub_url": "http://127.0.0.1:8972",
+      "public_url": "http://127.0.0.1:8972",
+      "roles": [
+        "entry",
+        "execution"
+      ]
+    }
+  ],
+  "contract": {
+    "auth": "multisession-wallet",
+    "worker_connection": "long-lived-msk-session",
+    "heartbeat": "connection-ping-pong",
+    "availability_source": "live-worker-session-owner",
+    "routing": "entry-hub-reserves-with-worker-home-hub-then-returns-concrete-execution-hub-url",
+    "worker_live_session_transport": "websocket",
+    "worker_heartbeat": "live-connection-ping-pong",
+    "rest_worker_heartbeat": "forbidden",
+    "topology_scope": "local-smoke-lab"
+  }
+}

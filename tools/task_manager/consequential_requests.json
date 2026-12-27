@@ -258,5 +258,17 @@
       "request_id": "manual_33db845a080745ec89402ab63daae74b",
       "outcome": "command-returned"
     }
+  },
+  "manual_2bd18ea8972e4ae8aa2d53975e973077": {
+    "key": "c012cc1f854add6139c2ec597ea77d99a374023d5769173e437ddf631e4f2074",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 1384 handled via kill_pid.",
+      "pid": 1384,
+      "verified_created_at": "2026-12-26T23:45:19.968+00:00",
+      "request_id": "manual_2bd18ea8972e4ae8aa2d53975e973077",
+      "outcome": "command-returned"
+    }
   }
 }

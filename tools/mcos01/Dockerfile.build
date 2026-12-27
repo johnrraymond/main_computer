@@ -4,12 +4,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 file \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY mc_smoke.c main_computer_guest.c main_computer_guest.h mc_dll_test.c .
+COPY mc_smoke.c main_computer_guest.c main_computer_guest.h mc_dll_test.c mc_registry_test.c mc_framebuffer.c mc_independent.c mc_integrated.c .
 RUN x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -static mc_smoke.c -o /mc_smoke64.exe \
  && i686-w64-mingw32-gcc  -O2 -Wall -Wextra -static mc_smoke.c -o /mc_smoke32.exe \
  && x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -shared main_computer_guest.c -o /main_computer_guest64.dll \
  && i686-w64-mingw32-gcc  -O2 -Wall -Wextra -shared main_computer_guest.c -o /main_computer_guest32.dll \
  && x86_64-w64-mingw32-gcc -O2 -Wall -Wextra mc_dll_test.c -o /mc_dll_test64.exe -L/ -l:main_computer_guest64.dll \
  && i686-w64-mingw32-gcc  -O2 -Wall -Wextra mc_dll_test.c -o /mc_dll_test32.exe -L/ -l:main_computer_guest32.dll \
+ && i686-w64-mingw32-gcc  -O2 -Wall -Wextra mc_registry_test.c -o /mc_registry_test32.exe -L/ -l:main_computer_guest32.dll \
+ && i686-w64-mingw32-gcc  -O2 -Wall -Wextra mc_framebuffer.c -o /mc_framebuffer32.exe -L/ -l:main_computer_guest32.dll -lgdi32 -luser32 \
+ && i686-w64-mingw32-gcc  -O2 -Wall -Wextra mc_independent.c -o /mc_independent32.exe -L/ -l:main_computer_guest32.dll \
+ && i686-w64-mingw32-gcc  -O2 -Wall -Wextra mc_integrated.c -o /mc_integrated32.exe -L/ -l:main_computer_guest32.dll -lgdi32 -luser32 \
  && file /mc_smoke64.exe /mc_smoke32.exe /main_computer_guest64.dll /main_computer_guest32.dll /mc_dll_test64.exe /mc_dll_test32.exe
-CMD ["sh","-c","cp /mc_smoke64.exe /mc_smoke32.exe /main_computer_guest64.dll /main_computer_guest32.dll /mc_dll_test64.exe /mc_dll_test32.exe /out/ && ls -l /out/"]
+CMD ["sh","-c","cp /mc_integrated32.exe /mc_independent32.exe /mc_framebuffer32.exe /mc_registry_test32.exe /mc_smoke64.exe /mc_smoke32.exe /main_computer_guest64.dll /main_computer_guest32.dll /mc_dll_test64.exe /mc_dll_test32.exe /out/ && ls -l /out/"]

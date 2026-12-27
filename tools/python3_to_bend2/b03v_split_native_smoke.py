@@ -42,6 +42,9 @@ def retained(root, previous):
     elif (service == 'slh' and old.get('entry') == 'main_computer/slh/organization_service.py'
           and entry.get('profile') is None and old['entry'] in entry['source_sha256']):
         artifact = 'actual_slh'
+    elif (service == 'seh' and old.get('entry') == 'main_computer/seh/relay.py'
+          and entry.get('profile') is None and old['entry'] in entry['source_sha256']):
+        artifact = 'actual_seh'
     else:
         raise ValueError('Unsupported retained service entry or profile')
     def verify():

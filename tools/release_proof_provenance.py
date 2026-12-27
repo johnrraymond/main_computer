@@ -178,3 +178,27 @@ def proof_plan(found, rejected, stale, requirements):
             row['action']='Preserve original operation; establish source and deployed artifact equivalence before considering any new authorized test.'
         out[key] = row
     return out
+
+
+# Authorized producers, grouped by the operator decision that permits them.
+# A category runs only when the caller names it explicitly; certification
+# alone never implies any of these.
+_WORKER = ['python', '-m', 'tools.worker_consolidated_acceptance']
+AUTHORIZED_REFRESH = {
+    'paid-work': dict.fromkeys(
+        ('R03A', 'R03C', 'R04', 'R05', 'fa02-failed-work', 'fa02-cancelled-offer'), _WORKER),
+    'settlement': dict.fromkeys(
+        ('fa02-testnet-settlement', 'fa09-reserve-sweep', 'fa09-resident-requester'), _WORKER),
+    'enrollment': dict.fromkeys(
+        ('approval', 'fa04-remote-ui'),
+        ['python', '-m', 'tools.mcel_worker_identity_live_acceptance',
+         '--approval-path', '--authorize-disposable-enrollment']),
+    'resident': dict.fromkeys(
+        ('restart', 'auth-persistence', 'slh-resident-authority', 'slh-resident-lifecycle'),
+        ['python', '-m', 'tools.slh_seh_lab.org_msk_passthrough', '--resident']),
+    'browser': dict.fromkeys(
+        ('browser-requester-enforcement', 'browser-work-cycle', 'fa05-wallet-msk',
+         'fa05-offer-registration'),
+        ['python', '-m', 'tools.fa10_acceptance', '--action', 'metamask-final',
+         '--authorize-metamask-final']),
+}
