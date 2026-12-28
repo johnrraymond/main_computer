@@ -19,6 +19,7 @@ feed dispatch or sampling policy.
 | Question | Entry point | Command |
 | --- | --- | --- |
 | How much faster is checking than generating? Does a check detect a corrupted completion? | `tools/wec06c_smoke.py` (WEC06C; `--semantic` adds semantic-verdict battery, `--bakeoff` runs WEC07AB detection comparison) | `python -u -m tools.wec06c_smoke` |
+| Can exact native checkpoint restoration and independent parallel replay validate a greedy completion? | `tools/nj_veri10_smoke.py` (NJ_VERI10B; standalone research, optimized native graph unqualified) | `python -u -m tools.nj_veri10_smoke --live` |
 | Does the Monitor dispatch correctly (priority burst 3, one-in-four Routine reservation, pause/resume/configure, no duplicate dispatch)? | `tools/byzantine_agent_monitor.py` library + repo tests; deterministic exercise also runs as phase1 of the canon probe | `python -m pytest tests/test_byzantine_agent_monitor.py` |
 | Does monitored work settle and blackball correctly through a real disposable Hub? | phase10 of `tools/stable_hub_lab/canon_smoke_alpha.py`, or the byzantine head in Ring 0 mode | `python -m tools.stable_hub_lab.canon_smoke_alpha --probe --hub` |
 | Ring 0 pass lifecycle alone? | `tools/stable_hub_ring0_smoke.py` | `python -m tools.stable_hub_ring0_smoke` |

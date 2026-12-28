@@ -135,3 +135,13 @@ class QualifyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_trace_summary_names_events_and_top_targets(tmp_path):
+    (tmp_path / 'bridge-trace.jsonl').write_text(
+        '{"event":"submit","target":421,"pending":3}\n'
+        '{"event":"submit","target":421,"pending":4}\n'
+        '{"event":"claim","target":421,"pending":4}\n')
+    summary = sid03_qualify._trace_summary(tmp_path, 120)
+    assert "'submit': 2" in summary and 'pending=4' in summary
+    assert '(421, 2)' in summary

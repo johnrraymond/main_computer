@@ -1,0 +1,8 @@
+{
+  "001-llama-cpp-hooks.patch": "85cceb9fd23e3a06e6f6aedb9100f508abf54575c181b93f71d35623d09a9d54",
+  "LICENSE": "5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226",
+  "llama-ollama-compat-util.cpp": "9dbf99715d8d9ca5d4417a0374ea7f31fb1541b9c233f507fd19efaae0bbbddc",
+  "llama-ollama-compat-util.h": "88936749149a3f9378858918e738af7f631ea096366ee3dae83cad5057a880d0",
+  "llama-ollama-compat.cpp": "bf0b956f2a4c27a798301f33f87514d7bb2212e2baff3a4e99d0ec22b7b193e8",
+  "llama-ollama-compat.h": "07d214fc541440118ab0c219a95e48c21ff824c0cc4e9b1a0441cbef0c576c00"
+}

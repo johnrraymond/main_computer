@@ -59,7 +59,7 @@ static unsigned next_locked(unsigned p,int *active){
 }
 unsigned b03v6_next(unsigned p){
  enter();check_part(p);int active=0;unsigned t=next_locked(p,&active);
- if(!t&&!active){
+ if(!t){
   struct timespec until;if(clock_gettime(CLOCK_MONOTONIC,&until))fail("mailbox clock");
   until.tv_nsec+=B03V6_IDLE_WAIT_NS;
   if(until.tv_nsec>=1000000000L){until.tv_sec++;until.tv_nsec-=1000000000L;}
@@ -74,8 +74,8 @@ unsigned b03v6_next(unsigned p){
 }
 unsigned b03v6_target(unsigned p,unsigned ticket){enter();Request *r=find(ticket);if(r->to!=p||r->state!=RUNNING)fail("foreign or inactive target");unsigned id=r->id;leave();return id;}
 char *b03v6_argument(unsigned p,unsigned ticket,unsigned index,size_t *n){enter();Request *r=find(ticket);if(r->to!=p||r->state!=RUNNING||index>=r->n)fail("foreign or inactive argument");*n=r->sizes[index];char *s=copy(r->args[index],*n);leave();return s;}
-void b03v6_complete(unsigned p,unsigned ticket,const char *s,size_t n){enter();Request *r=find(ticket);if(r->to!=p||r->state!=RUNNING)fail("foreign or duplicate completion");if(getenv("B03V6_REFUSE_REPLY"))fail("injected reply failure");r->reply=copy(s,n);r->length=n;r->state=REPLIED;record("reply",r);leave();}
+void b03v6_complete(unsigned p,unsigned ticket,const char *s,size_t n){enter();Request *r=find(ticket);if(r->to!=p||r->state!=RUNNING)fail("foreign or duplicate completion");if(getenv("B03V6_REFUSE_REPLY"))fail("injected reply failure");r->reply=copy(s,n);r->length=n;r->state=REPLIED;record("reply",r);wake_part(r->from);leave();}
 unsigned b03v6_ready(unsigned p,unsigned ticket){enter();Request *r=find(ticket);if(r->from!=p)fail("foreign reply readiness");unsigned result=r->state==REPLIED;leave();return result;}
 char *b03v6_collect(unsigned p,unsigned ticket,size_t *n){enter();Request *r=find(ticket);if(r->from!=p||r->state!=REPLIED)fail("foreign or premature reply collection");Request **q=&head;while(*q!=r)q=&(*q)->next;*q=r->next;if(tail==r){tail=head;while(tail&&tail->next)tail=tail->next;}char *s=r->reply;*n=r->length;record("collect",r);for(unsigned i=0;i<r->n;i++)free(r->args[i]);free(r->args);free(r->sizes);free(r);pending--;leave();return s;}
 void b03v6_stop(unsigned p){enter();if(p||stopping||pending)fail("shutdown with outstanding work");stopping=1;for(unsigned i=0;i<B03V6_PARTS;i++)wake_part(i);leave();}
-int main(int argc,char **argv){init_wake();trace=fopen("bridge-trace.jsonl","w");if(!trace)fail("trace open");started[0]=1;int rc=b03v6_entries[0](argc,argv);if(rc){fflush(NULL);_Exit(rc);}enter();if(!stopping||pending||head)fail("unfinished root");leave();for(unsigned i=1;i<B03V6_PARTS;i++)if(started[i]&&pthread_join(threads[i],NULL))fail("worker join");if(fclose(trace))fail("trace close");trace=NULL;FILE *f=fopen("bridge-receipt.txt","w");if(!f)fail("receipt");fprintf(f,"peak_pending %u\n",peak_pending);for(unsigned i=2;i<B03V6_TARGETS+2;i++)if(counts[i])fprintf(f,"%u %u\n",i,counts[i]);if(fclose(f))fail("receipt close");return 0;}
+int main(int argc,char **argv){init_wake();trace=fopen("bridge-trace.jsonl","w");if(!trace)fail("trace open");started[0]=1;if(getenv("B03V6_STAGE"))fprintf(stderr,"B03V6_STAGE entry parts=%u\n",B03V6_PARTS);int rc=b03v6_entries[0](argc,argv);if(getenv("B03V6_STAGE"))fprintf(stderr,"B03V6_STAGE entry-returned rc=%d pending=%u\n",rc,pending);if(rc){fflush(NULL);_Exit(rc);}enter();if(!stopping||pending||head)fail("unfinished root");leave();for(unsigned i=1;i<B03V6_PARTS;i++)if(started[i]&&pthread_join(threads[i],NULL))fail("worker join");if(fclose(trace))fail("trace close");trace=NULL;FILE *f=fopen("bridge-receipt.txt","w");if(!f)fail("receipt");fprintf(f,"peak_pending %u\n",peak_pending);for(unsigned i=2;i<B03V6_TARGETS+2;i++)if(counts[i])fprintf(f,"%u %u\n",i,counts[i]);if(fclose(f))fail("receipt close");return 0;}

@@ -183,12 +183,14 @@ def proof_plan(found, rejected, stale, requirements):
 # Authorized producers, grouped by the operator decision that permits them.
 # A category runs only when the caller names it explicitly; certification
 # alone never implies any of these.
-_WORKER = ['python', '-m', 'tools.worker_consolidated_acceptance']
+_WORKER = ['python', '-m', 'tools.worker_consolidated_acceptance', '--run-missing',
+           '--authorize-testnet-work', '--authorize-mainnet-work']
+_WORKER_SETTLEMENT = [*_WORKER, '--authorize-mainnet-settlement']
 AUTHORIZED_REFRESH = {
     'paid-work': dict.fromkeys(
         ('R03A', 'R03C', 'R04', 'R05', 'fa02-failed-work', 'fa02-cancelled-offer'), _WORKER),
     'settlement': dict.fromkeys(
-        ('fa02-testnet-settlement', 'fa09-reserve-sweep', 'fa09-resident-requester'), _WORKER),
+        ('fa02-testnet-settlement', 'fa09-reserve-sweep', 'fa09-resident-requester'), _WORKER_SETTLEMENT),
     'enrollment': dict.fromkeys(
         ('approval', 'fa04-remote-ui'),
         ['python', '-m', 'tools.mcel_worker_identity_live_acceptance',

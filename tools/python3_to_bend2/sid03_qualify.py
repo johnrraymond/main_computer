@@ -203,6 +203,25 @@ def _result(exit_code, stdout, stderr, cwd, root, port, probes=None):
     }
 
 
+def _trace_summary(cwd, timeout):
+    trace = Path(cwd) / 'bridge-trace.jsonl'
+    if not trace.is_file():
+        return f'timed out after {timeout}s; no bridge trace'
+    events, targets, pending = {}, {}, 0
+    for line in trace.read_text(encoding='utf-8', errors='replace').splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        events[row.get('event')] = events.get(row.get('event'), 0) + 1
+        if row.get('event') == 'submit':
+            targets[row.get('target')] = targets.get(row.get('target'), 0) + 1
+        pending = row.get('pending', pending)
+    top = sorted(targets.items(), key=lambda kv: -kv[1])[:5]
+    return (f'timed out after {timeout}s; bridge events={events} '
+            f'pending={pending} top_targets={top}')
+
+
 def _run_once(cmd, executable, env, cwd, root, kind, timeout):
     port = _free_port() if any('{port}' in a for a in cmd) else None
     cmd = [a.replace('{port}', str(port)) if port else a for a in cmd]
@@ -212,9 +231,12 @@ def _run_once(cmd, executable, env, cwd, root, kind, timeout):
     full_env['PYTHONPATH'] = str(root)
     full_env.update(env)
     if kind == 'exit':
-        proc = subprocess.run(cmd, cwd=cwd, env=full_env,
-                              capture_output=True, encoding='utf-8',
-                              timeout=timeout, executable=executable)
+        try:
+            proc = subprocess.run(cmd, cwd=cwd, env=full_env,
+                                  capture_output=True, encoding='utf-8',
+                                  timeout=timeout, executable=executable)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError(_trace_summary(cwd, timeout)) from None
         return _result(proc.returncode, proc.stdout, proc.stderr,
                        cwd, root, port)
     proc = subprocess.Popen(cmd, cwd=cwd, env=full_env,
@@ -294,8 +316,16 @@ def run_qualification(root, service, build_folder, report, *,
         return receipt
     elf.chmod(0o755)
     module = ENTRY_MODULES[service]
+    timed_out = False
     for name, args, env, kind in (cases if cases is not None
                                   else cases_for(service)):
+        if timed_out:
+            row = {'name': name, 'kind': kind, 'status': 'FAIL',
+                   'diagnostic': 'skipped after earlier case timeout'}
+            receipt['cases'].append(row)
+            print('QUALIFY', service, name, 'FAIL', row['diagnostic'],
+                  flush=True)
+            continue
         oracle_cmd = (oracle_argv(args) if oracle_argv else
                       [sys.executable, '-c', ORACLE_WRAPPER, module, *args])
         elf_cmd = (elf_argv(args) if elf_argv else
@@ -315,6 +345,8 @@ def run_qualification(root, service, build_folder, report, *,
         except Exception as exc:
             row['status'] = 'FAIL'
             row['diagnostic'] = f'{type(exc).__name__}: {exc}'
+            if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+                timed_out = True
         receipt['cases'].append(row)
         print('QUALIFY', service, name, row['status'],
               ','.join(row.get('mismatches', [])) or row.get('diagnostic', ''),
