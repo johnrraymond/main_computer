@@ -270,5 +270,27 @@
       "request_id": "manual_2bd18ea8972e4ae8aa2d53975e973077",
       "outcome": "command-returned"
     }
+  },
+  "manual_9c7c147cd59b42579c4e0bef85cf93aa": {
+    "key": "0c221354a11f1ca53838173ac42576d028ce561b4a4595354c8443ec9e5d6a8a",
+    "receipt": {
+      "ok": true,
+      "action": "kill_pid",
+      "message": "Process 37372 handled via kill_pid.",
+      "pid": 37372,
+      "verified_created_at": "2026-12-28T21:18:41.268+00:00",
+      "request_id": "manual_9c7c147cd59b42579c4e0bef85cf93aa",
+      "outcome": "command-returned"
+    }
+  },
+  "manual_528aeaa802b74053b6a549a9714e61e0": {
+    "key": "5a801b5c990aea2b1c10c10e65cd5d66719505260413eba2ef754a26ca239ab6",
+    "receipt": {
+      "ok": false,
+      "outcome": "unknown",
+      "action": "kill_pid",
+      "request_id": "manual_528aeaa802b74053b6a549a9714e61e0",
+      "message": "Outcome unverified; automatic replay refused."
+    }
   }
 }

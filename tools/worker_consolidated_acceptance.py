@@ -318,7 +318,11 @@ def run(args, *, root=ROOT):
                 row.update(status='BLOCKED',reason='MISSING_EVIDENCE_OR_EXPLICIT_AUTHORIZATION'); checkpoint(); continue
             previous = attempts.get(lane,{})
             if lane != 'R05' and (previous.get('state') in ('STARTED','UNVERIFIED') or unsafe_prior(root,lane)):
-                row.update(status='BLOCKED',reason='PRIOR_WORK_REQUIRES_RECONCILIATION'); checkpoint(); break
+                row.update(status='BLOCKED',reason='PRIOR_WORK_REQUIRES_RECONCILIATION'); checkpoint()
+                # R03B is the browser work-cycle lane; its reconciliation
+                # must not block the independent managed lanes behind it.
+                if lane == 'R03B': continue
+                break
             pair = [found[l]['run_id'] for l in ('R03C','R04')] if lane=='R05' else None
             if lane=='R05' and ((previous.get('state') in ('STARTED','UNVERIFIED') and previous.get('source_runs') != pair) or unsafe_settlement(root,pair)):
                 row.update(status='BLOCKED',reason='SETTLEMENT_RESUME_PAIR_CHANGED'); checkpoint(); break

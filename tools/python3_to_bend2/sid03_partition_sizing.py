@@ -29,7 +29,14 @@ PROMOTE_MIN_PARTS = 5
 MAX_OWNERS_PER_PART = 32
 # Large Bool+String continuation helpers are closure-splitting seams: Bool is
 # encoded as String across the mailbox so an indivisible chain can split.
-SEAM_MIN_BYTES = 1024
+# Below these sizes cloning beats promoting: a promoted helper costs a
+# mailbox hop per call, and SLH init made tens of thousands of hops at
+# ~62/s. Measured on SLH emission: cloning promoted helpers under 192
+# bytes and seams under 768 cut cross-part callsites 124822 -> 15705 and
+# parts 797 -> 370, max part body bytes 520KB -> 705KB (962KB compiled
+# under the 12 GiB guard earlier).
+SEAM_MIN_BYTES = 768
+CLONE_MAX_BYTES = 192
 BRANCH = re.compile(r'^\s*case\s', re.M)
 BIND = re.compile(r'^\s*\+?[A-Za-z_]\w*\s*:[^\n]*<-', re.M)
 
@@ -53,6 +60,8 @@ def promoted_helpers(source):
     for n, count in sharing.items():
         if count < PROMOTE_MIN_PARTS or part.METHOD.fullmatch(n):
             continue
+        if len(blocks[n].encode('utf8')) < CLONE_MAX_BYTES:
+            continue
         if re.search(r'IO\.spawn|SOAsync\.poll|Chan\.', blocks[n]):
             continue
         try:
@@ -64,6 +73,8 @@ def promoted_helpers(source):
         if n in promoted or part.METHOD.fullmatch(n):
             continue
         if b.splitlines()[0].count(':') < 6:
+            continue
+        if len(b.encode('utf8')) < SEAM_MIN_BYTES:
             continue
         if re.search(r'IO\.spawn|SOAsync\.poll|Chan\.', b):
             continue

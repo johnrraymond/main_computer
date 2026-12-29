@@ -75,11 +75,11 @@ def test_actual_financial_plan_preserves_all_oracles_and_required_owners(tmp_pat
     code,pins,expected=v6.financial_source(tmp_path/'source')
     assert len(expected)==12 and len(pins)==5
     manifest=sizing.plan_files(tmp_path/'weighted',code,pins)
-    assert manifest['functions']==928
-    assert len(manifest['promoted'])==870
-    assert len(manifest['parts'])==40
+    assert manifest['functions']==426
+    assert len(manifest['promoted'])==368
+    assert len(manifest['parts'])==26
     assert manifest['parts'][0]['owned']==[]
-    assert max(p['generated_declarations'] for p in manifest['parts'])==912
+    assert max(p['generated_declarations'] for p in manifest['parts'])==915
     assert all(manifest['specs'][n]['owner']==i for n,i in pins.items())
     assert all(manifest['specs'][n]['owner']>=3 for n in manifest['specs'].keys()-pins.keys())
     receipt=json.loads((tmp_path/'weighted/sid03-sizing.json').read_text())
@@ -112,7 +112,8 @@ def test_probe_planner_keeps_monolithic_and_execution_gates(tmp_path,monkeypatch
 
 def test_shared_boundary_helper_is_promoted_not_cloned(tmp_path):
     methods = ['SOF.f' + format(i, '020x') for i in range(12)]
-    src = 'import Base\n\ndef SOG.shared(+x: String) -> IO(String):\n  IO.pure(String,x)\n\n'
+    pad = 'x' * 200
+    src = f'import Base\n\ndef SOG.shared(+x: String) -> IO(String):\n  IO.pure(String,x ++ "{pad}")\n\n'
     src += ''.join(f'def {n}(+x: String) -> IO(String):\n  SOG.shared(x)\n\n' for n in methods)
     src += 'def main() -> IO(Unit):\n  IO.pure(Unit,Unit{})\n'
     assert sizing.promoted_helpers(src) == {'SOG.shared'}

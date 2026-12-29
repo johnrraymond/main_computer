@@ -104,6 +104,8 @@ def Link.reply(ticket: U32,value: String) -> IO(Unit):
   import "./b03v6_bridge.c"
 def Link.ready(ticket: U32) -> IO(U32):
   import "./b03v6_bridge.c"
+def Link.wait(ticket: U32) -> IO(U32):
+  import "./b03v6_bridge.c"
 def Link.take(ticket: U32) -> IO(String):
   import "./b03v6_bridge.c"
 def Link.stop() -> IO(Unit):
@@ -139,7 +141,6 @@ def Link.stop() -> IO(Unit):
     case False{}:
       do IO<Unit>:
         IO.spawn(Unit,Link.serve(ticket))
-        IO.sleep(1)
         Link.pump()
 def Link.serve(+ticket: U32) -> IO(Unit):
   do IO<Unit>:
@@ -274,6 +275,7 @@ extern unsigned b03v6_target(unsigned,unsigned);
 extern char *b03v6_argument(unsigned,unsigned,unsigned,size_t *);
 extern void b03v6_complete(unsigned,unsigned,const char *,size_t);
 extern unsigned b03v6_ready(unsigned,unsigned);
+extern unsigned b03v6_wait(unsigned,unsigned);
 extern char *b03v6_collect(unsigned,unsigned,size_t *);
 extern void b03v6_stop(unsigned);
 static Term v6_next(Env e,Term *f,IoWork *w){(void)e;(void)f;(void)w;return (Term)b03v6_next(V6_PART);}
@@ -281,6 +283,7 @@ static Term v6_target(Env e,Term *f,IoWork *w){(void)e;(void)w;return (Term)b03v
 static Term v6_arg(Env e,Term *f,IoWork *w){(void)w;size_t n;char *p=b03v6_argument(V6_PART,(unsigned)f[0],(unsigned)f[1],&n);Term r=io_str(e,p,n);free(p);return r;}
 static Term v6_reply(Env e,Term *f,IoWork *w){(void)e;(void)w;u64 n;char *p=io_cstr(e,f[1],&n);if(!p)abort();b03v6_complete(V6_PART,(unsigned)f[0],p,n);free(p);return term_pak(CID(Unit),0);}
 static Term v6_ready(Env e,Term *f,IoWork *w){(void)e;(void)w;return (Term)b03v6_ready(V6_PART,(unsigned)f[0]);}
+static Term v6_wait(Env e,Term *f,IoWork *w){(void)e;(void)w;return (Term)b03v6_wait(V6_PART,(unsigned)f[0]);}
 static Term v6_take(Env e,Term *f,IoWork *w){(void)w;size_t n;char *p=b03v6_collect(V6_PART,(unsigned)f[0],&n);Term r=io_str(e,p,n);free(p);return r;}
 static Term v6_stop(Env e,Term *f,IoWork *w){(void)e;(void)f;(void)w;b03v6_stop(V6_PART);return term_pak(CID(Unit),0);}
 static void __attribute__((constructor)) v6_common(void){
@@ -298,6 +301,9 @@ static void __attribute__((constructor)) v6_common(void){
 #endif
 #ifdef CID(Link.ready)
  io_eff(CID(Link.ready),v6_ready);
+#endif
+#ifdef CID(Link.wait)
+ io_eff(CID(Link.wait),v6_wait);
 #endif
 #ifdef CID(Link.take)
  io_eff(CID(Link.take),v6_take);
