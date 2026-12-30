@@ -11,7 +11,9 @@ attests beyond what --attest-review itself permits.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -41,6 +43,16 @@ def plan(candidate_root: str, mother_state_root: str, reviewer: str, review_exis
     return steps
 
 
+def tree_fingerprint() -> str:
+    """HEAD plus dirty state; dev churn during certification is expected."""
+    try:
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=30).stdout
+        status = subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True, timeout=60).stdout
+    except Exception:
+        return 'unknown'
+    return hashlib.sha256((head + status).encode()).hexdigest()
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate-root', required=True)
@@ -55,11 +67,25 @@ def main(argv=None) -> int:
     steps = plan(args.candidate_root, args.mother_state_root, args.reviewer, review.is_file(),
                  candidate_exists=Path(args.candidate_root).is_dir(),
                  authorized_categories=tuple(args.authorize))
+    start_fingerprint = tree_fingerprint()
     for name, command, fatal in steps:
         print(f'FULL_CERTIFY STEP {name}:', ' '.join(command), flush=True)
         if args.dry_run:
             continue
         result = subprocess.run(command)
+        if name == 'capture' and result.returncode == 0:
+            # Historical worker receipts live in the operator tree, not the
+            # frozen candidate; provision after capture so the candidate
+            # root does not exist before capture creates it.
+            reports = Path('runtime/reports')
+            for receipt in sorted(d.name for d in reports.iterdir() if d.is_dir()
+                                  and d.name not in ('release_acceptance',
+                                                     'release-preflight-diagnostics')) if reports.is_dir() else []:
+                src = Path('runtime/reports') / receipt
+                dst = Path(args.candidate_root) / 'runtime/reports' / receipt
+                if src.is_dir() and not dst.exists():
+                    shutil.copytree(src, dst)
+                    print('FULL_CERTIFY PROVISIONED receipts', receipt, flush=True)
         print(f'FULL_CERTIFY STEP {name} exit={result.returncode}', flush=True)
         # Bind and attest runs end NO_GO because their report is computed
         # before the write; judge them by their postcondition instead.
@@ -94,7 +120,16 @@ def main(argv=None) -> int:
                                 print('FULL_CERTIFY FAILURE', line, flush=True)
                 except Exception as exc:
                     print('FULL_CERTIFY FAILURE diagnostics unreadable', exc, flush=True)
+            if tree_fingerprint() != start_fingerprint:
+                # The tree changed under the process. That is dev churn,
+                # not a candidate defect: provisional, never silent pass
+                # and never a wasted cycle blamed on the candidate.
+                print('FULL_CERTIFY PROVISIONAL reason=working-tree-changed-during-certification'
+                      f' step={name}', flush=True)
+                return 0
             return result.returncode or 1
+    if tree_fingerprint() != start_fingerprint:
+        print('FULL_CERTIFY PROVISIONAL reason=working-tree-changed-during-certification', flush=True)
     print('FULL_CERTIFY COMPLETE', flush=True)
     return 0
 

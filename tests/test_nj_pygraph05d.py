@@ -50,7 +50,7 @@ class Ple05dTests(unittest.TestCase):
         self.assertTrue({"CONV_2D_DW","SQRT"} <= SUPPORTED_OPS)
     def test_auto_validate_from_evidence(self):
         c = auto_validate(contract())
-        self.assertEqual(c["insertion_point"], "post_block")
+        self.assertEqual(c["insertion_point"], "pre_block")
         self.assertEqual(c["combine"], "add")
         self.assertAlmostEqual(c["query_eps"], 1e-6, places=9)
     def test_missing_producer_params_fail_closed(self):

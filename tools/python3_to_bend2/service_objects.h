@@ -1868,7 +1868,7 @@ static inline int so_argname(const char *name){
 static inline SORef so_argadd(SOValue *p,SORef *a,size_t n){
     SOValue *flag=so_get(a[1]),*type=so_get(a[2]),*required=so_get(a[4]),*action=so_get(a[5]),*help=so_get(a[6]);
     SORef choices=n==8?a[7]:so_new(PY3_SOBJ_NONE);SOValue *ch=so_get(choices);
-    if(p->kind!=PY3_SOBJ_PARSER||p->count>=64||!so_is_text(flag)||!so_argname(flag->text)||!so_is_text(type)||!required||required->kind!=PY3_SOBJ_BOOL||!so_is_text(action)||!help||(help->kind!=PY3_SOBJ_NONE&&!so_is_text(help))||!ch)return 0;
+    if(p->kind!=PY3_SOBJ_PARSER||p->count>=64||!so_is_text(flag)||!so_argname(flag->text)||!so_is_text(type)||!required||required->kind!=PY3_SOBJ_BOOL||!so_is_text(action)||!help||(help->kind!=PY3_SOBJ_NONE&&!so_text_value(help))||!ch)return 0;
     int positional=strncmp(flag->text,"--",2)!=0;
     if(strcmp(type->text,"str")&&strcmp(type->text,"int")&&strcmp(type->text,"float")&&strcmp(type->text,"Path"))return 0;
     if(strcmp(action->text,"store")&&strcmp(action->text,"store_true"))return 0;
@@ -1910,46 +1910,75 @@ static inline void so_arg_wrap(FILE *out,const char *text,size_t indent,size_t w
         fwrite(p,1,len,out);col+=len;p=e;}
     fputc('\n',out);
 }
-static inline void so_arg_help(SOValue *p){
-    char prog[256]="service-elf";FILE *fp=fopen("/proc/self/cmdline","rb");
-    if(fp){char buf[1024];size_t k=fread(buf,1,sizeof buf-1,fp);fclose(fp);if(k){buf[k]=0;const char *base=strrchr(buf,'/');snprintf(prog,sizeof prog,"%s",base?base+1:buf);}}
-    size_t width=80;const char *cols=getenv("COLUMNS");if(cols){long c=strtol(cols,NULL,10);if(c>20)width=(size_t)c-2;}
-    char parts[64][160];size_t np=0;
+static inline void so_arg_prog(char prog[256]){
+    snprintf(prog,256,"service-elf");FILE *fp=fopen("/proc/self/cmdline","rb");
+    if(fp){char buf[1024];size_t k=fread(buf,1,sizeof buf-1,fp);fclose(fp);if(k){buf[k]=0;const char *base=strrchr(buf,'/');snprintf(prog,256,"%s",base?base+1:buf);}}
+}
+static inline size_t so_arg_width(void){
+    size_t width=80;const char *cols=getenv("COLUMNS");if(cols){long c=strtol(cols,NULL,10);if(c>20)width=(size_t)c-2;}return width;
+}
+static inline void so_arg_usage(SOValue *p,FILE *out){
+    char prog[256];so_arg_prog(prog);size_t width=so_arg_width();
+    char parts[64][160];size_t np=0,first_positional=(size_t)-1;
     if(p->num)snprintf(parts[np++],160,"[-h]");
-    for(size_t i=0;i<p->count;i++){const char *flag=so_get(p->items[i].k)->text;SOValue *s=so_get(p->items[i].v);
+    /* CPython usage order: options in declaration order, positionals last. */
+    for(int pass=0;pass<2;pass++)for(size_t i=0;i<p->count;i++){const char *flag=so_get(p->items[i].k)->text;SOValue *s=so_get(p->items[i].v);
+        if((strncmp(flag,"--",2)!=0)!=(pass==1))continue;
+        if(pass==1&&first_positional==(size_t)-1)first_positional=np;
         int positional=strncmp(flag,"--",2)!=0,required=so_get(s->items[2].v)->num;
         int store_true=!strcmp(so_get(s->items[3].v)->text,"store_true");
         char meta[80]="";if(!store_true){snprintf(meta,sizeof meta,"%s",positional?flag:flag+2);for(char *q=meta;*q;q++){if(*q=='-')*q='_';else *q=toupper((unsigned char)*q);}}
         SOValue *choices=so_get(s->items[5].v);
         if(positional&&choices->kind!=PY3_SOBJ_NONE){char list[120]="{";for(size_t j=0;j<choices->count;j++){SOValue *c=so_get(choices->items[j].v);if(so_is_text(c)){if(j)strncat(list,",",sizeof list-strlen(list)-1);strncat(list,c->text,sizeof list-strlen(list)-1);}}strncat(list,"}",sizeof list-strlen(list)-1);snprintf(parts[np++],160,"%s",list);}
         else if(positional)snprintf(parts[np++],160,"%s",meta);
-        else if(required)snprintf(parts[np++],160,"%s %s",flag,meta);
+        else if(required){snprintf(parts[np++],160,"%s",flag);snprintf(parts[np++],160,"%s",meta);}
         else if(store_true)snprintf(parts[np++],160,"[%s]",flag);
         else snprintf(parts[np++],160,"[%s %s]",flag,meta);}
-    fprintf(stdout,"usage: %s",prog);size_t indent=strlen("usage: ")+strlen(prog)+1,col=indent-1;
-    for(size_t i=0;i<np;i++){size_t len=strlen(parts[i]);
-        if(col+1+len>width){fputc('\n',stdout);for(size_t j=0;j<indent;j++)fputc(' ',stdout);col=indent;}
-        else{fputc(' ',stdout);col++;}
-        fputs(parts[i],stdout);col+=len;}
-    fputc('\n',stdout);
+    size_t indent=strlen("usage: ")+strlen(prog)+1,total=indent-1;
+    for(size_t i=0;i<np;i++)total+=1+strlen(parts[i]);
+    int wrapped=total>width;
+    fprintf(out,"usage: %s",prog);size_t col=indent-1;
+    for(size_t i=0;i<np;i++){
+        /* CPython parts: bracketed optionals are units, a required flag
+         * and its metavar are separate parts, and positionals start a
+         * fresh line once usage wraps. */
+        size_t len=strlen(parts[i]);int fresh=0;
+        if(wrapped&&i==first_positional&&col>indent){fputc('\n',out);for(size_t j=0;j<indent;j++)fputc(' ',out);col=indent;fresh=1;}
+        else if(col+1+len>width){fputc('\n',out);for(size_t j=0;j<indent;j++)fputc(' ',out);col=indent;fresh=1;}
+        if(!fresh){fputc(' ',out);col++;}
+        fputs(parts[i],out);col+=len;
+    }
+    fputc('\n',out);
+}
+static inline void so_arg_help(SOValue *p){
+    size_t width=so_arg_width();
+    so_arg_usage(p,stdout);
     if(p->text){fputc('\n',stdout);so_arg_wrap(stdout,p->text,0,width);}
     for(int section=0;section<2;section++){
-        int any=section==0&&p->num;
-        for(size_t i=0;i<p->count;i++)if((strncmp(so_get(p->items[i].k)->text,"--",2)!=0)==(section==1))any=1;
+        int positional_section=section==0;
+        int any=!positional_section&&p->num;
+        for(size_t i=0;i<p->count;i++)if((strncmp(so_get(p->items[i].k)->text,"--",2)!=0)==positional_section)any=1;
         if(!any)continue;
-        fprintf(stdout,"\n%s:\n",section?"positional arguments":"options");
-        if(section==0&&p->num){fprintf(stdout,"  -h, --help            ");so_arg_wrap(stdout,"show this help message and exit",24,width);}
+        fprintf(stdout,"\n%s:\n",positional_section?"positional arguments":"options");
+        if(!positional_section&&p->num){fprintf(stdout,"  -h, --help            ");so_arg_wrap(stdout,"show this help message and exit",24,width);}
         for(size_t i=0;i<p->count;i++){const char *flag=so_get(p->items[i].k)->text;SOValue *s=so_get(p->items[i].v);
-            int positional=strncmp(flag,"--",2)!=0;if(positional!=(section==1))continue;
+            int positional=strncmp(flag,"--",2)!=0;if(positional!=positional_section)continue;
             int store_true=!strcmp(so_get(s->items[3].v)->text,"store_true");
-            char inv[160];if(positional||store_true)snprintf(inv,sizeof inv,"  %s",flag);
+            char inv[160];SOValue *choices=so_get(s->items[5].v);
+            if(positional&&choices->kind!=PY3_SOBJ_NONE){char list[120]="{";for(size_t j=0;j<choices->count;j++){SOValue *c=so_get(choices->items[j].v);if(so_is_text(c)){if(j)strncat(list,",",sizeof list-strlen(list)-1);strncat(list,c->text,sizeof list-strlen(list)-1);}}strncat(list,"}",sizeof list-strlen(list)-1);snprintf(inv,sizeof inv,"  %s",list);}
+            else if(positional||store_true)snprintf(inv,sizeof inv,"  %s",flag);
             else{char meta[80];snprintf(meta,sizeof meta,"%s",flag+2);for(char *q=meta;*q;q++){if(*q=='-')*q='_';else *q=toupper((unsigned char)*q);}snprintf(inv,sizeof inv,"  %s %s",flag,meta);}
             SOValue *help=so_get(s->items[4].v);
-            if(!so_is_text(help)){fprintf(stdout,"%s\n",inv);continue;}
+            if(!so_text_value(help)){fprintf(stdout,"%s\n",inv);continue;}
             if(strlen(inv)<=22){fputs(inv,stdout);for(size_t j=strlen(inv);j<24;j++)fputc(' ',stdout);}
             else{fprintf(stdout,"%s\n%24s",inv,"");}
             so_arg_wrap(stdout,help->text,24,width);}}
     fflush(stdout);
+}
+static inline void so_arg_error(SOValue *p,const char *message){
+    char prog[256];so_arg_prog(prog);
+    so_arg_usage(p,stderr);
+    fprintf(stderr,"%s: error: %s\n",prog,message);fflush(stderr);exit(2);
 }
 static inline SORef so_argparse(SOValue *p,SOValue *input){
     if(p->kind!=PY3_SOBJ_PARSER)return 0;
@@ -1966,7 +1995,53 @@ static inline SORef so_argparse(SOValue *p,SOValue *input){
     }else return 0;
     if(p->num)for(size_t i=0;i<argc;i++)if(!strcmp(argv[i],"-h")||!strcmp(argv[i],"--help")){so_arg_help(p);free(argv);free(storage);exit(0);}
     SOArgVisit ctx={.parser=p,.kinds=kinds};
-    if(!py3_scan_args(flags,kinds,p->count,argv,argc,values,so_argvisit,&ctx))goto done;
+    if(!py3_scan_args(flags,kinds,p->count,argv,argc,values,so_argvisit,&ctx)){
+        /* Classify the common CPython failures; never fall through to a
+         * generic runtime error for a command-line mistake. */
+        char message[1024];size_t positional=0;
+        for(size_t pos=0;pos<argc;pos++){
+            const char *arg=argv[pos];size_t i;const char *value=NULL;
+            if(!strncmp(arg,"--",2)&&strcmp(arg,"--")){
+                const char *eq=strchr(arg,'=');size_t name_len=eq?(size_t)(eq-arg):strlen(arg);
+                for(i=0;i<p->count;i++)if(strlen(flags[i])==name_len&&!memcmp(flags[i],arg,name_len))break;
+                if(i==p->count){snprintf(message,sizeof message,"unrecognized arguments: %s",arg);so_arg_error(p,message);}
+                if(kinds[i]=='B')continue;
+                if(eq)value=eq+1;
+                else if(pos+1<argc)value=argv[++pos];
+                else{snprintf(message,sizeof message,"argument %s: expected one argument",flags[i]);so_arg_error(p,message);}
+            }else{
+                while(positional<p->count&&!strncmp(flags[positional],"--",2))positional++;
+                if(positional==p->count){snprintf(message,sizeof message,"unrecognized arguments: %s",arg);so_arg_error(p,message);}
+                i=positional++;value=arg;
+            }
+            if(kinds[i]=='I'||kinds[i]=='F'){
+                SORef converted=so_argconvert(kinds[i],so_text(PY3_SOBJ_STR,value));SOValue *cv=so_get(converted);
+                if(!cv||cv->kind==PY3_SOBJ_ERROR){snprintf(message,sizeof message,"argument %s: invalid %s value: '%s'",flags[i],kinds[i]=='I'?"int":"float",value);so_arg_error(p,message);}
+            }
+            SOValue *spec=so_get(p->items[i].v),*choices=so_get(spec->items[5].v);
+            if(choices->kind!=PY3_SOBJ_NONE){
+                int found=0;for(size_t j=0;j<choices->count;j++){SOValue *c=so_get(choices->items[j].v);if(so_text_value(c)&&!strcmp(c->text,value))found=1;}
+                if(!found){
+                    size_t at=snprintf(message,sizeof message,"argument %s: invalid choice: '%s' (choose from ",flags[i],value);
+                    for(size_t j=0;j<choices->count;j++){SOValue *c=so_get(choices->items[j].v);if(so_text_value(c))at+=snprintf(message+at,sizeof message-at,"%s'%s'",j?", ":"",c->text);}
+                    snprintf(message+at,sizeof message-at,")");so_arg_error(p,message);
+                }
+            }
+        }
+        so_arg_error(p,"invalid arguments");
+    }
+    {
+        char message[1024];size_t at=snprintf(message,sizeof message,"the following arguments are required:");
+        int missing=0;
+        for(size_t i=0;i<p->count;i++){
+            SOValue *spec=so_get(p->items[i].v);
+            int positional=strncmp(flags[i],"--",2)!=0;
+            if(!values[i]&&(positional||so_get(spec->items[2].v)->num)){
+                at+=snprintf(message+at,sizeof message-at,"%s %s",missing?",":"",flags[i]);missing=1;
+            }
+        }
+        if(missing)so_arg_error(p,message);
+    }
     SORef obj=so_new(PY3_SOBJ_OBJECT);SOValue *ns=so_get(obj);if(!ns)goto done;
     for(size_t i=0;i<p->count;i++){
         SOValue *s=so_get(p->items[i].v);SORef v=s->items[1].v;
@@ -3688,14 +3763,39 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(PREFIX("scalar:")){unsigned op=(unsigned)strtoul(cmd+7,NULL,10);return so_scalar_adapter(op,args,n);}
     if(CMD("format_hex16")&&n==1)return so_format_hex16(x);
     if(CMD("pow_domain")&&n==2){if(!so_integer(x)||!so_integer(y)||y->kind==PY3_SOBJ_BIGINT||y->num<0||y->num>512)return so_err("ValueError","power outside bounded nonnegative integer domain");return b;}
-    if(CMD("script_exit")&&n==1){
+    if((CMD("script_exit")||CMD("entry_fail"))&&n==1){
+        /* Entry boundary, CPython semantics: raise SystemExit(main())
+         * where main raised, or an uncaught exception from a plain
+         * main() guard, arrives here as an error value. It must map
+         * to the process exit and stderr, never be masked by a
+         * domain TypeError about the status itself. */
+        if(x->kind==PY3_SOBJ_ERROR){
+            if(x->tag&&!strcmp(x->tag,"SystemExit")){
+                char *end=NULL;long code=strtol(x->text,&end,10);
+                if(end&&*end==0&&end!=x->text){fflush(NULL);exit((int)(((code%256)+256)%256));}
+                if(so_message_size(x))fprintf(stderr,"%.*s\n",(int)so_message_size(x),x->text);
+                fflush(stderr);exit(so_message_size(x)?1:0);
+            }
+            SORef formatted=so_primitive("trace_format",&a,1);SOValue *f=so_get(formatted);
+            if(f&&so_text_value(f))fwrite(f->text,1,so_text_size(f),stderr);
+            else fprintf(stderr,"%s: %.*s\n",x->tag?x->tag:"Exception",(int)so_message_size(x),x->text);
+            fflush(stderr);exit(1);
+        }
+        if(CMD("entry_fail")){
+            /* Plain main() guard: a non-None, non-error return is an
+             * unexpected service result, not stdout data. */
+            SORef shown=so_primitive("probe",&a,1);SOValue *v=so_get(shown);
+            if(v&&so_text_value(v))fprintf(stderr,"%.*s\n",(int)so_text_size(v),v->text);
+            fflush(stderr);exit(1);
+        }
         if(x->kind==PY3_SOBJ_NONE)return a;
-        if(so_is_number(x)&&x->num>=0&&x->num<=255){if(!x->num)return so_new(PY3_SOBJ_NONE);exit((int)x->num);}
+        if(so_is_number(x)){long long code=((x->num%256)+256)%256;if(!code)return so_new(PY3_SOBJ_NONE);fflush(NULL);exit((int)code);}
+        if(so_text_value(x)){fwrite(x->text,1,so_text_size(x),stderr);fputc('\n',stderr);fflush(stderr);exit(1);}
         return so_err("TypeError","script exit status outside native entry domain");
     }
     if(CMD("intpair")&&(n==1||n==2))return BOOL(so_integer(x)&&(n==1||so_integer(y)));
     if(CMD("int")&&n==1){if(x->kind==PY3_SOBJ_BIGINT)return a;if(so_is_number(x))return so_num(PY3_SOBJ_INT,x->num);if(x->kind==PY3_SOBJ_FLOAT){char b[384];int k=snprintf(b,sizeof b,"%.0f",trunc(x->real));if(k<1||(size_t)k>SO_MAX_INT_DIGITS+(b[0]=='-'))return so_err("OverflowError","integer exceeds native domain");SORef r=so_exact_int(b);return r?r:so_err("OverflowError","integer exceeds native domain");}if(so_is_text(x)){SORef r=so_parse_int(x->text);return r?r:so_err("ValueError","invalid literal for int()");}return so_err("TypeError","int() requires number or string");}
-    if(CMD("argparser")&&n==3&&(x->kind==PY3_SOBJ_NONE||so_is_text(x))&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL){SORef r=so_new(PY3_SOBJ_PARSER);SOValue *v=so_get(r);if(!v)return 0;v->num=y->num;if(so_is_text(x)){v->text=strdup(x->text);if(!v->text)return 0;}return r;}
+    if(CMD("argparser")&&n==3&&(x->kind==PY3_SOBJ_NONE||so_text_value(x))&&y->kind==PY3_SOBJ_BOOL&&z->kind==PY3_SOBJ_BOOL){SORef r=so_new(PY3_SOBJ_PARSER);SOValue *v=so_get(r);if(!v)return 0;v->num=y->num;if(so_text_value(x)){v->text=strdup(x->text);if(!v->text)return 0;}return r;}
     if(CMD("argadd")&&(n==7||n==8))return so_argadd(x,args,n);
     if(CMD("argparse")&&n==2)return so_argparse(x,y);
     if(CMD("popen_new")&&n==3){if(x->kind!=PY3_SOBJ_LIST&&x->kind!=PY3_SOBJ_TUPLE||!x->count)return so_err("ValueError","Popen requires nonempty argv");
@@ -4186,7 +4286,34 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     }
     if((CMD("add")||CMD("sub")||CMD("mul"))&&n==2){if(so_real_kind(x)||so_real_kind(y))return so_real_arithmetic(cmd,x,y);if(so_is_number(x)&&so_is_number(y)){long long v;int bad=CMD("add")?__builtin_add_overflow(x->num,y->num,&v):CMD("sub")?__builtin_sub_overflow(x->num,y->num,&v):__builtin_mul_overflow(x->num,y->num,&v);return bad?0:so_num(PY3_SOBJ_INT,v);}
         if(CMD("mul")&&so_is_text(x)&&so_is_number(y)){size_t size=strlen(x->text);long long k=y->num;if(k<=0||!size)return so_text(PY3_SOBJ_STR,"");if((unsigned long long)k>SO_MAX_TEXT/size)return 0;char *buf=malloc(size*(size_t)k+1);if(!buf)return 0;for(long long i=0;i<k;i++)memcpy(buf+i*size,x->text,size);buf[size*k]=0;SORef r=so_text(PY3_SOBJ_STR,buf);free(buf);return r;}
-        if(CMD("add")&&so_text_value(x)&&so_text_value(y)){SOBuf buf={0};SORef r=so_buf(&buf,x->text,so_text_size(x))&&so_buf(&buf,y->text,so_text_size(y))?so_text_span(buf.p?buf.p:"",buf.n):0;free(buf.p);return r;}return so_err("TypeError","unsupported operands");}
+        if(CMD("add")&&so_text_value(x)&&so_text_value(y)){SOBuf buf={0};SORef r=so_buf(&buf,x->text,so_text_size(x))&&so_buf(&buf,y->text,so_text_size(y))?so_text_span(buf.p?buf.p:"",buf.n):0;free(buf.p);return r;}
+        /* Sequence concatenation: list+list and tuple+tuple only, shallow. */
+        if(CMD("add")&&x->kind==y->kind&&(x->kind==PY3_SOBJ_LIST||x->kind==PY3_SOBJ_TUPLE)){
+            if(x->count+y->count>SO_MAX_SLOTS)return so_err("OverflowError","sequence concatenation exceeds native slot bound");
+            SORef r=so_new(x->kind);SOValue *out=so_get(r);if(!out)return 0;
+            for(size_t i=0;i<x->count;i++)if(!so_add(out,0,x->items[i].v))return 0;
+            for(size_t i=0;i<y->count;i++)if(!so_add(out,0,y->items[i].v))return 0;
+            return r;
+        }
+        /* Binary concatenation with bytearray on either side; the result
+         * kind follows the left operand, as in CPython. */
+        if(CMD("add")&&so_binary(x)&&so_binary(y)){
+            size_t n=(size_t)x->num,m=(size_t)y->num;
+            if(n+m>SO_MAX_TEXT)return so_err("OverflowError","binary concatenation exceeds native domain");
+            char *buf=malloc(n+m+1);if(!buf)return 0;memcpy(buf,x->text,n);memcpy(buf+n,y->text,m);
+            SORef r=so_bytes_new(buf,n+m);free(buf);SOValue *out=so_get(r);
+            if(out&&x->kind==PY3_SOBJ_BYTEARRAY){out->kind=PY3_SOBJ_BYTEARRAY;out->binary_capacity=n+m;}
+            return r;
+        }
+        /* Set difference keeps the left operand's kind. */
+        if(CMD("sub")&&so_set_kind(x)&&so_set_kind(y)){
+            SORef r=so_new(x->kind);SOValue *out=so_get(r);if(!out)return 0;
+            for(size_t i=0;i<x->count;i++)if(!so_lookup(y,x->items[i].k)&&!so_add(out,x->items[i].k,x->items[i].v))return 0;
+            return r;
+        }
+        {char message[256];const char *xn=so_type_key(x),*yn=so_type_key(y);
+         snprintf(message,sizeof message,"unsupported operands for %s: %s and %s",cmd,xn?xn:"object",yn?yn:"object");
+         return so_err("TypeError",message);}}
     /* Numeric abs: no lossy integer conversion or signed-minimum overflow. */
     if(CMD("abs")&&n==1){
         if(so_integer(x)){

@@ -12,7 +12,9 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--block",action="store_true",help="independent GGUF embedding + zero-state recurrent block")
     ap.add_argument("--captured-control",action="store_true",help="original post-prefill captured-boundary control")
-    ap.add_argument("--layers03",action="store_true",help="NJ_PYGRAPH05A layers 0-3 discovery; statuses separated, never arithmetic PASS")
+    ap.add_argument("--layers03",action="store_true",help="NJ_PYGRAPH05W live layers0-3 (serial layer3 conventional, axis2 layers0-2 only) vs worker boundaries")
+    ap.add_argument("--layers",type=int,default=None,help="NJ_PYGRAPH05Y live generalized chain layers0..N-1 (2..40; recurrent except every 4th conventional serial, PLE pre-block layer1) vs worker boundaries at every layer; default count16, count 2..256 (05AB)")
+    ap.add_argument("--final-head",action="store_true",help="NJ_PYGRAPH05Z with --layers 40: final HC mixer + output logits vs oracle result_norm/result_output/decode logits")
     ap.add_argument("--layer3-capture",action="store_true",help="NJ_PYGRAPH05B live layer-3 graph metadata capture via capture_api")
     ap.add_argument("--layers02",action="store_true",help="NJ_PYGRAPH05B live layers0-2 serial+axis2 vs worker boundaries; NJ_PLE_CONTRACT wires validated layer-1 PLE")
     ap.add_argument("--ple-capture",action="store_true",help="NJ_PYGRAPH05C ordered graph capture; emit PLE contract JSON, discovery only")
@@ -27,19 +29,23 @@ def main():
     ap.add_argument("--model")
     ap.add_argument("--prompt-ids")
     a=ap.parse_args()
-    if sum((a.block,a.captured_control,a.full_model,a.layers03,a.layer3_capture,a.layers02,a.ple_capture))!=1:ap.error("choose exactly one mode")
+    if sum((a.block,a.captured_control,a.full_model,a.layers03,a.layer3_capture,a.layers02,a.ple_capture,a.layers is not None))!=1:ap.error("choose exactly one mode")
     if a.layer3_capture:
         from tools.nj_pygraph import capture_api
         return capture_api.run_layer3_capture(a.count or 2)
     if a.ple_capture:
         from tools.nj_pygraph import capture_api
-        return capture_api.run_ple_capture(a.count or 2)
+        return capture_api.run_ple_capture(a.count or 8)
     if a.layers02:
         from tools.nj_pygraph import capture_api
         return capture_api.run_layers02(a.count or 2, a.repeats)
     if a.layers03:
-        from tools.nj_pygraph import layers03
-        return layers03.main()
+        from tools.nj_pygraph import capture_api
+        return capture_api.run_layers03(a.count or 2, a.repeats)
+    if a.final_head and a.layers != 40:ap.error("--final-head requires --layers 40")
+    if a.layers is not None:
+        from tools.nj_pygraph import capture_api
+        return capture_api.run_layers(a.layers, a.count or 16, a.repeats, final_head=a.final_head)
     if a.full_model:
         from tools.nj_pygraph import economics
         argv=["--count",str(a.count or 32),"--repeats",str(a.repeats),

@@ -169,3 +169,180 @@ in Python before any native call (repeat/mul_mat/elementwise/
 reshape/concat/permute incompatibilities fail closed named), and
 reshapes `ple_norm_*` weight views `[8192,1] -> [2048,4]` for the
 elementwise multiplies that consume them.
+
+## NJ_PYGRAPH05G ple_embd derivation
+
+Live 05F falsified ple_embd = token_embd row (FIRST DIVERGENCE
+ple_embd token0, PLE otherwise wired). `--ple-capture` now traces the
+ple_embd producer chain backward through ordered records until every
+leaf is a GGUF weight or the token-ID input, prints PLE_EMBD OP lines
+plus GGUF embd/ple weight names, and embeds the derivation contract
+in ple-contract.json. A leaf that is neither fails closed named
+(captured intermediates are not candidate inputs). `--layers02`
+requires the derivation, replays it per token from token IDs + GGUF
+only (GET_ROWS embedding weights row-gathered: only the token's row
+packed, ids input [0]), verifies ple_embd exact against the oracle
+boundary before the chain, and feeds derived rows (including mutated
+token) into PLE. Rerun --ple-capture first, then --layers02.
+
+NJ_PYGRAPH05H: BOUNDARY lines carry divergence diagnostics
+(different_words, first_different_index, expected_value, actual_value,
+maximum_absolute_error as max_abs_error, relative_error); shape
+mismatch is reported in the same payload instead of raising bare.
+
+NJ_PYGRAPH05I: live ple-capture derivation BLOCKED on leaf 'leaf_1'
+producer none, with per_layer_token_embd.weight in GGUF. Graph input
+leaves are never computed, so cb_eval records no producer for them;
+ggml auto-names unnamed leaves leaf_N. Capture now records source
+header metadata (type/shape/strides/view_offs, no data) and each
+record's view_offs (backend TensorHeader extended with view_src/
+view_offs). Trace classifies a no-producer leaf consumed as GET_ROWS
+source 1 with integer type (or unnamed leaf_N) as the token-ID input;
+float leaves and other consumers stay BLOCKED as captured
+intermediates. VIEW replay uses the captured view offset (per-layer
+slice into the gathered per_layer_token_embd row) instead of 0, and
+the derivation annotates layer_slice_views from shapes/offsets.
+Arithmetic still decided by ple_embd boundary comparison in layers02.
+
+NJ_PYGRAPH05J: GET_ROWS row-gather packs the full captured row
+(per_layer_token_embd [128,16] for one token, 16 consecutive weight
+rows), preserving captured output shape; validator derives dim1
+from packed weight dims x id count. Under-packed rows fail named.
+
+NJ_PYGRAPH05K: live 05J ple_embd derivation divergent 2046/2048 words
+(consecutive rows token*16 falsified). `--ple-capture` prints GGUF
+dims/type/strides of derivation weights, captures oracle ple_embd,
+and discriminates candidate row layouts (consecutive, layer-major
+strided i*vocab+token, repeated, token+i*16, reversed, single
+2048-wide row when dims say so; each with/without transposed-block
+interpretation) through actual GGML derivation replay. Exact layout
+recorded in contract row_layout; none exact fails closed named with
+per-candidate diagnostics. `--layers02` requires the recorded exact
+layout and uses it; it never guesses. Rerun --ple-capture, then
+--layers02 (separate command blocks; output needed from both).
+
+NJ_PYGRAPH05L: ple-capture records bounded GET_ROWS index-leaf ids (oracle evidence), prints ids vs tokens, discriminates affine/hash index formulas, records exact formula or fails closed with ids printed.
+
+NJ_PYGRAPH05M: PLE index capture targeted to GET_ROWS src1 where src0 is per_layer_token_embd.weight; unrelated integer tensors ignored; exactly 16 indices; empty vs oversized distinct.
+
+NJ_PYGRAPH05N: live PLE ids are bucketed i*10000224+offset, offsets
+pseudo-random per (token,i); no affine/hash formula from 05L fits.
+`--ple-capture` now requires count>=8 (default 8), prints bucket
+offsets and same-token context-dependence, and discriminates a
+broadened hash search (splitmix/murmur/wang/fnv/xxhash-avalanche/
+xxh64 seed=i and seed=const*i; seed modes token, token^i, token^const*i,
+token+const*i, token*const+i, token^const+i plus prior modes; moduli
+10000224, 10000000, total rows; reductions mod, hi32/hi64 scaling,
+lo32/hi32 mod; bucket offset_per_i). Exact formula only, recorded
+only if it matches every captured token and replays exact vs oracle.
+Run capture --count 8, then --layers02 (separate blocks).
+
+NJ_PYGRAPH05O: live 05N token 271 pos2 vs pos5 different PLE ids:
+index is context-dependent (ngram hash into 16 buckets of 10000224).
+`--ple-capture` now also teacher-forces forced probe sequences
+(single/pairs/triples/repeats/varied predecessors, reset between
+sequences, targeted index capture only, records unpolluted), prints
+ids per position, discriminates window length by suffix consistency
+and hash formula over token tuples (polynomial rolling, FNV over ids,
+splitmix/murmur combine, xxh64 over id bytes; padding variants;
+bucket modulus/offset). Exact formula only: must match every probe
+and greedy position, then replay exact vs oracle ple_embd before
+recording as row_layout index_formula. Probe observations persist in
+contract derivation ple_ngram_probe even when blocked. layers02
+derivation replay is history-aware (token_history incl. current);
+also fixes layers02 count guard (2/8/16). Run capture --count 8,
+then --layers02 --count 2 (separate blocks).
+
+NJ_PYGRAPH05P: probe data splits ids0-7 bigram (prev,curr) and ids8-15 trigram (prev2,prev,curr); discrimination per group with correct window, per-head seed i or i-8, broadened multiplicative/weighted families plus splitmix/murmur/xxh/FNV; split spec recorded only if both groups exact over all probe+greedy positions, then oracle replay decides layout.
+
+NJ_PYGRAPH05Q: both ngram groups still no formula (05P). WeightMap now
+parses GGUF metadata KV (bounded: scalars whole, strings truncated,
+large arrays summarized); --ple-capture dumps all keys/values, prints
+ple/ngram/hash/seed/prime/table/bucket/engram/per_layer highlights,
+persists gguf_metadata/highlights/constants in contract, and feeds
+highlighted numeric constants (cap 8) into discrimination as extra
+primes/poly bases/consts/moduli. Candidate search adds token+1 ids
+and vocab_plus1 padding (vocab_minus1/one in window discrimination).
+Bounds: metadata-constant specs keep default offset/padding/mod
+reduction; single-window fallback skipped for rows16 (split windows
+proven). Exact only, oracle replay still decides layout.
+
+NJ_PYGRAPH05R: fix NameError extra_consts in run_ple_capture (05Q
+metadata dump had landed in run_layers02). Dump extracted to
+_dump_gguf_metadata(wm) returning (highlights, extra_consts), called
+in run_ple_capture before discrimination; regression test exercises
+run_ple_capture end to end with fakes.
+
+NJ_PYGRAPH05S: exact PLE metadata hash. GGUF qwen4exp.ple.* gives
+head_offsets/head_vocab_sizes (prime vocab per head, cumulative
+offsets), layer_multipliers[3], ngram_size=3, heads_per_ngram=8.
+Solved offline against live probe data and discriminated exact in
+capture before generic families: pad token = ple.eos_token_id
+248044; hash = XOR over window of token * layer_multipliers[distance
+from current] (current x mult[0], prev x mult[1], prev2 x mult[2]);
+heads 0-7 window2 (bigram), heads 8-15 window3 (trigram);
+id_i = head_offsets[i] + hash % head_vocab_sizes[i]. Recorded as
+ple_metadata formula only if exact over every probe+greedy position;
+oracle ple_embd replay still decides layout. Probe terminal output
+is summary only (full ids persist in contract); metadata terminal
+dump is highlights only.
+
+NJ_PYGRAPH05W: conventional layer 3 serial graph (conventional.py),
+twiddle-proven count2 bit-exact before patching. HC prefix, indexer
+pooling, Q/K/V RoPE with Q/gate interleaved per head (head stride 512
+elements), indexer-q RoPE, lightning indexer, manual CUSTOM
+selection (completed pooled blocks identity in first half, current
+tail reversed at 256+, else mask=-inf/row=-1; CUSTOM userdata is
+libllama .rdata, not callable), compact 256-row KV cache with
+ggml_flash_attn_ext_rows (kv_rows = CUSTOM rows; 05X, twiddle-proven
+count8 attn_output bit-exact steps 0-7 incl. pooled+tail 4-6 where
+gathered-512 flash was inexact), captured op_params override
+(scale bits at [0], 10 at [3]), gated output, BlockTail FFN.
+`--layers03 --count 2|16`: layers0-2 candidate chain + PLE pre-block
++ serial layer3 vs worker boundaries l_last-0..3, serial and
+axis2(layers0-2)+serial3 modes, mutation/restoration, setup vs warm
+medians. No axis-2 claim for layer 3. Formal qualification remains
+BLOCKED on norm transfer; exit 2.
+
+NJ_PYGRAPH05Y: generalized chain `--layers N --count 16` (N=2..40
+trunk blocks; nextn block 40 excluded). Recurrent except every
+fourth block conventional (3,7,...,39, serial only, no axis-2
+claim), PLE pre-block at layer 1 only, worker boundary l_last-<layer>
+compared bit-exact at every layer in serial and axis2-recurrent +
+serial-conventional modes, mutation/restoration on the final layer,
+setup vs warm medians, report
+`runtime/reports/ring3-verification/NJ_PYGRAPH05B/layers<N>.json`.
+`--layers02`/`--layers03` are preserved as N=3/N=4 with their
+original report names. Layers beyond 3 are unproven until the live
+count16 run: recurrent layers reuse the layer-zero profile and
+conventional layers reuse the layer-3 graph, with per-layer boundary
+comparison as the qualification. Formal qualification remains
+BLOCKED on norm transfer; exit 2.
+
+NJ_PYGRAPH05Z: final head on layers40 chain
+(`--layers 40 --count 16 --final-head`, head.py). No output_norm:
+final HC mixer output_hc_norm/down/up collapses 4x2048 residual
+to result_norm (unfused il=-1 form: grouped RMSNorm*gamma, down,
+scale 1/4, silu, up gate, sigmoid-gated streams, stream mean;
+CUDA), then output.weight (tied token_embd fallback) on CUDA
+produces logits. Compared bit-exact per token in both modes vs
+captured result_norm/result_output and decode logits;
+mutation/restoration on logits; head_median reported separately,
+trunk speedup unchanged. Report layers40-head.json.
+NJ_PYGRAPH05AA: mixer backend CPU->CUDA only. Twiddle-proven
+2026-12-29: exact form on CUDA bit-exact vs result_norm token0
+(different_words 0, captured result_norm SCALE on CUDA0); CPU
+form inexact (2048 words, max_abs 0.166). Whole-head live
+count16 remains qualification; HEAD CAPTURE lines print captured
+op/shape/placement/sources for first divergence diagnosis.
+Formal qualification remains BLOCKED on norm transfer; exit 2.
+
+NJ_PYGRAPH05AB: chain count 2..256 (was 2/8/16) for --layers /
+--layers02 / --layers03, oracle context sized max(256, count+128)
+instead of fixed 256, context recorded in result JSON. Upper bound
+is the conventional block's manual-CUSTOM/KV range (steps 0..255);
+indexer top-k selection beyond the proven small-scale identity
+pattern is unproven and the per-layer boundary comparison at the
+requested count is the qualification -- first divergence names the
+layer/token. Formal qualification remains BLOCKED on norm
+transfer; exit 2.

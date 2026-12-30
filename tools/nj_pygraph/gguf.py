@@ -32,6 +32,7 @@ class WeightMap:
         self.f = open(path,"rb")
         self.m = mmap.mmap(self.f.fileno(),0,access=mmap.ACCESS_READ)
         self.p = 0; self.index = {}; self.align = 32
+        self.metadata = {}  # NJ_PYGRAPH05Q: parsed KV (bounded)
         require(self.take(4)==b"GGUF","Bad GGUF magic")
         require(self.num("I") in (2,3),"Bad GGUF version")
         nt,nm = self.num("Q"),self.num("Q")
@@ -41,7 +42,8 @@ class WeightMap:
             if k=="general.alignment":
                 require(t==4,"Alignment type")
                 self.align=self.num("I")
-            else: self.skip_value(t)
+                self.metadata[k]=self.align
+            else: self.metadata[k]=self.read_value(t)
         for _ in range(nt):
             k=self.string(); nd=self.num("I")
             require(1<=nd<=4,"Invalid dimensions")
@@ -60,6 +62,42 @@ class WeightMap:
     def string(self):
         n=self.num("Q");require(n<16*2**20,"String length")
         return self.take(n).decode()
+    # NJ_PYGRAPH05Q: metadata values are evidence (PLE/ngram hash
+    # seeds, primes, table sizes may live here). Parse bounded:
+    # scalars whole, strings truncated, large arrays summarized.
+    _SCALAR_FMT={0:"B",1:"b",2:"H",3:"h",4:"I",5:"i",6:"f",
+                 7:"B",10:"Q",11:"q",12:"d"}
+    def read_value(self,t):
+        if t in self._SCALAR_FMT:
+            v=self.num(self._SCALAR_FMT[t])
+            return bool(v) if t==7 else v
+        if t==8:
+            v=self.string()
+            return v if len(v)<=200 else {
+                "string_len":len(v),"head":v[:200]}
+        if t==9:
+            at,n=self.num("I"),self.num("Q")
+            require(n<100000000,"Array extent")
+            if at in self._SCALAR_FMT:
+                vals=[self.read_value(at) for _ in range(n)] \
+                    if n<=4096 else None
+                if vals is None:
+                    self.skip(n*struct.calcsize(
+                        "<"+self._SCALAR_FMT[at]))
+                    return {"array_type":at,"len":int(n)}
+                return vals if n<=64 else {
+                    "array_type":at,"len":int(n),"head":vals[:8]}
+            if at==8:
+                vals=[self.string() for _ in range(n)] \
+                    if n<=4096 else None
+                if vals is None:
+                    for _ in range(n): self.skip(self.num("Q"))
+                    return {"array_type":at,"len":int(n)}
+                return {"array_type":at,"len":int(n),
+                        "head":[v[:80] for v in vals[:4]]}
+            for _ in range(n): self.read_value(at)
+            return {"array_type":at,"len":int(n)}
+        raise RuntimeError("Unknown metadata type "+str(t))
     def skip_value(self,t):
         sizes={0:1,1:1,2:2,3:2,4:4,5:4,6:4,7:1,10:8,11:8,12:8}
         if t in sizes: self.skip(sizes[t])
@@ -104,7 +142,7 @@ def adapt_hc_shape(item,target_shape):
     target_shape=tuple(target_shape)
     if item["shape"]==target_shape:
         return item
-    require((item["name"] in HC_RESHAPE_NAMES or re.fullmatch(r"blk\.\d+\.hc_(attn|ffn)_norm\.weight",item["name"])),
+    require((item["name"] in HC_RESHAPE_NAMES or item["name"]=="output_hc_norm.weight" or re.fullmatch(r"blk\.\d+\.hc_(attn|ffn)_norm\.weight",item["name"])),
             "Reshape is not authorized: "+item["name"])
     require(target_shape==(2048,4,1,1),
             "Unexpected runtime HC norm dimensions")
@@ -132,3 +170,38 @@ def qualify_mapped_weight(key,mapped,runtime):
     return mapped
 
 
+
+
+# NJ_PYGRAPH05Q: highlight + harvest numeric constants from metadata.
+_METADATA_INTEREST = re.compile(
+    r"ple|ngram|n_gram|hash|seed|prime|table|bucket|engram|"
+    r"per_layer|vocab|embedding|embd", re.IGNORECASE)
+def metadata_highlights(metadata):
+    """Pure: {key: value} for ple/ngram/hash-related KV."""
+    return {k: v for k, v in metadata.items()
+            if _METADATA_INTEREST.search(k)}
+def metadata_constants(metadata, cap=24, highlighted_only=False):
+    """Pure: numeric constants usable as hash seed/prime/modulus
+    candidates. Highlighted keys first, then any scalar/small-array
+    ints. Bounded, deduplicated, ints only (floats excluded: a hash
+    seed is integral; float KV stays visible in the dump)."""
+    out, seen = [], set()
+    def add(v):
+        if isinstance(v, bool) or not isinstance(v, int): return
+        for x in (v, v & ((1 << 64) - 1)):
+            if x > 1 and x not in seen:
+                seen.add(x); out.append(int(x))
+    def harvest(v):
+        if isinstance(v, (list, tuple)):
+            for x in v: add(x)
+        elif isinstance(v, dict):
+            for x in v.get("head", []): add(x)
+            add(v.get("len"))
+        else: add(v)
+    keys = [k for k in metadata if not highlighted_only
+            or _METADATA_INTEREST.search(k)]
+    for k in sorted(keys, key=lambda k: (
+            not _METADATA_INTEREST.search(k), k)):
+        harvest(metadata[k])
+        if len(out) >= cap: break
+    return out[:cap]

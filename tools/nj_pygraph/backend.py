@@ -14,7 +14,7 @@ QKVZ=12288
 HISTORY=3
 STATE_SIZE=D*D*H
 
-EXPORTS=['api', 'root', 'directory', 'base', 'registry', 'P', 'I', 'L', 'Z', 'B', 'F', 'g', 'commit', 'get_name', 'nbytes', 'get_data', 'op_name', 'type_name', 'tensor_get', 'tensor_set', 'buffer_name', 'TensorHeader', 'InitParams', 'init', 'free', 'new_tensor', 'new_graph', 'expand', 'mul_mat', 'mul', 'add', 'ssm_conv', 'unary', 'rms_norm', 'scale', 'view_3d', 'reshape_3d', 'cont', 'transpose', 'concat', 'gdn', 'set_output', 'backend_alloc', 'backend_compute', 'backend_sync', 'backend_free', 'buffer_free', 'supports_op', 'dev_count', 'dev_get', 'dev_name', 'dev_type', 'dev_init', 'header', 'shape', 'strides', 'name', 'operation', 'placement', 'raw_read', 'read', 'put_raw', 'put', 'describe', 'cpu_device', 'cuda_device']
+EXPORTS=['api', 'root', 'directory', 'base', 'registry', 'P', 'I', 'L', 'Z', 'B', 'F', 'g', 'commit', 'get_name', 'nbytes', 'get_data', 'op_name', 'type_name', 'tensor_get', 'tensor_set', 'buffer_name', 'TensorHeader', 'InitParams', 'init', 'free', 'new_tensor', 'new_graph', 'expand', 'mul_mat', 'mul', 'add', 'ssm_conv', 'unary', 'rms_norm', 'scale', 'view_3d', 'reshape_3d', 'cont', 'transpose', 'concat', 'gdn', 'set_output', 'backend_alloc', 'backend_compute', 'backend_sync', 'backend_free', 'buffer_free', 'supports_op', 'dev_count', 'dev_get', 'dev_name', 'dev_type', 'dev_init', 'header', 'shape', 'strides', 'name', 'operation', 'placement', 'raw_read', 'read', 'read_ints', 'put_raw', 'put', 'describe', 'cpu_device', 'cuda_device']
 
 def bind(N):
     from tools.wec06b_python_model import load_binding
@@ -57,7 +57,8 @@ def bind(N):
             fn.argtypes = args
             fn.restype = result
 
-            print("BOUND:",name,"FROM:",label)
+            if os.environ.get("NJ_VERBOSE"):
+                print("BOUND:",name,"FROM:",label)
 
             return fn
 
@@ -116,7 +117,9 @@ def bind(N):
             ("op",I),
             ("op_params",I*16),
             ("flags",I),
-            ("src",P*10)
+            ("src",P*10),
+            ("view_src",P),
+            ("view_offs",Z)
         ]
 
     class InitParams(C.Structure):
@@ -318,6 +321,17 @@ def bind(N):
 
         return result
 
+    def read_ints(t, cap=4096):
+        # Bounded integer leaf read (NJ_PYGRAPH05L): index tensors only.
+        h=header(t); require(int(h.type) in (24,25,26,27), f"Expected integer tensor: {name(t)} type {h.type}")
+        dims=shape(t); steps=strides(t); size=1
+        for d in dims: size*=int(d)
+        require(size!=0, f"integer leaf empty: {name(t)}")
+        require(size<=cap, f"integer leaf size {size} exceeds cap {cap}: {name(t)}")
+        dt={24:np.int8,25:np.int16,26:np.int32,27:np.int64}[int(h.type)]
+        raw=raw_read(t)
+        return np.ndarray(shape=dims[::-1],dtype=dt,buffer=raw,strides=steps[::-1]).copy(order="C").reshape(-1).astype(np.int64)
+
     def put_raw(t,array):
 
         array = np.ascontiguousarray(array)
@@ -352,7 +366,8 @@ def bind(N):
             "params":tuple(
                 int(x) for x in header(t).op_params
             ),
-            "backend":placement(t)
+            "backend":placement(t),
+            "view_offs":int(header(t).view_offs)
         }
 
     # Constructor and ABI qualification.

@@ -96,7 +96,7 @@ def Service.finish_init(flow: ServiceFlow) -> IO(Unit):
       IO.pure(Unit,Unit{})
     case SFError{value}:
       do IO<Unit>:
-        msg : String <- Service.raw("probe",value)
+        msg : String <- Service.raw("entry_fail",value)
         IO.die(Unit,1,msg)
     case _:
       IO.die(Unit,1,"invalid module completion")
@@ -121,7 +121,7 @@ def Service.entry_result(done: Bool,value: String) -> IO(Unit):
       IO.pure(Unit,Unit{})
     case False{}:
       do IO<Unit>:
-        msg : String <- Service.raw("probe",value)
+        msg : String <- Service.raw("entry_fail",value)
         IO.die(Unit,1,msg)
 '''
 

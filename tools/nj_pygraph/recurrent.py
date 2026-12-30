@@ -22,6 +22,64 @@ LAYER_ZERO_PROFILE={
 }
 WEIGHT_NAMES={"prefix_gamma":"hc_attn_norm.weight","prefix_down":"hc_attn_down_inject.weight","prefix_up":"hc_attn_up.weight","qkvz":"attn_qkv_gate.weight","conv":"ssm_conv1d.weight","beta_alpha":"ssm_beta_alpha.weight","ssm_a":"ssm_a","dt_bias":"ssm_dt.bias","gamma":"ssm_norm.weight","out":"ssm_out.weight"}
 
+def lean_readback_plan(n):
+    """NJ_PYGRAPH05AD: exact segments consumed from CPUAttention.
+
+    qkvz is token-major with QKVZ floats per token; only the first
+    CHANNELS floats of the last min(n,HISTORY) tokens enter the next
+    history.  The recurrence result holds n*D*H attention floats
+    followed by n states in reverse token order, so the final state
+    is the first STATE_SIZE floats after the attention region.
+    """
+    require(type(n) is int and n>=1,f"Lean readback count {n!r}")
+    k=min(n,HISTORY)
+    return {"history_offsets":tuple(i*QKVZ for i in range(n-k,n)),
+            "history_count":CHANNELS,
+            "state_offset":n*D*H,"state_count":STATE_SIZE,
+            "qkvz_extent":n*QKVZ,
+            "result_extent":n*D*H+n*STATE_SIZE}
+
+def lean_history_state(qkvz_flat,result_flat,n):
+    """Apply lean_readback_plan to flat buffers (unit-testable)."""
+    plan=lean_readback_plan(n)
+    q=np.asarray(qkvz_flat,np.float32).reshape(-1)
+    r=np.asarray(result_flat,np.float32).reshape(-1)
+    require(q.size>=plan["qkvz_extent"],"Lean qkvz buffer short")
+    require(r.size>=plan["result_extent"],"Lean result buffer short")
+    cols=[q[o:o+plan["history_count"]]
+          for o in plan["history_offsets"]]
+    history=np.stack(cols,axis=1).copy()
+    state=r[plan["state_offset"]:
+            plan["state_offset"]+plan["state_count"]].copy()
+    return history,state
+
+GROUPED_TAIL_CHUNK=4
+
+def grouped_tail_topk(probs,k):
+    """NJ_PYGRAPH05AE: grouped argsort_top_k is broken beyond the
+    first axis-2 slice (live: ids exact token0 only, probs exact
+    all tokens); numpy top-k of exact probs matched per-token
+    ggml ids on 128/128 tokens. Same expression as twiddle."""
+    probs=np.asarray(probs,np.float32)
+    require(probs.ndim==2 and type(k) is int and 0<k<=probs.shape[1],
+            "Grouped tail topk shape")
+    require(np.isfinite(probs).all(),"Grouped tail probs nonfinite")
+    ids=np.argsort(-probs,axis=1)[:,:k].astype(np.int32)
+    w=probs[np.arange(probs.shape[0])[:,None],ids].astype(np.float32)
+    return ids,w
+
+def grouped_tail_pad(rows,chunk=GROUPED_TAIL_CHUNK):
+    """Pad token rows to a chunk multiple by repeating last row;
+    caller slices back to original count. Chunk 4 exact live at
+    count128; chunk 8 inexact, do not raise without re-proof."""
+    rows=np.asarray(rows,np.float32)
+    require(rows.ndim==2 and rows.shape[0]>=1 and chunk==4,
+            "Grouped tail pad shape/chunk")
+    pad=(-rows.shape[0])%chunk
+    if pad:
+        rows=np.concatenate((rows,np.repeat(rows[-1:],pad,axis=0)))
+    return rows,pad
+
 def mapped_weights(wm,layer):
     result={key:wm.item(f"blk.{layer}.{name}") for key,name in WEIGHT_NAMES.items()}
     result["prefix_gamma"]=adapt_hc_shape(result["prefix_gamma"],(2048,4,1,1))
@@ -49,6 +107,8 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
     scale=b.scale
     view_3d=b.view_3d
     reshape_3d=b.reshape_3d
+    reshape_4d=g("ggml_reshape_4d",[P,P,L,L,L,L],P)
+    view_4d=g("ggml_view_4d",[P,P,L,L,L,L,Z,Z,Z,Z],P)
     cont=b.cont
     transpose=b.transpose
     concat=b.concat
@@ -63,8 +123,24 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
     strides=b.strides
     operation=b.operation
     read=b.read
+    tensor_get=b.tensor_get
+    header=b.header
+    nbytes=b.nbytes
     put=b.put
     put_raw=b.put_raw
+    def read_segment(tensor,offset_floats,count_floats,label):
+        require(header(tensor).type==0,
+                f"Lean segment expected F32: {label}")
+        require(offset_floats>=0 and count_floats>0,
+                f"Lean segment bounds: {label}")
+        require((offset_floats+count_floats)*4<=int(nbytes(tensor)),
+                f"Lean segment exceeds tensor: {label}")
+        out=np.empty(count_floats,np.float32)
+        tensor_get(tensor,P(out.ctypes.data),
+                   offset_floats*4,count_floats*4)
+        require(np.isfinite(out).all(),
+                f"Nonfinite lean segment: {label}")
+        return out
     class Graph:
 
         def __init__(self,backend):
@@ -426,14 +502,38 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
                 self.close()
                 raise
 
-        def run(self,x,history,state,audit=True):
-
+        def run(self,x,history,state,audit=True,lean=False):
+            require(not (lean and audit),
+                    "Lean readback is not an audit path")
             put(self.x,x)
             put(self.history,history)
             put(self.state,state)
 
             elapsed = self.compute()
-
+            if lean:
+                plan=lean_readback_plan(self.n)
+                qkvz=self.outputs["qkvz"]
+                require(shape(qkvz)==(QKVZ,1,self.n,1),
+                        "Lean qkvz shape mismatch")
+                require(strides(qkvz)[0]==4 and
+                        strides(qkvz)[2]==QKVZ*4,
+                        "Lean qkvz layout mismatch")
+                require(int(nbytes(qkvz))>=plan["qkvz_extent"]*4,
+                        "Lean qkvz extent mismatch")
+                require(int(nbytes(self.result))>=
+                        plan["result_extent"]*4,
+                        "Lean result extent mismatch")
+                cols=[read_segment(qkvz,o,plan["history_count"],
+                                   "qkvz history")
+                      for o in plan["history_offsets"]]
+                return {"attn_norm":read(
+                            self.outputs["attn_norm"]
+                        ).reshape(self.n,-1),
+                        "z":read(self.outputs["z"]).reshape(self.n,-1),
+                        "history_cols":np.stack(cols,axis=1).copy(),
+                        "final_state":read_segment(
+                            self.result,plan["state_offset"],
+                            plan["state_count"],"final state")},elapsed
             result = {}
 
             for label,tensor in self.outputs.items():
@@ -640,13 +740,13 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
                 self.close()
                 raise
 
-        def run(self,x,history,state,audit=True):
+        def run(self,x,history,state,audit=True,lean=False):
 
             started = time.perf_counter()
 
             prefix,tp = self.p.run(x,audit=audit)
             projection,tq = self.q.run(prefix["prefix_weighted"],audit=audit)
-            result,ta = self.a.run(projection["mixer"],history,state,audit=audit)
+            result,ta = self.a.run(projection["mixer"],history,state,audit=audit,lean=lean)
             result.update(prefix)
             result.update(projection)
 
@@ -778,6 +878,149 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
             self.compute()
             return {k:read(v).reshape(1,-1) for k,v in self.outputs.items() if audit or k=="block_output"}
 
+    class _GroupedTailPass(Graph):
+        pass
+
+    class GroupedBlockTail:
+        """NJ_PYGRAPH05AE: recurrent tail in chunks of 4, batched
+        mode only. Twiddle-proven exact vs per-token BlockTail at
+        layer0 count128 (chunk4 exact, chunk8 inexact in grouped
+        mul_mat_id). Two passes: grouped front+router probs, numpy
+        top-k (grouped argsort broken past first slice), grouped
+        experts with ggml sum_rows/clamp/div weight normalization.
+        Serial BlockTail retained as audit/reference path."""
+        def __init__(self,wm,chunk=GROUPED_TAIL_CHUNK):
+            require(chunk==4,"Grouped tail chunk must be 4 (8 inexact live)")
+            self.chunk=chunk
+            self.passes=[]
+            try:
+                self._build(wm)
+            except BaseException:
+                self.close(); raise
+        def _build(self,wm):
+            n=self.chunk
+            def has(k): return f"blk.{layer}."+k+".weight" in wm.index
+            require(has("ffn_gate_inp"),
+                    "Grouped tail requires routed MoE; dense not wired")
+            k=contracts.get("expert_count")
+            require(isinstance(k,int) and k>0,"Missing router top-k")
+            self.k=k
+            op,params=contracts["expert_norm"]
+            require(op=="CLAMP","Grouped tail expert_norm must be CLAMP")
+            def W(graph,name):
+                key="tail:"+name
+                if key not in weights:
+                    item=wm.item(f"blk.{layer}."+name+".weight")
+                    if name=="hc_ffn_norm":
+                        item=adapt_hc_shape(item,(2048,4,1,1))
+                    weights[key]=item
+                return graph.weight(key)
+            # Pass 1: hc_post dim1, rest axis-2, router probs.
+            g1=_GroupedTailPass(cpu); self.passes.append(g1); c=g1.ctx
+            def combine1(x,res,inj):
+                return hc_post(c,x,res,scale(c,unary(c,inj,7),2.0),None)
+            self.res=g1.tensor(2048,4,n,1)
+            self.att=g1.tensor(2048,n,1,1)
+            self.inj=g1.tensor(4,n,1,1)
+            first=combine1(self.att,self.res,self.inj)
+            norm=mul(c,rms_norm(c,first,contracts["prefix_eps"]),
+                     W(g1,"hc_ffn_norm"))
+            flat=reshape_4d(c,cont(c,norm),8192,1,n,1)
+            down=scale(c,mul_mat(c,W(g1,"hc_ffn_down_inject"),flat),0.25)
+            require(shape(down)==(260,1,n,1),"Grouped FFN mixer width")
+            nb=strides(down)
+            lo=view_4d(c,down,256,1,n,1,nb[1],nb[2],nb[3],0)
+            inj2=view_4d(c,down,4,1,n,1,nb[1],nb[2],nb[3],256*4)
+            gate=mul_mat(c,W(g1,"hc_ffn_up"),unary(c,cont(c,lo),10))
+            mixed=hc_pre(c,reshape_4d(c,flat,2048,4,n,1),
+                         reshape_4d(c,cont(c,gate),2048,4,n,1),0.25)
+            mixed_ax=reshape_4d(c,cont(c,mixed),2048,1,n,1)
+            logits=mul_mat(c,W(g1,"ffn_gate_inp"),mixed_ax)
+            self.n_exp=shape(logits)[0]
+            require(k<=self.n_exp,"Router top-k exceeds experts")
+            probs=softmax(c,logits)
+            g1.outputs={"first":first,"inj2":inj2,
+                        "mixed":mixed_ax,"probs":probs}
+            g1.finish(list(g1.outputs.values()))
+            # Pass 2: ggml wn normalization + grouped experts.
+            g2=_GroupedTailPass(cpu); self.passes.append(g2); c=g2.ctx
+            def combine2(x,res,inj):
+                return hc_post(c,x,res,scale(c,unary(c,inj,7),2.0),None)
+            def dense(x,suffix):
+                u=mul_mat(c,W(g2,"ffn_up"+suffix),x)
+                v=mul_mat(c,W(g2,"ffn_gate"+suffix),x)
+                return mul_mat(c,W(g2,"ffn_down"+suffix),swiglu(c,v,u))
+            self.first_in=g2.tensor(2048,4,n,1)
+            self.inj2_in=g2.tensor(4,1,n,1)
+            self.mixed_in=g2.tensor(2048,1,n,1)
+            self.ids_in=new_tensor(c,26,k,n,1,1)
+            self.w_in=g2.tensor(k,1,n,1)
+            wn=reshape_4d(c,div(c,self.w_in,
+                          clamp(c,sum_rows(c,self.w_in),
+                                bits_float(params[0]),
+                                bits_float(params[1]))),1,k,n,1)
+            if "expert_scale" in contracts:
+                wn=scale(c,wn,contracts["expert_scale"])
+            if has("ffn_gate_up_exps"):
+                gu=mm_id(c,W(g2,"ffn_gate_up_exps"),self.mixed_in,self.ids_in)
+                width=shape(gu)[0]//2; nb=strides(gu)
+                v=view_4d(c,gu,width,k,n,1,nb[1],nb[2],nb[3],0)
+                u=view_4d(c,gu,width,k,n,1,nb[1],nb[2],nb[3],width*4)
+            else:
+                u=mm_id(c,W(g2,"ffn_up_exps"),self.mixed_in,self.ids_in)
+                v=mm_id(c,W(g2,"ffn_gate_exps"),self.mixed_in,self.ids_in)
+            experts=mm_id(c,W(g2,"ffn_down_exps"),swiglu(c,v,u),self.ids_in)
+            experts=mul(c,experts,wn); nb=strides(experts)
+            ffn=view_4d(c,experts,2048,1,n,1,nb[1],nb[2],nb[3],0)
+            for i in range(1,k):
+                ffn=add(c,ffn,view_4d(c,experts,2048,1,n,1,
+                                      nb[1],nb[2],nb[3],i*nb[1]))
+            ffn=cont(c,ffn)
+            if has("ffn_up_shexp"):
+                shared=dense(self.mixed_in,"_shexp")
+                sgate=unary(c,mul_mat(c,W(g2,"ffn_gate_inp_shexp"),
+                                      self.mixed_in),7)
+                ffn=add(c,ffn,mul(c,shared,sgate))
+            ffn=cont(c,ffn)
+            final=combine2(reshape_4d(c,cont(c,ffn),2048,n,1,1),
+                           self.first_in,
+                           reshape_4d(c,cont(c,self.inj2_in),4,n,1,1))
+            g2.outputs={"ffn_result":ffn,"block_output":final}
+            g2.finish(list(g2.outputs.values()))
+        def run(self,res,att,inj):
+            """res (n,8192), att (n,2048), inj (n,4) -> (n,8192)."""
+            res=np.asarray(res,np.float32); att=np.asarray(att,np.float32)
+            inj=np.asarray(inj,np.float32)
+            require(res.ndim==2 and res.shape[1]==8192 and
+                    att.shape==(res.shape[0],2048) and
+                    inj.shape==(res.shape[0],4),"Grouped tail shapes")
+            count=res.shape[0]
+            res_p,pad=grouped_tail_pad(res,self.chunk)
+            att_p,_=grouped_tail_pad(att,self.chunk)
+            inj_p,_=grouped_tail_pad(inj,self.chunk)
+            g1,g2=self.passes; outs=[]
+            for s in range(0,res_p.shape[0],self.chunk):
+                put(self.res,res_p[s:s+self.chunk])
+                put(self.att,att_p[s:s+self.chunk])
+                put(self.inj,inj_p[s:s+self.chunk])
+                g1.compute()
+                probs=np.asarray(read(g1.outputs["probs"]),np.float32)
+                probs=probs.reshape(self.chunk,self.n_exp)
+                ids,w=grouped_tail_topk(probs,self.k)
+                put(self.first_in,read(g1.outputs["first"]))
+                put(self.inj2_in,read(g1.outputs["inj2"]))
+                put(self.mixed_in,read(g1.outputs["mixed"]))
+                put_raw(self.ids_in,np.ascontiguousarray(ids))
+                put(self.w_in,w)
+                g2.compute()
+                outs.append(np.asarray(read(g2.outputs["block_output"]),
+                                       np.float32).reshape(self.chunk,8192))
+            return np.concatenate(outs)[:count].copy()
+        def close(self):
+            for g in self.passes:
+                g.close()
+            self.passes=[]
+
     class Embedding(Graph):
         """Gather only requested quantized rows from the read-only GGUF mapping."""
         def __init__(self,wm,n):
@@ -804,9 +1047,12 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
 
     class RecurrentBlock:
         """Candidate state is provided by the caller, never acquired from the worker."""
-        def __init__(self,wm,n,*,tail=None,attention=None):
+        def __init__(self,wm,n,*,tail=None,attention=None,lean=False,
+                     grouped_tail=None):
             self.n=n
+            self.lean=lean
             self.tail=tail
+            self.grouped_tail=grouped_tail
             self.att=attention
             self.owns_tail=tail is None
             self.owns_attention=attention is None
@@ -818,11 +1064,18 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
         def run(self,res,history,state):
             require(res.shape==(self.n,8192),"Residual shape")
             require(history.shape==(CHANNELS,HISTORY) and state.size==STATE_SIZE,"State shape")
-            a,_=self.att.run(res,history,state,audit=False)
-            out=[]
-            for i in range(self.n):
-                row=self.tail.run(res[i:i+1],a["out"][i:i+1],a["prefix_scaled"][i:i+1,256:260],audit=False)
-                out.append(row["block_output"])
+            a,_=self.att.run(res,history,state,audit=False,lean=self.lean)
+            if self.grouped_tail is not None:
+                out=[self.grouped_tail.run(
+                    res,a["out"],a["prefix_scaled"][:,256:260])]
+            else:
+                out=[]
+                for i in range(self.n):
+                    row=self.tail.run(res[i:i+1],a["out"][i:i+1],a["prefix_scaled"][i:i+1,256:260],audit=False)
+                    out.append(row["block_output"])
+            if self.lean:
+                history=np.concatenate((history,a["history_cols"]),axis=1)[:,-HISTORY:].copy()
+                return np.concatenate(out),history,a["final_state"].copy()
             history=np.concatenate((history,a["qkvz"][:,:CHANNELS].T),axis=1)[:,-HISTORY:].copy()
             return np.concatenate(out),history,a["states"][-1].copy()
         def close(self):
@@ -830,4 +1083,5 @@ def make_graphs(b,cpu,cuda,weights,contracts,layer=0):
                 if owns and g is not None:g.close()
 
     return SimpleNamespace(CompleteAttention=CompleteAttention,BlockTail=BlockTail,
+                           GroupedBlockTail=GroupedBlockTail,
                            RecurrentBlock=RecurrentBlock,Embedding=Embedding)
