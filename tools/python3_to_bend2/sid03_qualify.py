@@ -371,11 +371,18 @@ def main(argv=None, *, root=ROOT):
                         help='retained SID03 build run; default resolves the '
                              'newest built ELF for the service')
     parser.add_argument('--timeout', type=int, default=120)
+    parser.add_argument('--keep-runs', type=int, default=1,
+                        help='retained runs kept per service; older qualify '
+                             'receipts for the service are pruned after '
+                             'each qualify (at least 3 receipts kept)')
     args = parser.parse_args(argv)
+    if args.keep_runs < 1:
+        parser.error('--keep-runs must be at least 1')
     root = Path(root).resolve()
     if os.environ.get('PY2BEND_EXECUTION_BACKEND') != 'docker-v1':
         from .docker_toolchain import route_campaign
-        tail = ['--service', args.service, '--timeout', str(args.timeout)]
+        tail = ['--service', args.service, '--timeout', str(args.timeout),
+                '--keep-runs', str(args.keep_runs)]
         if args.run is not None:
             tail += ['--run', str(args.run)]
         routed = route_campaign('sid03_qualify', tail)
@@ -405,6 +412,11 @@ def main(argv=None, *, root=ROOT):
     print('QUALIFY', receipt['status'],
           f"{receipt.get('passed', 0)}/{receipt.get('total', 0)}", flush=True)
     print('REPORT', folder / 'report.json', flush=True)
+    # Receipts are evidence, pass or fail, so retention runs either way;
+    # the just-written receipt and the newest few always survive.
+    from .compile_service import prune_reports
+    prune_reports(root, args.service, keep=args.keep_runs,
+                  protect=(folder,), kinds=('qualify',))
     return 0 if receipt['status'].endswith('_ELF_QUALIFIED_NOT_CERTIFIED') else 2
 
 

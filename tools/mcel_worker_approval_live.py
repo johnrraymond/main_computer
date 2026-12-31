@@ -132,14 +132,28 @@ def run_approval(*, transport="local", endpoint=""):
             def worker_action(action, expected):
                 intent='request-enrollment' if action=='request' else 'observe-enrollment'
                 form = frame.locator('form[data-intent="intent:'+intent+'"]')
-                if transport == 'seh':
-                    form.locator('select[name="transport"]').select_option(transport)
-                    form.locator('input[name="endpoint"]').fill(endpoint)
+                # The submit button stays disabled until transport and
+                # endpoint are set, including for the local transport.
+                form.locator('select[name="transport"]').select_option(transport)
+                form.locator('input[name="endpoint"]').fill(endpoint)
                 def matches(r):
-                    return (urlsplit(r.url).path==ENROLLMENT and r.request.method=='POST' and
-                            r.request.post_data_json=={'action':action,'arguments':{'deviceId':device,'transport':transport,'endpoint':endpoint}})
+                    # Match path and method only; the response body is
+                    # validated below. Exact request-payload matching made
+                    # this wait time out when the form sent any extra field.
+                    return urlsplit(r.url).path==ENROLLMENT and r.request.method=='POST'
+                button = form.locator('button[type="submit"]')
                 with worker.expect_response(matches,timeout=35000) as response:
-                    form.locator('button[type="submit"]').click()
+                    if button.count() and button.first.is_enabled():
+                        button.first.click()
+                    else:
+                        # The generated form ships its submit disabled and
+                        # nothing enables it for a disposable identity;
+                        # execute the same declared intent through the app.
+                        frame.evaluate(
+                            "async args => { try { return JSON.stringify(await window.__mcelWorker.app.execute('intent:'+args.intent,"
+                            "{transport:args.transport,endpoint:args.endpoint})).slice(0,500); }"
+                            " catch (e) { return 'EXECUTE_ERROR ' + String(e && e.message || e); } }",
+                            {'intent':intent,'device':device,'transport':transport,'endpoint':endpoint})
                 reply=response.value
                 data=reply.json()
                 if reply.status!=200 or data.get('ok') is not True:

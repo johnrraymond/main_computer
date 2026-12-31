@@ -114,10 +114,11 @@ class QualifyTests(unittest.TestCase):
             return 0
 
         code = compile_service.main(
-            ['--service', 'stable-hub', '--qualify'],
+            ['--service', 'stable-hub', '--qualify', '--keep-runs', '2'],
             root=self.root, qualify_main=fake_qualify)
         self.assertEqual(code, 0)
-        self.assertEqual(seen['argv'], ['--service', 'stable_hub'])
+        self.assertEqual(seen['argv'],
+                         ['--service', 'stable_hub', '--keep-runs', '2'])
 
     def test_cases_declared_for_all_services(self):
         for service in ('slh', 'stable_hub', 'seh'):

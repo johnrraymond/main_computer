@@ -114,7 +114,7 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 #ba-live-page header{padding:12px 16px;border-bottom:1px solid #344f66}#ba-live-page h1{font-size:18px;margin:0}#ba-live-page p{margin:5px 0}
 #ba-live-chat{overflow:auto;padding:16px;min-height:0;white-space:pre-wrap;overflow-wrap:anywhere}#ba-live-chat>div,#ba-live-chat>details{max-width:860px;margin:0 auto}#ba-live-chat .live-text{padding:12px 0}#ba-live-chat summary{cursor:pointer;list-style:none;height:20px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#ba-live-chat summary::-webkit-details-marker{display:none}#ba-live-chat summary:before{content:attr(data-marker) ' ';color:#a9c2d3}#ba-live-chat details[open]>summary:before{content:'v ';}#ba-live-chat details>div{padding-left:12px}#ba-live-chat details p{padding:4px 8px}#ba-live-prompt{flex:1;min-width:0;background:#172b3f;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:8px;font:inherit;resize:vertical}#ba-live-page button:not(.ba-chat-send){background:#20394e;color:#e5f4ff;border:1px solid #52768e;border-radius:5px;padding:7px 10px;cursor:pointer}#ba-live-page button:disabled{opacity:.4}
 /* Scheduler variant shell: same surfaces as RAG toolbar/workspace. */
-#ba-chat-page,#ba-scheduler-page{height:100%;overflow:auto;padding:16px;box-sizing:border-box;background:#101e2e}
+#ba-chat-page,#ba-scheduler-page,#ba-ring0-agent-page{height:100%;overflow:auto;padding:16px;box-sizing:border-box;background:#101e2e}
 #ba-scheduler{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0;background:#101e2e}
 #ba-scheduler>header{padding:12px 16px;border-bottom:1px solid #344f66;background:#132537}
 #ba-scheduler>header h2{margin:0;font-size:18px}
@@ -137,6 +137,7 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 <button id="ba-canon-open" type="button" aria-pressed="false">Muse Canon<span id="ba-canon-mode-subtitle" class="ba-nav-subtitle">Mode: saved choice</span></button>
 <button id="ba-chat-open" type="button" aria-pressed="false">Stateful Chat</button>
 <button id="ba-scheduler-open" type="button" aria-pressed="false">Byzantine Scheduler<span id="ba-scheduler-backlog-subtitle" class="ba-nav-subtitle">suspect backlog: 0</span></button>
+<button id="ba-ring0-agent-open" type="button" aria-pressed="false">Ring0 Agent<span class="ba-nav-subtitle">protection, without tinkering</span></button>
 <div id="ba-scheduler-subnav" aria-label="Monitor subchats"></div>
 <div id="ba-scheduler-pool-nav" aria-label="Worker pool"></div>
 <div id="ba-rag-nav" hidden><h2>Current experiment</h2>
@@ -175,6 +176,18 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 <h2>Prospective worker offers &middot; fixture clock</h2><p id="ba-chat-qos"></p><div id="ba-chat-offers"></div>
 <h2>Qualification evidence</h2><div id="ba-chat-checks"></div>
 <h2>Remaining stages</h2><p>Hub leases, native inference, real transport, reliability, requester integration and verification (B-G): NOT RUN / unavailable.</p>
+</section>
+<section id="ba-ring0-agent-page" hidden aria-label="Ring0 Agent">
+<h1>Ring0 Agent</h1>
+<p id="ba-ring0-status" role="status">Not yet observed. Open this view to query the live Hub loopback.</p>
+<button id="ba-ring0-refresh" type="button">Refresh observed state</button>
+<div id="ba-ring0-sections"></div>
+<h2>Ask Ring0</h2>
+<div id="ba-ring0-chat" role="region" aria-label="Ring0 conversation"></div>
+<form id="ba-ring0-composer" class="ba-chat-composer"><div class="ba-chat-composer-row">
+<input id="ba-ring0-prompt" type="text" maxlength="1000" placeholder="Ask about protection, cost, trust, or decisions" aria-label="Ask Ring0">
+<button id="ba-ring0-send" class="ba-chat-send" type="submit" aria-label="Ask Ring0">↑</button></div>
+<p class="ba-chat-composer-hint">Answers are projections of observed Hub responses. NOT_TESTED means not wired or unmeasured, never filled in.</p></form>
 </section>
 <!-- BA_LEGACY_VIEW -->
 </main></div>

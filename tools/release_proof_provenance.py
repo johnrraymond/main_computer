@@ -189,12 +189,25 @@ _WORKER_SETTLEMENT = [*_WORKER, '--authorize-mainnet-settlement']
 AUTHORIZED_REFRESH = {
     'paid-work': dict.fromkeys(
         ('R03A', 'R03C', 'R04', 'R05', 'fa02-failed-work', 'fa02-cancelled-offer'), _WORKER),
-    'settlement': dict.fromkeys(
-        ('fa02-testnet-settlement', 'fa09-reserve-sweep', 'fa09-resident-requester'), _WORKER_SETTLEMENT),
-    'enrollment': dict.fromkeys(
-        ('approval', 'fa04-remote-ui'),
-        ['python', '-m', 'tools.mcel_worker_identity_live_acceptance',
-         '--approval-path', '--authorize-disposable-enrollment']),
+    'settlement': {
+        'fa02-testnet-settlement': _WORKER_SETTLEMENT,
+        # fa09 receipts bind to source fingerprint; only their own lanes
+        # can refresh them, the worker producer reuses historical reports.
+        'fa09-reserve-sweep': ['python', '-m', 'tools.slh_seh_lab.live_economy',
+                               '--lane', 'reserve-sweep',
+                               '--authorize-testnet-reserve-sweep'],
+        'fa09-resident-requester': ['python', '-m', 'tools.slh_seh_lab.live_economy',
+                                    '--lane', 'resident-requester',
+                                    '--authorize-resident-requester'],
+    },
+    'enrollment': {
+        'approval': ['python', '-m', 'tools.mcel_worker_identity_live_acceptance',
+                     '--approval-path', '--authorize-disposable-enrollment'],
+        # Remote UI proof is the SEH transport run, not local approval.
+        'fa04-remote-ui': ['python', '-m', 'tools.fa04_seh_acceptance',
+                           '--suite', 'remote-ui',
+                           '--authorize-disposable-enrollment'],
+    },
     'resident': dict.fromkeys(
         ('restart', 'auth-persistence', 'slh-resident-authority', 'slh-resident-lifecycle'),
         ['python', '-m', 'tools.slh_seh_lab.org_msk_passthrough', '--resident']),

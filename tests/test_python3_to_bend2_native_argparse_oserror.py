@@ -80,6 +80,27 @@ int main(int argc,char**argv){
  if(argc>2&&!strcmp(argv[1],"entry-fail")){
   SORef v=so_err("RuntimeError","Organization Service cannot start before administrator bootstrap");
   SORef a[]={v};so_primitive("entry_fail",a,1);return 9;}
+ if(argc>1&&!strcmp(argv[1],"attr")){
+  SORef pa[]={txt("/a/b/c/storage.py")};SORef path=so_primitive("path",pa,1);
+  SORef at[]={path};SORef parents=so_primitive("attr:parents",at,1);
+  SORef la[]={parents};show("parents-len",so_primitive("len",la,1));
+  SORef ia[]={parents,so_num(PY3_SOBJ_INT,2)};SORef p2=so_primitive("index",ia,2);SORef ps[]={p2};show("parents[2]",so_primitive("str",ps,1));
+  SORef qa[]={txt("/a")};SORef qa2[]={so_primitive("path",qa,1),parents};
+  show("contains",so_primitive("in",qa2,2));
+  SORef ra[]={txt("a/b")};SORef rel=so_primitive("path",ra,1);SORef rt[]={rel};
+  SORef rp=so_primitive("attr:parents",rt,1);SORef rl[]={rp};
+  show("rel-parents-len",so_primitive("len",rl,1));
+  SORef ri[]={rp,so_num(PY3_SOBJ_INT,1)};SORef r1=so_primitive("index",ri,2);SORef rs[]={r1};show("rel-parents[1]",so_primitive("str",rs,1));
+  SORef da[]={txt(".")};SORef dot=so_primitive("path",da,1);SORef dt[]={dot};
+  SORef dp=so_primitive("attr:parents",dt,1);SORef dl[]={dp};
+  show("dot-parents-len",so_primitive("len",dl,1));
+  show("path-missing",so_primitive("attr:parentsx",at,1));
+  SORef obj=so_primitive("object:main_computer.slh.storage.MachineRoot",NULL,0);
+  SORef ot[]={obj};show("object-missing",so_primitive("attr:state_dir",ot,1));
+  SORef fg[]={obj,txt("state_dir")};show("getattr-missing",so_primitive("object_field_get",fg,2));
+  show("method-missing",so_primitive("method_error:write",ot,1));
+  show("path-method-missing",so_primitive("method_error:write",at,1));
+  return 0;}
  if(argc>1&&!strcmp(argv[1],"read")){
   SORef a[]={txt("absent.json")};SORef pr=so_primitive("path",a,1);
   SORef b[]={pr,none()};SORef r=so_primitive("read_text",b,2);SOValue*v=so_get(r);
@@ -226,6 +247,32 @@ class NativeParityTests(unittest.TestCase):
             run.stderr.splitlines()[-1],
             'RuntimeError: Organization Service cannot start before '
             'administrator bootstrap')
+
+    def test_path_parents_and_attribute_error_names(self):
+        run = subprocess.run([str(self.exe), 'attr'], capture_output=True,
+                             text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.splitlines(), [
+            'parents-len 4',
+            "parents[2] '/a'",
+            'contains True',
+            'rel-parents-len 2',
+            "rel-parents[1] '.'",
+            'dot-parents-len 0',
+            "path-missing AttributeError: 'pathlib.PosixPath' object has "
+            "no attribute 'parentsx'",
+            "object-missing AttributeError: "
+            "'main_computer.slh.storage.MachineRoot' object has no "
+            "attribute 'state_dir'",
+            "getattr-missing AttributeError: "
+            "'main_computer.slh.storage.MachineRoot' object has no "
+            "attribute 'state_dir'",
+            "method-missing AttributeError: "
+            "'main_computer.slh.storage.MachineRoot' object has no "
+            "attribute 'write'",
+            "path-method-missing AttributeError: "
+            "'pathlib.PosixPath' object has no attribute 'write'",
+        ])
 
     def test_missing_file_error_matches_cpython(self):
         run = subprocess.run([str(self.exe), 'read'], capture_output=True,

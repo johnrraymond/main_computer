@@ -18,6 +18,10 @@ uint64_t nj_native_graph_count(int kind);
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -87,26 +91,53 @@ struct Runtime {
     llama_context *ctx=nullptr;
     llama_batch_ext *batch=nullptr;
     const llama_vocab *vocab=nullptr;
-    int nv=0, pos=0, batch_cap=0;
+    int nv=0, batch_cap=0, nseq=1;
+    bool owns_model=true; // NJ_MULTI02 contexts share one model allocation
+    std::vector<int> pos; // per-sequence next position
     ~Runtime() {
         if(batch) llama_batch_ext_free(batch);
         if(ctx) llama_free(ctx);
-        if(model) llama_model_free(model);
+        if(model && owns_model) llama_model_free(model);
     }
-    void decode(const int * ids, int n, bool all) {
+    void decode_seq(int seq, const int * ids, int n, bool all) {
         need(n>0 && n<=batch_cap, "batch capacity");
+        need(seq>=0 && seq<nseq,"sequence range");
         llama_batch_ext_clear(batch);
         for(int j=0;j<n;j++) {
             need(ids[j]>=0 && ids[j]<nv,"invalid token");
-            int idx=llama_batch_ext_add_token(batch,0,ids[j]);
+            int idx=llama_batch_ext_add_token(batch,seq,ids[j]);
             need(idx==j,"extended batch index");
-            llama_pos p=pos+j;
+            llama_pos p=pos[seq]+j;
             need(llama_batch_ext_set_pos(batch,idx,&p),"position failed");
             need(llama_batch_ext_set_output_logits(batch,idx,all || j==n-1),"logits flag failed");
         }
         need(llama_process(ctx,LLAMA_PROCESS_TYPE_DECODE,batch)==0,"native decode failed");
         llama_synchronize(ctx);
-        pos+=n;
+        pos[seq]+=n;
+    }
+    void decode(const int * ids, int n, bool all) { decode_seq(0,ids,n,all); }
+    // One shared-model forward pass over every sequence: tokens are added as
+    // contiguous per-sequence blocks of k, matching split_equal's layout, so
+    // expert grouping in the graph never crosses a sequence boundary.
+    // claims[s] points at this chunk's first token for sequence s.
+    void decode_mixed(const std::vector<const int*> & claims, int k) {
+        need(int(claims.size())==nseq && k>0 && k*nseq<=batch_cap,"mixed batch capacity");
+        llama_batch_ext_clear(batch);
+        int idx_expect=0;
+        for(int s=0;s<nseq;s++) {
+            for(int j=0;j<k;j++) {
+                int id=claims[s][j];
+                need(id>=0 && id<nv,"invalid token");
+                int idx=llama_batch_ext_add_token(batch,s,id);
+                need(idx==idx_expect++,"extended batch index");
+                llama_pos p=pos[s]+j;
+                need(llama_batch_ext_set_pos(batch,idx,&p),"position failed");
+                need(llama_batch_ext_set_output_logits(batch,idx,true),"logits flag failed");
+            }
+        }
+        need(llama_process(ctx,LLAMA_PROCESS_TYPE_DECODE,batch)==0,"native mixed decode failed");
+        llama_synchronize(ctx);
+        for(int s=0;s<nseq;s++) pos[s]+=k;
     }
     const float *row(int i) {
         auto *r=llama_get_logits_ith(ctx,i); need(r!=nullptr,"missing logits"); return r;
@@ -119,12 +150,21 @@ struct Runtime {
         }
         return best;
     }
-    void prefill(const std::vector<int>& p) {
+    void clear_memory() {
         llama_synchronize(ctx);
         llama_memory_clear(llama_get_memory(ctx),true);
-        pos=0;
-        for(size_t j=0;j<p.size();j+=batch_cap)
-            decode(p.data()+j,int(std::min<size_t>(batch_cap,p.size()-j)),false);
+        std::fill(pos.begin(),pos.end(),0);
+    }
+    // Prefill one sequence in the qualified single-sequence form (chunk-sized
+    // batches, last-token logits only). Caller clears memory first when a
+    // fresh set of sequences is starting.
+    void prefill_seq(int seq, const std::vector<int>& p, int chunk) {
+        for(size_t j=0;j<p.size();j+=size_t(chunk))
+            decode_seq(seq,p.data()+j,int(std::min<size_t>(chunk,p.size()-j)),false);
+    }
+    void prefill(const std::vector<int>& p) {
+        clear_memory();
+        prefill_seq(0,p,batch_cap);
     }
 };
 
@@ -228,9 +268,30 @@ int main(int argc,char **argv) {
         std::string role=argv[2];
         need(role=="worker" || role=="oracle" || role=="ordinary" || role=="candidate","unknown role");
         const char *mode=std::getenv("NJ_NATIVE_VERIFY");
-        need((mode && (std::string(mode)=="1" || std::string(mode)=="2"))==(role=="candidate"),"candidate environment mismatch");
+        need((mode && (std::string(mode)=="1" || std::string(mode)=="2" || std::string(mode)=="3"))==(role=="candidate"),"candidate environment mismatch");
         int gpu=std::stoi(argv[3]), threads=std::stoi(argv[4]), chunk=std::stoi(argv[5]), context=std::stoi(argv[6]), count=std::stoi(argv[7]);
         need(chunk>=2 && chunk<=16 && count>=1 && count<=8192 && threads>0 && gpu>=0 && context>count,"invalid arguments");
+        // Shared-model multi-sequence verification: NJ_NSEQ sequences in one
+        // context, candidate role only, mode 1/3 graph (mode 2 grouping is
+        // single-sequence only in the graph patch).
+        int nseq=1;
+        if(const char * ns=std::getenv("NJ_NSEQ")) nseq=std::stoi(ns);
+        need(nseq>=1 && nseq<=4,"NJ_NSEQ range");
+        need(nseq==1 || (role=="candidate" && mode && (std::string(mode)=="1" || std::string(mode)=="3")),
+             "multi-sequence requires candidate mode 1 or 3");
+        // NJ_MULTI02: one model allocation, NJ_NCTX independent contexts on
+        // concurrent host threads, each running the qualified single-sequence
+        // graph (mode 1/3). This is NOT mixed-sequence batching (NJ_MULTI01,
+        // inexact at level>=2) and does not assume any bottleneck: whether
+        // bandwidth, CPU, or hidden serialization limits scaling is what the
+        // measurement decides. THREADS argument is per-context here.
+        int nctx=1;
+        if(const char * nc=std::getenv("NJ_NCTX")) nctx=std::stoi(nc);
+        need(nctx>=1 && nctx<=6,"NJ_NCTX range");
+        need(nctx==1 || (nseq==1 && role=="candidate" && mode &&
+             (std::string(mode)=="1" || std::string(mode)=="3")),
+             "multi-context requires candidate mode 1 or 3, single-sequence graph");
+        need(nctx==1 || !std::getenv("NJ_CAPTURE_FILE"),"capture callback is not thread-safe");
         // The candidate statically links its own registered backends. Do not
         // scan the host for dynamic DLLs (which could mix incompatible builds).
         llama_backend_init();
@@ -285,24 +346,158 @@ int main(int argc,char **argv) {
         need(llama_model_meta_val_str(rt.model,"general.architecture",arch,sizeof(arch))>0 &&
              std::string(arch)=="qwen4exp","wrong model architecture");
         rt.vocab=llama_model_get_vocab(rt.model); rt.nv=llama_vocab_n_tokens(rt.vocab);
+        auto load_s=elapsed(begin);
         need(rt.nv==248320,"unexpected vocabulary");
+        if(nctx>1) {
+            // NJ_MULTI02 branch: shared model (rt.model), independent
+            // contexts. Sequential control (NJ_CTX_SEQUENTIAL=1) runs the
+            // same contexts one after another in this process; concurrent
+            // runs them on host threads released from one barrier.
+            // Bottleneck is NOT assumed: no DRAM counters are read here, so
+            // scaling results alone cannot name bandwidth vs CPU vs hidden
+            // serialization.
+            bool sequential = std::getenv("NJ_CTX_SEQUENTIAL") &&
+                              std::string(std::getenv("NJ_CTX_SEQUENTIAL"))=="1";
+            std::vector<std::vector<int>> prompts;
+            for(int s=0;s<nctx;s++) {
+                std::string prompt; need(bool(std::getline(std::cin,prompt)) && !prompt.empty(),"missing requester prompt");
+                int n=-llama_tokenize(rt.vocab,prompt.data(),int(prompt.size()),nullptr,0,false,true);
+                need(n>0 && n+count<=context,"prompt outside context");
+                std::vector<int> p(n);
+                need(llama_tokenize(rt.vocab,prompt.data(),int(prompt.size()),p.data(),n,false,true)==n,"tokenize failed");
+                if(!p.empty() && p[0]==llama_vocab_bos(rt.vocab)) p.erase(p.begin());
+                prompts.push_back(p);
+            }
+            std::vector<Runtime> ctxs(nctx);
+            auto ctx_begin=clock_tn::now();
+            for(int s=0;s<nctx;s++) {
+                auto cp2=llama_context_default_params();
+                cp2.n_ctx=context; cp2.n_batch=chunk; cp2.n_ubatch=chunk;
+                cp2.n_seq_max=1; cp2.n_threads=threads; cp2.n_threads_batch=threads;
+                cp2.n_rs_seq=0; cp2.moe_cache_size=0;
+                cp2.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;
+                ctxs[s].model=rt.model; ctxs[s].owns_model=false;
+                ctxs[s].vocab=rt.vocab; ctxs[s].nv=rt.nv;
+                ctxs[s].ctx=llama_init_from_model(rt.model,cp2);
+                need(ctxs[s].ctx!=nullptr,"multi-context creation failed");
+                ctxs[s].batch=llama_batch_ext_init(ctxs[s].ctx);
+                need(ctxs[s].batch!=nullptr,"multi-context batch init failed");
+                ctxs[s].batch_cap=chunk; ctxs[s].nseq=1; ctxs[s].pos.assign(1,0);
+            }
+            double ctx_create_s=elapsed(ctx_begin);
+            std::cout<<std::setprecision(10)<<"NJ {\"ready\":true,\"load_seconds\":"<<load_s
+                     <<",\"nctx\":"<<nctx<<",\"sequential\":"<<(sequential?"true":"false")
+                     <<",\"threads_per_context\":"<<threads
+                     <<",\"context_create_seconds\":"<<ctx_create_s<<",\"prompt_ids\":[";
+            for(int s=0;s<nctx;s++){ if(s) std::cout<<','; std::cout<<json_array(prompts[s]); }
+            std::cout<<"],\"cuda_available\":"<<(cuda?"true":"false")
+                     <<",\"ggml_commit\":\""<<ggml_commit()<<"\",\"vocab\":"<<rt.nv<<"}"<<std::endl;
+            std::string line;
+            while(std::getline(std::cin,line)) {
+                if(line=="QUIT") break;
+                std::istringstream in(line); std::string word; in>>word;
+                need(word=="VERIFY" || word=="SCORE","verifier only accepts token claims");
+                bool audit=word=="VERIFY";
+                std::vector<int> claim; int id;
+                while(in>>id) { need(id>=0 && id<rt.nv,"claim token range"); claim.push_back(id); }
+                need(in.eof() && claim.size()==size_t(count)*size_t(nctx),"claim length/format");
+                struct Res { std::vector<int> pred; std::vector<std::string> dig;
+                             double start=0,end=0,hash_s=0,prefill_s=0; std::string error; };
+                std::vector<Res> res(nctx);
+                auto wall_begin=clock_tn::now();
+                std::mutex m; std::condition_variable cv; int arrived=0; bool go=false;
+                auto work=[&](int s){
+                    try {
+                        if(!sequential) {
+                            std::unique_lock<std::mutex> lk(m);
+                            if(++arrived==nctx){ go=true; cv.notify_all(); }
+                            else cv.wait(lk,[&]{ return go; });
+                        }
+                        res[s].start=elapsed(wall_begin);
+                        Runtime & r=ctxs[s];
+                        r.prefill(prompts[s]);
+                        res[s].prefill_s=elapsed(wall_begin)-res[s].start;
+                        auto record=[&](const float *row){
+                            res[s].pred.push_back(r.argmax(row));
+                            if(audit){
+                                auto h0=clock_tn::now(); unsigned char d[32];
+                                sha256_hash(d,reinterpret_cast<const unsigned char*>(row),
+                                            size_t(r.nv)*sizeof(float));
+                                res[s].dig.push_back(hex(d)); res[s].hash_s+=elapsed(h0);
+                            }
+                        };
+                        record(r.row(-1));
+                        const int * mine=claim.data()+size_t(s)*count;
+                        for(int j=0;j<count-1;j+=chunk) {
+                            int k=std::min(chunk,count-1-j);
+                            r.decode(mine+j,k,true);
+                            for(int i=0;i<k;i++) record(r.row(i));
+                        }
+                        need(int(res[s].pred.size())==count,"multi-context prediction count");
+                    } catch(const std::exception &e) { res[s].error=e.what(); }
+                    res[s].end=elapsed(wall_begin);
+                };
+                if(sequential) { for(int s=0;s<nctx;s++) work(s); }
+                else {
+                    std::vector<std::thread> th;
+                    for(int s=0;s<nctx;s++) th.emplace_back(work,s);
+                    for(auto &t:th) t.join();
+                }
+                double total=elapsed(wall_begin);
+                for(int s=0;s<nctx;s++) need(res[s].error.empty(),res[s].error.c_str());
+                double hash_s=0; for(auto &r:res) hash_s+=r.hash_s;
+                std::cout<<"NJ {\"seconds_including_hash\":"<<total
+                         <<",\"hash_seconds\":"<<hash_s
+                         <<",\"seconds\":"<<total
+                         <<",\"nctx\":"<<nctx<<",\"sequential\":"<<(sequential?"true":"false")
+                         <<",\"axis2_graph_builds\":"<<nj_native_graph_count(0)
+                         <<",\"indexed_graph_builds\":"<<nj_native_graph_count(1)
+                         <<",\"per_context\":[";
+                for(int s=0;s<nctx;s++){
+                    if(s) std::cout<<',';
+                    std::cout<<"{\"start_offset_s\":"<<res[s].start
+                             <<",\"end_offset_s\":"<<res[s].end
+                             <<",\"seconds\":"<<res[s].end-res[s].start
+                             <<",\"prefill_seconds\":"<<res[s].prefill_s
+                             <<",\"hash_seconds\":"<<res[s].hash_s<<'}';
+                }
+                std::cout<<"],\"predicted\":[";
+                bool first=true;
+                for(int s=0;s<nctx;s++) for(int v:res[s].pred){ if(!first) std::cout<<','; first=false; std::cout<<v; }
+                std::cout<<"],\"row_sha256\":[";
+                first=true;
+                for(int s=0;s<nctx;s++) for(auto &h:res[s].dig){ if(!first) std::cout<<','; first=false; std::cout<<'"'<<h<<'"'; }
+                std::cout<<"]}"<<std::endl;
+            }
+            return 0;
+        }
         auto cp=llama_context_default_params();
-        cp.n_ctx=context; cp.n_batch=chunk; cp.n_ubatch=chunk;
-        cp.n_seq_max=1; cp.n_threads=threads; cp.n_threads_batch=threads;
+        // n_ctx is split across sequences; scale it so each sequence keeps
+        // the requested per-sequence context. One ubatch holds every
+        // sequence's chunk so they share a single forward pass.
+        cp.n_ctx=context*nseq; cp.n_batch=chunk*nseq; cp.n_ubatch=chunk*nseq;
+        cp.n_seq_max=nseq; cp.n_threads=threads; cp.n_threads_batch=threads;
         cp.n_rs_seq=0; cp.moe_cache_size=0; cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;
         const char * cap = std::getenv("NJ_CAPTURE_FILE");
         if (cap) { nj_capture_file = std::fopen(cap, "w"); need(nj_capture_file != nullptr, "capture file open failed"); cp.cb_eval = nj_capture_cb; }
         rt.ctx=llama_init_from_model(rt.model,cp); need(rt.ctx!=nullptr,"context creation failed");
-        rt.batch=llama_batch_ext_init(rt.ctx); need(rt.batch!=nullptr,"batch init failed"); rt.batch_cap=chunk;
-        auto load_s=elapsed(begin);
-        std::string prompt; need(bool(std::getline(std::cin,prompt)) && !prompt.empty(),"missing requester prompt");
-        int n=-llama_tokenize(rt.vocab,prompt.data(),int(prompt.size()),nullptr,0,false,true);
-        need(n>0 && n+count<=context,"prompt outside context");
-        std::vector<int> p(n);
-        need(llama_tokenize(rt.vocab,prompt.data(),int(prompt.size()),p.data(),n,false,true)==n,"tokenize failed");
-        if(!p.empty() && p[0]==llama_vocab_bos(rt.vocab)) p.erase(p.begin()); // worker parity: installed tokenize adds no BOS
-        std::cout<<std::setprecision(10)<<"NJ {\"ready\":true,\"load_seconds\":"<<load_s<<",\"prompt_ids\":"<<json_array(p)
-                 <<",\"cuda_available\":"<<(cuda?"true":"false")<<",\"ggml_commit\":\""<<ggml_commit()<<"\",\"vocab\":"<<rt.nv<<"}"<<std::endl;
+        rt.batch=llama_batch_ext_init(rt.ctx); need(rt.batch!=nullptr,"batch init failed");
+        rt.batch_cap=chunk*nseq; rt.nseq=nseq; rt.pos.assign(nseq,0);
+        std::vector<std::vector<int>> prompts;
+        for(int s=0;s<nseq;s++) {
+            std::string prompt; need(bool(std::getline(std::cin,prompt)) && !prompt.empty(),"missing requester prompt");
+            int n=-llama_tokenize(rt.vocab,prompt.data(),int(prompt.size()),nullptr,0,false,true);
+            need(n>0 && n+count<=context,"prompt outside context");
+            std::vector<int> p(n);
+            need(llama_tokenize(rt.vocab,prompt.data(),int(prompt.size()),p.data(),n,false,true)==n,"tokenize failed");
+            if(!p.empty() && p[0]==llama_vocab_bos(rt.vocab)) p.erase(p.begin()); // worker parity: installed tokenize adds no BOS
+            prompts.push_back(p);
+        }
+        const std::vector<int> & p=prompts[0];
+        std::cout<<std::setprecision(10)<<"NJ {\"ready\":true,\"load_seconds\":"<<load_s<<",\"nseq\":"<<nseq<<",\"prompt_ids\":";
+        if(nseq==1) std::cout<<json_array(p);
+        else { std::cout<<'['; for(int s=0;s<nseq;s++){ if(s) std::cout<<','; std::cout<<json_array(prompts[s]); } std::cout<<']'; }
+        std::cout<<",\"cuda_available\":"<<(cuda?"true":"false")<<",\"ggml_commit\":\""<<ggml_commit()<<"\",\"vocab\":"<<rt.nv<<"}"<<std::endl;
         std::string line;
         while(std::getline(std::cin,line)) {
             if(line=="QUIT") break;
@@ -314,11 +509,12 @@ int main(int argc,char **argv) {
                 std::string word; in>>word; need(word=="VERIFY" || word=="SCORE","verifier only accepts token claims");
                 audit=word=="VERIFY";
                 int id; while(in>>id) { need(id>=0 && id<rt.nv,"claim token range"); claim.push_back(id); }
-                need(in.eof() && claim.size()==size_t(count),"claim length/format");
+                need(in.eof() && claim.size()==size_t(count)*size_t(nseq),"claim length/format");
             }
             double hash_s=0;
-            begin=clock_tn::now(); rt.prefill(p);
-            auto prefill_s=elapsed(begin);
+            begin=clock_tn::now();
+            double prefill_s=0;
+            if(nseq==1) { rt.prefill(p); prefill_s=elapsed(begin); }
             auto record=[&](const float *r) {
                 int v=rt.argmax(r); predicted.push_back(v);
                 if(audit) {
@@ -328,7 +524,52 @@ int main(int argc,char **argv) {
                 }
                 return v;
             };
-            if(role=="worker") {
+            if(nseq>1) {
+                // Prefill each sequence in qualified single-sequence form,
+                // capturing its prompt prediction, then verify all sequences
+                // together in mixed chunks of `chunk` tokens per sequence.
+                // Results flatten sequence-major: script s occupies
+                // [s*count,(s+1)*count).
+                rt.clear_memory();
+                std::vector<std::vector<int>> pred(nseq);
+                std::vector<std::vector<std::string>> dig(nseq);
+                auto record_seq=[&](int s,const float *r){
+                    pred[s].push_back(rt.argmax(r));
+                    if(audit){
+                        auto h0=clock_tn::now(); unsigned char d[32];
+                        sha256_hash(d,reinterpret_cast<const unsigned char *>(r),size_t(rt.nv)*sizeof(float));
+                        dig[s].push_back(hex(d)); hash_s+=elapsed(h0);
+                    }
+                };
+                for(int s=0;s<nseq;s++) {
+                    rt.prefill_seq(s,prompts[s],chunk);
+                    record_seq(s,rt.row(-1)); // prompt predicts claim[s][0]
+                }
+                prefill_s=elapsed(begin);
+                for(int j=0;j<count-1;j+=chunk) {
+                    int k=std::min(chunk,count-1-j);
+                    if(k==1) {
+                        // A 1-token-per-sequence ubatch is outside the exact
+                        // graph shape; finish serially per sequence instead
+                        // of silently dropping to ordinary grouping.
+                        for(int s=0;s<nseq;s++) {
+                            rt.decode_seq(s,claim.data()+size_t(s)*count+j,1,true);
+                            record_seq(s,rt.row(0));
+                        }
+                    } else {
+                        std::vector<const int*> ptrs;
+                        for(int s=0;s<nseq;s++) ptrs.push_back(claim.data()+size_t(s)*count+j);
+                        rt.decode_mixed(ptrs,k);
+                        for(int s=0;s<nseq;s++)
+                            for(int i=0;i<k;i++) record_seq(s,rt.row(s*k+i));
+                    }
+                }
+                for(int s=0;s<nseq;s++) {
+                    need(int(pred[s].size())==count,"multi-sequence prediction count");
+                    predicted.insert(predicted.end(),pred[s].begin(),pred[s].end());
+                    hashes.insert(hashes.end(),dig[s].begin(),dig[s].end());
+                }
+            } else if(role=="worker") {
                 auto *r=rt.row(-1);
                 for(int i=0;i<count;i++) {
                     int t=record(r); claim.push_back(t);

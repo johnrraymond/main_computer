@@ -911,6 +911,8 @@ class Host:
         self.rag_simulation=RagSimulation(self.root/'rag-live',schedule=schedule)
         from tools.stable_hub_lab.agent_live import AgentLive
         self.agent_live=AgentLive(self.root/'agent-live',ROOT)
+        from tools.ring0_agent_live import Ring0HubSession
+        self.ring0=Ring0HubSession(ROOT)
         self.canon_agent=AgentLive(self.root/'canon-rag',ROOT);self.canon_state=canon_seat_state(live_ai=self.canon_live_ai,mode=self.canon_mode,ring0_available=self.canon_ring0_available,monitor_workers=len(monitor_verifiers),ring0_price=self.canon_ring0_price,agent_live=self.canon_agent)
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args): pass
@@ -937,7 +939,7 @@ class Host:
                     except (ValueError,TypeError,KeyError,OSError) as e:self.send(400,{'error':str(e)})
                     return
                 if not self.local() or self.headers.get('Origin')!=f'http://127.0.0.1:{self.server.server_port}' or self.headers.get('X-BA-Token')!=outer.token:return self.send(403,{'error':'invalid local session authority'})
-                if self.path not in ('/api/experiment','/api/lab-evaluator','/api/monitor','/api/canon','/api/bastion','/api/rag-simulation','/api/agent-live','/api/stateful-chat','/api/scheduler'):return self.send(404,{'error':'unknown route'})
+                if self.path not in ('/api/experiment','/api/lab-evaluator','/api/monitor','/api/canon','/api/bastion','/api/rag-simulation','/api/agent-live','/api/stateful-chat','/api/scheduler','/api/ring0'):return self.send(404,{'error':'unknown route'})
                 try:
                     length=int(self.headers.get('Content-Length','0'))
                     if not 0<length<=32768 or self.headers.get('Content-Type')!='application/json':raise ValueError('invalid request body')
@@ -946,6 +948,11 @@ class Host:
                         if not isinstance(data,dict) or data.get('action') not in ('status','mark','validate','consent','regenerate','replay','add-natural-chat','add-fault-chat','add-pristine-chat','add-isolated-fault-chat','add-live-natural-chat','add-live-fault-chat','add-live-pristine-chat','add-live-isolated-fault-chat','set-default','blackball','reset-run'):raise ValueError('Invalid Scheduler request')
                         from tools.byzantine_scheduler_smoke import scheduler_chat
                         return self.send(200,scheduler_chat(data['action'],data.get('prompt'),data))
+                    if self.path=='/api/ring0':
+                        if data=={'action':'status'}:return self.send(200,outer.ring0.snapshot())
+                        if isinstance(data,dict) and set(data)=={'action','question'} and data['action']=='ask' and isinstance(data['question'],str) and 0<len(data['question'])<=1000:
+                            return self.send(200,outer.ring0.ask(data['question']))
+                        raise ValueError('Invalid Ring0 request')
                     if self.path=='/api/stateful-chat':
                         if data != {'action':'qualify','stage':'A'}:raise ValueError('Only HCE stage A offline qualification is available')
                         from tools.stable_hub_lab.stateful_chat import qualify
@@ -1003,7 +1010,7 @@ class Host:
         # Reject new campaigns and pause the current writer before tearing down
         # the HTTP host. The journal remains available for explicit resume.
         try:
-            self.agent_live.close();self.canon_agent.close()
+            self.agent_live.close();self.canon_agent.close();self.ring0.close()
             self.rag_simulation.close()
             self.monitor.close()
             self.manager.close()

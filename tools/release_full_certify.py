@@ -84,8 +84,19 @@ def main(argv=None) -> int:
                 src = Path('runtime/reports') / receipt
                 dst = Path(args.candidate_root) / 'runtime/reports' / receipt
                 if src.is_dir() and not dst.exists():
-                    shutil.copytree(src, dst)
-                    print('FULL_CERTIFY PROVISIONED receipts', receipt, flush=True)
+                    # Validators read report JSON only. Copying whole
+                    # report trees dragged tens of gigabytes of run
+                    # artifacts into every candidate.
+                    copied = 0
+                    for report in src.rglob('*.json'):
+                        if report.stat().st_size > 5_000_000:
+                            continue
+                        target = dst / report.relative_to(src)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(report, target)
+                        copied += 1
+                    if copied:
+                        print('FULL_CERTIFY PROVISIONED receipts', receipt, copied, flush=True)
         print(f'FULL_CERTIFY STEP {name} exit={result.returncode}', flush=True)
         # Bind and attest runs end NO_GO because their report is computed
         # before the write; judge them by their postcondition instead.

@@ -2008,11 +2008,12 @@ class Compiler:
             def branch(i):
                 if i==len(rows):
                     if native_fallback is not None:return native_fallback(v)
-                    fail=bad('AttributeError','unknown instance method '+name)
-                    # A linked source writer and an ordinary FILE may both
-                    # expose flush(). Preserve actual FILE effects by kind.
-                    if name=='flush' and not explicit:
-                        return self.check(self.raw('is_file_handle',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,[self.raw('file_flush',[receiver])],fail))
+                    fail=[self.raw('method_error:'+name,[receiver])]
+                    # A linked source class and an ordinary FILE may both
+                    # expose read/write/flush/close (SLH closure has a
+                    # source write()). Preserve actual FILE effects by kind.
+                    if name in ('read','write','flush','close') and len(explicit)==(1 if name=='write' else 0) and not n.keywords:
+                        return self.check(self.raw('is_file_handle',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,[self.raw('file_'+name,[receiver,*v[1:]])],fail))
                     return fail
                 m,c,owner,oc,f=rows[i]
                 try:
@@ -2091,7 +2092,7 @@ class Compiler:
                 return self.eval_nodes(nodes[len(explicit):],sc,"String",cap,lambda extra:invoke([(*v[1:],*extra)[i] for i in order]))
             def branch(i):
                 if i==len(rows):
-                    fail=bad("AttributeError","unknown instance method "+name)
+                    fail=[self.raw("method_error:"+name,[receiver])]
                     if name=="close":
                         filecall=bind([],{},[],[],lambda _:[self.raw("file_close",[receiver])])
                         return self.check(self.raw("is_file_handle",[receiver]),"String",cap,lambda flag:self.truth(flag,"String",cap,filecall,fail))
@@ -2606,7 +2607,7 @@ class Compiler:
                 def branch(i):
                     if i==len(rows):
                         if native_fallback is not None:return native_fallback(pos,kw,caps)
-                        return self.check(self.rawtext('text','unknown instance method '+name),'String',caps,lambda r:[self.raw('error:AttributeError',[r])])
+                        return [self.raw('method_error:'+name,[receiver])]
                     m,c,owner,oc,f=rows[i]
                     yes=self.bind_packed(sc,f,pos,kw,caps,lambda args:self.check(self.raw('module',['frame']),'String',list(dict.fromkeys(caps+args)),lambda root:[self.call(self.label(owner,oc+'.'+name),root,*args)]))
                     return self.check(self.raw('isclass:'+m.name+'.'+c,[receiver]),'String',caps,lambda flag:self.truth(flag,'String',caps,yes,branch(i+1)))
@@ -3128,7 +3129,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 return [self.raw(cmd,[receiver,*args])]
             def branch(i):
                 if i==len(candidates):
-                    fail=bad('AttributeError','unknown instance method '+name,cap)
+                    fail=[self.raw('method_error:'+name,[receiver])]
                     if name=='close':
                         filecall=bound([],{},[],[],lambda _:[self.raw('file_close',[receiver])])
                         return self.check(self.raw('is_file_handle',[receiver]),'String',cap,lambda flag:self.truth(flag,'String',cap,filecall,fail))
@@ -3257,7 +3258,7 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
             elif name=='get':
                 no=self.check(self.raw('true'),'String',cap,lambda flag:self.check(self.raw('none'),'String',cap+[flag],lambda nil:[self.raw('queue_get',[v[0],flag,nil])]))
             else:
-                no=self.check(self.rawtext('text','unknown instance method '+name),'String',cap,lambda msg:[self.raw('error:AttributeError',[msg])])
+                no=[self.raw('method_error:'+name,[v[0]])]
             return self.check(self.raw('ctxvar_is',[v[0]]),'String',cap,lambda flag:self.truth(flag,'String',cap,yes,no))
         return self.linked_method_call(n,sc,name,self.method_rows(name),native_fallback=fallback)
     def context_run(self,n,sc,target):
@@ -4516,7 +4517,11 @@ def SOThread.run_ready(ready: Bool,thread: String) -> IO(Unit):
                 def dispatch(v):
                     args=[v[i+1] for i in order]
                     def branch(i):
-                        if i==len(candidates):return self.check(self.rawtext('text','unknown instance method'),'String',[],lambda msg:[self.raw('error:AttributeError',[msg])])
+                        if i==len(candidates):
+                            fail=[self.raw('method_error:'+name,[v[0]])]
+                            if name in ('read','write','flush','close') and len(n.args)==(1 if name=='write' else 0) and not n.keywords:
+                                return self.check(self.raw('is_file_handle',[v[0]]),'String',['frame',*v],lambda flag:self.truth(flag,'String',['frame',*v],[self.raw('file_'+name,[v[0],*args])],fail))
+                            return fail
                         m,c,_=candidates[i];caps=['frame',*v];yes=self.check(self.raw('module',['frame']),'String',caps,lambda root:[self.call(self.label(m,c+'.'+name),root,v[0],*args)])
                         return self.check(self.raw('isclass:'+m.name+'.'+c,[v[0]]),'String',caps,lambda b:self.truth(b,'String',caps,yes,branch(i+1)))
                     return branch(0)

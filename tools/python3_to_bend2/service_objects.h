@@ -413,6 +413,24 @@ static inline const char *so_type_key(SOValue *x){
     default:return NULL;
     }
 }
+/* CPython-shaped AttributeError naming the object type and attribute, so a
+ * missing-attribute failure is self-diagnosing instead of generic. */
+static inline SORef so_attr_error(SOValue *x,const char *name){
+    char message[1024];
+    if(x&&x->kind==PY3_SOBJ_MODULE){snprintf(message,sizeof message,"module '%s' has no attribute '%s'",x->tag?x->tag:"?",name?name:"?");return so_err("AttributeError",message);}
+    const char *type=x?so_type_key(x):NULL;
+    if(!type&&x&&x->tag)type=x->tag;
+    if(!type&&x&&x->kind==PY3_SOBJ_STAT)type="os.stat_result";
+    if(!type&&x&&x->kind==PY3_SOBJ_FILE)type="io.TextIOWrapper";
+    if(!type&&x&&x->kind==PY3_SOBJ_PARSER)type="argparse.ArgumentParser";
+    if(!type&&x&&x->kind==PY3_SOBJ_EVENT)type="threading.Event";
+    if(!type&&x&&x->kind==PY3_SOBJ_LOCK)type="threading.Lock";
+    if(!type&&x&&x->kind==PY3_SOBJ_THREAD)type="threading.Thread";
+    if(!type&&x&&x->kind==PY3_SOBJ_CALLBACK)type="builtins.function";
+    if(!type)type="builtins.object";
+    snprintf(message,sizeof message,"'%s' object has no attribute '%s'",type,name?name:"?");
+    return so_err("AttributeError",message);
+}
 /* A literal Enum is a type descriptor with strongly owned, immutable members.
  * Equal scalar values are aliases of the first declaration, as in CPython. */
 static inline int so_enum_is(SOValue *t){return t&&t->kind==PY3_SOBJ_TYPE_REF&&t->enum_type;}
@@ -2509,6 +2527,22 @@ static inline SORef so_path_parts(SOValue *v){
     while(*p){const char *q=strchr(p,'/');size_t n=q?(size_t)(q-p):strlen(p);if(!n)return so_err("ValueError","noncanonical native path");SORef part=so_text_span(p,n);if(!part||!so_add(out,0,part))return 0;if(!q)break;p=q+1;}
     return result;
 }
+/* Path.parents as a tuple of ancestor paths, nearest first. Indexing,
+ * length, iteration and containment match CPython's _PathParents sequence;
+ * the tuple type itself is the named boundary. */
+static inline SORef so_path_parents(SORef a){
+    SOValue *v=so_get(a);if(!so_lexical_path(v))return so_err("TypeError","parents requires native Path");
+    SORef result=so_new(PY3_SOBJ_TUPLE);SOValue *out=so_get(result);if(!out)return 0;
+    SORef cur=a;
+    for(;;){
+        SORef parent=so_path_op(27,cur,0);SOValue *pv=so_get(parent),*cv=so_get(cur);
+        if(!pv||pv->kind==PY3_SOBJ_ERROR)return parent;
+        if(!strcmp(pv->text,cv->text))break;
+        if(!so_add(out,0,parent))return 0;
+        cur=parent;
+    }
+    return result;
+}
 static inline SORef so_path_expanduser(SOValue *v){
     if(!v||v->kind!=PY3_SOBJ_PATH)return so_err("TypeError","Path.expanduser requires a Path");
     if(v->text[0]!='~')return v->identity;
@@ -4124,19 +4158,20 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if((PREFIX("get:")||PREFIX("getg:"))&&n==1&&x->kind==PY3_SOBJ_FRAME){int global=cmd[3]=='g';SOValue *f=global?so_global_frame(x):x;if(!f)return 0;SORef r=so_named(f,cmd+(global?5:4));return r?r:so_err(global?"NameError":"UnboundLocalError","unbound name");}
     if((PREFIX("put:")||PREFIX("putg:"))&&n==2&&x->kind==PY3_SOBJ_FRAME){int global=cmd[3]=='g';SOValue *f=global?so_global_frame(x):x;if(!f)return 0;return so_put_name(f,cmd+(global?5:4),b)?so_new(PY3_SOBJ_NONE):0;}
     if(CMD("attr:pid")&&n==1&&x->kind==PY3_SOBJ_PROCESS_IDENTITY)return so_num(PY3_SOBJ_INT,x->num);
-    if(PREFIX("attr:")&&n==1){if(x->kind==PY3_SOBJ_CALLBACK){SORef meta=so_named(x,cmd+5);return meta?meta:so_err("AttributeError","callback metadata outside supported domain");}
+    if(PREFIX("attr:")&&n==1){if(x->kind==PY3_SOBJ_CALLBACK){SORef meta=so_named(x,cmd+5);return meta?meta:so_attr_error(x,cmd+5);}
         if(x->kind==PY3_SOBJ_TYPEVAR&&!strcmp(cmd+5,"__name__"))return so_text(PY3_SOBJ_STR,x->text);
-        if(x->kind==PY3_SOBJ_ENUM_MEMBER){if(!strcmp(cmd+5,"name")||!strcmp(cmd+5,"value")){SORef r=so_named(x,cmd+5);if(r)return r;}return so_err("AttributeError","enum member attribute outside admitted domain");}
-        if(x->kind==PY3_SOBJ_TYPE_REF){if(so_enum_is(x)){SORef member=so_named(x,cmd+5);if(member)return member;}if(x->num&&!strcmp(cmd+5,"__init__")){SORef init=so_named(x,"__init__");return init?init:so_err("AttributeError","missing initializer");}if(!strcmp(cmd+5,"__name__")){const char *dot=strrchr(x->text,'.');return so_text(PY3_SOBJ_STR,dot?dot+1:x->text);}return so_err("AttributeError","type descriptor attribute outside supported domain");}
-        if(x->kind==PY3_SOBJ_DATACLASS_FIELD){if(!strcmp(cmd+5,"name"))return so_text(PY3_SOBJ_STR,x->text);SORef meta=so_named(x,cmd+5);if(meta)return meta;return so_err("AttributeError","dataclass field metadata not admitted");}if(x->kind==PY3_SOBJ_TLS_CONTEXT)return so_tls_attr(x,cmd+5);if(x->kind==PY3_SOBJ_UUID)return so_uuid_attr(x,cmd+5);
+        if(x->kind==PY3_SOBJ_ENUM_MEMBER){if(!strcmp(cmd+5,"name")||!strcmp(cmd+5,"value")){SORef r=so_named(x,cmd+5);if(r)return r;}return so_attr_error(x,cmd+5);}
+        if(x->kind==PY3_SOBJ_TYPE_REF){if(so_enum_is(x)){SORef member=so_named(x,cmd+5);if(member)return member;}if(x->num&&!strcmp(cmd+5,"__init__")){SORef init=so_named(x,"__init__");return init?init:so_err("AttributeError","missing initializer");}if(!strcmp(cmd+5,"__name__")){const char *dot=strrchr(x->text,'.');return so_text(PY3_SOBJ_STR,dot?dot+1:x->text);}return so_attr_error(x,cmd+5);}
+        if(x->kind==PY3_SOBJ_DATACLASS_FIELD){if(!strcmp(cmd+5,"name"))return so_text(PY3_SOBJ_STR,x->text);SORef meta=so_named(x,cmd+5);if(meta)return meta;return so_attr_error(x,cmd+5);}if(x->kind==PY3_SOBJ_TLS_CONTEXT)return so_tls_attr(x,cmd+5);if(x->kind==PY3_SOBJ_UUID)return so_uuid_attr(x,cmd+5);
         if(x->kind==PY3_SOBJ_EXC&&x->count){SOValue *e=so_get(x->items[0].v);if(!strcmp(cmd+5,"__cause__"))return e->exception_cause?e->exception_cause:so_new(PY3_SOBJ_NONE);SORef r=so_named(e,cmd+5);if(r)return r;}
         if(x->exception_record){if(!strcmp(cmd+5,"args"))return x->exception_args?x->exception_args:so_err("RuntimeError","exception record not initialized");if(!strcmp(cmd+5,"__cause__"))return x->exception_cause?x->exception_cause:so_new(PY3_SOBJ_NONE);}
-        if(x->kind==PY3_SOBJ_OBJECT||x->kind==PY3_SOBJ_STAT){SORef r=so_named(x,cmd+5);return r?r:so_err("AttributeError","missing attribute");}
+        if(x->kind==PY3_SOBJ_OBJECT||x->kind==PY3_SOBJ_STAT){SORef r=so_named(x,cmd+5);return r?r:so_attr_error(x,cmd+5);}
         if(x->kind==PY3_SOBJ_FILE&&!strcmp(cmd+5,"name"))return x->file_descriptor_name?so_num(PY3_SOBJ_INT,strtol(x->text,NULL,10)):so_text(PY3_SOBJ_STR,x->text);
         if(x->kind==PY3_SOBJ_FILE&&!strcmp(cmd+5,"closed"))return BOOL(!x->file);
         if(so_lexical_path(x)&&!strcmp(cmd+5,"parts"))return so_path_parts(x);
         if(so_lexical_path(x)&&!strcmp(cmd+5,"parent"))return so_path_op(27,a,0);
-        if(so_lexical_path(x)&&!strcmp(cmd+5,"name"))return so_path_op(33,a,0);return so_err("AttributeError","missing attribute");}
+        if(so_lexical_path(x)&&!strcmp(cmd+5,"parents"))return so_path_parents(a);
+        if(so_lexical_path(x)&&!strcmp(cmd+5,"name"))return so_path_op(33,a,0);return so_attr_error(x,cmd+5);}
     if(PREFIX("attrset:")&&n==2&&x->kind==PY3_SOBJ_ENUM_MEMBER)return so_err("AttributeError","enum members are immutable");
     if(PREFIX("attrset:")&&n==2&&x->kind==PY3_SOBJ_TYPE_REF){if(x->num&&!strcmp(cmd+8,"__init__")&&y->kind==PY3_SOBJ_CALLBACK)return so_put_name(x,"__init__",b)?so_new(PY3_SOBJ_NONE):0;return so_err("AttributeError","type attribute mutation outside admitted constructor domain");}
     if(PREFIX("attrset:")&&n==2&&x->kind==PY3_SOBJ_TLS_CONTEXT)return so_tls_attrset(x,cmd+8,y);
@@ -4212,6 +4247,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
     if(CMD("is_ws_connection")&&n==1)return BOOL(x->kind==PY3_SOBJ_WS_CONNECTION);
     if(CMD("is_ws_server")&&n==1)return BOOL(x->kind==PY3_SOBJ_WS_SERVER);
     if(CMD("is_file_handle")&&n==1)return BOOL(x->kind==PY3_SOBJ_FILE);
+    if(PREFIX("method_error:")&&n==1)return so_attr_error(x,cmd+13);
     if(PREFIX("isexact:")&&n==1){const char *k=cmd+8;return BOOL((!strcmp(k,"int")&&(x->kind==PY3_SOBJ_INT||x->kind==PY3_SOBJ_BIGINT))||(!strcmp(k,"bool")&&x->kind==PY3_SOBJ_BOOL)||(!strcmp(k,"str")&&so_text_value(x))||(!strcmp(k,"dict")&&x->kind==PY3_SOBJ_DICT)||(!strcmp(k,"list")&&x->kind==PY3_SOBJ_LIST)||(!strcmp(k,"tuple")&&x->kind==PY3_SOBJ_TUPLE)||(!strcmp(k,"set")&&x->kind==PY3_SOBJ_SET));}
     if(PREFIX("isinstance:")&&n==1)return BOOL(so_isinstance_kind(x,cmd+11));
     if((PREFIX("isinstance_any:")||PREFIX("exception_is:"))&&n==1){
@@ -4460,7 +4496,7 @@ static inline SORef so_primitive(const char *cmd,SORef *args,size_t n){
         for(size_t i=1;i<klen;i++)if(!((key[i]>='A'&&key[i]<='Z')||(key[i]>='a'&&key[i]<='z')||(key[i]>='0'&&key[i]<='9')||key[i]=='_'))return so_err("TypeError","dynamic name outside ordinary field domain");
         SORef prior=so_named(x,y->text);
         if(CMD("object_field_has"))return BOOL(prior!=0);
-        if(CMD("object_field_get"))return prior?prior:so_err("AttributeError","missing attribute");
+        if(CMD("object_field_get"))return prior?prior:so_attr_error(x,y->text);
         if(CMD("object_field_get_default"))return prior?prior:c;
         char command[220];snprintf(command,sizeof(command),"attrset:%s",y->text);
         SORef values[]={a,c};return so_primitive(command,values,2);

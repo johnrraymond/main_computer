@@ -17,17 +17,26 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import shutil
 import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 B03D_REPORTS = 'runtime/reports/python3_to_bend2_b03d'
 SID03_REPORTS = 'runtime/reports/python3_to_bend2_sid03'
+QUALIFY_REPORTS = 'runtime/reports/python3_to_bend2_qualify'
 EMITTED = 'SERVICE_ENTRY_EMITTED_NOT_CERTIFIED'
+BUILT_SUFFIX = '_PARTITIONED_ELF_BUILT_NOT_CERTIFIED'
 REUSABLE_SID03_SUFFIXES = (
-    '_PARTITIONED_ELF_BUILT_NOT_CERTIFIED',
+    BUILT_SUFFIX,
     '_COMPONENT_BUILT_NOT_LINKED_NOT_CERTIFIED',
 )
+# A receipt touched this recently may belong to a run still in progress in
+# another process; retention never deletes it.
+RETENTION_ACTIVE_SECONDS = 120
+# Qualify receipts are kilobytes, not gigabytes; keep a few for comparison
+# even when --keep-runs is 1.
+QUALIFY_KEEP_FLOOR = 3
 
 
 def _reports(root, relative):
@@ -45,6 +54,111 @@ def _reports(root, relative):
             continue
         rows.append((receipt.stat().st_mtime, folder, report))
     return sorted(rows, key=lambda row: row[0], reverse=True)
+
+
+def _report_service(report):
+    """Service a receipt belongs to, or None when it cannot be told safely.
+
+    Explicit ``service`` wins. Legacy receipts without one are attributed
+    only by an unambiguous status prefix; anything else is never pruned,
+    because deleting another service's newest built run is the one outcome
+    retention must not produce.
+    """
+    service = report.get('service')
+    if service in ('slh', 'stable_hub', 'seh'):
+        return service
+    status = str(report.get('status', ''))
+    for prefix, name in (('STABLE_HUB_', 'stable_hub'), ('SEH_', 'seh'),
+                         ('SLH_', 'slh')):
+        if status.startswith(prefix):
+            return name
+    return None
+
+
+def _dir_bytes(folder):
+    total = 0
+    for path in Path(folder).rglob('*'):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def prune_reports(root, service, keep=1, protect=(),
+                  kinds=('sid03', 'b03d', 'qualify')):
+    """Delete superseded retained runs for one service; return a summary.
+
+    Every successful compile used to leave a multi-gigabyte run directory
+    behind forever. Retention keeps, per report tree, the newest run of the
+    service (the one just finished, or one still in progress), the newest
+    ``keep`` successful runs (built ELF / emitted program / qualify
+    receipt), any explicitly protected folders, and any run whose receipt
+    was touched within ``RETENTION_ACTIVE_SECONDS``. Everything else
+    belonging to the same service is deleted. Other services, receipts
+    whose service cannot be told, symlinks, and folders without a readable
+    receipt are never touched.
+    """
+    keep = max(1, int(keep))
+    root = Path(root).resolve()
+    protected = set()
+    for folder in protect:
+        if folder is not None:
+            protected.add((root / folder).resolve()
+                          if not Path(folder).is_absolute()
+                          else Path(folder).resolve())
+    trees = {
+        'sid03': (SID03_REPORTS, lambda r: str(r.get('status', ''))
+                  .endswith(BUILT_SUFFIX)),
+        'b03d': (B03D_REPORTS, lambda r: r.get('status') == EMITTED),
+        'qualify': (QUALIFY_REPORTS, lambda r: True),
+    }
+    now = time.time()
+    removed, freed, failures = [], 0, []
+    for kind in kinds:
+        relative, successful = trees[kind]
+        limit = max(keep, QUALIFY_KEEP_FLOOR) if kind == 'qualify' else keep
+        # B03D receipts omit ``service`` only for Stable Hub, by the same
+        # convention resolve_emission already relies on.
+        rows = [(mtime, folder, report)
+                for mtime, folder, report in _reports(root, relative)
+                if (_report_service(report)
+                    or ('stable_hub' if kind == 'b03d' else None)) == service
+                and not folder.is_symlink()]
+        if not rows:
+            continue
+        survivors = {rows[0][1].resolve()}  # newest run of the service
+        survivors |= protected
+        kept_successful = 0
+        for _mtime, folder, report in rows:
+            if kept_successful >= limit:
+                break
+            if successful(report):
+                survivors.add(folder.resolve())
+                kept_successful += 1
+        for mtime, folder, _report in rows:
+            if folder.resolve() in survivors:
+                continue
+            if now - mtime < RETENTION_ACTIVE_SECONDS:
+                continue
+            size = _dir_bytes(folder)
+            try:
+                shutil.rmtree(folder)
+            except OSError as exc:
+                failures.append(f'{folder}: {exc}')
+                continue
+            removed.append(str(folder.relative_to(root))
+                           if folder.is_relative_to(root) else str(folder))
+            freed += size
+    summary = {'removed': removed, 'freed_bytes': freed,
+               'failures': failures}
+    print(f'COMPILE retention service={service} keep={keep} '
+          f'pruned={len(removed)} freed_bytes={freed} '
+          f'freed_gib={freed / 2**30:.2f}', flush=True)
+    for failure in failures:
+        print('COMPILE retention could not delete', failure, flush=True)
+    return summary
 
 
 def resolve_emission(root, service='slh'):
@@ -128,14 +242,22 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None, qualify_main=None)
                              'Docker guest (SID03F); does not rebuild')
     parser.add_argument('--budget-gib', type=float, default=None,
                         help='native stage memory budget in GiB (default: campaign default)')
+    parser.add_argument('--keep-runs', type=int, default=1,
+                        help='retained successful runs kept per service after '
+                             'a successful build or qualify; older runs for '
+                             'the same service are pruned (default: 1)')
     args = parser.parse_args(argv)
+    if args.keep_runs < 1:
+        parser.error('--keep-runs must be at least 1; the newest built '
+                     'run is never deleted')
     service = args.service.replace('-','_')
     root = Path(root).resolve()
 
     if args.qualify:
         if qualify_main is None:
             from .sid03_qualify import main as qualify_main
-        return qualify_main(['--service', service], root=root)
+        return qualify_main(['--service', service,
+                             '--keep-runs', str(args.keep_runs)], root=root)
 
     if args.run is not None:
         run_folder = args.run
@@ -154,6 +276,8 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None, qualify_main=None)
 
     if args.emit_only:
         print('COMPILE', EMITTED, flush=True)
+        prune_reports(root, service, keep=args.keep_runs,
+                      protect=(run_folder,), kinds=('b03d',))
         return 0
 
     if args.resume is not None:
@@ -184,7 +308,18 @@ def main(argv=None, *, root=ROOT, emit=None, sid03_main=None, qualify_main=None)
 
     if sid03_main is None:
         from .sid03_bounded_native import main as sid03_main
-    return sid03_main(sid03_argv)
+    code = sid03_main(sid03_argv)
+    if code == 0:
+        # Only a successful build supersedes older runs. A failed build
+        # keeps its evidence, and the newest built run survives either way.
+        # An explicitly supplied --resume is the operator's named run and
+        # is not retention's to delete; a resolved one is superseded.
+        prune_reports(root, service, keep=args.keep_runs,
+                      protect=(run_folder,
+                               resume_folder if args.resume is not None
+                               else None),
+                      kinds=('sid03', 'b03d'))
+    return code
 
 
 if __name__ == '__main__':

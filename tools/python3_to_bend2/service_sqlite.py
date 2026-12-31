@@ -34,7 +34,7 @@ def method(c,n,sc,name):
             except TranslationError:return bad('TypeError','invalid '+name+' arguments')
             return c.eval_nodes(nodes[len(explicit):],sc,'String',cap,lambda extra:invoke([(*v[1:],*extra)[i] for i in order]))
         def branch(i):
-            if i==len(rows):return bad('AttributeError','unknown instance method '+name)
+            if i==len(rows):return [c.raw('method_error:'+name,[receiver])]
             m,cls,owner,oc,f=rows[i]
             if f.args.vararg or f.args.kwarg:yes=bad('TypeError','variadic SQLite-overloaded source method not linked')
             else:
