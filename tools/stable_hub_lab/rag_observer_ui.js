@@ -496,9 +496,14 @@
     text('ba-ring0-status','Observed '+new Date(snap.observed_at*1000).toLocaleTimeString()+' from disposable Hub loopback '+(snap.hub||'unavailable'));
     const box=byId('ba-ring0-sections');box.replaceChildren();
     for(const [name,sec] of Object.entries(snap.sections||{})){
-      const card=document.createElement('div');card.className='rag-card';
-      const h=document.createElement('h2');h.textContent=(ring0Titles[name]||name)+' · '+sec.status;
-      const p=document.createElement('p');p.textContent=sec.summary;card.append(h,p);box.append(card);
+      const card=document.createElement('details');card.className='rag-card ring0-accordion';card.open=sec.status!=='PASS';
+      const h=document.createElement('summary');h.textContent=(ring0Titles[name]||name)+' · '+sec.status;
+      const p=document.createElement('p');p.textContent=sec.summary;card.append(h,p);
+      if(sec.ledger){card.dataset.ledgerId=sec.ledger.ledger_id;card.dataset.ledgerSection=sec.ledger.section;
+        const ref=document.createElement('p');ref.className='ledger-ref';
+        ref.textContent=sec.ledger.ledger_id+' · '+sec.ledger.code_ref+' · depends on: '+((sec.ledger.depends_on||[]).join(', ')||'none')+' · feeds: '+((sec.ledger.feeds||[]).join(', ')||'none')+' · source: '+sec.ledger.source_ref+' · closes when: '+sec.ledger.closing_evidence+' · next: '+sec.ledger.next_code_step;
+        card.append(ref);}
+      box.append(card);
     }
   }
   async function ring0Request(body){
@@ -516,6 +521,18 @@
     finally{ring0Busy=false;byId('ba-ring0-send').disabled=false;}
   }
   byId('ba-ring0-refresh').onclick=()=>ring0Request({action:'status'});
+  byId('ba-ring0-simulate').onclick=async()=>{
+    const st=byId('ba-ring0-sim-status');st.textContent='Ring0 simulation running (SIMULATION evidence)...';
+    try{
+      const res=await fetch('/api/rag-simulation',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':token},body:JSON.stringify({action:'ring0_mission',prompt:'protect the workers'})});
+      let data=await res.json();
+      for(let i=0;i<50&&data.status==='running';i++){await new Promise(r=>setTimeout(r,300));
+        const r2=await fetch('/api/rag-simulation',{method:'POST',headers:{'Content-Type':'application/json','X-BA-Token':token},body:JSON.stringify({action:'status'})});
+        data=await r2.json();}
+      const q=(data.result&&data.result.queue)||{};
+      st.textContent='Ring0 simulation '+data.status+' · SIMULATION · decided '+(q.decided??'?')+' · bad apples '+(q.bad_apples??'?')+' · cleared '+(q.cleared??'?');
+    }catch(err){st.textContent='Ring0 simulation failed: '+err.message;}
+  };
   byId('ba-ring0-composer').onsubmit=e=>{e.preventDefault();const q=byId('ba-ring0-prompt').value.trim();if(q)ring0Request({action:'ask',question:q});};
   const addText=(parent,tag,value)=>{const el=document.createElement(tag);el.textContent=value;parent.append(el);return el;};
   byId('ba-chat-qualify').onclick=async()=>{

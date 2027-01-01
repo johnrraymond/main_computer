@@ -73,16 +73,18 @@ class RagSimulation:
     def _run(self):
         outcome, summary, error = 'failed', None, None
         try:
-            if self.runner is None:
+            if getattr(self, 'simulation_kind', 'rag_recovery') == 'ring0_agent':
+                runner = ring0_simulation_runner
+            elif self.runner is None:
                 from .rag_live import qualify
                 runner = qualify
             else:
                 runner = self.runner
             result = runner(report_root=self.root / self.mission['id'] if self.mission else self.root, observe=self._observe, **({'schedule': self.schedule} if self.schedule is not None else {}))
             with self.condition:
-                summary = {key: result[key] for key in ('ok','report','hub','ledger','final_workspace_sha256','restart_new_retrieval_calls','native_docker_btrfs_qualified','native_qemu_btrfs_qualified','execution_backend','filesystem_uuid','qemu_bastion','command_mode','schema','original_committed','invalidated_step','restored_position','corrected_committed','original_route','recovered_route','live_ring0_qualified','fault_schedule','recoveries','workspace_accepted','execution_completed','final_branch') if key in result}
+                summary = {key: result[key] for key in ('ok','evidence_class','simulation_kind','queue','decisions','verification_history','report','hub','ledger','final_workspace_sha256','restart_new_retrieval_calls','native_docker_btrfs_qualified','native_qemu_btrfs_qualified','execution_backend','filesystem_uuid','qemu_bastion','command_mode','schema','original_committed','invalidated_step','restored_position','corrected_committed','original_route','recovered_route','live_ring0_qualified','fault_schedule','recoveries','workspace_accepted','execution_completed','final_branch') if key in result}
                 outcome = 'passed' if result.get('ok') is True else 'failed'
-                if self.mission and outcome == 'passed' and self.schedule is not None:
+                if self.mission and outcome == 'passed' and self.schedule is not None and getattr(self,'simulation_kind','rag_recovery')=='rag_recovery':
                     from .qemu_agent_bastion import validate_result
                     validate_result(result,self.schedule)
                     observed=[(e.get('from_position'),e.get('position'),len(e.get('invalidated_transactions',[]))) for e in self.events if e.get('kind')=='rollback']
@@ -90,7 +92,7 @@ class RagSimulation:
                     final=next((e for e in self.events if e.get('kind')=='workspace_accepted'),{})
                     if (observed!=expected or result.get('live_ring0_qualified') is not True or not final.get('workspace_sha256') or final['workspace_sha256']!=result.get('final_workspace_sha256') or not any(e.get('kind')=='checkpoint' and e.get('position')==result['corrected_committed'] and e.get('branch')==result['final_branch'] for e in self.events)):
                         outcome='failed';summary['ok']=False
-                elif self.mission and outcome == 'passed':
+                elif self.mission and outcome == 'passed' and getattr(self,'simulation_kind','rag_recovery')=='rag_recovery':
                     # Reuse the accepted runner, but require its real recovery and
                     # evaluator observations before calling this mission complete.
                     rollback = next((e for e in self.events if e.get('kind') == 'rollback'), {})
@@ -150,10 +152,11 @@ class RagSimulation:
                 return self._snapshot()
             if self.closed:
                 raise ValueError('Recovery simulation host closed')
-            if action in ('start', 'mission'):
+            if action in ('start', 'mission', 'ring0_mission'):
                 if self.thread is not None and self.thread.is_alive():
                     raise ValueError('Recovery simulation already active')
-                prompt = normalize_prompt(prompt) if action == 'mission' else None
+                prompt = normalize_prompt(prompt) if action == 'mission' else (prompt if action == 'ring0_mission' else None)
+                self.simulation_kind = 'ring0_agent' if action == 'ring0_mission' else 'rag_recovery'
                 self.events, self.result, self.error = [], None, None
                 self.mission = None
                 if prompt is not None:
@@ -188,3 +191,38 @@ class RagSimulation:
         # lifecycle. Never abandon a live Docker/FDB writer on host shutdown.
         if thread is not None:
             thread.join()
+
+
+def ring0_simulation_runner(report_root=None, observe=None, **_kw):
+    """Ring0 agent simulation inside the RAG system test apparatus.
+
+    Simulated workers screen, exact confirmation decides, verification
+    history records, investigation queue measures latency. Evidence
+    class SIMULATION; never live protection evidence.
+    """
+    from tools.ring0_investigation_queue import InvestigationQueue, feed_screen_positives
+    from tools.multi_verify_smoke import Engine, MockModel
+    engine = Engine(MockModel(), n=16, positions=(3, 11))
+    store = {}
+    queue = InvestigationQueue(
+        adjudicate=lambda item: engine.serial_adjudicate(item["prompt"], item["tokens"], item["candidates"]),
+        record=lambda wallet, result: engine.record_outcome(store, wallet, result))
+    honest_tokens, _, _ = engine.generate([1, 2, 3])
+    counterfeit_tokens = list(honest_tokens)
+    counterfeit_tokens[3] = (counterfeit_tokens[3] + 1) % 50
+    workers = [("honest", "0x" + "aa" * 20, honest_tokens, {"batch64": [3]}),
+               ("counterfeit", "0x" + "bb" * 20, counterfeit_tokens, {"batch64": [3, 11]})]
+    for name, wallet, tokens, screens in workers:
+        feed_screen_positives(queue, wallet, [1, 2, 3], tokens, screens)
+        if observe:
+            observe({"kind": "ring0_screen", "worker": name,
+                     "evidence_class": "SIMULATION"}, boundary=False)
+    decisions = queue.process_all()
+    if observe:
+        for d in decisions:
+            observe({"kind": "ring0_decision", **d,
+                     "evidence_class": "SIMULATION"}, boundary=False)
+    summary = queue.summary()
+    return {"ok": True, "evidence_class": "SIMULATION",
+            "simulation_kind": "ring0_agent", "queue": summary,
+            "decisions": decisions, "verification_history": store.get("verification_history", {})}

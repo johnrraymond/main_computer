@@ -963,8 +963,8 @@ class Host:
                         raise ValueError('Invalid Agent Live operation')
                     if self.path=='/api/rag-simulation':
                         if not isinstance(data,dict) or not isinstance(data.get('action'),str):raise ValueError('Invalid recovery simulation request')
-                        if data['action']=='mission' and set(data)=={'action','prompt'}:
-                            return self.send(200,outer.rag_simulation.control('mission',data['prompt']))
+                        if data['action'] in ('mission','ring0_mission') and set(data)=={'action','prompt'}:
+                            return self.send(200,outer.rag_simulation.control(data['action'],data['prompt']))
                         if set(data)!={'action'}:raise ValueError('Invalid recovery simulation request')
                         return self.send(200,outer.rag_simulation.control(data['action']))
                     if self.path=='/api/bastion':

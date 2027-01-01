@@ -129,3 +129,41 @@ def test_offline_experiment_seeded_and_separates_fixture_truth():
     for obs in result['observations']:
         assert all(e['correctness_trust_bps'] is None for e in obs['estimates'])
         assert len({e['input_revision'] for e in obs['estimates']}) == 1
+
+def test_verification_history_populates_fields():
+    from main_computer.stable_hub_wallet_trust import observe_wallet, wallet_account_id
+    wallet = "0x" + "ab" * 20
+    acct = wallet_account_id(wallet)
+    class Store:
+        def load(self):
+            return {"payout_accounts": {}, "accepted_sessions": {},
+                    "verification_history": {acct: {"independently_verified": 7,
+                                                    "independently_contradicted": 1}}}
+    facts = observe_wallet(Store(), cluster_id="c1", wallet=wallet)
+    assert facts.independently_verified == 7
+    assert facts.independently_contradicted == 1
+
+def test_record_confirmation_counts_only_confirmed():
+    from main_computer.stable_hub_wallet_trust import record_confirmation, observe_wallet
+    wallet = "0x" + "cd" * 20
+    data = {"payout_accounts": {}, "accepted_sessions": {}}
+    record_confirmation(data, wallet=wallet, outcome="verified")
+    record_confirmation(data, wallet=wallet, outcome="contradicted")
+    class Store:
+        def load(self): return data
+    facts = observe_wallet(Store(), cluster_id="c1", wallet=wallet)
+    assert (facts.independently_verified, facts.independently_contradicted) == (1, 1)
+    try:
+        record_confirmation(data, wallet=wallet, outcome="screen_positive")
+        raise AssertionError("screen outcome accepted")
+    except ValueError:
+        pass
+
+def test_persist_store_round_trip(tmp_path):
+    import json
+    from main_computer.stable_hub_wallet_trust import persist_store, record_confirmation
+    data = {}
+    record_confirmation(data, wallet="0x" + "12" * 20, outcome="verified")
+    out = tmp_path / "store.json"
+    persist_store(data, out)
+    assert json.loads(out.read_text(encoding="utf-8")) == data

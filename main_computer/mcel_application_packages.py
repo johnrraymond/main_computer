@@ -495,7 +495,62 @@ def _apply_duplicate_app_id_errors(
     return tuple(mutable)
 
 
+_CATALOG_CACHE: dict = {}
+
+def _packages_stamp(repository: Path, packages_directory: str):
+    root = repository / packages_directory
+    if not root.is_dir():
+        return None
+    stamp = []
+    for f in sorted(root.rglob("*")):
+        if f.is_file():
+            st = f.stat()
+            stamp.append((str(f.relative_to(root)), st.st_size, st.st_mtime_ns))
+    return tuple(stamp)
+
 def build_application_package_catalog(
+    repo_root: Path | None = None,
+    *,
+    packages_directory: str = DEFAULT_PACKAGES_DIRECTORY,
+) -> ApplicationPackageCatalog:
+    # Hash-stamp cache: unchanged package trees serve the compiled
+    # catalog; any file change misses and full validation reruns.
+    _repo = Path(repo_root) if repo_root is not None else repository_root()
+    try:
+        _stamp = _packages_stamp(_repo.resolve(), packages_directory)
+    except OSError:
+        _stamp = None
+    _key = (str(_repo), packages_directory)
+    if _stamp is not None and _CATALOG_CACHE.get(_key, (None, None))[0] == _stamp:
+        return _CATALOG_CACHE[_key][1]
+    # Disk cache under runtime/: stamp must match exactly or full
+    # validation reruns. Corrupt or stale cache is ignored, never trusted.
+    import hashlib, pickle
+    _cache_file = None
+    if _stamp is not None:
+        _digest = hashlib.sha256(repr(_stamp).encode()).hexdigest()[:16]
+        _cache_file = _repo / "runtime" / "cache" / f"mcel-catalog-{_digest}.pkl"
+        try:
+            with open(_cache_file, "rb") as fh:
+                _cached_stamp, _cached = pickle.load(fh)
+            if _cached_stamp == _stamp:
+                _CATALOG_CACHE[_key] = (_stamp, _cached)
+                return _cached
+        except Exception:
+            pass
+    _result = _build_application_package_catalog_uncached(repo_root, packages_directory=packages_directory)
+    if _stamp is not None:
+        _CATALOG_CACHE[_key] = (_stamp, _result)
+        if _cache_file is not None:
+            try:
+                _cache_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(_cache_file, "wb") as fh:
+                    pickle.dump((_stamp, _result), fh)
+            except Exception:
+                pass
+    return _result
+
+def _build_application_package_catalog_uncached(
     repo_root: Path | None = None,
     *,
     packages_directory: str = DEFAULT_PACKAGES_DIRECTORY,

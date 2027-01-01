@@ -21,6 +21,12 @@ POLICIES={"S0_batch64":([64],False),"S1_64_8":([64,8],False),
 "S4_random":([64,"random"],False),"S5_margin":([64],True),
 "S6_random_margin":([64,"random"],True)}
 _T0=time.perf_counter()
+def experiment_header(mode):
+    return {"objective":"minimize worst-class confirmed detection time, FNR<=5%, zero honest false rejections",
+     "variable":"screening policy S0-S6","control":"identical frozen completions and attack population per policy",
+     "reference":"uninterrupted serial adjudication","scope":mode,
+     "cost":"one shared model; bounded prompts/tokens","recording":"incremental JSONL trials + JSON/HTML report",
+     "evidence_level":"smoke (Try Shit Awards 0.10) until native qualification"}
 def log(stage,msg=""):
     print(f"MULTI_VERIFY [{time.strftime('%H:%M:%S')} +{time.perf_counter()-_T0:7.1f}s] {stage} {msg}",flush=True)
 
@@ -31,7 +37,8 @@ def stats(row):
     return {"winner":winner,"runner":runner,"margin":float(row[winner]-row[runner]),"vocab":len(row)}
 
 class Engine:
-    def __init__(self,model,n=N,positions=POSITIONS):
+    def __init__(self,model,n=N,positions=POSITIONS,trial_sink=None):
+        self.trial_sink=trial_sink
         self.n=n; self.positions=positions
         self.model=model; self.rng=random.Random(42); self.boundary_rng=random.Random(1701)
         self.report={"status":"FAIL","honest":[],"attacks":[],"results":[],"reference_failures":[]}
@@ -54,6 +61,11 @@ class Engine:
             i=end
         assert len(rows)==len(tokens)
         return {"rows":rows,"available":available,"seconds":time.perf_counter()-start}
+    def record_outcome(self, store_data, wallet, adjudication):
+        """Exact confirmation feeds verification history; screens never do."""
+        from main_computer.stable_hub_wallet_trust import record_confirmation
+        outcome = "contradicted" if adjudication.get("confirmed") is not None else "verified"
+        return record_confirmation(store_data, wallet=wallet, outcome=outcome)
     def serial_adjudicate(self,prompt,tokens,candidates):
         candidates=set(candidates)
         if not candidates: return {"confirmed":None,"seconds":0.0,"serial_steps":0,"resolved":0}
@@ -91,7 +103,7 @@ class Engine:
             key=tuple(sorted(cand))
             if key not in cache: cache[key]=self.serial_adjudicate(prompt,tokens,cand)
             adj=cache[key]; total=screen+adj["seconds"]
-            self.report["results"].append({"subject":subject,"kind":kind,"policy":policy,
+            rec={"subject":subject,"kind":kind,"policy":policy,
                 "attack_position":attack_pos+1 if attack_pos is not None else None,
                 "candidate_count":len(cand),"candidates":[p+1 for p in sorted(cand)],
                 "local_flag":attack_pos in cand if attack_pos is not None else None,
@@ -99,7 +111,9 @@ class Engine:
                 "confirmed_position":adj["confirmed"]+1 if adj["confirmed"] is not None else None,
                 "screening_seconds":screen,"adjudication_seconds":adj["seconds"],
                 "serial_steps":adj["serial_steps"],"total_seconds":total,
-                "generation_seconds":gen_seconds,"speedup":gen_seconds/total if total else None})
+                "generation_seconds":gen_seconds,"speedup":gen_seconds/total if total else None}
+            self.report["results"].append(rec)
+            if self.trial_sink: self.trial_sink(rec)
     def run_attack(self,subject,prompt,tokens,pos,replacement,kind,gen_seconds,coherent=False):
         assert replacement!=tokens[pos]
         forged=self.regenerate_suffix(prompt,tokens,pos,replacement) if coherent else \
@@ -220,7 +234,16 @@ def main(argv=None):
             log("LOAD",f"one shared model {path}")
             model=PythonModel(path,context=32768,gpu_layers=1,batch=2048,ubatch=512,
                               max_tokens=4096,flash_attn=True,kv_overrides={"tokenizer.ggml.pre":"qwen2"})
-        report=Engine(model,n=16,positions=(3,11)).run(prompts=PROMPTS[:1]) if a.selftest else Engine(model).run()
+        mode="selftest" if a.selftest else "smoke" if a.smoke else "native"
+        header=experiment_header(mode); log("HEADER",json.dumps(header))
+        trials_path=Path("runtime/reports/multi-verify/trials.jsonl"); trials_path.parent.mkdir(parents=True,exist_ok=True)
+        fh=trials_path.open("a",encoding="utf-8")
+        def sink(rec):
+            fh.write(json.dumps({"kind":"trial","header":header,"result":rec})+"\n"); fh.flush()
+        try:
+            report=Engine(model,n=16,positions=(3,11),trial_sink=sink).run(prompts=PROMPTS[:1]) if a.selftest else Engine(model,trial_sink=sink).run()
+        finally: fh.close()
+        report["experiment_header"]=header; report["trials_jsonl"]=str(trials_path.resolve())
     except Exception:
         report={"status":"FAIL","error":traceback.format_exc(),"results":[],"summary":[]}
         log("ERROR",report["error"].splitlines()[-1])

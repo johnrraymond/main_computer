@@ -21,7 +21,7 @@ def test_ring0_live_snapshot_and_ask(tmp_path):
     s = Ring0HubSession(ROOT)
     try:
         snap = s.snapshot()
-        assert snap['sections']['protection']['status'] == 'OBSERVED', snap
+        assert snap['sections']['protection']['status'] == 'PASS', snap
         assert snap['sections']['discovery']['status'] == 'NOT_TESTED'
         assert snap['sections']['confidence']['status'] == 'NOT_TESTED'
         assert 'dev-hub1' in snap['sections']['protection']['summary']
@@ -48,3 +48,20 @@ def test_host_serves_ring0_and_api(tmp_path):
             assert body[key], body
     finally:
         host.close()
+
+def test_ledger_refs_machine_readable():
+    from tools.ring0_agent_live import LEDGER
+    assert all(v["ledger_id"] and v["claim"] and v["next_code_step"] for v in LEDGER.values())
+    assert "ledgerId" in JS and "ledger-ref" in JS
+
+def test_smoke_language_dispositions():
+    from tools.ring0_agent_live import SMOKE_DISPOSITIONS
+    assert set(SMOKE_DISPOSITIONS) == {"PASS","FAIL","BLOCKED","NOT_TESTED"}
+
+def test_ledger_graph_consistent():
+    from tools.ring0_agent_live import LEDGER
+    for name,rec in LEDGER.items():
+        for dep in rec["depends_on"]:
+            assert name in LEDGER[dep]["feeds"], (name,dep)
+        for fed in rec["feeds"]:
+            assert name in LEDGER[fed]["depends_on"], (name,fed)

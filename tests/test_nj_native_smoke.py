@@ -544,3 +544,170 @@ class Gpu01ControlsTests(unittest.TestCase):
                        'entry["failure_category"]=="vram_exhaustion"',
                        "GpuSampler()"):
             self.assertIn(needle,smoke)
+
+from tools.nj_native_smoke import (gpu02_gates, multi02_matrix,
+    production_exact_multi, screen_cost_ratio)
+class Gpu02Tests(unittest.TestCase):
+    def entries(self,**over):
+        out={}
+        for c in multi02_matrix(6):
+            e=dict(c,completed=True,exact=True,production_predictions_exact=True,
+                   mutations_rejected=True,native_paths_constructed=True,
+                   overlap=dict(common_overlap_seconds=1.0 if c["kind"]=="concurrent" else 0.0,
+                                max_concurrent=c["contexts"] if c["kind"]=="concurrent" else 1))
+            e.update(over); out[c["id"]]=e
+        return out
+    def test_gates_pass(self):
+        self.assertTrue(all(gpu02_gates(self.entries(),multi02_matrix(6),True).values()))
+    def test_each_gate_blocks(self):
+        for key in ("exact","production_predictions_exact","mutations_rejected",
+                    "native_paths_constructed","completed"):
+            self.assertFalse(all(gpu02_gates(self.entries(**{key:False}),
+                                             multi02_matrix(6),True).values()),key)
+        self.assertFalse(all(gpu02_gates(self.entries(),multi02_matrix(6),False).values()))
+        e=self.entries(); e["C"]["overlap"]=dict(common_overlap_seconds=0.0,max_concurrent=1)
+        self.assertFalse(gpu02_gates(e,multi02_matrix(6),True)["concurrent_overlap_verified"])
+        e=self.entries(); del e["I"]
+        self.assertFalse(gpu02_gates(e,multi02_matrix(6),True)["matrix_completed"])
+    def test_production_exact_multi(self):
+        claims=[[1,2,3],[4,5,6]]
+        refs=[dict(predicted=c) for c in claims]
+        good=[dict(predicted=[1,2,3,4,5,6])]
+        self.assertTrue(production_exact_multi(claims,refs,good))
+        self.assertFalse(production_exact_multi(claims,refs,[dict(predicted=[1,2,3,4,5,9])]))
+        self.assertFalse(production_exact_multi(claims,refs,[dict(predicted=[1,2,3,4,5,6],row_sha256=["0"*64]*6)]))
+        self.assertFalse(production_exact_multi(claims,refs,[]))
+    def test_screen_cost_ratio(self):
+        self.assertAlmostEqual(screen_cost_ratio(4.0,2,5.0),0.4)
+        with self.assertRaises(RuntimeError): screen_cost_ratio(0,2,5.0)
+    def test_source_locks_gpu02(self):
+        src=Path("tools/nj_native_smoke.py").read_text(encoding="utf-8")
+        for needle in ("--gpuparallel","NJ_GPU02","evaluate_gpu02",
+                       "placement_equivalence","production_exact_multi",
+                       "classify_exception","GpuSampler","screen_cost_ratio"):
+            self.assertIn(needle,src)
+
+from types import SimpleNamespace
+from unittest import mock
+import tools.nj_native_smoke as smoke
+from tools.nj_native_smoke import (parse_int_list, perf_metrics, scaling_efficiency,
+    arithmetic_result, gpuperf_status, evaluate_gpuperf, evaluate_leanperf, lean_claims, MODEL_SHA)
+
+class GpuPerfTests(unittest.TestCase):
+    def test_metrics_eta_native_denominator(self):
+        m=perf_metrics(3.0,2,128,4.0)  # per-script 1.5 / native gen 4
+        self.assertAlmostEqual(m["R"],0.375); self.assertTrue(m["R_target_met"])
+        self.assertAlmostEqual(m["Q_tokens_per_second"],256/3)
+        q1=perf_metrics(2.0,1,128,4.0)["Q_tokens_per_second"]
+        self.assertAlmostEqual(scaling_efficiency(m["Q_tokens_per_second"],2,q1),2/3)
+        with self.assertRaises(RuntimeError): perf_metrics(1,1,128,0)
+    def test_parse_lists(self):
+        self.assertEqual(parse_int_list("4,8",2,16,"chunks"),[4,8])
+        for bad in ("8,4","4,4","1","x",""):
+            with self.assertRaises(RuntimeError): parse_int_list(bad,2,16,"chunks")
+    def test_inexact_still_perf_complete_exact_distinguished(self):
+        cfgs=[dict(performance_result="COMPLETED",arithmetic_result="EXACT"),
+              dict(performance_result="COMPLETED",arithmetic_result="INEXACT")]
+        self.assertEqual(gpuperf_status(cfgs),"PERF_COMPLETE")
+        self.assertEqual(gpuperf_status(cfgs+[dict(performance_result="FAILED")]),"PERF_PARTIAL")
+        self.assertEqual(gpuperf_status([dict(performance_result="FAILED")]),"BLOCKED")
+        self.assertEqual(arithmetic_result(dict(arithmetic_measured=True,exact=True,
+            production_predictions_exact=True,mutations_rejected=True)),"EXACT")
+        self.assertEqual(arithmetic_result(dict(arithmetic_measured=True,exact=False,
+            production_predictions_exact=True,mutations_rejected=True)),"INEXACT")
+        self.assertEqual(arithmetic_result({}),"NOT_TESTED")
+
+    def test_fake_peer_sweep_inexact_does_not_stop(self):
+        count=4
+        class FakeSampler:
+            def start(self): return self
+            def stop(self): return dict(available=True,samples=3,
+                max_utilization_gpu_pct=40.0,max_memory_used_mib=800.0)
+        class FakePeer:
+            def __init__(self,cmd,prompt,mode,timeout,log_path=None,env_extra=None):
+                self.role=cmd[2]; self.placement=int(cmd[3]); self.chunk=int(cmd[5])
+                self.n=int((env_extra or {}).get("NJ_NCTX","1"))
+                self.ready=dict(ready=True,vocab=smoke.VOCAB,load_seconds=0.1,
+                                nctx=self.n,sequential=False)
+                if log_path:
+                    Path(log_path).parent.mkdir(parents=True,exist_ok=True)
+                    Path(log_path).write_text(
+                        f"offloaded {self.placement}/40 layers to GPU\n"
+                        "CUDA0 model buffer size = 100 MiB\n",encoding="utf-8")
+            def __enter__(self): return self
+            def __exit__(self,*exc): pass
+            def request(self,line):
+                kind=line.split()[0]
+                if kind=="GENERATE":
+                    return dict(tokens=[1]*count),4.0  # native denominator
+                ids=[int(x) for x in line.split()[1:]]
+                n=len(ids)//count
+                # Honest prediction always all-ones: mutation rejected at its pos.
+                digest=("1" if (self.role=="candidate" and self.placement==3) else "0")*64
+                row=dict(predicted=[1]*len(ids),axis2_graph_builds=1,indexed_graph_builds=1,
+                         process_peak_working_set_bytes=123)
+                if kind=="VERIFY": row["row_sha256"]=[digest]*len(ids)
+                if kind=="SCORE":
+                    row["per_context"]=[dict(start_offset_s=0.0,end_offset_s=1.0)
+                                        for _ in range(n)]
+                wall={1:2.0,2:3.0}.get(n,3.0)
+                return row,wall
+        with tempfile.TemporaryDirectory() as tmp:
+            runner=Path(tmp)/"runner.exe"; model=Path(tmp)/"model.gguf"
+            runner.write_bytes(b"x"); model.write_bytes(b"y")
+            args=SimpleNamespace(runner=str(runner),model=str(model),modes=[3],threads=6,
+                count=count,context=1024,repeats=1,timeout=10,gpu_sweep="2,3",
+                perf_chunks="4,8",perf_contexts="1,2",chunk=8,gpu_layers=2)
+            report={}
+            with mock.patch.object(smoke,"Peer",FakePeer), \
+                 mock.patch.object(smoke,"GpuSampler",FakeSampler), \
+                 mock.patch.object(smoke,"file_sha",lambda p:MODEL_SHA), \
+                 mock.patch.object(smoke,"sample_vram",lambda:[dict(name="fake",
+                     memory_used_mib=800.0,memory_total_mib=6000.0,utilization_gpu_pct=40.0)]):
+                evaluate_gpuperf(args,report,log_path=str(Path(tmp)/"peer.log"))
+        self.assertEqual(report["status"],"PERF_COMPLETE")  # inexact g3 did not stop sweep
+        self.assertEqual(report["summary"]["performance_completed"],8)
+        self.assertEqual(report["summary"]["arithmetic_exact"],4)
+        self.assertEqual(report["summary"]["arithmetic_inexact"],4)
+        g2n2=[c for c in report["configs"] if c["gpu_layers"]==2 and c["contexts"]==2][0]
+        self.assertAlmostEqual(g2n2["R"],0.375)  # (3/2)/native-gen 4, not installed
+        self.assertAlmostEqual(g2n2["eta"],2/3)
+        self.assertEqual(g2n2["score_overlap_status"],"OBSERVED")
+        self.assertTrue(all(p["placement"]["placement_equivalent"]
+                            for p in report["placements"]))
+        self.assertEqual(report["bottleneck"]["status"],"undetermined")
+
+
+class LeanPerfTests(unittest.TestCase):
+    def test_claims_deterministic_bounded(self):
+        a=lean_claims(8,3); self.assertEqual(a,lean_claims(8,3))
+        self.assertTrue(all(0<=t<smoke.VOCAB for c in a for t in c))
+    def test_fake_peer_score_only(self):
+        calls=[]
+        class FakeSampler:
+            def start(self): return self
+            def stop(self): return dict(available=True,samples=1,max_utilization_gpu_pct=10.0)
+        class FakePeer:
+            def __init__(self,cmd,prompt,mode,timeout,log_path=None,env_extra=None):
+                self.n=int((env_extra or {}).get("NJ_NCTX","1")); self.ready=dict(ready=True,vocab=smoke.VOCAB,load_seconds=0.1,nctx=self.n,sequential=False)
+            def __enter__(self): return self
+            def __exit__(self,*exc): pass
+            def request(self,line):
+                calls.append(line.split()[0]); return dict(predicted=[1]*(8*self.n),per_context=[dict(start_offset_s=0,end_offset_s=1)]*self.n),2.0
+        with tempfile.TemporaryDirectory() as tmp:
+            runner=Path(tmp)/"r"; model=Path(tmp)/"m"; runner.write_bytes(b"x"); model.write_bytes(b"y")
+            args=SimpleNamespace(runner=str(runner),model=str(model),modes=[3],count=8,context=1024,repeats=2,timeout=10,gpu_sweep="1",perf_chunks="4",perf_contexts="1,3",perf_threads="6",gen_seconds=4.0)
+            report={}
+            with mock.patch.object(smoke,"Peer",FakePeer),mock.patch.object(smoke,"GpuSampler",FakeSampler),mock.patch.object(smoke,"file_sha",lambda p:MODEL_SHA):
+                evaluate_leanperf(args,report,log_path=str(Path(tmp)/"peer.log"))
+        self.assertEqual(report["status"],"PERF_COMPLETE"); self.assertEqual(set(calls),{"SCORE"})
+        self.assertEqual(len(calls),6)  # 2 cells x (warm+2 timed), no GEN/REF/VERIFY
+        self.assertTrue(all(c["arithmetic_result"]=="NOT_TESTED" for c in report["configs"]))
+
+class Shared02Tests(unittest.TestCase):
+    def test_architecture_env_inactive_absent(self):
+        self.assertEqual(smoke.architecture_env("nctx",3),{"NJ_NCTX":"3"})
+        self.assertEqual(smoke.architecture_env("nseq",3),{"NJ_NSEQ":"3"})
+        self.assertIsNone(smoke.architecture_env("nseq",1))
+        self.assertEqual(smoke.parse_architectures("nctx,nseq"),["nctx","nseq"])
+        with self.assertRaises(RuntimeError): smoke.parse_architectures("nctx,nctx")

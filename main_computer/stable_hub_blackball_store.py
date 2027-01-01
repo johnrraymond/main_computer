@@ -5,7 +5,7 @@ survival and matching enforcement. This store survives restart,
 dedupe by filer/target/proof hash, whitelist absolute records,
 behavioral cleanup counts.
 """
-import hashlib, json, sqlite3
+import hashlib, json, sqlite3, threading
 from pathlib import Path
 
 
@@ -13,7 +13,8 @@ class PersistentBlackballRegistry:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.path)
+        self._lock = threading.Lock()
+        self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("""CREATE TABLE IF NOT EXISTS blackballs(
@@ -27,6 +28,9 @@ class PersistentBlackballRegistry:
 
     @property
     def blacklist(self):
+        with self._lock:
+            return self._blacklist_locked()
+    def _blacklist_locked(self):
         rows = self.db.execute(
             "SELECT filer, worker, proof_json FROM blackballs "
             "WHERE realized=1").fetchall()

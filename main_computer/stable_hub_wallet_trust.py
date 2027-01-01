@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from fractions import Fraction
 import hashlib
 import json
+from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from main_computer.hub_credit_indexer import wallet_account_id
@@ -36,9 +37,10 @@ class WalletFacts:
     failed: int
     cancelled: int
     other: int
-    # No qualified independent verification history in the existing store.
-    independently_verified: None = None
-    independently_contradicted: None = None
+    # Populated only from a qualified independent verification history in
+    # the store; absent history stays None, never zero-filled.
+    independently_verified: int | None = None
+    independently_contradicted: int | None = None
 
     @property
     def input_revision(self) -> str:
@@ -91,12 +93,21 @@ def observe_wallet(store: ReadOnlyStore, *, cluster_id: str, wallet: str) -> Wal
             raise ValueError("wallet-linked session identity mismatch")
         status = row.get("status")
         counts[status if isinstance(status, str) and status in counts else "other"] += 1
+    history = _mapping(data.get("verification_history", {}))
+    record = _mapping(history.get(account_id, {}))
+    verified = record.get("independently_verified")
+    contradicted = record.get("independently_contradicted")
+    if record and (type(verified) is not int or verified < 0
+                   or type(contradicted) is not int or contradicted < 0):
+        raise ValueError("verification history malformed")
     return WalletFacts(cluster_id, account_id,
                        _amount(account, "available_credit_wei"),
                        _amount(account, "held_credit_wei"),
                        _amount(account, "spent_credit_wei"),
                        _amount(account, "earned_credit_wei"),
-                       _amount(account, "bridge_completed_credit_wei"), **counts)
+                       _amount(account, "bridge_completed_credit_wei"), **counts,
+                       independently_verified=verified if record else None,
+                       independently_contradicted=contradicted if record else None)
 
 
 @dataclass(frozen=True)
@@ -157,3 +168,32 @@ def estimate(facts: WalletFacts, policy: Policy) -> Estimate:
 
 def estimate_three(facts: WalletFacts) -> tuple[Estimate, ...]:
     return tuple(estimate(facts, policy) for policy in POLICIES)
+
+
+def record_confirmation(data: dict, *, wallet: str, outcome: str) -> dict:
+    """Record one exact-confirmation outcome into verification_history.
+
+    Screen results never reach here; only confirmed verified/contradicted
+    outcomes count. Returns the mutated store dict for the caller to persist.
+    """
+    if outcome not in ("verified", "contradicted"):
+        raise ValueError("outcome must be verified or contradicted")
+    account_id = wallet_account_id(wallet)
+    history = data.setdefault("verification_history", {})
+    record = history.setdefault(account_id, {"independently_verified": 0,
+                                              "independently_contradicted": 0})
+    key = "independently_verified" if outcome == "verified" else "independently_contradicted"
+    if type(record.get(key)) is not int or record[key] < 0:
+        raise ValueError("verification history malformed")
+    record[key] += 1
+    return data
+
+
+def persist_store(data: dict, path) -> None:
+    """Atomically persist the store dict, verification history included."""
+    import os
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, target)

@@ -179,8 +179,11 @@ body:has(#ba-lab-sidecar:not([hidden])) #ba-legacy-page #mcel-workbench{margin:0
 </section>
 <section id="ba-ring0-agent-page" hidden aria-label="Ring0 Agent">
 <h1>Ring0 Agent</h1>
+<p class="smoke-apparatus" data-ledger-id="SMOKE01">Part of the smoke apparatus: this pane is an experiment in the Byzantine Agent Lab smoke test, observing a disposable Hub loopback. It is not production protection. Ledger SMOKE01, obligations R0-01 to R0-08 below, each with its next code step.</p>
 <p id="ba-ring0-status" role="status">Not yet observed. Open this view to query the live Hub loopback.</p>
 <button id="ba-ring0-refresh" type="button">Refresh observed state</button>
+<button id="ba-ring0-simulate" type="button">Run Ring0 simulation</button>
+<p id="ba-ring0-sim-status" role="status"></p>
 <div id="ba-ring0-sections"></div>
 <h2>Ask Ring0</h2>
 <div id="ba-ring0-chat" role="region" aria-label="Ring0 conversation"></div>

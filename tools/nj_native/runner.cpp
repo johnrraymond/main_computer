@@ -268,9 +268,9 @@ int main(int argc,char **argv) {
         std::string role=argv[2];
         need(role=="worker" || role=="oracle" || role=="ordinary" || role=="candidate","unknown role");
         const char *mode=std::getenv("NJ_NATIVE_VERIFY");
-        need((mode && (std::string(mode)=="1" || std::string(mode)=="2" || std::string(mode)=="3"))==(role=="candidate"),"candidate environment mismatch");
+        need((mode && (std::string(mode)=="1" || std::string(mode)=="2" || std::string(mode)=="3" || std::string(mode)=="4" || std::string(mode)=="5"))==(role=="candidate"),"candidate environment mismatch");
         int gpu=std::stoi(argv[3]), threads=std::stoi(argv[4]), chunk=std::stoi(argv[5]), context=std::stoi(argv[6]), count=std::stoi(argv[7]);
-        need(chunk>=2 && chunk<=16 && count>=1 && count<=8192 && threads>0 && gpu>=0 && context>count,"invalid arguments");
+        need(chunk>=2 && chunk<=512 && count>=1 && count<=8192 && threads>0 && gpu>=0 && context>count,"invalid arguments");
         // Shared-model multi-sequence verification: NJ_NSEQ sequences in one
         // context, candidate role only, mode 1/3 graph (mode 2 grouping is
         // single-sequence only in the graph patch).
@@ -288,9 +288,8 @@ int main(int argc,char **argv) {
         int nctx=1;
         if(const char * nc=std::getenv("NJ_NCTX")) nctx=std::stoi(nc);
         need(nctx>=1 && nctx<=6,"NJ_NCTX range");
-        need(nctx==1 || (nseq==1 && role=="candidate" && mode &&
-             (std::string(mode)=="1" || std::string(mode)=="3")),
-             "multi-context requires candidate mode 1 or 3, single-sequence graph");
+        need(nctx==1 || (nseq==1 && role=="candidate"),
+             "multi-context requires candidate single-sequence graph");
         need(nctx==1 || !std::getenv("NJ_CAPTURE_FILE"),"capture callback is not thread-safe");
         // The candidate statically links its own registered backends. Do not
         // scan the host for dynamic DLLs (which could mix incompatible builds).
@@ -372,9 +371,9 @@ int main(int argc,char **argv) {
             auto ctx_begin=clock_tn::now();
             for(int s=0;s<nctx;s++) {
                 auto cp2=llama_context_default_params();
-                cp2.n_ctx=context; cp2.n_batch=chunk; cp2.n_ubatch=chunk;
+                cp2.n_ctx=context; cp2.n_batch=chunk; cp2.n_ubatch=std::getenv("NJ_UBATCH")?std::stoi(std::getenv("NJ_UBATCH")):chunk;
                 cp2.n_seq_max=1; cp2.n_threads=threads; cp2.n_threads_batch=threads;
-                cp2.n_rs_seq=0; cp2.moe_cache_size=0;
+                cp2.n_rs_seq=std::getenv("NJ_RS_SEQ")?std::stoi(std::getenv("NJ_RS_SEQ")):0; cp2.moe_cache_size=0;
                 cp2.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;
                 ctxs[s].model=rt.model; ctxs[s].owns_model=false;
                 ctxs[s].vocab=rt.vocab; ctxs[s].nv=rt.nv;
@@ -477,7 +476,7 @@ int main(int argc,char **argv) {
         // sequence's chunk so they share a single forward pass.
         cp.n_ctx=context*nseq; cp.n_batch=chunk*nseq; cp.n_ubatch=chunk*nseq;
         cp.n_seq_max=nseq; cp.n_threads=threads; cp.n_threads_batch=threads;
-        cp.n_rs_seq=0; cp.moe_cache_size=0; cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;
+        cp.n_rs_seq=std::getenv("NJ_RS_SEQ")?std::stoi(std::getenv("NJ_RS_SEQ")):0; cp.moe_cache_size=0; cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED;
         const char * cap = std::getenv("NJ_CAPTURE_FILE");
         if (cap) { nj_capture_file = std::fopen(cap, "w"); need(nj_capture_file != nullptr, "capture file open failed"); cp.cb_eval = nj_capture_cb; }
         rt.ctx=llama_init_from_model(rt.model,cp); need(rt.ctx!=nullptr,"context creation failed");
